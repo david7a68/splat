@@ -226,7 +226,10 @@ fn a_note_link_opens_its_note_in_lookup() {
     );
     // Two readers side by side: a drag over prose, a list item and a quote in the left one copies
     // those three in reading order, either way, and nothing of the right one.
-    show_scrolled(&mut shell, 760.0, |_| {
+    // The right reader starts lower by `offset`, set once the left one is laid out.
+    let offset = std::rc::Rc::new(std::cell::Cell::new(px(0.0)));
+    let shift = offset.clone();
+    show_scrolled(&mut shell, 760.0, move |_| {
         div()
             .flex()
             .flex_row()
@@ -235,7 +238,7 @@ fn a_note_link_opens_its_note_in_lookup() {
                 "left",
                 "First words here.\n\n- An item here\n\n> A quote here\n\nLast words here.",
             )))
-            .child(div().w(px(360.0)).child(kit::markdown(
+            .child(div().w(px(360.0)).pt(shift.get()).child(kit::markdown(
                 "right",
                 "Other words there.\n\nMore other words.\n\nThird other words.\n\nFourth other.",
             )))
@@ -251,16 +254,38 @@ fn a_note_link_opens_its_note_in_lookup() {
     };
     let first = place(&mut shell, "First words here.");
     let quote = place(&mut shell, "A quote here");
+    let last = place(&mut shell, "Last words here.");
+    // A release in the gap under the quote, with the right reader's second paragraph starting
+    // between the quote's top and that release.
+    let gap = gpui::point(
+        quote.left() + px(120.0),
+        (quote.bottom() + last.top()) / 2.0,
+    );
+    assert!(
+        gap.y > quote.bottom() && gap.y < last.top(),
+        "a gap under the quote"
+    );
+    let more = place(&mut shell, "More other words.");
+    offset.set((quote.top() + px(2.0) - more.top()).max(px(0.0)));
+    shell.update(|_, _, cx| cx.notify());
+    let more = place(&mut shell, "More other words.");
+    assert!(
+        more.top() > quote.top() && more.top() < gap.y,
+        "the other reader's paragraph starts beside the release: {more:?}"
+    );
     let start = gpui::point(first.left() + px(1.0), first.center().y);
     let end = gpui::point(quote.left() + px(120.0), quote.center().y);
-    for (from, to) in [(start, end), (end, start)] {
+    for (from, to) in [(start, end), (end, start), (start, gap)] {
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("seed".into()))
+        });
         shell.drag(from, to);
         shell.press("ctrl-c");
         let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
         assert_eq!(
             copied.as_deref(),
             Some("First words here.\nAn item here\nA quote here"),
-            "the left reader's words, in reading order"
+            "the left reader's words, in reading order ({from:?} to {to:?})"
         );
         // A kept selection projects nothing more on unchanged frames; a new one does.
         quiet(&mut shell);

@@ -488,7 +488,8 @@ fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
                     .skills()
                     .full_width()
                     .document(out.document)
-                    .entry(out.name.clone()),
+                    .entry(out.name.clone())
+                    .reader(out.reader_key()),
                 out.window,
             )
             .into_any_element()

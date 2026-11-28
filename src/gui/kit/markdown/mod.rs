@@ -87,6 +87,8 @@ pub struct Markdown {
     on_note: Option<OnLink>,
     jump: Option<ScrollHandle>,
     entry: Option<SharedString>,
+    /// The reader these words belong to, for the window's selection (`reader`).
+    reader: Option<SharedString>,
 }
 
 /// `markdown(id, source)`: a Markdown document (see [`Markdown`]).
@@ -112,6 +114,7 @@ impl Markdown {
             on_note: None,
             jump: None,
             entry: None,
+            reader: None,
         }
     }
 
@@ -190,6 +193,14 @@ impl Markdown {
         handler: impl Fn(&LinkTarget, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_target = Some(Rc::new(handler));
+        self
+    }
+
+    /// The reader these words belong to: every Markdown view of one reader (an entry's parts,
+    /// a note's sections) gives the same key, so a selection spans them and stays out of every
+    /// other reader. Each document is its own reader without it.
+    pub fn reader(mut self, key: impl Into<SharedString>) -> Self {
+        self.reader = Some(key.into());
         self
     }
 
@@ -316,6 +327,10 @@ impl RenderOnce for Markdown {
             kept: kept.clone(),
             reader: Key::new("gpui_reader").with(format!("{:?}", self.id)),
             column: self.jump.clone(),
+            reader_key: self
+                .reader
+                .clone()
+                .unwrap_or_else(|| SharedString::from(format!("{:?}", self.id))),
         };
         // The width tables share: the whole document's in a wide reader, else the measure's.
         let table_width = width.map(|width| {
@@ -700,6 +715,8 @@ struct Draw {
     reader: Key,
     /// The scroll column the document is in (`Markdown::jump_in`).
     column: Option<ScrollHandle>,
+    /// Its reader's key, for the window's selection (`Markdown::reader`).
+    reader_key: SharedString,
 }
 
 impl Draw {
@@ -762,7 +779,8 @@ impl Draw {
         let text = SharedString::from(words.text.clone());
         let styled = StyledText::new(text.clone()).with_runs(runs(words));
         let selectable =
-            select::Selectable::new(self.child_id(format!("words-{at}")), text.clone(), styled);
+            select::Selectable::new(self.child_id(format!("words-{at}")), text.clone(), styled)
+                .reader(self.reader_key.clone());
         let block = div()
             .relative()
             .w_full()

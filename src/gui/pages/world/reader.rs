@@ -1464,6 +1464,7 @@ fn note_text(
                 section.body.to_owned(),
             )
             .document(id)
+            .reader(format!("{host:?}-reader-{id}"))
             .jump_in(scroll)
             .on_note(cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
                 if let Some((_, index)) = super::world(root)

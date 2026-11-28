@@ -282,7 +282,8 @@ impl Out<'_> {
     pub fn markdown(&self, id: ElementId, text: &str) -> AnyElement {
         let mut markdown = kit::Markdown::new(id, text.to_owned())
             .document(self.document)
-            .entry(self.name.clone());
+            .entry(self.name.clone())
+            .reader(self.reader_key());
         if self.wide {
             markdown = markdown.wide_tables();
         }
@@ -297,7 +298,8 @@ impl Out<'_> {
         let markdown = kit::Markdown::new(id, text.to_owned())
             .fields()
             .document(self.document)
-            .entry(self.name.clone());
+            .entry(self.name.clone())
+            .reader(self.reader_key());
         self.notes_to_caller(markdown).into_any_element()
     }
 
@@ -307,6 +309,12 @@ impl Out<'_> {
             Some(on_note) => markdown.on_note(move |note, window, cx| on_note(note, window, cx)),
             None => markdown,
         }
+    }
+
+    /// The key of this entry's reader for the window's selection: every Markdown part of the
+    /// entry gives it (`kit::Markdown::reader`), so a selection spans them and no other reader.
+    pub fn reader_key(&self) -> SharedString {
+        SharedString::from(format!("{:?}", self.id))
     }
 
     /// The id of the entry at `place` in the links.

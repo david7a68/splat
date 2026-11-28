@@ -14,6 +14,7 @@ use gpui::{
 };
 use gpui_base::{
     TextSelectionHandle, TextSelectionProjection, TextSelectionRegistration, TextSelectionRun,
+    TextSelectionScopeId,
 };
 use std::cell::RefCell;
 use std::ops::Range;
@@ -39,13 +40,34 @@ pub(super) struct Selectable {
     links: Option<(Vec<Range<usize>>, LinkBoxes)>,
     /// Its place in this frame's reading order (`next_order`).
     order: u64,
+    /// Its reader's key (`kit::Markdown::reader`).
+    reader: SharedString,
+}
+
+/// The reader a selection gesture began in, while its press is held. gpui-component's window
+/// root makes the default selection scope the active one on every frame, so a reader cannot have
+/// a scope of its own. Instead, while a press that began on one reader's words is held, every
+/// other reader's paragraphs register in a scope that is never active (`parked`): the drag's end,
+/// also a release in a gap or outside the reader, lands only on the first reader's paragraphs,
+/// and the copy takes that reader's block of reading order only.
+#[derive(Default)]
+struct Selecting(Option<SharedString>);
+
+impl gpui::Global for Selecting {}
+
+/// The scope no selection is made in.
+fn parked() -> TextSelectionScopeId {
+    thread_local! {
+        static PARKED: TextSelectionScopeId = TextSelectionScopeId::new();
+    }
+    PARKED.with(|parked| *parked)
 }
 
 /// The paragraphs' reading order in this frame: each takes the next number as it is placed.
 /// A reader is laid out in one run, top to bottom, so its paragraphs hold one unbroken block of
 /// numbers in reading order. The window's selection copies its pieces sorted by that number and
 /// takes every paragraph whose number lies between the selection's two ends: so a copy keeps the
-/// reader's order, and never takes words from another reader (World's beside Lookup's).
+/// reader's order, and with `Selecting` its two ends stay in the reader the drag began in.
 #[derive(Default)]
 struct Order(u64);
 
@@ -70,7 +92,14 @@ impl Selectable {
             styled,
             links: None,
             order: 0,
+            reader: SharedString::default(),
         }
+    }
+
+    /// The words belong to the reader `key` (`kit::Markdown::reader`).
+    pub fn reader(mut self, key: SharedString) -> Self {
+        self.reader = key;
+        self
     }
 
     /// Measure the boxes of the links at `ranges` into `boxes`.
@@ -162,6 +191,15 @@ impl Element for Selectable {
         self.order = next_order(cx);
         let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
             .with_document_order(self.order)
+            .with_scope(
+                match cx
+                    .try_global::<Selecting>()
+                    .and_then(|selecting| selecting.0.as_ref())
+                {
+                    Some(reader) if *reader != self.reader => parked(),
+                    _ => TextSelectionScopeId::default(),
+                },
+            )
             .with_text_bounds(vec![bounds])
             .with_rendered_element(&handle.0, window, cx);
         handle.0.register(registration, window, cx);
@@ -199,6 +237,27 @@ impl Element for Selectable {
         cx: &mut App,
     ) {
         let (handle, projected) = handle;
+        // A press on these words starts a gesture in their reader; its release ends it.
+        let reader = self.reader.clone();
+        let over = bounds;
+        window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, cx| {
+            if phase.bubble()
+                && event.button == gpui::MouseButton::Left
+                && over.contains(&event.position)
+            {
+                cx.set_global(Selecting(Some(reader.clone())));
+            }
+        });
+        window.on_mouse_event(|event: &gpui::MouseUpEvent, phase, _, cx| {
+            if phase.capture()
+                && event.button == gpui::MouseButton::Left
+                && cx
+                    .try_global::<Selecting>()
+                    .is_some_and(|selecting| selecting.0.is_some())
+            {
+                cx.set_global(Selecting(None));
+            }
+        });
         let layout = self.styled.layout().clone();
         let key = (self.text.clone(), bounds, self.order, handle.snapshot(cx));
         let kept = projected
