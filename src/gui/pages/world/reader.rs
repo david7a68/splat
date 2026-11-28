@@ -229,7 +229,7 @@ pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::
         .app
         .lookup
         .reader
-        .draft_can_save(item, &index, &campaign)
+        .draft_can_save(item.entry.id, &campaign)
         && let Some(nav) = root.app.lookup.reader.save_draft(item, &index, &campaign)
     {
         root.app.lookup.follow_nav(nav);

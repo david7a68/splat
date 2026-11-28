@@ -614,14 +614,14 @@ impl Reader {
             .is_some_and(|draft| draft.campaign == campaign.id)
     }
 
-    /// Whether the open form of `item` would save now, as its Save would: it has changes, and
-    /// no open Log line of the note holds it (`LOG_WAITS_FOR_SAVE`). Ctrl+S follows it.
-    pub fn draft_can_save(&self, item: &Item, index: &ContentIndex, campaign: &Campaign) -> bool {
-        let id = item.entry.id;
+    /// Whether this campaign's open form of the note would save now, as its `Save changes`
+    /// would: it has changes (a clean form's Save says `No changes to save.`). An open Log line
+    /// of the note does not hold the form's own Save (`LOG_WAITS_FOR_SAVE` is a sentence on the
+    /// save row, not a block), so it does not hold Ctrl+S. Ctrl+S follows this in both readers.
+    pub fn draft_can_save(&self, id: Uuid, campaign: &Campaign) -> bool {
         self.edits
             .get(&id)
             .is_some_and(|draft| draft.campaign == campaign.id && draft.dirty())
-            && !(super::takes_log(item, index) && self.log_waits((campaign.id, id)))
     }
 
     /// An edit form with changes, or a Log line with typed words, that is not saved.
