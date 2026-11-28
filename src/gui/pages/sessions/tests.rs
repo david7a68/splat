@@ -1606,8 +1606,25 @@ fn plan_group_assembly() {
     shell.settle();
     shell.click("Edit group Ash Pack");
     assert!(shell.read(|root| root.app.encounters.group_open_in_plan()));
+    // What holds Back, said when it stays open (a flake under full-suite load that no run
+    // here repeated): the drafts that hold it, and the reads still in flight.
+    let holds = |root: &crate::gui::SplatRoot| {
+        use crate::design::{DraftOwner, Unsaved};
+        let page = &root.app.encounters;
+        format!(
+            "group held {}, creature held {}, Encounters read in flight {}",
+            DraftOwner::unsaved(page, Unsaved::Group),
+            DraftOwner::unsaved(page, Unsaved::Creature),
+            page.busy()
+        )
+    };
+    let before = shell.read(holds);
     shell.click("id:group-back");
-    assert!(!shell.read(|root| root.app.encounters.group_open_in_plan()));
+    assert!(
+        !shell.read(|root| root.app.encounters.group_open_in_plan()),
+        "Back closes the saved group. Before Back: {before}. After: {}",
+        shell.read(holds)
+    );
     assert_eq!(shell.read(|root| root.app.page), crate::Page::Sessions);
 }
 
