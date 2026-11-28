@@ -293,7 +293,7 @@ impl Out<'_> {
         let ring = focus.is_focused(self.window) && self.window.last_input_was_keyboard();
         let was = keys.shown.insert(name.to_owned(), ring).unwrap_or(false);
         let reveal = (ring && !was)
-            .then(|| self.jump.as_ref())
+            .then_some(self.jump.as_ref())
             .flatten()
             .map(|column| {
                 kit::reveal::reveal(column, kit::reveal::Align::Least).into_any_element()
