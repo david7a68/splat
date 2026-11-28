@@ -432,6 +432,75 @@ fn run_rolls() {
     shell.press("escape");
     shell.press("escape");
 
+    // Every control that rolls a d20 for a participant offers the same menu (`kit::RollMenu`):
+    // a linked sheet's tile and a compact action chip. Nothing rolls before the choice; the
+    // choice arms the action for that actor in that mode.
+    let armed = |shell: &mut Shell| {
+        with_run(shell, |run| {
+            run.armed.as_ref().map(|armed| {
+                (
+                    run.state.participants[armed.actor].name.clone(),
+                    crate::rolls::link_label(&armed.link).to_owned(),
+                    armed.mode,
+                )
+            })
+        })
+    };
+    on_run(&mut shell, Run::disarm);
+    select(&mut shell, HERO);
+    shell.click("id:run-sheet-pages-Actions");
+    let longsword = target_starting(&mut shell, "Longsword");
+    let lines = with_run(&mut shell, Run::log_len);
+    shell.right_click(&longsword);
+    assert!(
+        has_target(&mut shell, "Roll with advantage") && armed(&mut shell).is_none(),
+        "the sheet's tile opens its menu and arms nothing"
+    );
+    shell.click("Roll with advantage");
+    assert_eq!(
+        armed(&mut shell),
+        Some((
+            HERO.to_owned(),
+            "Longsword".to_owned(),
+            crate::rolls::Mode::Advantage
+        )),
+        "the sheet's menu arms Longsword with advantage for its player"
+    );
+    assert_eq!(
+        with_run(&mut shell, Run::log_len),
+        lines,
+        "arming rolls nothing yet"
+    );
+    on_run(&mut shell, Run::disarm);
+    select(&mut shell, ATTACKER);
+    open_lookup(&mut shell);
+    let chip = target_starting(&mut shell, "id:run-compact-");
+    shell.right_click(&chip);
+    shell.click("Roll with disadvantage");
+    assert_eq!(
+        armed(&mut shell),
+        Some((
+            ATTACKER.to_owned(),
+            "Bite".to_owned(),
+            crate::rolls::Mode::Disadvantage
+        )),
+        "the compact chip's menu arms Bite with disadvantage for its creature"
+    );
+    on_run(&mut shell, Run::disarm);
+    shell.press("escape");
+    if shell.read(|root| root.app.lookup.open) {
+        shell.press("escape");
+    }
+    // A menu belongs to its row's control: another selection takes it away with its tile.
+    let bite = target_starting(&mut shell, "Bite");
+    shell.right_click(&bite);
+    assert!(has_target(&mut shell, "Roll with advantage"));
+    select(&mut shell, CASTER);
+    assert!(
+        !has_target(&mut shell, "Roll with advantage"),
+        "the old row's menu is gone with its tile"
+    );
+
     // 11: outside a run, a tile previews its attack and damage.
     library_entry(&mut shell, "Cinder Wolf");
     click_starting(&mut shell, "Bite");
@@ -460,6 +529,29 @@ fn run_rolls() {
         "the two tiles share one line: {sickle:?}, {burst:?}"
     );
     shell.capture("run-rolls__12-library-two-tiles__1200x800");
+
+    // A tile the panel's foot cuts still opens its menu, inside the window, from the part the
+    // DM sees.
+    let mut short = Shell::with_size("run-rolls", Seed::Campaign, size(px(1200.0), px(470.0)));
+    rolls_tiles(&mut short);
+    let bite = target_starting(&mut short, "Bite");
+    let (tile, view) = kit::probe::find_in_view(&bite).expect("the Bite tile");
+    assert!(
+        view.bottom() > tile.top() && view.bottom() < tile.bottom(),
+        "the panel's foot cuts the tile: {tile:?} in {view:?}"
+    );
+    short.right_click_at(point(tile.center().x, (tile.top() + view.bottom()) / 2.0));
+    let window = short.size();
+    for choice in ["Roll with advantage", "Roll with disadvantage"] {
+        let (bounds, seen) = kit::probe::find_in_view(choice)
+            .unwrap_or_else(|| panic!("the cut tile's menu offers {choice}"));
+        assert!(
+            seen.contains(&bounds.center())
+                && bounds.bottom() <= window.height
+                && bounds.top() >= px(0.0),
+            "{choice} at {bounds:?} is in the window"
+        );
+    }
 
     let mut shell = small("run-rolls", Seed::Campaign);
     rolls_tiles(&mut shell);

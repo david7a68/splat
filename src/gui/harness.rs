@@ -502,6 +502,12 @@ impl Shell {
     /// view first as `click` does, then settle: a right-click that opens a menu.
     pub(crate) fn right_click(&mut self, name: &str) {
         let at = self.scroll_into_view(name);
+        self.right_click_at(at);
+    }
+
+    /// Press the right button (down and up) at `at`, then settle: a right-click on the part of a
+    /// control the DM sees, with no scroll first.
+    pub(crate) fn right_click_at(&mut self, at: Point<Pixels>) {
         for input in [
             PlatformInput::MouseDown(MouseDownEvent {
                 button: MouseButton::Right,

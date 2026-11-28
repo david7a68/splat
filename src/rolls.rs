@@ -142,6 +142,22 @@ pub fn mode_choices(verb: &str, inspired: bool) -> Vec<(String, Mode, bool)> {
     choices
 }
 
+/// The right-click roll menu of a d20 control (egui's `mode_menu`): its heading (the action's
+/// name, `Bite`, or what the number rolls, `Dexterity save`) and each way to roll it
+/// (`mode_choices`), with inspiration when `inspired`. `None` for a roll with no d20.
+pub fn mode_menu(link: &RollLink, inspired: bool) -> Option<(String, Vec<(String, Mode, bool)>)> {
+    let heading = match link {
+        RollLink::D20 {
+            what: D20::Attack,
+            label,
+            ..
+        } => label.clone(),
+        RollLink::D20 { what, label, .. } => d20_words(*what, label),
+        _ => return None,
+    };
+    Some((heading, mode_choices("Roll", inspired)))
+}
+
 /// An action's name: `Bite`, `Ember Burst`.
 pub fn link_label(link: &RollLink) -> &str {
     match link {
@@ -1645,54 +1661,28 @@ pub mod plain {
         );
     }
 
-    /// The right-click menu of a d20 tile, as egui's `mode_menu` had it: its heading (the
-    /// action's name, `Bite`, or what the number rolls, `Dexterity save`) and each way to roll
-    /// it (`mode_choices`), with inspiration while the roller drawn now has it. `None` for a
-    /// roll with no d20.
-    pub fn mode_menu(ctx: &StateContext, link: &RollLink) -> Option<(String, Vec<ModeChoice>)> {
-        let heading = match link {
-            RollLink::D20 {
-                what: D20::Attack,
-                label,
-                ..
-            } => label.clone(),
-            RollLink::D20 { what, label, .. } => d20_words(*what, label),
-            _ => return None,
-        };
-        let inspired = roller(ctx).is_some() && ctx.get(INSPIRED).unwrap_or(false);
-        let choices = mode_choices("Roll", inspired)
-            .into_iter()
-            .map(|(words, mode, inspired)| ModeChoice {
-                words,
-                mode,
-                inspired,
-                roller: roller(ctx),
-            })
-            .collect();
-        Some((heading, choices))
+    /// The roller drawn now and whether it can spend inspiration for advantage (`set_roller`,
+    /// `set_inspired`), for a tile's roll menu, which keeps them for its choice.
+    pub fn menu_roller(ctx: &StateContext) -> (Option<usize>, bool) {
+        let roller = roller(ctx);
+        (
+            roller,
+            roller.is_some() && ctx.get(INSPIRED).unwrap_or(false),
+        )
     }
 
-    /// One choice of a tile's menu: its words, and how it rolls. It keeps the roller that was
-    /// drawn with the menu, so the press asks for that row whatever drew last.
-    #[derive(Clone, Debug)]
-    pub struct ModeChoice {
-        pub words: String,
-        pub mode: Mode,
-        pub inspired: bool,
-        roller: Option<usize>,
-    }
-
-    /// A press on a tile menu's choice: ask for `link` the chosen way, by the menu's roller.
+    /// A choice of a tile's roll menu: ask for `link` that way, by the roller the menu was
+    /// drawn with.
     pub fn ask_chosen(
         ctx: &StateContext,
         link: &RollLink,
-        occurrence: Option<SpellOccurrence>,
-        entry: &str,
-        choice: &ModeChoice,
+        (occurrence, entry, roller): (Option<SpellOccurrence>, &str, Option<usize>),
+        mode: Mode,
+        inspired: bool,
     ) {
         set_entry(ctx, entry);
-        set_roller(ctx, choice.roller);
-        ask(ctx, link.clone(), occurrence, choice.mode, choice.inspired);
+        set_roller(ctx, roller);
+        ask(ctx, link.clone(), occurrence, mode, inspired);
     }
 
     /// Under an entry's tiles in a run: the armed action's status and what can follow it, when

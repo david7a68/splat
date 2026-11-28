@@ -13,7 +13,7 @@ use crate::rolls::{Chip, SpellOccurrence};
 use crate::state_context::StateContext;
 use gpui::{
     AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use splat::content::dice_text::RollLink;
 
@@ -157,11 +157,16 @@ fn tile(
     let edge = if view.armed { c.accent } else { c.rule };
     let tip = view.tip.join("\n\n");
     let name = view.name.clone();
-    // A d20 tile's right-click menu: how it rolls (egui's `mode_menu`).
+    // A d20 tile's right-click menu: how it rolls (`kit::RollMenu`), by the roller drawn now.
     let menu_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "menu".into());
     let menu = match (&press, &ctx) {
-        (Press::Roll { link, occurrence }, Some(ctx)) => plain::mode_menu(ctx, link)
-            .map(|menu| (menu, link.clone(), *occurrence, ctx.clone(), entry.clone())),
+        (Press::Roll { link, occurrence }, Some(ctx)) => Some((
+            link.clone(),
+            *occurrence,
+            ctx.clone(),
+            entry.clone(),
+            plain::menu_roller(ctx),
+        )),
         _ => None,
     };
     let element = div()
@@ -216,12 +221,6 @@ fn tile(
                 .map(|facts| kit::text(Type::Small, c.muted, facts)),
         )
         .with_tooltip(tip)
-        .when(menu.is_some(), |element| {
-            let opener = menu_id.clone();
-            element.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-                kit::menu::open_popup(opener.clone(), window, cx);
-            })
-        })
         .on_click(move |_, window, cx| match &press {
             Press::Roll { link, occurrence } => {
                 if let Some(ctx) = &ctx {
@@ -244,79 +243,27 @@ fn tile(
                 }
             }
         });
-    let layer = menu.map(
-        |((heading, choices), link, occurrence, ctx, entry)| TileMenu {
-            id: menu_id,
-            heading,
-            choices,
-            link,
-            occurrence,
-            ctx,
-            entry,
-        },
-    );
     // As egui's `tile_lines`: as many tiles as fit at their width share a line, and a tile alone
     // on its line takes the line (never wider than the reader measure), so a damage line does
-    // not wrap beside an empty half of the panel. The menu opens under the tile.
-    div()
+    // not wrap beside an empty half of the panel. The menu opens from the tile.
+    let wrapper = div()
         .flex_grow(1.0)
         .flex_basis(px(plain::TILE_WIDTH))
         .min_w(px(48.0))
         .max_w(READER_MEASURE)
         .flex()
         .flex_col()
-        .child(kit::target(element, name))
-        .children(layer)
-        .into_any_element()
-}
-
-/// A d20 tile's menu, as egui's `mode_menu`: headed in muted Small with what it rolls, then each
-/// way to roll it, whose words start at the heading's. It draws only while it is open.
-#[derive(IntoElement)]
-struct TileMenu {
-    id: ElementId,
-    heading: String,
-    choices: Vec<plain::ModeChoice>,
-    link: RollLink,
-    occurrence: Option<SpellOccurrence>,
-    ctx: StateContext,
-    entry: String,
-}
-
-impl gpui::RenderOnce for TileMenu {
-    fn render(self, _: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        if !kit::menu::is_open(&self.id, cx) {
-            return div().into_any_element();
-        }
-        let c = colors();
-        let mut content = div().flex().flex_col().min_w(px(plain::TILE_WIDTH)).child(
-            div()
-                .px(S)
-                .py(XS)
-                .child(kit::text(Type::Small, c.muted, self.heading)),
-        );
-        for (at, choice) in self.choices.into_iter().enumerate() {
-            let (ctx, link, entry) = (self.ctx.clone(), self.link.clone(), self.entry.clone());
-            let occurrence = self.occurrence;
-            content = content.child(
-                kit::Button::quiet(
-                    ElementId::NamedChild(
-                        std::sync::Arc::new(self.id.clone()),
-                        format!("{at}").into(),
-                    ),
-                    choice.words.clone(),
-                )
-                .plain()
-                .density(crate::gui::theme::Density::Read)
-                .full_width()
-                .on_click(move |_, window, cx| {
-                    kit::menu::close_open_popup(window, cx);
-                    plain::ask_chosen(&ctx, &link, occurrence, &entry, &choice);
+        .child(kit::target(element, name));
+    match menu {
+        Some((link, occurrence, ctx, entry, (roller, inspired))) => {
+            kit::RollMenu::new(menu_id, wrapper, &link.clone(), inspired)
+                .on_choice(move |mode, inspired, window, _| {
+                    plain::ask_chosen(&ctx, &link, (occurrence, &entry, roller), mode, inspired);
                     window.refresh();
-                }),
-            );
+                })
+                .into_any_element()
         }
-        kit::menu::layer_for_wide(&self.id, content).into_any_element()
+        None => wrapper.into_any_element(),
     }
 }
 
