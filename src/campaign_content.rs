@@ -695,8 +695,10 @@ fn applied_words(applied: &Applied) -> design::outcome::Sentence {
     use campaign_package::Outcome;
     let done = applied.done();
     let mut words = match &applied.error {
-        Some(error) => design::outcome::Sentence::outside(format!("Apply stopped: {error}"))
-            .unwrap_or(crate::sentence!("Apply stopped.")),
+        Some(error) => crate::sentence!(
+            "Apply stopped: {}.",
+            error.trim().trim_end_matches(['.', '!', '?'])
+        ),
         None if done == 0 => crate::sentence!("No change applied."),
         None => crate::sentence!("{} applied.", design::count(done, "change", "changes")),
     };
