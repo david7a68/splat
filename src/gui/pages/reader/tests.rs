@@ -248,50 +248,66 @@ fn a_note_link_opens_its_note_in_lookup() {
         6,
         "Strength",
     );
-    let side_by_side = format!("Go [[Verori|homeland]]{} now.", dice.markdown("+6"));
-    let built = work();
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
-        kit::markdown("pair", side_by_side.clone())
-            .entry("Pair")
-            .into_any_element()
-    });
-    let now = work();
-    assert!(
-        now.1 > built.1 && now.2 > built.2,
-        "a new linked paragraph builds and measures its targets"
-    );
-    quiet(&mut shell);
-    let note = shell.bounds("homeland").expect("the note link");
-    let roll = shell.bounds("+6").expect("the dice link");
-    assert!(
-        note.right() <= roll.left(),
-        "the targets do not overlap: {note:?} {roll:?}"
-    );
-    for (at, opens, rolls) in [
+    // Two pairs: a note link before a dice link, and a short note link right before a dice link
+    // whose words start with punctuation (the short link's room never takes its neighbour's).
+    for (pair, note_words, roll_words, side_by_side) in [
         (
-            gpui::point(note.right() - px(1.0), note.center().y),
-            true,
-            false,
+            "pair",
+            "homeland",
+            "+6",
+            format!("Go [[Verori|homeland]]{} now.", dice.markdown("+6")),
         ),
         (
-            gpui::point(roll.left() + px(1.0), roll.center().y),
-            false,
-            true,
+            "short",
+            "A",
+            "...more",
+            format!("Go [[Verori|A]]{} now.", dice.markdown("...more")),
         ),
     ] {
-        shell.press("escape");
-        let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
-        shell.click_at(at);
-        assert_eq!(
-            shell.read(|root| root.app.lookup.open),
-            opens,
-            "the note link at {at:?}"
+        let built = work();
+        show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+            kit::markdown(pair, side_by_side.clone())
+                .entry("Pair")
+                .into_any_element()
+        });
+        let now = work();
+        assert!(
+            now.1 > built.1 && now.2 > built.2,
+            "a new linked paragraph builds and measures its targets"
         );
-        assert_eq!(
-            crate::rolls::ASKS.with(std::cell::Cell::get) > asks,
-            rolls,
-            "the dice link at {at:?}"
+        quiet(&mut shell);
+        let note = shell.bounds(note_words).expect("the note link");
+        let roll = shell.bounds(roll_words).expect("the dice link");
+        assert!(
+            note.right() <= roll.left(),
+            "the targets do not overlap: {note:?} {roll:?}"
         );
+        for (at, opens, rolls) in [
+            (
+                gpui::point(note.right() - px(1.0), note.center().y),
+                true,
+                false,
+            ),
+            (
+                gpui::point(roll.left() + px(1.0), roll.center().y),
+                false,
+                true,
+            ),
+        ] {
+            shell.press("escape");
+            let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
+            shell.click_at(at);
+            assert_eq!(
+                shell.read(|root| root.app.lookup.open),
+                opens,
+                "{pair}: the note link at {at:?}"
+            );
+            assert_eq!(
+                crate::rolls::ASKS.with(std::cell::Cell::get) > asks,
+                rolls,
+                "{pair}: the dice link at {at:?}"
+            );
+        }
     }
     shell.press("escape");
     // A link that wraps: a press on the first glyph of its next line follows it too.

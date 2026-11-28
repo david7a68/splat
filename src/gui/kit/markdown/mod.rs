@@ -601,7 +601,12 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
             let count = (spare / space).ceil() as usize;
             let text = &paragraph.words.text;
             // Punctuation right after the words stays with them; the space goes after it.
-            let punctuation = text[range.end..]
+            // Never past the next link's start: its words are its own target's.
+            let limit = paragraph
+                .links
+                .get(index + 1)
+                .map_or(text.len(), |(next, _)| next.start.max(range.end));
+            let punctuation = text[range.end..limit]
                 .char_indices()
                 .take_while(|(_, c)| closes_phrase(*c))
                 .last()
