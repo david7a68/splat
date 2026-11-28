@@ -503,6 +503,45 @@ fn quick_actions_notices_and_amounts() {
         rows.len() > 10 && rows.iter().all(|name| !first.contains(name)),
         "the rows in view after a long scroll are built, and they are not the first rows: {rows:?}"
     );
+    // The same history in World's reader too, at its top while Lookup's stays far down: each
+    // reader builds the rows in its own view.
+    let lookup_left = shell
+        .bounds("Seals history 602")
+        .map_or(px(0.0), |heading| heading.left());
+    shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
+    shell.update(|root, _, cx| {
+        root.app
+            .world_page
+            .press_note(splat::character::stable_id("Tournament.md"));
+        cx.notify();
+    });
+    shell.settle();
+    let headings = crate::gui::kit::probe::find_all("Seals history 602");
+    assert_eq!(headings.len(), 2, "both readers show the history");
+    let lookup_left = headings
+        .iter()
+        .map(|heading| heading.left())
+        .fold(lookup_left, |a, b| if b > a { b } else { a });
+    let shown = |shell: &mut Shell, lookup: bool| -> Vec<String> {
+        let height = shell.size().height;
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.starts_with("More actions for Seal "))
+            .filter(|name| {
+                crate::gui::kit::probe::find_all(name).iter().any(|row| {
+                    row.top() >= px(0.0)
+                        && row.bottom() <= height
+                        && (row.left() >= lookup_left - px(8.0)) == lookup
+                })
+            })
+            .collect()
+    };
+    let world = shown(&mut shell, false);
+    let lookup = shown(&mut shell, true);
+    assert!(
+        world.len() > 3 && lookup.len() > 3 && world.iter().all(|name| !lookup.contains(name)),
+        "each reader builds its own rows: World {world:?}, Lookup {lookup:?}"
+    );
 }
 
 /// The panel at the smallest window, with the race in play.

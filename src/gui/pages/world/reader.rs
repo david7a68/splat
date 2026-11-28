@@ -102,7 +102,7 @@ pub(super) fn render(
 
 /// Whose note reader a view draws (one `world::Reader` each): the World page's, or
 /// Lookup's compact one beside any page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Host {
     World,
     Lookup,
@@ -335,7 +335,7 @@ pub(crate) fn render_reader(
             column = column.child(make_type(root, host, item, cx));
         }
     } else {
-        let history = super::super::trackers::history::render(root, &item.entry, window, cx);
+        let history = super::super::trackers::history::render(root, host, &item.entry, window, cx);
         let related = div()
             .flex()
             .flex_col()

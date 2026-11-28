@@ -6,6 +6,7 @@
 #![allow(dead_code, reason = "World’s reader of a house rule note calls these")]
 use super::{TrackerFault, fault_message, measure, section_heading};
 use crate::design::outcome::{Messages, PaneFrame};
+use crate::gui::pages::world::reader::Host;
 use crate::gui::theme::{Density, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::history::Row;
@@ -20,9 +21,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-/// The rows of each open history (by note and member key) that its last frame found in or near
-/// the reader's view.
-pub(crate) type Shown = Rc<RefCell<HashMap<(uuid::Uuid, String), Range<usize>>>>;
+/// The rows of each open history that its last frame found in or near its reader's view, by
+/// reader, note and member key: World's reader and Lookup's can show one history at two
+/// scroll places.
+pub(crate) type Shown = Rc<RefCell<HashMap<ShownKey, Range<usize>>>>;
+
+/// Whose history a visible range is: the reader, the note and the member key.
+pub(crate) type ShownKey = (Host, uuid::Uuid, String);
 
 /// The rows a history builds before its first frame has seen where it lands: a tall window's
 /// worth.
@@ -46,6 +51,7 @@ pub(crate) enum HistoryPress {
 /// no history or value.
 pub(crate) fn render(
     root: &mut SplatRoot,
+    host: Host,
     note: &Entry,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -143,7 +149,7 @@ pub(crate) fn render(
             .trackers
             .history_shown
             .borrow()
-            .get(&(id, key.clone()))
+            .get(&(host, id, key.clone()))
             .cloned()
             .unwrap_or(0..FIRST_ROWS);
         let shown = shown.start.min(rows.len())..shown.end.min(rows.len());
@@ -155,7 +161,7 @@ pub(crate) fn render(
             rows.len(),
             (shown.start, built),
             root.pages.trackers.history_shown.clone(),
-            (id, key),
+            (host, id, key),
         ));
     }
     Some(column.into_any_element())
@@ -171,7 +177,7 @@ fn rows_in_view(
     count: usize,
     (first, built): (usize, Vec<AnyElement>),
     shown: Shown,
-    owner: (uuid::Uuid, String),
+    owner: ShownKey,
 ) -> AnyElement {
     let pitch = Density::Read.control();
     div()
