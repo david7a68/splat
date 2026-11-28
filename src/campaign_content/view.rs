@@ -10,7 +10,7 @@ use crate::content_workspace::{EntryRef, PackageSelection, Selection};
 use crate::design::outcome::plain::PlainLine;
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
-use splat::character::campaign_package::{Move, Proposal};
+use splat::character::campaign_package::Move;
 use uuid::Uuid;
 
 /// What the page can show now.
@@ -1108,19 +1108,17 @@ impl CampaignContent {
         {
             return;
         }
-        // The changes as the DM reviewed them: Apply carries out each only while it still
-        // matches the files (the same change, from the same entry, to the same note).
-        let approved: Vec<Proposal> = self
+        let keys: std::collections::BTreeSet<String> = self
             .reconcile
             .proposals
             .iter()
             .filter(|p| p.blocked.is_none() && !self.reconcile.declined.contains(&p.key))
-            .cloned()
+            .map(|p| p.key.clone())
             .collect();
         self.end_plain(PageResult::Applied);
         // A new act: an older failure no longer answers the last act.
         self.answer = None;
-        self.start_check(ctx, campaigns, active.clone(), Some(approved));
+        self.start_check(ctx, campaigns, active.clone(), Some(keys));
     }
 
     /// The package choices differ from Campaign.md's.
@@ -1128,6 +1126,12 @@ impl CampaignContent {
         self.snapshot
             .as_ref()
             .is_some_and(|s| s.document.selections != self.saved_selections)
+    }
+
+    /// The words of the newest failed answer, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn failure_words(&self) -> Option<&str> {
+        self.answer.as_ref().map(|answer| answer.words.as_str())
     }
 
     /// Runs the campaign package check now, as `tick` does when one is due (tests do not tick it).

@@ -520,64 +520,36 @@ fn packages_review_and_apply() {
                 .collect::<Vec<_>>()
         })
     };
-    // Review finding 3, D and E: the DM adds personal words to Old Rod after the review. Apply
-    // leaves it, and says per choice what it did and did not do.
-    let old_text = std::fs::read_to_string(active.path.join(OLD)).unwrap();
-    std::fs::write(
-        active.path.join(OLD),
-        old_text.replace(
-            "This section is kept when the sheet refreshes.",
-            "Keep this rod.",
-        ),
-    )
-    .unwrap();
+    // A failed Apply (egui-main campaign_content.rs:1108, 1129): the campaign package's
+    // manifest breaks after the review. The error is the newest answer, in the system's words,
+    // and stays on screen; the page is not read again, so the review is as it was and no file
+    // changed.
+    let manifest = active.path.join("Campaign Package/Package.md");
+    let kept_manifest = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
+    let before = review(&mut shell).0;
     shell.click("Apply 1 change");
     checked(&mut shell);
+    let answer = shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned));
+    let answer = answer.expect("the Apply's error is the newest answer");
+    shell.frame_cost(3);
     assert!(
-        std::fs::read_to_string(active.path.join(OLD))
-            .unwrap()
-            .contains("Keep this rod."),
-        "the note keeps the DM's words"
+        footer(&mut shell)
+            .iter()
+            .any(|words| words.contains(answer.trim_end_matches('.'))),
+        "the error stays in the footer after the next frames: {:?}",
+        footer(&mut shell)
     );
     assert!(
-        !active
-            .path
-            .join("Campaign Package/Items/Old Rod.md.splat-archive")
-            .exists(),
-        "no archive"
+        !shell.read(|root| root.app.campaign_content.loading()),
+        "no reload"
     );
-    assert_eq!(
-        review(&mut shell)
-            .0
-            .into_iter()
-            .map(|(words, blocked, _)| (words, blocked))
-            .collect::<Vec<_>>(),
-        vec![
-            (
-                "Kept Rod (item): remove; no current entry uses it".to_owned(),
-                Some("It has personal notes.".to_owned())
-            ),
-            (
-                "Old Rod (item): remove; no current entry uses it".to_owned(),
-                Some("It has personal notes.".to_owned())
-            ),
-        ],
-        "the review shows exactly what is left"
-    );
-    let words = footer(&mut shell);
+    assert_eq!(review(&mut shell).0, before, "the review is unchanged");
     assert!(
-        words.iter().any(|words| words
-            == "No change applied. Old Rod: not applied. It changed since the review. Review the changes again to apply what is not done.")
-            && !words.iter().any(|words| words.contains("archived")),
-        "{words:?}"
+        active.path.join(OLD).exists(),
+        "the failed Apply changed no file"
     );
-    // The words gone again, a new check offers Old Rod again.
-    std::fs::write(active.path.join(OLD), &old_text).unwrap();
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content.check_now(ctx, &app.campaigns);
-    });
-    checked(&mut shell);
+    std::fs::write(&manifest, &kept_manifest).unwrap();
     // Apply: the old note goes to its archive, the footer says so, and the blocked change stays.
     shell.click("Apply 1 change");
     checked(&mut shell);
@@ -598,13 +570,19 @@ fn packages_review_and_apply() {
         shell.read(|root| root.app.campaign_content.review_detail()),
         Some("1 to review".to_owned())
     );
+    // egui's words for a successful Apply (egui-main campaign_content.rs:682).
     let words = footer(&mut shell);
     assert!(
         words
             .iter()
-            .any(|words| words
-                == "1 change applied. Old Rod: archived at Campaign Package/Items/Old Rod.md.splat-archive."),
+            .any(|words| words == "1 change applied. The old note is archived beside its path."),
         "{words:?}"
+    );
+    assert!(
+        !words
+            .iter()
+            .any(|words| words.contains(answer.trim_end_matches('.'))),
+        "a newer act ends the failed answer"
     );
     shell.capture("campaign-content__20-package-change-applied__1200x800");
     // Review finding 7: a long review is worded once, not on each redraw, and builds only the
@@ -643,35 +621,6 @@ fn packages_review_and_apply() {
     shell.click("Spare Rod 00 (item): remove; no current entry uses it");
     assert_eq!(review(&mut shell).1, "Apply 15 changes");
     assert_eq!(wordings(), worded + 1, "the tick words the rows once");
-    // Review E: a mixed batch. One ticked note is gone before the Apply: it is stale, the
-    // others go to their archives, and the footer names each; the review keeps the rest.
-    std::fs::remove_file(active.path.join("Campaign Package/Items/Spare Rod 15.md")).unwrap();
-    shell.click("Apply 15 changes");
-    checked(&mut shell);
-    let words = footer(&mut shell);
-    let said = words
-        .iter()
-        .find(|words| words.starts_with("14 changes applied."))
-        .unwrap_or_else(|| panic!("{words:?}"));
-    assert!(
-        said.contains(
-            "Spare Rod 01: archived at Campaign Package/Items/Spare Rod 01.md.splat-archive."
-        ) && said.contains("Spare Rod 15: not applied. It changed since the review.")
-            && said.ends_with("Review the changes again to apply what is not done."),
-        "{said}"
-    );
-    assert_eq!(
-        review(&mut shell)
-            .0
-            .into_iter()
-            .map(|(words, ..)| words)
-            .collect::<Vec<_>>(),
-        vec![
-            "Kept Rod (item): remove; no current entry uses it".to_owned(),
-            "Spare Rod 00 (item): remove; no current entry uses it".to_owned(),
-        ],
-        "the review keeps the unticked and the blocked change only"
-    );
     // Review finding 4: with nothing unsaved, a close during an Apply waits for its writes,
     // then the window closes.
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));

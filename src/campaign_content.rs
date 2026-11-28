@@ -11,7 +11,7 @@ use crate::{
     library::{note_path, write_note},
     persistence::{Campaign, Module},
 };
-use splat::character::campaign_package::{self, Applied, Proposal};
+use splat::character::campaign_package::{self, Proposal};
 use std::{
     collections::BTreeSet,
     fs,
@@ -146,7 +146,7 @@ impl Repair {
 }
 type Loaded = (Vec<Repair>, Result<Snapshot, String>);
 struct Checked {
-    applied: Option<Result<Applied, String>>,
+    applied: Option<Result<usize, String>>,
     proposals: Result<Vec<Proposal>, String>,
 }
 /// What the last check of the campaign package found. Nothing moves until the DM applies it.
@@ -232,7 +232,7 @@ enum Payload {
     },
     Saved,
     /// How many changes the apply made.
-    Applied(Applied),
+    Applied(usize),
 }
 
 impl Payload {
@@ -688,78 +688,16 @@ fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
-/// An Apply's result, per approved choice: what it did on disk (moved, archived with the
-/// archive's path, route removed), what it did not do and why (stale, skipped, not done after
-/// the error), and a package note it changed. It promises nothing about the next review.
-fn applied_words(applied: &Applied) -> design::outcome::Sentence {
-    use campaign_package::Outcome;
-    let done = applied.done();
-    let mut words = match &applied.error {
-        Some(error) => crate::sentence!(
-            "Apply stopped: {}.",
-            error.trim().trim_end_matches(['.', '!', '?'])
-        ),
-        None if done == 0 => crate::sentence!("No change applied."),
-        None => crate::sentence!("{} applied.", design::count(done, "change", "changes")),
-    };
-    let mut left = false;
-    for choice in &applied.choices {
-        let name = &choice.name;
-        let said = match (&choice.outcome, &choice.archived) {
-            (Outcome::Moved, None) => crate::sentence!("{}: moved.", name),
-            (Outcome::Moved, Some(archive)) => crate::sentence!(
-                "{}: moved. The old note is archived at {}.",
-                name,
-                archive.display()
-            ),
-            (Outcome::Removed, Some(archive)) => {
-                crate::sentence!("{}: archived at {}.", name, archive.display())
-            }
-            (Outcome::Removed, None) => crate::sentence!("{}: its route is removed.", name),
-            (Outcome::Stale, _) => {
-                left = true;
-                crate::sentence!("{}: not applied. It changed since the review.", name)
-            }
-            (Outcome::Skipped(reason), _) => {
-                crate::sentence!("{}: not applied, because {}.", name, reason)
-            }
-            (Outcome::NotDone(why), archive) => {
-                // A move left half done says itself what to do (refresh its sheet); a new
-                // review would offer the removal that loses it, so no lead to the review.
-                left |= why.is_none();
-                let said = match why {
-                    Some(why) => crate::sentence!("{}: not done; {}.", name, why),
-                    None => crate::sentence!("{}: not done.", name),
-                };
-                match archive {
-                    Some(archive) => said.then(crate::sentence!(
-                        "Its note is archived at {}.",
-                        archive.display()
-                    )),
-                    None => said,
-                }
-            }
-        };
-        words = words.then(said);
-        if let Some(rest) = &choice.left {
-            words = words.then(crate::sentence!("Not written for {}: {}.", name, rest));
-        }
-        if let Some(note) = &choice.package_note
-            && choice.outcome != Outcome::Moved
-        {
-            words = words.then(crate::sentence!(
-                "{} took the D&D Beyond ID of {}.",
-                note.display(),
-                name
-            ));
-        }
+/// An apply's result: how many changes it made, and where the old notes are.
+fn applied_words(count: usize) -> design::outcome::Sentence {
+    if count == 1 {
+        crate::sentence!("1 change applied. The old note is archived beside its path.")
+    } else {
+        crate::sentence!(
+            "{} applied. The old notes are archived beside their paths.",
+            design::count(count, "change", "changes")
+        )
     }
-    if left {
-        words = words.then(crate::sentence!(
-            "Review the changes again to apply what is not done."
-        ));
-    }
-    words
 }
 
 /// A faulty manifest's warning, in the page's footer.
@@ -883,7 +821,7 @@ fn outcome_of(payload: &Payload, locked: bool) -> design::outcome::KeptOutcome<C
             .undo(undo(Verb::Remove, &removed.name))
             .into(),
         Payload::Saved => Said::new(crate::sentence!("Campaign selections saved.")).into(),
-        Payload::Applied(applied) => Said::new(applied_words(applied)).into(),
+        Payload::Applied(count) => Said::new(applied_words(*count)).into(),
     }
 }
 
@@ -1092,18 +1030,8 @@ impl CampaignContent {
             Err(error) => self.reconcile.error = Some(error),
         }
         match checked.applied {
-            // An Apply that stopped on an error is the newest answer (ruling Q-x), and it says
-            // what was done before the error and what was not.
-            Some(Ok(applied)) if applied.error.is_some() => {
-                self.answer = Some(Answer {
-                    campaign: owner.unwrap_or(Uuid::nil()),
-                    cause: Cause::Failed,
-                    words: applied_words(&applied).as_str().to_owned(),
-                });
-                self.refresh_pending = !self.dirty();
-            }
-            Some(Ok(applied)) => {
-                new_result!(self, Payload::Applied(applied));
+            Some(Ok(count)) => {
+                new_result!(self, Payload::Applied(count));
                 self.refresh_pending = !self.dirty();
             }
             // The DM's Apply failed: the newest answer (ruling Q-x), in the campaign that
@@ -1118,19 +1046,18 @@ impl CampaignContent {
             None => {}
         }
     }
-    /// With `approved`, carries out those reviewed proposals first (each only while it still
-    /// matches the files). The check itself changes nothing.
+    /// With `keys`, carries out those proposals first. The check itself changes nothing.
     fn start_check(
         &mut self,
         ctx: &StateContext,
         campaigns: &Campaigns,
         campaign: Campaign,
-        approved: Option<Vec<Proposal>>,
+        keys: Option<BTreeSet<String>>,
     ) {
         let (tx, rx) = mpsc::channel();
         self.set_check_owner(Some(campaign.id));
         self.reconcile.pending = Some(rx);
-        self.reconcile.applying = approved.is_some();
+        self.reconcile.applying = keys.is_some();
         let modules = campaigns.modules().to_vec();
         let ctx = ctx.waker();
         std::thread::spawn(move || {
@@ -1151,9 +1078,9 @@ impl CampaignContent {
                         .and_then(|cache| cache.load_all(campaign.id, remote))
                 },
             );
-            let applied = approved.map(|approved| {
-                records.as_ref().map_err(Clone::clone).map(|records| {
-                    campaign_package::apply(&campaign.path, &destinations, records, &approved)
+            let applied = keys.map(|keys| {
+                records.as_ref().map_err(Clone::clone).and_then(|records| {
+                    campaign_package::apply(&campaign.path, &destinations, records, &keys)
                 })
             });
             let proposals = records.and_then(|records| {
@@ -2068,7 +1995,7 @@ impl HeldApply {
     /// The Apply's result comes in: nothing changed, nothing to review.
     pub fn finish(self) {
         let _ = self.0.send(Checked {
-            applied: Some(Ok(Default::default())),
+            applied: Some(Ok(0)),
             proposals: Ok(Vec::new()),
         });
     }
