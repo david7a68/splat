@@ -753,7 +753,10 @@ impl RenderOnce for TextEditor {
                 .relative()
                 .child(press_watch(state.clone()))
                 .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-                    let link = (event.modifiers.secondary(cx) && !event.modifiers.shift)
+                    // Shift and Alt with the key are the input's own selection gestures (extend;
+                    // add a caret, or a block selection): they never follow a link.
+                    let keys = event.modifiers;
+                    let link = (keys.secondary(cx) && !keys.shift && !keys.alt)
                         .then(|| link_at_point(&down_input, event.position, window, cx))
                         .flatten();
                     down.update(cx, |state, _| {
@@ -789,7 +792,8 @@ fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> b
 
 /// Watches the whole window while a Ctrl+press on a link is held (an element's own move and
 /// release handlers see only the pointer over it): a move past `CLICK_SLOP`, a move out of the
-/// editor and a release outside it each drop the press, so a drag out and back opens nothing.
+/// editor, the pointer leaving the window and a release outside the editor each drop the press, so
+/// a drag out and back opens nothing.
 fn press_watch(state: Entity<FieldState<TextareaState>>) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
@@ -802,6 +806,14 @@ fn press_watch(state: Entity<FieldState<TextareaState>>) -> impl IntoElement {
                     });
                 if gone {
                     moves.update(cx, |state, _| state.pressed = None);
+                }
+            });
+            // The pointer left the window: the input ends its own drag there, and a return to the
+            // press point must not pass for a click.
+            let exits = state.clone();
+            window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+                if phase.capture() && exits.read(cx).pressed.is_some() {
+                    exits.update(cx, |state, _| state.pressed = None);
                 }
             });
             let ups = state.clone();
@@ -1240,7 +1252,7 @@ mod tests {
         // A press belongs to the words and the gesture it was made on: the words changing, the
         // keyboard leaving (a dialog opened) and a move past the click's room each end it, so the
         // release follows nothing.
-        use crate::gui::harness::MouseInput::{Down, Move, Up};
+        use crate::gui::harness::MouseInput::{Down, Exit, Move, Up};
         shell.mouse(Down, home, key);
         let changed = format!("{text}!");
         editor.write(&mut shell, &changed);
@@ -1271,6 +1283,16 @@ mod tests {
             !open(&mut shell),
             "the pointer left the editor and came back"
         );
+        // The pointer leaves the window and comes back to the press point: the input ended its
+        // drag at the exit, and the release follows nothing.
+        shell.mouse(Down, home, key);
+        shell.mouse(Exit, home, key);
+        shell.mouse(Up, home, key);
+        assert!(!open(&mut shell), "the pointer left the window");
+        // Alt with the key is the input's own gesture (another caret, a block selection).
+        let with_alt = Modifiers { alt: true, ..key };
+        shell.click_at_with(home, with_alt);
+        assert!(!open(&mut shell), "Alt with the key follows no link");
         // A dice link: no roll, so another reader's result stays its own.
         shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Mechanics"));
         let lift = place(&mut shell, "+6");

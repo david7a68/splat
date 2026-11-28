@@ -29,6 +29,8 @@ use std::time::Duration;
 pub(crate) enum MouseInput {
     Down,
     Move,
+    /// The pointer leaves the window with the button held.
+    Exit,
     Up,
 }
 
@@ -433,8 +435,8 @@ impl Shell {
     }
 
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
-    /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), or the button comes
-    /// up at `at` (`Up`). A test splits a click this way to change things between its parts.
+    /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), leaves the window
+    /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
     pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
         let input = match part {
             MouseInput::Down => PlatformInput::MouseDown(MouseDownEvent {
@@ -445,6 +447,11 @@ impl Shell {
                 first_mouse: false,
             }),
             MouseInput::Move => PlatformInput::MouseMove(MouseMoveEvent {
+                position: at,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            MouseInput::Exit => PlatformInput::MouseExited(gpui::MouseExitEvent {
                 position: at,
                 pressed_button: Some(MouseButton::Left),
                 modifiers,
