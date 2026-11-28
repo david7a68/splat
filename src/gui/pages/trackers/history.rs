@@ -142,7 +142,16 @@ pub(crate) fn render(
             open,
             cx.listener(move |root, _, _, cx| {
                 let open = &mut root.pages.trackers.history_open;
-                if !open.remove(&toggle) {
+                if open.remove(&toggle) {
+                    // Closed (in both readers, which share the open flag): its visible ranges
+                    // end with it.
+                    let (note, member) = &toggle;
+                    root.pages
+                        .trackers
+                        .history_shown
+                        .borrow_mut()
+                        .retain(|(_, shown, key), _| shown != note || key != member);
+                } else {
                     open.insert(toggle.clone());
                 }
                 cx.notify();

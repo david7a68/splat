@@ -581,6 +581,22 @@ fn quick_actions_notices_and_amounts() {
         !shown(&mut shell, true).is_empty(),
         "Lookup's rows are still built"
     );
+    // Closing the history (one open flag for both readers) ends its ranges.
+    shell.click("Seals history 602");
+    assert!(
+        shell.read(|root| root.pages.trackers.history_open.is_empty()),
+        "the history closed"
+    );
+    let left = shell.read(|root| {
+        root.pages
+            .trackers
+            .history_shown
+            .borrow()
+            .keys()
+            .filter(|(_, note, key)| *note == rule && key == "seals")
+            .count()
+    });
+    assert_eq!(left, 0, "a closed history keeps no visible range");
 }
 
 /// The panel at the smallest window, with the race in play.
