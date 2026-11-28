@@ -997,6 +997,66 @@ fn the_encounters_loot_list() {
     );
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
+    // The arrow keys choose a suggestion (egui's `suggestion_rows`): Down from the field takes
+    // the first, Down the next, Up the one before; Enter adds the chosen one, not the words.
+    // The lines the suggestions add, top to bottom: a table's roll, an item's link.
+    let offered = |shell: &mut Shell| {
+        shell.settle();
+        let mut found: Vec<(gpui::Pixels, String)> = crate::gui::kit::probe::names()
+            .into_iter()
+            .filter_map(|name| {
+                let line = if let Some(rest) = name.strip_prefix("id:loot-suggest-table:") {
+                    format!("Roll {}", rest.rsplit_once(':')?.1)
+                } else {
+                    // An item's line is its link, `[[…]]`, after the list's key.
+                    let rest = name.strip_prefix("id:loot-suggest-item:")?;
+                    rest[rest.find("[[")?..].to_owned()
+                };
+                Some((shell.bounds(&name)?.top(), line))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        found.into_iter().map(|(_, line)| line).collect::<Vec<_>>()
+    };
+    const WORDS: &str = "e";
+    shell.click("Add loot to the encounter");
+    shell.type_text(WORDS);
+    let shown = offered(&mut shell);
+    assert!(shown.len() >= 2, "{WORDS} offers suggestions: {shown:?}");
+    shell.press("down");
+    shell.press("down");
+    shell.press("up");
+    shell.press("enter");
+    assert_eq!(
+        loot(&mut shell).last(),
+        Some(&shown[0]),
+        "Enter adds the suggestion the arrows chose"
+    );
+    shell.type_text(WORDS);
+    shell.press("down");
+    shell.press("down");
+    shell.press("enter");
+    assert_eq!(
+        loot(&mut shell).last(),
+        Some(&shown[1]),
+        "Down twice chooses the second"
+    );
+    // Escape lets go of the chosen suggestion, then clears the words.
+    shell.type_text(WORDS);
+    shell.press("down");
+    shell.press("escape");
+    assert_eq!(
+        offered(&mut shell),
+        shown,
+        "the first Escape keeps the words"
+    );
+    let lines = loot(&mut shell);
+    shell.press("escape");
+    assert!(
+        offered(&mut shell).is_empty(),
+        "the second Escape clears them"
+    );
+    assert_eq!(loot(&mut shell), lines, "Escape adds nothing");
 }
 
 /// `Make it yours`: the creature pane in Add participants' place; a changed hit points value
