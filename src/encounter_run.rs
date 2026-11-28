@@ -3719,6 +3719,8 @@ impl Run {
         (!self.roster_faults.is_empty()).then_some("Fix the unread row first.")
     }
     pub fn save(&mut self) -> Result<(), String> {
+        // Counted before the write, also when it fails part-way (`content_writes`).
+        splat_campaign::content_writes::note();
         let stopped_players = self.stopped_players();
         let Some(storage) = &mut self.storage else {
             return Err("This run has no save location.".into());

@@ -2621,6 +2621,7 @@ pub fn write_note(
 ) -> Result<Entry, String> {
     let entry = Entry::parse(relative, text)?;
     let path = note_path(root, relative)?;
+    splat_campaign::content_writes::note();
     if let Some(read_only) = ReadOnly::of(root, &path) {
         return Err(read_only.reason().into());
     }

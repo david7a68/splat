@@ -36,6 +36,7 @@ impl Change {
 }
 
 pub fn apply(changes: &[Change]) -> Result<(), String> {
+    crate::content_writes::note();
     apply_inner(changes, |_| {})
 }
 

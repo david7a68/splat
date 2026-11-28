@@ -1253,6 +1253,7 @@ impl RemovedNote {
                 "This note is not a group.".to_owned()
             });
         }
+        splat_campaign::content_writes::note();
         fs::remove_file(&path).map_err(|error| error.to_string())?;
         Ok(Self {
             path,
@@ -1531,11 +1532,11 @@ impl Encounters {
                 self.error = None;
                 self.message = Some("Group saved.".into());
                 self.stamp_kept(super::KeptResult::Saved);
-                self.note_write();
 
                 // The list and an open run read groups from the snapshot.
                 self.refreshing = true;
-                self.start_load(ctx, active.clone(), modules.to_vec());
+                self.take_inputs(std::slice::from_ref(active), modules);
+                self.start_read(ctx);
                 match old_name {
                     None if self.group_in_plan && linkable => self.saved_for_plan = Some(name),
                     Some(old)

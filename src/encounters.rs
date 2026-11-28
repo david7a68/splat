@@ -3171,9 +3171,8 @@ pub struct Encounters {
     /// came after its start and its campaign is still the open one; else it is dropped and a
     /// read begun now takes its place.
     read_from: Option<ReadStamp>,
-    /// The writes this page made that the list shows (a draft or group saved, a run closed,
-    /// ended, deleted or brought back, the run list read again), counted.
-    writes: u64,
+    /// The packages the page's reads use (`take_inputs`).
+    modules: Vec<Module>,
     /// The load in progress keeps the open draft and any edited settings.
     refreshing: bool,
     draft: Option<Draft>,
@@ -3543,12 +3542,12 @@ impl Encounters {
 
     /// Block until the load in flight has its result (its completion signal, never a clock),
     /// and hand that result to the next `poll`, which takes it as it takes any. A test's wait.
-    /// A test's read in flight: `rx` stamped as `start_load` stamps a read begun now.
+    /// A test's read in flight: `rx` stamped as `start_read` stamps a read begun now.
     #[cfg(test)]
     fn hold_read(&mut self, rx: mpsc::Receiver<Result<Snapshot, String>>) {
         self.pending = Some(rx);
         self.read_from = self.active.as_ref().map(|active| ReadStamp {
-            writes: self.writes,
+            writes: splat_campaign::content_writes::count(),
             campaign: (active.id, active.path.clone()),
         });
     }
@@ -4439,7 +4438,8 @@ impl Encounters {
         self.forget_ready_lines();
         self.error = None;
         self.refreshing = false;
-        self.start_load(ctx, campaign, modules);
+        self.modules = modules;
+        self.start_read(ctx);
     }
     /// G118: the Ready rows' kept lines end with the snapshot they were fitted for: at a
     /// reload or a campaign switch, and when a load fails.
@@ -4447,11 +4447,32 @@ impl Encounters {
         self.ready_lines = crate::difficulty::Kept::default();
         self.ready_lines_seen = None;
     }
-    fn start_load(&mut self, ctx: &StateContext, campaign: Campaign, modules: Vec<Module>) {
+    /// The page's campaign and packages as the app has them now: the registered campaign with
+    /// the page's id and folder (its D&D Beyond link can change without either), kept also while
+    /// a dirty draft holds the page on its campaign through a switch.
+    fn take_inputs(&mut self, campaigns: &[Campaign], modules: &[Module]) {
+        if let Some(active) = &self.active
+            && let Some(now) = campaigns
+                .iter()
+                .find(|now| now.id == active.id && now.path == active.path)
+        {
+            self.active = Some(now.clone());
+            self.modules = modules.to_vec();
+        }
+    }
+
+    /// The one start of a background read of the list. Its inputs are the page's current
+    /// campaign and packages (`take_inputs`), never an older read's; a dropped read's
+    /// replacement starts here too. It stamps the app's writes so far (`content_writes`).
+    fn start_read(&mut self, ctx: &StateContext) {
+        let Some(campaign) = self.active.clone() else {
+            return;
+        };
+        let modules = self.modules.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.read_from = Some(ReadStamp {
-            writes: self.writes,
+            writes: splat_campaign::content_writes::count(),
             campaign: (campaign.id, campaign.path.clone()),
         });
         let ctx = ctx.waker();
@@ -4477,7 +4498,8 @@ impl Encounters {
             // A disk change: a separated copy changed by another program ends its result.
             self.refresh_separations();
             self.refreshing = true;
-            self.start_load(ctx, active, campaigns.modules().to_vec());
+            self.take_inputs(campaigns.all(), campaigns.modules());
+            self.start_read(ctx);
         }
     }
     /// Keep the snapshot current. The shell calls this every frame.
@@ -4516,6 +4538,8 @@ impl Encounters {
         if self.hold_reads {
             return;
         }
+        // Every read starts from the app's campaign as it is now (a new D&D Beyond link).
+        self.take_inputs(campaigns.all(), campaigns.modules());
         // A run restored at startup comes before the first load. With nothing loaded,
         // there is nothing a load could drop, so it does not wait for the run to close.
         if let Some(active) = campaigns.active_campaign()
@@ -4534,9 +4558,7 @@ impl Encounters {
                     // new.
                     self.pending = None;
                     self.read_from = None;
-                    if let Some(active) = self.active.clone() {
-                        self.start_load(ctx, active, campaigns.modules().to_vec());
-                    }
+                    self.start_read(ctx);
                 }
                 Ok(result) => {
                     self.pending = None;
@@ -4624,8 +4646,6 @@ impl Encounters {
         draft.reveal_group |= groups_saved;
         match outcome {
             Ok(()) => {
-                // Whether or not a list is shown yet: a read in flight is older.
-                self.writes += 1;
                 self.saved = true;
                 self.error = None;
                 self.message = Some("Encounter saved.".into());
@@ -4681,7 +4701,8 @@ impl Encounters {
         }
         if groups_saved {
             self.refreshing = true;
-            self.start_load(ctx, active.clone(), modules.to_vec());
+            self.take_inputs(std::slice::from_ref(active), modules);
+            self.start_read(ctx);
         }
     }
     /// Make the creature on this row the campaign's own: a copy, swapped in, and open beside
@@ -4996,6 +5017,7 @@ impl Encounters {
         if run.untouched_setup()
             && let Some(path) = run.path()
         {
+            splat_campaign::content_writes::note();
             let _ = fs::remove_file(path);
         }
         self.run = None;
@@ -5023,9 +5045,6 @@ impl Encounters {
         self.reload_snapshot(active, modules);
     }
     pub fn read_runs_again(&mut self, active: &Campaign) {
-        // A run was closed, ended, deleted or brought back: a read in flight is older, also
-        // the first one, before any list is shown.
-        self.note_write();
         let Some(mut s) = self.snapshot.take() else {
             return;
         };
@@ -5039,15 +5058,10 @@ impl Encounters {
         self.snapshot = Some(s);
     }
 
-    /// A write this page made that the list shows: a read in flight began before it.
-    pub(super) fn note_write(&mut self) {
-        self.writes += 1;
-    }
-
     /// The read in flight began after every write this page made, for the open campaign.
     fn read_is_current(&self) -> bool {
         self.read_from.as_ref().is_some_and(|stamp| {
-            stamp.writes == self.writes
+            stamp.writes == splat_campaign::content_writes::count()
                 && self.active.as_ref().is_some_and(|active| {
                     (active.id, &active.path) == (stamp.campaign.0, &stamp.campaign.1)
                 })
@@ -6260,6 +6274,43 @@ mod tests {
             restored.snapshot.is_none(),
             "the first campaign's list does not land in the open campaign"
         );
+
+        // Re-check finding 1: the campaign is linked to D&D Beyond while a read is in flight.
+        // A write drops that read; its replacement reads with the app's campaign as it is now
+        // (the new link), so a party sheet of that link is the party's.
+        let linked_dir = tempfile::tempdir().unwrap();
+        let linked = campaign(linked_dir.path());
+        let local = Campaign {
+            dndbeyond_campaign_id: None,
+            ..linked.clone()
+        };
+        creature(linked_dir.path(), "Iselle Marrowind", true);
+        let mut campaigns =
+            crate::campaigns::Campaigns::open_at(linked_dir.path().join("settings.json"));
+        campaigns.open_for_test(&linked);
+        let mut page = Encounters {
+            active: Some(local.clone()),
+            ..Default::default()
+        };
+        let older = Snapshot::load(&local, &[]);
+        let (tx, rx) = mpsc::channel();
+        page.hold_read(rx);
+        splat_campaign::content_writes::note();
+        tx.send(older).unwrap();
+        page.poll(&StateContext::new(), &campaigns);
+        assert!(
+            page.snapshot.is_none(),
+            "the read begun before the write is dropped"
+        );
+        page.wait_for_load();
+        page.poll(&StateContext::new(), &campaigns);
+        let party = page.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .creatures
+                .iter()
+                .any(|creature| creature.name == "Iselle Marrowind" && creature.party)
+        });
+        assert!(party, "the replacement read knows the linked party");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 use splat_content::content;
 
 pub mod campaign;
+pub mod content_writes;
 pub mod encounter_run;
 pub mod file_batch;
 pub mod folder_check;

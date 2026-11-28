@@ -210,6 +210,7 @@ impl DeletedRun {
         let saved_at = fs::metadata(&info.path)
             .and_then(|metadata| metadata.modified())
             .ok();
+        splat_campaign::content_writes::note();
         fs::remove_file(&info.path).map_err(|e| e.to_string())?;
         Ok(Self {
             path: info.path.clone(),
