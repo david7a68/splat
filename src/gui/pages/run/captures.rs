@@ -420,6 +420,44 @@ fn run_rolls() {
     shell.press("escape");
     shell.press("escape");
 
+    // With Lookup open the actions are compact chips over the dock: Shift and Ctrl on a chip
+    // arm its attack as they do on a tile.
+    on_run(&mut shell, Run::disarm);
+    select(&mut shell, ATTACKER);
+    open_lookup(&mut shell);
+    for (keys, mode) in [
+        (
+            gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            crate::rolls::Mode::Advantage,
+        ),
+        (
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            crate::rolls::Mode::Disadvantage,
+        ),
+    ] {
+        let chip = bounds_starting(&mut shell, "id:run-compact-");
+        shell.click_at_with(chip.center(), keys);
+        assert_eq!(
+            with_run(&mut shell, |run| run
+                .armed
+                .as_ref()
+                .map(|armed| (armed.actor, armed.mode))),
+            Some((index(&mut shell, ATTACKER), mode)),
+            "the compact Bite reads {keys:?}"
+        );
+        on_run(&mut shell, Run::disarm);
+    }
+    shell.press("escape");
+    if shell.read(|root| root.app.lookup.open) {
+        shell.press("escape");
+    }
+
     // 11: outside a run, a tile previews its attack and damage.
     library_entry(&mut shell, "Cinder Wolf");
     click_starting(&mut shell, "Bite");

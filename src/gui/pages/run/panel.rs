@@ -738,16 +738,8 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .children(facts.map(|facts| kit::text(Type::Small, c.muted, facts)))
             .on_click(
                 cx.listener(move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
+                    let mode = held_mode(&link, event, cx);
                     if let Some(run) = root.app.encounters.run_mut() {
-                        let modifiers = event.modifiers();
-                        let d20 = matches!(link, splat::content::dice_text::RollLink::D20 { .. });
-                        let mode = if d20 && modifiers.shift {
-                            Mode::Advantage
-                        } else if d20 && modifiers.secondary(cx) {
-                            Mode::Disadvantage
-                        } else {
-                            Mode::Normal
-                        };
                         run.roll_link(Ask {
                             link: link.clone(),
                             occurrence,
@@ -767,6 +759,24 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
         }
     }
     column.into_any_element()
+}
+
+/// How a press on a sheet's tile or a compact chip rolls its d20: Shift for advantage, Ctrl
+/// (Cmd) for disadvantage, as a reader's tile does. The one rule for both.
+fn held_mode(
+    link: &splat::content::dice_text::RollLink,
+    event: &ClickEvent,
+    cx: &gpui::App,
+) -> Mode {
+    let modifiers = event.modifiers();
+    let d20 = matches!(link, splat::content::dice_text::RollLink::D20 { .. });
+    if d20 && modifiers.shift {
+        Mode::Advantage
+    } else if d20 && modifiers.secondary(cx) {
+        Mode::Disadvantage
+    } else {
+        Mode::Normal
+    }
 }
 
 /// The tile's title: the action's name, without its numbers.
@@ -855,16 +865,22 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
             .density(Density::Read)
             .selected(marked)
             .hint(chip.text.clone())
-            .on_click(on_run(cx, move |run| {
-                run.roll_link(Ask {
-                    link: link.clone(),
-                    occurrence,
-                    mode: Mode::Normal,
-                    roller: Some(row),
-                    entry: entry.clone(),
-                    inspired: false,
-                });
-            })),
+            .on_click(cx.listener(
+                move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
+                    let mode = held_mode(&link, event, cx);
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        run.roll_link(Ask {
+                            link: link.clone(),
+                            occurrence,
+                            mode,
+                            roller: Some(row),
+                            entry: entry.clone(),
+                            inspired: false,
+                        });
+                    }
+                    cx.notify();
+                },
+            )),
         );
     }
     line.into_any_element()
