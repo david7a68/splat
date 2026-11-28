@@ -412,7 +412,7 @@ fn run_rolls() {
         shown
             .iter()
             .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
-        "a new roll's menu opens: {:?}",
+        "a new roll’s menu opens: {:?}",
         shown.iter().map(|(words, _)| words).collect::<Vec<_>>()
     );
     assert!(
