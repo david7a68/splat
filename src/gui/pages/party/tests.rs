@@ -222,20 +222,29 @@ fn party_sync_editor() {
     shell.click("More sheet pages");
     shell.click("Background");
     assert_eq!(shell.read(|root| root.pages.party.page), 5);
-    // Assistive technology hears the chosen page: the trigger's accessible name says it, and
-    // the menu's item is checked.
+    // The chosen page in the menu: the trigger's name (its accessible name) says it, and the
+    // menu item's checked value, which kit::MenuItem makes both its painted mark and its
+    // accessible state from, is Background's alone. The accessibility tree itself is not
+    // tested: the headless window builds none.
     let more = shell
         .bounds("More sheet pages, Background chosen")
         .expect("the trigger names the chosen page");
     shell.click("More sheet pages, Background chosen");
-    assert!(
-        shell.bounds("Background (checked)").is_some(),
-        "the chosen page's item is checked"
+    let checked = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.ends_with(" (checked)"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        checked(),
+        vec!["Background (checked)".to_owned()],
+        "only the chosen page's item is checked"
     );
     shell.click("Overview");
     shell.click("More sheet pages");
     assert!(
-        shell.bounds("Background (checked)").is_none() && shell.bounds("Background").is_some(),
+        checked().is_empty() && shell.bounds("Background").is_some(),
         "back on Overview, no item in the menu is checked"
     );
     shell.press("escape");
