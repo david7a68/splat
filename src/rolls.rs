@@ -309,6 +309,44 @@ impl Rolled {
         }
     }
 
+    /// Each piece's dice as they fell, then the flat part: `2d20kh1 6, 13 + 4`. A die that did
+    /// not count is in brackets (egui struck it through; a GPUI hover is plain text).
+    pub fn parts_words(&self) -> String {
+        let mut words = String::new();
+        for (at, piece) in self.pieces.iter().enumerate() {
+            if at > 0 {
+                words.push_str(" · ");
+            }
+            words.push_str(&format!("{} ", piece.label));
+            for (index, (face, gone)) in piece.faces.iter().enumerate() {
+                if index > 0 {
+                    words.push_str(", ");
+                }
+                if *gone {
+                    words.push_str(&format!("({face})"));
+                } else {
+                    words.push_str(&face.to_string());
+                }
+            }
+        }
+        if self.flat != 0 {
+            words.push_str(&format!(" {}", signed_spaced(self.flat)));
+        }
+        words
+    }
+
+    /// `+5 (changed from +4)`: a run change in the flat part, with the printed bonus it
+    /// replaced.
+    pub fn changed_words(&self) -> Option<String> {
+        self.changed_from.map(|printed| {
+            format!(
+                "{} (changed from {})",
+                design::signed(self.flat),
+                design::signed(printed)
+            )
+        })
+    }
+
     /// The Log line.
     pub fn line(&self) -> String {
         let faces: Vec<i64> = self
@@ -1216,7 +1254,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rolled.total, 25);
+        assert_eq!(rolled.changed_words().unwrap(), "+5 (changed from +4)");
         assert_eq!(rolled.natural_words(), Some("Natural 20"));
+        // The result line's total says its dice and the change in its hover (egui's
+        // `outcome_line`), its name is the Log's words, and the natural words follow it.
+        let parts = plain::outcome_parts(&Outcome {
+            link: attack(),
+            first: Some(rolled.clone()),
+            damage: None,
+        });
+        let words: Vec<&str> = parts.iter().map(|part| part.words.as_str()).collect();
+        assert_eq!(words, ["25 to hit", "Natural 20"]);
+        assert_eq!(parts[0].name.as_deref(), Some(rolled.line().as_str()));
+        let hover = parts[0].hover.clone().unwrap();
+        assert!(
+            hover.contains("20") && hover.ends_with("\n+5 (changed from +4)"),
+            "{hover}"
+        );
     }
 
     #[test]
@@ -1578,6 +1632,54 @@ pub mod plain {
     /// A press on one of the armed action's follow-up buttons.
     pub fn send_armed_action(ctx: &StateContext, action: ArmedAction) {
         ctx.set(ARMED_ACTION, action);
+    }
+
+    /// One part of a preview's result line: its words and, for a total, its name (the Log's
+    /// words) and hover (its dice, then a run change and what it replaced).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct PreviewPart {
+        pub words: String,
+        pub name: Option<String>,
+        pub hover: Option<String>,
+    }
+
+    /// Outside a run, the last preview's result line under the tiles that rolled it, as
+    /// egui's `outcome_line`: each total with its dice in hover, then its natural words.
+    pub fn preview_parts(
+        ctx: &StateContext,
+        entry: &str,
+        links: &[&RollLink],
+    ) -> Option<Vec<PreviewPart>> {
+        if roller(ctx).is_some() {
+            return None;
+        }
+        let outcome = preview_outcome(ctx, entry).filter(|o| links.contains(&&o.link))?;
+        Some(outcome_parts(&outcome))
+    }
+
+    /// An outcome's result line (`preview_parts`).
+    pub fn outcome_parts(outcome: &Outcome) -> Vec<PreviewPart> {
+        let mut parts = Vec::new();
+        for rolled in [&outcome.first, &outcome.damage].into_iter().flatten() {
+            let mut hover = rolled.parts_words();
+            if let Some(changed) = rolled.changed_words() {
+                hover.push('\n');
+                hover.push_str(&changed);
+            }
+            parts.push(PreviewPart {
+                words: rolled.headline(),
+                name: Some(rolled.line()),
+                hover: Some(hover),
+            });
+            if let Some(words) = rolled.natural_words() {
+                parts.push(PreviewPart {
+                    words: words.to_owned(),
+                    name: None,
+                    hover: None,
+                });
+            }
+        }
+        parts
     }
 
     /// Outside a run, the last preview's result under the tiles that rolled it: its totals,
