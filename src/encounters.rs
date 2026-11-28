@@ -4729,6 +4729,7 @@ impl Encounters {
                 // Every new snapshot, however it was read, says the same about the run folder.
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
+                self.note_run_facts();
             }
             Err(e) => {
                 self.forget_ready_lines();
@@ -4991,6 +4992,9 @@ impl Encounters {
         s.take_run_list(read, missing);
         self.note_run_folder(&mut s);
         self.snapshot = Some(s);
+        // The new list is read now, between polls: its revision is published now too, so what
+        // keeps a copy by it (the Session plan's saved runs) never draws the old list.
+        self.note_run_facts();
     }
 
     fn start_blocked(&self) -> Option<&'static str> {

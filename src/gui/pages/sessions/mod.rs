@@ -18,7 +18,7 @@ mod templates;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::Splat;
+use crate::encounter_run::SavedRunInfo;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
 use crate::sessions::page::{Plan, Sessions};
@@ -50,6 +50,48 @@ pub struct State {
     /// The plan's Add menus (Fight, Group) were open last frame: a search takes the keyboard
     /// as its menu opens.
     pub(super) add_menu_open: [bool; 2],
+    /// The campaign's saved runs as the plan reads them, kept while they and the open run's
+    /// facts stay the same (`with_plan`).
+    saved_runs: Option<(SavedRunsKey, std::rc::Rc<Vec<SavedRunInfo>>)>,
+}
+
+/// What the plan's copy of the saved runs follows: the run list's revision, and the open run's
+/// facts as the list shows them (its words change with each round).
+#[derive(PartialEq)]
+struct SavedRunsKey {
+    revision: crate::design::memo::Revision,
+    open: Option<OpenRunKey>,
+}
+
+/// The open run's facts that its row in the saved runs shows.
+type OpenRunKey = (
+    std::path::PathBuf,
+    Option<uuid::Uuid>,
+    String,
+    String,
+    crate::encounter_run::Standing,
+    bool,
+    Option<u64>,
+    Vec<String>,
+);
+
+fn open_run_key(run: &SavedRunInfo) -> OpenRunKey {
+    (
+        run.path.clone(),
+        run.id,
+        run.encounter.clone(),
+        run.label.clone(),
+        run.standing,
+        run.setup,
+        run.saved_at,
+        run.unsent.clone(),
+    )
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times the plan copied the campaign's saved runs (tests).
+    pub(super) static SAVED_RUNS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Once, when the root is built.
@@ -72,26 +114,44 @@ pub(super) fn page_width(root: &SplatRoot, window: &Window) -> Pixels {
 }
 
 /// Run `act` with the page's state and what the rest of the app tells it about fights
-/// (`sessions::page::Plan`). `None` without a campaign.
+/// (`sessions::page::Plan`). `None` without a campaign. A frame calls it from each part that
+/// reads the plan, so the inputs are cheap to make: the saved runs are copied only when their
+/// list or the open run changes (egui made the inputs once a frame).
 pub(super) fn with_plan<R>(
-    app: &mut Splat,
+    root: &mut SplatRoot,
     act: impl FnOnce(&mut Sessions, &ProcessingSettings, &mut Book, &Plan<'_>) -> R,
 ) -> Option<R> {
+    let app = &mut root.app;
     let campaign = app.campaigns.active_campaign()?.clone();
     let kept = app.encounters.plan_kept();
     let (fights, groups) = (&kept.fights, &kept.groups);
     let fights_revision = app.encounters.plan_fights_revision();
-    let saved_runs = app.encounters.saved_runs();
     let saved_runs_revision = app.encounters.saved_runs_revision();
     let encounters = &app.encounters;
+    let live = encounters
+        .run()
+        .and_then(crate::encounter_run::Run::live_info);
+    let key = SavedRunsKey {
+        revision: saved_runs_revision,
+        open: live.as_ref().map(open_run_key),
+    };
+    let kept_runs = &mut root.pages.sessions.saved_runs;
+    let saved_runs = match kept_runs {
+        Some((was, runs)) if *was == key => runs.clone(),
+        _ => {
+            #[cfg(test)]
+            SAVED_RUNS_COPIED.with(|copied| copied.set(copied.get() + 1));
+            let runs = std::rc::Rc::new(encounters.saved_runs());
+            *kept_runs = Some((key, runs.clone()));
+            runs
+        }
+    };
     let blocked = encounters.plan_blocked();
     let group_blocked = encounters.plan_group_blocked();
     let group_open = encounters.group_open_in_plan();
     let arrivals_open = encounters.run_takes_arrivals();
     let run_directory = encounters.run_directory(&campaign);
-    let open_state = encounters
-        .run()
-        .and_then(crate::encounter_run::Run::live_info)
+    let open_state = live
         .map(|run| crate::encounters::run_state_word(&run, false))
         .unwrap_or_default();
     // The group editor in the plan is the Encounters page area's view; the GPUI plan draws its

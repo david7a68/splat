@@ -298,6 +298,35 @@ fn plain_evening_states() {
         &mut shell,
         "plain-evening__04-session-last: played fight log__1200x800",
     );
+    // `Add rewards` writes the block under `Loot and rewards`, and the note beside the plan
+    // shows it: its caret goes to the block's last line (review 2, finding 4).
+    if shell.read(|root| root.app.sessions.gv_reading_note()) {
+        shell.click("id:session-read-toggle");
+    }
+    let rewards = first_target(&mut shell, "Add rewards: ");
+    shell.click(&rewards);
+    let words = note_words(&mut shell);
+    let heading = words
+        .find("## Loot and rewards")
+        .expect("the rewards heading");
+    let caret = shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        root.pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, false))
+            .map(|handle| handle.selection(cx))
+    });
+    let caret = caret.expect("the note's editor").end;
+    let block = &words[heading..caret];
+    let fight = rewards.trim_start_matches("Add rewards: ");
+    assert!(
+        caret > heading
+            && block.contains(&format!("|{fight}]]"))
+            && words[caret..].starts_with('\n'),
+        "the caret {caret} ends the block's last line under the heading at {heading}: {block:?}"
+    );
     new_session(&mut shell, "The Shrine");
     assert!(
         selected_label(&mut shell).is_some_and(|label| label.ends_with("The Shrine")),
@@ -347,7 +376,7 @@ fn plan_scenes_and_their_fold() {
         // four rows under it.
         let (count, scene) = shell.update(|root, _, _| {
             let index = root.app.lookup.index();
-            super::with_plan(&mut root.app, |sessions, _, book, plan| {
+            super::with_plan(root, |sessions, _, book, plan| {
                 let view = sessions.gv_plan(book, plan, index.as_deref());
                 let scene = view.rows.iter().find_map(|row| match row {
                     crate::sessions::page::gpui_facade::PlanRow::Scene(scene)
@@ -370,7 +399,7 @@ fn plan_scenes_and_their_fold() {
         let folded = |shell: &mut Shell| {
             shell.update(|root, _, _| {
                 let index = root.app.lookup.index();
-                super::with_plan(&mut root.app, |sessions, _, book, plan| {
+                super::with_plan(root, |sessions, _, book, plan| {
                     sessions.gv_plan(book, plan, index.as_deref()).fold
                 })
                 .flatten()
@@ -623,10 +652,15 @@ fn session_carry_over_offered() {
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
-        &words.replace(
-            "## What happened\n",
-            "## What happened\n\nHobb the miller says the toll collectors have not been paid.\n",
-        ),
+        &words
+            .replace(
+                "## What happened\n",
+                "## What happened\n\nHobb the miller says the toll collectors have not been paid.\n\nThe ferry waits under [[Bridge Ambush]] at dawn.\n",
+            )
+            .replace(
+                "## Open threads\n",
+                "## Open threads\n\n- [ ] Who burned the ropes?\n",
+            ),
     );
     shell.update(|root, _, _| root.app.sessions.flush());
     new_session(&mut shell, "The Crossing");
@@ -656,6 +690,67 @@ fn session_carry_over_offered() {
         carry.left() <= after + px(2.0),
         "Carry over follows the preview: at {:?}, the words end at {after:?}",
         carry.left()
+    );
+    // The DM's own recap names a session that is not there, and the notes embed the last
+    // session's What happened by its link. Read draws the embed under `From <session>`, and
+    // offers nothing that rewrites the DM's own recap.
+    let last = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == "The Road to the Burning Shrine")
+                .map(crate::sessions::Note::link)
+        })
+        .expect("the last session");
+    // The DM's own recap names a session that is not there. Carry over, pressed, keeps it.
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &words.replace(
+            "## Recap of last time\n",
+            "## Recap of last time\n\n![[My missing session#What happened]]\n",
+        ),
+    );
+    shell.click("Carry over");
+    let carried = note_words(&mut shell);
+    assert!(
+        carried.contains("![[My missing session#What happened]]")
+            && carried.contains("Who burned the ropes?"),
+        "Carry over carries the thread and keeps the DM's own recap: {carried:?}"
+    );
+    // The notes embed the last session's What happened by its link. Read draws the embed under
+    // `From <session>`, its own words too, and offers nothing that rewrites the DM's recap.
+    set_note(
+        &mut shell,
+        &carried.replace(
+            "## What happened\n",
+            &format!("## What happened\n\n![[{last}#What happened]]\n"),
+        ),
+    );
+    shell.update(|root, _, _| root.app.sessions.flush());
+    // Read finds the embedded notes through Lookup's index, a background read: wait on its
+    // result, not a clock.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    shell.click("id:session-read-toggle");
+    let names = crate::gui::kit::probe::names();
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("id:session-read-") && name.ends_with("-from")),
+        "Read draws the embed under its session's link: {names:?}"
+    );
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("The ferry waits under")),
+        "Read draws the embedded words: {names:?}"
+    );
+    assert!(
+        shell.bounds("Update the link").is_none(),
+        "nothing offers to rewrite the DM's own recap"
     );
 }
 
@@ -807,11 +902,124 @@ fn note_typing_saves_at_ctrl_s() {
         before,
         "the capture wrote nothing"
     );
+    // The DM's Ctrl+S is the retry: it alone writes the words, before anything else is typed.
+    shell.press("ctrl-s");
+    assert!(
+        shell.read(|root| matches!(
+            root.app.sessions.gv_draft_state(),
+            Some(crate::sessions::DraftState::Saved | crate::sessions::DraftState::Clean)
+        )),
+        "the retry saved the note"
+    );
+    let retried = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(
+        retried != before && retried.contains("Ogre arrives.!"),
+        "the retry wrote the words: {retried:?}"
+    );
+    // The last letters, then Ctrl+S, as separate events with no settle and no task run between
+    // (`type_then_press_unsettled`): the file has those letters. A draw can still come between
+    // them, so a field that waits for the next draw is not tested here.
+    shell.type_then_press_unsettled(" Last words before the save.", "ctrl-s");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(
+        file.contains("Wolves at the ford.") && file.contains("Last words before the save."),
+        "Ctrl+S right after the last letters saved them: {file:?}"
+    );
+    // The DM selects from inside "tower" through "noon"; outside Splat, "red tower" becomes
+    // "mill". The clean note follows the file, and the selection, which the change touched,
+    // becomes a caret at the change's end: the next key erases nothing above it.
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &words.replace(
+            "## What happened\n",
+            "## What happened\n\nThe café was shut.\n\nThe scout reached the red tower at noon.\n",
+        ),
+    );
+    shell.press("ctrl-s");
+    let body = note_words(&mut shell);
+    let from = body.find("ower at noon").expect("the sentence");
+    let to = body.find(" at noon.").expect("the sentence") + " at noon".len();
+    shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, false))
+            .cloned();
+        let handle = handle.expect("the note's editor");
+        handle.select(from..to, cx);
+    });
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    std::fs::write(&path, file.replace("red tower", "mill")).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.type_text("X");
     shell.press("ctrl-s");
     let file = std::fs::read_to_string(&path).expect("the note's file");
     assert!(
-        file.contains("Wolves at the ford."),
-        "Ctrl+S saved the typed words"
+        file.contains("# Session 1: Ash on the Road\n")
+            && file
+                .contains("## What happened\n\nThe café was shut.\n\nThe scout reached the mill")
+            && file.contains("Wolves at the ford."),
+        "the next key erased nothing above the change: {file:?}"
+    );
+    // An input method composes two letters after "The café was shut."; outside Splat a line
+    // goes in above, under the recap. The clean note follows the file while the composition is
+    // open (no change event yet: the input's live words hold the marked letters), then the
+    // letters are committed.
+    shell.press("ctrl-s");
+    let body = note_words(&mut shell);
+    let at = body.find("The café was shut.").expect("the sentence") + "The café was shut.".len();
+    shell.update(|root, window, cx| {
+        let session = root.app.sessions.gv_selected();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, false))
+            .cloned();
+        let handle = handle.expect("the note's editor");
+        handle.set_caret(at, cx);
+        handle.compose("qz", window, cx);
+    });
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    std::fs::write(
+        &path,
+        file.replace(
+            "## Recap of last time\n",
+            "## Recap of last time\n\nRain all week.\n",
+        ),
+    )
+    .expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.update(|root, window, cx| {
+        let session = root.app.sessions.gv_selected();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, false))
+            .cloned();
+        handle.expect("the note's editor").commit("qz", window, cx);
+    });
+    shell.press("ctrl-s");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(
+        file.contains("---\n# Session 1: Ash on the Road\n")
+            && file.contains("## Recap of last time\n\nRain all week.\n")
+            && file.contains("## What happened\n\nThe café was shut.qz\n"),
+        "the committed letters are where the DM composed them, the outside line and the heading \
+         stay: {file:?}"
     );
 }
 
@@ -870,6 +1078,49 @@ fn plan_add_and_undo() {
         before,
         "the footer's Undo takes the added event back"
     );
+    // A run list read again at once (a plan's Delete or its Undo reads it before the next
+    // poll) reaches the plan in the same frame: its kept copy is not the old list.
+    shell.update(|root, _, _| {
+        let campaign = root
+            .app
+            .campaigns
+            .active_campaign()
+            .expect("a campaign")
+            .clone();
+        let paths = |root: &mut crate::gui::SplatRoot| {
+            super::with_plan(root, |_, _, _, plan| {
+                plan.saved_runs
+                    .iter()
+                    .map(|run| run.path.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+        };
+        let before = paths(root);
+        let run = before.first().expect("the campaign's saved run").clone();
+        let aside = campaign.path.join("Run kept aside.json");
+        std::fs::rename(&run, &aside).expect("the run moved aside");
+        root.app.encounters.read_runs_again(&campaign);
+        assert!(
+            !paths(root).contains(&run),
+            "the first plan after the list was read again has no deleted run"
+        );
+        std::fs::rename(&aside, &run).expect("the run back");
+        root.app.encounters.read_runs_again(&campaign);
+        assert!(
+            paths(root).contains(&run),
+            "the first plan after the list was read again has the restored run"
+        );
+    });
+    // A quiet frame of the Session page copies no saved runs: the plan's inputs are made from
+    // what the last frame kept, however many parts read the plan.
+    super::SAVED_RUNS_COPIED.with(|copied| copied.set(0));
+    shell.update(|_, _, cx| cx.notify());
+    assert_eq!(
+        super::SAVED_RUNS_COPIED.with(std::cell::Cell::get),
+        0,
+        "a quiet frame copied the saved runs"
+    );
 }
 
 /// A scene typed in the Scene field becomes a plan row; ticking it marks it done in the note.
@@ -905,7 +1156,7 @@ fn plan_scene_add_and_tick() {
         shell.update(|root, _, cx| {
             let ctx = root.ctx.clone();
             let index = root.app.lookup.index();
-            super::with_plan(&mut root.app, |sessions, _, book, plan| {
+            super::with_plan(root, |sessions, _, book, plan| {
                 let view = sessions.gv_plan(book, plan, index.as_deref());
                 let line = view.rows.iter().find_map(|row| match row {
                     crate::sessions::page::gpui_facade::PlanRow::Scene(scene)
@@ -1011,6 +1262,38 @@ fn template_delete_and_undo() {
         names(&mut shell).contains(&"Downtime".to_owned()),
         "Undo delete brings the template back"
     );
+    // Ctrl+S saves the template's words, and nothing saves while a modal is open over the app
+    // (here the template's menu, which the root counts as one).
+    let path = shell
+        .update(|root, _, _| root.app.sessions.gv_template())
+        .and_then(|view| view.file.map(|(path, ..)| path))
+        .expect("the template's file");
+    let file = || std::fs::read_to_string(&path).expect("the template's file");
+    shell.click("Template text");
+    shell.press("ctrl-end");
+    shell.type_text("Rest days.");
+    shell.click("id:template-more-button");
+    assert!(
+        shell.update(|root, _, cx| root.modal_open(cx)),
+        "the menu is open"
+    );
+    shell.press("ctrl-s");
+    assert!(
+        !file().contains("Rest days."),
+        "nothing saves under a modal"
+    );
+    shell.press("escape");
+    // The last letters, then Ctrl+S, as separate events with no settle and no task run between
+    // (`type_then_press_unsettled`): the file has those letters. A draw can still come between
+    // them, so a field that waits for the next draw is not tested here.
+    shell.click("Template text");
+    shell.press("ctrl-end");
+    shell.type_then_press_unsettled(" Market day.", "ctrl-s");
+    assert!(
+        file().contains("Rest days. Market day."),
+        "Ctrl+S right after the last letters saved them: {:?}",
+        file()
+    );
 }
 
 /// Ctrl+J opens the notes panel beside another page, with the note's slice from What happened;
@@ -1053,6 +1336,76 @@ fn notes_panel_beside_another_page() {
         after, before,
         "the panel's Undo history stays under the own write"
     );
+    // The DM selects "bell" in the panel. Lookup covers the notes, and the program writes
+    // rewards under `Loot and rewards`, after the selection. Lookup closes, the notes come back
+    // with "bell" still selected, and the DM types over it with no click: the word is gone, its
+    // neighbours, the heading and the rewards stay.
+    shell.click("Note text");
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &words.replace("## What happened\n", "## What happened\n\nThe bell rang.\n"),
+    );
+    let bell = |root: &mut crate::gui::SplatRoot| {
+        let panel = root.app.sessions.gv_note_words(true).unwrap_or_default();
+        let at = panel.find("bell rang.").expect("the sentence");
+        at..at + "bell".len()
+    };
+    shell.update(|root, window, cx| {
+        let session = root.app.sessions.gv_selected();
+        let range = bell(root);
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, true))
+            .cloned();
+        let handle = handle.expect("the panel's editor");
+        handle.focus(window, cx);
+        handle.select(range, cx);
+    });
+    shell.press("ctrl-k");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Lookup covers the notes"
+    );
+    let words = note_words(&mut shell);
+    let rewards = "## Loot and rewards\n\n- [[Timeline#^t-test|Bridge]]\n  - 30 gp\n";
+    set_note(&mut shell, &words.replace("## Loot and rewards\n", rewards));
+    shell.press("escape");
+    assert!(
+        shell.read(|root| !root.app.lookup.open && root.app.sessions.notes_open),
+        "the notes come back"
+    );
+    let (selected, wanted) = shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, true))
+            .cloned();
+        let selected = handle.expect("the panel's editor").selected(cx).0;
+        (selected, bell(root))
+    });
+    assert_eq!(
+        selected, wanted,
+        "the selection is kept: the write did not touch it"
+    );
+    shell.type_text("gong");
+    shell.press("ctrl-s");
+    let path = shell
+        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .expect("the note");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(
+        file.contains("## What happened\n\nThe gong rang.\n")
+            && !file.contains("bell")
+            && file.contains(rewards),
+        "the typed word replaced the selection; the rest stays: {file:?}"
+    );
     // The file changes under the draft: the panel shows the comparison, not an editor.
     shell.update(|root, _, cx| {
         root.app.sessions.simulate_conflict();
@@ -1075,6 +1428,13 @@ fn notes_panel_beside_another_page() {
 #[test]
 fn slash_menu_in_the_note() {
     let mut shell = Shell::new("session-slash", Seed::Campaign);
+    // A plain note with a heading, which the `/` search can link (egui's `Verori`).
+    shell.update(|root, _, _| {
+        let dir = root.app.campaigns.active_campaign().unwrap().path.clone();
+        std::fs::create_dir_all(dir.join("Powers")).unwrap();
+        std::fs::write(dir.join("Powers/Verori.md"), "# Verori\n\n## Culture\n").unwrap();
+        root.app.lookup.refresh();
+    });
     shell.click("Session");
     new_session(&mut shell, TITLE);
     shell.click("Note text");
@@ -1202,6 +1562,25 @@ fn slash_menu_in_the_note() {
         words.ends_with("today x"),
         "no link, the words go on: {words:?}"
     );
+    // A heading in a note is a result too, and links to its place in that note.
+    shell.type_text(" /se");
+    shell.press("enter");
+    shell.type_text("culture");
+    let heading = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.contains("Culture"))
+        .unwrap_or_else(|| {
+            panic!(
+                "the search lists the heading: {:?}",
+                crate::gui::kit::probe::names()
+            )
+        });
+    shell.click(&heading);
+    let words = note_words(&mut shell);
+    assert!(
+        words.ends_with("today x [[Verori#Culture]]"),
+        "the heading's link takes the / place: {words:?}"
+    );
     // Generate NPC: Enter saves the NPC to the World and links it; the note goes on after it.
     let npcs = shell.read(|root| {
         root.app
@@ -1223,8 +1602,46 @@ fn slash_menu_in_the_note() {
     shell.type_text(" joined");
     let words = note_words(&mut shell);
     assert!(
-        words.ends_with("]] joined") && words.contains("x [["),
+        words.ends_with("]] joined") && words.contains("Culture]] [["),
         "the NPC's link takes the / place: {words:?}"
+    );
+    // Shift+Enter never chooses a command: the line ends and the menu goes.
+    shell.type_text(" /se");
+    shell.press("shift-enter");
+    assert!(
+        shell.read(|root| root.pages.sessions.note.slash.is_none()),
+        "Shift+Enter closes the menu"
+    );
+    let words = note_words(&mut shell);
+    assert!(
+        words.ends_with("joined /se\n"),
+        "Shift+Enter ends the line and chooses nothing: {words:?}"
+    );
+    // Words typed and taken out before a command come back with Ctrl+Z after it: the
+    // command's own change keeps the note's Undo history.
+    shell.type_text("lost");
+    shell.press("backspace backspace backspace backspace");
+    shell.type_text("/gen");
+    shell.press("enter");
+    assert!(shell.bounds("Save to World").is_some(), "the NPC card");
+    shell.press("escape");
+    let words = note_words(&mut shell);
+    assert!(
+        words.ends_with("joined /se\n"),
+        "Escape leaves no command words: {words:?}"
+    );
+    let mut undone = Vec::new();
+    while undone.len() < 8 && !note_words(&mut shell).ends_with("/se\nlost") {
+        shell.press("ctrl-z");
+        undone.push(note_words(&mut shell));
+    }
+    assert!(
+        note_words(&mut shell).ends_with("/se\nlost"),
+        "Ctrl+Z after a command brings back the words typed before it: {:?}",
+        undone
+            .iter()
+            .map(|words| &words[words.len().saturating_sub(20)..])
+            .collect::<Vec<_>>()
     );
 }
 
@@ -1369,7 +1786,7 @@ fn travel_checks_in_the_plan() {
     // Its row says the day it is played on, from the journey's check (W5-D1).
     let day = shell.update(|root, _, _| {
         let index = root.app.lookup.index();
-        super::with_plan(&mut root.app, |sessions, _, book, plan| {
+        super::with_plan(root, |sessions, _, book, plan| {
             sessions
                 .gv_plan(book, plan, index.as_deref())
                 .rows
@@ -1555,8 +1972,25 @@ fn plan_group_assembly() {
     shell.settle();
     shell.click("Edit group Ash Pack");
     assert!(shell.read(|root| root.app.encounters.group_open_in_plan()));
+    // What holds Back, said when it stays open (a flake under full-suite load that no run
+    // here repeated): the drafts that hold it, and the reads still in flight.
+    let holds = |root: &crate::gui::SplatRoot| {
+        use crate::design::{DraftOwner, Unsaved};
+        let page = &root.app.encounters;
+        format!(
+            "group held {}, creature held {}, Encounters read in flight {}",
+            DraftOwner::unsaved(page, Unsaved::Group),
+            DraftOwner::unsaved(page, Unsaved::Creature),
+            page.busy()
+        )
+    };
+    let before = shell.read(holds);
     shell.click("id:group-back");
-    assert!(!shell.read(|root| root.app.encounters.group_open_in_plan()));
+    assert!(
+        !shell.read(|root| root.app.encounters.group_open_in_plan()),
+        "Back closes the saved group. Before Back: {before}. After: {}",
+        shell.read(holds)
+    );
     assert_eq!(shell.read(|root| root.app.page), crate::Page::Sessions);
 }
 
