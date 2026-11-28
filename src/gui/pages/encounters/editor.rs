@@ -508,9 +508,21 @@ fn roster_column(
             "No participants yet. Add the party and creatures from Add participants.",
         ));
     }
-    let _ = window;
+    // The actions stand `L` after the widest row's facts (egui's measured column); spare
+    // width lies after them. Where they do not fit, the facts give way.
+    // Measured again only when the words they are measured from change (a row's name,
+    // facts, mark, change or action), not on every frame (`roster_columns`).
+    let key = roster_columns_key(&roster.rows);
+    let (widest, action) = match root.pages.encounters.roster_columns {
+        Some((kept, widest, action)) if kept == key => (widest, action),
+        _ => {
+            let columns = measure_roster_columns(window, &roster.rows);
+            root.pages.encounters.roster_columns = Some((key, columns.0, columns.1));
+            columns
+        }
+    };
     for row in &roster.rows {
-        column = column.child(roster_row(root, view, row, cx));
+        column = column.child(roster_row(root, view, row, (widest, action), cx));
     }
     for fault in &roster.faults_after {
         column = column.child(kit::Message::new(kit::Tone::Warning, fault.clone()).small());
@@ -770,12 +782,118 @@ fn owned_act(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times the roster's columns were measured (a test of `roster_columns`).
+    pub(super) static COLUMNS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Every word the roster's two columns are measured from, hashed.
+fn roster_columns_key(rows: &[RosterRow]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for row in rows {
+        (row.index, &row.name, row.edit_word).hash(&mut hash);
+        for (words, _, bloodied) in &row.parts {
+            (words, bloodied).hash(&mut hash);
+        }
+        row.missing
+            .as_ref()
+            .map(|(glyph, ..)| *glyph)
+            .hash(&mut hash);
+        row.changed.hash(&mut hash);
+        row.repair.as_ref().map(|(label, _)| *label).hash(&mut hash);
+    }
+    hash.finish()
+}
+
+/// The widest row's facts and the widest action's slot (a quiet button: its words and `S`
+/// each side, `kit::Button`).
+fn measure_roster_columns(window: &Window, rows: &[RosterRow]) -> (Pixels, Pixels) {
+    #[cfg(test)]
+    COLUMNS_MEASURED.with(|made| made.set(made.get() + 1));
+    let widest = rows
+        .iter()
+        .map(|row| facts_width(window, row))
+        .fold(px(0.0), Pixels::max);
+    // Every row reserves the widest action's slot, its action at the slot's end, so each ⋯
+    // stands at one x (egui's reserved slots): `Edit` and `Replace…` end together.
+    let action = rows
+        .iter()
+        .map(|row| {
+            let words = row
+                .repair
+                .as_ref()
+                .map_or(row.edit_word, |(label, _)| *label);
+            kit::measure::width(window, Type::Strong, words) + S * 2.0
+        })
+        .fold(px(0.0), Pixels::max);
+    (widest, action)
+}
+
+/// A row's facts as drawn: its name line, or its second line (its parts with their dots, the
+/// fault's mark before its words, Bloodied's mark, the change's mark and words).
+pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
+    // An icon glyph in the words (the side's mark) is drawn by the icon font: it is measured
+    // in it, the words around it in the text font.
+    let small = |words: &str| {
+        let icon_glyph = |c: char| ('\u{E000}'..='\u{F8FF}').contains(&c);
+        let mut width = px(0.0);
+        let mut run = String::new();
+        let mut in_icon = false;
+        let mut flush = |run: &mut String, icon: bool| {
+            if !run.is_empty() {
+                width += if icon {
+                    kit::measure::icon_width(window, Type::Small, run)
+                } else {
+                    kit::measure::width(window, Type::Small, run)
+                };
+                run.clear();
+            }
+        };
+        for c in words.chars() {
+            if icon_glyph(c) != in_icon {
+                flush(&mut run, in_icon);
+                in_icon = icon_glyph(c);
+            }
+            run.push(c);
+        }
+        flush(&mut run, in_icon);
+        width
+    };
+    let icon = |glyph: &str| kit::measure::icon_width(window, Type::Small, glyph) + XS;
+    let name = kit::measure::width(
+        window,
+        Type::Strong,
+        &format!("{}. {}", row.index + 1, row.name),
+    );
+    // Each part as it is drawn: its words, a dot between two, Bloodied's mark.
+    let mut line = px(0.0);
+    for (at, (words, _, bloodied)) in row.parts.iter().enumerate() {
+        if at > 0 {
+            line += small(" · ");
+        }
+        line += small(words);
+        if *bloodied {
+            line += icon(icons::BLOODIED);
+        }
+    }
+    if let Some((glyph, ..)) = &row.missing {
+        line += icon(glyph);
+    }
+    if let Some(word) = &row.changed {
+        line += small(" · ") + icon(icons::CHANGED) + small(word);
+    }
+    name.max(line) + px(1.0)
+}
+
 /// One roster row: its name and second line, Edit and its menu, and while open its fields and
 /// its Changes, or a missing creature's replacement picker.
 fn roster_row(
     root: &mut SplatRoot,
     view: &EditorView,
     row: &RosterRow,
+    (widest, action_slot): (Pixels, Pixels),
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let c = colors();
@@ -792,9 +910,19 @@ fn roster_row(
         .min_w_0()
         .ty(Type::Small)
         .text_color(c.muted);
+    let fault_at = row
+        .missing
+        .as_ref()
+        .map(|_| row.parts.len().saturating_sub(1));
     for (at, (words, color, bloodied)) in row.parts.iter().enumerate() {
         if at > 0 {
             line = line.child(div().child(" · "));
+        }
+        // A missing creature's fault: its mark before its words (`⚠ Not found. …`).
+        if let (Some(fault), Some((icon, fault_color, _))) = (fault_at, &row.missing)
+            && fault == at
+        {
+            line = line.child(small_icon(icon, crate::gui::theme::color(*fault_color)).mr(XS));
         }
         if *bloodied {
             line = line.child(kit::status(&kit::Status::new(
@@ -809,11 +937,6 @@ fn roster_row(
                     .child(words.clone()),
             );
         }
-    }
-    if let Some((icon, color, _)) = &row.missing {
-        line = line
-            .child(div().child(" · "))
-            .child(small_icon(icon, crate::gui::theme::color(*color)));
     }
     if let Some(word) = &row.changed {
         let open = key.clone();
@@ -836,6 +959,7 @@ fn roster_row(
         .flex()
         .flex_col()
         .flex_1()
+        .max_w(widest)
         .min_w_0()
         .child(kit::text::one_line(
             Type::Strong,
@@ -913,10 +1037,13 @@ fn roster_row(
             .flex()
             .flex_row()
             .items_center()
-            .gap(S)
+            .gap(L)
             .min_h(Density::Glance.row())
             .py(XS)
-            .child(facts)
+            .child(kit::target(
+                facts,
+                format!("Facts of row {}", row.index + 1),
+            ))
             .child(
                 div()
                     .flex()
@@ -924,7 +1051,14 @@ fn roster_row(
                     .flex_none()
                     .items_center()
                     .gap(S)
-                    .child(action)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .justify_end()
+                            .min_w(action_slot)
+                            .child(action),
+                    )
                     .child(row_menu(
                         ElementId::Name(format!("roster-menu:{key}").into()),
                         &row.name,

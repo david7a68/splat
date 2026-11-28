@@ -719,8 +719,11 @@ pub struct Sessions {
     /// sound` shown), with their revision.
     timed_words: TimedWords,
     note_had_focus: bool,
-    /// The caret to bring into view, on the frame after the editor has laid out.
-    caret_to_show: Option<usize>,
+    /// A place the plan wrote to (a rewards block's last line, in characters) for the note's
+    /// editor to show once: the session it was written in and the draft's revision after the
+    /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
+    /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
+    caret_to_show: Option<(Uuid, u64, usize)>,
     /// The Notes panel's slice of the open note (`PanelSlice`).
     panel_slice: Option<PanelSlice>,
     note_scroll_to_top: bool,
@@ -3640,6 +3643,8 @@ impl Sessions {
     /// Open or close the note beside the current page. It opens on the session that new
     /// events go to, because that is the one being played. The caret starts on a fresh line.
     pub fn toggle_notes(&mut self, on_this_page: bool) {
+        // The DM asks for the notes: a rewards jump for the page's note gives way.
+        self.caret_to_show = None;
         // A form open here holds typed words, and it comes first.
         if on_this_page && self.form.is_some() {
             return;
@@ -3669,6 +3674,7 @@ impl Sessions {
 
     /// Back after Lookup, with the caret where it was, on the session being played.
     pub fn notes_come_back(&mut self) {
+        self.caret_to_show = None;
         if self.selected.is_some() && self.current() == self.selected {
             self.notes_open = true;
             self.refocus_note = true;
@@ -4676,6 +4682,11 @@ impl Sessions {
         draft.body.push_str("\nTyped before the outside edit.\n");
         draft.edited();
         draft.save();
+    }
+
+    /// The next poll looks at the disk, as when its interval has passed.
+    pub fn check_disk_now(&mut self) {
+        self.last_check = None;
     }
 
     /// The open note changes outside Splat, as when Obsidian edits the same file.

@@ -51,6 +51,9 @@ pub struct State {
         reason = "World’s reader draws the histories (`history::render`)"
     )]
     pub(crate) history_open: HashSet<(uuid::Uuid, String)>,
+    /// The rows of each open history that its last frame found in or near the reader's view
+    /// (`history::rows_in_view`): only those are built.
+    pub(crate) history_shown: history::Shown,
 }
 
 /// What the hold keeps between frames: each quick action's top in the last frame, the pressed

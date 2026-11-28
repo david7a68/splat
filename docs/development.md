@@ -256,6 +256,10 @@ fn library_browse() {
   runs frames until the app is idle. It also waits for a read of the party's sheets in flight, on the
   read's own result, as egui's driver did: the party bar, the run's Sheet tab and synced roster rows
   show those sheets. `wait(Duration)` moves the clock on (timers, the poll).
+- `type_then_press_unsettled(words, keys)` sends each letter and then each key as its own event, with
+  no settle and no task run between, then settles: a check that the last letters before Ctrl+S reach
+  the file. It cannot hold a draw back: GPUI's test mode draws a dirty window when an event ends, so
+  a field that hands its words over only at the next draw cannot be tested through the harness.
 - The window has the system's keyboard from the start, as the app's does once it opens, so a focused
   field draws its caret and selection in a capture. `screenshot()` gives a capture's pixels to a test.
 - `click(name)` presses only what the DM can see: a target outside its scroll view's seen part is

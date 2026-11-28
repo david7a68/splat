@@ -434,6 +434,169 @@ fn quick_actions_notices_and_amounts() {
         &mut shell,
         "trackers__07-tracker-history-in-the-reader__1200x800",
     );
+    // A long history builds only the rows in or near the reader's view: the work of a frame
+    // does not grow with the history.
+    let long: Vec<_> = (0..600)
+        .map(|at| {
+            (
+                None,
+                Entry {
+                    id: format!("c-long{at:04}"),
+                    tracker: Some("seals".into()),
+                    instance: Some("Keyring".into()),
+                    add: Some(1),
+                    why: Some(format!("Seal {at:04}")),
+                    session: Some(uuid::Uuid::from_u128(7)),
+                    ..Entry::default()
+                },
+            )
+        })
+        .collect();
+    ledger::commit(&ledger_path, |_| Ok(Op::Restore(long))).unwrap();
+    shell.update(|root, _, cx| {
+        root.app.trackers.read_disk();
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        shell.bounds("Seals history 602").is_some(),
+        "the history holds the long list: {:?}",
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.contains("history"))
+            .collect::<Vec<_>>()
+    );
+    let built = super::history::ROWS_BUILT.with(std::cell::Cell::get);
+    let view = shell.size().height;
+    let pitch = crate::gui::theme::Density::Read.control();
+    assert!(
+        built > 0 && (built as f32) <= 3.0 * (view / pitch) + 2.0,
+        "a frame built {built} of 602 rows; three views hold {}",
+        3.0 * (view / pitch)
+    );
+    // Far down the list, the rows in view are built at their places: other rows than before.
+    let window = shell.size();
+    let in_view = |height| -> Vec<String> {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.starts_with("More actions for Seal "))
+            .filter(|name| shell_bounds_in_view(name, height))
+            .collect()
+    };
+    let first = in_view(window.height);
+    assert!(!first.is_empty(), "the first rows are in view");
+    let heading = shell.bounds("Seals history 602").expect("the heading");
+    shell.scroll(
+        heading.center(),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-6000.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    assert!(
+        shell
+            .bounds("Seals history 602")
+            .is_none_or(|moved| moved.bottom() < px(0.0)),
+        "the reader scrolled past the heading"
+    );
+    let rows = in_view(window.height);
+    assert!(
+        rows.len() > 10 && rows.iter().all(|name| !first.contains(name)),
+        "the rows in view after a long scroll are built, and they are not the first rows: {rows:?}"
+    );
+    // The same history in World's reader too, at its top while Lookup's stays far down: each
+    // reader builds the rows in its own view.
+    let lookup_left = shell
+        .bounds("Seals history 602")
+        .map_or(px(0.0), |heading| heading.left());
+    shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
+    shell.update(|root, _, cx| {
+        root.app
+            .world_page
+            .press_note(splat::character::stable_id("Tournament.md"));
+        cx.notify();
+    });
+    shell.settle();
+    let headings = crate::gui::kit::probe::find_all("Seals history 602");
+    assert_eq!(headings.len(), 2, "both readers show the history");
+    let lookup_left = headings
+        .iter()
+        .map(|heading| heading.left())
+        .fold(lookup_left, |a, b| if b > a { b } else { a });
+    let shown = |shell: &mut Shell, lookup: bool| -> Vec<String> {
+        let height = shell.size().height;
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.starts_with("More actions for Seal "))
+            .filter(|name| {
+                crate::gui::kit::probe::find_all(name).iter().any(|row| {
+                    row.top() >= px(0.0)
+                        && row.bottom() <= height
+                        && (row.left() >= lookup_left - px(8.0)) == lookup
+                })
+            })
+            .collect()
+    };
+    let world = shown(&mut shell, false);
+    let lookup = shown(&mut shell, true);
+    assert!(
+        world.len() > 3 && lookup.len() > 3 && world.iter().all(|name| !lookup.contains(name)),
+        "each reader builds its own rows: World {world:?}, Lookup {lookup:?}"
+    );
+    // World's reader moves to another note: its range of this history ends, and Lookup's stays.
+    let rule = splat::character::stable_id("Tournament.md");
+    shell.update(|root, _, cx| {
+        let other = root
+            .app
+            .lookup
+            .index()
+            .and_then(|index| {
+                index
+                    .items
+                    .iter()
+                    .find(|item| item.is_world_note() && item.entry.id != rule)
+                    .map(|item| item.entry.id)
+            })
+            .expect("another World note");
+        root.app.world_page.press_note(other);
+        cx.notify();
+    });
+    let kept = shell.read(|root| {
+        let shown = root.pages.trackers.history_shown.borrow();
+        let of = |host| {
+            shown
+                .keys()
+                .any(|(reader, note, _)| *reader == host && *note == rule)
+        };
+        (
+            of(crate::gui::pages::world::reader::Host::World),
+            of(crate::gui::pages::world::reader::Host::Lookup),
+        )
+    });
+    assert_eq!(
+        kept,
+        (false, true),
+        "World’s range of the history it no longer shows ends; Lookup’s stays"
+    );
+    assert!(
+        !shown(&mut shell, true).is_empty(),
+        "Lookup's rows are still built"
+    );
+    // Closing the history (one open flag for both readers) ends its ranges.
+    shell.click("Seals history 602");
+    assert!(
+        shell.read(|root| root.pages.trackers.history_open.is_empty()),
+        "the history closed"
+    );
+    let left = shell.read(|root| {
+        root.pages
+            .trackers
+            .history_shown
+            .borrow()
+            .keys()
+            .filter(|(_, note, key)| *note == rule && key == "seals")
+            .count()
+    });
+    assert_eq!(left, 0, "a closed history keeps no visible range");
 }
 
 /// The panel at the smallest window, with the race in play.
@@ -448,4 +611,10 @@ fn trackers_at_the_smallest_window() {
     shell.settle();
     assert_eq!(shell.read(|root| root.app.trackers.due()), 1);
     capture(&mut shell, "trackers__03-trackers-a-notice__960x640");
+}
+
+/// Whether the target `name` was laid out within the window's height.
+fn shell_bounds_in_view(name: &str, height: gpui::Pixels) -> bool {
+    crate::gui::kit::probe::find(name)
+        .is_some_and(|row| row.top() >= px(0.0) && row.bottom() <= height)
 }

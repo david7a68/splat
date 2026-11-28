@@ -801,6 +801,16 @@ fn run_effects() {
 
     let mut shell = small("run-effects", Seed::Campaign);
     effects_on_its_turn(&mut shell);
+    // The sync state notice stays whole on its line, clear of the roster: beside the
+    // reminders it once gave way, wrapped and ran over the first row.
+    let alert = shell
+        .bounds("Sync off for the party")
+        .expect("the sync notice");
+    let roster_top = shell.read(|root| root.pages.run.roster_scroll.bounds().top());
+    assert!(
+        alert.bottom() <= roster_top,
+        "{alert:?} runs over the roster at {roster_top:?}"
+    );
     shell.capture("run-effects__01-effects-on-its-turn__960x640");
 }
 
@@ -814,6 +824,34 @@ fn run_overrides() {
     open_saved(&mut shell, RUN_ARENA);
     select(&mut shell, "Rival Captain");
     shell.capture("run-overrides__01-overridden-participant__1200x800");
+    // The captain's attack through its tile and a target: the target row's roll words say,
+    // on hover and as their name, the dice and the run change with the bonus it replaced.
+    click_starting(&mut shell, "Scorching Sickle");
+    assert!(
+        with_run(&mut shell, |run| run.armed.is_some()),
+        "the attack arms"
+    );
+    let target = with_run(&mut shell, |run| {
+        run.state
+            .participants
+            .iter()
+            .find(|p| p.name != "Rival Captain" && p.present)
+            .map(|p| p.name.clone())
+            .expect("a target")
+    });
+    shell.click(&target);
+    // Its damage asks whether the cultist moved first.
+    click_starting(&mut shell, "No · ");
+    shell.settle();
+    let detail = kit::probe::names()
+        .into_iter()
+        .find(|name| name.contains("to hit:"))
+        .unwrap_or_else(|| panic!("the roll’s detail: {:?}", kit::probe::names()));
+    assert!(
+        detail.contains("+4 (changed from +3)"),
+        "the run change and the bonus it replaced: {detail}"
+    );
+    shell.press("escape");
 
     start(&mut shell, &format!("Encounters/{RUN_ARENA}.md"));
     assert_eq!(phase(&mut shell), Phase::Setup);
@@ -1157,6 +1195,26 @@ fn run_large_roster() {
         has_target(&mut shell, "Copy 50"),
         "the row the keys reached is built"
     );
+    // The ended view's final state is a virtual list too, and keeps its plan while nothing it
+    // reads changes: a quiet frame builds only the rows near the view and fits none again.
+    let live_fits = made();
+    shell.click("End encounter…");
+    shell.click("id:run-end-confirm");
+    assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
+    shell.settle();
+    assert!(
+        made() > live_fits,
+        "the final state is fitted once it shows"
+    );
+    let ended_built = || super::ended::ROWS_BUILT.with(std::cell::Cell::get);
+    let before = made();
+    shell.frame_cost(10);
+    assert_eq!(made(), before, "still frames reuse the final state’s plan");
+    assert!(
+        (1..80).contains(&ended_built()),
+        "only the final state’s rows near the view are built: {}",
+        ended_built()
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1324,6 +1382,106 @@ fn conflict_of_12(shell: &mut Shell) {
 /// conditions read from their summary, the loaded roster with a fault, and a full round of 20.
 #[test]
 fn run_roster_conflict() {
+    // At 960 a long synced name shortens beside Undo, as egui's did: its whole words in its
+    // room, a first word too long for it cut to its letters (at least three, then `…`), and
+    // the room left by the Undo the line really draws (with `Nothing to undo` while the
+    // history is empty). The whole words are the hover and the name (`Sync conflict: …`).
+    use crate::combat_sync::SyncState;
+    const LONG: &str = "Brannoch Vale of the Ninefold Ashen Watchtowers";
+    const ONE_WORD: &str = "Brannochvalewatchtowerkeeperofthenineashes";
+    let mut any_empty = false;
+    for (name, state, prefix, empty_history) in [
+        (LONG, SyncState::Conflict, "Sync conflict: ", false),
+        (ONE_WORD, SyncState::Conflict, "Sync conflict: ", true),
+        (ONE_WORD, SyncState::Error, "Sync error: ", true),
+        // Two long names with one final initial: each keeps its own first letters.
+        (
+            "Brannochvalewatchtowerkeeperofthenineashes A",
+            SyncState::Conflict,
+            "Sync conflict: ",
+            true,
+        ),
+        (
+            "Ostrowalewatchtowerkeeperofthenineashesmoor A",
+            SyncState::Conflict,
+            "Sync conflict: ",
+            true,
+        ),
+    ] {
+        let mut shell = small("run-roster-conflict", Seed::LargeRosters);
+        open_saved(&mut shell, RUN_12);
+        let at = index(&mut shell, "Brannoch Vale");
+        on_run(&mut shell, |run| {
+            run.state.participants[at].name = name.into();
+            if empty_history {
+                run.history.clear();
+            } else {
+                run.run_command(Command::Condition(at, "Prone".into()));
+            }
+        });
+        shell.update(|root, _, _| {
+            root.app
+                .settings
+                .simulate(crate::settings::Account::Connected);
+            root.app.encounters.simulate_sync_state(name, state);
+        });
+        shell.settle();
+        let shown = kit::probe::names()
+            .into_iter()
+            .find(|words| words.starts_with(prefix))
+            .unwrap_or_else(|| panic!("the sync notice: {:?}", kit::probe::names()));
+        assert!(shown.contains('…'), "{name} is cut: {shown}");
+        // At least three letters of the name itself, then `…`, then its copy letter if any.
+        let cut = shown
+            .trim_start_matches(prefix)
+            .split('…')
+            .next()
+            .unwrap_or_default();
+        assert!(
+            cut.chars().count() >= 3 && name.starts_with(cut),
+            "at least three letters of the name: {shown}"
+        );
+        if let Some((_, initial)) = name.rsplit_once(' ').filter(|(_, last)| last.len() == 1) {
+            assert!(shown.ends_with(&format!("… {initial}")), "{shown}");
+        }
+        let notice = shell.bounds(&shown).expect("the notice’s bounds");
+        let undo = shell.bounds("id:run-undo").expect("Undo");
+        let words = shell.update(|_, window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, &shown)
+        });
+        // The Undo row starts at its reason while the history is empty, else at Undo.
+        let band = kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Nothing to undo: "))
+            .and_then(|name| shell.bounds(&name))
+            .map_or(undo.left(), |reason| reason.left());
+        let empty_now = with_run(&mut shell, |run| run.history.is_empty());
+        assert_eq!(
+            band != undo.left(),
+            empty_now,
+            "the reason shows with no history"
+        );
+        any_empty |= empty_now;
+        // The notice's words end `L` before the Undo row (the line's gap), so its box never
+        // clips them; the Undo row, its key letter too, ends inside the roster's column.
+        assert!(
+            notice.left() + crate::gui::theme::ICON_SLOT + words + crate::gui::theme::L <= band,
+            "{shown}: {words:?} from {:?} reaches the Undo row at {band:?}",
+            notice.left()
+        );
+        let column = shell.read(|root| root.pages.run.roster_scroll.bounds().right());
+        assert!(
+            undo.right() <= column + px(1.0),
+            "Undo ends at {:?}, past the column at {column:?}",
+            undo.right()
+        );
+        assert!(
+            notice.size.height <= crate::gui::theme::Density::Read.control(),
+            "{shown} on one line: {notice:?}"
+        );
+    }
+    assert!(any_empty, "a case with an empty history and its reason");
+
     let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
     conflict_of_12(&mut shell);
     shell.capture("run-roster-conflict__01-roster-of-12-with-conflict__1200x800");
@@ -1351,6 +1509,15 @@ fn run_roster_conflict() {
     assert!(
         words.size.height < crate::gui::theme::Type::Small.line() * 1.5,
         "the notice is on one line: {words:?}"
+    );
+    // Its `Log` stands `L` after the words on their line (`kit::Message`), not at the line's end.
+    let log = shell
+        .bounds("id:run-live-notice-log")
+        .expect("the notice’s Log");
+    let gap = f32::from(log.left() - words.right());
+    assert!(
+        (gap - f32::from(crate::gui::theme::L)).abs() < 1.5,
+        "Log stands L after the words: {gap}"
     );
     shell.capture("run-roster-conflict__02-message-on-one-line__1200x800");
 

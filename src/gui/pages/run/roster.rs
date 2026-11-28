@@ -225,7 +225,7 @@ pub(super) struct PlanCache(Option<(u64, Plan)>);
 
 #[cfg(test)]
 thread_local! {
-    /// How many plans were fitted (a test of the cache).
+    /// How many plans were fitted, counted in `plan` itself (a test of the cache).
     pub(super) static PLANS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -245,8 +245,6 @@ pub(super) fn plan_cached(
     {
         return plan.clone();
     }
-    #[cfg(test)]
-    PLANS_MADE.with(|made| made.set(made.get() + 1));
     let plan = plan(run, order, width, room, spare, window);
     cache.0 = Some((key, plan.clone()));
     plan
@@ -296,6 +294,9 @@ pub(super) fn plan(
     spare: Spare,
     window: &Window,
 ) -> Plan {
+    // Counted where the fit runs, so a caller that fits without the cache is seen too.
+    #[cfg(test)]
+    PLANS_MADE.with(|made| made.set(made.get() + 1));
     let count = order.len();
     let mut scale = RunScale::fit(room, width, count);
     let total = |rows: &[RowPlan]| -> f32 { rows.iter().map(|row| row.height).sum() };
@@ -1466,12 +1467,28 @@ pub(super) fn row(
             .child(second_line(p, &layout.line, scale, plan.fit, live, cx))
     });
     // The roll words: after the second line while they fit there, else on their own line.
+    let detail = run.row_badge_detail(index);
     let badge = run.row_badge(index).map(|badge| {
         let words = div()
             .ty(Type::Small)
             .text_color(c.accent)
             .whitespace_nowrap()
             .child(badge);
+        // A rolled attack's dice and run change: on hover, and as the words' name.
+        let words = match detail.clone() {
+            Some(detail) => kit::target(
+                div().child(kit::WithTooltip::with_tooltip(
+                    words
+                        .id(ElementId::Name(format!("run-row-roll-{}", p.key).into()))
+                        .role(gpui::Role::Label)
+                        .aria_label(detail.clone()),
+                    detail.clone(),
+                )),
+                detail,
+            )
+            .into_any_element(),
+            None => words.into_any_element(),
+        };
         let own_line = layout.line.badge_below || !has_line;
         let top = if own_line && has_line {
             second_top + condition_line * if layout.line.wraps { 2.0 } else { 1.0 }

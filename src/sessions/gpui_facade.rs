@@ -369,6 +369,8 @@ impl Sessions {
 
     pub fn gv_toggle_reading(&mut self) {
         self.reading_note = !self.reading_note;
+        // Read or Write is the DM's choice of where to be: a rewards jump gives way.
+        self.caret_to_show = None;
     }
 
     /// Make the open note's writes fail with OS error `code` (`None`: write again).
@@ -1319,12 +1321,37 @@ impl Sessions {
         }
     }
 
+    /// A place another act wrote to (the plan's rewards), for the page's note editor to bring
+    /// into view, focus or not, once: a byte offset in its words. `None` when nothing waits, in
+    /// the Notes panel, and when the note changed since the write.
+    pub fn gv_take_caret_to_show(&mut self, in_panel: bool) -> Option<usize> {
+        // The jump is the page's note editor's, beside the plan that wrote it. The Notes panel
+        // never takes it: the DM types there where they left off.
+        if in_panel {
+            return None;
+        }
+        let (session, revision, chars) = self.caret_to_show.take()?;
+        let draft = self.draft.as_ref()?;
+        // Its own note, as the write left it: else the place is another's, or gone.
+        if Some(session) != self.selected || draft.revision() != revision {
+            return None;
+        }
+        let text = draft.body.as_str();
+        let byte = text
+            .char_indices()
+            .nth(chars)
+            .map_or(text.len(), |(byte, _)| byte);
+        Some(byte)
+    }
+
     /// The note asked for the keyboard (a new session, `Write`, the Notes panel): a fresh line at
     /// the end of `What happened`, and the caret there, as a byte offset of the editor's words.
     pub fn gv_take_focus(&mut self, in_panel: bool) -> Option<usize> {
         if !std::mem::take(&mut self.focus_notes) {
             return None;
         }
+        // The DM asked for the keyboard (Ctrl+J, Write): this caret wins over a rewards jump.
+        self.caret_to_show = None;
         let draft = self.draft.as_mut()?;
         self.break_before_words = false;
         let (caret, changed) = draft.body.edit(crate::sessions::fresh_line_in_note);

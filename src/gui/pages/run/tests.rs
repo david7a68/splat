@@ -269,6 +269,22 @@ fn encounter_run_setup() {
         shell.read(|root| root.app.encounters.run().unwrap().setup_blocked()),
         None
     );
+    // Every row has an initiative: each says its place in the order.
+    let order: Vec<String> = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state
+            .order
+            .iter()
+            .map(|&index| run.state.participants[index].name.clone())
+            .collect()
+    });
+    for (at, name) in order.iter().enumerate() {
+        let place = crate::encounter_run::view::ordinal(at + 1);
+        assert!(
+            shell.bounds(&format!("Place of {name}: {place}")).is_some(),
+            "{name} is {place}"
+        );
+    }
     shell.click("Begin combat");
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),

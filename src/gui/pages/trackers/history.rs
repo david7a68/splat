@@ -6,14 +6,48 @@
 #![allow(dead_code, reason = "World’s reader of a house rule note calls these")]
 use super::{TrackerFault, fault_message, measure, section_heading};
 use crate::design::outcome::{Messages, PaneFrame};
+use crate::gui::pages::world::reader::Host;
 use crate::gui::theme::{Density, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, kit};
+use crate::trackers::history::Row;
 use crate::trackers::history::{REMOVE_PLAYED, in_play, start_words};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, Window,
-    div, prelude::*,
+    AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Styled, Window, canvas, div, prelude::*, px,
 };
 use splat_content::content::Entry;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+/// The rows of each open history that its last frame found in or near its reader's view, by
+/// reader, note and member key: World's reader and Lookup's can show one history at two
+/// scroll places.
+pub(crate) type Shown = Rc<RefCell<HashMap<ShownKey, Range<usize>>>>;
+
+/// Whose history a visible range is: the reader, the note and the member key.
+pub(crate) type ShownKey = (Host, uuid::Uuid, String);
+
+/// A reader shows `note` now: its visible ranges of other notes' histories end (World's reader
+/// and Lookup's call this for every note they draw).
+pub(crate) fn reader_shows(root: &mut SplatRoot, host: Host, note: uuid::Uuid) {
+    root.pages
+        .trackers
+        .history_shown
+        .borrow_mut()
+        .retain(|(reader, shown, _), _| *reader != host || *shown == note);
+}
+
+/// The rows a history builds before its first frame has seen where it lands: a tall window's
+/// worth.
+const FIRST_ROWS: usize = 48;
+
+#[cfg(test)]
+thread_local! {
+    /// The history rows built in the last frame that drew a history (tests).
+    pub(crate) static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// What a press in the history's footer asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +61,7 @@ pub(crate) enum HistoryPress {
 /// no history or value.
 pub(crate) fn render(
     root: &mut SplatRoot,
+    host: Host,
     note: &Entry,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -58,6 +93,8 @@ pub(crate) fn render(
         );
     }
     let c = colors();
+    #[cfg(test)]
+    ROWS_BUILT.with(|built| built.set(0));
     let mut column = div().flex().flex_col().pt(S);
     for (_, problem) in trackers
         .problems()
@@ -105,7 +142,16 @@ pub(crate) fn render(
             open,
             cx.listener(move |root, _, _, cx| {
                 let open = &mut root.pages.trackers.history_open;
-                if !open.remove(&toggle) {
+                if open.remove(&toggle) {
+                    // Closed (in both readers, which share the open flag): its visible ranges
+                    // end with it.
+                    let (note, member) = &toggle;
+                    root.pages
+                        .trackers
+                        .history_shown
+                        .borrow_mut()
+                        .retain(|(_, shown, key), _| shown != note || key != member);
+                } else {
                     open.insert(toggle.clone());
                 }
                 cx.notify();
@@ -117,58 +163,156 @@ pub(crate) fn render(
         if let Some(start) = start {
             column = column.child(kit::text(Type::Small, c.muted, start));
         }
-        for row in rows {
-            let removable = row.entry.session != played;
-            let entry = row.entry.clone();
-            let row_id = |part: &str| {
-                ElementId::Name(format!("tracker-history-{}-{part}", row.entry.id).into())
-            };
-            let menu = kit::MenuButton::new(
-                row_id("menu"),
-                kit::Button::quiet(row_id("more"), "")
-                    .icon(crate::gui::icons::EXPAND)
-                    .name(format!("More actions for {}", row.words))
-                    .density(Density::Read),
-            )
-            .item(
-                kit::MenuItem::new("Remove")
-                    .blocked((!removable).then_some(REMOVE_PLAYED))
-                    .on_click(cx.listener(move |root, _, _, cx| {
-                        root.app.trackers.remove(id, &entry);
-                        cx.notify();
-                    })),
-            );
-            let words = div()
-                .id(row_id("words"))
-                .flex_1()
-                .min_w_0()
-                .ty(Type::Body)
-                .text_color(c.text)
-                .truncate()
-                .child(row.words.clone())
-                .tooltip(kit::tooltip::tip(row.words.clone().into()));
-            column = column.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(S)
-                    .h(Density::Read.control())
-                    .child(words)
-                    .children(row.value.map(|value| {
-                        let value = value.to_string();
-                        div()
-                            .w(measure::width(window, Type::Numeral, &value))
-                            .flex_none()
-                            .ty(Type::Numeral)
-                            .text_color(c.text)
-                            .child(value)
-                    }))
-                    .child(menu),
-            );
-        }
+        let shown = root
+            .pages
+            .trackers
+            .history_shown
+            .borrow()
+            .get(&(host, id, key.clone()))
+            .cloned()
+            .unwrap_or(0..FIRST_ROWS);
+        let shown = shown.start.min(rows.len())..shown.end.min(rows.len());
+        let built: Vec<AnyElement> = rows[shown.clone()]
+            .iter()
+            .map(|row| history_row(row, id, played, window, cx))
+            .collect();
+        column = column.child(rows_in_view(
+            rows.len(),
+            (shown.start, built),
+            root.pages.trackers.history_shown.clone(),
+            (host, id, key),
+        ));
     }
     Some(column.into_any_element())
+}
+
+/// The list of `count` rows, each one line of one control's height: the whole list takes its
+/// height, and only `built`, the rows from `first` on, are made, at their places (egui's
+/// `rows_in_view`). As it is laid out, it finds the rows inside the reader's view and one
+/// view's height above and below it; when those change, it keeps them for the next frame and
+/// asks for one. So a long history costs a frame no more than a short one, and a scroll of
+/// less than a view shows rows already built.
+fn rows_in_view(
+    count: usize,
+    (first, built): (usize, Vec<AnyElement>),
+    shown: Shown,
+    owner: ShownKey,
+) -> AnyElement {
+    let pitch = Density::Read.control();
+    div()
+        .relative()
+        .w_full()
+        .h(pitch * count as f32)
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(pitch * first as f32)
+                .flex()
+                .flex_col()
+                .children(built),
+        )
+        .child(
+            canvas(
+                move |area: Bounds<Pixels>, window: &mut Window, _| {
+                    let view = window.content_mask().bounds;
+                    let range = near_view(area, view, pitch, count);
+                    let mut kept = shown.borrow_mut();
+                    if kept.get(&owner) != Some(&range) {
+                        kept.insert(owner.clone(), range);
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// The rows of a list at `area`, `pitch` apart, that lie within `view` or one view's height
+/// above or below it.
+fn near_view(
+    area: Bounds<Pixels>,
+    view: Bounds<Pixels>,
+    pitch: Pixels,
+    count: usize,
+) -> Range<usize> {
+    let reach = view.size.height;
+    let (top, bottom) = (
+        view.top() - reach - area.top(),
+        view.bottom() + reach - area.top(),
+    );
+    if bottom <= px(0.0) || top >= area.size.height || pitch <= px(0.0) {
+        return 0..0;
+    }
+    let first = (top / pitch).floor().max(0.0) as usize;
+    let last = ((bottom / pitch).ceil().max(0.0) as usize).min(count);
+    first.min(last)..last
+}
+
+/// One history row: its words, its value, and its menu with `Remove` (off for a row of the
+/// session being played).
+fn history_row(
+    row: &Row,
+    id: uuid::Uuid,
+    played: Option<uuid::Uuid>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    #[cfg(test)]
+    ROWS_BUILT.with(|built| built.set(built.get() + 1));
+    let c = colors();
+    let removable = row.entry.session != played;
+    let entry = row.entry.clone();
+    let row_id =
+        |part: &str| ElementId::Name(format!("tracker-history-{}-{part}", row.entry.id).into());
+    let menu = kit::MenuButton::new(
+        row_id("menu"),
+        kit::Button::quiet(row_id("more"), "")
+            .icon(crate::gui::icons::EXPAND)
+            .name(format!("More actions for {}", row.words))
+            .density(Density::Read),
+    )
+    .item(
+        kit::MenuItem::new("Remove")
+            .blocked((!removable).then_some(REMOVE_PLAYED))
+            .on_click(cx.listener(move |root, _, _, cx| {
+                root.app.trackers.remove(id, &entry);
+                cx.notify();
+            })),
+    );
+    let words = div()
+        .id(row_id("words"))
+        .flex_1()
+        .min_w_0()
+        .ty(Type::Body)
+        .text_color(c.text)
+        .truncate()
+        .child(row.words.clone())
+        .tooltip(kit::tooltip::tip(row.words.clone().into()));
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(S)
+        .h(Density::Read.control())
+        .child(words)
+        .children(row.value.map(|value| {
+            let value = value.to_string();
+            div()
+                .w(measure::width(window, Type::Numeral, &value))
+                .flex_none()
+                .ty(Type::Numeral)
+                .text_color(c.text)
+                .child(value)
+        }))
+        .child(menu)
+        .into_any_element()
 }
 
 /// The reader's footer messages of the history of `note` (`history::footer`): why the last
