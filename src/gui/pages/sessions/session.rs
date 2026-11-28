@@ -67,7 +67,25 @@ pub(super) fn render(
     } else {
         tab
     };
-    let title_on_own_line = width < TWO_COLUMNS_FROM;
+    // The session's content edge (egui `SessionLayout::edges`): the title line and the tabs end
+    // where the note does. Beside the plan, at the note column's right edge (inside its splitter
+    // gutter); the note alone (its tab, a conflict), at the note frame's. The plan alone and the
+    // recordings keep the whole pane.
+    let plan_width = if editing_group_here {
+        LIST_MEASURE
+    } else {
+        (width * 0.4).clamp(PLAN_WIDTH, PLAN_MAX_WIDTH)
+    };
+    let note_room = (width - plan_width - L).max(px(0.0));
+    let edge = if conflict || shown == Shown::Note {
+        super::note::frame_width(cx)
+    } else if shown == Shown::Plan && beside {
+        plan_width + L + super::note::column().width(note_room, cx) - super::note::splitter_gutter()
+    } else {
+        width
+    }
+    .min(width);
+    let title_on_own_line = edge < TWO_COLUMNS_FROM;
     let c = colors();
 
     // The title line: the title and its date, then the note's state, Details and the record
@@ -90,7 +108,8 @@ pub(super) fn render(
         .gap_x(S)
         .flex_1()
         .min_w_0()
-        .child(kit::text(Type::Title, c.text, note.label()))
+        // The title wraps inside its box, so it never runs under the note's state beside it.
+        .child(kit::text(Type::Title, c.text, note.label()).max_w_full())
         .child(kit::text(Type::Small, c.muted, note.date.clone()));
     let title_line = div()
         .flex()
@@ -182,20 +201,31 @@ pub(super) fn render(
     } else {
         match shown {
             Shown::Plan if beside => {
-                let plan_width = if editing_group_here {
-                    LIST_MEASURE
-                } else {
-                    (width * 0.4).clamp(PLAN_WIDTH, PLAN_MAX_WIDTH)
-                };
                 let plan_focus = super::note::plan_focus(root, cx);
                 let plan = div()
                     .size_full()
                     .track_focus(&plan_focus)
                     .child(super::plan::render(root, false, window, cx));
                 let note = super::note::render(root, beside, window, cx);
-                kit::Columns::new("session-plan-note")
-                    .column(plan_width, PLAN_WIDTH..px(4000.0), plan)
-                    .rest(div().size_full().pl(L).child(note))
+                // The plan has its own width; the DM drags the note's edge into the room beside
+                // it (egui: `fixed(plan_width)`, then `resizable(L, note_column())`).
+                div()
+                    .flex()
+                    .flex_row()
+                    .size_full()
+                    .child(div().w(plan_width).flex_none().h_full().child(plan))
+                    .child(div().w(L).flex_none())
+                    .child(
+                        super::note::column().render(
+                            note_room,
+                            div()
+                                .size_full()
+                                .pr(super::note::splitter_gutter())
+                                .child(note),
+                            window,
+                            cx,
+                        ),
+                    )
                     .into_any_element()
             }
             Shown::Plan => {
@@ -223,11 +253,17 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .size_full()
-        .child(title_line)
-        .children(blocked_line)
-        .children(record_line)
-        .children(last_time)
-        .children(tab_row)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .w(edge)
+                .child(title_line)
+                .children(blocked_line)
+                .children(record_line)
+                .children(last_time)
+                .children(tab_row),
+        )
         .child(kit::gap(XS))
         // Rows of recordings end where their content does, and the footer follows them `S`
         // below (pinned only when the rows fill the pane); the plan and note fill the pane.
@@ -257,7 +293,7 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .app
         .sessions
         .gv_note_status()
-        .map(|status| kit::status(&kit::Status::of(&status)));
+        .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Note state"));
     div()
         .flex()
         .flex_row()
