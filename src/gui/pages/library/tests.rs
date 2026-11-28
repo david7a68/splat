@@ -1882,6 +1882,55 @@ fn package_duplicate_id() {
     // The file line's place with no campaign choice on the toolbar.
     let file_line = shell.bounds("Show file").expect("the file line").top();
     shell.capture("package-duplicate-id__04-duplicate-copy-reader__1200x800");
+    // The toolbar fits its actions in the room the DM's columns leave: the entry list dragged
+    // wider puts them into More, back again puts them on the line; the file line stays, and the
+    // action works from either place.
+    let copy_works = |shell: &mut Shell| {
+        if shell.bounds("Copy to…").is_none() {
+            shell.click("More");
+        }
+        shell.click("Copy to…");
+        assert!(
+            shell.read(|root| root.app.copy_dialog.is_some()),
+            "Copy to… opens its dialog"
+        );
+        shell.press("escape");
+        assert!(shell.read(|root| root.app.copy_dialog.is_none()));
+    };
+    let splitter = shell
+        .bounds("Resize Library entries column")
+        .expect("the entry list's splitter");
+    let grip = gpui::point(splitter.center().x, splitter.top() + px(200.0));
+    shell.drag(grip, gpui::point(grip.x + px(220.0), grip.y));
+    assert!(
+        shell.bounds("Copy to…").is_none() && shell.bounds("More").is_some(),
+        "in the narrower reader the actions are in More"
+    );
+    let on_read_line = |shell: &mut Shell, name: &str| {
+        let read = shell.bounds("Read").expect("the Read tab");
+        shell
+            .bounds(name)
+            .is_some_and(|part| (part.center().y - read.center().y).abs() < px(1.0))
+    };
+    assert!(
+        on_read_line(&mut shell, "More"),
+        "the toolbar keeps one line in the narrower reader"
+    );
+    copy_works(&mut shell);
+    let splitter = shell
+        .bounds("Resize Library entries column")
+        .expect("the entry list's splitter");
+    let grip = gpui::point(splitter.center().x, splitter.top() + px(200.0));
+    shell.drag(grip, gpui::point(grip.x - px(220.0), grip.y));
+    assert!(
+        on_read_line(&mut shell, "Copy to…"),
+        "back at its width the action is on the toolbar's line"
+    );
+    assert_eq!(
+        shell.bounds("Show file").expect("the file line").top(),
+        file_line
+    );
+    copy_works(&mut shell);
     // 05: the copy made a separate entry: a new identity, the original's kept, with an Undo.
     shell.click(separate_copy);
     loaded(&mut shell);
@@ -1910,6 +1959,75 @@ fn package_duplicate_id() {
         file_line,
         "the toolbar keeps one line with the copy not chosen"
     );
+    // More belongs to the entry it was opened for: Back by key with it open closes it, and no
+    // entry's choice changes (review P1).
+    let campaign_files = |shell: &mut Shell| {
+        let folder = campaign_folder(shell);
+        let mut files: Vec<_> = std::fs::read_dir(&folder)
+            .expect("the campaign folder reads")
+            .map(|item| item.expect("an entry reads").path())
+            .filter(|path| path.is_file())
+            .map(|path| {
+                let bytes = std::fs::read(&path).unwrap();
+                (path, bytes)
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    // The entry list dragged wide, so the toolbars use More.
+    let splitter = shell
+        .bounds("Resize Library entries column")
+        .expect("the entry list's splitter");
+    let grip = gpui::point(splitter.center().x, splitter.top() + px(200.0));
+    shell.drag(grip, gpui::point(grip.x + px(300.0), grip.y));
+    let chosen_before = campaign_files(&mut shell);
+    shell.click("More");
+    assert!(
+        shell.bounds("Choose for this campaign").is_some(),
+        "the copy's More is open"
+    );
+    // The reader goes to Ash Wraith, which this campaign does not choose, without a pointer
+    // press (as Back by key or a list row's Enter do: the entry opens at once), while More is
+    // open.
+    let wraith = package.join("Creatures/Ash Wraith.md");
+    shell.update(move |root, _, cx| {
+        let note = root
+            .app
+            .library
+            .note_of_file(&wraith)
+            .expect("the fixture's Ash Wraith");
+        root.app.library.press_entry(note);
+        cx.notify();
+    });
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Wraith"));
+    assert!(
+        shell.bounds("More").is_some(),
+        "Ash Wraith's toolbar uses More too: {:?}",
+        names_starting("C")
+    );
+    assert!(
+        !shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)),
+        "the copy's More closed when the reader showed another entry"
+    );
+    // Were a choice still on screen, it would not act on the entry now shown.
+    if shell.bounds("Choose for this campaign").is_some() {
+        shell.click("Choose for this campaign");
+        loaded(&mut shell);
+    }
+    assert_eq!(
+        campaign_files(&mut shell),
+        chosen_before,
+        "no entry's choice changed"
+    );
+    let splitter = shell
+        .bounds("Resize Library entries column")
+        .expect("the entry list's splitter");
+    let grip = gpui::point(splitter.center().x, splitter.top() + px(200.0));
+    shell.drag(grip, gpui::point(grip.x - px(300.0), grip.y));
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf copy · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf copy"));
     shell.capture("package-duplicate-id__05-duplicate-copy-new-identity__1200x800");
     // Undo gives the copy the original's identity back, and both warnings.
     shell.click("Undo separate entry");

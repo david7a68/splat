@@ -87,28 +87,46 @@ fn action_width(window: &mut Window, words: &str) -> gpui::Pixels {
     kit::text::width(window, Type::Strong, words) + S * 2.0
 }
 
-/// Whether the toolbar's actions fit on its one line in `width` after Read, the wider source
-/// label and Back (egui's `ReaderToolbar::show`); else they all go into `More`, at the line's
-/// end, so the file line and the title never move down for an action.
-fn actions_fit(view: &ReaderView, width: f32, window: &mut Window) -> bool {
+/// How the toolbar's line holds its parts in `width` (egui's `ReaderToolbar::show`): whether
+/// the actions fit after Read, the wider source label and Back, else they all go into `More`
+/// at the line's end, so the file line and the title never move down for an action; and
+/// whether Back keeps its key hint (it gives it up before More would leave the line).
+fn toolbar_fit(view: &ReaderView, width: f32, window: &mut Window) -> (bool, bool) {
     let bar = &view.toolbar;
     let mode =
         ["Read", "Edit Markdown", "Markdown source"].map(|words| action_width(window, words));
     let mut used = mode[0] + mode[1].max(mode[2]);
+    let key = S + kit::text::width(window, Type::Small, "Alt+Left");
     if bar.back {
         used += S
             + action_width(window, "Back")
-            + kit::text::width(window, Type::Body, icons::HISTORY_BACK)
-            + S
-            + kit::text::width(window, Type::Small, "Alt+Left");
+            + kit::text::width(window, Type::Body, icons::HISTORY_BACK);
     }
-    for (label, _, _) in &bar.actions {
-        used += S + action_width(window, label);
+    let actions = bar
+        .actions
+        .iter()
+        .map(|(label, _, _)| S + action_width(window, label))
+        .fold(px(0.0), |sum, width| sum + width);
+    let room = px(width);
+    let key_room = if bar.back { key } else { px(0.0) };
+    if used + key_room + actions <= room {
+        return (true, true);
     }
-    used <= px(width)
+    let more = if bar.actions.is_empty() {
+        px(0.0)
+    } else {
+        S + action_width(window, "More")
+    };
+    (false, used + key_room + more <= room)
+}
+
+/// The toolbar's More menu's id for the entry in `file`.
+fn more_id(file: &std::path::Path) -> ElementId {
+    ElementId::Name(format!("library-more:{}", file.display()).into())
 }
 
 fn toolbar(
+    root: &mut SplatRoot,
     view: &ReaderView,
     width: f32,
     window: &mut Window,
@@ -116,7 +134,20 @@ fn toolbar(
 ) -> AnyElement {
     let c = colors();
     let bar = &view.toolbar;
-    let fit = actions_fit(view, width, window);
+    // The room the line had when last laid out: the DM's column widths decide it. Before the
+    // first layout, the page's estimate.
+    let room = root.pages.library.toolbar_room.clone();
+    let measured = room.get();
+    let (fit, back_key) = toolbar_fit(view, if measured > 0.0 { measured } else { width }, window);
+    // More belongs to the entry it is drawn for: its id names the entry's file, a More left open
+    // for another entry closes, and its choice acts only while that entry is open.
+    let entry = root.app.library.open_file();
+    if let Some(old) = std::mem::replace(&mut root.pages.library.more_for, entry.clone())
+        .filter(|old| Some(old) != entry.as_ref())
+        && kit::menu::is_open(&more_id(&old), cx)
+    {
+        kit::menu::close_open_popup(window, cx);
+    }
     let mode = kit::Segmented::new(
         "library-mode",
         ["Read", bar.source_label],
@@ -144,11 +175,10 @@ fn toolbar(
         .min_h(Density::Read.control())
         .child(mode);
     if bar.back {
+        let back = kit::Button::quiet("library-back", "Back").icon(icons::HISTORY_BACK);
+        let back = if back_key { back.key("Alt+Left") } else { back };
         line = line.child(
-            kit::Button::quiet("library-back", "Back")
-                .icon(icons::HISTORY_BACK)
-                .key("Alt+Left")
-                .density(Density::Read)
+            back.density(Density::Read)
                 .hint("Return to the entry before this link. During a draft, read it in Lookup.")
                 .on_click(cx.listener(|root, _, _, cx| {
                     root.app.library.back();
@@ -156,19 +186,24 @@ fn toolbar(
                 })),
         );
     }
-    if !fit && !bar.actions.is_empty() {
+    if !fit
+        && !bar.actions.is_empty()
+        && let Some(entry) = &entry
+    {
         let mut more = kit::MenuButton::new(
-            "library-more",
+            more_id(entry),
             kit::Button::quiet("library-more-button", "More").density(Density::Read),
         );
         for (label, act, blocked) in &bar.actions {
-            let act = *act;
+            let (act, owner) = (*act, entry.clone());
             more = more.item(
                 kit::MenuItem::new(*label)
                     .blocked(blocked.clone())
                     .on_click(cx.listener(move |root, _, _, cx| {
                         let app = &mut root.app;
-                        app.library.reader_act(act, &app.campaigns);
+                        if app.library.open_file().as_ref() == Some(&owner) {
+                            app.library.reader_act(act, &app.campaigns);
+                        }
                         cx.notify();
                     })),
             );
@@ -191,6 +226,23 @@ fn toolbar(
     if let Some(reason) = &bar.draft_reason {
         line = line.child(kit::text(Type::Small, c.muted, reason.clone()));
     }
+    // The line's width as laid out, for the next frame's fit; a change draws again.
+    let line = line.relative().child(
+        gpui::canvas(
+            move |bounds, window, _| {
+                let width = f32::from(bounds.size.width);
+                if (room.get() - width).abs() > 0.5 {
+                    room.set(width);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    );
     div()
         .flex()
         .flex_col()
@@ -439,7 +491,7 @@ fn entry(
         .flex_col()
         .w_full()
         .flex_none()
-        .child(toolbar(&view, width, window, cx))
+        .child(toolbar(root, &view, width, window, cx))
         .child(file_line(&view));
     if let Some(row) = save_row(&view, width, window, cx) {
         head = head.child(row);

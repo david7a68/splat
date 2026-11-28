@@ -1504,6 +1504,25 @@ impl Library {
         self.loaded.as_ref()?.notes.get(self.selected?)
     }
 
+    /// The note whose file is `file` (its owner's folder and its path), as `open_file` names it.
+    pub fn note_of_file(&self, file: &std::path::Path) -> Option<usize> {
+        self.loaded.as_ref()?.notes.iter().position(|note| {
+            note.owner
+                .root()
+                .is_some_and(|root| root.join(&note.path) == file)
+        })
+    }
+
+    /// The open entry's file, whole (its owner's folder and its path), or its path for a
+    /// built-in entry: what a menu opened for it acts on, checked again at the press.
+    pub fn open_file(&self) -> Option<std::path::PathBuf> {
+        let note = self.open_note()?;
+        Some(match note.owner.root() {
+            Some(root) => root.join(&note.path),
+            None => std::path::PathBuf::from(&note.path),
+        })
+    }
+
     // -----------------------------------------------------------------------------------------
     // The reader.
 
