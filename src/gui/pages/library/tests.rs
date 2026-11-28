@@ -820,7 +820,12 @@ fn stat_formats() {
         "the ability table's modifier rolls: {:?}",
         crate::gui::kit::probe::names()
     );
-    assert!(shell.bounds("Bite").is_some(), "Bite is an action tile");
+    let bite = shell.bounds("Bite").expect("Bite is an action tile");
+    // Alone on its line, the tile takes the line (egui's `tile_lines`), not its own 208 px.
+    assert!(
+        bite.size.width > px(crate::rolls::plain::TILE_WIDTH * 1.5),
+        "a lone tile takes its line: {bite:?}"
+    );
     assert!(shell.bounds("Source and identifiers").is_some());
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
     // A press on the modifier rolls it for this creature, as the Reader's dice do.
