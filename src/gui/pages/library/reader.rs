@@ -456,6 +456,7 @@ fn entry(
                 .links()
                 .and_then(|links| links.entry(at))
                 .map(|entry| (entry.id, entry.path.clone()));
+            let owner = root.app.library.links().and_then(|links| links.owner(at));
             line = line.child(
                 kit::link(
                     ElementId::Name(format!("library-link-choice-{at}").into()),
@@ -463,7 +464,7 @@ fn entry(
                 )
                 .on_click(cx.listener(move |root, _, _, cx| {
                     if let Some((id, path)) = &chosen {
-                        root.app.library.open_link_to(*id, path);
+                        root.app.library.open_link_to(*id, path, owner.as_deref());
                     }
                     cx.notify();
                 })),
@@ -520,7 +521,9 @@ fn read_body(
     }
     let open = cx.listener(
         |root, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
-            root.app.library.open_link_to(link.id, &link.path);
+            root.app
+                .library
+                .open_link_to(link.id, &link.path, link.owner.as_deref());
             cx.notify();
         },
     );

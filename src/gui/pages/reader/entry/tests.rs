@@ -572,6 +572,7 @@ fn an_entry_link_finds_its_entry_by_id_and_file() {
     let link = super::EntryLink {
         id: cinder.id,
         path: cinder.path.clone(),
+        owner: None,
     };
     let amber = &drawn.items[named(&drawn, "Amber Gate")].entry;
     std::fs::remove_file(dir.path().join(&amber.path)).unwrap();

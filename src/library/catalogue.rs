@@ -1817,6 +1817,11 @@ impl view::Links for Loaded {
     fn entry(&self, index: usize) -> Option<&Entry> {
         self.notes.get(index)?.entry.as_ref()
     }
+    fn owner(&self, index: usize) -> Option<String> {
+        self.notes
+            .get(index)
+            .map(|note| format!("{:?}", note.owner.key()))
+    }
 }
 
 /// Whose a copied package's registration result is: the copy (its package id) in the campaign

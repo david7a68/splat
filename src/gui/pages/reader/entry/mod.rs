@@ -51,6 +51,8 @@ pub type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
 pub struct EntryLink {
     pub id: uuid::Uuid,
     pub path: String,
+    /// The file's owner, when the links know it (`Links::owner`).
+    pub owner: Option<String>,
 }
 
 impl EntryLink {
@@ -391,6 +393,7 @@ impl Out<'_> {
         self.links.entry(place).map(|entry| EntryLink {
             id: entry.id,
             path: entry.path.clone(),
+            owner: self.links.owner(place),
         })
     }
 

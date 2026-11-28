@@ -2788,13 +2788,13 @@ mod tests {
             loaded: Some(Loaded::fixture(drawn)),
             ..Default::default()
         };
-        library.open_link_to(gamma, &gamma_path);
+        library.open_link_to(gamma, &gamma_path, None);
         assert_eq!(
             library.open_name(),
             Some("Gamma"),
             "the entry the link named"
         );
-        library.open_link_to(alpha, &alpha_path);
+        library.open_link_to(alpha, &alpha_path, None);
         assert_eq!(
             library.open_name(),
             Some("Gamma"),
@@ -2811,23 +2811,63 @@ mod tests {
         loaded.notes.insert(0, copy);
         library.loaded = Some(loaded);
         library.selected = None;
-        library.open_link_to(gamma, &gamma_path);
+        library.open_link_to(gamma, &gamma_path, None);
         assert_eq!(
             library.open_name(),
             Some("Gamma"),
             "the file the link was drawn for"
         );
-        library.open_link_to(gamma, &copy_path);
+        library.open_link_to(gamma, &copy_path, None);
         assert_eq!(
             library.open_name(),
             Some("Gamma copy"),
             "the copy by its own file"
         );
-        library.open_link_to(gamma, "Renamed.md");
+        library.open_link_to(gamma, "Renamed.md", None);
         assert_eq!(
             library.open_name(),
             Some("Gamma copy"),
             "a file that is no longer the entry's opens nothing"
+        );
+        // Two packages hold one path and one id (a copied package): the link carries the
+        // owner, and opens that package's copy.
+        let package = |name: &str| {
+            Owner::Package(Module {
+                id: Uuid::new_v4(),
+                name: name.into(),
+                path: name.into(),
+            })
+        };
+        let copies: Vec<Note> = ["Watch One", "Watch Two"]
+            .into_iter()
+            .map(|name| {
+                let mut note = notes(&[name]).remove(0);
+                note.path = "Spells/Watch.md".into();
+                if let Some(entry) = note.entry.as_mut() {
+                    entry.id = gamma;
+                    entry.path = "Spells/Watch.md".into();
+                }
+                note.owner = package(name);
+                note
+            })
+            .collect();
+        let second = format!("{:?}", copies[1].owner.key());
+        library.loaded = Some(Loaded::fixture(copies));
+        library.selected = None;
+        library.open_link_to(gamma, "Spells/Watch.md", Some(&second));
+        assert_eq!(
+            library.open_name(),
+            Some("Watch Two"),
+            "the copy in the package the link was drawn from"
+        );
+        // With a draft kept, a linked entry opens in Lookup by its id alone: an id two files
+        // claim opens nothing there.
+        library.draft.push_str("\nChanged.");
+        library.peek = None;
+        library.open_link(0);
+        assert_eq!(
+            library.peek, None,
+            "an id two files claim is not handed to Lookup"
         );
     }
 

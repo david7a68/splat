@@ -2253,12 +2253,15 @@ impl Library {
     /// A followed link to the entry `id` in the file `path`, found in the notes loaded now (a
     /// reload moves places, and two files can claim one id): as `open_link`, or nothing when that
     /// entry is no longer that file.
-    pub fn open_link_to(&mut self, id: uuid::Uuid, path: &str) {
+    /// With `owner` (`Links::owner`), only that owner's file: two packages can hold one path
+    /// and one id.
+    pub fn open_link_to(&mut self, id: uuid::Uuid, path: &str, owner: Option<&str>) {
         let at = self.loaded.as_ref().and_then(|loaded| {
             loaded.notes.iter().position(|note| {
                 note.entry
                     .as_ref()
                     .is_some_and(|entry| entry.id == id && entry.path == path)
+                    && owner.is_none_or(|owner| format!("{:?}", note.owner.key()) == owner)
             })
         });
         if let Some(at) = at {
@@ -2270,13 +2273,23 @@ impl Library {
     pub fn open_link(&mut self, index: usize) {
         self.link_choices.clear();
         if self.dirty() {
-            // Keep the draft. The linked entry opens beside it, in Lookup.
-            self.peek = self
+            // Keep the draft. The linked entry opens beside it, in Lookup, which finds it by its
+            // id alone: an id two loaded files claim opens nothing there.
+            let id = self
                 .loaded
                 .as_ref()
                 .and_then(|l| l.notes.get(index))
                 .and_then(|n| n.entry.as_ref())
                 .map(|e| e.id);
+            let claims = |id: uuid::Uuid| {
+                self.loaded.as_ref().map_or(0, |l| {
+                    l.notes
+                        .iter()
+                        .filter(|n| n.entry.as_ref().is_some_and(|e| e.id == id))
+                        .count()
+                })
+            };
+            self.peek = id.filter(|id| claims(*id) == 1);
         } else {
             self.open_entry(index);
             // Followed from the text, so the list may not show it yet.
