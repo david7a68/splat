@@ -36,6 +36,27 @@ fn search_open_and_back() {
     )));
     assert!(shell.read(|root| root.app.lookup.results_shown()));
     shell.capture("run-lookup__02-reading-spell-beside-run__1200x800");
+    // A scroll over the entry closes the list: the DM is reading it (egui did so).
+    let entry = shell
+        .words()
+        .into_iter()
+        .rev()
+        .find(|(_, bounds)| bounds.bottom() < shell.size().height - gpui::px(60.0))
+        .map(|(_, bounds)| bounds)
+        .expect("the entry's words");
+    shell.scroll(
+        entry.center(),
+        gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
+        gpui::Modifiers::default(),
+    );
+    assert!(
+        !shell.read(|root| root.app.lookup.results_shown()),
+        "a scroll over the entry closes the result list"
+    );
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("s");
+    shell.press("backspace");
+    assert!(shell.read(|root| root.app.lookup.results_shown()));
     let first = shell.read(entry_name);
     shell.press("down");
     let second = shell.read(entry_name);

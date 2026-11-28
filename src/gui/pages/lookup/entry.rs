@@ -10,7 +10,9 @@ use crate::gui::pages::world::reader::{Host, render_reader};
 use crate::gui::theme::{S, Type, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::world::FooterAct;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+};
 
 /// The entry at `position`, in a pane whose footer holds the reader's messages.
 pub(super) fn render(
@@ -70,7 +72,7 @@ pub(super) fn render(
         .flush()
         .scroll(&root.pages.lookup.jump.scroll(id))
         .children(lock)
-        .child(body);
+        .child(scroll_closes_results(body, cx));
     for line in footer {
         pane = pane.footer(line);
     }
@@ -124,8 +126,24 @@ fn without_campaign(
             Some(&item.entry),
             cx,
         ))
-        .child(reader)
+        .child(scroll_closes_results(reader, cx))
         .into_any_element()
+}
+
+/// The reader's words in Lookup: a scroll over them closes the result list, as the DM is reading
+/// the entry now (egui: a vertical scroll over the reader closed it).
+fn scroll_closes_results(body: impl IntoElement, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    div()
+        .on_scroll_wheel(cx.listener(
+            |root: &mut SplatRoot, event: &gpui::ScrollWheelEvent, _, cx| {
+                let moved = event.delta.pixel_delta(gpui::px(20.0)).y != gpui::px(0.0);
+                if moved && root.app.lookup.results_shown() {
+                    root.app.lookup.close_results();
+                    cx.notify();
+                }
+            },
+        ))
+        .child(body)
 }
 
 /// With no entry on show, the words of a Log line whose entry is gone still sit in Lookup's
