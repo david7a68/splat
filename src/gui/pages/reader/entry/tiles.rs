@@ -157,21 +157,15 @@ fn tile(
     let edge = if view.armed { c.accent } else { c.rule };
     let tip = view.tip.join("\n\n");
     let name = view.name.clone();
-    // A d20 tile's right-click menu: how it rolls (`kit::RollMenu`), by the roller drawn now.
-    let menu_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "menu".into());
-    let menu = match (&press, &ctx) {
-        (Press::Roll { link, occurrence }, Some(ctx)) => Some((
-            link.clone(),
-            *occurrence,
-            ctx.clone(),
-            entry.clone(),
-            plain::menu_roller(ctx),
-        )),
-        _ => None,
-    };
     let element = div()
         .id(id)
-        .w_full()
+        // As egui's `tile_lines`: as many tiles as fit at their width share a line, and a tile
+        // alone on its line takes the line (never wider than the reader measure), so a damage
+        // line does not wrap beside an empty half of the panel.
+        .flex_grow(1.0)
+        .flex_basis(px(plain::TILE_WIDTH))
+        .min_w(px(48.0))
+        .max_w(READER_MEASURE)
         .flex()
         .flex_col()
         .px(S)
@@ -243,28 +237,7 @@ fn tile(
                 }
             }
         });
-    // As egui's `tile_lines`: as many tiles as fit at their width share a line, and a tile alone
-    // on its line takes the line (never wider than the reader measure), so a damage line does
-    // not wrap beside an empty half of the panel. The menu opens from the tile.
-    let wrapper = div()
-        .flex_grow(1.0)
-        .flex_basis(px(plain::TILE_WIDTH))
-        .min_w(px(48.0))
-        .max_w(READER_MEASURE)
-        .flex()
-        .flex_col()
-        .child(kit::target(element, name));
-    match menu {
-        Some((link, occurrence, ctx, entry, (roller, inspired))) => {
-            kit::RollMenu::new(menu_id, wrapper, &link.clone(), inspired)
-                .on_choice(move |mode, inspired, window, _| {
-                    plain::ask_chosen(&ctx, &link, (occurrence, &entry, roller), mode, inspired);
-                    window.refresh();
-                })
-                .into_any_element()
-        }
-        None => wrapper.into_any_element(),
-    }
+    kit::target(element, name).into_any_element()
 }
 
 use kit::WithTooltip;

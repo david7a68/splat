@@ -142,25 +142,6 @@ pub fn mode_choices(verb: &str, inspired: bool) -> Vec<(String, Mode, bool)> {
     choices
 }
 
-/// One way to roll in a roll menu: its words, its mode, and whether inspiration pays for it.
-pub type ModeChoice = (String, Mode, bool);
-
-/// The right-click roll menu of a d20 control (egui's `mode_menu`): its heading (the action's
-/// name, `Bite`, or what the number rolls, `Dexterity save`) and each way to roll it
-/// (`mode_choices`), with inspiration when `inspired`. `None` for a roll with no d20.
-pub fn mode_menu(link: &RollLink, inspired: bool) -> Option<(String, Vec<ModeChoice>)> {
-    let heading = match link {
-        RollLink::D20 {
-            what: D20::Attack,
-            label,
-            ..
-        } => label.clone(),
-        RollLink::D20 { what, label, .. } => d20_words(*what, label),
-        _ => return None,
-    };
-    Some((heading, mode_choices("Roll", inspired)))
-}
-
 /// An action's name: `Bite`, `Ember Burst`.
 pub fn link_label(link: &RollLink) -> &str {
     match link {
@@ -173,7 +154,8 @@ pub fn link_label(link: &RollLink) -> &str {
 
 /// What a press on this number does, in words, for hover.
 pub fn hint(link: &RollLink) -> String {
-    let keys = " Shift: advantage. Ctrl: disadvantage. Right-click or Shift+F10 for more.";
+    // No right-click menu yet (docs/design-system.md, Known gaps): the hover promises none.
+    let keys = " Shift: advantage. Ctrl: disadvantage.";
     match link {
         RollLink::D20 {
             what, bonus, label, ..
@@ -1421,6 +1403,11 @@ mod tests {
             "+4 · 1d6+3 slashing, 1d6 fire"
         );
         assert_eq!(with_changes(&sickle, (0, 0)), sickle);
+        // The hover names the keys a press reads, and no menu that does not exist.
+        assert_eq!(
+            hint(&sickle),
+            "Roll 1d20 + 3: Scorching Sickle attack and damage. Shift: advantage. Ctrl: disadvantage."
+        );
         // `make` rolls the same: the bonus, and the damage change on the first part.
         let mut random = Random::controlled([10, 1, 1]);
         let outcome = make("Guard", &sickle, Mode::Normal, (1, 1), None, &mut random).unwrap();
@@ -1662,30 +1649,6 @@ pub mod plain {
             Mode::from_held(link, shift, command),
             false,
         );
-    }
-
-    /// The roller drawn now and whether it can spend inspiration for advantage (`set_roller`,
-    /// `set_inspired`), for a tile's roll menu, which keeps them for its choice.
-    pub fn menu_roller(ctx: &StateContext) -> (Option<usize>, bool) {
-        let roller = roller(ctx);
-        (
-            roller,
-            roller.is_some() && ctx.get(INSPIRED).unwrap_or(false),
-        )
-    }
-
-    /// A choice of a tile's roll menu: ask for `link` that way, by the roller the menu was
-    /// drawn with.
-    pub fn ask_chosen(
-        ctx: &StateContext,
-        link: &RollLink,
-        (occurrence, entry, roller): (Option<SpellOccurrence>, &str, Option<usize>),
-        mode: Mode,
-        inspired: bool,
-    ) {
-        set_entry(ctx, entry);
-        set_roller(ctx, roller);
-        ask(ctx, link.clone(), occurrence, mode, inspired);
     }
 
     /// Under an entry's tiles in a run: the armed action's status and what can follow it, when

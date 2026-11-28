@@ -262,9 +262,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
-| Roll menu (`roll_menu`) | `RollMenu::new(id, wrapper, &link, inspired).on_choice(\|mode, inspired, window, cx\|)` | The right-click menu of every control that rolls a d20 for a participant (a reader's tile, a linked sheet's tile, a compact action chip): under the control, the heading and each way to roll it. `wrapper` is the control's own box; the menu opens from it while any of it is in view. The caller says what a choice does |
 | Creature filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open. The caller keeps the filter |
-| Menu layer | `menu::layer_for(&id, content)` (`layer_on(container, &id, content)`: from a control's own box, at least as wide as it) with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
+| Menu layer | `menu::layer_for(&id, content)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
@@ -811,9 +810,8 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 The GPUI app does not yet meet these rules:
 
 - Reader text cannot be selected or copied, and links cannot be reached with Tab (GPUI's
-  `InteractiveText` has neither). A dice link has no right-click mode menu (Shift and Ctrl still
-  choose advantage and disadvantage). A d20 tile's mode menu opens on a right-click only, not by
-  Shift+F10, and a spell tile's menu has no `Read <spell>` yet. A wide table's header does not stay at the top while its rows
+  `InteractiveText` has neither). A dice link or tile has no right-click mode menu (Shift and Ctrl still
+  choose advantage and disadvantage), and its hover does not promise one. A wide table's header does not stay at the top while its rows
   scroll. Images do not open full size. A lone action tile keeps 208 px instead of the row's width.
 - Markdown source where a note is typed (`TextEditor::markdown_source`) has one size and face for each
   editor (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the
@@ -2648,7 +2646,8 @@ cultist moved 10+ feet straight toward the target immediately before the hit:`),
 Every such menu opens from the keyboard as well: Shift+F10 on the focused tile, number or row, or a screen reader's
 `show context menu`, opens it with the focus on its first choice, and the focus goes back to its owner when it
 closes. The Menu key does the same where the toolkit passes it on. Hover on a roll says
-`Right-click or Shift+F10 for more`.
+`Right-click or Shift+F10 for more` (the GPUI app has no such menu yet, and its hover says only
+Shift and Ctrl: see Known gaps).
 
 Numbers in tables that roll (attribute Mod and Save cells, skills, a sheet's abilities, saves and skills, a death
 save's `Roll`) are accent text with a quiet underline, at least 24 px each way. Attribute rows are 24 px for this.

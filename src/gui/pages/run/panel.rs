@@ -736,91 +736,37 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             )
             .child(kit::text(Type::Small, c.text, detail))
             .children(facts.map(|facts| kit::text(Type::Small, c.muted, facts)))
-            .on_click({
-                let (link, entry) = (link.clone(), entry.clone());
+            .on_click(
                 cx.listener(move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
-                    let modifiers = event.modifiers();
-                    let d20 = matches!(link, splat::content::dice_text::RollLink::D20 { .. });
-                    let mode = if d20 && modifiers.shift {
-                        Mode::Advantage
-                    } else if d20 && modifiers.secondary(cx) {
-                        Mode::Disadvantage
-                    } else {
-                        Mode::Normal
-                    };
-                    roll_chip(root, (&link, occurrence, index, &entry), mode, false);
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        let modifiers = event.modifiers();
+                        let d20 = matches!(link, splat::content::dice_text::RollLink::D20 { .. });
+                        let mode = if d20 && modifiers.shift {
+                            Mode::Advantage
+                        } else if d20 && modifiers.secondary(cx) {
+                            Mode::Disadvantage
+                        } else {
+                            Mode::Normal
+                        };
+                        run.roll_link(Ask {
+                            link: link.clone(),
+                            occurrence,
+                            mode,
+                            roller: Some(index),
+                            entry: entry.clone(),
+                            inspired: false,
+                        });
+                    }
                     cx.notify();
-                })
-            });
+                }),
+            );
         let tile = kit::WithTooltip::with_tooltip(tile, chip.text.clone());
-        let wrapper = div().child(kit::target(tile, chip.label.clone()));
-        column = column.child(roll_menu(
-            ElementId::Name(format!("run-tile-menu-{index}-{at}").into()),
-            wrapper,
-            (run, &link, occurrence, index, &entry),
-            cx,
-        ));
+        column = column.child(kit::target(tile, chip.label.clone()));
         if marked && let Some(view) = &armed {
             column = column.child(armed_line(view, cx));
         }
     }
     column.into_any_element()
-}
-
-/// A linked sheet's or a compact chip's roll for row `row`: the one act behind a press and a
-/// choice of its roll menu.
-fn roll_chip(
-    root: &mut SplatRoot,
-    (link, occurrence, row, entry): (
-        &splat::content::dice_text::RollLink,
-        Option<rolls::SpellOccurrence>,
-        usize,
-        &str,
-    ),
-    mode: Mode,
-    inspired: bool,
-) {
-    if let Some(run) = root.app.encounters.run_mut() {
-        run.roll_link(Ask {
-            link: link.clone(),
-            occurrence,
-            mode,
-            roller: Some(row),
-            entry: entry.to_owned(),
-            inspired,
-        });
-    }
-}
-
-/// The control in `wrapper` with its roll menu (`kit::RollMenu`): a choice rolls for `row` that
-/// way, with inspiration when the row can spend it.
-fn roll_menu(
-    id: ElementId,
-    wrapper: gpui::Div,
-    (run, link, occurrence, row, entry): (
-        &Run,
-        &splat::content::dice_text::RollLink,
-        Option<rolls::SpellOccurrence>,
-        usize,
-        &str,
-    ),
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let (chosen_link, entry) = (link.clone(), entry.to_owned());
-    let choose = cx.listener(
-        move |root: &mut SplatRoot, (mode, inspired): &(Mode, bool), _, cx| {
-            roll_chip(
-                root,
-                (&chosen_link, occurrence, row, &entry),
-                *mode,
-                *inspired,
-            );
-            cx.notify();
-        },
-    );
-    kit::RollMenu::new(id, wrapper, link, run.can_buy_advantage(row))
-        .on_choice(move |mode, inspired, window, cx| choose(&(mode, inspired), window, cx))
-        .into_any_element()
 }
 
 /// The tile's title: the action's name, without its numbers.
@@ -899,28 +845,27 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
     for (at, chip) in chips.into_iter().enumerate() {
         let marked = armed.as_ref().is_some_and(|view| view.link == chip.link);
         let (link, occurrence, entry) = (chip.link.clone(), chip.spell_occurrence, name.clone());
-        // Framed, as egui's attack chips were: a press rolls; a right-click offers the modes.
-        let chip_button = kit::Button::secondary(
-            ElementId::Name(format!("run-compact-{at}").into()),
-            chip.label.clone(),
-        )
-        .icon(tile_icon(&chip.link))
-        .density(Density::Read)
-        .selected(marked)
-        .hint(chip.text.clone())
-        .on_click({
-            let (link, entry) = (link.clone(), entry.clone());
-            cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                roll_chip(root, (&link, occurrence, row, &entry), Mode::Normal, false);
-                cx.notify();
-            })
-        });
-        line = line.child(roll_menu(
-            ElementId::Name(format!("run-compact-menu-{at}").into()),
-            div().flex_none().child(chip_button),
-            (run, &link, occurrence, row, &entry),
-            cx,
-        ));
+        // Framed, as egui's attack chips were: a press rolls.
+        line = line.child(
+            kit::Button::secondary(
+                ElementId::Name(format!("run-compact-{at}").into()),
+                chip.label.clone(),
+            )
+            .icon(tile_icon(&chip.link))
+            .density(Density::Read)
+            .selected(marked)
+            .hint(chip.text.clone())
+            .on_click(on_run(cx, move |run| {
+                run.roll_link(Ask {
+                    link: link.clone(),
+                    occurrence,
+                    mode: Mode::Normal,
+                    roller: Some(row),
+                    entry: entry.clone(),
+                    inspired: false,
+                });
+            })),
+        );
     }
     line.into_any_element()
 }

@@ -221,13 +221,6 @@ pub fn layer_for(id: &ElementId, content: impl IntoElement) -> impl IntoElement 
     open_from(div().w_full().h(px(0.0)), id, false, content)
 }
 
-/// `container` (a control's own box) with the layer of `id` open from it, at least as wide as
-/// the box: a d20 control's roll menu (`kit::RollMenu`). Placed from the control itself, the
-/// layer stays in view while any of the control does.
-pub fn layer_on(container: Div, id: &ElementId, content: impl IntoElement) -> Div {
-    open_from(container, id, true, content)
-}
-
 /// One choice in a menu: its words, an optional icon, and a reason when it is blocked (shown as
 /// a note under its words, as `choice_note` does).
 pub struct MenuItem {
