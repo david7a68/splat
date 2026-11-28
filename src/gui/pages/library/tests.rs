@@ -1043,6 +1043,113 @@ fn package_about() {
     shell.click("Undo package choice");
     loaded(&mut shell);
     assert!(shell.bounds("Undo package choice").is_none());
+    // 04: the package renamed in its About's Markdown, with words of its own.
+    let folder = package_folder(&mut shell);
+    shell.click("Edit Markdown");
+    let original = shell.read(|root| root.app.library.draft_text().to_owned());
+    let renamed = crate::content_workspace::patch_fields(
+        &original,
+        &[("splat_name", Some("Emberfall Watch".into()))],
+    )
+    .unwrap();
+    let edited = format!("{renamed}\nA package for the watch at Emberfall.\n");
+    shell.update(move |root, _, _| root.app.library.edit_draft(&edited));
+    shell.click("id:library-save");
+    loaded(&mut shell);
+    shell.click("Read");
+    let path = folder.join("Module.md");
+    let manifest = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        manifest.contains("splat_name: Emberfall Watch")
+            && manifest.contains("A package for the watch at Emberfall."),
+        "the About is saved"
+    );
+    assert!(!shell.read(|root| root.app.library.dirty()));
+    assert!(
+        shell.bounds("Use Emberfall Watch").is_some(),
+        "the first heading still says the old name, and its fix is offered"
+    );
+    shell.capture("package-about__04-package-about-edited__1200x800");
+    // 05: Campaign → Packages lists it by its new name.
+    shell.click("Campaign");
+    content_loaded(&mut shell);
+    assert!(
+        shell.read(|root| root
+            .app
+            .campaign_content
+            .package_rows(&root.app.campaigns)
+            .iter()
+            .any(|row| row.name == "Emberfall Watch")),
+        "the campaign lists the renamed package"
+    );
+    shell.capture("package-about__05-renamed-package-in-campaign__1200x800");
+    // 06: a manifest that cannot be read, replaced from the campaign with an Undo.
+    let broken = manifest.replace("splat_kind: package", "splat_kind: [");
+    assert_ne!(broken, manifest);
+    std::fs::write(&path, &broken).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    shell.click("Replace with a basic Module.md");
+    content_loaded(&mut shell);
+    assert!(
+        shell.bounds("Undo write Module.md").is_some(),
+        "{:?}",
+        names_starting("Undo")
+    );
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), broken);
+    assert!(
+        !folder.join("Package.md").exists(),
+        "the file keeps its name"
+    );
+    shell.capture("package-about__06-legacy-manifest-replaced-in-campaign__1200x800");
+    // 07: Undo brings the broken text back; the Library replaces it again, with its own Undo.
+    shell.click("Undo write Module.md");
+    content_loaded(&mut shell);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    shell.click("Open in Library");
+    loaded(&mut shell);
+    shell.click("Replace with a basic Module.md");
+    loaded(&mut shell);
+    assert!(
+        shell.bounds("Undo write Module.md").is_some(),
+        "{:?}",
+        names_starting("Undo")
+    );
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), broken);
+    shell.capture("package-about__07-legacy-manifest-replaced-in-library__1200x800");
+    // 08: the write's Undo stays while Save refuses an invalid draft, beside its reason.
+    if !shell.read(|root| root.app.library.source_open()) {
+        shell.click("Edit Markdown");
+    }
+    let written = shell.read(|root| root.app.library.draft_text().to_owned());
+    let invalid = written.replacen("splat_kind: package", "splat_kind: [", 1);
+    assert_ne!(invalid, written);
+    shell.update(move |root, _, _| root.app.library.edit_draft(&invalid));
+    assert!(shell.read(|root| root.app.library.dirty()));
+    assert!(shell.bounds("Undo write Module.md").is_some());
+    shell.capture("package-about__08-manifest-footer-undo-then-reason__1200x800");
+    // 09: Discard adds its own Undo; both live Undos stay.
+    shell.click("Discard");
+    assert!(!shell.read(|root| root.app.library.dirty()));
+    let undos = names_starting("Undo");
+    assert!(
+        undos.iter().any(|name| name == "Undo write Module.md")
+            && undos.iter().any(|name| name.starts_with("Undo discard")),
+        "{undos:?}"
+    );
+    shell.capture("package-about__09-manifest-footer-two-undo-results__1200x800");
+}
+
+/// Wait for Campaign → Packages' load (it reads on a thread).
+fn content_loaded(shell: &mut Shell) {
+    for _ in 0..200 {
+        if shell.read(|root| !root.app.campaign_content.loading()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.settle();
 }
 
 /// Scenario `package-rename`, steps 01 to 03: an entry's reading links a spell; the spell is
@@ -1272,6 +1379,7 @@ fn share_to_package() {
         .iter()
         .find(|entry| entry.name == "Captain Varra")
         .unwrap();
+    let varra_id = varra.id;
     let text = crate::library::note_text("Watch Orders", "rule", None);
     let text = splat::content::formats::patch_model(
         &text,
@@ -1300,6 +1408,53 @@ fn share_to_package() {
         names_starting("C")
     );
     shell.capture("share-to-package__01-private-dependency-shared-together__1200x800");
+    // 02: both go to a new folder of the package.
+    shell.click("Folder");
+    shell.press("ctrl-a");
+    shell.type_text("Watch/Captains");
+    wait_for_copy_plan(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
+        Some("Watch/Captains".to_owned())
+    );
+    shell.capture("share-to-package__02-share-to-new-folder__1200x800");
+    // 03: Copy both copies the dependency and points the new rule at the new copy.
+    shell.click("Copy both");
+    wait_for_copy(&mut shell);
+    // The copy reloads the Library behind the dialog; egui's step waited for a still page.
+    loaded(&mut shell);
+    let package = package_folder(&mut shell);
+    let (entries, errors) = splat::content::read_directory(&package).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    let orders = entries.iter().find(|e| e.name == "Watch Orders").unwrap();
+    let captain = entries.iter().find(|e| e.name == "Captain Varra").unwrap();
+    assert!(
+        orders.path.starts_with("Watch/Captains/"),
+        "{}",
+        orders.path
+    );
+    assert_eq!(
+        splat::content::required_references(orders).unwrap(),
+        vec![splat::content::Reference::Id(captain.id)]
+    );
+    assert_ne!(captain.id, varra_id);
+    shell.capture("share-to-package__03-shared-copy-created__1200x800");
+    // 04: the shared rule in the package needs nothing that is in the campaign only.
+    shell.click("Close");
+    loaded(&mut shell);
+    scope(&mut shell, "Ashen Marches");
+    search(&mut shell, "Watch Orders");
+    open_row(&mut shell, "Watch Orders · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Watch Orders"));
+    assert!(
+        shell.read(|root| root
+            .app
+            .library
+            .open_path()
+            .is_some_and(|path| path.starts_with("Watch/Captains/"))),
+        "the package's copy is open"
+    );
+    shell.capture("share-to-package__04-shared-entry-ready__1200x800");
 }
 
 /// Wait while the copy dialog works out its plan (on a thread).
@@ -1347,6 +1502,95 @@ fn book_to_package() {
         Some(("Watch Aboleth".to_owned(), "Creatures".to_owned()))
     );
     shell.capture("book-to-package__01-book-copy-to-package__1200x800");
+    // 02: the copy in its editor; the printed stat block is a record that nothing reads, so
+    // changing its HP is not checked against the table.
+    shell.click("Create copy");
+    wait_for_copy(&mut shell);
+    shell.click("Edit the copy");
+    for _ in 0..100 {
+        if shell.read(|root| root.app.copy_dialog.is_none() && !root.app.library.loading()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    loaded(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Watch Aboleth"));
+    if !shell.read(|root| root.app.library.source_open()) {
+        shell.click("Edit Markdown");
+    }
+    let original = shell.read(|root| root.app.library.draft_text().to_owned());
+    assert!(
+        original.contains("> [!quote]- Printed stat block (not read; edit the table above)"),
+        "the copy keeps the printed record"
+    );
+    let archived = original.replace("HP 150 (20d10 + 40)", "HP 180 (20d10 + 70)");
+    assert_ne!(original, archived);
+    let edit = |shell: &mut Shell, words: String| {
+        shell.update(move |root, _, _| root.app.library.edit_draft(&words));
+    };
+    edit(&mut shell, archived.clone());
+    assert!(
+        shell.bounds("Use 180").is_none(),
+        "the printed record's HP is not checked"
+    );
+    // The printed record is at the end of the note (egui revealed it in the editor).
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.capture("book-to-package__02-book-creature-printed-record__1200x800");
+    // 03: the reader uses the table and hides the printed record.
+    shell.click("Read");
+    assert!(!shell.read(|root| root.app.library.source_open()));
+    assert!(
+        shell.read(|root| root
+            .app
+            .library
+            .draft_text()
+            .contains("HP 180 (20d10 + 70)")),
+        "the draft keeps the record's change"
+    );
+    shell.capture("book-to-package__03-book-creature-printed-record-ignored__1200x800");
+    // 04: a change to the table is the creature's; Save writes it to the package.
+    shell.click("Edit Markdown");
+    let edited = archived.replace(
+        "| Hit Points | 150 (20d10 + 40) |",
+        "| Hit Points | 180 (20d10 + 40) |",
+    );
+    assert_ne!(archived, edited);
+    edit(&mut shell, edited);
+    shell.click("id:library-save");
+    loaded(&mut shell);
+    shell.click("Read");
+    assert!(!shell.read(|root| root.app.library.dirty()), "saved");
+    let text =
+        std::fs::read_to_string(package_folder(&mut shell).join("Creatures/Watch Aboleth.md"))
+            .unwrap();
+    assert!(text.contains("# Watch Aboleth") && text.contains("| Hit Points | 180 (20d10 + 40) |"));
+    shell.capture("book-to-package__04-book-creature-changed-in-package__1200x800");
+}
+
+/// Wait while the copy dialog writes the copy (on a thread).
+fn wait_for_copy(shell: &mut Shell) {
+    for _ in 0..100 {
+        if shell.read(|root| {
+            root.app
+                .copy_dialog
+                .as_ref()
+                .is_none_or(|d| d.completed().is_some())
+        }) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        shell.read(|root| root
+            .app
+            .copy_dialog
+            .as_ref()
+            .is_none_or(|d| d.completed().is_some())),
+        "the copy is written"
+    );
 }
 
 /// Scenario `package-folder-copied`, step 01: a copy of the package's folder, offered as a new
