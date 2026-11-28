@@ -310,6 +310,33 @@ fn a_note_link_opens_its_note_in_lookup() {
         shell.read(|root| root.app.lookup.open),
         "the frame logic routed the pressed note link to Lookup"
     );
+    // A link that wraps: a press on the first glyph of its next line follows it too.
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.lookup.open));
+    show_scrolled(&mut shell, 150.0, |_| {
+        kit::markdown("narrow", "Go [[Verori|homeland]] or [[Verori|Verori]] now.")
+            .compact()
+            .into_any_element()
+    });
+    let words = shell
+        .words()
+        .into_iter()
+        .find(|(words, _)| words.starts_with("Go"))
+        .map(|(_, bounds)| bounds)
+        .expect("the narrow paragraph");
+    let first = shell.bounds("homeland").expect("the first link");
+    let lines = (words.size.height / first.size.height).round();
+    assert!(lines >= 2.0, "the paragraph wraps: {words:?}");
+    let second = shell.bounds("Verori").expect("the second link");
+    assert!(
+        second.top() > first.top(),
+        "the second link starts the next line: {second:?}"
+    );
+    shell.click_at(gpui::point(words.left() + px(1.0), second.center().y));
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the first glyph of a link's line is part of its target"
+    );
 }
 
 /// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close

@@ -247,24 +247,35 @@ fn line_boxes(
 ) -> Vec<Bounds<Pixels>> {
     let line = layout.line_height();
     let mut boxes: Vec<Bounds<Pixels>> = Vec::new();
-    // Each character boundary's place: those on one line make that line's box.
-    let boundaries = text[range.clone()]
-        .char_indices()
-        .map(|(at, _)| range.start + at)
-        .chain(std::iter::once(range.end));
-    for at in boundaries {
-        let Some(place) = layout.position_for_index(at) else {
+    // Each character's own extent, from its start to its end. GPUI gives a wrap boundary the
+    // end of the line before it, so a character whose end lies on a later line than its start
+    // starts that later line: its box begins at the line's left edge, and the first glyph of a
+    // wrapped link's next line keeps its target.
+    let place = |at: usize| {
+        layout
+            .position_for_index(at)
+            .map(|place| point(place.x - origin.x, place.y - origin.y))
+    };
+    for (at, character) in text[range.clone()].char_indices() {
+        let start = range.start + at;
+        let (Some(from), Some(to)) = (place(start), place(start + character.len_utf8())) else {
             continue;
         };
-        let place = point(place.x - origin.x, place.y - origin.y);
+        let (left, right, top) = if to.y > from.y + px(0.5) {
+            (px(0.0), to.x, to.y)
+        } else {
+            (from.x, to.x, from.y)
+        };
         match boxes.last_mut() {
-            Some(last) if (last.origin.y - place.y).abs() < px(0.5) => {
-                let left = last.left().min(place.x);
-                let right = last.right().max(place.x);
+            Some(last) if (last.origin.y - top).abs() < px(0.5) => {
+                let (left, right) = (last.left().min(left), last.right().max(right));
                 last.origin.x = left;
                 last.size.width = right - left;
             }
-            _ => boxes.push(Bounds::new(place, gpui::size(px(0.0), line))),
+            _ => boxes.push(Bounds::new(
+                point(left, top),
+                gpui::size((right - left).max(px(0.0)), line),
+            )),
         }
     }
     boxes.retain(|bounds| bounds.size.width > px(0.0));
