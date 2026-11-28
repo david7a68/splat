@@ -3173,6 +3173,8 @@ pub struct Encounters {
     read_from: Option<ReadStamp>,
     /// The packages the page's reads use (`take_inputs`).
     modules: Vec<Module>,
+    /// The open run's file as of the last poll: a new one means it saved as a new run.
+    run_file: Option<std::path::PathBuf>,
     /// The load in progress keeps the open draft and any edited settings.
     refreshing: bool,
     draft: Option<Draft>,
@@ -3741,7 +3743,9 @@ impl Encounters {
             .as_ref()
             .and_then(crate::encounter_run::Run::live_info)
         {
-            runs.retain(|run| run.id != open.id);
+            // The open run's own file is the open run: no older row of it stays, by its id, or
+            // by its path for a row with no id (an unreadable file it replaced).
+            runs.retain(|run| run.id != open.id && !(run.id.is_none() && run.path == open.path));
             runs.push(open);
         }
         runs
@@ -3803,13 +3807,14 @@ impl Encounters {
     }
 
     pub fn plan_fights(&self) -> Vec<PlanFight> {
+        // The runs as they stand now: the open run over its saved rows (`saved_runs`).
+        let runs = self.saved_runs();
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
                 .templates
                 .iter()
                 .map(|template| PlanFight {
-                    saved: snapshot
-                        .runs
+                    saved: runs
                         .iter()
                         .find(|run| {
                             run.source == Some(template.id)
@@ -4505,6 +4510,20 @@ impl Encounters {
     /// Keep the snapshot current. The shell calls this every frame.
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.poll_reads(ctx, campaigns);
+        // The open run saved itself as another file (Save as a new run): the runs are read
+        // again, so its original shows as it stands on disk.
+        let run_file = self
+            .run
+            .as_ref()
+            .and_then(|run| run.path().map(std::path::Path::to_path_buf));
+        if run_file.is_some()
+            && self.run_file.is_some()
+            && run_file != self.run_file
+            && let Some(active) = self.active.clone()
+        {
+            self.read_runs_again(&active);
+        }
+        self.run_file = run_file;
         self.note_run_facts();
     }
 
@@ -6273,6 +6292,67 @@ mod tests {
         assert!(
             restored.snapshot.is_none(),
             "the first campaign's list does not land in the open campaign"
+        );
+
+        // Re-check finding 2: fight A is open and a read sees it unfinished. Another writer
+        // ends A on disk; a change here meets that conflict and is saved as a new run B. The
+        // old read lands after it: A shows ended, B is the open run, and no Resume for A.
+        let mut run = encounters.start_run(&active, &[]).unwrap();
+        for at in 0..run.state.participants.len() {
+            run.run_command(crate::encounter_run::Command::Initiative(at, Some(10)));
+        }
+        run.run_command(crate::encounter_run::Command::Begin);
+        run.autosave();
+        let original = run.path().unwrap().to_path_buf();
+        let a = run.live_info().and_then(|info| info.id);
+        let mut page = Encounters {
+            active: Some(active.clone()),
+            ..Default::default()
+        };
+        page.refresh_now(&active, &[]);
+        page.restore_run(&original, &active, &[]);
+        let older = Snapshot::load(&active, &[]);
+        let (tx, rx) = mpsc::channel();
+        page.hold_read(rx);
+        page.poll(&StateContext::new(), &campaigns);
+        let mut outside = crate::encounter_run::Run::open(&original, active.id).unwrap();
+        outside.run_command(crate::encounter_run::Command::End("Fled".into()));
+        outside.autosave();
+        let shown = page.run.as_mut().unwrap();
+        shown
+            .apply(crate::encounter_run::Command::Damage(0, 1))
+            .unwrap();
+        shown.autosave();
+        assert!(
+            shown.has_disk_conflict(),
+            "the change meets the outside ending"
+        );
+        shown.save_as_new_run().unwrap();
+        let b = shown.live_info().and_then(|info| info.id);
+        assert_ne!(a, b, "the copy is a run of its own");
+        tx.send(older).unwrap();
+        page.poll(&StateContext::new(), &campaigns);
+        let rows = page.saved_runs();
+        let row_a = rows
+            .iter()
+            .find(|row| row.id == a)
+            .expect("the original's row");
+        assert_eq!(
+            row_a.standing,
+            crate::encounter_run::Standing::Ended,
+            "the original shows as it stands on disk: {:?}",
+            rows.iter()
+                .map(|row| (&row.label, row.standing))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            rows.iter()
+                .filter(|row| row.standing == crate::encounter_run::Standing::Unfinished)
+                .all(|row| row.id == b),
+            "only the open copy is unfinished: {:?}",
+            rows.iter()
+                .map(|row| (&row.label, row.standing))
+                .collect::<Vec<_>>()
         );
 
         // Re-check finding 1: the campaign is linked to D&D Beyond while a read is in flight.
