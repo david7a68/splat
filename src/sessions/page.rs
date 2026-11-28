@@ -2988,8 +2988,7 @@ impl Sessions {
             .map(Note::label)
     }
 
-    /// Each thing that closing the app would lose, by name: the note's and the template's drafts
-    /// that could not be saved, and a session's changed Details.
+    /// Each draft that closing the app would lose, by name.
     pub fn not_saved(&self) -> Vec<String> {
         let mut items = Vec::new();
         if let Some(draft) = self.draft.as_ref().filter(|draft| draft.needs_attention()) {
@@ -3008,74 +3007,7 @@ impl Sessions {
                 draft.path.file_stem().unwrap_or_default().to_string_lossy()
             ));
         }
-        if let Some(label) = self.details_changed() {
-            items.push(format!("Details of “{label}” are not saved."));
-        }
         items
-    }
-
-    /// The session whose Details form holds a title, date or number its note does not have.
-    fn details_changed(&self) -> Option<String> {
-        let form = self.form.as_ref()?;
-        let note = self
-            .notes
-            .iter()
-            .find(|note| Some(note.id) == form.editing)?;
-        let changed = form.title != note.title
-            || form.date != note.date
-            || form.number.trim() != note.number.to_string();
-        changed.then(|| note.label())
-    }
-
-    /// The close prompt's `Save and close` (`close::save_for_close`): everything this page would
-    /// lose can be tried again: a note or template whose write failed, and a changed Details
-    /// form. A conflict or a missing file needs the DM's choice first.
-    pub fn can_save_and_close(&self) -> bool {
-        let blocked = [&self.draft, &self.template_draft]
-            .into_iter()
-            .flatten()
-            .any(|draft| matches!(draft.state, DraftState::Conflict | DraftState::Missing));
-        !blocked && !self.not_saved().is_empty()
-    }
-
-    /// Save what closing would lose: the drafts, then the Details form (which saves the note
-    /// first). Whether nothing is left to lose; what failed says why where it is (the draft's
-    /// banner, the form's error).
-    pub fn save_for_close(&mut self) -> bool {
-        if !self.can_save_and_close() {
-            return false;
-        }
-        self.flush();
-        if self.details_changed().is_some()
-            && let Some(form) = self.form.take()
-        {
-            self.form = self.press_create(form);
-        }
-        self.not_saved().is_empty()
-    }
-
-    /// The close prompt's `Keep editing`: the page shows the first thing it would lose, in its
-    /// own view (`not_saved`'s order): the note's editor, the template, or the Details form.
-    pub fn show_unsaved(&mut self) {
-        if self.draft.as_ref().is_some_and(Draft::needs_attention) {
-            self.view = View::Notes;
-            self.list_only = false;
-            self.reading_note = false;
-            if self.tab == Tab::Recordings {
-                self.tab = Tab::Note;
-            }
-            self.return_focus_to_note();
-        } else if self
-            .template_draft
-            .as_ref()
-            .is_some_and(Draft::needs_attention)
-        {
-            self.view = View::Templates;
-            self.templates_list_only = false;
-        } else if self.details_changed().is_some() {
-            self.view = View::Notes;
-            self.list_only = false;
-        }
     }
 
     pub fn notes_changed_on_disk(&self) -> bool {
@@ -3084,12 +3016,8 @@ impl Sessions {
             .is_some_and(|draft| draft.state == DraftState::Conflict)
     }
 
-    /// A note or template draft that could not be saved (a Details form is not a file yet).
     pub fn busy_with_edit(&self) -> bool {
-        [&self.draft, &self.template_draft]
-            .into_iter()
-            .flatten()
-            .any(Draft::needs_attention)
+        !self.not_saved().is_empty()
     }
 
     /// Stop the recording, and arm the end of its `Recording saved` (`settle_words`), so a stop
