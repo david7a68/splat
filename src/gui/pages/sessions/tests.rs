@@ -2285,3 +2285,58 @@ fn template_close_prompt_choices() {
         "Discard and close left the file as it was"
     );
 }
+
+/// The note's column beside the plan (`session_note_frame`): a drag of its edge moves it, the
+/// width is kept for the next start, and Home on its splitter gives the frame's natural width
+/// back.
+#[test]
+fn note_frame_keeps_its_dragged_width() {
+    let wide = size(px(1600.0), px(900.0));
+    let mut shell = Shell::with_size("session-note-frame", Seed::Campaign, wide);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let splitter = "Resize note column";
+    let kept = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.remembered
+                .as_ref()
+                .and_then(|state| state.column_widths.get("session_note_frame").copied())
+        })
+    };
+    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    let natural = edge.center().x;
+    let editor = shell.bounds("Note text").expect("the note’s editor");
+    shell.drag(
+        edge.center(),
+        gpui::point(natural - px(80.0), edge.center().y),
+    );
+    let dragged = kept(&mut shell).expect("the dragged width is kept");
+    let narrower = shell.bounds("Note text").expect("the note’s editor");
+    assert!(
+        // A focus ring can add a pixel on each side of one of the two.
+        (f32::from(editor.size.width - narrower.size.width) - 80.0).abs() <= 2.0,
+        "the editor follows the drag: {editor:?}, then {narrower:?}"
+    );
+    let mut shell = shell.reopen("session-note-frame");
+    assert_eq!(
+        kept(&mut shell),
+        Some(dragged),
+        "a new start reads the kept width"
+    );
+    shell.click("Session");
+    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    assert!(
+        (f32::from(natural - edge.center().x) - 80.0).abs() <= 1.0,
+        "after a new start the note has the dragged width: its edge at {:?}, natural {natural:?}",
+        edge.center().x
+    );
+    shell.click_at(edge.center());
+    shell.press("home");
+    assert_eq!(kept(&mut shell), None, "Home forgets the kept width");
+    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    assert_eq!(
+        edge.center().x,
+        natural,
+        "Home gives the natural width back"
+    );
+}

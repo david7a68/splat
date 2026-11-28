@@ -193,9 +193,16 @@ pub(super) fn render(
                     .track_focus(&plan_focus)
                     .child(super::plan::render(root, false, window, cx));
                 let note = super::note::render(root, beside, window, cx);
-                kit::Columns::new("session-plan-note")
-                    .column(plan_width, PLAN_WIDTH..px(4000.0), plan)
-                    .rest(div().size_full().pl(L).child(note))
+                // The plan has its own width; the DM drags the note's edge into the room beside
+                // it (egui: `fixed(plan_width)`, then `resizable(L, note_column())`).
+                let room = (width - plan_width - L).max(px(0.0));
+                div()
+                    .flex()
+                    .flex_row()
+                    .size_full()
+                    .child(div().w(plan_width).flex_none().h_full().child(plan))
+                    .child(div().w(L).flex_none())
+                    .child(super::note::column().render(room, note, window, cx))
                     .into_any_element()
             }
             Shown::Plan => {

@@ -3,7 +3,7 @@
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::timeline::Kind;
-use gpui::{px, size};
+use gpui::{point, px, size};
 use std::fs;
 
 /// A road table: a Bridge Ambush on 15-17, a toll gang (Shrine of Cinders) on 18-20.
@@ -344,6 +344,48 @@ fn add_name_rule_remove_and_save() {
     shell.settle();
     let saved = fs::read_to_string(&path).unwrap_or_default();
     assert!(saved.contains("Rest at the old mill"), "{saved}");
+
+    // The open event's column (`timeline_detail_panel`): a drag of its edge moves it, the width is
+    // kept for the next start, and Home on its splitter gives the natural width back.
+    let splitter = "Resize timeline details column";
+    let kept = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.remembered
+                .as_ref()
+                .and_then(|state| state.column_widths.get("timeline_detail_panel").copied())
+        })
+    };
+    let edge = shell.bounds(splitter).expect("the open event’s splitter");
+    let natural = edge.center().x;
+    shell.drag(edge.center(), point(natural - px(60.0), edge.center().y));
+    let dragged = kept(&mut shell).expect("the dragged width is kept");
+    let mut shell = shell.reopen("timeline-events");
+    assert_eq!(
+        kept(&mut shell),
+        Some(dragged),
+        "a new start reads the kept width"
+    );
+    shell.click("Timeline");
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.select(Some(rest_id.clone()));
+        cx.notify();
+    });
+    shell.settle();
+    let edge = shell.bounds(splitter).expect("the open event’s splitter");
+    assert!(
+        (f32::from(natural - edge.center().x) - 60.0).abs() <= 1.0,
+        "after a new start the column has the dragged width: its edge at {:?}, natural {natural:?}",
+        edge.center().x
+    );
+    shell.click_at(edge.center());
+    shell.press("home");
+    assert_eq!(kept(&mut shell), None, "Home forgets the kept width");
+    let edge = shell.bounds(splitter).expect("the open event’s splitter");
+    assert_eq!(
+        edge.center().x,
+        natural,
+        "Home gives the natural width back"
+    );
 }
 
 /// The open event at the smallest window: two columns still fit beside the rail.

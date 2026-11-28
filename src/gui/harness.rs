@@ -121,6 +121,17 @@ impl Shell {
         shell
     }
 
+    /// Close this app and start it again over the same folder (`name` is the scenario's name it
+    /// was built with), at the same window size: what this computer remembers (`ui_state`) and
+    /// the campaigns are read again, as at a restart.
+    pub(crate) fn reopen(mut self, name: &str) -> Self {
+        let window = self.size();
+        let home = std::mem::replace(&mut self._home, tempfile::tempdir().expect("a test folder"));
+        drop(self);
+        let app = World::existing(&home.path().join(name)).app();
+        Self::over(app, home, window)
+    }
+
     /// Run frames until nothing is left to do: pending tasks, then a draw, a few times over so
     /// what a frame's logic changed is drawn too. A read of the party's sheets in flight is
     /// waited for on its own result first, as the app shows it within a frame or two: the party
