@@ -716,6 +716,8 @@ fn a_members_changes_and_its_replacement() {
     shell.click("Done with changes");
     assert!(shell.bounds("Maximum HP: how it changes").is_none());
     shell.click("Save group");
+    // The save reads the campaign again: the list's groups are those of that read.
+    reads_done(&mut shell);
     shell.click("id:group-back");
     open_group(&mut shell, "Lost");
     // The member whose change cannot stand shows the change under its fault.
