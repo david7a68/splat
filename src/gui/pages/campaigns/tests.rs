@@ -60,6 +60,74 @@ fn packages_choose_and_discard() {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // The package list's splitter (`kit::EdgeColumn`, as egui's `campaign_modules` column): a
+    // drag moves its edge and the width is saved under its id; a new start draws it there; Home
+    // gives the natural width back.
+    let saved = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.remembered
+                .as_ref()
+                .and_then(|state| state.column_widths.get("campaign_modules").copied())
+        })
+    };
+    let splitter = "Resize campaign packages column";
+    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    // The splitter runs the list's height, past the window's bottom: it is held near its top.
+    let natural = edge.center().x;
+    let needed = shell
+        .bounds("id:content-needed")
+        .expect("Needed by your entries");
+    assert!(
+        needed.right() <= edge.left(),
+        "the list's rows end clear of the splitter: {needed:?} {edge:?}"
+    );
+    let at = gpui::point(natural, edge.top() + gpui::px(40.0));
+    shell.drag(at, gpui::point(natural + gpui::px(60.0), at.y));
+    let dragged = saved(&mut shell).expect("the dragged width is saved");
+    assert_eq!(dragged, 236.0 + 60.0, "the edge followed the drag");
+    {
+        // A new start of the app on the same files: its settings and the ui state the first
+        // window wrote to disk, read as the app's start reads them (`World::app`).
+        let settings = shell
+            .home()
+            .join("campaign-content")
+            .join("settings")
+            .join("settings.json");
+        assert!(
+            settings.with_file_name("ui-state.json").exists(),
+            "the first window wrote its ui state"
+        );
+        let app = crate::Splat {
+            campaigns: crate::campaigns::Campaigns::open_at(settings.clone()),
+            ui_store: crate::ui_state::Store::at(settings.with_file_name("ui-state.json")),
+            ..Default::default()
+        };
+        let mut restarted = Shell::over(
+            app,
+            tempfile::tempdir().expect("a test folder"),
+            gpui::size(gpui::px(1200.0), gpui::px(800.0)),
+        );
+        restarted.click("Campaign");
+        content_loaded(&mut restarted);
+        let edge = restarted
+            .bounds(splitter)
+            .expect("the splitter after a start");
+        assert_eq!(
+            edge.center().x,
+            natural + gpui::px(60.0),
+            "a new start draws the width saved on disk"
+        );
+    }
+    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    shell.click_at(gpui::point(edge.center().x, edge.top() + gpui::px(40.0)));
+    shell.press("home");
+    assert_eq!(saved(&mut shell), None, "Home forgets the dragged width");
+    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    assert_eq!(
+        edge.center().x,
+        natural,
+        "Home gives the natural width back"
+    );
     // The scenario's steps: the built-in package, Needed by your entries, then Ashen Marches,
     // where one entry is left out; choosing it changes that package only.
     let row = |start: &str| {
@@ -752,4 +820,248 @@ fn packages_review_and_apply() {
 
 fn active_id(root: &crate::gui::SplatRoot) -> uuid::Uuid {
     root.app.campaigns.active_campaign().expect("a campaign").id
+}
+
+/// Scenario `data-integrity`: Splat keeps what the DM wrote outside it. An encounter changed on
+/// disk while its draft is open, a copied session note, a recording whose audio is gone, the
+/// Timeline's prose, and the run and session folders moved away.
+#[test]
+fn data_integrity() {
+    use std::fs;
+    let mut shell = Shell::new("data-integrity", Seed::Campaign);
+    let shown =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let all_texts = |shell: &mut Shell| {
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>()
+    };
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
+    // 01: the encounter's references written as list format, then a draft of it while the file
+    // changes on disk: Save compares the draft with the file.
+    let entries = splat::content::read_directory(&campaign.path).unwrap().0;
+    let entry = entries
+        .iter()
+        .find(|entry| entry.name == "Shrine of Cinders")
+        .unwrap();
+    let path = campaign.path.join(&entry.path);
+    let before = fs::read_to_string(&path).unwrap();
+    let modules = shell.read(|root| root.app.campaigns.modules().to_vec());
+    let catalogue = crate::content_workspace::Catalogue::load(&modules, Some(&campaign)).unwrap();
+    let source = splat::content::list_formats::write_references(
+        &before,
+        catalogue.entries.values().map(|entry| &entry.entry),
+    )
+    .unwrap();
+    fs::write(&path, &source).unwrap();
+    shell.click("id:nav-Encounters");
+    for _ in 0..100 {
+        if shell.read(|root| root.app.encounters.loaded() && !root.app.encounters.busy()) {
+            break;
+        }
+        shell.update(|root, _, _| root.app.encounters.wait_for_load());
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let edit = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("id:edit:") && name.contains("Shrine of Cinders"))
+        .unwrap_or_else(|| panic!("Shrine of Cinders' Edit"));
+    shell.click(&edit);
+    shell.click("Encounter name");
+    shell.press("ctrl-a");
+    shell.type_text("Cinders at dawn");
+    let disk = source.replace("splat_schema: 2", "tags: [dawn]\nsplat_schema: 2");
+    assert_ne!(disk, source, "the file names its schema");
+    fs::write(&path, format!("{disk}\nDM's outside account.\n")).unwrap();
+    shell.press("ctrl-s");
+    assert!(
+        shell.bounds("Overwrite with my draft").is_some()
+            && shell.bounds("Reload and lose my draft").is_some(),
+        "the two ways on"
+    );
+    assert!(
+        shown(&mut shell, "1 line differs"),
+        "only the name differs in the disk's layout: {:?}",
+        all_texts(&mut shell)
+    );
+    shell.capture("data-integrity__01-encounter-disk-comparison__1200x800");
+    // Keeping the draft keeps the disk's own properties.
+    shell.click("Overwrite with my draft");
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(
+        saved.contains("tags: [dawn]") && saved.contains("Cinders at dawn"),
+        "the draft's name and the disk's property"
+    );
+    shell.click("id:encounter-back");
+    // 02: a session note copied outside Splat: both files claim one session.
+    shell.click("Session");
+    shell.click("New session");
+    shell.type_text("A long meeting name");
+    shell.click("Create session");
+    let folder = crate::sessions::folder(&campaign).unwrap();
+    let note = crate::sessions::list_notes(&folder).remove(0);
+    let copy = folder.join("Session 0.md");
+    fs::copy(&note.path, &copy).unwrap();
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    let claim = format!(
+        "{} and Session 0.md claim to be the same session.",
+        note.path.file_name().unwrap().to_string_lossy()
+    );
+    let separate = "Make Session 0.md a separate session";
+    assert!(
+        shown(&mut shell, &claim) && shell.bounds(separate).is_some(),
+        "{:?}",
+        all_texts(&mut shell)
+    );
+    shell.capture("data-integrity__02-session-copy__1200x800");
+    // 03: the copy made a separate session, with an Undo.
+    shell.click(separate);
+    assert!(
+        shown(&mut shell, "Session 0.md is now a separate session.")
+            && shell.bounds("Undo separate session").is_some(),
+        "{:?}",
+        all_texts(&mut shell)
+    );
+    assert_eq!(crate::sessions::list_notes(&folder).len(), 2);
+    shell.capture("data-integrity__03-session-copy-repaired__1200x800");
+    // Undo keeps the original as the known session.
+    shell.click("Undo separate session");
+    assert_eq!(crate::sessions::list_notes(&folder)[0].path, note.path);
+    fs::remove_file(&copy).unwrap();
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    // 04: a recording whose audio is gone keeps its summary and transcript.
+    let made = crate::sessions::recordings_folder(&folder, note.id);
+    fs::create_dir_all(&made).unwrap();
+    fs::write(
+        made.join("Evening.transcript.md"),
+        "# Raw transcript\n\nThe party crossed the bridge.",
+    )
+    .unwrap();
+    fs::write(
+        made.join("Evening.summary.md"),
+        "# Summary\n\nThe party reached the mill.",
+    )
+    .unwrap();
+    let id = note.id;
+    shell.update(move |root, _, _| {
+        root.app.sessions.select(None);
+        root.app.sessions.select(Some(id));
+    });
+    shell.settle();
+    let tab = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("id:session-tabs-Recordings"))
+        .expect("the Recordings tab");
+    shell.click(&tab);
+    assert!(
+        shown(&mut shell, "Audio removed")
+            && shell.bounds("Summary").is_some()
+            && shell.bounds("Raw transcript").is_some(),
+        "{:?}",
+        all_texts(&mut shell)
+    );
+    assert!(!shown(&mut shell, "Audio removed ·"));
+    shell.capture("data-integrity__04-recording-audio-removed__1200x800");
+    // 05: the Timeline keeps a paragraph the DM wrote in its file.
+    shell.click("Timeline");
+    let timeline = folder.join("Timeline.md");
+    shell.update(|root, _, _| {
+        let timeline = &mut root.app.timeline;
+        timeline.add(crate::timeline::Kind::Travel, None);
+        timeline.events[0].notes = (1..=48)
+            .map(|day| format!("Day {day}: The party followed the river."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        timeline.run_open = true;
+        timeline.save();
+        timeline.run_open = false;
+    });
+    let text = format!(
+        "{}DM's paragraph.\n",
+        fs::read_to_string(&timeline).unwrap()
+    );
+    fs::write(&timeline, &text).unwrap();
+    shell.update(|root, _, _| {
+        root.app.timeline.reload();
+        root.app.timeline.touch();
+        root.app.timeline.save();
+    });
+    shell.settle();
+    assert_eq!(fs::read_to_string(&timeline).unwrap(), text);
+    assert!(
+        text.contains("DM's paragraph.") && shown(&mut shell, "1 event"),
+        "the page counts the one journey: {:?}",
+        all_texts(&mut shell)
+    );
+    shell.capture("data-integrity__05-timeline-keeps-outside-prose__1200x800");
+    // 06: the run folder moved away: Encounters says so once, and offers Choose folder.
+    let runs = shell.read(|root| root.app.encounters.saved_runs());
+    let run_folder = runs[0].path.parent().unwrap().to_owned();
+    let run_bytes = |folder: &std::path::Path| {
+        let mut files: Vec<_> = fs::read_dir(folder)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| (entry.file_name(), fs::read(entry.path()).ok()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        files
+    };
+    let bytes_before = run_bytes(&run_folder);
+    assert!(!bytes_before.is_empty());
+    let moved = campaign.path.join("Moved runs");
+    fs::rename(&run_folder, &moved).unwrap();
+    shell.click("id:nav-Encounters");
+    let active = campaign.clone();
+    shell.update(move |root, _, _| root.app.encounters.read_runs_again(&active));
+    shell.settle();
+    const UNFINISHED_GONE: &str =
+        "Splat cannot find the run folder, so it cannot show unfinished runs.";
+    const ENDED_GONE: &str = "Splat cannot find the run folder, so it cannot show ended fights.";
+    assert!(
+        shown(&mut shell, "Splat cannot find the run folder ")
+            && shell.bounds("Choose folder").is_some(),
+        "{:?}",
+        all_texts(&mut shell)
+    );
+    assert!(
+        shown(&mut shell, UNFINISHED_GONE)
+            && shown(&mut shell, ENDED_GONE)
+            && !shown(&mut shell, "No unfinished runs")
+            && !shown(&mut shell, "No ended fights yet"),
+        "the lists say the folder cannot be found: {:?}",
+        all_texts(&mut shell)
+    );
+    assert!(shell.bounds("Resume").is_none(), "no Resume");
+    shell.capture("data-integrity__06-run-folder-gone__1200x800");
+    // The folder back, its runs show again, byte for byte.
+    fs::rename(&moved, &run_folder).unwrap();
+    let active = campaign.clone();
+    shell.update(move |root, _, _| root.app.encounters.read_runs_again(&active));
+    shell.settle();
+    assert!(!shown(&mut shell, UNFINISHED_GONE));
+    assert_eq!(run_bytes(&run_folder), bytes_before);
+    // 07: the session folder moved away: the page says so, with Choose folder, and no New
+    // session.
+    shell.click("Session");
+    fs::rename(&folder, campaign.path.join("Moved sessions")).unwrap();
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    assert!(
+        shown(&mut shell, "Session folder not found")
+            && shown(&mut shell, "It may have been moved or renamed.")
+            && shell.bounds("Choose folder").is_some(),
+        "{:?}",
+        all_texts(&mut shell)
+    );
+    assert!(shell.bounds("New session").is_none());
+    assert!(!shown(&mut shell, "1 session"));
+    shell.capture("data-integrity__07-session-folder-gone__1200x800");
 }

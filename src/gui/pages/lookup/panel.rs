@@ -184,7 +184,7 @@ pub(super) fn render(
         );
     }
     if lookup.results_shown() {
-        column = column.child(results(root, cx));
+        column = column.child(results(root, width, window, cx));
     }
     column = column.children(creation(root, cx));
     let lookup = &root.app.lookup;
@@ -237,8 +237,143 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// The result rows, `Nothing found`, and `Show all N`.
-fn results(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The separator between a result row's name and the parts of its detail.
+const DETAIL_SEPARATOR: &str = " · ";
+
+/// A result row's detail, shortened by whole parts to fit after the separator (egui's
+/// `fitted_detail`); `fits` says whether words fit once the separator leads them. A fault part
+/// starts with the warning or error mark. The kind and other parts before the fault go first,
+/// from the nearest, then the parts after it. The file, which tells duplicate rows apart, stays
+/// whole while the fault shortens to whole words and then to its mark; only then is the file
+/// cut. No cut is inside a word, and a cut ends with `…`, never on a separator. With no room for
+/// a word, the row shows no detail.
+pub(crate) fn fitted_detail(detail: &str, fits: &dyn Fn(&str) -> bool) -> String {
+    // The longest whole-word cut of `text` that fits once `around` places it in the row.
+    let whole_words = |text: &str, around: &dyn Fn(&str) -> String| {
+        let mut words: Vec<&str> = text.split_whitespace().collect();
+        while words.pop().is_some() {
+            while words.last().is_some_and(|word| *word == "·") {
+                words.pop();
+            }
+            if words.is_empty() {
+                break;
+            }
+            let cut = format!("{}…", words.join(" "));
+            if fits(&around(&cut)) {
+                return cut;
+            }
+        }
+        String::new()
+    };
+    if detail.is_empty() || fits(detail) {
+        return detail.to_owned();
+    }
+    let parts: Vec<&str> = detail.split(DETAIL_SEPARATOR).collect();
+    let fault = |part: &str| part.starts_with(icons::WARN) || part.starts_with(icons::ERROR);
+    let Some(first_fault) = parts.iter().position(|part| fault(part)) else {
+        return whole_words(detail, &|cut| cut.to_owned());
+    };
+    let last_fault = parts
+        .iter()
+        .rposition(|part| fault(part))
+        .unwrap_or(first_fault);
+    // The order parts leave in: the nearest before the fault (not the file), then the last.
+    let mut order: Vec<usize> = (1..first_fault)
+        .rev()
+        .filter(|&at| !fault(parts[at]))
+        .collect();
+    order.extend(
+        (last_fault + 1..parts.len())
+            .rev()
+            .filter(|&at| !fault(parts[at])),
+    );
+    let mut kept = vec![true; parts.len()];
+    for at in order {
+        kept[at] = false;
+        let shown = parts
+            .iter()
+            .zip(&kept)
+            .filter_map(|(part, keep)| keep.then_some(*part))
+            .collect::<Vec<_>>()
+            .join(DETAIL_SEPARATOR);
+        if fits(&shown) {
+            return shown;
+        }
+    }
+    let faults = parts
+        .iter()
+        .copied()
+        .filter(|part| fault(part))
+        .collect::<Vec<_>>()
+        .join(DETAIL_SEPARATOR);
+    // The fault's warning mark is a whole word, and it stays while any detail shows.
+    let mark = faults
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let shorten = |faults: &str, around: &dyn Fn(&str) -> String| {
+        let cut = whole_words(faults, around);
+        if cut == format!("{mark}…") {
+            mark.clone()
+        } else {
+            cut
+        }
+    };
+    if fault(parts[0]) {
+        return shorten(&faults, &|cut| cut.to_owned());
+    }
+    // The file tells two duplicate rows apart, so it stays whole while the fault shortens to
+    // whole words. Only when the file and the mark do not fit is the file cut, last.
+    let file = parts[0];
+    let cut = shorten(&faults, &|cut| format!("{file}{DETAIL_SEPARATOR}{cut}"));
+    if !cut.is_empty() {
+        return format!("{file}{DETAIL_SEPARATOR}{cut}");
+    }
+    if fits(&format!("{file}{DETAIL_SEPARATOR}{mark}")) {
+        return format!("{file}{DETAIL_SEPARATOR}{mark}");
+    }
+    let file = whole_words(file, &|cut| format!("{cut}{DETAIL_SEPARATOR}{mark}"));
+    if file.is_empty() {
+        shorten(&faults, &|cut| cut.to_owned())
+    } else {
+        format!("{file}{DETAIL_SEPARATOR}{mark}")
+    }
+}
+
+/// A result row's detail line, its fault marks in their tones (as on a Library row).
+fn detail_line(fitted: &str) -> gpui::Div {
+    let c = colors();
+    let mut line = div().flex().flex_row().items_baseline().flex_none();
+    let mut rest = format!("{DETAIL_SEPARATOR}{fitted}");
+    while !rest.is_empty() {
+        let next = [
+            (icons::WARN, c.result.warning),
+            (icons::ERROR, c.result.error),
+        ]
+        .into_iter()
+        .filter_map(|(mark, tone)| rest.find(mark).map(|at| (at, mark, tone)))
+        .min_by_key(|(at, _, _)| *at);
+        let Some((at, mark, tone)) = next else {
+            line = line.child(kit::text(Type::Small, c.muted, rest.clone()));
+            break;
+        };
+        if at > 0 {
+            line = line.child(kit::text(Type::Small, c.muted, rest[..at].to_owned()));
+        }
+        line = line.child(kit::icon(mark, Type::Small, tone));
+        rest = rest[at + mark.len()..].to_owned();
+    }
+    line
+}
+
+/// The result rows, `Nothing found`, and `Show all N`. `width` is the panel's content width.
+fn results(
+    root: &mut SplatRoot,
+    width: gpui::Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let lookup = &root.app.lookup;
     let rows = lookup.result_rows();
@@ -251,8 +386,38 @@ fn results(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         ));
     }
     let mut column = div().flex().flex_col();
+    // A row's room: the panel less the row's sides and the list's scroll bar lane.
+    let room = width - S * 2.0 - crate::gui::theme::SCROLL_BAR_WIDTH;
+    let room_px = f32::from(room).floor() as i32;
+    if root.pages.lookup.fitted.0 != room_px {
+        root.pages.lookup.fitted = (room_px, std::collections::HashMap::new());
+    }
     for (at, row) in rows.iter().enumerate() {
         let full = format!("{} · {}", row.title, row.detail);
+        let key = (row.title.clone(), row.detail.clone());
+        let fitted = match root.pages.lookup.fitted.1.get(&key) {
+            Some(fitted) => fitted.clone(),
+            None => {
+                // The measure needs the window mutably; `fitted_detail` asks it many times.
+                let measured = std::cell::Cell::new(1usize);
+                let fitted = {
+                    let measure = std::cell::RefCell::new(&mut *window);
+                    let left =
+                        room - kit::text::width(&mut measure.borrow_mut(), Type::Body, &row.title);
+                    fitted_detail(&row.detail, &|words| {
+                        measured.set(measured.get() + 1);
+                        let words = format!("{DETAIL_SEPARATOR}{words}");
+                        kit::text::width(&mut measure.borrow_mut(), Type::Small, &words) <= left
+                    })
+                };
+                #[cfg(test)]
+                {
+                    root.pages.lookup.measured += measured.get();
+                }
+                root.pages.lookup.fitted.1.insert(key, fitted.clone());
+                fitted
+            }
+        };
         column = column.child(
             Row::new(("lookup-result", at), full.clone())
                 .height(RESULT_ROW)
@@ -270,16 +435,7 @@ fn results(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .child(kit::text(Type::Body, c.text, row.title.clone()).flex_none())
-                        .when(!row.detail.is_empty(), |line| {
-                            line.child(
-                                kit::text::one_line(
-                                    Type::Small,
-                                    c.muted,
-                                    format!(" · {}", row.detail),
-                                )
-                                .min_w_0(),
-                            )
-                        }),
+                        .when(!fitted.is_empty(), |line| line.child(detail_line(&fitted))),
                 ),
         );
     }

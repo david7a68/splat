@@ -4,7 +4,7 @@
 //! ```ignore
 //! use crate::gui::pages::reader::entry::{self, EntryView};
 //! EntryView::new(("library-entry", entry.id), &entry.name, Some(&entry), &entry.body, origin, links)
-//!     .on_open(cx.listener(|root, index: &usize, window, cx| …))   // a related, feature or spell link
+//!     .on_open(cx.listener(|root, id: &Uuid, window, cx| …))   // a related, feature or spell link
 //!     .jump_in(&state.scroll)
 //! ```
 //!
@@ -18,7 +18,7 @@
 //! A pressed dice number asks for its roll in the app's state context (`rolls::take_ask`, taken
 //! by the run or the preview stream); a pressed note link goes to Lookup through the frame logic,
 //! as the Markdown view's do. A followed related, feature or spell link calls `on_open` with its
-//! place in `links`.
+//! entry's id, read from `links` as the view is built; the host finds the entry by it at the press.
 #![allow(
     dead_code,
     reason = "the Library, Lookup and Run pages call the entry view when their ports merge; tests call it now"
@@ -41,8 +41,27 @@ use splat::content::{Entry, Reference};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A followed link's place in the reader's links.
-pub type OnOpen = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+/// A followed link's entry, by its id (`EntryView::on_open`).
+pub type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
+
+/// The entry a followed link names, as the view was built: its id and its file. A host opens
+/// the entry with that id only while it is still that file (a reload moves places, and two files
+/// can claim one id), and opens nothing when it is gone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntryLink {
+    pub id: uuid::Uuid,
+    pub path: String,
+    /// The file's owner, when the links know it (`Links::owner`).
+    pub owner: Option<String>,
+}
+
+impl EntryLink {
+    /// The entry's place in `index` now, when it is still the same file.
+    pub fn place_in(&self, index: &crate::lookup::ContentIndex) -> Option<usize> {
+        let at = index.position(self.id)?;
+        (index.items[at].entry.path == self.path).then_some(at)
+    }
+}
 
 /// A pressed note link in the entry's words, with the note it names.
 pub type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -168,8 +187,14 @@ impl EntryView {
         self
     }
 
-    /// A followed related, feature or spell link, with its place in the links.
-    pub fn on_open(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+    /// A followed related, feature or spell link, with the entry it names: its id, read from
+    /// the links this view was drawn with. The host finds the entry by that id in its own
+    /// entries at the press, as a reload between the draw and the press moves every place
+    /// (and a gone entry opens nothing).
+    pub fn on_open(
+        mut self,
+        handler: impl Fn(&EntryLink, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_open = Some(Rc::new(handler));
         self
     }
@@ -204,6 +229,9 @@ fn host(cx: &App) -> Option<StateContext> {
 pub(super) struct Out<'w> {
     pub id: ElementId,
     pub window: &'w Window,
+    /// The links this view is built with: a followed link's place in them gives its entry's id
+    /// as the view is built (`Out::entry_id`).
+    pub links: &'w dyn Links,
     pub ctx: Option<StateContext>,
     pub document: Option<uuid::Uuid>,
     /// The entry's name: a roll pressed in its parts is kept under it (`rolls::set_entry` at the
@@ -216,9 +244,69 @@ pub(super) struct Out<'w> {
     pub wide: bool,
     items: Vec<AnyElement>,
     count: usize,
+    /// The app, for the focus handles of the view's controls (`Out::keyboard`).
+    pub app: &'w App,
+    /// The view's controls' focus handles, and which of them showed the ring last frame.
+    keys: Rc<std::cell::RefCell<Keys>>,
+}
+
+/// An entry view's controls' focus handles (tiles, ability numbers), by name, kept between
+/// frames; and which showed the focus ring in the last frame.
+#[derive(Default)]
+struct Keys {
+    handles: std::collections::HashMap<String, gpui::FocusHandle>,
+    shown: std::collections::HashMap<String, bool>,
+}
+
+/// A control's keyboard: its focus handle (a tab stop), whether it shows the ring (the keyboard
+/// is on it), and, in the frame it takes the keyboard, the reveal that brings it into the
+/// reader's view.
+pub struct Keyboard {
+    pub focus: gpui::FocusHandle,
+    pub ring: bool,
+    pub reveal: Option<AnyElement>,
+}
+
+impl Keyboard {
+    /// Put it on `element`: the element tracks the focus handle, carries the reveal, and in
+    /// tests is named `Focus: <name>` while it shows the ring.
+    pub fn on<E>(self, element: E, name: &str) -> E
+    where
+        E: InteractiveElement + ParentElement,
+    {
+        let element = element.track_focus(&self.focus).children(self.reveal);
+        if self.ring {
+            kit::target(element, format!("{}{name}", kit::markdown::FOCUSED))
+        } else {
+            element
+        }
+    }
 }
 
 impl Out<'_> {
+    /// The keyboard of the control `name` (see [`Keyboard`]).
+    pub fn keyboard(&self, name: &str) -> Keyboard {
+        let mut keys = self.keys.borrow_mut();
+        let focus = keys
+            .handles
+            .entry(name.to_owned())
+            .or_insert_with(|| self.app.focus_handle().tab_stop(true))
+            .clone();
+        let ring = focus.is_focused(self.window) && self.window.last_input_was_keyboard();
+        let was = keys.shown.insert(name.to_owned(), ring).unwrap_or(false);
+        let reveal = (ring && !was)
+            .then_some(self.jump.as_ref())
+            .flatten()
+            .map(|column| {
+                kit::reveal::reveal(column, kit::reveal::Align::Least).into_any_element()
+            });
+        Keyboard {
+            focus,
+            ring,
+            reveal,
+        }
+    }
+
     /// A part at the reader's measure.
     pub fn push(&mut self, element: impl IntoElement) {
         let element = if self.wide {
@@ -300,14 +388,31 @@ impl Out<'_> {
         }
     }
 
-    /// A link that opens the entry at `target` in the links.
+    /// The id of the entry at `place` in the links.
+    pub fn entry_id(&self, place: usize) -> Option<EntryLink> {
+        self.links.entry(place).map(|entry| EntryLink {
+            id: entry.id,
+            path: entry.path.clone(),
+            owner: self.links.owner(place),
+        })
+    }
+
+    /// A link that opens the entry at `target` in the links (by its id, at the press).
     pub fn link(&self, name: String, words: String, target: usize) -> kit::Link {
         let on_open = self.on_open.clone();
-        kit::Link::new(parts::child(&self.id, name), words).on_click(move |_, window, cx| {
-            if let Some(on_open) = &on_open {
-                on_open(target, window, cx);
-            }
-        })
+        let id = self.entry_id(target);
+        // Its keyboard is the view's: on Tab it comes into the reader's view.
+        let keys = self.keyboard(&format!("link-{name}"));
+        let ring = keys
+            .ring
+            .then(|| SharedString::from(format!("{}{words}", kit::markdown::FOCUSED)));
+        kit::Link::new(parts::child(&self.id, name), words)
+            .keyboard(keys.focus, keys.reveal, ring)
+            .on_click(move |_, window, cx| {
+                if let (Some(on_open), Some(id)) = (&on_open, &id) {
+                    on_open(id, window, cx);
+                }
+            })
     }
 }
 
@@ -336,9 +441,18 @@ impl EntryView {
             crate::rolls::set_entry(ctx, &self.name);
         }
         let entry = self.entry.as_ref();
+        let keys = window
+            .use_keyed_state(parts::child(&self.id, "keyboard"), cx, |_, _| {
+                Rc::new(std::cell::RefCell::new(Keys::default()))
+            })
+            .read(cx)
+            .clone();
         let mut out = Out {
             id: self.id.clone(),
             window,
+            app: cx,
+            keys,
+            links,
             ctx,
             document: entry.map(|entry| entry.id),
             name: self.name.clone(),

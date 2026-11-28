@@ -6,7 +6,9 @@ use super::tiles::{self, Press};
 use super::{Out, SpellLinks};
 use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::theme::{HAIRLINE_WIDTH, L, S, Type, TypeExt, XL, XS, colors};
+use crate::gui::theme::{
+    FOCUS_WIDTH, HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL, XS, colors,
+};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::presentation::ReadingSection;
 use crate::library::view::RunValues;
@@ -104,11 +106,14 @@ fn prose(
             .collect();
         let chips: Vec<_> = tiles.iter().map(|(_, chip)| chip.clone()).collect();
         let id = out.next_id("tiles");
+        let keys = (0..presses.len())
+            .map(|at| out.keyboard(&format!("{id}-tile-{at}")))
+            .collect();
         let row = tiles::tile_row(
             &id,
             out.ctx.as_ref(),
             name,
-            presses,
+            (presses, keys),
             &chips,
             out.on_open.clone(),
         );
@@ -205,7 +210,12 @@ fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
         .ty(role)
         .text_color(color)
         .whitespace_nowrap()
-        .child(text.to_owned())
+        .child({
+            let shown = div().child(text.to_owned());
+            #[cfg(test)]
+            let shown = kit::shown_text(shown, text);
+            shown
+        })
         .into_any_element()
 }
 
@@ -224,7 +234,11 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         .flex()
         .items_center()
         .justify_end()
+        .rounded(RADIUS_CONTROL)
         .cursor_pointer()
+        // Tab reaches it (its own focus handle, `Out::keyboard`), with the ring; Enter or Space
+        // rolls it.
+        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .ty(Type::Stat)
         .text_color(c.accent)
         .hover(move |s| s.text_color(c.focus))
@@ -234,7 +248,12 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
             div()
                 .border_b(HAIRLINE_WIDTH)
                 .border_color(c.accent.opacity(0.6))
-                .child(text.to_owned()),
+                .child({
+                    let shown = div().child(text.to_owned());
+                    #[cfg(test)]
+                    let shown = kit::shown_text(shown, text);
+                    shown
+                }),
         )
         .with_tooltip(crate::rolls::hint(link))
         .on_click(move |_, window, _| {
@@ -246,7 +265,11 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
                 window.refresh();
             }
         });
-    kit::target(element, format!("{} {text}", dice_name(link))).into_any_element()
+    let name = format!("{} {text}", dice_name(link));
+    let element = out
+        .keyboard(&format!("dice-{}", link.destination()))
+        .on(element, &name);
+    kit::target(element, name).into_any_element()
 }
 
 /// The name of a dice cell for tests and the harness (`Strength +6`).
@@ -466,7 +489,10 @@ fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
                     .skills()
                     .full_width()
                     .document(out.document)
-                    .entry(out.name.clone()),
+                    .entry(out.name.clone())
+                    .when_some(out.jump.as_ref(), |markdown, column| {
+                        markdown.jump_in(column)
+                    }),
                 out.window,
             )
             .into_any_element()
@@ -564,15 +590,8 @@ impl SpellLinks<'_> {
             .child(kit::text(Type::Small, c.muted, "Spell descriptions:"));
         for (at, target) in targets.into_iter().enumerate() {
             if let Some((index, name)) = target {
-                let on_open = out.on_open.clone();
-                line = line.child(
-                    kit::Link::new(parts::child(&out.id, format!("spell-link-{at}")), name)
-                        .on_click(move |_, window, cx| {
-                            if let Some(on_open) = &on_open {
-                                on_open(index, window, cx);
-                            }
-                        }),
-                );
+                // The entry's own link: on Tab it comes into the reader's view.
+                line = line.child(out.link(format!("spell-link-{at}"), name, index));
             } else {
                 line = line.child(
                     div()
@@ -615,16 +634,19 @@ impl SpellLinks<'_> {
                 }
                 None => tiles.push((
                     plain::open_tile(&spell.name, &spell.facts, &spell.text),
-                    Press::Open(spell.open),
+                    Press::Open(out.entry_id(spell.open)),
                 )),
             }
         }
         let id = out.next_id("spell-tiles");
+        let keys = (0..tiles.len())
+            .map(|at| out.keyboard(&format!("{id}-tile-{at}")))
+            .collect();
         let row = tiles::tile_row(
             &id,
             out.ctx.as_ref(),
             &self.entry.name,
-            tiles,
+            (tiles, keys),
             &chips,
             out.on_open.clone(),
         );

@@ -223,6 +223,50 @@ fn the_kit_parts_work() {
             && (undo.left() - words.right() - super::theme::L).abs() <= px(1.0),
         "the Undo {undo:?} is L after the words {words:?}"
     );
+    // Choices start at the message's text, safe first, with exactly `L` before the one that
+    // loses data: on one line, and when it wraps to a line of its own.
+    // A bordered button's target is inside its hairline: its frame is one hairline wider.
+    let frame = |shell: &mut Shell, name: &str| {
+        shell
+            .bounds(name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .dilate(super::theme::HAIRLINE_WIDTH)
+    };
+    let keep = frame(&mut shell, "id:g-keep");
+    let lose = frame(&mut shell, "id:g-lose");
+    assert!(
+        (lose.top() - keep.top()).abs() < px(1.0) && lose.left() - keep.right() == super::theme::L,
+        "on one line, L before the destructive choice: {keep:?} {lose:?}"
+    );
+    let text = shell
+        .bounds("Mira changed on disk.")
+        .expect("the narrow message's words");
+    let keep = frame(&mut shell, "id:g-narrow-keep");
+    let lose = frame(&mut shell, "id:g-narrow-lose");
+    assert!(
+        lose.top() > keep.bottom() && keep.left() == text.left() && lose.left() == text.left(),
+        "a wrapped destructive choice starts at the text: {text:?} {keep:?} {lose:?}"
+    );
+    // A footer line's Undo under its help starts its words at the text (`line_start`: its
+    // padding and icon hang left of the edge); one with no help keeps its place `L` after the
+    // words.
+    let hang = super::theme::S + super::theme::ICON_SLOT;
+    let text = shell
+        .bounds("Removed Ash.")
+        .expect("the helped line's words");
+    let undo = shell.bounds("Undo remove Ash").expect("its Undo");
+    assert!(
+        undo.top() > text.bottom() && undo.left() + hang == text.left(),
+        "the Undo under the help starts its words at the text: {text:?} {undo:?}"
+    );
+    let text = shell
+        .bounds("Removed Rook.")
+        .expect("the plain line's words");
+    let undo = shell.bounds("Undo remove Rook").expect("its Undo");
+    assert!(
+        undo.top() < text.bottom() && undo.left() - text.right() == super::theme::L,
+        "the Undo after the words keeps its place: {text:?} {undo:?}"
+    );
     let gallery = |shell: &mut Shell, read: fn(&Gallery) -> String| {
         shell.read(|root| read(root.gallery.as_ref().expect("the gallery")))
     };

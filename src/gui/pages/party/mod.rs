@@ -217,7 +217,13 @@ fn body(
     let room = root.page_width(window);
     let list_width = (room * 0.46 + px(54.0)).clamp(px(384.0), px(624.0));
     let list = list::list(root, list_width, cx);
-    let sheet = sheet::view(root, connected, window, cx);
+    // The sheet's room: the page less the list at its drawn width (the DM's, when dragged)
+    // and the sheet's left gap.
+    let drawn = kit::edge::column_width("party_members", cx)
+        .map_or(list_width, px)
+        .clamp(px(384.0), px(694.0));
+    let sheet_room = room - drawn - crate::gui::theme::M;
+    let sheet = sheet::view(root, connected, sheet_room, window, cx);
     div()
         .flex()
         .flex_col()

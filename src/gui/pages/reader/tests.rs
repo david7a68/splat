@@ -130,14 +130,20 @@ fn show_scrolled(
     scroll
 }
 
-/// Wait for the campaign's content index, which loads in the background.
+/// Wait for the campaign's content index, and for Lookup's check of the files, which run on
+/// threads. A check that finds the files changed loads the index again, and a new index
+/// prepares a note again (its links may resolve differently), so a count of prepares taken while
+/// a check is in flight can count that load. Waits on each one's result, not on a clock.
 fn with_index(shell: &mut Shell) {
-    for _ in 0..300 {
-        if shell.read(|root| root.app.lookup.index().is_some()) {
+    for _ in 0..600 {
+        if shell.read(|root| root.app.lookup.index().is_some() && !root.app.lookup.busy()) {
+            shell.settle();
             return;
         }
-        shell.wait(std::time::Duration::from_millis(100));
-        // The index loads on a real thread: give it real time too, as a loaded machine needs.
+        // An index read in flight: block on its result (`Lookup::wait_for_load`).
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        // The files' check has no result to block on: give its thread real time.
+        shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     panic!("the content index never loaded");
@@ -156,22 +162,331 @@ fn press_words(shell: &mut Shell, start: &str) {
     ));
 }
 
+/// A note link: its target is at least `MIN_TARGET` high; a press opens its note in Lookup, and
+/// so do Tab to it (with the focus ring) and Enter.
 #[test]
 fn a_note_link_opens_its_note_in_lookup() {
     let mut shell = Shell::new("markdown-links", Seed::World);
     with_index(&mut shell);
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
-        kit::markdown("setting", "[[Verori|The home country]]").into_any_element()
+    // The note in a scroll column it knows (its links are Tab stops that come into its view).
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), |column| {
+        kit::markdown(
+            "setting",
+            "[[Verori|The home country]] lies past the river.\n\nThe road north is long.",
+        )
+        // Compact prose has 22 px lines: the target is still 24 px high.
+        .compact()
+        .jump_in(column)
+        .into_any_element()
     });
+    let link = shell.bounds("The home country").expect("the link's target");
+    // Unchanged frames find no link in the index and build no link target again.
+    let work = || {
+        (
+            kit::markdown::RESOLVES.with(std::cell::Cell::get),
+            kit::markdown::TARGET_BUILDS.with(std::cell::Cell::get),
+            kit::markdown::MEASURES.with(std::cell::Cell::get),
+        )
+    };
+    let quiet = |shell: &mut Shell| {
+        let before = work();
+        for _ in 0..3 {
+            shell.update(|_, _, cx| cx.notify());
+        }
+        assert_eq!(
+            work(),
+            before,
+            "an unchanged frame does the link work again"
+        );
+    };
+    quiet(&mut shell);
     assert!(
-        !shell.read(|root| root.app.lookup.open),
-        "Lookup starts closed"
+        link.size.height >= crate::gui::theme::MIN_TARGET,
+        "the link's target is at least 24 px high: {link:?}"
     );
+    let words = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("The road north"));
+    assert!(
+        words.is_none(),
+        "an unlinked paragraph has no target of its own"
+    );
+    // Tab reaches the link, which shows the ring; Enter opens its note.
+    let ring = format!("{}The home country", kit::markdown::FOCUSED);
+    for _ in 0..80 {
+        if shell.bounds(&ring).is_some() {
+            break;
+        }
+        shell.press("tab");
+    }
+    assert!(shell.bounds(&ring).is_some(), "Tab reaches the link");
+    shell.press("enter");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Enter on the link routes it to Lookup"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.lookup.open));
     press_words(&mut shell, "The home country");
     assert!(
         shell.read(|root| root.app.lookup.open),
-        "the frame logic routed the note link to Lookup"
+        "the frame logic routed the pressed note link to Lookup"
     );
+    // The same note where no scroll column is known: its link is pressable but no Tab stop, as
+    // nothing could bring it into view.
+    shell.press("escape");
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
+        kit::markdown("loose", "[[Verori|The home country]] lies past the river.")
+            .compact()
+            .into_any_element()
+    });
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    for _ in 0..40 {
+        shell.press("tab");
+        assert!(
+            shell.bounds(&ring).is_none(),
+            "a link with no scroll column takes no keyboard"
+        );
+    }
+    // A note link and a dice link with no space between them: a press 1 px inside either side of
+    // their boundary acts on that one only.
+    shell.press("escape");
+    let dice = crate::content::dice_text::RollLink::d20(
+        crate::content::dice_text::D20::Check,
+        6,
+        "Strength",
+    );
+    // Two pairs: a note link before a dice link, and a short note link right before a dice link
+    // whose words start with punctuation (the short link's room never takes its neighbour's).
+    for (pair, note_words, roll_words, side_by_side) in [
+        (
+            "pair",
+            "homeland",
+            "+6",
+            format!("Go [[Verori|homeland]]{} now.", dice.markdown("+6")),
+        ),
+        (
+            "short",
+            "A",
+            "...more",
+            format!("Go [[Verori|A]]{} now.", dice.markdown("...more")),
+        ),
+    ] {
+        let built = work();
+        show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+            kit::markdown(pair, side_by_side.clone())
+                .entry("Pair")
+                .into_any_element()
+        });
+        let now = work();
+        assert!(
+            now.1 > built.1 && now.2 > built.2,
+            "a new linked paragraph builds and measures its targets"
+        );
+        quiet(&mut shell);
+        let note = shell.bounds(note_words).expect("the note link");
+        let roll = shell.bounds(roll_words).expect("the dice link");
+        assert!(
+            note.right() <= roll.left(),
+            "the targets do not overlap: {note:?} {roll:?}"
+        );
+        for (at, opens, rolls) in [
+            (
+                gpui::point(note.right() - px(1.0), note.center().y),
+                true,
+                false,
+            ),
+            (
+                gpui::point(roll.left() + px(1.0), roll.center().y),
+                false,
+                true,
+            ),
+        ] {
+            shell.press("escape");
+            let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
+            shell.click_at(at);
+            assert_eq!(
+                shell.read(|root| root.app.lookup.open),
+                opens,
+                "{pair}: the note link at {at:?}"
+            );
+            assert_eq!(
+                crate::rolls::ASKS.with(std::cell::Cell::get) > asks,
+                rolls,
+                "{pair}: the dice link at {at:?}"
+            );
+        }
+    }
+    shell.press("escape");
+    // A link that wraps: a press on the first glyph of its next line follows it too.
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.lookup.open));
+    show_scrolled(&mut shell, 150.0, |_| {
+        kit::markdown("narrow", "Go [[Verori|homeland]] or [[Verori|Verori]] now.")
+            .compact()
+            .into_any_element()
+    });
+    let words = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.starts_with("Go"))
+        .map(|(_, bounds)| bounds)
+        .expect("the narrow paragraph");
+    let first = shell.bounds("homeland").expect("the first link");
+    let lines = (words.size.height / first.size.height).round();
+    assert!(lines >= 2.0, "the paragraph wraps: {words:?}");
+    let second = shell.bounds("Verori").expect("the second link");
+    assert!(
+        second.top() > first.top(),
+        "the second link starts the next line: {second:?}"
+    );
+    shell.click_at(gpui::point(words.left() + px(1.0), second.center().y));
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the first glyph of a link's line is part of its target"
+    );
+}
+
+/// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close
+/// closes it (egui's `a_note_shows_a_linked_image_with_a_local_copy_and_it_opens_full_size`).
+#[test]
+fn a_figure_opens_full_size() {
+    let mut shell = Shell::new("markdown-figures", Seed::Empty);
+    // A package with one image for a link, and its art index.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(40, 20)
+        .save(root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
+    // A dice link after the figure: a control under the viewer.
+    let dice = crate::content::dice_text::RollLink::d20(
+        crate::content::dice_text::D20::Check,
+        6,
+        "Strength",
+    );
+    let source = std::rc::Rc::new(std::cell::RefCell::new(format!(
+        "*The keep* ([image](https://a/map.png))\n\n{} to lift the gate.\n",
+        dice.markdown("+6")
+    )));
+    let note = source.clone();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        kit::markdown("keep", note.borrow().clone())
+            .entry("The keep")
+            .jump_in(column)
+            .into_any_element()
+    });
+    let full = kit::markdown::FULL_SIZE;
+    assert!(shell.bounds(full).is_none(), "the figure shows in place");
+    shell.click("The keep");
+    let shown = shell
+        .bounds(full)
+        .expect("a press opens the figure full size");
+    assert_eq!(
+        (shown.size.width, shown.size.height),
+        (px(40.0), px(20.0)),
+        "a small picture keeps its own size"
+    );
+    shell.capture("markdown-figures__01-figure-full-size__1200x800");
+    // The picture covers the note: its words are not seen while it is open.
+    let seen = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("to lift the gate"))
+    };
+    assert!(!seen(&mut shell), "the viewer covers the note's words");
+    shell.press("escape");
+    assert!(shell.bounds(full).is_none(), "Escape closes it");
+    assert!(seen(&mut shell), "the note's words are seen again");
+    // The press gave the figure the keyboard: Enter opens it, Close closes it.
+    shell.press("enter");
+    assert!(shell.bounds(full).is_some(), "Enter opens it");
+    shell.click("Close");
+    assert!(shell.bounds(full).is_none(), "Close closes it");
+    // The keyboard went back to the figure: Enter opens it again. While it is open, Tab and
+    // Shift+Tab stay inside it, and no control or key under it acts: Enter presses Close.
+    shell.press("enter");
+    assert!(
+        shell.bounds(full).is_some(),
+        "the figure has the keyboard again"
+    );
+    // Close has the keyboard as it opens: Enter at once closes it.
+    shell.press("enter");
+    assert!(shell.bounds(full).is_none(), "Close had the keyboard");
+    shell.press("enter");
+    assert!(shell.bounds(full).is_some());
+    for key in [
+        "tab",
+        "tab",
+        "tab",
+        "shift-tab",
+        "tab",
+        "shift-tab",
+        "shift-tab",
+    ] {
+        shell.press(key);
+    }
+    shell.press("ctrl-k");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K does not open Lookup under the viewer"
+    );
+    shell.press("ctrl-j");
+    assert!(
+        !shell.read(|root| root.app.sessions.notes_open),
+        "Ctrl+J does not open the notes under the viewer"
+    );
+    shell.press("enter");
+    assert!(shell.bounds(full).is_none(), "Enter pressed Close");
+    assert!(
+        shell
+            .read(|root| crate::rolls::plain::preview_words(&root.ctx, "The keep", &[&dice]))
+            .is_none(),
+        "the dice link under the viewer did not roll"
+    );
+    shell.press("enter");
+    assert!(
+        shell.bounds(full).is_some(),
+        "after Close the figure has the keyboard again"
+    );
+    // Another layer gives the keyboard to something under the picture (the close prompt's Keep
+    // editing gives it to a draft): the picture goes, so typing never reaches what it covers.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    assert!(
+        shell.bounds(full).is_none(),
+        "the picture closes when the keyboard goes under it"
+    );
+    // Open again for the steps below.
+    shell.click("The keep");
+    assert!(shell.bounds(full).is_some());
+    shell.press("escape");
+    // The note reloads without its picture, its other words kept: the viewer closes, the new
+    // words show, and Enter opens no picture.
+    *source.borrow_mut() = format!(
+        "The keep burned down.\n\n{} to lift the gate.\n",
+        dice.markdown("+6")
+    );
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        shell.bounds(full).is_none(),
+        "the gone figure's viewer closes"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "The keep burned down."),
+        "the note's new words show"
+    );
+    shell.press("enter");
+    assert!(shell.bounds(full).is_none(), "Enter opens no picture");
 }
 
 #[test]
@@ -265,9 +580,22 @@ fn a_typed_jump_scrolls_to_its_heading() {
     // The content index arrives from a thread, and a new index prepares a note again (its links
     // may resolve differently): wait for it, so the count below sees only the jump.
     with_index(&mut shell);
+    // Every sixth line starts with a dice link: links far below the column's view.
+    let line = |n: i64| {
+        if n % 6 == 0 {
+            let dice = crate::content::dice_text::RollLink::d20(
+                crate::content::dice_text::D20::Check,
+                n,
+                "Strength",
+            );
+            format!("{} words on a line.\n\n", dice.markdown(&format!("+{n}")))
+        } else {
+            "Words on a line.\n\n".to_owned()
+        }
+    };
     let long = format!(
         "{}\n\n## Later that night\n\nThe end.\n",
-        "Words on a line.\n\n".repeat(60)
+        (0..60).map(line).collect::<String>()
     );
     let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
         kit::markdown("long", long.clone())
@@ -292,4 +620,42 @@ fn a_typed_jump_scrolls_to_its_heading() {
         prepares,
         "a repaint of an unchanged note prepares it again"
     );
+    // Tab from the top through the note's links, and back with Shift+Tab: each link that takes
+    // the keyboard is brought into the column's view.
+    scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+    shell.settle();
+    let column = scroll.bounds();
+    let focused = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(kit::markdown::FOCUSED))
+    };
+    let mut reached = Vec::new();
+    for key in std::iter::repeat_n("tab", 60).chain(std::iter::repeat_n("shift-tab", 6)) {
+        shell.press(key);
+        if let Some(name) = focused() {
+            let link = shell.bounds(&name).expect("the focused link");
+            assert!(
+                link.top() >= column.top() && link.bottom() <= column.bottom(),
+                "{name} is in view: {link:?} in {column:?}"
+            );
+            reached.push(name);
+        }
+        if reached.last().is_some_and(|name| name.ends_with("+54")) && key == "tab" {
+            break;
+        }
+    }
+    assert!(
+        reached.iter().any(|name| name.ends_with("+54")),
+        "Tab reached the last link: {reached:?}"
+    );
+    for _ in 0..3 {
+        shell.press("shift-tab");
+        let name = focused().expect("Shift+Tab stays on the note's links");
+        let link = shell.bounds(&name).expect("the focused link");
+        assert!(
+            link.top() >= column.top() && link.bottom() <= column.bottom(),
+            "{name} is in view going back"
+        );
+    }
 }

@@ -140,19 +140,36 @@ pub fn message<A: Clone + 'static>(
     for help in &line.help {
         message = message.detail(super::field::help(help.clone()));
     }
+    // The action band stands under the words when a file line or help comes first, or when the
+    // choices have help (`actions_under`): there the Undo starts its line, and its words start
+    // at the text edge (`line_start`). After the words on their line it keeps its frame.
+    let under = line.file.is_some()
+        || !line.help.is_empty()
+        || line.choices.iter().any(|choice| choice.help.is_some());
+    // An Undo that a file's outside change ended says why in `Small` muted words under the
+    // actions, at the words' edge (its hover says it too). An Undo that waits for a draft says
+    // nothing here: the save row has the draft's reason.
+    if let Some(reason) = line
+        .undo
+        .as_ref()
+        .and_then(|undo| undo.locked.as_deref())
+        .filter(|reason| *reason == crate::content_workspace::UNDO_ENDED_REASON.as_str())
+    {
+        message = message.after(super::text::text(Type::Small, c.muted, reason.to_owned()));
+    }
     if let Some(undo) = &line.undo {
         let (line, on_press) = (line.clone(), on_press.clone());
-        message = message.action(
-            Button::quiet(child("undo"), undo.label.clone())
-                .icon(icons::UNDO)
-                .density(Density::Read)
-                .blocked(undo.locked.clone())
-                .on_click(move |_, window, cx| {
-                    if let Some(press) = line.press_undo() {
-                        on_press(&Pressed(RefCell::new(Some(press))), window, cx);
-                    }
-                }),
-        );
+        let button = Button::quiet(child("undo"), undo.label.clone())
+            .icon(icons::UNDO)
+            .density(Density::Read);
+        let button = if under { button.line_start() } else { button };
+        message = message.action(button.blocked(undo.locked.clone()).on_click(
+            move |_, window, cx| {
+                if let Some(press) = line.press_undo() {
+                    on_press(&Pressed(RefCell::new(Some(press))), window, cx);
+                }
+            },
+        ));
     }
     // A message whose choices have help puts each choice on a line of its own, its help under it
     // (ruling M8: the help reads as its own choice's, never the next one's).

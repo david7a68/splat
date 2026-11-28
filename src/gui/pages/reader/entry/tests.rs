@@ -30,13 +30,13 @@ fn builtin(path: &str) -> Entry {
 const READER: f32 = 500.0;
 
 /// Show `entry` as the Library's reader does, in a column `width` wide. Its links are the app's
-/// content index when one has loaded; a followed link's place goes to `opened`.
+/// content index when one has loaded; a followed link's entry (its id) goes to `opened`.
 fn show_entry(
     shell: &mut Shell,
     width: f32,
     entry: Entry,
     subtitle: &'static str,
-    opened: Rc<Cell<Option<usize>>>,
+    opened: Rc<Cell<Option<uuid::Uuid>>>,
 ) -> ScrollHandle {
     show_entries(shell, width, (entry, None), subtitle, opened)
 }
@@ -48,7 +48,7 @@ fn show_entries(
     width: f32,
     (entry, also): (Entry, Option<Entry>),
     subtitle: &'static str,
-    opened: Rc<Cell<Option<usize>>>,
+    opened: Rc<Cell<Option<uuid::Uuid>>>,
 ) -> ScrollHandle {
     let scroll = ScrollHandle::new();
     let column = scroll.clone();
@@ -87,7 +87,8 @@ fn show_entries(
                             source,
                             links,
                         )
-                        .on_open(move |index, _, _| opened.set(Some(index))),
+                        .on_open(move |link, _, _| opened.set(Some(link.id)))
+                        .jump_in(&column),
                     )
                     .children(also.as_ref().map(|also| {
                         EntryView::new(
@@ -210,7 +211,22 @@ fn creature_stat_block_and_its_dice() {
             rolled_for(&mut shell, "Aboleth", link).is_none(),
             "{link:?} is not kept under the entry built last"
         );
+        // The press gave it the keyboard: another roll of the entry replaces its result, and
+        // Enter rolls it again.
+        let other = RollLink::d20(D20::Save, 3, "Wisdom");
+        shell.update(|root, _, _| {
+            crate::rolls::set_entry(&root.ctx, "Adult Black Dragon");
+            crate::rolls::ask_pressed(&root.ctx, &other, false, false);
+        });
+        assert!(rolled_for(&mut shell, "Adult Black Dragon", link).is_none());
+        shell.press("enter");
+        assert!(
+            rolled_for(&mut shell, "Adult Black Dragon", link).is_some(),
+            "{link:?} takes the keyboard, and Enter rolls it"
+        );
     }
+    // The keyboard goes back to the window, as before the presses.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
     let scroll = show_entry(
         &mut shell,
         READER,
@@ -253,6 +269,45 @@ fn creature_stat_block_and_its_dice() {
         Some(crate::rolls::ArmedAction::Stop),
         "Stop goes to the run"
     );
+    // Tab from the top through the stat block: each control that takes the keyboard (ability
+    // numbers, the Skills links, the action tiles) comes into the column's view.
+    shell.update(|root, _, cx| {
+        crate::rolls::set_armed(&root.ctx, None);
+        crate::rolls::set_roller(&root.ctx, None);
+        cx.notify();
+    });
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    scroll.set_offset(point(px(0.0), px(0.0)));
+    shell.settle();
+    let column = scroll.bounds();
+    let mut reached = Vec::new();
+    for _ in 0..90 {
+        shell.press("tab");
+        let focused = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED));
+        if let Some(name) = focused {
+            let place = shell.bounds(&name).expect("the focused control");
+            assert!(
+                place.top() >= column.top() && place.bottom() <= column.bottom(),
+                "{name} is in view: {place:?} in {column:?}"
+            );
+            if reached.last() != Some(&name) {
+                reached.push(name);
+            }
+        }
+        if reached.iter().any(|name| name.ends_with("Rend")) {
+            break;
+        }
+    }
+    assert!(
+        reached.iter().any(|name| name.contains("Strength")),
+        "Tab reached an ability number: {reached:?}"
+    );
+    assert!(
+        reached.iter().any(|name| name.ends_with("Rend")),
+        "Tab reached the Rend tile: {reached:?}"
+    );
 }
 
 #[test]
@@ -278,7 +333,43 @@ fn class_traits_and_features_open_their_entries() {
     let name = first.1.clone();
     scroll_to(&mut shell, &scroll, &name);
     shell.click(&name);
-    assert_eq!(opened.get(), Some(first.0), "the feature's entry opens");
+    // The press gives the feature's entry by its id, which every host finds in its own entries
+    // at the press (a reload between the draw and the press moves places).
+    assert_eq!(
+        opened.get(),
+        Some(index.items[first.0].entry.id),
+        "the feature's entry opens"
+    );
+    // Tab from the top: each feature link that takes the keyboard comes into the column's view,
+    // the first feature (below the window at first) too.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    scroll.set_offset(point(px(0.0), px(0.0)));
+    shell.settle();
+    assert!(
+        shell
+            .bounds(&name)
+            .is_none_or(|place| place.top() >= shell.size().height),
+        "the feature starts out of view"
+    );
+    let column = scroll.bounds();
+    let ring = format!("{}{name}", crate::gui::kit::markdown::FOCUSED);
+    for _ in 0..120 {
+        shell.press("tab");
+        let focused = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|focused| focused.starts_with(crate::gui::kit::markdown::FOCUSED));
+        if let Some(focused) = focused {
+            let place = shell.bounds(&focused).expect("the focused control");
+            assert!(
+                place.top() >= column.top() && place.bottom() <= column.bottom(),
+                "{focused} is in view: {place:?} in {column:?}"
+            );
+            if focused == ring {
+                return;
+            }
+        }
+    }
+    panic!("Tab never reached {name}");
 }
 
 #[test]
@@ -301,4 +392,164 @@ fn the_end_sections_open_on_a_press() {
         shell.bounds("What Splat applies").is_some(),
         "the open section shows what is inside it"
     );
+}
+
+/// The words the entry column shows, one part a line (`Shell::texts`), left of `right`.
+fn shown(shell: &mut Shell, right: Pixels) -> Vec<String> {
+    shell
+        .texts()
+        .into_iter()
+        .filter(|(_, bounds)| bounds.left() < right)
+        .map(|(words, _)| words.replace('\u{200A}', ""))
+        .collect()
+}
+
+/// The reader hides storage sections, empty sections and machine lines, and keeps what a DM
+/// reads, at two window sizes; a written spell's and item's facts show once (egui's
+/// `iter_two_reader_hides_reserved_and_empty_sections_but_keeps_readable_content` and
+/// `written_spell_and_item_readers_hide_tables_and_machine_lines`).
+#[test]
+fn the_reader_hides_storage_and_machine_lines() {
+    let body = "## Splat data\n\nStorage only.\n\n## Empty\n\n<!-- hidden -->\n\n## Words\n\nKeep these words.\n\n## Code\n\n`Keep this code`\n";
+    for window in [(960.0, 640.0), (1920.0, 1080.0)] {
+        let mut shell = shell("reader-hidden", Seed::Empty, at(window));
+        // A body with no entry (an unreadable file's words), as egui drew it.
+        let preview: Preview = Rc::new(move |_, _, _| {
+            div()
+                .size_full()
+                .bg(colors().page)
+                .p(L)
+                .child(div().w(px(READER)).child(EntryView::new(
+                    "plain",
+                    "Plain",
+                    None,
+                    body.to_owned(),
+                    Source {
+                        path: "Plain.md".into(),
+                        owner: "Campaign".into(),
+                        builtin: false,
+                    },
+                    Rc::new(NoLinks),
+                )))
+                .into_any_element()
+        });
+        shell.update(|root, _, cx| {
+            root.pages.reader.preview = Some(preview);
+            cx.notify();
+        });
+        shell.settle();
+        let text = shown(&mut shell, px(READER + 100.0));
+        for hidden in ["Splat data", "Storage only.", "Empty"] {
+            assert!(!text.iter().any(|t| t == hidden), "{hidden}: {text:?}");
+        }
+        for kept in ["Words", "Keep these words.", "Code", "Keep this code"] {
+            assert!(text.iter().any(|t| t == kept), "{kept}: {text:?}");
+        }
+    }
+    let mut shell = shell("reader-hidden", Seed::Empty, at(DEFAULT));
+    for (kind, fields) in [
+        (
+            "item",
+            "splat_item: {category: wondrous_item, rarity: uncommon, equipment: {attunement: required}}",
+        ),
+        ("spell", "splat_spell: {level: 1}"),
+        (
+            "spell",
+            "splat_spell: {level: 1, casting_time: {amount: null, unit: ''}, material: ''}",
+        ),
+        (
+            "spell",
+            "splat_spell: {level: 1, casting_time: Action, range_text: Self, components: [verbal], duration: '1 minute'}",
+        ),
+        (
+            "item",
+            "splat_item: {category: wondrous_item, rarity: uncommon}",
+        ),
+    ] {
+        let written = splat::content::formats::fixture(
+            "Fixture.md",
+            &format!(
+                "splat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: {kind}\nsplat_name: Rook\n{fields}\n"
+            ),
+            "\n# Rook\n\nKeep this effect.\n",
+        )
+        .expect("schema-2 fixture");
+        let entry = Entry::parse("Rook.md", &written).unwrap();
+        show_entry(
+            &mut shell,
+            READER,
+            entry,
+            "Fixture",
+            Rc::new(Cell::new(None)),
+        );
+        let text = shown(&mut shell, px(READER + 100.0));
+        // The `## Item` or `## Spell` table is storage: its rows show only as the facts above.
+        assert!(
+            !text.iter().any(|t| {
+                t.contains("%% splat")
+                    || ["Field", "Rarity", "School", "Level"].contains(&t.as_str())
+            }),
+            "{fields}: {text:?}"
+        );
+        assert!(
+            text.iter().any(|t| t.contains("Keep this effect.")),
+            "{fields}: {text:?}"
+        );
+        let once = |words: &str| text.iter().filter(|t| *t == words).count();
+        if fields.contains("attunement: required") {
+            assert_eq!(
+                once("Wondrous Item, Uncommon (Requires Attunement)"),
+                1,
+                "{text:?}"
+            );
+        }
+        if fields.contains("casting_time: Action") {
+            for fact in ["Self", "V", "1 minute", "Action"] {
+                assert_eq!(once(fact), 1, "{fact}: {text:?}");
+            }
+        }
+    }
+}
+
+/// A followed entry link opens its entry by id and file in the index at the press (World,
+/// Lookup and the Run use `EntryLink::place_in`): after a reload that deleted a note before it,
+/// the same note; a note whose file is no longer the link's, nothing.
+#[test]
+fn an_entry_link_finds_its_entry_by_id_and_file() {
+    use crate::lookup::ContentIndex;
+    let dir = tempfile::tempdir().unwrap();
+    let campaign = crate::persistence::Campaign {
+        id: uuid::Uuid::new_v4(),
+        name: "Sample".into(),
+        path: dir.path().into(),
+        dndbeyond_campaign_id: None,
+        dndbeyond_campaign_name: None,
+    };
+    for name in ["Amber Gate", "Cinder Well"] {
+        crate::world::create_entry(&campaign, name, "location").unwrap();
+    }
+    let drawn = ContentIndex::load(&[], Some(&campaign)).unwrap();
+    let named = |index: &ContentIndex, name: &str| {
+        index
+            .items
+            .iter()
+            .position(|item| item.entry.name == name)
+            .expect(name)
+    };
+    let cinder = &drawn.items[named(&drawn, "Cinder Well")].entry;
+    let link = super::EntryLink {
+        id: cinder.id,
+        path: cinder.path.clone(),
+        owner: None,
+    };
+    let amber = &drawn.items[named(&drawn, "Amber Gate")].entry;
+    std::fs::remove_file(dir.path().join(&amber.path)).unwrap();
+    let now = ContentIndex::load(&[], Some(&campaign)).unwrap();
+    let at = link.place_in(&now).expect("the same note");
+    assert_eq!(now.items[at].entry.name, "Cinder Well");
+    let moved = super::EntryLink {
+        path: "Locations/Elsewhere.md".into(),
+        ..link
+    };
+    assert_eq!(moved.place_in(&now), None, "another file opens nothing");
 }

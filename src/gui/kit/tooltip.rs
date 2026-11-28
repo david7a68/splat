@@ -21,7 +21,7 @@ impl Render for Tip {
 /// focus (GPUI's tooltip shows on hover only).
 pub fn tip_box(words: SharedString) -> gpui::Div {
     let c = colors();
-    div()
+    let tip = div()
         .max_w(TOOLTIP_WIDTH)
         .px(S)
         .py(XS)
@@ -30,8 +30,10 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
         .border_color(c.rule)
         .rounded(RADIUS_LAYER)
         .ty(Type::Small)
-        .text_color(c.text)
-        .child(words)
+        .text_color(c.text);
+    #[cfg(test)]
+    let tip = super::shown_text(tip, &words);
+    tip.child(words)
 }
 
 /// Build a tooltip view of `words` (for `StatefulInteractiveElement::tooltip`).

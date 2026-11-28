@@ -935,11 +935,10 @@ fn roster_row(
                 c.hp.bloodied,
             )));
         } else {
-            line = line.child(
-                div()
-                    .text_color(crate::gui::theme::color(*color))
-                    .child(words.clone()),
-            );
+            let part = div().text_color(crate::gui::theme::color(*color));
+            #[cfg(test)]
+            let part = kit::shown_text(part, words);
+            line = line.child(part.child(words.clone()));
         }
     }
     if let Some(word) = &row.changed {

@@ -31,6 +31,14 @@ pub struct State {
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     /// The panel's keyboard place, so Back by key knows whether the keyboard is in Lookup.
     pub(super) panel_focus: Option<FocusHandle>,
+    /// A pure memo of the result rows' fitted details (`panel::fitted_detail`): by a row's own
+    /// words (its title, which takes its room's first part, and its detail), for the rows' room
+    /// in whole pixels. A changed detail is a new key, so no row reads another's words; the
+    /// memo empties when the room changes.
+    fitted: (i32, std::collections::HashMap<(String, String), String>),
+    /// Tests only: how many words the result rows measured.
+    #[cfg(test)]
+    measured: usize,
 }
 
 /// Once, when the root is built. Alt+Left and Alt+Right are the root's, so they reach Lookup
