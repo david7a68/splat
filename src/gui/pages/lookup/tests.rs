@@ -164,6 +164,24 @@ fn escape_in_the_field_closes() {
         });
         assert!(fitted, "{words:?} is a row's detail cut at a whole word");
     }
+    // Show all of a wide search lists hundreds of rows: they are measured once, and frames
+    // with the same results and room measure nothing again.
+    shell.press("ctrl-a");
+    shell.type_text("a");
+    shell.click("id:lookup-show-all");
+    let rows = shell.read(|root| root.app.lookup.result_rows().len());
+    assert!(rows > 512, "Show all lists many rows: {rows}");
+    let measured = |shell: &mut Shell| shell.read(|root| root.pages.lookup.measured);
+    let once = measured(&mut shell);
+    for _ in 0..3 {
+        shell.update(|_, window, _| window.refresh());
+        shell.settle();
+    }
+    assert_eq!(
+        measured(&mut shell),
+        once,
+        "unchanged frames measure no result row again"
+    );
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
 }
