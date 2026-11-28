@@ -890,10 +890,15 @@ fn session_carry_over_offered() {
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
-        &words.replace(
-            "## What happened\n",
-            "## What happened\n\nHobb the miller says the toll collectors have not been paid.\n",
-        ),
+        &words
+            .replace(
+                "## What happened\n",
+                "## What happened\n\nHobb the miller says the toll collectors have not been paid.\n\nThe ferry waits under [[Bridge Ambush]] at dawn.\n",
+            )
+            .replace(
+                "## Open threads\n",
+                "## Open threads\n\n- [ ] Who burned the ropes?\n",
+            ),
     );
     shell.update(|root, _, _| root.app.sessions.flush());
     new_session(&mut shell, "The Crossing");
@@ -937,18 +942,30 @@ fn session_carry_over_offered() {
                 .map(crate::sessions::Note::link)
         })
         .expect("the last session");
+    // The DM's own recap names a session that is not there. Carry over, pressed, keeps it.
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
-        &words
-            .replace(
-                "## Recap of last time\n",
-                "## Recap of last time\n\n![[My missing session#What happened]]\n",
-            )
-            .replace(
-                "## What happened\n",
-                &format!("## What happened\n\n![[{last}#What happened]]\n"),
-            ),
+        &words.replace(
+            "## Recap of last time\n",
+            "## Recap of last time\n\n![[My missing session#What happened]]\n",
+        ),
+    );
+    shell.click("Carry over");
+    let carried = note_words(&mut shell);
+    assert!(
+        carried.contains("![[My missing session#What happened]]")
+            && carried.contains("Who burned the ropes?"),
+        "Carry over carries the thread and keeps the DM's own recap: {carried:?}"
+    );
+    // The notes embed the last session's What happened by its link. Read draws the embed under
+    // `From <session>`, its own words too, and offers nothing that rewrites the DM's recap.
+    set_note(
+        &mut shell,
+        &carried.replace(
+            "## What happened\n",
+            &format!("## What happened\n\n![[{last}#What happened]]\n"),
+        ),
     );
     shell.update(|root, _, _| root.app.sessions.flush());
     // Read finds the embedded notes through Lookup's index, a background read: wait on its
@@ -962,6 +979,12 @@ fn session_carry_over_offered() {
             .iter()
             .any(|name| name.starts_with("id:session-read-") && name.ends_with("-from")),
         "Read draws the embed under its session's link: {names:?}"
+    );
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("The ferry waits under")),
+        "Read draws the embedded words: {names:?}"
     );
     assert!(
         shell.bounds("Update the link").is_none(),
