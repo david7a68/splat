@@ -102,13 +102,16 @@ pub(super) fn detail_line(detail: &str, status: bool) -> Div {
     if status {
         line = line.child(small_icon(icons::RUN, c.muted).mr(XS));
     }
-    // Tests read the line's words where they are laid out (`Shell::texts`).
-    #[cfg(test)]
-    {
-        line = kit::shown_text(line, detail);
-    }
+    // Each part in a box of its own that records its words for tests (`Shell::texts`), so a
+    // check reads the part that is drawn, not the line's model words.
+    let words = |part: &str| {
+        let element = div().child(part.to_owned());
+        #[cfg(test)]
+        let element = kit::shown_text(element, part);
+        element
+    };
     if warning.is_none() {
-        return line.child(detail.to_owned());
+        return line.child(words(detail));
     }
     for (index, part) in parts.into_iter().enumerate() {
         if index > 0 {
@@ -117,9 +120,9 @@ pub(super) fn detail_line(detail: &str, status: bool) -> Div {
         if warning == Some(index) {
             line = line
                 .child(small_icon(icons::WARN, c.result.warning).mr(XS))
-                .child(div().text_color(c.result.warning).child(part.to_owned()));
+                .child(words(part).text_color(c.result.warning));
         } else {
-            line = line.child(part.to_owned());
+            line = line.child(words(part));
         }
     }
     line

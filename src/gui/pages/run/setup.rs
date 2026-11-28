@@ -199,19 +199,17 @@ fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 )
             },
         );
-        let line = div()
+        // The status's mark, then its words as kit text, which records them where they are
+        // drawn (`Shell::texts`).
+        div()
             .flex()
             .flex_row()
             .justify_end()
-            .child(kit::status(&kit::Status::new(
-                icons::OK,
-                words.clone(),
-                c.muted,
-            )));
-        // Tests read the line's words where they are laid out (`Shell::texts`).
-        #[cfg(test)]
-        let line = kit::shown_text(line, &words);
-        line.into_any_element()
+            .items_start()
+            .gap(theme::XS)
+            .child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
+            .child(kit::text(Type::Small, c.muted, words).min_w_0())
+            .into_any_element()
     });
     let undo = if run.history.is_empty() {
         div()

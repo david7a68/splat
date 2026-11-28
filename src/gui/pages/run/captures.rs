@@ -892,11 +892,32 @@ fn run_edge_states() {
         before + "\n",
         "the changed file is kept as it was"
     );
+    // Each word on its own file's row: the kept file is marked Changed on disk, and the copy
+    // just saved (first: the list is last closed first) shows its number. A row's band is its
+    // Resume's, which stands across its two lines.
     let shown = shell.texts();
-    for words in ["Changed on disk", "Copy 2"] {
+    let resumes: Vec<(String, gpui::Bounds<gpui::Pixels>)> = kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:resume:"))
+        .filter_map(|name| Some((name.clone(), shell.bounds(&name)?)))
+        .collect();
+    let file = new_path.file_name().unwrap().to_string_lossy().into_owned();
+    let kept = resumes
+        .iter()
+        .find(|(name, _)| name.ends_with(&file))
+        .map(|(_, bounds)| *bounds)
+        .expect("the kept file's row");
+    let newest = resumes
+        .iter()
+        .map(|(_, bounds)| *bounds)
+        .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
+        .expect("a paused run");
+    for (words, row) in [("Changed on disk", kept), ("Copy 2", newest)] {
         assert!(
-            shown.iter().any(|(text, _)| text.contains(words)),
-            "the paused runs say {words:?}: {:?}",
+            shown.iter().any(|(text, seen)| (text == words
+                || text.starts_with(&format!("{words} · ")))
+                && (seen.center().y - row.center().y).abs() < row.size.height),
+            "{words:?} is on its row at {row:?}: {:?}",
             shown.iter().map(|(text, _)| text).collect::<Vec<_>>()
         );
     }
