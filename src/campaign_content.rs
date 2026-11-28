@@ -32,7 +32,14 @@ pub struct Snapshot {
     /// The issue list's error lines (`issue_errors`), worked out once for this catalogue and
     /// closure: a reload makes a new snapshot, and a new closure drops them (`selection_bar`).
     issues: Option<Vec<String>>,
+    /// The chosen package's selectable entries that match the search, sorted by name, for the
+    /// package and search words they were worked out for (`view::entry_ids`). A reload makes a
+    /// new snapshot, which drops them.
+    entry_ids: Option<KeptIds>,
 }
+
+/// Sorted entry ids, with the package and search words they were worked out for.
+type KeptIds = ((Uuid, String), std::sync::Arc<Vec<Uuid>>);
 
 impl Snapshot {
     /// The issue list's error lines for `campaign`, from the kept ones while they stand.
@@ -153,6 +160,9 @@ struct Reconcile {
     /// Proposals that the DM unticked.
     declined: BTreeSet<String>,
     error: Option<String>,
+    /// The review's rows as last made (`view::review`), until the proposals or the ticks
+    /// change: a redraw does not word them again.
+    rows: Option<std::sync::Arc<view::ReviewRows>>,
 }
 
 /// The error that says Campaign.md is missing, as `Campaigns` words it.
@@ -948,10 +958,21 @@ impl CampaignContent {
         if self.reconcile.campaign != owner {
             self.reconcile.proposals.clear();
             self.reconcile.declined.clear();
+            self.reconcile.rows = None;
             self.reconcile.error = None;
             self.reconcile.checked_at = None;
         }
         self.reconcile.campaign = owner;
+    }
+
+    /// An Apply that runs until the test lets it finish (`HeldApply::finish`), for `campaign`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_apply(&mut self, campaign: Uuid) -> HeldApply {
+        let (tx, rx) = mpsc::channel();
+        self.set_check_owner(Some(campaign));
+        self.reconcile.pending = Some(rx);
+        self.reconcile.applying = true;
+        HeldApply(tx)
     }
 
     /// An Apply runs: its writes are under way, so the campaign switch waits for it
@@ -1004,6 +1025,7 @@ impl CampaignContent {
         match checked.proposals {
             Ok(proposals) => {
                 self.reconcile.proposals = proposals;
+                self.reconcile.rows = None;
             }
             Err(error) => self.reconcile.error = Some(error),
         }
@@ -1039,6 +1061,15 @@ impl CampaignContent {
         let modules = campaigns.modules().to_vec();
         let ctx = ctx.waker();
         std::thread::spawn(move || {
+            // Every end of the worker wakes the window, also an unwind that never sends: the
+            // frame then reads the result or the closed channel, and a waiting close goes on.
+            struct Wake(crate::state_context::Waker);
+            impl Drop for Wake {
+                fn drop(&mut self) {
+                    self.0.request_repaint();
+                }
+            }
+            let _wake = Wake(ctx);
             let destinations = crate::content_workspace::destinations(&campaign.path, &modules);
             let records = campaign.dndbeyond_campaign_id.as_ref().map_or_else(
                 || Ok(Vec::new()),
@@ -1056,7 +1087,6 @@ impl CampaignContent {
                 campaign_package::check(&campaign.path, &destinations, &records)
             });
             let _ = tx.send(Checked { applied, proposals });
-            ctx.request_repaint();
         });
     }
     pub fn refresh_destination(&mut self, _root: &std::path::Path) {
@@ -1941,6 +1971,7 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             catalogue,
             issues: None,
+            entry_ids: None,
         })
     });
     (repairs, result)
@@ -1950,6 +1981,24 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
 /// package list's rows and in `Needed by your entries` (round 28 FB7).
 fn needed_by(reasons: impl Iterator<Item = String>) -> String {
     format!("needed by {}", reasons.collect::<Vec<_>>().join(", "))
+}
+
+/// A test's Apply that has not finished (`CampaignContent::hold_apply`).
+#[cfg(any(test, feature = "test-support"))]
+pub struct HeldApply(mpsc::Sender<Checked>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl HeldApply {
+    /// The worker ends without a result (an unwind), and wakes nothing.
+    pub fn vanish(self) {}
+
+    /// The Apply's result comes in: nothing changed, nothing to review.
+    pub fn finish(self) {
+        let _ = self.0.send(Checked {
+            applied: Some(Ok(0)),
+            proposals: Ok(Vec::new()),
+        });
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

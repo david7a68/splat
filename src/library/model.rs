@@ -2272,6 +2272,12 @@ impl Library {
     pub fn open_name(&self) -> Option<&str> {
         self.open_note().map(Note::name)
     }
+
+    /// The open note's path in its owner's folder, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_path(&self) -> Option<&str> {
+        self.open_note().map(|note| note.path.as_str())
+    }
 }
 
 /// What the reader computes from the open entry before it draws: its title and subtitle, the

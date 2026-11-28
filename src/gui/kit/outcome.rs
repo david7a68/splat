@@ -121,11 +121,10 @@ impl RenderOnce for Message {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (icon, color) = self.tone.parts();
         let ty = if self.small { Type::Small } else { Type::Body };
-        let words = div()
-            .ty(ty)
-            .text_color(colors().text)
-            .min_w_0()
-            .child(self.words.clone());
+        let words = div().ty(ty).text_color(colors().text).min_w_0();
+        #[cfg(test)]
+        let words = super::shown_text(words, &self.words);
+        let words = words.child(self.words.clone());
         let text = match self.whole {
             Some((id, whole)) => super::target(
                 // The whole words are the shortened words' accessible name in the app (a
