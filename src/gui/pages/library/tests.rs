@@ -1126,12 +1126,18 @@ fn package_about() {
             .any(|row| row.name == "Emberfall Watch")),
         "the campaign lists the renamed package"
     );
+    // In the package list: left of its splitter (the name also heads the chosen package's
+    // entries on the right).
+    let list_edge = shell
+        .bounds("Resize campaign packages column")
+        .expect("the package list's splitter")
+        .left();
     assert!(
         shell
             .texts()
             .iter()
-            .any(|(text, _)| text.contains("Emberfall Watch")),
-        "Campaign lays out the package's new name"
+            .any(|(text, seen)| text == "Emberfall Watch" && seen.right() <= list_edge),
+        "the package list lays out the package's new name"
     );
     shell.capture("package-about__05-renamed-package-in-campaign__1200x800");
     // 06: a manifest that cannot be read, replaced from the campaign with an Undo.
@@ -2302,6 +2308,16 @@ fn package_file_changed() {
         &mut shell,
         "Not found. Its package entry was deleted."
     ));
+    // The rows read their creature again: both wolves' lines lay out its HP.
+    assert_eq!(
+        shell
+            .texts()
+            .iter()
+            .filter(|(text, _)| text == "HP\u{a0}22")
+            .count(),
+        2,
+        "both wolf rows lay out their creature's HP"
+    );
     shell.capture("package-file-changed__14-repaired-package-in-encounter__1200x800");
     // 15: the paused run keeps its saved snapshot and offers the new version.
     wolf_panel(&mut shell);
