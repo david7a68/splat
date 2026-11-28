@@ -402,20 +402,24 @@ fn run_rolls() {
             .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
         "the choice closes the row’s menu"
     );
+    // The inspiration is spent: a new roll made for the same player offers no reroll, where
+    // the first one did (the run's spend is what the menu reads; the saved die alone is not).
+    shell.click(ATTACKER);
+    shell.click("Roll for them");
     shell.right_click(ATTACKER);
     let shown = shell.texts();
     assert!(
         shown
             .iter()
             .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
-        "the row’s menu opens again: {:?}",
+        "a new roll's menu opens: {:?}",
         shown.iter().map(|(words, _)| words).collect::<Vec<_>>()
     );
     assert!(
         !shown
             .iter()
             .any(|(words, _)| words == "Inspiration: reroll one die"),
-        "the inspiration is spent"
+        "the inspiration is spent: the new roll offers no reroll"
     );
     shell.press("escape");
     shell.press("escape");
