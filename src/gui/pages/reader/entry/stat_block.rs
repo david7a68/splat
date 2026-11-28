@@ -495,7 +495,6 @@ fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
                     .full_width()
                     .document(out.document)
                     .entry(out.name.clone())
-                    .reader(out.reader_key())
                     .when_some(out.jump.as_ref(), |markdown, column| {
                         markdown.jump_in(column)
                     }),

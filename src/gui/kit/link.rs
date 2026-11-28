@@ -57,16 +57,12 @@ pub trait PressTarget: InteractiveElement + Sized {
 impl<T: InteractiveElement + Sized> PressTarget for T {}
 
 /// A press goes down on a reader target: it is recorded. A double or triple click on a target is
-/// one click: only its first press can act, and its later presses select no word or line (a
-/// target's words are selected by a drag, which acts on nothing).
+/// one click: only its first press can act.
 pub fn press_started(event: &gpui::MouseDownEvent, cx: &mut App) {
     if event.button != gpui::MouseButton::Left {
         return;
     }
     cx.set_global(Held(Some((event.position, event.click_count <= 1))));
-    if event.click_count >= 2 {
-        gpui_base::GlobalState::suppress_text_selection(cx);
-    }
 }
 
 /// The press under way stops being a click: the words under it changed.

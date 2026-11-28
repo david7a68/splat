@@ -225,8 +225,8 @@ fn creature_stat_block_and_its_dice() {
             "{link:?} takes the keyboard, and Enter rolls it"
         );
     }
-    // A drag across a skill link or a tile selects; it rolls nothing (in a run it would roll
-    // for the participant). A click after it still rolls.
+    // A drag across a skill link or a tile rolls nothing (in a run it would roll for the
+    // participant). A click after it still rolls.
     let other = RollLink::d20(D20::Save, 3, "Wisdom");
     // The link's own target (`Perception +11`), not its row's.
     let skill_name = crate::gui::kit::probe::names()
@@ -256,15 +256,6 @@ fn creature_stat_block_and_its_dice() {
             rolled_for(&mut shell, "Adult Black Dragon", link).is_none(),
             "a drag across {name:?} rolls nothing"
         );
-        if link == &skill {
-            shell.press("ctrl-c");
-            let copied =
-                shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-            assert!(
-                copied.is_some_and(|words| words.contains("Perception")),
-                "the drag selected the skill's words"
-            );
-        }
         // A press that goes away and comes back to where it went down is no click either.
         let start = point(bounds.left() + px(3.0), y);
         shell.hold_and_move(start, point(start.x + px(40.0), y));
@@ -278,23 +269,13 @@ fn creature_stat_block_and_its_dice() {
             rolled_for(&mut shell, "Adult Black Dragon", link).is_none(),
             "a press out and back on {name:?} rolls nothing"
         );
-        // A double click is one click: it rolls once, and selects no words.
-        shell.update(|_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string("seed".into()))
-        });
+        // A double click is one click: it rolls once.
         let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
         shell.double_click_at(start);
         assert_eq!(
             crate::rolls::ASKS.with(std::cell::Cell::get),
             asks + 1,
             "a double click on {name:?} rolls exactly once"
-        );
-        shell.press("ctrl-c");
-        let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-        assert_eq!(
-            copied.as_deref(),
-            Some("seed"),
-            "a double click on {name:?} selects nothing"
         );
         shell.update(|root, _, _| {
             crate::rolls::set_entry(&root.ctx, "Adult Black Dragon");

@@ -810,8 +810,7 @@ The GPUI app does not yet meet these rules:
 
 - Two columns cannot be dragged and do not save their width yet: `timeline_detail_panel` and
   `session_note_frame` (`kit::EdgeColumn` fits both).
-- In a reader, only a Markdown paragraph's words (prose, list items, quotes) select with a drag and copy
-  with Ctrl+C; headings, tables, field rows and a stat block's own parts do not yet. A dice link or tile
+- Reader text cannot be selected or copied yet (egui's Reader let the DM select and copy it). A dice link or tile
   has no right-click mode menu (Shift and Ctrl still
   choose advantage and disadvantage). A wide table's header does not stay at the top while its rows
   scroll.
@@ -1010,16 +1009,13 @@ rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) a
 image, `Close` or Escape closes it) and links. A note link (`[[Name]]`, resolved in the link index) goes to Lookup.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
-A paragraph's words join the window's text selection (gpui-base's, drawn and bound to Ctrl+C by the window
-root): a drag selects across paragraphs, list items and quotes of one reader, and Ctrl+C copies it in
-reading order. A selection belongs to the reader the drag began in: a release in a gap or outside it never
-brings in another reader's words. A press on a link, a roll
-number, a tile or a figure acts only as a click, decided over the whole press: it goes down as a first
-click, never moves more than 2 px from where it went down (also if it comes back), never leaves the window,
-and its words do not change under it (`kit::link::is_press`). A drag acts on nothing (from a link it selects
-words). A double or triple click on a target is one click: the first press acts at once, and the later
-presses do nothing more and select no word or line. Each link has its own
-target over its words, placed where the last frame laid them out (`kit::markdown::select`).
+Reader words cannot be selected or copied yet (Known gaps): a drag over them does nothing. A press on a
+link, a roll number, a tile or a figure acts only as a click, decided over the whole press: it goes down as a
+first click, never moves more than 2 px from where it went down (also if it comes back), never leaves the
+window, and its words do not change under it (`kit::link::is_press`). A drag acts on nothing. A double or
+triple click on a target is one click: the first press acts at once, and the later presses do nothing more.
+Each link has its own target over its words, placed where the last frame laid them out
+(`kit::markdown::words`).
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 

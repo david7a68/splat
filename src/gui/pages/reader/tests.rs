@@ -163,8 +163,7 @@ fn press_words(shell: &mut Shell, start: &str) {
 }
 
 /// A note link: its target is at least `MIN_TARGET` high; a press opens its note in Lookup, and
-/// so do Tab to it (with the focus ring) and Enter. The words around it select with a drag, and
-/// Ctrl+C copies them (egui's Reader let the DM select and copy).
+/// so do Tab to it (with the focus ring) and Enter. A drag acts on nothing.
 #[test]
 fn a_note_link_opens_its_note_in_lookup() {
     let mut shell = Shell::new("markdown-links", Seed::World);
@@ -179,11 +178,10 @@ fn a_note_link_opens_its_note_in_lookup() {
         .into_any_element()
     });
     let link = shell.bounds("The home country").expect("the link's target");
-    // Unchanged frames find no link in the index and project no selection again.
+    // Unchanged frames find no link in the index and build no link target again.
     let work = || {
         (
             kit::markdown::RESOLVES.with(std::cell::Cell::get),
-            kit::markdown::PROJECTIONS.with(std::cell::Cell::get),
             kit::markdown::TARGET_BUILDS.with(std::cell::Cell::get),
             kit::markdown::MEASURES.with(std::cell::Cell::get),
         )
@@ -196,7 +194,7 @@ fn a_note_link_opens_its_note_in_lookup() {
         assert_eq!(
             work(),
             before,
-            "an unchanged frame does the link and selection work again"
+            "an unchanged frame does the link work again"
         );
     };
     quiet(&mut shell);
@@ -204,7 +202,6 @@ fn a_note_link_opens_its_note_in_lookup() {
         link.size.height >= crate::gui::theme::MIN_TARGET,
         "the link's target is at least 24 px high: {link:?}"
     );
-    // Select the second paragraph's words with a drag, and copy them.
     let words = crate::gui::kit::probe::names()
         .into_iter()
         .find(|name| name.starts_with("The road north"));
@@ -212,101 +209,7 @@ fn a_note_link_opens_its_note_in_lookup() {
         words.is_none(),
         "an unlinked paragraph has no target of its own"
     );
-    let first = shell
-        .bounds("The home country lies past the river.")
-        .expect("the linked paragraph");
-    let line = first.size.height;
-    let from = gpui::point(first.left() + px(1.0), first.bottom() + line + px(4.0));
-    let to = gpui::point(first.left() + px(400.0), first.bottom() + line + px(4.0));
-    shell.drag(from, to);
-    shell.press("ctrl-c");
-    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    assert_eq!(
-        copied.as_deref(),
-        Some("The road north is long."),
-        "a drag selects the words and Ctrl+C copies them"
-    );
-    // Two readers side by side: a drag over prose, a list item and a quote in the left one copies
-    // those three in reading order, either way, and nothing of the right one.
-    // The right reader starts lower by `offset`, set once the left one is laid out.
-    let offset = std::rc::Rc::new(std::cell::Cell::new(px(0.0)));
-    let shift = offset.clone();
-    show_scrolled(&mut shell, 760.0, move |_| {
-        div()
-            .flex()
-            .flex_row()
-            .gap(L)
-            .child(div().w(px(360.0)).child(kit::markdown(
-                "left",
-                "First words here.\n\n- An item here\n\n> A quote here\n\nLast words here.",
-            )))
-            .child(div().w(px(360.0)).pt(shift.get()).child(kit::markdown(
-                "right",
-                "Other words there.\n\nMore other words.\n\nThird other words.\n\nFourth other.",
-            )))
-            .into_any_element()
-    });
-    let place = |shell: &mut Shell, words: &str| {
-        shell
-            .texts()
-            .into_iter()
-            .find(|(drawn, _)| drawn == words)
-            .map(|(_, bounds)| bounds)
-            .unwrap_or_else(|| panic!("no words {words:?}"))
-    };
-    let first = place(&mut shell, "First words here.");
-    let quote = place(&mut shell, "A quote here");
-    let last = place(&mut shell, "Last words here.");
-    // A release in the gap under the quote, with the right reader's second paragraph starting
-    // between the quote's top and that release.
-    let gap = gpui::point(
-        quote.left() + px(120.0),
-        (quote.bottom() + last.top()) / 2.0,
-    );
-    assert!(
-        gap.y > quote.bottom() && gap.y < last.top(),
-        "a gap under the quote"
-    );
-    let more = place(&mut shell, "More other words.");
-    offset.set((quote.top() + px(2.0) - more.top()).max(px(0.0)));
-    shell.update(|_, _, cx| cx.notify());
-    let more = place(&mut shell, "More other words.");
-    assert!(
-        more.top() > quote.top() && more.top() < gap.y,
-        "the other reader's paragraph starts beside the release: {more:?}"
-    );
-    let start = gpui::point(first.left() + px(1.0), first.center().y);
-    let end = gpui::point(quote.left() + px(120.0), quote.center().y);
-    for (from, to) in [(start, end), (end, start), (start, gap)] {
-        shell.update(|_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string("seed".into()))
-        });
-        shell.drag(from, to);
-        shell.press("ctrl-c");
-        let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-        assert_eq!(
-            copied.as_deref(),
-            Some("First words here.\nAn item here\nA quote here"),
-            "the left reader's words, in reading order ({from:?} to {to:?})"
-        );
-        // A kept selection projects nothing more on unchanged frames; a new one does.
-        quiet(&mut shell);
-    }
-    let before = work().1;
-    shell.drag(
-        start,
-        gpui::point(first.right() - px(2.0), first.center().y),
-    );
-    assert!(work().1 > before, "a changed selection is projected again");
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
-        kit::markdown(
-            "setting",
-            "[[Verori|The home country]] lies past the river.\n\nThe road north is long.",
-        )
-        .compact()
-        .into_any_element()
-    });
-    // A drag within the link selects its words; it opens nothing.
+    // A drag within the link opens nothing.
     let y = link.top() + px(10.0);
     shell.drag(
         gpui::point(link.left() + px(4.0), y),
@@ -354,7 +257,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     });
     let now = work();
     assert!(
-        now.2 > built.2 && now.3 > built.3,
+        now.1 > built.1 && now.2 > built.2,
         "a new linked paragraph builds and measures its targets"
     );
     quiet(&mut shell);

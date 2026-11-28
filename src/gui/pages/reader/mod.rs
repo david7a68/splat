@@ -26,9 +26,7 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
 }
 
 /// Once per frame, before anything draws.
-pub(crate) fn poll(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    crate::gui::kit::markdown::begin_frame(cx);
-}
+pub(crate) fn poll(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
 
 /// Tests only: the test's reader part in place of the page.
 #[cfg(test)]

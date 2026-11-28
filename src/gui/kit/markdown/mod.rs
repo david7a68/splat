@@ -21,10 +21,9 @@
 mod parse;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
-mod select;
-pub(crate) use select::begin_frame;
+mod words;
 #[cfg(test)]
-pub(crate) use select::{MEASURES, PROJECTIONS};
+pub(crate) use words::MEASURES;
 mod table;
 mod viewer;
 #[cfg(test)]
@@ -87,8 +86,6 @@ pub struct Markdown {
     on_note: Option<OnLink>,
     jump: Option<ScrollHandle>,
     entry: Option<SharedString>,
-    /// The reader these words belong to, for the window's selection (`reader`).
-    reader: Option<SharedString>,
 }
 
 /// `markdown(id, source)`: a Markdown document (see [`Markdown`]).
@@ -114,7 +111,6 @@ impl Markdown {
             on_note: None,
             jump: None,
             entry: None,
-            reader: None,
         }
     }
 
@@ -196,14 +192,6 @@ impl Markdown {
         self
     }
 
-    /// The reader these words belong to: every Markdown view of one reader (an entry's parts,
-    /// a note's sections) gives the same key, so a selection spans them and stays out of every
-    /// other reader. Each document is its own reader without it.
-    pub fn reader(mut self, key: impl Into<SharedString>) -> Self {
-        self.reader = Some(key.into());
-        self
-    }
-
     /// The entry whose words these are: a dice link's preview roll is kept under its name, so
     /// the result shows under this entry whichever reader was drawn last (`rolls::set_entry`).
     pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
@@ -232,7 +220,7 @@ struct Prepared {
     /// Each roll table's typed roll.
     typed: HashMap<usize, String>,
     /// Where each linked paragraph's links were laid out, for their targets.
-    links: HashMap<usize, select::LinkBoxes>,
+    links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
     /// Each link's hover words and accessible name, by its paragraph and its place: a note
@@ -348,10 +336,6 @@ impl RenderOnce for Markdown {
             kept: kept.clone(),
             reader: Key::new("gpui_reader").with(format!("{:?}", self.id)),
             column: self.jump.clone(),
-            reader_key: self
-                .reader
-                .clone()
-                .unwrap_or_else(|| SharedString::from(format!("{:?}", self.id))),
         };
         // The width tables share: the whole document's in a wide reader, else the measure's.
         let table_width = width.map(|width| {
@@ -746,8 +730,6 @@ struct Draw {
     reader: Key,
     /// The scroll column the document is in (`Markdown::jump_in`).
     column: Option<ScrollHandle>,
-    /// Its reader's key, for the window's selection (`Markdown::reader`).
-    reader_key: SharedString,
 }
 
 impl Draw {
@@ -795,7 +777,7 @@ impl Draw {
             .into_any_element()
     }
 
-    /// A paragraph's styled words, which the DM can select and copy (`select`), and a target
+    /// A paragraph's styled words (`words`), and a target
     /// over each link: at least `MIN_TARGET` high, pressed by the mouse, or reached with Tab
     /// (with the focus ring) and pressed with Enter or Space. The targets are placed where the
     /// last frame laid the links out, so they come one frame after the words.
@@ -809,9 +791,8 @@ impl Draw {
         let words = &paragraph.words;
         let text = SharedString::from(words.text.clone());
         let styled = StyledText::new(text.clone()).with_runs(runs(words));
-        let selectable =
-            select::Selectable::new(self.child_id(format!("words-{at}")), text.clone(), styled)
-                .reader(self.reader_key.clone());
+        let words_part =
+            words::Words::new(self.child_id(format!("words-{at}")), text.clone(), styled);
         let block = div()
             .relative()
             .w_full()
@@ -821,7 +802,7 @@ impl Draw {
         #[cfg(test)]
         let block = super::shown_text(block, &words.text);
         if paragraph.links.is_empty() {
-            return block.child(selectable).into_any_element();
+            return block.child(words_part).into_any_element();
         }
         let kept = self.kept.read(cx).targets.get(&at).cloned();
         let targets = match kept {
@@ -861,8 +842,8 @@ impl Draw {
             .kept
             .update(cx, |kept, _| kept.links.entry(at).or_default().clone());
         let laid = boxes.borrow().boxes.clone();
-        let selectable = selectable.links(targets.ranges.clone(), boxes);
-        let mut block = block.child(selectable);
+        let words_part = words_part.links(targets.ranges.clone(), boxes);
+        let mut block = block.child(words_part);
         for (n, index) in targets.places.iter().enumerate() {
             if let (Some(lines), Some(words)) = (laid.get(n), targets.words.get(n)) {
                 let (_, target) = &paragraph.links[*index];
