@@ -1100,6 +1100,29 @@ fn template_delete_and_undo() {
         names(&mut shell).contains(&"Downtime".to_owned()),
         "Undo delete brings the template back"
     );
+    // Ctrl+S saves the template's words, and nothing saves while a modal is open over the app
+    // (here the template's menu, which the root counts as one).
+    let path = shell
+        .update(|root, _, _| root.app.sessions.gv_template())
+        .and_then(|view| view.file.map(|(path, ..)| path))
+        .expect("the template's file");
+    let file = || std::fs::read_to_string(&path).expect("the template's file");
+    shell.click("Template text");
+    shell.press("ctrl-end");
+    shell.type_text("Rest days.");
+    shell.click("id:template-more-button");
+    assert!(
+        shell.update(|root, _, cx| root.modal_open(cx)),
+        "the menu is open"
+    );
+    shell.press("ctrl-s");
+    assert!(
+        !file().contains("Rest days."),
+        "nothing saves under a modal"
+    );
+    shell.press("escape");
+    shell.press("ctrl-s");
+    assert!(file().contains("Rest days."), "Ctrl+S saves the template");
 }
 
 /// Ctrl+J opens the notes panel beside another page, with the note's slice from What happened;
