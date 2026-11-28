@@ -310,6 +310,53 @@ fn a_note_link_opens_its_note_in_lookup() {
         shell.read(|root| root.app.lookup.open),
         "the frame logic routed the pressed note link to Lookup"
     );
+    // A note link and a dice link with no space between them: a press 1 px inside either side of
+    // their boundary acts on that one only.
+    shell.press("escape");
+    let dice = crate::content::dice_text::RollLink::d20(
+        crate::content::dice_text::D20::Check,
+        6,
+        "Strength",
+    );
+    let side_by_side = format!("Go [[Verori|homeland]]{} now.", dice.markdown("+6"));
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        kit::markdown("pair", side_by_side.clone())
+            .entry("Pair")
+            .into_any_element()
+    });
+    let note = shell.bounds("homeland").expect("the note link");
+    let roll = shell.bounds("+6").expect("the dice link");
+    assert!(
+        note.right() <= roll.left(),
+        "the targets do not overlap: {note:?} {roll:?}"
+    );
+    for (at, opens, rolls) in [
+        (
+            gpui::point(note.right() - px(1.0), note.center().y),
+            true,
+            false,
+        ),
+        (
+            gpui::point(roll.left() + px(1.0), roll.center().y),
+            false,
+            true,
+        ),
+    ] {
+        shell.press("escape");
+        let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
+        shell.click_at(at);
+        assert_eq!(
+            shell.read(|root| root.app.lookup.open),
+            opens,
+            "the note link at {at:?}"
+        );
+        assert_eq!(
+            crate::rolls::ASKS.with(std::cell::Cell::get) > asks,
+            rolls,
+            "the dice link at {at:?}"
+        );
+    }
+    shell.press("escape");
     // A link that wraps: a press on the first glyph of its next line follows it too.
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));

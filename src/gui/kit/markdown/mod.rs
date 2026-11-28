@@ -889,17 +889,29 @@ impl Draw {
                 let height = bounds.size.height.max(MIN_TARGET);
                 let press = press.clone();
                 // The ring sits `XS / 2` outside the words, so it never covers a letter.
+                // The target is the words' own box (at least `MIN_TARGET` high): two links side
+                // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
+                // the words, and takes no press.
                 let mut element = div()
                     .id(self.child_id(format!("link-{at}-{index}-{line}")))
                     .absolute()
-                    .left(bounds.left() - XS / 2.0)
+                    .left(bounds.left())
                     .top(bounds.top() - (height - bounds.size.height) / 2.0)
-                    .w(bounds.size.width + XS)
+                    .w(bounds.size.width)
                     .h(height)
-                    .rounded(RADIUS_CONTROL)
                     .cursor_pointer()
                     .when(ring, |element| {
-                        element.border(FOCUS_WIDTH).border_color(c.focus)
+                        element.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(-XS / 2.0)
+                                .right(-XS / 2.0)
+                                .rounded(RADIUS_CONTROL)
+                                .border(FOCUS_WIDTH)
+                                .border_color(c.focus),
+                        )
                     })
                     .press_target()
                     .on_click(move |event, window, cx| {
