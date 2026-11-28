@@ -272,6 +272,9 @@ impl SplatRoot {
         // its writes would leave them out of step. The window closes when its result is in.
         if self.app.campaign_content.applying() {
             self.app.close_after_apply = true;
+            // The frames go on while the close waits, so the Apply's end is read even if
+            // nothing else asks for one.
+            self.ctx.request_repaint();
             cx.notify();
             return false;
         }
@@ -344,6 +347,9 @@ impl SplatRoot {
         app.route_rolls(ctx);
         app.route(ctx);
         app.follow_page_change();
+        if app.close_after_apply && app.campaign_content.applying() {
+            ctx.request_repaint();
+        }
         if app.close_after_apply && !app.campaign_content.applying() {
             app.close_after_apply = false;
             // The Apply's result is in: the close the DM asked for goes on, through the guard
@@ -360,6 +366,9 @@ impl SplatRoot {
     pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.app.campaign_content.applying() {
             self.app.close_after_apply = true;
+            // The frames go on while the close waits, so the Apply's end is read even if
+            // nothing else asks for one.
+            self.ctx.request_repaint();
             cx.notify();
         } else {
             window.remove_window();

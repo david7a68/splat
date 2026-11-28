@@ -1127,6 +1127,15 @@ impl CampaignContent {
         let modules = campaigns.modules().to_vec();
         let ctx = ctx.waker();
         std::thread::spawn(move || {
+            // Every end of the worker wakes the window, also an unwind that never sends: the
+            // frame then reads the result or the closed channel, and a waiting close goes on.
+            struct Wake(crate::state_context::Waker);
+            impl Drop for Wake {
+                fn drop(&mut self) {
+                    self.0.request_repaint();
+                }
+            }
+            let _wake = Wake(ctx);
             let destinations = crate::content_workspace::destinations(&campaign.path, &modules);
             let records = campaign.dndbeyond_campaign_id.as_ref().map_or_else(
                 || Ok(Vec::new()),
@@ -1144,7 +1153,6 @@ impl CampaignContent {
                 campaign_package::check(&campaign.path, &destinations, &records)
             });
             let _ = tx.send(Checked { applied, proposals });
-            ctx.request_repaint();
         });
     }
     pub fn refresh_destination(&mut self, _root: &std::path::Path) {
@@ -2047,6 +2055,9 @@ pub struct HeldApply(mpsc::Sender<Checked>);
 
 #[cfg(any(test, feature = "test-support"))]
 impl HeldApply {
+    /// The worker ends without a result (an unwind), and wakes nothing.
+    pub fn vanish(self) {}
+
     /// The Apply's result comes in: nothing changed, nothing to review.
     pub fn finish(self) {
         let _ = self.0.send(Checked {

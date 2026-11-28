@@ -140,6 +140,14 @@ impl Shell {
         self.cx.run_until_parked();
     }
 
+    /// Let `time` pass on the app's clock and run what is due (the poll timer), with no frame
+    /// drawn by the test; whether the window has closed.
+    pub(crate) fn idle_until_closed(&mut self, time: Duration) -> bool {
+        self.cx.advance_clock(time);
+        self.cx.run_until_parked();
+        self.cx.update_window(self.window, |_, _, _| ()).is_err()
+    }
+
     /// Run a frame; whether the window has closed (a frame's logic can remove it).
     pub(crate) fn closed_after_a_frame(&mut self) -> bool {
         self.cx.run_until_parked();

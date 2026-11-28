@@ -678,10 +678,13 @@ fn packages_review_and_apply() {
     let close = shell.update(|root, window, cx| root.should_close(window, cx));
     assert!(!close, "the window waits while Apply writes");
     assert!(!shell.closed_after_a_frame(), "still open during the Apply");
-    held.finish();
+    // Re-check G: the worker ends without a result (an unwind) and asks for no frame. With no
+    // frame drawn by the test, the poll timer alone reads the closed channel and the close goes
+    // on. (The Discard and close test below delivers a result.)
+    held.vanish();
     assert!(
-        shell.closed_after_a_frame(),
-        "the close goes on once the result is in"
+        shell.idle_until_closed(std::time::Duration::from_secs(1)),
+        "the waiting close goes on after the worker ends"
     );
 }
 
