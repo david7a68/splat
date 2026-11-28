@@ -204,6 +204,12 @@ impl Shell {
         result
     }
 
+    /// The kit's text of the last frame (kit text and Markdown words), in paint order, with
+    /// where it was laid out: what the page shows, for a capture's assertion.
+    pub(crate) fn texts(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        kit::probe::texts()
+    }
+
     /// Where the target `name` was last laid out (see the module's doc for names).
     pub(crate) fn bounds(&mut self, name: &str) -> Option<Bounds<Pixels>> {
         kit::probe::find(name)

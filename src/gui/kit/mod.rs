@@ -102,6 +102,23 @@ pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E 
     element
 }
 
+/// Note `words` as text this element shows, so a test can check what a page really shows
+/// (`harness::Shell::texts`). Kit text and Markdown words call it. In a normal build it does
+/// nothing.
+#[allow(unused_variables)]
+pub fn shown_text<E: ParentElement>(element: E, words: &SharedString) -> E {
+    #[cfg(test)]
+    {
+        let mut element = element;
+        element.extend(std::iter::once(
+            probe::text(words.clone()).into_any_element(),
+        ));
+        element
+    }
+    #[cfg(not(test))]
+    element
+}
+
 /// The harness's record of named targets and where they were last laid out.
 #[cfg(test)]
 pub(crate) mod probe {
@@ -112,6 +129,33 @@ pub(crate) mod probe {
         /// The targets of the last frame, in paint order. One thread per test (each test's app
         /// runs on its own thread), so no test sees another's targets.
         static TARGETS: RefCell<Vec<(SharedString, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
+        /// The kit's text of the last frame, in paint order (`shown_text`).
+        static TEXTS: RefCell<Vec<(SharedString, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// An invisible child as large as its parent, which records the parent's words and bounds.
+    pub(super) fn text(words: SharedString) -> impl IntoElement {
+        canvas(
+            move |bounds, _, _| {
+                TEXTS.with(|texts| texts.borrow_mut().push((words.clone(), bounds)));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// The text laid out in the last frame, in paint order, with its bounds.
+    pub(crate) fn texts() -> Vec<(String, Bounds<Pixels>)> {
+        TEXTS.with(|texts| {
+            texts
+                .borrow()
+                .iter()
+                .map(|(words, bounds)| (words.to_string(), *bounds))
+                .collect()
+        })
     }
 
     /// An invisible child as large as its parent, which records the parent's bounds.
@@ -131,6 +175,7 @@ pub(crate) mod probe {
     /// Forget the last frame's targets (the root does this as each frame starts).
     pub(crate) fn clear() {
         TARGETS.with(|targets| targets.borrow_mut().clear());
+        TEXTS.with(|texts| texts.borrow_mut().clear());
     }
 
     /// The last target laid out under `name`.

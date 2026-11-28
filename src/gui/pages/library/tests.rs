@@ -1127,6 +1127,18 @@ fn package_about() {
     shell.update(move |root, _, _| root.app.library.edit_draft(&invalid));
     assert!(shell.read(|root| root.app.library.dirty()));
     assert!(shell.bounds("Undo write Module.md").is_some());
+    // The footer's one order: the write's result with its live Undo first, then Save's
+    // reason for refusing the draft.
+    let written = shell.bounds(
+        "Module.md was written again. It now has the package’s name and ID in the current format. Undo puts your old text back.",
+    );
+    let refusal = shell.bounds("Line 4 opens a list with [ that never closes.");
+    assert!(
+        written
+            .zip(refusal)
+            .is_some_and(|(written, refusal)| written.bottom() <= refusal.top()),
+        "the write's result, then the refusal: {written:?} {refusal:?}"
+    );
     shell.capture("package-about__08-manifest-footer-undo-then-reason__1200x800");
     // 09: Discard adds its own Undo; both live Undos stay.
     shell.click("Discard");
@@ -1327,6 +1339,19 @@ fn package_delete_entry() {
             .reader_markdown("[[Cinder Wolf]]", None)
             .contains("splat-missing:")),
         "the deleted creature's link does not work"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.ends_with(" Cinder Wolf")),
+        "the reader keeps the deleted creature's words: {:?}",
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.contains("Wolf"))
+            .collect::<Vec<_>>()
     );
     shell.capture("package-delete-entry__04-deleted-package-entry-reader-link__1200x800");
     // 05: a replacement for the deleted creature's rows.
@@ -1691,9 +1716,30 @@ fn book_to_package() {
         shell.bounds("Use 180").is_none(),
         "the printed record's HP is not checked"
     );
-    // The printed record is at the end of the note (egui revealed it in the editor).
+    // The printed record is near the end of the note: the caret goes to it, and the editor
+    // shows it with its changed HP (egui revealed the passage).
     shell.click("Markdown editor");
-    shell.press("ctrl-end");
+    let record = "> [!quote]- Printed stat block";
+    let at = archived.find(record).expect("the printed record");
+    let hp = archived
+        .find("HP 180 (20d10 + 70)")
+        .expect("the changed HP");
+    shell.update(move |root, _, cx| {
+        let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
+        handle.set_caret(hp + 1, cx);
+    });
+    shell.press("left");
+    let editor = shell.bounds("Markdown editor").expect("the editor");
+    let shown = shell.update(move |root, _, cx| {
+        let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
+        [at, hp].map(|offset| handle.bounds_at(offset, cx))
+    });
+    assert!(
+        shown
+            .iter()
+            .all(|place| place.is_some_and(|place| editor.contains(&place.center()))),
+        "the editor shows the printed record and its HP: {shown:?} in {editor:?}"
+    );
     shell.capture("book-to-package__02-book-creature-printed-record__1200x800");
     // 03: the reader uses the table and hides the printed record.
     shell.click("Read");
@@ -1705,6 +1751,18 @@ fn book_to_package() {
             .draft_text()
             .contains("HP 180 (20d10 + 70)")),
         "the draft keeps the record's change"
+    );
+    let shown =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    assert!(
+        shown(&mut shell, "150 (20d10 + 40)") && !shown(&mut shell, "180 (20d10"),
+        "the reader shows the table's HP, not the printed record's: {:?}",
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.contains("20d10"))
+            .collect::<Vec<_>>()
     );
     shell.capture("book-to-package__03-book-creature-printed-record-ignored__1200x800");
     // 04: a change to the table is the creature's; Save writes it to the package.
@@ -1723,6 +1781,10 @@ fn book_to_package() {
         std::fs::read_to_string(package_folder(&mut shell).join("Creatures/Watch Aboleth.md"))
             .unwrap();
     assert!(text.contains("# Watch Aboleth") && text.contains("| Hit Points | 180 (20d10 + 40) |"));
+    assert!(
+        shown(&mut shell, "180 (20d10 + 40)"),
+        "the reader shows the saved HP"
+    );
     shell.capture("book-to-package__04-book-creature-changed-in-package__1200x800");
 }
 
@@ -1898,6 +1960,22 @@ fn package_to_table() {
             .draft_text()
             .contains("Describe the spell.")),
         "the spell's template words"
+    );
+    assert!(
+        shell.bounds("Markdown editor").is_none(),
+        "Read closed the editor"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Describe the spell."),
+        "the reader shows the spell's words: {:?}",
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>()
     );
     shell.capture("package-to-table__07-new-spell-table-reader__1200x800");
 }
