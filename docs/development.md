@@ -264,6 +264,9 @@ fn library_browse() {
   `Link`), and `id:<element id>`: `shell.click("Undo remove Ash")` or `shell.click("id:…")`. Use
   `kit::target(element, name)` to name a pressable element that is not a kit part. GPUI's
   `debug_selector` bounds cannot be read from a headless window, so the harness needs these targets.
+- `words()` reads the page as the DM sees it: the words each text part drew in the last frame (`kit::text`,
+  Markdown paragraphs, table and stat block cells, links, roll numbers), in layout order, with their
+  bounds. A part that draws its own words marks them with `kit::words::record(element, words)`.
 - Put an area's tests in its folder (`pages/<area>/tests.rs`, `#[cfg(test)] mod tests;`). Run them with
   `devenv shell -- gui-test gui::pages::<area>`.
 

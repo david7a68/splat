@@ -89,7 +89,10 @@ impl RenderOnce for RollNumber {
                 div()
                     .border_b(HAIRLINE_WIDTH)
                     .border_color(c.accent.opacity(0.6))
-                    .child(self.words),
+                    .child(super::words::record(
+                        div().child(self.words.clone()),
+                        self.words,
+                    )),
             )
             .with_tooltip(hint)
             .on_click(move |_, window, cx| {

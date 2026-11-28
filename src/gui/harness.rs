@@ -193,6 +193,16 @@ impl Shell {
         result
     }
 
+    /// The words the kit's text parts drew in the last frame, in layout order, with where
+    /// (`kit::words`): a page read as the DM sees it, as egui's tests read its painted text.
+    pub(crate) fn words(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        kit::words::drawn::all()
+            .into_iter()
+            // A label's tracking (hair spaces between its letters) is spacing, not words.
+            .map(|(words, bounds)| (words.replace('\u{200A}', ""), bounds))
+            .collect()
+    }
+
     /// Where the target `name` was last laid out (see the module's doc for names).
     pub(crate) fn bounds(&mut self, name: &str) -> Option<Bounds<Pixels>> {
         kit::probe::find(name)

@@ -220,21 +220,19 @@ pub(crate) fn draw(
                             slot.child(super::super::icon(icons::DICE, Type::Stat, c.text))
                         }),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .ty(role)
-                        .text_color(c.text)
-                        .child(words),
-                );
+                .child(div().flex_1().min_w_0().ty(role).text_color(c.text).child(
+                    super::super::words::record(div().child(words.clone()), words),
+                ));
         }
         div()
             .w(laid.widths[position])
             .flex_none()
             .ty(role)
             .text_color(c.text)
-            .child(words)
+            .child(super::super::words::record(
+                div().child(words.clone()),
+                words,
+            ))
     };
     let row = |row: usize, positions: std::ops::Range<usize>| -> Div {
         div()

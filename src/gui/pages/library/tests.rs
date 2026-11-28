@@ -1423,3 +1423,92 @@ fn package_to_table() {
     shell.type_text("Copper Drake");
     shell.capture("package-to-table__02-new-entry-used-by-default__1200x800");
 }
+
+/// The words the Library's reader shows for the built-in entry `name`, one part a line, top to
+/// bottom (`Shell::words`, right of the list column), as egui's `reader_text` read them.
+fn reader_text(shell: &mut Shell, name: &str) -> String {
+    open_found(shell, name);
+    let edge = shell
+        .bounds("id:library-search")
+        .expect("the list column")
+        .right();
+    shell
+        .words()
+        .into_iter()
+        .filter(|(_, bounds)| bounds.left() >= edge)
+        .map(|(words, _)| words)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Built-in entries read as egui's Library reader read them: an item's one identity line before
+/// its rules, a class's and a subclass's features, a creature's one styled stat block, and no
+/// rule anchors (egui's `an_item_has_one_identity_line_with_its_attunement_before_the_rules`,
+/// `a_class_that_grants_its_features_links_to_them_and_its_spell_list`,
+/// `a_subclass_lists_its_features`, `class_reader_is_readable_and_opens_features`,
+/// `creature_read_view_shows_one_styled_stat_block`, `creature_read_view_hides_rule_anchors`).
+#[test]
+fn builtin_reader_text() {
+    let mut shell = Shell::with_size(
+        "library-reader-text",
+        Seed::Empty,
+        size(px(1200.0), px(3000.0)),
+    );
+    library(&mut shell);
+    let text = reader_text(&mut shell, "Dragon Orb");
+    assert!(!text.contains("Source classification"), "{text}");
+    assert!(!text.contains("wondrous item · artifact"), "{text}");
+    let identity = text.find("(Requires Attunement)").expect("the book's line");
+    assert!(
+        identity < text.find("An orb is an etched crystal").unwrap(),
+        "{text}"
+    );
+    let text = reader_text(&mut shell, "Wizard");
+    assert!(text.contains("Class features"), "{text}");
+    assert!(text.find("Arcane Recovery").unwrap() < text.find("Signature Spells").unwrap());
+    assert!(text.contains("Wizard Spell List"), "{text}");
+    assert!(text.contains("Wizard Progression"), "{text}");
+    // The table's own title is its one heading.
+    assert_eq!(text.matches("Wizard Features").count(), 1, "{text}");
+    assert!(!text.contains("Class table"), "{text}");
+    // A label and its value on one row, and each option on its own row.
+    assert!(text.contains("Primary ability\nIntelligence"), "{text}");
+    assert!(text.contains("Option A\n"), "{text}");
+    assert!(text.contains("Option B\n55 GP"), "{text}");
+    let text = reader_text(&mut shell, "College of Lore");
+    assert!(text.contains("Subclass features"), "{text}");
+    assert!(text.contains("Cutting Words"), "{text}");
+    let text = reader_text(&mut shell, "Barbarian");
+    assert!(text.contains("Primary ability\nStrength"), "{text}");
+    assert!(text.contains("Starting equipment"), "{text}");
+    assert!(!text.contains("dnd2024:class_features/"), "{text}");
+    assert!(text.find("Rage").unwrap() < text.find("Relentless Rage").unwrap());
+    assert_eq!(text.matches("Barbarian Features").count(), 1, "{text}");
+    assert!(!text.contains("Class table"), "{text}");
+    let text = reader_text(&mut shell, "Vampire Familiar");
+    assert_eq!(text.matches("65 (10d8 + 20)").count(), 1, "{text}");
+    for expected in [
+        "ARMOR CLASS",
+        "STR",
+        "Vampiric Connection.",
+        // An action is a tile with its name; its rules text is in hover.
+        "Umbral Dagger",
+        "Deathless Agility.",
+        "except from its vampire master",
+    ] {
+        assert!(text.contains(expected), "Missing {expected}: {text}");
+    }
+    for duplicate in [
+        "Creature data",
+        "Abilities data",
+        "Stats data",
+        "MOD SAVE",
+        "AC 15",
+    ] {
+        assert!(!text.contains(duplicate), "{duplicate}: {text}");
+    }
+    let text = reader_text(&mut shell, "Adult Bronze Dragon");
+    assert!(text.contains("Spellcasting."), "{text}");
+    assert!(!text.contains("^splat-"), "{text}");
+    assert!(!text.split('\n').any(|line| line == "Rule"), "{text}");
+}

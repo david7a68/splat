@@ -45,6 +45,7 @@ pub mod title;
 pub mod tooltip;
 pub mod value_block;
 pub mod virtual_list;
+pub mod words;
 
 pub use button::{Button, IconButton};
 pub use checkbox::{Checkbox, Switch};
@@ -131,6 +132,7 @@ pub(crate) mod probe {
     /// Forget the last frame's targets (the root does this as each frame starts).
     pub(crate) fn clear() {
         TARGETS.with(|targets| targets.borrow_mut().clear());
+        super::words::drawn::clear();
     }
 
     /// The last target laid out under `name`.

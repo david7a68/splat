@@ -317,3 +317,120 @@ fn the_end_sections_open_on_a_press() {
         "the open section shows what is inside it"
     );
 }
+
+/// The words the entry column shows, one part a line (`Shell::words`), left of `right`.
+fn shown(shell: &mut Shell, right: Pixels) -> Vec<String> {
+    shell
+        .words()
+        .into_iter()
+        .filter(|(_, bounds)| bounds.left() < right)
+        .map(|(words, _)| words)
+        .collect()
+}
+
+/// The reader hides storage sections, empty sections and machine lines, and keeps what a DM
+/// reads, at two window sizes; a written spell's and item's facts show once (egui's
+/// `iter_two_reader_hides_reserved_and_empty_sections_but_keeps_readable_content` and
+/// `written_spell_and_item_readers_hide_tables_and_machine_lines`).
+#[test]
+fn the_reader_hides_storage_and_machine_lines() {
+    let body = "## Splat data\n\nStorage only.\n\n## Empty\n\n<!-- hidden -->\n\n## Words\n\nKeep these words.\n\n## Code\n\n`Keep this code`\n";
+    for window in [(960.0, 640.0), (1920.0, 1080.0)] {
+        let mut shell = shell("reader-hidden", Seed::Empty, at(window));
+        // A body with no entry (an unreadable file's words), as egui drew it.
+        let preview: Preview = Rc::new(move |_, _, _| {
+            div()
+                .size_full()
+                .bg(colors().page)
+                .p(L)
+                .child(div().w(px(READER)).child(EntryView::new(
+                    "plain",
+                    "Plain",
+                    None,
+                    body.to_owned(),
+                    Source {
+                        path: "Plain.md".into(),
+                        owner: "Campaign".into(),
+                        builtin: false,
+                    },
+                    Rc::new(NoLinks),
+                )))
+                .into_any_element()
+        });
+        shell.update(|root, _, cx| {
+            root.pages.reader.preview = Some(preview);
+            cx.notify();
+        });
+        shell.settle();
+        let text = shown(&mut shell, px(READER + 100.0));
+        for hidden in ["Splat data", "Storage only.", "Empty"] {
+            assert!(!text.iter().any(|t| t == hidden), "{hidden}: {text:?}");
+        }
+        for kept in ["Words", "Keep these words.", "Code", "Keep this code"] {
+            assert!(text.iter().any(|t| t == kept), "{kept}: {text:?}");
+        }
+    }
+    let mut shell = shell("reader-hidden", Seed::Empty, at(DEFAULT));
+    for (kind, fields) in [
+        (
+            "item",
+            "splat_item: {category: wondrous_item, rarity: uncommon, equipment: {attunement: required}}",
+        ),
+        ("spell", "splat_spell: {level: 1}"),
+        (
+            "spell",
+            "splat_spell: {level: 1, casting_time: {amount: null, unit: ''}, material: ''}",
+        ),
+        (
+            "spell",
+            "splat_spell: {level: 1, casting_time: Action, range_text: Self, components: [verbal], duration: '1 minute'}",
+        ),
+        (
+            "item",
+            "splat_item: {category: wondrous_item, rarity: uncommon}",
+        ),
+    ] {
+        let written = splat::content::formats::fixture(
+            "Fixture.md",
+            &format!(
+                "splat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: {kind}\nsplat_name: Rook\n{fields}\n"
+            ),
+            "\n# Rook\n\nKeep this effect.\n",
+        )
+        .expect("schema-2 fixture");
+        let entry = Entry::parse("Rook.md", &written).unwrap();
+        show_entry(
+            &mut shell,
+            READER,
+            entry,
+            "Fixture",
+            Rc::new(Cell::new(None)),
+        );
+        let text = shown(&mut shell, px(READER + 100.0));
+        // The `## Item` or `## Spell` table is storage: its rows show only as the facts above.
+        assert!(
+            !text.iter().any(|t| {
+                t.contains("%% splat")
+                    || ["Field", "Rarity", "School", "Level"].contains(&t.as_str())
+            }),
+            "{fields}: {text:?}"
+        );
+        assert!(
+            text.iter().any(|t| t.contains("Keep this effect.")),
+            "{fields}: {text:?}"
+        );
+        let once = |words: &str| text.iter().filter(|t| *t == words).count();
+        if fields.contains("attunement: required") {
+            assert_eq!(
+                once("Wondrous Item, Uncommon (Requires Attunement)"),
+                1,
+                "{text:?}"
+            );
+        }
+        if fields.contains("casting_time: Action") {
+            for fact in ["Self", "V", "1 minute", "Action"] {
+                assert_eq!(once(fact), 1, "{fact}: {text:?}");
+            }
+        }
+    }
+}
