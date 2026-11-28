@@ -5458,6 +5458,41 @@ mod tests {
             None,
             "the DM's request for the keyboard ends the jump"
         );
+        // The jump is the page's note editor's: the Notes panel never takes it, and the panel
+        // coming back, the DM opening the notes, or Read and Write each end it.
+        let pending = |page: &mut Sessions| {
+            let revision = page.draft.as_ref().map_or(0, Draft::revision);
+            page.caret_to_show = Some((note.id, revision, 10));
+        };
+        pending(&mut page);
+        assert_eq!(
+            page.gv_take_caret_to_show(true),
+            None,
+            "the panel never takes it"
+        );
+        assert!(
+            page.gv_take_caret_to_show(false).is_some(),
+            "the page's editor does"
+        );
+        for (end, why) in [
+            (
+                Sessions::notes_come_back as fn(&mut Sessions),
+                "the Notes panel coming back",
+            ),
+            (
+                |page: &mut Sessions| page.toggle_notes(false),
+                "opening the Notes panel",
+            ),
+            (Sessions::gv_toggle_reading, "Read or Write"),
+        ] {
+            pending(&mut page);
+            end(&mut page);
+            assert_eq!(
+                page.gv_take_caret_to_show(false),
+                None,
+                "{why} ends the jump"
+            );
+        }
     }
 
     /// A plan with these saved runs and nothing else, all its revisions `revision`: the

@@ -3667,6 +3667,8 @@ impl Sessions {
     /// Open or close the note beside the current page. It opens on the session that new
     /// events go to, because that is the one being played. The caret starts on a fresh line.
     pub fn toggle_notes(&mut self, on_this_page: bool) {
+        // The DM asks for the notes: a rewards jump for the page's note gives way.
+        self.caret_to_show = None;
         // A form open here holds typed words, and it comes first.
         if on_this_page && self.form.is_some() {
             return;
@@ -3696,6 +3698,7 @@ impl Sessions {
 
     /// Back after Lookup, with the caret where it was, on the session being played.
     pub fn notes_come_back(&mut self) {
+        self.caret_to_show = None;
         if self.selected.is_some() && self.current() == self.selected {
             self.notes_open = true;
             self.refocus_note = true;
