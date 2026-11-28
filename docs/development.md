@@ -258,6 +258,8 @@ fn library_browse() {
   show those sheets. `wait(Duration)` moves the clock on (timers, the poll).
 - The window has the system's keyboard from the start, as the app's does once it opens, so a focused
   field draws its caret and selection in a capture. `screenshot()` gives a capture's pixels to a test.
+- `click(name)` presses only what the DM can see: a target outside its scroll view's seen part is
+  scrolled into view first (a touchpad scroll), and one that no scroll brings into view fails the test.
 - `bounds(name)` and `click_at(point)` find and press a place; `click_at_with(point, Modifiers)` presses
   with keys held (a Ctrl+click). `drag(from, to)` drags (a splitter), and
   `drag_target(from, to)` drags between two targets by name. `scroll(at, ScrollDelta, Modifiers)`
