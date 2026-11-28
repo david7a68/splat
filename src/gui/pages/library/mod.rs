@@ -66,12 +66,6 @@ pub struct State {
     /// change group `Next difference` went to.
     pub(super) comparison: Option<(u64, Arc<crate::design::ComparedLines>)>,
     pub(super) difference: Option<usize>,
-    /// The entry the toolbar's More was last drawn for: when the reader shows another, a More
-    /// still open for the old one closes.
-    pub(super) more_for: Option<std::path::PathBuf>,
-    /// The toolbar line's width as the last frame laid it out (the room the DM's column widths
-    /// leave it), which decides whether the actions fit beside Read.
-    pub(super) toolbar_room: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
 /// Once, when the root is built.
