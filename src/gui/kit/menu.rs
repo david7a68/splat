@@ -180,6 +180,12 @@ pub fn layer_for(id: &ElementId, content: impl IntoElement) -> impl IntoElement 
     open_from(div().w_full().h(px(0.0)), id, false, content)
 }
 
+/// `layer_for`, at least as wide as the place it is drawn in: a tile's menu is as wide as its
+/// tile (egui's `mode_menu`).
+pub fn layer_for_wide(id: &ElementId, content: impl IntoElement) -> impl IntoElement {
+    open_from(div().w_full().h(px(0.0)), id, true, content)
+}
+
 /// One choice in a menu: its words, an optional icon, and a reason when it is blocked (shown as
 /// a note under its words, as `choice_note` does).
 pub struct MenuItem {

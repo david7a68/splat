@@ -8,7 +8,7 @@ use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::Shell;
 use crate::gui::kit;
-use gpui::{ElementId, point, px, size};
+use gpui::{point, px, size};
 
 const SHRINE: &str = "Encounters/Shrine of Cinders.md";
 
@@ -167,6 +167,12 @@ fn click_starting(shell: &mut Shell, prefix: &str) {
     shell.click(&name);
 }
 
+/// Where the first target whose name starts with `prefix` was laid out.
+fn bounds_starting(shell: &mut Shell, prefix: &str) -> gpui::Bounds<gpui::Pixels> {
+    let name = target_starting(shell, prefix);
+    shell.bounds(&name).unwrap_or_else(|| panic!("{name}"))
+}
+
 fn has_target(shell: &mut Shell, name: &str) -> bool {
     shell.settle();
     shell.bounds(name).is_some()
@@ -192,6 +198,27 @@ const ATTACKER: &str = "Cinder Wolf 1";
 const TARGET: &str = "Cinder Wolf 2";
 const CASTER: &str = "Ember Cultist";
 const PLAYER: &str = "Iselle Marrowind";
+const HERO: &str = "Brannoch Vale";
+
+/// The Library with the entry `name` of the campaign's package open from the package's list
+/// (egui's `open_local_package` and its row): the Library's read waited for on its result.
+fn library_entry(shell: &mut Shell, name: &str) {
+    shell.update(|root, _, cx| root.show_page(Page::Library, cx));
+    for _ in 0..200 {
+        if shell.read(|root| root.app.library.loaded() && !root.app.library.loading()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.click("id:library-scope");
+    shell.click("Ashen Marches");
+    click_starting(shell, &format!("{name} · "));
+    assert_eq!(
+        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        Some(name.to_owned())
+    );
+}
 
 fn rolls_tiles(shell: &mut Shell) {
     open_saved(shell, RUN);
@@ -237,45 +264,60 @@ fn run_rolls() {
     shell.press("escape");
     assert!(with_run(&mut shell, |run| run.armed.is_none()));
     shell.click(ATTACKER);
-    // Bite armed with advantage, as the tile's press with Shift held arms it (egui's tile
-    // menu, `Roll with advantage`; the GPUI tile has no menu yet).
-    shell.update(|root, _, cx| {
-        let run = root.app.encounters.run().expect("an open run");
-        let row = run.panel_row();
-        let bite = run
-            .chips(row)
-            .into_iter()
-            .find(|chip| {
-                chip.label.starts_with("Bite")
-                    && matches!(chip.link, splat::content::dice_text::RollLink::D20 { .. })
-            })
-            .expect("the Bite attack");
-        // The tile's mouse-up makes the row the roller, then its press asks.
-        crate::rolls::set_roller(&root.ctx, Some(row));
-        crate::rolls::plain::ask_pressed_at(&root.ctx, &bite.link, None, true, false);
-        cx.notify();
-    });
-    shell.settle();
+    // 04: a right-click on the Bite tile opens its menu under the tile: the action's name in
+    // muted Small, then each way to roll it, clear of the panel's splitter (egui's `mode_menu`).
+    let bite = target_starting(&mut shell, "Bite");
+    let tile = shell.bounds(&bite).expect("the Bite tile");
+    shell.right_click(&bite);
+    let splitter = shell
+        .bounds("Resize fight panel column")
+        .expect("the panel's splitter");
+    let heading = shell
+        .texts()
+        .into_iter()
+        .find(|(words, seen)| words == "Bite" && seen.top() >= tile.bottom())
+        .map(|(_, seen)| seen);
+    let advantage = shell.bounds("Roll with advantage");
+    let disadvantage = shell.bounds("Roll with disadvantage");
+    match (heading, advantage, disadvantage) {
+        (Some(heading), Some(advantage), Some(disadvantage)) => {
+            assert!(
+                heading.bottom() <= advantage.top() + px(1.0)
+                    && advantage.top() < disadvantage.top(),
+                "the heading {heading:?} stands over the choices {advantage:?}, {disadvantage:?}"
+            );
+            for choice in [heading, advantage, disadvantage] {
+                assert!(
+                    choice.left() >= splitter.right() + crate::gui::theme::S,
+                    "{choice:?} is clear of the splitter {splitter:?}"
+                );
+            }
+        }
+        found => panic!("the tile menu under {tile:?}: {found:?}"),
+    }
+    shell.capture("run-rolls__04-tile-menu__1200x800");
+    shell.click("Roll with advantage");
     assert_eq!(
         with_run(&mut shell, |run| run.armed.as_ref().map(|armed| armed.mode)),
         Some(crate::rolls::Mode::Advantage),
-        "Bite is armed with advantage"
+        "the menu arms Bite with advantage"
+    );
+    assert!(
+        shell.bounds("Roll with disadvantage").is_none(),
+        "the menu closes on its choice"
     );
 
-    // The row menu, with Bite armed (a right-click on the row opens it).
+    // 05: the target's row menu, with Bite armed (a right-click on the row opens it).
     let target = index(&mut shell, TARGET);
-    let key = with_run(&mut shell, |run| run.state.participants[target].key.clone());
+    shell.right_click(TARGET);
     assert!(
-        with_run(&mut shell, |run| !run.row_menu_sections(target).is_empty()),
-        "the target’s row has a menu while Bite is armed"
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "Bite against Cinder Wolf 2"),
+        "the row menu is headed with the action and its target: {:?}",
+        kit::probe::names()
     );
-    shell.update(|_, window, cx| {
-        kit::menu::open_popup(
-            ElementId::Name(format!("run-row-menu-{key}").into()),
-            window,
-            cx,
-        );
-    });
     shell.capture("run-rolls__05-row-menu__1200x800");
     // The first Escape closes the row menu, the second stops the armed action.
     shell.press("escape");
@@ -332,6 +374,83 @@ fn run_rolls() {
     shell.click(ATTACKER);
     assert!(with_run(&mut shell, |run| run.armed.is_some()));
     shell.capture("run-rolls__09-player-attack__1200x800");
+    shell.press("enter");
+    shell.press("escape");
+
+    // 10: a roll made for a player, then the row's menu offers inspiration's reroll of each die.
+    select(&mut shell, HERO);
+    shell.click("id:run-sheet-pages-Actions");
+    click_starting(&mut shell, "Longsword");
+    shell.click(ATTACKER);
+    shell.click("Roll for them");
+    shell.right_click(ATTACKER);
+    let shown = shell.texts();
+    assert!(
+        shown
+            .iter()
+            .any(|(words, _)| words == "Inspiration: reroll one die"),
+        "the row menu offers the reroll: {:?}",
+        kit::probe::names()
+    );
+    let d20_words = kit::probe::names()
+        .into_iter()
+        .find(|name| name.ends_with(" on the d20"))
+        .unwrap_or_else(|| panic!("a reroll of the d20: {:?}", kit::probe::names()));
+    shell.capture("run-rolls__10-reroll-menu__1200x800");
+    let lines = with_run(&mut shell, Run::log_len);
+    let one_d8 = kit::probe::names()
+        .into_iter()
+        .find(|name| name.contains(" on 1d8"))
+        .unwrap_or_else(|| {
+            panic!(
+                "a reroll of the 1d8 ({d20_words}): {:?}",
+                kit::probe::names()
+            )
+        });
+    shell.click(&one_d8);
+    assert!(
+        with_run(&mut shell, Run::log_len) > lines,
+        "the reroll is logged"
+    );
+    shell.right_click(ATTACKER);
+    assert!(
+        !shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "Inspiration: reroll one die"),
+        "the inspiration is spent"
+    );
+    shell.press("escape");
+    shell.press("escape");
+
+    // 11: outside a run, a tile previews its attack and damage.
+    library_entry(&mut shell, "Cinder Wolf");
+    click_starting(&mut shell, "Bite");
+    let preview = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.ends_with(" to hit"))
+        .unwrap_or_else(|| panic!("the preview’s total: {:?}", shell.texts()));
+    let tile = bounds_starting(&mut shell, "Bite");
+    assert!(
+        preview.1.top() >= tile.bottom(),
+        "the preview {preview:?} is under its tile {tile:?}"
+    );
+    assert!(
+        f32::from(tile.size.width) > 2.0 * crate::rolls::plain::TILE_WIDTH,
+        "the Library’s lone Bite tile takes the line: {tile:?}"
+    );
+    shell.capture("run-rolls__11-library-preview__1200x800");
+
+    // 12: two tiles share a line where the reader has room.
+    library_entry(&mut shell, "Ember Cultist");
+    let sickle = bounds_starting(&mut shell, "Scorching Sickle");
+    let burst = bounds_starting(&mut shell, "Ember Burst");
+    assert!(
+        (sickle.top() - burst.top()).abs() < px(1.0) && sickle.right() < burst.left(),
+        "the two tiles share one line: {sickle:?}, {burst:?}"
+    );
+    shell.capture("run-rolls__12-library-two-tiles__1200x800");
 
     let mut shell = small("run-rolls", Seed::Campaign);
     rolls_tiles(&mut shell);

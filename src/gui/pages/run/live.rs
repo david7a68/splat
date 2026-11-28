@@ -75,6 +75,7 @@ pub(super) fn render(
             }
     };
     let roster_box = root.pages.run.roster_box.clone();
+    let roster_whole = root.pages.run.roster_whole.clone();
     let current = run.current();
     let next_up = run.next_up();
     let order = run.state.order.clone();
@@ -84,7 +85,9 @@ pub(super) fn render(
         &order,
         f32::from(roster_width - theme::SCROLL_BAR_WIDTH),
         roster_room,
-        roster::Spare::ToRows,
+        roster::Spare::ToRows {
+            lent: (root.pages.run.roster_whole.get() - roster_room).max(0.0),
+        },
         window,
     );
     let scale = plan.scale;
@@ -163,10 +166,27 @@ pub(super) fn render(
             .child(header::live(run, roster_width, scale, window, cx))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    // The rows' box with the notice and messages under it: what they take of it
+                    // is lent to them (`Spare::ToRows`).
+                    .child(
+                        gpui::canvas(
+                            move |bounds, window, _| {
+                                let height = f32::from(bounds.size.height);
+                                if (roster_whole.get() - height).abs() > 0.5 {
+                                    roster_whole.set(height);
+                                    window.on_next_frame(|window, _| window.refresh());
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(
                         // The rows' box: its height is the room the next frame fits them to.
                         div()

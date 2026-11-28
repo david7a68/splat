@@ -438,7 +438,13 @@ fn notice_line(
     let (notice, state) = notice_width(run, line, window);
     // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
     let notice = if state { notice } else { px(0.0) };
-    let room = line - notice - undo_shown_width(run, undo_room_now, window) - theme::L - theme::S;
+    // The line's `XS` gaps stand each side of the `S` spacer before the reminders.
+    let room = line
+        - notice
+        - undo_shown_width(run, undo_room_now, window)
+        - theme::L
+        - theme::S
+        - theme::XS * 2.0;
     let reminder = run.turn_reminders().and_then(|(whole, count, full)| {
         [whole, count]
             .into_iter()
@@ -541,7 +547,7 @@ fn notice_line(
             .child(sheet_notice(form, detail, cx));
     }
     if let Some((words, full)) = reminder {
-        left = left.child(kit::gap(px(0.0)).w(theme::S)).child(
+        left = left.child(kit::gap(px(0.0)).w(theme::S)).child(kit::target(
             div()
                 .id("run-turn-reminders")
                 .flex()
@@ -551,8 +557,9 @@ fn notice_line(
                 .min_w_0()
                 .child(kit::icon(icons::PIN, Type::Small, c.result.info))
                 .child(kit::text::one_line(Type::Small, c.text, words))
-                .with_tooltip_words(full),
-        );
+                .with_tooltip_words(full.clone()),
+            full,
+        ));
     }
     div()
         .flex()

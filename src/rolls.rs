@@ -1645,6 +1645,56 @@ pub mod plain {
         );
     }
 
+    /// The right-click menu of a d20 tile, as egui's `mode_menu` had it: its heading (the
+    /// action's name, `Bite`, or what the number rolls, `Dexterity save`) and each way to roll
+    /// it (`mode_choices`), with inspiration while the roller drawn now has it. `None` for a
+    /// roll with no d20.
+    pub fn mode_menu(ctx: &StateContext, link: &RollLink) -> Option<(String, Vec<ModeChoice>)> {
+        let heading = match link {
+            RollLink::D20 {
+                what: D20::Attack,
+                label,
+                ..
+            } => label.clone(),
+            RollLink::D20 { what, label, .. } => d20_words(*what, label),
+            _ => return None,
+        };
+        let inspired = roller(ctx).is_some() && ctx.get(INSPIRED).unwrap_or(false);
+        let choices = mode_choices("Roll", inspired)
+            .into_iter()
+            .map(|(words, mode, inspired)| ModeChoice {
+                words,
+                mode,
+                inspired,
+                roller: roller(ctx),
+            })
+            .collect();
+        Some((heading, choices))
+    }
+
+    /// One choice of a tile's menu: its words, and how it rolls. It keeps the roller that was
+    /// drawn with the menu, so the press asks for that row whatever drew last.
+    #[derive(Clone, Debug)]
+    pub struct ModeChoice {
+        pub words: String,
+        pub mode: Mode,
+        pub inspired: bool,
+        roller: Option<usize>,
+    }
+
+    /// A press on a tile menu's choice: ask for `link` the chosen way, by the menu's roller.
+    pub fn ask_chosen(
+        ctx: &StateContext,
+        link: &RollLink,
+        occurrence: Option<SpellOccurrence>,
+        entry: &str,
+        choice: &ModeChoice,
+    ) {
+        set_entry(ctx, entry);
+        set_roller(ctx, choice.roller);
+        ask(ctx, link.clone(), occurrence, choice.mode, choice.inspired);
+    }
+
     /// Under an entry's tiles in a run: the armed action's status and what can follow it, when
     /// one of these tiles is armed.
     pub fn armed_under(ctx: &StateContext, chips: &[&Chip]) -> Option<ArmedView> {

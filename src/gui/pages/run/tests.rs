@@ -436,6 +436,21 @@ fn signed_in_run(shell: &mut Shell) {
     }
 }
 
+/// Whether the words `words` are laid out in view, whole (`Shell::texts`).
+fn shown(shell: &mut Shell, words: &str) -> bool {
+    shell.texts().iter().any(|(text, _)| text == words)
+}
+
+/// The roster row's accessible name (`row_name`: its name, HP, state words and sync state), as
+/// egui's `row_words` read it.
+fn row_words(shell: &mut Shell, name: &str) -> String {
+    shell.settle();
+    crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|words| words.starts_with(&format!("{name}, ")))
+        .unwrap_or_else(|| panic!("no row {name}"))
+}
+
 fn sync_of(shell: &mut Shell, name: &str) -> Option<splat_party::combat_sync::SyncState> {
     shell.read(|root| {
         let run = root.app.encounters.run()?;
@@ -483,10 +498,44 @@ fn run_sync_conflict() {
         root.app.encounters.simulate_sync_conflict("Brannoch Vale");
     });
     shell.capture("run-sync-conflict__02-conflict-with-nothing-expanded__1200x800");
-    // As in the egui scenario: from another page the strip's Next turn still acts, then the
-    // DM goes back to the run and opens the conflict on its row.
+    // 03: closing the app with the sync unsettled warns, names the character, and offers to
+    // review the conflict.
+    let closes = shell.update(|root, window, cx| root.should_close(window, cx));
+    assert!(!closes, "the app stays open while the conflict waits");
+    assert!(
+        shown(&mut shell, "Brannoch Vale has a sync conflict")
+            && shell.bounds("Review conflict").is_some()
+            && shell.bounds("Keep running").is_some(),
+        "the close prompt names the conflict: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
+    // 04: Review conflict closes the prompt and selects the character.
+    shell.click("Review conflict");
+    assert!(
+        shell.bounds("Keep running").is_none(),
+        "the close prompt is gone"
+    );
+    assert_eq!(
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            run.state.participants[run.selected].name.clone()
+        }),
+        "Brannoch Vale",
+        "Review conflict selects the character"
+    );
+    shell.capture("run-sync-conflict__04-review-conflict-from-app-close__1200x800");
+    // As in the egui scenario: from another page the strip shows the conflict and its Next
+    // turn still acts, then the DM goes back to the run and opens the conflict on its row.
     let before = current_name(&mut shell);
     shell.update(|root, _, cx| root.show_page(Page::Library, cx));
+    // The strip's link (`kit::status_link`) names its words as its target; it stands in view.
+    let (link, view) = crate::gui::kit::probe::find_in_view("Sync conflict: Brannoch Vale")
+        .expect("the strip shows the conflict");
+    assert!(
+        view.contains(&link.center()),
+        "the strip’s conflict link {link:?} is in view {view:?}"
+    );
     shell.click("id:run-strip-next-turn");
     assert_ne!(
         current_name(&mut shell),
@@ -506,6 +555,132 @@ fn run_sync_conflict() {
         Some(SyncState::Conflict)
     );
     shell.capture("run-sync-conflict__06-conflict-resolved__1200x800");
+
+    // 07: with a connection, Sync party turns sync on for the whole party, and every party row
+    // says its state.
+    const PARTY: [&str; 5] = [
+        "Brannoch Vale",
+        "Iselle Marrowind",
+        "Kestrel Dunmoor",
+        "Oren Thistlewick",
+        "Sable Harrowgate",
+    ];
+    shell.update(|root, _, _| root.app.encounters.simulate_connection());
+    shell.click("Sync party");
+    for name in PARTY {
+        let words = row_words(&mut shell, name);
+        assert!(
+            words.ends_with(", Reading sheet…") || words.ends_with(", Synced"),
+            "{name}’s row says its sync state: {words:?}"
+        );
+    }
+    assert!(
+        shell.bounds("Stop party sync").is_some(),
+        "sync can be stopped"
+    );
+    shell.capture("run-sync-conflict__07-party-sync-on__1200x800");
+
+    // 08: a sheet read takes the character's Undo step away, and the notice under the roster
+    // says so, with what changed; no row moves.
+    if shell.bounds("Dismiss this message").is_some() {
+        shell.click("Dismiss this message");
+    }
+    let rows = |shell: &mut Shell| PARTY.map(|name| shell.bounds(name));
+    let rows_before = rows(&mut shell);
+    let hp = participant(&mut shell, "Brannoch Vale").hp.expect("HP");
+    let notice = format!(
+        "Brannoch Vale’s sheet changed: HP {hp} → {} · 1 Undo step removed",
+        hp - 3
+    );
+    assert!(!shown(&mut shell, &notice));
+    shell.update(|root, _, _| root.app.encounters.simulate_read("Brannoch Vale", 3));
+    shell.settle();
+    assert!(
+        shown(&mut shell, &notice),
+        "the notice says {notice:?}: {:?}",
+        shell.texts()
+    );
+    assert_eq!(rows(&mut shell), rows_before, "a notice moves no row");
+    shell.capture("run-sync-conflict__08-undo-boundary-for-one-character__1200x800");
+    // A new run action clears the notice.
+    shell.click("Next turn");
+    assert!(
+        !shown(&mut shell, &notice),
+        "the next turn clears the notice"
+    );
+    shell.click("Stop party sync");
+
+    // 09: a conflict on the current turn's row beside three reminders, with Lookup open: the
+    // conflict stands whole before Undo, and the reminders give way between them.
+    let current = current_name(&mut shell).expect("a turn");
+    let at = shell.read(|root| {
+        root.app
+            .encounters
+            .run()
+            .unwrap()
+            .state
+            .participants
+            .iter()
+            .position(|p| p.name == current)
+            .unwrap()
+    });
+    shell.click(&current);
+    for words in [
+        "Wis save DC 15 (Hold Person) on its turn",
+        "Wis save DC 15 (Hold Person) ends 10 rounds",
+        "Wis save DC 15 (Hold Monster) on its turn",
+    ] {
+        shell.update(|root, _, cx| {
+            let run = root.app.encounters.run_mut().unwrap();
+            run.run_command(Command::Condition(at, words.to_owned()));
+            cx.notify();
+        });
+    }
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .simulate_sync_conflict("Oren Thistlewick")
+    });
+    shell.press("ctrl-k");
+    shell.type_text("hold person");
+    let conflict = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Sync conflict: Oren"))
+        .and_then(|name| shell.bounds(&name))
+        .expect("the conflict on the header’s line");
+    let undo = shell.bounds("id:run-undo").expect("Undo");
+    assert!(
+        conflict.right() < undo.left(),
+        "the conflict {conflict:?} ends before Undo {undo:?}"
+    );
+    assert!(
+        shell.bounds("Review").is_none(),
+        "the conflict’s words are its one review link"
+    );
+    // The reminders show whole (their words or their count) between the conflict and Undo,
+    // or give way: never cut.
+    if let Some(reminders) = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with(&format!("Reminders for {current}")))
+        .and_then(|name| shell.bounds(&name))
+    {
+        let count = shell.update(|_, window, _| {
+            super::measure::icon_width(
+                window,
+                crate::gui::theme::Type::Small,
+                crate::gui::icons::PIN,
+            ) + crate::gui::theme::XS
+                + super::measure::width(window, crate::gui::theme::Type::Small, "3")
+        });
+        assert!(
+            reminders.left() > conflict.right()
+                && reminders.right() < undo.left()
+                && reminders.size.width >= count,
+            "the reminders {reminders:?} stand whole ({count:?}) between the conflict \
+             {conflict:?} and Undo {undo:?}"
+        );
+    }
+    shell.capture("run-sync-conflict__09-conflict-and-reminders-beside-lookup__1200x800");
     // The same panel at 960x640.
     let mut small = Shell::with_size(
         "run-sync-conflict",
