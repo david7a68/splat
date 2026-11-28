@@ -316,15 +316,13 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .iter()
         .all(|p| !p.present || p.initiative.is_some());
     let mut places = vec![None; run.state.participants.len()];
-    if everyone_set {
-        for (place, &index) in run.state.order.iter().enumerate() {
-            if let Some(slot) = places.get_mut(index) {
-                *slot = Some(place);
-            }
+    for (place, &index) in run.state.order.iter().enumerate() {
+        if let Some(slot) = places.get_mut(index) {
+            *slot = Some(place);
         }
     }
     for (index, &place) in places.iter().enumerate() {
-        column = column.child(row(run, index, place, cx));
+        column = column.child(row(run, index, place, everyone_set, cx));
     }
     column
 }
@@ -335,7 +333,13 @@ const SLOTS_RIGHT: f32 = 48.0 + 56.0 + 36.0 + 100.0 + 28.0 + 16.0;
 
 /// One participant's row in setup; `place` is its place in the order once every present row
 /// has an initiative.
-fn row(run: &Run, index: usize, place: Option<usize>, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn row(
+    run: &Run,
+    index: usize,
+    place: Option<usize>,
+    everyone_set: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let p = &run.state.participants[index];
     let selected = run.panel == Panel::Record && run.selected == index;
@@ -421,9 +425,9 @@ fn row(run: &Run, index: usize, place: Option<usize>, cx: &mut Context<SplatRoot
         .flex_none()
         .flex()
         .flex_row()
-        .children(tie_controls(run, index, cx));
+        .children(tie_controls(run, index, place, cx));
     let place = place
-        .filter(|_| p.present && p.initiative.is_some())
+        .filter(|_| everyone_set && p.present && p.initiative.is_some())
         .map(|place| view::ordinal(place + 1))
         .unwrap_or_default();
     let (word, hint) = view::presence_action(p.present);
@@ -630,8 +634,15 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
 }
 
 /// Move a tied row before or after the one it ties with (`setup_tie_controls`).
-fn tie_controls(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let Some((position, up, down)) = run.setup_tie_directions(index) else {
+fn tie_controls(
+    run: &Run,
+    index: usize,
+    place: Option<usize>,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let Some((position, up, down)) =
+        place.and_then(|place| run.setup_tie_directions_at(index, place))
+    else {
         return Vec::new();
     };
     let p = &run.state.participants[index];
