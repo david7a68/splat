@@ -750,6 +750,84 @@ fn session_recording_states() {
         "Add adds its own marker (rest {rest_added}, camp {camp_added})"
     );
     shell.click("Back to recordings");
+    // A line with the same words comes before the second rest in the file, and the list is
+    // not read again: its row's time still opens the text at the second rest's own line, the
+    // one before "We rest again."
+    write_marked(&format!(
+        "{}We rest a while.\n\n",
+        marker("long_rest", "00:11:00", "Rest at the mill")
+    ));
+    shell.click("00:12:00");
+    let after = shell.update(|root, _, _| {
+        let app = &mut root.app;
+        let view = app
+            .sessions
+            .gv_reading_view(&app.timeline)
+            .expect("the text");
+        view.marker
+            .map(|line| view.body[line.end..].trim_start().to_owned())
+            .unwrap_or_default()
+    });
+    assert!(
+        after.starts_with("We rest again."),
+        "the line is the second rest's own: then {:?}",
+        &after[..after.len().min(40)]
+    );
+    shell.click("Back to recordings");
+    // Two suggestions with one time, kind and title, at other places and of other lengths:
+    // each row's Add saves its own facts.
+    let rest = |place: &str, duration: &str| {
+        format!(
+            "<!-- splat:event kind=\"long_rest\" at=\"00:12:00\" title=\"Rest at the mill\" place=\"{place}\" duration=\"{duration}\" -->\n"
+        )
+    };
+    std::fs::write(
+        &marked,
+        format!(
+            "{head}## 00:10:00\n\n{}We rest at the mill.\n\n{}We rest by the ford.\n",
+            rest("the mill", "8 hours"),
+            rest("the ford", "1 hour"),
+        ),
+    )
+    .expect("the marked text");
+    keys(&mut shell);
+    let rows = shell.update(|root, _, _| {
+        let app = &mut root.app;
+        app.sessions
+            .gv_recording_rows(&app.processing, &app.timeline)
+            .first()
+            .map(|row| {
+                row.markers
+                    .iter()
+                    .filter(|marker| {
+                        marker.facts.contains("the ford") || marker.facts.contains("the mill")
+                    })
+                    .map(|marker| (marker.index, marker.key.clone(), marker.facts.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
+    let ford = rows
+        .iter()
+        .find(|(.., facts)| facts.contains("the ford"))
+        .cloned()
+        .expect("the ford's row");
+    assert!(
+        rows.len() == 2 && rows[0].1 != rows[1].1,
+        "equal markers that say different things have their own keys: {rows:?}"
+    );
+    shell.click(&format!("Add to timeline: Rest at the mill ({})", ford.0));
+    let saved = shell.read(|root| {
+        root.app
+            .timeline
+            .event_of_marker(&ford.1)
+            .map(|event| (event.place.clone(), event.duration.clone()))
+    });
+    assert_eq!(
+        saved,
+        Some(("the ford".to_owned(), "1 hour".to_owned())),
+        "the ford's Add saves the ford's facts"
+    );
     std::fs::write(&marked, &original).expect("the marked text");
     keys(&mut shell);
     // The recording is processed again, with a warning, before the DM deletes it.

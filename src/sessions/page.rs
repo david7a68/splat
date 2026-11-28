@@ -373,14 +373,15 @@ struct Reading {
     mark: bool,
 }
 
-/// The marker a reading was opened at: its key (`Marker::key`, which every press resolves
-/// against the recording's list as it is then), its line's words, and which of the lines with
-/// those words in the whole text it is (the markers are in the text's order).
+/// The marker a reading was opened at: its key (`Recording::marker_keys`), which every press
+/// resolves against the recording's list as it is then.
 struct ReadingMarker {
     key: String,
-    words: String,
-    nth: usize,
 }
+
+/// Put at the start of the marker's own line in the opened text (`open_reading`), and taken
+/// out again by the part that holds it (`ShownPart::of`): a character no text has.
+const MARKER_LINE: char = '\u{E000}';
 
 /// The shown part's words as the reader draws them (the draft's warning line out; with several
 /// parts, the part's own heading out) (review of PR 862, P3): made once per part, so a quiet frame copies and scans nothing. The parts are read
@@ -417,19 +418,11 @@ impl ShownPart {
         } else {
             cleaned
         };
-        let marker_at = reading.marker.as_ref().and_then(|marker| {
-            let words = marker.words.as_str();
-            // Its own line, not the first with the same words: lines in earlier parts count.
-            let before: usize = reading.parts[..reading.part]
-                .iter()
-                .map(|(_, text)| text.matches(words).count())
-                .sum();
-            let at = body
-                .match_indices(words)
-                .nth(marker.nth.checked_sub(before)?)?
-                .0;
+        let mut body = body;
+        let marker_at = body.find(MARKER_LINE).map(|at| {
+            body.remove(at);
             let end = body[at..].find('\n').map_or(body.len(), |end| at + end);
-            Some((at, end))
+            (at, end)
         });
         Self {
             part: reading.part,
@@ -3999,29 +3992,46 @@ impl Sessions {
         at: Option<&str>,
         marker: Option<&str>,
     ) {
-        let marker = marker.and_then(|key| {
-            let at = recording
-                .markers
-                .iter()
-                .position(|marker| marker.key(&recording.name) == key)?;
-            let words = recording.markers[at].reading_words();
+        let text = fs::read_to_string(made.path(&recording.path)).unwrap_or_default();
+        let raw = body_of(&text);
+        // The marker's own comment in the text opened now: of the comments that say exactly
+        // what it says, the one in its place among them in the list (equal markers in order).
+        let place = marker.and_then(|key| {
+            let keys = recording.marker_keys();
+            let at = keys.iter().position(|one| one == key)?;
+            let target = &recording.markers[at];
             let nth = recording.markers[..at]
                 .iter()
-                .filter(|marker| marker.reading_words() == words)
+                .filter(|marker| *marker == target)
                 .count();
-            Some(ReadingMarker {
-                key: key.to_owned(),
-                words,
-                nth,
-            })
+            raw.match_indices("<!-- splat:event ")
+                .map(|(start, _)| start)
+                .filter(|start| {
+                    timeline::parse_markers(&raw[*start..])
+                        .first()
+                        .is_some_and(|found| found == target)
+                        && timeline::markers_for_reading(&raw[*start..])
+                            .starts_with(&target.reading_words())
+                })
+                .nth(nth)
         });
-        let text = fs::read_to_string(made.path(&recording.path)).unwrap_or_default();
-        let body = timeline::markers_for_reading(body_of(&text));
+        let mut body = timeline::markers_for_reading(raw);
+        if let Some(start) = place {
+            // The words before the comment read the same on their own: its line starts here.
+            let line = timeline::markers_for_reading(&raw[..start]).len();
+            body.insert(line, MARKER_LINE);
+        }
+        let marker = place.and(marker).map(|key| ReadingMarker {
+            key: key.to_owned(),
+        });
         let parts = parts_of(&body);
         self.clear_success();
-        // The last part that starts at or before the time. A time is not always a heading.
-        let part = at
-            .and_then(|at| parts.iter().rposition(|(time, _)| time.as_str() <= at))
+        // The part that holds the marker's line; else the last part that starts at or before
+        // the time. A time is not always a heading.
+        let part = parts
+            .iter()
+            .position(|(_, words)| words.contains(MARKER_LINE))
+            .or_else(|| at.and_then(|at| parts.iter().rposition(|(time, _)| time.as_str() <= at)))
             .unwrap_or(0);
         self.reading = Some(Reading {
             recording: recording.path.clone(),

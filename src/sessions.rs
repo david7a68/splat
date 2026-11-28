@@ -941,6 +941,53 @@ pub struct Recording {
 }
 
 impl Recording {
+    /// Each marker's key, in the list's order: what its row and its presses carry, and what its
+    /// timeline event keeps. Markers that share a key's words (`Marker::key`: the recording, the
+    /// time, the kind and the title) and say the same are one event (a summary's copy of a
+    /// marked line), so they share it. Ones that say different things (another place or
+    /// length) are told apart by those facts.
+    pub fn marker_keys(&self) -> Vec<String> {
+        self.markers
+            .iter()
+            .map(|marker| {
+                let key = marker.key(&self.name);
+                let differ = self.markers.iter().any(|other| {
+                    other.key(&self.name) == key
+                        && (other.place != marker.place || other.duration != marker.duration)
+                });
+                if differ {
+                    format!("{key} · {} · {}", marker.place, marker.duration)
+                } else {
+                    key
+                }
+            })
+            .collect()
+    }
+
+    /// The timeline event of the marker at `at` in the list: by its key, or, for the first of
+    /// markers whose words alone were once their key, by those words (an event added before
+    /// equal markers were told apart).
+    pub fn marker_event<'b>(
+        &self,
+        book: &'b crate::timeline::Book,
+        keys: &[String],
+        at: usize,
+    ) -> Option<&'b crate::timeline::Event> {
+        let marker = self.markers.get(at)?;
+        book.event_of_marker(&keys[at]).or_else(|| {
+            let words = marker.key(&self.name);
+            let first = self
+                .markers
+                .iter()
+                .position(|other| other.key(&self.name) == words);
+            (keys[at] != words && first == Some(at))
+                .then(|| book.event_of_marker(&words))
+                .flatten()
+        })
+    }
+}
+
+impl Recording {
     pub fn check_missing(&self) -> bool {
         self.warning
             .as_deref()
