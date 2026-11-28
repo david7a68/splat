@@ -1145,6 +1145,21 @@ fn run_large_roster() {
         has_target(&mut shell, "Copy 50"),
         "the row the keys reached is built"
     );
+    // The ended view's final state is a virtual list too, and keeps its plan while nothing it
+    // reads changes: a quiet frame builds only the rows near the view and fits none again.
+    shell.click("End encounter…");
+    shell.click("id:run-end-confirm");
+    assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
+    shell.settle();
+    let ended_built = || super::ended::ROWS_BUILT.with(std::cell::Cell::get);
+    let before = made();
+    shell.frame_cost(10);
+    assert_eq!(made(), before, "still frames reuse the final state’s plan");
+    assert!(
+        (1..80).contains(&ended_built()),
+        "only the final state’s rows near the view are built: {}",
+        ended_built()
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
