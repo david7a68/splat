@@ -2,9 +2,9 @@ BLOCK — the branch can assign an existing timeline event to the wrong marker a
 
 ## Evidence
 
-I reviewed all 22 files in `origin/main...gpui/fu-sessions` (`f7268cca6..ff9250b98`, +1,769/−172), the two earlier reports, and the seven repair commits after `b7910301b`. I compared the recording loader, row action and timeline format with PR 950 (`4fe99e8ad`) and egui (`c561881e9`). The existing gate log for the reviewed head records zero for formatting, both Clippy commands and the workspace tests, and ends with `fail=0`. I did not build or run tests. The expected failures below follow from reading the assertions. [Gate log](/home/david/.t3/worktrees/splat/gpui-port/gate-fu-sessions.log)
+I reviewed all 22 files in `origin/main...gpui/fu-sessions` (`f7268cca6..ff9250b98`, +1,769/−172), the two earlier reports, and the seven repair commits after `b7910301b`. I compared the recording loader, row action and timeline format with PR 950 (`4fe99e8ad`) and egui (`c561881e9`). The existing gate log for the reviewed head records zero for formatting, both Clippy commands and the workspace tests, and ends with `fail=0`. I did not build or run tests. The expected failures below follow from reading the assertions. [Gate log](~/.t3/worktrees/splat/gpui-port/gate-fu-sessions.log)
 
-I inspected 27 GPUI captures and 13 egui references. GPUI recording steps 25 and 26 show the ordinary marker link beside “Rest at the mill” and the matching event open. The World edit captures include 1200×800 and 960×640. Tracker step 07 shows two rows in one reader. None shows an upgrade, two matching transcript comments, or typing after Notes returns from Lookup. [GPUI captures](artifacts/screenshots/gpui) · [egui references](/home/david/.t3/worktrees/splat/gpui-port/visual/egui-reference)
+I inspected 27 GPUI captures and 13 egui references. GPUI recording steps 25 and 26 show the ordinary marker link beside “Rest at the mill” and the matching event open. The World edit captures include 1200×800 and 960×640. Tracker step 07 shows two rows in one reader. None shows an upgrade, two matching transcript comments, or typing after Notes returns from Lookup. [GPUI captures](artifacts/screenshots/gpui) · [egui references](~/.t3/worktrees/splat/gpui-port/visual/egui-reference)
 
 | First re-check | Status at `ff9250b98` and what would turn red |
 | --- | --- |
