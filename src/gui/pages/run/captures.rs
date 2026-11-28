@@ -204,6 +204,18 @@ const HERO: &str = "Brannoch Vale";
 /// (egui's `open_local_package` and its row): the Library's read waited for on its result.
 fn library_entry(shell: &mut Shell, name: &str) {
     shell.update(|root, _, cx| root.show_page(Page::Library, cx));
+    library_read(shell);
+    shell.click("id:library-scope");
+    shell.click("Ashen Marches");
+    click_starting(shell, &format!("{name} · "));
+    assert_eq!(
+        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        Some(name.to_owned())
+    );
+}
+
+/// Wait while the Library reads its entries (on a thread of its own) for its result.
+fn library_read(shell: &mut Shell) {
     for _ in 0..200 {
         if shell.read(|root| root.app.library.loaded() && !root.app.library.loading()) {
             break;
@@ -211,12 +223,9 @@ fn library_entry(shell: &mut Shell, name: &str) {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    shell.click("id:library-scope");
-    shell.click("Ashen Marches");
-    click_starting(shell, &format!("{name} · "));
-    assert_eq!(
-        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
-        Some(name.to_owned())
+    assert!(
+        shell.read(|root| root.app.library.loaded() && !root.app.library.loading()),
+        "the Library is read"
     );
 }
 
@@ -530,6 +539,36 @@ fn run_sync_states() {
         kit::probe::names()
     );
     shell.capture("run-sync-states__03-ended-with-conflict__1200x800");
+
+    // As in the egui scenario: keep Splat's value, stop the rest, and the ended run can close;
+    // Undo takes the end back, and a new conflict shows on the strip of another page.
+    shell.click("Keep Splat values and retry");
+    for (name, _) in SYNC_STATES {
+        let stop = format!("Stop sync for {name}");
+        if has_target(&mut shell, &stop) {
+            shell.click(&stop);
+        }
+    }
+    click_starting(&mut shell, "Undo: end encounter");
+    assert_eq!(phase(&mut shell), Phase::Running, "Undo takes the end back");
+    shell.update(|root, _, _| {
+        for (name, state) in SYNC_STATES {
+            root.app.encounters.simulate_sync_state(name, state);
+        }
+        root.app.encounters.simulate_sync_conflict("Brannoch Vale");
+    });
+    shell.update(|root, _, cx| root.show_page(Page::Library, cx));
+    library_read(&mut shell);
+    // The strip's link (`kit::status_link`) names its words as its target; it stands in view,
+    // before Back to run (egui's strip ran from its right edge).
+    let back = shell.bounds("Back to run").expect("Back to run");
+    let (link, view) = kit::probe::find_in_view("Sync conflict: Brannoch Vale")
+        .unwrap_or_else(|| panic!("the strip shows the conflict: {:?}", kit::probe::names()));
+    assert!(
+        view.contains(&link.center()) && link.right() < back.left(),
+        "the strip’s conflict link {link:?} is in view {view:?}, before Back to run {back:?}"
+    );
+    shell.capture("run-sync-states__04-conflict-on-strip__1200x800");
 
     let mut shell = small("run-sync-states", Seed::Campaign);
     every_sync_state(&mut shell);
