@@ -3453,12 +3453,26 @@ mod tests {
                         apply(&campaign, &destinations(root.path()), &records, &again);
                     }
                     let end = tree(root.path());
-                    assert_eq!(notes(&end), notes(&goal), "{at}: S5 the notes differ");
+                    let (end_notes, goal_notes) = (notes(&end), notes(&goal));
+                    let differ: Vec<&String> = end_notes
+                        .keys()
+                        .chain(goal_notes.keys())
+                        .filter(|path| end_notes.get(*path) != goal_notes.get(*path))
+                        .collect();
+                    assert!(differ.is_empty(), "{at}: S5 these notes differ: {differ:?}");
                     assert!(
                         !end.keys().any(|path| path.ends_with(HOLDING_SUFFIX)),
                         "{at}: S5 a holding file is left"
                     );
-                    assert_eq!(archives(&end), archives(&goal), "{at}: S5 the archives differ");
+                    let named = |archives: BTreeSet<(String, Vec<u8>)>| -> Vec<(String, usize)> {
+                        archives.into_iter().map(|(path, bytes)| (path, bytes.len())).collect()
+                    };
+                    assert_eq!(
+                        named(archives(&end)),
+                        named(archives(&goal)),
+                        "{at}: S5 the archives differ"
+                    );
+                    assert_eq!(archives(&end), archives(&goal), "{at}: S5 the archived bytes differ");
                     assert!(
                         Manifest::read(&campaign).unwrap().moves.is_empty(),
                         "{at}: S5 a record is left"
