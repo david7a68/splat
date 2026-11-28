@@ -5,7 +5,6 @@ use crate::gui::harness::Shell;
 use crate::{Page, world::page::View};
 use gpui::{px, size};
 use std::path::PathBuf;
-use std::time::Duration;
 use uuid::Uuid;
 
 /// The open campaign's folder.
@@ -39,35 +38,43 @@ fn entry(shell: &mut Shell, path: &str, name: &str, kind: &str, fields: &str) ->
     id
 }
 
+/// The read of the notes that Lookup has in flight, carried to its end, and the frames after it
+/// drawn: a load starts in a frame's poll (`update` settles), so this blocks on the read's own
+/// result and no clock. False when no read was in flight.
+fn drive_load(shell: &mut Shell) -> bool {
+    let waited = shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    waited
+}
+
 /// Read the notes again and wait until the index holds `id` (or, with `None`, any new load).
 fn reload(shell: &mut Shell, id: Option<Uuid>) {
     let before = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
     shell.update(|root, _, _| root.app.lookup.refresh());
-    // The notes load on a background thread, in real time: wait up to 30 s of it.
-    for _ in 0..1500 {
-        std::thread::sleep(Duration::from_millis(20));
-        shell.wait(Duration::from_millis(50));
-        let ready = shell.read(|root| {
-            root.app.lookup.index().is_some_and(|index| {
-                Some(index.generation()) != before
-                    && id.is_none_or(|id| index.position(id).is_some())
-            })
-        });
-        if ready {
-            return;
-        }
-    }
-    panic!("the notes did not load again");
+    until(shell, "the notes load again", |root| {
+        root.app.lookup.index().is_some_and(|index| {
+            Some(index.generation()) != before && id.is_none_or(|id| index.position(id).is_some())
+        })
+    });
 }
 
-/// Wait, in real time, until `ready` holds (the app reads the notes again by itself).
+/// Drive the notes' reads until `ready` holds (the app reads the notes again by itself): each
+/// read in flight is waited for on its result, never a clock. With no read in flight and
+/// `ready` false, a few more frames give the app's poll its chance to start one.
 fn until(shell: &mut Shell, what: &str, ready: impl Fn(&crate::gui::SplatRoot) -> bool) {
-    for _ in 0..1500 {
+    let mut idle = 0;
+    for _ in 0..200 {
+        if idle >= 8 {
+            break;
+        }
         if shell.read(&ready) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(20));
-        shell.wait(Duration::from_millis(50));
+        if drive_load(shell) {
+            idle = 0;
+        } else {
+            idle += 1;
+        }
     }
     panic!("{what}: it did not happen");
 }
@@ -154,14 +161,10 @@ fn world(name: &str, window: gpui::Size<gpui::Pixels>) -> Shell {
 fn world_over(name: &str, seed: Seed, window: gpui::Size<gpui::Pixels>) -> Shell {
     let mut shell = Shell::with_size(name, seed, window);
     shell.update(|root, _, cx| root.show_page(Page::World, cx));
-    for _ in 0..1500 {
-        if shell.read(|root| root.app.lookup.index().is_some()) {
-            return shell;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-        shell.wait(Duration::from_millis(50));
-    }
-    panic!("{name}: the notes did not load");
+    until(&mut shell, &format!("{name}: the notes load"), |root| {
+        root.app.lookup.index().is_some()
+    });
+    shell
 }
 
 fn default_size() -> gpui::Size<gpui::Pixels> {
