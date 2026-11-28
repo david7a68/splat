@@ -2820,6 +2820,14 @@ fn package_folder_copied() {
     assert!(shell.bounds("Undo package registration").is_some());
     assert!(shell.bounds(crate::library::USE_COPY).is_some());
     assert_eq!(std::fs::read(&file).unwrap(), outside);
+    // With the pointer away, the footer says why at the result's words, as egui's 07 did.
+    assert!(
+        reason_at_result(
+            &mut shell,
+            "Ashen Reaches is registered, with no entries chosen for this campaign."
+        ),
+        "the blocked Undo's reason is laid out at the result's words"
+    );
     shell.capture("package-folder-copied__07-registration-undo-blocked__1200x800");
     std::fs::write(&file, &written).unwrap();
     // With the written bytes back, Undo is free again (step 11 presses it).
@@ -2874,6 +2882,27 @@ fn package_folder_copied() {
         names_starting("Undo")
     );
     shell.capture("package-folder-copied__09-copy-entries-used__1200x800");
+    // The source change's Undo follows the same rule: an outside change to the encounter it
+    // wrote blocks it, and the footer says why at its result's words.
+    let (encounter, written) = used
+        .iter()
+        .find(|(path, _)| rewritten.contains(path))
+        .cloned()
+        .expect("the rewritten encounter");
+    let mut changed = written.clone();
+    changed.extend_from_slice(b"\nAn outside note.\n");
+    std::fs::write(&encounter, &changed).unwrap();
+    reload(&mut shell);
+    assert!(
+        reason_at_result(&mut shell, crate::library::USE_COPY_RESULT.as_str()),
+        "the blocked source change's reason is laid out at its result's words"
+    );
+    std::fs::write(&encounter, &written).unwrap();
+    reload(&mut shell);
+    assert!(
+        !reason_at_result(&mut shell, crate::library::USE_COPY_RESULT.as_str()),
+        "with the written bytes back, the reason goes"
+    );
     // 10: the encounter's search finds the copy's wolf.
     open_paused_encounter(&mut shell);
     shell.click("Find a creature or party member");
@@ -3271,6 +3300,20 @@ fn package_to_table() {
     shell.capture("package-to-table__08-authored-creature-beside-run__1200x800");
 }
 
+/// Whether the footer lays out the outside-change reason of a blocked Undo at the words of the
+/// result `words` (the same left edge, under them).
+fn reason_at_result(shell: &mut Shell, words: &str) -> bool {
+    let texts = shell.texts();
+    let Some((_, result)) = texts.iter().find(|(text, _)| text == words) else {
+        return false;
+    };
+    texts.iter().any(|(text, seen)| {
+        text == crate::content_workspace::UNDO_ENDED
+            && seen.left() == result.left()
+            && seen.top() > result.bottom()
+    })
+}
+
 /// Whether the pointer over `target` shows `words` in its hover (a tooltip, laid out in view):
 /// waits for the hover's own words, a bounded number of frames, then moves the pointer away.
 fn hover_shows(shell: &mut Shell, target: &str, words: &str) -> bool {
@@ -3287,10 +3330,19 @@ fn hover_shows(shell: &mut Shell, target: &str, words: &str) -> bool {
             );
         });
     };
+    let count = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .filter(|(text, _)| text == words)
+            .count()
+    };
+    let before = count(shell);
     to(shell, at);
     let mut shown = false;
     for _ in 0..60 {
-        shown = shell.texts().iter().any(|(text, _)| text == words);
+        // The hover adds the words once more (the footer may say them too).
+        shown = count(shell) > before;
         if shown {
             break;
         }

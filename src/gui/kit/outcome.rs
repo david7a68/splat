@@ -48,6 +48,7 @@ pub struct Message {
     small: bool,
     details: Vec<AnyElement>,
     actions: Vec<AnyElement>,
+    after: Vec<AnyElement>,
     destructive: Option<AnyElement>,
     dismiss: Option<AnyElement>,
     actions_under: bool,
@@ -62,6 +63,7 @@ impl Message {
             small: false,
             details: Vec::new(),
             actions: Vec::new(),
+            after: Vec::new(),
             destructive: None,
             dismiss: None,
             actions_under: false,
@@ -99,6 +101,12 @@ impl Message {
     /// the words, the first at their edge. The safe choice comes first.
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.actions.push(action.into_any_element());
+        self
+    }
+
+    /// A line under the actions, at the words' edge (a blocked Undo's reason).
+    pub fn after(mut self, line: impl IntoElement) -> Self {
+        self.after.push(line.into_any_element());
         self
     }
 
@@ -166,6 +174,11 @@ impl RenderOnce for Message {
                 .child(text)
                 .children(self.details)
                 .when_some(band, |words, band| words.child(band))
+        };
+        let words = if self.after.is_empty() {
+            words
+        } else {
+            words.gap(XS).children(self.after)
         };
         let dismissed = self.dismiss.is_some();
         let words = if dismissed {

@@ -146,6 +146,17 @@ pub fn message<A: Clone + 'static>(
     let under = line.file.is_some()
         || !line.help.is_empty()
         || line.choices.iter().any(|choice| choice.help.is_some());
+    // An Undo that a file's outside change ended says why in `Small` muted words under the
+    // actions, at the words' edge (its hover says it too). An Undo that waits for a draft says
+    // nothing here: the save row has the draft's reason.
+    if let Some(reason) = line
+        .undo
+        .as_ref()
+        .and_then(|undo| undo.locked.as_deref())
+        .filter(|reason| *reason == crate::content_workspace::UNDO_ENDED_REASON.as_str())
+    {
+        message = message.after(super::text::text(Type::Small, c.muted, reason.to_owned()));
+    }
     if let Some(undo) = &line.undo {
         let (line, on_press) = (line.clone(), on_press.clone());
         let button = Button::quiet(child("undo"), undo.label.clone())
