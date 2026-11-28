@@ -307,8 +307,24 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 "INITIATIVE",
             ))),
     );
-    for index in 0..run.state.participants.len() {
-        column = column.child(row(run, index, cx));
+    // Each row's place in the order, worked out once for the list (`None` until every present
+    // row has an initiative): a row never scans the roster, so a frame grows with the roster,
+    // not with its square.
+    let everyone_set = run
+        .state
+        .participants
+        .iter()
+        .all(|p| !p.present || p.initiative.is_some());
+    let mut places = vec![None; run.state.participants.len()];
+    if everyone_set {
+        for (place, &index) in run.state.order.iter().enumerate() {
+            if let Some(slot) = places.get_mut(index) {
+                *slot = Some(place);
+            }
+        }
+    }
+    for (index, &place) in places.iter().enumerate() {
+        column = column.child(row(run, index, place, cx));
     }
     column
 }
@@ -317,8 +333,9 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
 /// place, Absent and the menu.
 const SLOTS_RIGHT: f32 = 48.0 + 56.0 + 36.0 + 100.0 + 28.0 + 16.0;
 
-/// One participant's row in setup.
-fn row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// One participant's row in setup; `place` is its place in the order once every present row
+/// has an initiative.
+fn row(run: &Run, index: usize, place: Option<usize>, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let p = &run.state.participants[index];
     let selected = run.panel == Panel::Record && run.selected == index;
@@ -405,18 +422,8 @@ fn row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
         .flex()
         .flex_row()
         .children(tie_controls(run, index, cx));
-    let place = run
-        .state
-        .participants
-        .iter()
-        .all(|p| !p.present || p.initiative.is_some())
-        && p.present;
     let place = place
-        .then(|| {
-            p.initiative
-                .and_then(|_| run.state.order.iter().position(|i| *i == index))
-        })
-        .flatten()
+        .filter(|_| p.present && p.initiative.is_some())
         .map(|place| view::ordinal(place + 1))
         .unwrap_or_default();
     let (word, hint) = view::presence_action(p.present);
@@ -471,12 +478,13 @@ fn row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
         .children(roll)
         .child(initiative)
         .child(tie)
-        .child(
+        .child(kit::target(
             div()
                 .w(px(36.0))
                 .flex_none()
-                .child(kit::text(Type::Small, c.muted, place)),
-        )
+                .child(kit::text(Type::Small, c.muted, place.clone())),
+            format!("Place of {name}: {place}"),
+        ))
         .child(div().w(px(100.0)).flex_none().child(absent))
         .child(menu);
     let mut block = div()
