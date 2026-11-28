@@ -500,6 +500,51 @@ impl EditorHandle {
         self.1.read(cx).selected_range()
     }
 
+    /// The selected bytes (empty at the caret), and whether the caret is at the range's start:
+    /// a page that replaces the words keeps them with it (`select_with_direction` after
+    /// `show_words`).
+    pub fn selected(&self, cx: &App) -> (std::ops::Range<usize>, bool) {
+        let input = self.1.read(cx);
+        (input.selected_range(), input.is_selection_reversed())
+    }
+
+    /// Select the bytes `range`, the caret at its start when `reversed` (clipped to character
+    /// boundaries).
+    pub fn select_with_direction(
+        &self,
+        range: std::ops::Range<usize>,
+        reversed: bool,
+        cx: &mut App,
+    ) {
+        self.1.update(cx, |input, cx| {
+            input.set_selected_range_with_direction(range, reversed, cx);
+        });
+    }
+
+    /// The words the field shows now, as it last took or sent them.
+    pub fn shown_words(&self, cx: &App) -> SharedString {
+        self.0.read(cx).last.clone()
+    }
+
+    /// Start or go on with an input method's composition at the caret: `text` is marked, not
+    /// yet committed (tests).
+    #[cfg(test)]
+    pub fn compose(&self, text: &str, window: &mut Window, cx: &mut App) {
+        use gpui::EntityInputHandler as _;
+        self.1.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+    }
+
+    /// Commit the composition as `text` (tests).
+    #[cfg(test)]
+    pub fn commit(&self, text: &str, window: &mut Window, cx: &mut App) {
+        use gpui::EntityInputHandler as _;
+        self.1.update(cx, |input, cx| {
+            input.replace_text_in_range(None, text, window, cx);
+        });
+    }
+
     /// Where the character at byte `at` was last drawn, in window coordinates (its line's
     /// height, no width): a place to open a menu at (the note's `/` menu). `None` while that
     /// line is not drawn.

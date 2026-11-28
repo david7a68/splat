@@ -393,7 +393,7 @@ pub struct Run {
     /// The armed action, until it is stopped or the turn ends. Never saved.
     pub armed: Option<rolling::Armed>,
     /// What each row shows from the current action: its chance to hit or its result.
-    pub badges: BTreeMap<usize, String>,
+    pub badges: BTreeMap<usize, rolling::Badge>,
     /// Each save target's roll, shown where its AC is.
     pub saves: BTreeMap<usize, i64>,
     /// The dice field's last roll, beside it in the dock.

@@ -43,7 +43,31 @@ pub struct Cast {
     /// The DM had edited Amount since the damage was rolled.
     amount_typed: bool,
     /// The rows' own words then, such as `No damage · see the text`.
-    badges: BTreeMap<usize, String>,
+    badges: BTreeMap<usize, Badge>,
+}
+
+/// Where a row's roll words come from (`row_badge_source`).
+enum BadgeSource<'a> {
+    Badge(&'a Badge),
+    Words(String),
+}
+
+/// What a row shows from the current action, and, for a rolled attack, the dice and run change
+/// of that roll: the detail lives in the badge that shows its result, so replacing, clearing or
+/// removing the badge ends it too.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Badge {
+    pub words: String,
+    pub detail: Option<String>,
+}
+
+impl From<String> for Badge {
+    fn from(words: String) -> Self {
+        Self {
+            words,
+            detail: None,
+        }
+    }
 }
 
 /// A target that waits for the DM to say which damage condition holds, as in `if the goat
@@ -277,7 +301,7 @@ impl Run {
             self.spend_inspiration(actor);
         }
         if let Some(first) = &outcome.first {
-            self.badges.insert(actor, first.headline());
+            self.badges.insert(actor, first.headline().into());
         }
         self.keep_for_reroll(actor, actor, outcome, None);
         Ok(())
@@ -411,7 +435,7 @@ impl Run {
         } else if kept.shown != kept.actor {
             self.show_attack(kept.shown, &outcome);
         } else if let Some(first) = &outcome.first {
-            self.badges.insert(kept.shown, first.headline());
+            self.badges.insert(kept.shown, first.headline().into());
         }
         Ok(())
     }
@@ -506,7 +530,7 @@ impl Run {
                 // The player says the numbers; the DM types the damage.
                 self.aim(row);
                 self.badges
-                    .insert(row, "Player rolls · type the damage".to_owned());
+                    .insert(row, "Player rolls · type the damage".to_owned().into());
                 Ok(())
             }
             link => self.attack(armed.actor, row, link, mode, false),
@@ -826,7 +850,33 @@ impl Run {
             words.push(format!("{} damage", damage.total));
             self.amount = damage.total.max(0).to_string();
         }
-        self.badges.insert(row, words.join(" · "));
+        let words = words.join(" · ");
+        // A fresh attack takes the place of a result applied on this row before (a save's that
+        // Undo brought back), as a new save's damage does (`show_save_damage`).
+        self.state.roll_results.remove(&row);
+        // Each total's dice, and a run change with the bonus it replaced (egui's
+        // `outcome_line` hover), for the row's words.
+        let detail = rolls::plain::outcome_parts(outcome)
+            .into_iter()
+            .filter_map(|part| part.hover.map(|hover| format!("{}: {hover}", part.words)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.badges.insert(
+            row,
+            Badge {
+                words,
+                detail: (!detail.is_empty()).then_some(detail),
+            },
+        );
+    }
+
+    /// The dice and run change behind the row's roll words: only while the words the row
+    /// shows are its own badge's (`row_badge`), which holds the roll that made them.
+    pub fn row_badge_detail(&self, row: usize) -> Option<String> {
+        match self.row_badge_source(row)? {
+            BadgeSource::Badge(badge) => badge.detail.clone(),
+            BadgeSource::Words(_) => None,
+        }
     }
 
     /// A click on a row while a save is armed: a new row becomes a target and rolls its
@@ -1047,7 +1097,7 @@ impl Run {
             for row in self.save_targets() {
                 self.state.roll_results.remove(&row);
                 self.badges
-                    .insert(row, "No damage · see the text".to_owned());
+                    .insert(row, "No damage · see the text".to_owned().into());
             }
             return Ok(());
         }
@@ -1239,6 +1289,14 @@ impl Run {
     /// What a row shows while an action is armed or after it: the chance to hit, or the
     /// result against it.
     pub fn row_badge(&self, row: usize) -> Option<String> {
+        self.row_badge_source(row).map(|source| match source {
+            BadgeSource::Badge(badge) => badge.words.clone(),
+            BadgeSource::Words(words) => words,
+        })
+    }
+
+    /// Where the row's roll words come from: a badge of the current action, or other words.
+    fn row_badge_source(&self, row: usize) -> Option<BadgeSource<'_>> {
         // A save's rolled damage that waits for Enter comes first for its targets: the row
         // says what Enter gives it now, from Amount, not a result applied before.
         if self
@@ -1248,16 +1306,16 @@ impl Run {
             && self.save_targets().contains(&row)
         {
             let amount = crate::design::parse_signed(&self.amount)?;
-            return self.save_result(row, &self.amount_command(amount, Command::Damage));
+            return self
+                .save_result(row, &self.amount_command(amount, Command::Damage))
+                .map(BadgeSource::Words);
         }
         // Then a save's applied result: it lives in the run's state, so Undo takes it back.
-        if let Some(words) = self
-            .state
-            .roll_results
-            .get(&row)
-            .or_else(|| self.badges.get(&row))
-        {
-            return Some(words.clone());
+        if let Some(words) = self.state.roll_results.get(&row) {
+            return Some(BadgeSource::Words(words.clone()));
+        }
+        if let Some(badge) = self.badges.get(&row) {
+            return Some(BadgeSource::Badge(badge));
         }
         let armed = self.armed.as_ref()?;
         let RollLink::D20 {
@@ -1274,10 +1332,10 @@ impl Run {
         }
         let bonus = bonus + self.changes(armed.actor).0;
         let chance = hit_chance(bonus, p.armor_class?, armed.mode);
-        Some(match mode_words(armed.mode) {
+        Some(BadgeSource::Words(match mode_words(armed.mode) {
             Some(mode) => format!("{chance}% to hit · {mode}"),
             None => format!("{chance}% to hit"),
-        })
+        }))
     }
 
     /// A save result in place of AC on a row, such as `DEX` and 19.
@@ -1876,7 +1934,7 @@ mod tests {
         });
         assert!(!log_has(&run, "expends"));
         assert_eq!(
-            run.badges.get(&0).map(String::as_str),
+            run.badges.get(&0).map(|badge| badge.words.as_str()),
             Some("5 Strength check")
         );
         let kept = run.reroll.clone().unwrap();
@@ -1890,7 +1948,7 @@ mod tests {
             "expends inspiration to reroll a die: 3 becomes 17."
         ));
         assert_eq!(
-            run.badges.get(&0).map(String::as_str),
+            run.badges.get(&0).map(|badge| badge.words.as_str()),
             Some("19 Strength check")
         );
         assert!(!run.has_inspiration(0), "it is spent");
@@ -2568,6 +2626,65 @@ mod tests {
         assert_eq!(run.state.roll_results.get(&row), None);
         run.disarm();
         assert_eq!(run.row_badge(row), None, "A's {older:?} does not come back");
+
+        // Re-check finding 3: a rolled attack's dice belong to its own badge. Two rows show an
+        // attack each, with its dice. A later result on the first row with the very same words
+        // (a save's applied result) shows no attack dice; the second row keeps its own.
+        let others: Vec<usize> = (0..run.state.participants.len())
+            .filter(|other| *other != actor)
+            .collect();
+        let (first, second) = (others[0], others[1]);
+        for target in [first, second] {
+            let outcome = crate::rolls::make(
+                "Rival",
+                &attack(),
+                Mode::Normal,
+                (1, 0),
+                None,
+                &mut Random::controlled([10, 3, 3, 3, 3, 3]),
+            )
+            .unwrap();
+            run.show_attack(target, &outcome);
+        }
+        let words = run.row_badge(first).unwrap();
+        assert!(run.row_badge_detail(first).is_some(), "the attack's dice");
+        run.state.roll_results.insert(first, words.clone());
+        assert_eq!(run.row_badge(first), Some(words), "the same words");
+        assert_eq!(
+            run.row_badge_detail(first),
+            None,
+            "a later result with equal words shows no attack's dice"
+        );
+        assert!(
+            run.row_badge_detail(second).is_some(),
+            "another row's attack keeps its own"
+        );
+
+        // Re-check 3: a save applied on two targets, Next turn, an attack armed, Undo of the
+        // turn (the save's results come back), then the attack rolled on one target. That row
+        // shows the attack with its dice and Amount its damage; the other keeps its save.
+        let mut run = live();
+        let (row, older, actor) = save_applied_then_next_turn(&mut run);
+        run.roll_link(ask(attack(), actor));
+        run.undo();
+        let saved = run.state.roll_results.clone();
+        assert_eq!(saved.get(&row), Some(&older), "Undo brings the save back");
+        assert!(run.armed.is_some(), "the attack stays armed");
+        run.state.random = Random::controlled([12, 3, 4, 3, 4]);
+        run.row_choice(row, RowChoice::Roll(Mode::Normal, false));
+        let shown = run.row_badge(row).unwrap();
+        assert_ne!(shown, older, "the fresh attack, not the save: {shown}");
+        assert!(
+            shown.ends_with(&format!("{} damage", run.amount)),
+            "{shown}"
+        );
+        assert!(run.row_badge_detail(row).is_some(), "with its dice");
+        let other = saved.keys().find(|other| **other != row).copied().unwrap();
+        assert_eq!(
+            run.row_badge(other),
+            saved.get(&other).cloned(),
+            "the other target keeps its save"
+        );
     }
 
     /// Review repair 3: Undo of a save's damage step arms the save again as it stood. A
@@ -2798,7 +2915,7 @@ mod tests {
         assert_eq!(run.state.log.len(), lines);
         assert_eq!(run.amount, "", "the 9 from before must not wait for Enter");
         assert_eq!(
-            run.badges.get(&others[0]).map(String::as_str),
+            run.badges.get(&others[0]).map(|badge| badge.words.as_str()),
             Some("No damage · see the text")
         );
         // Two targets that differ: one roll cannot be both, so the DM says.
@@ -2894,7 +3011,7 @@ mod tests {
         assert_eq!(run.amount, "");
         assert_eq!(run.armed.as_ref().unwrap().damage, None);
         assert_eq!(
-            run.badges.get(&target).map(String::as_str),
+            run.badges.get(&target).map(|badge| badge.words.as_str()),
             Some("No damage · see the text")
         );
         assert_eq!(
@@ -2982,7 +3099,7 @@ mod tests {
         run.state.random = Random::controlled([12]);
         run.roll_link(ask(RollLink::d20(D20::Check, 2, "Dexterity"), actor));
         assert_eq!(
-            run.badges.get(&actor).map(String::as_str),
+            run.badges.get(&actor).map(|badge| badge.words.as_str()),
             Some("14 Dexterity check")
         );
         assert!(run.armed.is_none());

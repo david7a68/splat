@@ -51,6 +51,7 @@ pub struct Message {
     destructive: Option<AnyElement>,
     dismiss: Option<AnyElement>,
     actions_under: bool,
+    whole: Option<(gpui::ElementId, SharedString)>,
 }
 
 impl Message {
@@ -64,7 +65,15 @@ impl Message {
             destructive: None,
             dismiss: None,
             actions_under: false,
+            whole: None,
         }
+    }
+
+    /// The words are a shorter form of `whole` (a fitted notice): `whole` is their name and
+    /// their hover. `id` names the words' hover.
+    pub fn whole(mut self, id: impl Into<gpui::ElementId>, whole: impl Into<SharedString>) -> Self {
+        self.whole = Some((id.into(), whole.into()));
+        self
     }
 
     /// The actions always on lines under the words (choices that each have a help line under
@@ -112,15 +121,26 @@ impl RenderOnce for Message {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (icon, color) = self.tone.parts();
         let ty = if self.small { Type::Small } else { Type::Body };
-        let text = super::target(
-            {
-                let words = div().ty(ty).text_color(colors().text).min_w_0();
-                #[cfg(test)]
-                let words = super::shown_text(words, &self.words);
-                words.child(self.words.clone())
-            },
-            self.words,
-        );
+        let words = div().ty(ty).text_color(colors().text).min_w_0();
+        #[cfg(test)]
+        let words = super::shown_text(words, &self.words);
+        let words = words.child(self.words.clone());
+        let text = match self.whole {
+            Some((id, whole)) => super::target(
+                // The whole words are the shortened words' accessible name in the app (a
+                // screen reader says them), as they are their hover.
+                div().min_w_0().child(super::WithTooltip::with_tooltip(
+                    words
+                        .id(id)
+                        .role(gpui::Role::Label)
+                        .aria_label(whole.clone()),
+                    whole.clone(),
+                )),
+                whole,
+            )
+            .into_any_element(),
+            None => super::target(words, self.words).into_any_element(),
+        };
         let band = actions_band(self.actions, self.destructive);
         let words: Div = div().flex().flex_col().flex_1().min_w_0();
         let words = if self.details.is_empty() && !self.actions_under {

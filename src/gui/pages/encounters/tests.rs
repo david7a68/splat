@@ -242,10 +242,73 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert!(shell.read(|root| root.app.encounters.editor_open()));
     let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
     assert!(names.len() >= 2, "the saved roster has rows: {names:?}");
+    // Edit and ⋯ stand `L` after the widest row's facts, all at one x (egui's measured
+    // column), with the spare width after them, not at the column's far edge.
+    shell.settle();
+    let edits: Vec<_> = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:roster-edit:"))
+        .filter_map(|name| shell.bounds(&name))
+        .collect();
+    assert!(edits.len() >= 2, "each row has its Edit");
+    assert!(
+        edits.iter().all(|edit| edit.left() == edits[0].left()),
+        "one column: {edits:?}"
+    );
+    let facts: Vec<_> = (1..=names.len())
+        .filter_map(|at| shell.bounds(&format!("Facts of row {at}")))
+        .collect();
+    let widest = facts
+        .iter()
+        .map(|facts| facts.size.width)
+        .fold(px(0.0), gpui::Pixels::max);
+    let measured = shell.update(|root, window, _| {
+        let ctx = root.ctx.clone();
+        let linked = root
+            .app
+            .campaigns
+            .active_campaign()
+            .is_some_and(|active| active.dndbeyond_campaign_id.is_some());
+        root.app
+            .encounters
+            .roster_view(&ctx, &root.app.party, linked)
+            .map(|roster| {
+                roster
+                    .rows
+                    .iter()
+                    .map(|row| super::editor::facts_width(window, row))
+                    .fold(px(0.0), gpui::Pixels::max)
+            })
+            .unwrap_or_default()
+    });
+    assert!(
+        (f32::from(widest) - f32::from(measured)).abs() < 1.5,
+        "the facts take the widest row's measure: {widest:?} for {measured:?}"
+    );
+    assert!(
+        facts
+            .iter()
+            .all(|row| row.size.height == facts[0].size.height),
+        "no row's facts wrap: {facts:?}"
+    );
+    for (facts, edit) in facts.iter().zip(&edits) {
+        let gap = f32::from(edit.left() - facts.left() - widest);
+        assert!(
+            (gap - f32::from(crate::gui::theme::L)).abs() < 1.5,
+            "Edit stands L after the widest facts: {gap}"
+        );
+    }
+    // The columns are measured again only when their words change: quiet frames do no
+    // measuring; moving a row (its number) does.
+    let measured = || super::editor::COLUMNS_MEASURED.with(std::cell::Cell::get);
+    let before = measured();
+    shell.frame_cost(5);
+    assert_eq!(measured(), before, "quiet frames measure no column");
     // Move the first row down.
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
     shell.click("Move down");
+    assert!(measured() > before, "a moved row is measured again");
     let moved = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
     assert_eq!(moved[1], names[0], "Move down swaps the first two rows");
     assert_eq!(moved[0], names[1]);
@@ -279,6 +342,14 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     );
     shell.press("escape");
     assert!(!shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)));
+    // So does the close prompt, the window's own modal.
+    shell.update(|root, _, _| root.app.confirm_close = true);
+    shell.press("ctrl-s");
+    assert!(
+        shell.read(|root| root.app.encounters.encounter_dirty()),
+        "Ctrl+S under the close prompt saves nothing"
+    );
+    shell.update(|root, _, _| root.app.confirm_close = false);
     // Ctrl+S saves it.
     shell.press("ctrl-s");
     assert!(
@@ -707,9 +778,27 @@ fn a_members_changes_and_its_replacement() {
     );
     shell.click("Done with changes");
     assert!(shell.bounds("Maximum HP: how it changes").is_none());
+    // The save reads the campaign again. A press while that read is in flight acts on the group
+    // it names (Edit opens by the group's path), and the read landing after it keeps that
+    // group open. Held before Save and finished while held, so the press always comes first,
+    // however fast the read is.
+    shell.update(|root, _, _| root.app.encounters.hold_reads = true);
     shell.click("Save group");
+    shell.update(|root, _, _| root.app.encounters.wait_for_load());
     shell.click("id:group-back");
     open_group(&mut shell, "Lost");
+    let lost = shell.read(|root| root.app.encounters.group_members().unwrap_or_default());
+    assert!(
+        shell.read(|root| root.app.encounters.busy()),
+        "the save's read is still in flight at the press"
+    );
+    shell.update(|root, _, _| root.app.encounters.hold_reads = false);
+    reads_done(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.group_members().unwrap_or_default()),
+        lost,
+        "Lost stays open as the read lands"
+    );
     // The member whose change cannot stand shows the change under its fault.
     let change = first_target(&mut shell, "Maximum HP: ");
     assert!(

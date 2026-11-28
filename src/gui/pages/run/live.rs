@@ -275,7 +275,6 @@ fn live_notice(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let c = colors();
     let notice = run.notice.clone()?;
     if header_sheet {
         return None;
@@ -304,55 +303,45 @@ fn live_notice(
         None => notice.clone(),
     };
     // One form for every result: the tone marks the icon and bar (a sheet that changed warns;
-    // an arrival's place is a success), the words keep text colour.
-    let (icon, tone) = if run.notice_summary.is_some() {
-        (icons::WARN, c.result.warning)
+    // an arrival's place is a success), the words keep text colour. `Log` stands `L` after the
+    // words when it fits on their line, else under them (`kit::Message`); the close is at the
+    // line's end.
+    let tone = if run.notice_summary.is_some() {
+        kit::Tone::Warning
     } else {
-        (icons::OK, c.result.success)
+        kit::Tone::Success
     };
     let whole = run.notice.clone().unwrap_or_default();
+    let message = kit::Message::new(tone, notice)
+        .small()
+        .whole("run-live-notice-words", whole)
+        .action(
+            kit::Button::quiet("run-live-notice-log", "Log")
+                .plain()
+                .density(Density::Read)
+                .on_click(on_run(cx, |run| {
+                    run.panel = Panel::Log;
+                    run.close_lookup = true;
+                })),
+        )
+        .dismiss(
+            kit::IconButton::new("run-live-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
+                on_run(cx, |run| {
+                    run.notice = None;
+                    run.return_focus = run.lookup_open;
+                }),
+            ),
+        );
     Some(
         div()
             .id("run-live-notice")
             .flex()
             .flex_row()
             .items_center()
-            .gap(theme::XS)
             .flex_none()
             .min_h(Density::Read.control())
             .mt(theme::S)
-            .pl(theme::S)
-            .border_l(theme::MARK_WIDTH)
-            .border_color(tone)
-            .child(kit::icon(icon, Type::Small, tone))
-            .child(kit::target(
-                kit::WithTooltip::with_tooltip(
-                    div()
-                        .id("run-live-notice-words")
-                        .flex_1()
-                        .min_w_0()
-                        .child(kit::text(Type::Small, c.text, notice)),
-                    whole.clone(),
-                ),
-                whole,
-            ))
-            .child(
-                kit::Button::quiet("run-live-notice-log", "Log")
-                    .plain()
-                    .density(Density::Read)
-                    .on_click(on_run(cx, |run| {
-                        run.panel = Panel::Log;
-                        run.close_lookup = true;
-                    })),
-            )
-            .child(
-                kit::IconButton::new("run-live-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
-                    on_run(cx, |run| {
-                        run.notice = None;
-                        run.return_focus = run.lookup_open;
-                    }),
-                ),
-            )
+            .child(message)
             .into_any_element(),
     )
 }

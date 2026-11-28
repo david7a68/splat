@@ -1606,9 +1606,35 @@ impl Run {
     // ---- Setup ------------------------------------------------------------------
 
     /// How many the DM must order, when Notes hide the panel that says so.
+    /// `setup_tied` for every row in one pass: a row is tied when another row has its total
+    /// and does not share its roll. Counted by total and by total with shared roll, so a frame
+    /// grows with the roster, not with its square.
     pub fn tied_count(&self) -> usize {
-        (0..self.state.participants.len())
-            .filter(|&index| self.setup_tied(index))
+        if self.initiative.roster_ties {
+            return 0;
+        }
+        let mut totals = std::collections::HashMap::<i64, usize>::new();
+        let mut shared = std::collections::HashMap::<(i64, &str), usize>::new();
+        for p in &self.state.participants {
+            if let Some(total) = p.initiative {
+                *totals.entry(total).or_default() += 1;
+                if let Some(roll) = &p.shared_roll {
+                    *shared.entry((total, roll.as_str())).or_default() += 1;
+                }
+            }
+        }
+        self.state
+            .participants
+            .iter()
+            .filter(|p| {
+                p.initiative.is_some_and(|total| {
+                    let same = p
+                        .shared_roll
+                        .as_deref()
+                        .map_or(1, |roll| shared[&(total, roll)]);
+                    totals[&total] > same
+                })
+            })
             .count()
     }
 
@@ -1658,6 +1684,15 @@ impl Run {
 
     pub fn setup_tie_directions(&self, index: usize) -> Option<(usize, bool, bool)> {
         let position = self.state.order.iter().position(|i| *i == index)?;
+        self.setup_tie_directions_at(index, position)
+    }
+
+    /// `setup_tie_directions` for a row whose place in the order the caller already knows.
+    pub fn setup_tie_directions_at(
+        &self,
+        index: usize,
+        position: usize,
+    ) -> Option<(usize, bool, bool)> {
         let p = &self.state.participants[index];
         let tied = |other: Option<&usize>| {
             !self.initiative.roster_ties
@@ -2719,6 +2754,14 @@ mod tests {
         assert_eq!(run.tied_count(), 0);
         assert_eq!(run.setup_hidden_attention(&[0, 1, 2]), "");
         assert!(run.setup_tie_directions(1).is_some());
+        // The third keeps the total with a roll of its own: it ties with the other two. The
+        // one pass (`tied_count`) says what each row's own check (`setup_tied`) says.
+        run.state.participants[2].shared_roll = None;
+        let each = (0..run.state.participants.len())
+            .filter(|&index| run.setup_tied(index))
+            .count();
+        assert_eq!(each, 3);
+        assert_eq!(run.tied_count(), each);
     }
 
     #[test]
