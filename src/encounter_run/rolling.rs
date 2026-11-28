@@ -851,6 +851,9 @@ impl Run {
             self.amount = damage.total.max(0).to_string();
         }
         let words = words.join(" · ");
+        // A fresh attack takes the place of a result applied on this row before (a save's that
+        // Undo brought back), as a new save's damage does (`show_save_damage`).
+        self.state.roll_results.remove(&row);
         // Each total's dice, and a run change with the bonus it replaced (egui's
         // `outcome_line` hover), for the row's words.
         let detail = rolls::plain::outcome_parts(outcome)
@@ -2655,6 +2658,32 @@ mod tests {
         assert!(
             run.row_badge_detail(second).is_some(),
             "another row's attack keeps its own"
+        );
+
+        // Re-check 3: a save applied on two targets, Next turn, an attack armed, Undo of the
+        // turn (the save's results come back), then the attack rolled on one target. That row
+        // shows the attack with its dice and Amount its damage; the other keeps its save.
+        let mut run = live();
+        let (row, older, actor) = save_applied_then_next_turn(&mut run);
+        run.roll_link(ask(attack(), actor));
+        run.undo();
+        let saved = run.state.roll_results.clone();
+        assert_eq!(saved.get(&row), Some(&older), "Undo brings the save back");
+        assert!(run.armed.is_some(), "the attack stays armed");
+        run.state.random = Random::controlled([12, 3, 4, 3, 4]);
+        run.row_choice(row, RowChoice::Roll(Mode::Normal, false));
+        let shown = run.row_badge(row).unwrap();
+        assert_ne!(shown, older, "the fresh attack, not the save: {shown}");
+        assert!(
+            shown.ends_with(&format!("{} damage", run.amount)),
+            "{shown}"
+        );
+        assert!(run.row_badge_detail(row).is_some(), "with its dice");
+        let other = saved.keys().find(|other| **other != row).copied().unwrap();
+        assert_eq!(
+            run.row_badge(other),
+            saved.get(&other).cloned(),
+            "the other target keeps its save"
         );
     }
 
