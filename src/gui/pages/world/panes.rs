@@ -1105,6 +1105,8 @@ pub(super) fn edit_form(
             div().h(px(194.0)).track_focus(&text_focus).child(
                 kit::TextEditor::new(("world-draft-text", id.as_u128() as u64), view.text.clone())
                     .name("Text")
+                    // The note's words in the reader's prose type, as egui's editor drew them.
+                    .text_type(theme::Type::Prose)
                     .rows(8)
                     .fill()
                     .on_change(on_words(cx, move |root, words| {
