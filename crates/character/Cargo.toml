@@ -19,3 +19,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 [dev-dependencies]
 pulldown-cmark = "0.13"
 splat-execution = { path = "../execution" }
+
+[features]
+test-support = []

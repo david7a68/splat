@@ -5,6 +5,7 @@ mod cache;
 mod campaign;
 pub mod campaign_package;
 pub mod check;
+mod disk;
 mod content;
 mod presentation;
 pub mod profile;
