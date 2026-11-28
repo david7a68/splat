@@ -1016,14 +1016,48 @@ Read the row for your class level. A slot is spent when you cast a spell of that
 }
 
 /// Print the harness names that start with `start` (for a failed step's message).
-/// Whether the reader pane (right of its Read tab's left edge) shows text holding `words`,
-/// painted where it is seen.
+/// Whether the reader pane (right of its Read tab's left edge) lays out text holding `words`
+/// in view: inside its clip and under no dialog (`Shell::texts`). It proves layout, not ink.
 fn reader_shows(shell: &mut Shell, words: &str) -> bool {
     let reader = shell.bounds("Read").expect("the reader's Read tab").left() - px(4.0);
     shell
         .texts()
         .iter()
         .any(|(text, seen)| text.contains(words) && seen.left() >= reader)
+}
+
+/// Whether the pixels inside `bounds` hold ink: some differ clearly from the colour most of
+/// them have (the background).
+fn inked(
+    picture: &image::RgbaImage,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    width: gpui::Pixels,
+) -> bool {
+    let scale = picture.width() as f32 / f32::from(width);
+    let at = |value: gpui::Pixels| (f32::from(value) * scale) as u32;
+    let mut counts: std::collections::HashMap<[u8; 4], usize> = std::collections::HashMap::new();
+    let (left, top) = (at(bounds.left()), at(bounds.top()));
+    let (right, bottom) = (
+        at(bounds.right()).min(picture.width()),
+        at(bounds.bottom()).min(picture.height()),
+    );
+    for y in top..bottom {
+        for x in left..right {
+            *counts.entry(picture.get_pixel(x, y).0).or_default() += 1;
+        }
+    }
+    let Some((background, _)) = counts.iter().max_by_key(|(_, count)| **count) else {
+        return false;
+    };
+    counts.keys().any(|pixel| {
+        pixel
+            .iter()
+            .zip(background)
+            .take(3)
+            .map(|(a, b)| a.abs_diff(*b) as u32)
+            .sum::<u32>()
+            > 90
+    })
 }
 
 fn names_starting(start: &str) -> Vec<String> {
@@ -1155,7 +1189,7 @@ fn package_about() {
         written
             .zip(refusal)
             .is_some_and(|(written, refusal)| written.bottom() <= refusal.top()),
-        "the write's result, then the refusal: {written:?} {refusal:?}"
+        "the write's result, then the refusal, both laid out in view: {written:?} {refusal:?}"
     );
     shell.capture("package-about__08-manifest-footer-undo-then-reason__1200x800");
     // 09: Discard adds its own Undo; both live Undos stay.
@@ -1363,7 +1397,7 @@ fn package_delete_entry() {
             .texts()
             .iter()
             .any(|(text, _)| *text == format!("{} Cinder Wolf", crate::design::icons::WARN)),
-        "the reader keeps the deleted creature's words: {:?}",
+        "the reader lays out the missing-link mark and the deleted creature's words in view: {:?}",
         shell
             .texts()
             .into_iter()
@@ -1773,7 +1807,7 @@ fn book_to_package() {
     let shown = reader_shows;
     assert!(
         shown(&mut shell, "150 (20d10 + 40)") && !shown(&mut shell, "180 (20d10"),
-        "the reader shows the table's HP, not the printed record's: {:?}",
+        "the reader lays out the table's HP in view, not the printed record's: {:?}",
         shell
             .texts()
             .into_iter()
@@ -1800,7 +1834,7 @@ fn book_to_package() {
     assert!(text.contains("# Watch Aboleth") && text.contains("| Hit Points | 180 (20d10 + 40) |"));
     assert!(
         shown(&mut shell, "180 (20d10 + 40)"),
-        "the reader shows the saved HP"
+        "the reader lays out the saved HP in view"
     );
     shell.capture("book-to-package__04-book-creature-changed-in-package__1200x800");
 }
@@ -1966,7 +2000,7 @@ fn package_to_table() {
     };
     assert!(
         exact(&mut shell, "22") && exact(&mut shell, "15"),
-        "the reader shows the creature's HP and AC: {:?}",
+        "the reader lays out the creature's HP and AC in view: {:?}",
         shell
             .texts()
             .into_iter()
@@ -2013,12 +2047,24 @@ fn package_to_table() {
     );
     assert!(
         reader_shows(&mut shell, "Describe the spell."),
-        "the reader shows the spell's words: {:?}",
+        "the reader lays out the spell's words in view: {:?}",
         shell
             .texts()
             .into_iter()
             .map(|(text, _)| text)
             .collect::<Vec<_>>()
+    );
+    // The DM can see them: the screenshot has ink inside the words' bounds.
+    let picture = shell.screenshot();
+    let words = shell
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text == "Describe the spell.")
+        .map(|(_, seen)| seen)
+        .expect("the spell's words laid out in view");
+    assert!(
+        inked(&picture, words, shell.size().width),
+        "the spell's words are drawn in a colour other than the background's: {words:?}"
     );
     shell.capture("package-to-table__07-new-spell-table-reader__1200x800");
 }

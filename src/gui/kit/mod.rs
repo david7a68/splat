@@ -102,34 +102,27 @@ pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E 
     element
 }
 
-/// `element` with its text child (`text`, which shows `words`). In tests it also notes the
-/// words where they are painted and seen (`harness::Shell::texts`): the paint pass, inside the
-/// clip of every scroll view and pane around it, and not under a dialog's backdrop. The probe
-/// comes with the text, so no caller draws one without the other. Kit text, Markdown words and
-/// messages use it.
-#[allow(unused_variables)]
-pub fn shown_text<E: ParentElement>(element: E, words: &str, text: impl IntoElement) -> E {
+/// Tests only: note that `element` lays out `words`, so a test can check that they are laid out
+/// in view (`harness::Shell::texts`): recorded in the paint pass, only the part inside the clip
+/// of every scroll view and pane around it, and not under a later dialog's backdrop
+/// (`covered`). It proves layout in view, not ink: a check that the DM can see the words also
+/// reads the pixels (`Shell::screenshot`). Each caller adds the text child itself and calls this
+/// under `#[cfg(test)]`, so a normal build has no probe child and no copy.
+#[cfg(test)]
+pub(crate) fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
     let mut element = element;
-    element.extend(std::iter::once(text.into_any_element()));
-    #[cfg(test)]
-    {
-        let words = SharedString::from(words.to_owned());
-        element.extend(std::iter::once(probe::text(words).into_any_element()));
-    }
+    let words = SharedString::from(words.to_owned());
+    element.extend(std::iter::once(probe::text(words).into_any_element()));
     element
 }
 
-/// A test's mark of a layer that covers what was painted before it (a dialog's backdrop). In a
-/// normal build it is nothing.
-pub(crate) fn cover() -> gpui::AnyElement {
-    #[cfg(test)]
-    {
-        probe::cover().into_any_element()
-    }
-    #[cfg(not(test))]
-    {
-        gpui::Empty.into_any_element()
-    }
+/// Tests only: mark `element` (a dialog's backdrop) as a layer that covers what was painted
+/// before it, for `shown_text`'s records. Its caller calls it under `#[cfg(test)]`.
+#[cfg(test)]
+pub(crate) fn covered<E: ParentElement>(element: E) -> E {
+    let mut element = element;
+    element.extend(std::iter::once(probe::cover().into_any_element()));
+    element
 }
 
 /// The harness's record of named targets and where they were last laid out.

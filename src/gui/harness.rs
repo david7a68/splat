@@ -226,8 +226,10 @@ impl Shell {
         result
     }
 
-    /// The kit's text of the last frame (kit text and Markdown words), in paint order, with
-    /// where it was laid out: what the page shows, for a capture's assertion.
+    /// The kit's text the last frame laid out in view (kit text, Markdown words, message
+    /// words), in paint order, with the part of its bounds inside its clip and under no dialog.
+    /// It proves layout in view, not ink: a check that the DM can see words also reads the
+    /// pixels (`screenshot`).
     pub(crate) fn texts(&mut self) -> Vec<(String, Bounds<Pixels>)> {
         kit::probe::texts()
     }
