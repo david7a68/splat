@@ -830,7 +830,7 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         .child(save_row(
             &state,
             "Save repaired note",
-            false,
+            super::reader::Host::World,
             save,
             cx.listener(|root: &mut SplatRoot, _, _, cx| {
                 if let Some(repair) = root.app.world_page.repair_mut() {
@@ -893,19 +893,19 @@ fn compare(mine: &str, theirs: &str) -> AnyElement {
 /// The save row: the draft's state word, Discard (or a clean form's Cancel), the reason, and
 /// Save at the row's end. Every part comes from the one rule of a save row
 /// (`design::save_row::DraftState`): the word and its tone, Save's weight and why it waits,
-/// Discard or Cancel, and the reason. `reason_under` puts the reason on its own line under the
-/// row (Lookup's narrow panel), not beside Save.
+/// Discard or Cancel, and the reason, with `host`'s ids. In Lookup's narrow panel the reason has
+/// its own line under the row, not beside Save.
 fn save_row(
     state: &DraftState<'_>,
     save_words: &'static str,
-    reason_under: bool,
+    host: super::reader::Host,
     save: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     discard: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let c = theme::colors();
     let save = match state.save_weight() {
-        SaveWeight::Primary => kit::Button::primary("world-save", save_words),
-        SaveWeight::Secondary => kit::Button::secondary("world-save", save_words),
+        SaveWeight::Primary => kit::Button::primary(host.id("world-save"), save_words),
+        SaveWeight::Secondary => kit::Button::secondary(host.id("world-save"), save_words),
     }
     .key("Ctrl+S")
     .blocked(state.save_blocked().map(str::to_owned))
@@ -925,16 +925,17 @@ fn save_row(
             )
         });
     if state.discard_shown() {
-        line = line.child(kit::Button::quiet("world-discard", "Discard").on_click(discard));
+        line =
+            line.child(kit::Button::quiet(host.id("world-discard"), "Discard").on_click(discard));
     } else if state.cancel_shown() {
         // A clean form loses nothing: Cancel always closes it. What waits for the form to close
         // is the reason after it, not a lock on it.
-        line = line.child(kit::Button::quiet("world-cancel", "Cancel").on_click(discard));
+        line = line.child(kit::Button::quiet(host.id("world-cancel"), "Cancel").on_click(discard));
     }
     let reason = state
         .row_reason()
         .map(|reason| kit::text(theme::Type::Small, c.muted, reason.to_owned()));
-    if reason_under {
+    if host == super::reader::Host::Lookup {
         // In Lookup's narrow panel the reason has its own line under the row, so Save stays
         // inside the pane (the narrow save row).
         return div()
@@ -1020,7 +1021,9 @@ pub(super) fn edit_form(
     let change =
         |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
             kit::Button::quiet(
-                gpui::ElementId::Name(format!("world-draft-change-{key}").into()),
+                host.id(gpui::ElementId::Name(
+                    format!("world-draft-change-{key}").into(),
+                )),
                 "Change",
             )
             .density(theme::Density::Read)
@@ -1065,10 +1068,13 @@ pub(super) fn edit_form(
             form = form.child(
                 div().pb(theme::S).child(
                     kit::Message::new(kit::Tone::Warning, reason.clone()).action(
-                        kit::Button::secondary("world-draft-unread-edit", "Edit in Obsidian")
-                            .density(theme::Density::Read)
-                            .hint(whole.clone())
-                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                        kit::Button::secondary(
+                            host.id("world-draft-unread-edit"),
+                            "Edit in Obsidian",
+                        )
+                        .density(theme::Density::Read)
+                        .hint(whole.clone())
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
                 ),
             );
@@ -1084,7 +1090,7 @@ pub(super) fn edit_form(
             None,
             div().w_full().track_focus(&status_focus).child(
                 kit::TextField::new(
-                    ("world-draft-status", id.as_u128() as u64),
+                    host.id(("world-draft-status", id.as_u128() as u64)),
                     view.status.clone(),
                 )
                 .placeholder(crate::world::edit::STATUS_HINT)
@@ -1103,15 +1109,18 @@ pub(super) fn edit_form(
             None,
             None,
             div().h(px(194.0)).track_focus(&text_focus).child(
-                kit::TextEditor::new(("world-draft-text", id.as_u128() as u64), view.text.clone())
-                    .name("Text")
-                    // The note's words in the reader's prose type, as egui's editor drew them.
-                    .text_type(theme::Type::Prose)
-                    .rows(8)
-                    .fill()
-                    .on_change(on_words(cx, move |root, words| {
-                        host.reader(root).set_draft_text(id, words);
-                    })),
+                kit::TextEditor::new(
+                    host.id(("world-draft-text", id.as_u128() as u64)),
+                    view.text.clone(),
+                )
+                .name("Text")
+                // The note's words in the reader's prose type, as egui's editor drew them.
+                .text_type(theme::Type::Prose)
+                .rows(8)
+                .fill()
+                .on_change(on_words(cx, move |root, words| {
+                    host.reader(root).set_draft_text(id, words);
+                })),
             ),
         ));
     // An open Log line of this note waits for the form (ruling Q-t): the row says so in its one
@@ -1136,7 +1145,7 @@ pub(super) fn edit_form(
     form.child(save_row(
         &state,
         "Save changes",
-        host == super::reader::Host::Lookup,
+        host,
         act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, _| {
             if let Some(at) = index.position(id)
                 && let Some(nav) = host

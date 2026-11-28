@@ -361,7 +361,8 @@ fn sheet_numbers_roll() {
         root.app.party.reader.sheets[&id].stat("strength_modifier")
     });
     let check = check.expect("a strength modifier");
-    shell.click(&format!("Strength {}", crate::design::signed(check)));
+    let number = format!("Strength {}", crate::design::signed(check));
+    shell.click(&number);
     let rolled = shell.read(|root| {
         crate::rolls::plain::preview_words(
             &root.ctx,

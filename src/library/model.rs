@@ -1987,14 +1987,16 @@ impl Library {
         let footer = messages.into_plain();
         let link_choices = if self.link_choices.len() > 1 {
             let loaded = self.loaded.as_ref().unwrap();
+            // Every file with each id, each with its owner: two files with one id are two
+            // choices the DM tells apart, never one that opens the first.
             self.link_choices
                 .iter()
-                .filter_map(|id| {
+                .flat_map(|id| {
                     loaded
                         .notes
                         .iter()
                         .enumerate()
-                        .find(|(_, n)| n.entry.as_ref().is_some_and(|e| e.id == *id))
+                        .filter(move |(_, n)| n.entry.as_ref().is_some_and(|e| e.id == *id))
                         .map(|(at, note)| (at, format!("{} · {}", note.name(), note.owner.label())))
                 })
                 .collect()
@@ -2230,10 +2232,14 @@ impl Library {
     }
 
     /// A link in the reader's body: it opens its entry, offers its choices, or, beside a draft,
-    /// opens in Lookup.
-    pub fn follow_link(&mut self, target: &str, index: Option<&crate::lookup::ContentIndex>) {
+    /// opens in Lookup. True when an entry opened (in the Library or Lookup).
+    pub fn follow_link(
+        &mut self,
+        target: &str,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> bool {
         let Some(index) = index else {
-            return;
+            return false;
         };
         let from = self
             .open_note()
@@ -2246,35 +2252,80 @@ impl Library {
                 .collect(),
             _ => Vec::new(),
         };
-        if self.link_choices.len() == 1 {
-            let id = self.link_choices.remove(0);
-            match self.loaded.as_ref().and_then(|loaded| {
-                loaded
-                    .notes
-                    .iter()
-                    .position(|n| n.entry.as_ref().is_some_and(|e| e.id == id))
-            }) {
-                Some(at) => self.open_link(at),
-                None => self.peek = Some(id),
+        if self.link_choices.len() == 1
+            && let crate::world::Go::Item(at, _) = index.resolve_link(target, from)
+        {
+            self.link_choices.clear();
+            let entry = &index.items[at].entry;
+            return self.open_link_to(entry.id, &entry.path, None);
+        }
+        false
+    }
+
+    /// The one way a link opens a Library entry (an entry link, a wiki link, a link's choice):
+    /// the entry `id` in the file `path`, of `owner` when the link knows it (`Links::owner`;
+    /// two packages can hold one path and one id), found in the notes loaded now (a reload moves
+    /// places). One such file opens (`open_link`). Two or more that nothing tells apart open
+    /// nothing, and the current entry stays. An id no loaded file has is not the Library's: it
+    /// opens in Lookup (`peek`). True when an entry opened.
+    pub fn open_link_to(&mut self, id: uuid::Uuid, path: &str, owner: Option<&str>) -> bool {
+        let Some(loaded) = self.loaded.as_ref() else {
+            return false;
+        };
+        let matching: Vec<usize> = loaded
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| {
+                note.entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.id == id && entry.path == path)
+                    && owner.is_none_or(|owner| format!("{:?}", note.owner.key()) == owner)
+            })
+            .map(|(at, _)| at)
+            .collect();
+        let has_id = loaded
+            .notes
+            .iter()
+            .any(|note| note.entry.as_ref().is_some_and(|entry| entry.id == id));
+        match matching.as_slice() {
+            [at] => self.open_link(*at),
+            [] if !has_id => {
+                self.peek = Some(id);
+                true
             }
+            _ => false,
         }
     }
 
-    /// One of a link's choices, or a link that found one entry.
-    pub fn open_link(&mut self, index: usize) {
+    /// One of a link's choices, or a link that found one entry. True when it opened (beside a
+    /// draft, Lookup may refuse an id two files claim).
+    pub fn open_link(&mut self, index: usize) -> bool {
         self.link_choices.clear();
         if self.dirty() {
-            // Keep the draft. The linked entry opens beside it, in Lookup.
-            self.peek = self
+            // Keep the draft. The linked entry opens beside it, in Lookup, which finds it by its
+            // id alone: an id two loaded files claim opens nothing there.
+            let id = self
                 .loaded
                 .as_ref()
                 .and_then(|l| l.notes.get(index))
                 .and_then(|n| n.entry.as_ref())
                 .map(|e| e.id);
+            let claims = |id: uuid::Uuid| {
+                self.loaded.as_ref().map_or(0, |l| {
+                    l.notes
+                        .iter()
+                        .filter(|n| n.entry.as_ref().is_some_and(|e| e.id == id))
+                        .count()
+                })
+            };
+            self.peek = id.filter(|id| claims(*id) == 1);
+            self.peek.is_some()
         } else {
             self.open_entry(index);
             // Followed from the text, so the list may not show it yet.
             self.reveal_row = true;
+            true
         }
     }
 

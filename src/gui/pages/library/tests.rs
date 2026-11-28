@@ -820,7 +820,12 @@ fn stat_formats() {
         "the ability table's modifier rolls: {:?}",
         crate::gui::kit::probe::names()
     );
-    assert!(shell.bounds("Bite").is_some(), "Bite is an action tile");
+    let bite = shell.bounds("Bite").expect("Bite is an action tile");
+    // Alone on its line, the tile takes the line (egui's `tile_lines`), not its own 208 px.
+    assert!(
+        bite.size.width > px(crate::rolls::plain::TILE_WIDTH * 1.5),
+        "a lone tile takes its line: {bite:?}"
+    );
     assert!(shell.bounds("Source and identifiers").is_some());
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
     // A press on the modifier rolls it for this creature, as the Reader's dice do.
@@ -2477,6 +2482,83 @@ fn library_navigation() {
         names_starting("Read")
     );
     shell.capture("library-navigation__01-homebrew-reference__1200x800");
+    // A copy of the package's spell in the campaign, with the same id and path and another name,
+    // and a wiki link to that id in the rule: nothing tells the two files apart, so the link
+    // opens neither, and the rule stays open.
+    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
+    // The spell has a `Recovery` heading far down, as the rule will.
+    let filler = "The watch keeps the road clear of ash.\n\n".repeat(40);
+    let spell_text = format!(
+        "{}\n\n{filler}## Recovery\n\nThe ash settles.\n",
+        std::fs::read_to_string(&spell).unwrap()
+    );
+    std::fs::write(&spell, &spell_text).unwrap();
+    let spell_id = splat::content::Entry::parse("Spells/Ashfall.md", &spell_text)
+        .unwrap()
+        .id;
+    let copy = crate::content_workspace::patch_fields(
+        &spell_text,
+        &[("splat_name", Some("Alpha Ashfall".into()))],
+    )
+    .unwrap();
+    let copy_path = campaign_folder(&mut shell).join("Spells/Ashfall.md");
+    std::fs::create_dir_all(copy_path.parent().unwrap()).unwrap();
+    std::fs::write(&copy_path, copy).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    // Then the same link to a heading the rule also has, far enough down for a jump to scroll.
+    std::fs::write(
+        &path,
+        format!(
+            "{text}\n[[{spell_id}|Watch by id]]\n\n[[{spell_id}#Recovery|Watch to recovery]]\n\n\
+             {filler}## Recovery\n\nThe watch rests.\n"
+        ),
+    )
+    .unwrap();
+    reload(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    // The link's own target (the paragraph's, of the same words, is wider).
+    let link = crate::gui::kit::probe::find_all("Watch by id")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the wiki link by id");
+    shell.click_at(link.center());
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Ash Exposure"),
+        "an id two files claim opens neither"
+    );
+    // The heading link opens nothing either, so the rule does not jump to its own `Recovery`.
+    let (offset, room) = shell.read(|root| {
+        let scroll = &root.pages.library.reader_scroll;
+        (scroll.offset().y, scroll.max_offset().y)
+    });
+    assert!(room > gpui::px(0.0), "the rule scrolls");
+    let link = crate::gui::kit::probe::find_all("Watch to recovery")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the wiki link to a heading");
+    shell.click_at(link.center());
+    shell.settle();
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    assert_eq!(
+        shell.read(|root| root.pages.library.reader_scroll.offset().y),
+        offset,
+        "a link that opens nothing does not scroll the rule to its heading"
+    );
+    // Without the copy, the link opens the spell at its heading.
+    std::fs::remove_file(&copy_path).unwrap();
+    reload(&mut shell);
+    let link = crate::gui::kit::probe::find_all("Watch to recovery")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the wiki link to a heading");
+    shell.click_at(link.center());
+    shell.settle();
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    assert!(
+        shell.read(|root| root.pages.library.reader_scroll.offset().y) < gpui::px(0.0),
+        "a link that opens its entry jumps to the heading"
+    );
 }
 
 /// Scenario `share-to-package`, step 01: a campaign rule that needs a campaign note, copied to
@@ -3501,4 +3583,193 @@ fn hover_shows(shell: &mut Shell, target: &str, words: &str) -> bool {
     to(shell, gpui::point(px(1.0), px(1.0)));
     shell.settle();
     shown
+}
+
+/// The words the Library's reader shows for the built-in entry `name`, one part a line, top to
+/// bottom (`Shell::texts`: seen inside their clip and under no cover; right of the list
+/// column), as egui's `reader_text` read them.
+fn reader_text(shell: &mut Shell, name: &str) -> String {
+    reader_words(shell, name)
+        .into_iter()
+        .map(|(words, _)| words)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The words of `reader_text` with their places: only those right of the list column and wholly
+/// inside the window (no dialog or layer is open in these tests).
+fn reader_words(shell: &mut Shell, name: &str) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
+    open_found(shell, name);
+    let edge = shell
+        .bounds("id:library-search")
+        .expect("the list column")
+        .right();
+    let window = shell.size();
+    shell
+        .texts()
+        .into_iter()
+        .filter(|(_, bounds)| {
+            bounds.left() >= edge
+                && bounds.top() >= px(0.0)
+                && bounds.bottom() <= window.height
+                && bounds.right() <= window.width
+        })
+        // A label's tracking (hair spaces between its letters) is spacing, not words.
+        .map(|(words, bounds)| (words.replace('\u{200A}', ""), bounds))
+        .collect()
+}
+
+/// Built-in entries read as egui's Library reader read them: an item's one identity line before
+/// its rules, a class's and a subclass's features, a creature's one styled stat block, and no
+/// rule anchors (egui's `an_item_has_one_identity_line_with_its_attunement_before_the_rules`,
+/// `a_class_that_grants_its_features_links_to_them_and_its_spell_list`,
+/// `a_subclass_lists_its_features`, `class_reader_is_readable_and_opens_features`,
+/// `creature_read_view_shows_one_styled_stat_block`, `creature_read_view_hides_rule_anchors`).
+#[test]
+fn builtin_reader_text() {
+    let mut shell = Shell::with_size(
+        "library-reader-text",
+        Seed::Empty,
+        size(px(1200.0), px(3000.0)),
+    );
+    library(&mut shell);
+    let text = reader_text(&mut shell, "Dragon Orb");
+    assert!(!text.contains("Source classification"), "{text}");
+    assert!(!text.contains("wondrous item · artifact"), "{text}");
+    let identity = text.find("(Requires Attunement)").expect("the book's line");
+    assert!(
+        identity < text.find("An orb is an etched crystal").unwrap(),
+        "{text}"
+    );
+    let text = reader_text(&mut shell, "Wizard");
+    assert!(text.contains("Class features"), "{text}");
+    // The feature links' own lines (after the class table, whose cells name them too).
+    let line = |text: &str, words: &str| {
+        text.split('\n')
+            .collect::<Vec<_>>()
+            .iter()
+            .rposition(|line| *line == words)
+            .unwrap_or_else(|| panic!("no line {words:?}: {text}"))
+    };
+    assert!(line(&text, "Arcane Recovery") < line(&text, "Signature Spells"));
+    assert!(text.contains("Wizard Spell List"), "{text}");
+    assert!(text.contains("Wizard Progression"), "{text}");
+    // The table's own title is its one heading.
+    assert_eq!(text.matches("Wizard Features").count(), 1, "{text}");
+    assert!(!text.contains("Class table"), "{text}");
+    // A label and its value on one row, and each option on its own row.
+    assert!(text.contains("Primary ability\nIntelligence"), "{text}");
+    assert!(text.contains("Option A\n"), "{text}");
+    assert!(text.contains("Option B\n55 GP"), "{text}");
+    let text = reader_text(&mut shell, "College of Lore");
+    assert!(text.contains("Subclass features"), "{text}");
+    assert!(text.contains("Cutting Words"), "{text}");
+    let text = reader_text(&mut shell, "Barbarian");
+    assert!(text.contains("Primary ability\nStrength"), "{text}");
+    assert!(text.contains("Starting equipment"), "{text}");
+    assert!(!text.contains("dnd2024:class_features/"), "{text}");
+    assert!(line(&text, "Rage") < line(&text, "Relentless Rage"));
+    assert_eq!(text.matches("Barbarian Features").count(), 1, "{text}");
+    assert!(!text.contains("Class table"), "{text}");
+    // The creature at two reader widths, as egui read it at two.
+    for width in [1200.0, 960.0] {
+        let mut shell = Shell::with_size(
+            "library-reader-text",
+            Seed::Empty,
+            size(px(width), px(3000.0)),
+        );
+        library(&mut shell);
+        let words = reader_words(&mut shell, "Vampire Familiar");
+        let text = words
+            .iter()
+            .map(|(words, _)| words.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(text.matches("65 (10d8 + 20)").count(), 1, "{text}");
+        for expected in [
+            "ARMOR CLASS",
+            "STR",
+            "Save +5",
+            "Vampiric Connection.",
+            "Deathless Agility.",
+            "except from its vampire master",
+        ] {
+            assert!(
+                text.contains(expected),
+                "Missing {expected} at {width}: {text}"
+            );
+        }
+        // An action is a tile with its name; its rules text is in hover. The title is the
+        // tile's own words, inside the tile (the Multiattack paragraph names it too).
+        let tile = shell
+            .bounds("Umbral Dagger")
+            .expect("the Umbral Dagger tile");
+        assert!(
+            words
+                .iter()
+                .any(|(words, bounds)| words == "Umbral Dagger" && tile.contains(&bounds.origin)),
+            "the tile shows its title at {width}: {tile:?}"
+        );
+        for duplicate in [
+            "Creature data",
+            "Abilities data",
+            "Stats data",
+            "MOD SAVE",
+            "AC 15",
+        ] {
+            assert!(!text.contains(duplicate), "{duplicate}: {text}");
+        }
+    }
+    let text = reader_text(&mut shell, "Adult Bronze Dragon");
+    assert!(text.contains("Spellcasting."), "{text}");
+    assert!(!text.contains("^splat-"), "{text}");
+    assert!(!text.split('\n').any(|line| line == "Rule"), "{text}");
+}
+
+/// A spell that a stat block's Spellcasting names outside its lists (the built-in Mage's) is a
+/// link on its "Spell descriptions" line: Tab reaches it, and it comes into the reader's view,
+/// as every control Tab reaches there does.
+#[test]
+fn a_spell_description_link_comes_into_view_on_tab() {
+    let mut shell = Shell::with_size(
+        "library-spell-links",
+        Seed::Campaign,
+        size(px(1200.0), px(520.0)),
+    );
+    library(&mut shell);
+    scope(&mut shell, "All entries");
+    open_found(&mut shell, "Mage");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
+    // The description line's first link (its id ends `spell-link-0`).
+    let link_id = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("id:") && name.ends_with("spell-link-0"))
+            .expect("the Spell descriptions link")
+    };
+    let id = link_id();
+    assert!(
+        shell
+            .bounds(&id)
+            .is_some_and(|place| place.top() >= column.bottom()),
+        "the link starts out of view"
+    );
+    for _ in 0..80 {
+        shell.press("tab");
+        let focused = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED));
+        if let Some(focused) = focused {
+            let place = shell.bounds(&focused).expect("the focused control");
+            assert!(
+                place.top() >= column.top() && place.bottom() <= column.bottom(),
+                "{focused} is in view: {place:?} in {column:?}"
+            );
+            if shell.bounds(&id) == Some(place) {
+                return;
+            }
+        }
+    }
+    panic!("Tab never reached the Spell descriptions link");
 }
