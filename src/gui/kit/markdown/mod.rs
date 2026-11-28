@@ -22,6 +22,7 @@ mod parse;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
 mod select;
+pub(crate) use select::begin_frame;
 mod table;
 mod viewer;
 #[cfg(test)]

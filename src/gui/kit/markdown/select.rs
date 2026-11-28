@@ -35,6 +35,29 @@ pub(super) struct Selectable {
     styled: StyledText,
     /// Each link's byte range, and where to leave their boxes.
     links: Option<(Vec<Range<usize>>, LinkBoxes)>,
+    /// Its place in this frame's reading order (`next_order`).
+    order: u64,
+}
+
+/// The paragraphs' reading order in this frame: each takes the next number as it is placed.
+/// A reader is laid out in one run, top to bottom, so its paragraphs hold one unbroken block of
+/// numbers in reading order. The window's selection copies its pieces sorted by that number and
+/// takes every paragraph whose number lies between the selection's two ends: so a copy keeps the
+/// reader's order, and never takes words from another reader (World's beside Lookup's).
+#[derive(Default)]
+struct Order(u64);
+
+impl gpui::Global for Order {}
+
+fn next_order(cx: &mut App) -> u64 {
+    let order = cx.default_global::<Order>();
+    order.0 += 1;
+    order.0
+}
+
+/// As each frame starts (`pages::reader::poll`): the reading order counts from the start.
+pub(crate) fn begin_frame(cx: &mut App) {
+    cx.set_global(Order(0));
 }
 
 impl Selectable {
@@ -44,6 +67,7 @@ impl Selectable {
             text,
             styled,
             links: None,
+            order: 0,
         }
     }
 
@@ -112,7 +136,9 @@ impl Element for Selectable {
         self.styled
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        self.order = next_order(cx);
         let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
+            .with_document_order(self.order)
             .with_text_bounds(vec![bounds])
             .with_rendered_element(handle, window, cx);
         handle.register(registration, window, cx);
@@ -151,11 +177,10 @@ impl Element for Selectable {
     ) {
         let layout = self.styled.layout().clone();
         let projection = handle.update_runs(
-            &[TextSelectionRun::new(
-                self.text.clone(),
-                layout.clone(),
-                bounds,
-            )],
+            &[
+                TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
+                    .with_document_order(self.order),
+            ],
             cx,
         );
         let color = colors().selection;

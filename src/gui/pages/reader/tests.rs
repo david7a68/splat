@@ -205,6 +205,53 @@ fn a_note_link_opens_its_note_in_lookup() {
         Some("The road north is long."),
         "a drag selects the words and Ctrl+C copies them"
     );
+    // Two readers side by side: a drag over prose, a list item and a quote in the left one copies
+    // those three in reading order, either way, and nothing of the right one.
+    show_scrolled(&mut shell, 760.0, |_| {
+        div()
+            .flex()
+            .flex_row()
+            .gap(L)
+            .child(div().w(px(360.0)).child(kit::markdown(
+                "left",
+                "First words here.\n\n- An item here\n\n> A quote here\n\nLast words here.",
+            )))
+            .child(div().w(px(360.0)).child(kit::markdown(
+                "right",
+                "Other words there.\n\nMore other words.\n\nThird other words.\n\nFourth other.",
+            )))
+            .into_any_element()
+    });
+    let place = |shell: &mut Shell, words: &str| {
+        shell
+            .words()
+            .into_iter()
+            .find(|(drawn, _)| drawn == words)
+            .map(|(_, bounds)| bounds)
+            .unwrap_or_else(|| panic!("no words {words:?}"))
+    };
+    let first = place(&mut shell, "First words here.");
+    let quote = place(&mut shell, "A quote here");
+    let start = gpui::point(first.left() + px(1.0), first.center().y);
+    let end = gpui::point(quote.left() + px(120.0), quote.center().y);
+    for (from, to) in [(start, end), (end, start)] {
+        shell.drag(from, to);
+        shell.press("ctrl-c");
+        let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(
+            copied.as_deref(),
+            Some("First words here.\nAn item here\nA quote here"),
+            "the left reader's words, in reading order"
+        );
+    }
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
+        kit::markdown(
+            "setting",
+            "[[Verori|The home country]] lies past the river.\n\nThe road north is long.",
+        )
+        .compact()
+        .into_any_element()
+    });
     // A drag within the link selects its words; it opens nothing.
     let y = link.top() + px(10.0);
     shell.drag(
