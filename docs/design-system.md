@@ -1013,6 +1013,9 @@ A bold name that resolves to one entry goes to Lookup. A missing link shows its 
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
 Reader words cannot be selected or copied yet (Known gaps). A reader link, number, tile or figure acts as a
 button does: on a click (down and up on it), or on Enter or Space with the keyboard on it.
+A Markdown view's links and figures are Tab stops only where the view knows its scroll column (`jump_in`):
+there each comes into the column's view as it takes the keyboard. Without one they are pressed with the
+mouse only (a focus the DM cannot see is worse than none).
 Each link has its own target over its words, placed where the last frame laid them out
 (`kit::markdown::words`).
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept

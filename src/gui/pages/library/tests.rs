@@ -2256,3 +2256,51 @@ fn builtin_reader_text() {
     assert!(!text.contains("^splat-"), "{text}");
     assert!(!text.split('\n').any(|line| line == "Rule"), "{text}");
 }
+
+/// A spell that a stat block's Spellcasting names outside its lists (the built-in Mage's) is a
+/// link on its "Spell descriptions" line: Tab reaches it, and it comes into the reader's view,
+/// as every control Tab reaches there does.
+#[test]
+fn a_spell_description_link_comes_into_view_on_tab() {
+    let mut shell = Shell::with_size(
+        "library-spell-links",
+        Seed::Campaign,
+        size(px(1200.0), px(520.0)),
+    );
+    library(&mut shell);
+    scope(&mut shell, "All entries");
+    open_found(&mut shell, "Mage");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
+    // The description line's first link (its id ends `spell-link-0`).
+    let link_id = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("id:") && name.ends_with("spell-link-0"))
+            .expect("the Spell descriptions link")
+    };
+    let id = link_id();
+    assert!(
+        shell
+            .bounds(&id)
+            .is_some_and(|place| place.top() >= column.bottom()),
+        "the link starts out of view"
+    );
+    for _ in 0..80 {
+        shell.press("tab");
+        let focused = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED));
+        if let Some(focused) = focused {
+            let place = shell.bounds(&focused).expect("the focused control");
+            assert!(
+                place.top() >= column.top() && place.bottom() <= column.bottom(),
+                "{focused} is in view: {place:?} in {column:?}"
+            );
+            if shell.bounds(&id) == Some(place) {
+                return;
+            }
+        }
+    }
+    panic!("Tab never reached the Spell descriptions link");
+}

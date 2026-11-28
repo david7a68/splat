@@ -982,10 +982,13 @@ impl Draw {
                         element = element
                             .child(super::reveal::reveal(column, super::reveal::Align::Least));
                     }
-                    element = element
-                        .track_focus(&focus)
-                        .role(gpui::Role::Link)
-                        .aria_label(name.clone());
+                    // A Tab stop only where the Markdown knows its scroll column, which brings the
+                    // link into view as it takes the keyboard (`Markdown::jump_in`): a focus the
+                    // DM cannot see is worse than none.
+                    if self.column.is_some() {
+                        element = element.track_focus(&focus);
+                    }
+                    element = element.role(gpui::Role::Link).aria_label(name.clone());
                     let element = super::target(element, words.clone());
                     // The harness sees which link shows the ring (`Focus: <words>`).
                     if ring {
@@ -1066,7 +1069,7 @@ impl Draw {
                         .max_w_full()
                         .rounded(RADIUS_CONTROL)
                         .cursor_pointer()
-                        .track_focus(&focus)
+                        .when(self.column.is_some(), |figure| figure.track_focus(&focus))
                         .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))

@@ -96,7 +96,16 @@ pub(super) fn render(
             .children(changes_block(p))
             .child(record(run, index, window, cx)),
         Panel::Log => body.child(log(run)),
-        Panel::Encounter => body.child(prep(run, cx)),
+        Panel::Encounter => body.child(prep(
+            run,
+            Some(
+                &root
+                    .pages
+                    .run
+                    .panel_scroll(&format!("run-panel-body-{:?}-{}", run.panel, p.key)),
+            ),
+            cx,
+        )),
         Panel::Keys => body.child(keys(run)),
         Panel::Groups => body.child(arrivals(run, inner, window, cx)),
     };
@@ -1441,7 +1450,13 @@ pub(super) fn log(run: &Run) -> AnyElement {
 }
 
 /// The Prep tab (`prep_notes`): the encounter's read-aloud text and notes, or how to add them.
-pub(super) fn prep(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The fight's prep notes; `scroll` is the scroll column they are drawn in, so their links are
+/// Tab stops that come into its view (`Markdown::jump_in`); without one they are not Tab stops.
+pub(super) fn prep(
+    run: &Run,
+    scroll: Option<&gpui::ScrollHandle>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let (prep, technical) = run.prep();
     let mut column = div().flex().flex_col().gap(theme::XS);
@@ -1482,9 +1497,11 @@ pub(super) fn prep(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
             )),
         };
     } else {
-        column = column
-            .child(kit::label(view::READ_ALOUD, 0))
-            .child(kit::markdown::Markdown::new("run-prep", prep.to_owned()).compact());
+        column = column.child(kit::label(view::READ_ALOUD, 0)).child(
+            kit::markdown::Markdown::new("run-prep", prep.to_owned())
+                .compact()
+                .when_some(scroll, |markdown, scroll| markdown.jump_in(scroll)),
+        );
     }
     if let Some(technical) = technical {
         let technical = technical.to_owned();

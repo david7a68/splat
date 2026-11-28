@@ -210,8 +210,9 @@ fn ended_panel(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> i
         .gap(theme::XS)
         .children(panel::sync_block(run, cx));
     if !run.setup_details.is_empty() {
-        column = column
-            .child(kit::Section::new("run-ended-prep", "Prep", false).child(panel::prep(run, cx)));
+        column = column.child(
+            kit::Section::new("run-ended-prep", "Prep", false).child(panel::prep(run, None, cx)),
+        );
     }
     column = column
         .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run)));

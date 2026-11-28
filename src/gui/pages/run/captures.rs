@@ -1743,3 +1743,54 @@ fn roll_table_author() {
     assert!(!in_lookup(&world_result), "World’s result is in World");
     assert_eq!(kit::probe::find_all(kit::markdown::ROLL_RESULT).len(), 2);
 }
+
+/// The Prep panel's notes are drawn in the side panel's scroll column: a link at the end of a
+/// long note comes into the panel's view when Tab reaches it.
+#[test]
+fn a_prep_link_comes_into_view_on_tab() {
+    let mut shell = Shell::new("run-prep-links", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    select(&mut shell, ATTACKER);
+    let dice = splat::content::dice_text::RollLink::d20(
+        splat::content::dice_text::D20::Check,
+        6,
+        "Strength",
+    );
+    let prep = format!(
+        "{}{} to lift the gate.\n",
+        "A line of the plan.\n\n".repeat(60),
+        dice.markdown("+6")
+    );
+    on_run(&mut shell, move |run| {
+        run.setup_details = prep;
+        run.panel = Panel::Encounter;
+    });
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    let key = with_run(&mut shell, |run| {
+        run.state.participants[run.selected].key.clone()
+    });
+    let column = shell.read(|root| {
+        root.pages
+            .run
+            .panel_scroll(&format!("run-panel-body-{:?}-{key}", Panel::Encounter))
+            .bounds()
+    });
+    let ring = format!("{}+6", kit::markdown::FOCUSED);
+    assert!(
+        shell
+            .bounds("+6")
+            .is_some_and(|place| place.top() >= column.bottom()),
+        "the link starts out of view"
+    );
+    for _ in 0..120 {
+        shell.press("tab");
+        if let Some(place) = shell.bounds(&ring) {
+            assert!(
+                place.top() >= column.top() && place.bottom() <= column.bottom(),
+                "the focused link is in the panel's view: {place:?} in {column:?}"
+            );
+            return;
+        }
+    }
+    panic!("Tab never reached the Prep link");
+}

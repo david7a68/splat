@@ -168,13 +168,15 @@ fn press_words(shell: &mut Shell, start: &str) {
 fn a_note_link_opens_its_note_in_lookup() {
     let mut shell = Shell::new("markdown-links", Seed::World);
     with_index(&mut shell);
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
+    // The note in a scroll column it knows (its links are Tab stops that come into its view).
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), |column| {
         kit::markdown(
             "setting",
             "[[Verori|The home country]] lies past the river.\n\nThe road north is long.",
         )
         // Compact prose has 22 px lines: the target is still 24 px high.
         .compact()
+        .jump_in(column)
         .into_any_element()
     });
     let link = shell.bounds("The home country").expect("the link's target");
@@ -230,6 +232,22 @@ fn a_note_link_opens_its_note_in_lookup() {
         shell.read(|root| root.app.lookup.open),
         "the frame logic routed the pressed note link to Lookup"
     );
+    // The same note where no scroll column is known: its link is pressable but no Tab stop, as
+    // nothing could bring it into view.
+    shell.press("escape");
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
+        kit::markdown("loose", "[[Verori|The home country]] lies past the river.")
+            .compact()
+            .into_any_element()
+    });
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    for _ in 0..40 {
+        shell.press("tab");
+        assert!(
+            shell.bounds(&ring).is_none(),
+            "a link with no scroll column takes no keyboard"
+        );
+    }
     // A note link and a dice link with no space between them: a press 1 px inside either side of
     // their boundary acts on that one only.
     shell.press("escape");
@@ -358,9 +376,10 @@ fn a_figure_opens_full_size() {
         dice.markdown("+6")
     )));
     let note = source.clone();
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
         kit::markdown("keep", note.borrow().clone())
             .entry("The keep")
+            .jump_in(column)
             .into_any_element()
     });
     let full = kit::markdown::FULL_SIZE;

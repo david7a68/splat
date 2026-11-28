@@ -590,16 +590,8 @@ impl SpellLinks<'_> {
             .child(kit::text(Type::Small, c.muted, "Spell descriptions:"));
         for (at, target) in targets.into_iter().enumerate() {
             if let Some((index, name)) = target {
-                let on_open = out.on_open.clone();
-                let id = out.entry_id(index);
-                line = line.child(
-                    kit::Link::new(parts::child(&out.id, format!("spell-link-{at}")), name)
-                        .on_click(move |_, window, cx| {
-                            if let (Some(on_open), Some(id)) = (&on_open, &id) {
-                                on_open(id, window, cx);
-                            }
-                        }),
-                );
+                // The entry's own link: on Tab it comes into the reader's view.
+                line = line.child(out.link(format!("spell-link-{at}"), name, index));
             } else {
                 line = line.child(
                     div()
