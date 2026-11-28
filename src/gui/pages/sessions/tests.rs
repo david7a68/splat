@@ -1232,6 +1232,82 @@ fn plan_scene_add_and_tick() {
         events + 2,
         "B's events stayed"
     );
+    // Words shown on one line of the page: a scene's words are laid out one by one, so the
+    // texts at one height are read left to right.
+    let shown = |shell: &mut Shell, words: &str| {
+        shell.settle();
+        let mut texts = shell.texts();
+        texts.sort_by(|(_, a), (_, b)| {
+            (f32::from(a.top()).round(), f32::from(a.left()))
+                .partial_cmp(&(f32::from(b.top()).round(), f32::from(b.left())))
+                .expect("a place")
+        });
+        let mut lines: Vec<(f32, String)> = Vec::new();
+        for (text, at) in texts {
+            let top = f32::from(at.top()).round();
+            match lines.last_mut() {
+                Some((y, line)) if *y == top => {
+                    line.push(' ');
+                    line.push_str(&text);
+                }
+                _ => lines.push((top, text)),
+            }
+        }
+        lines.iter().any(|(_, line)| line.contains(words))
+    };
+    // Scenes follow the disk: an outside edit of the note, and the next look at the disk, change
+    // the plan's scenes with no act.
+    assert!(!shown(&mut shell, "Cross at dawn"));
+    let with_scene = read().replace(
+        "- [ ] Meet the ferryman\n",
+        "- [ ] Meet the ferryman\n- [ ] Cross at dawn\n",
+    );
+    std::fs::write(&path, &with_scene).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    assert!(
+        shown(&mut shell, "Cross at dawn"),
+        "the outside edit's scene is in the plan: {:?}",
+        shell.texts()
+    );
+    // A failed save of a scene act says so, and the tick waits in the draft; the file keeps its
+    // words until a save holds.
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    tick(&mut shell);
+    assert_eq!(read(), with_scene, "the failed write changed nothing");
+    assert!(
+        note_words(&mut shell).contains("- [x] Meet the ferryman"),
+        "the tick waits in the draft"
+    );
+    assert!(
+        shown(
+            &mut shell,
+            "The note of Session 1: Ash on the Road was not saved. Disk is full. Free some space on the disk, then try again."
+        ),
+        "the failed save says so: {:?}",
+        shell.texts()
+    );
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    shell.click("Try to save again");
+    let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
+    assert_eq!(read(), ticked, "the save holds the tick");
+    // Unsaved typed words and a changed file: the act changes nothing and says why.
+    let typed = format!("{}Words being typed.\n", note_words(&mut shell));
+    set_note(&mut shell, &typed);
+    let changed = read().replace("## What happened", "## What happened\n\nObsidian");
+    std::fs::write(&path, &changed).expect("the outside edit");
+    tick(&mut shell);
+    assert_eq!(read(), changed, "the refused act wrote nothing");
+    let refusal = "The scene “Meet the ferryman” was not unticked in Session 1: Ash on the Road. \
+                   The session note has unsaved words, and its file changed on disk. Choose \
+                   which words to keep in the session note first.";
+    assert!(
+        shown(&mut shell, refusal),
+        "the refusal says why: {:?}",
+        shell.texts()
+    );
 }
 
 /// A template deleted from its menu comes back with the footer's Undo.
@@ -1335,6 +1411,40 @@ fn notes_panel_beside_another_page() {
     assert_ne!(
         after, before,
         "the panel's Undo history stays under the own write"
+    );
+    // A reload of an outside edit ends it: Ctrl+Z after the reload takes back nothing typed
+    // before it.
+    shell.type_text("Typed before the reload.");
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let path = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .map(|note| note.path.clone())
+        })
+        .expect("the open note");
+    let outside = format!(
+        "{}Outside words.\n",
+        std::fs::read_to_string(&path).expect("the note's file")
+    );
+    std::fs::write(&path, &outside).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    let reloaded =
+        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    assert!(
+        reloaded.contains("Typed before the reload.") && reloaded.ends_with("Outside words.\n"),
+        "the panel shows the reloaded note: {reloaded:?}"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default()),
+        reloaded,
+        "a reload ends the panel's Undo history"
     );
     // The DM selects "bell" in the panel. Lookup covers the notes, and the program writes
     // rewards under `Loot and rewards`, after the selection. Lookup closes, the notes come back
@@ -2199,6 +2309,58 @@ fn prep_to_table() {
         Some(crate::encounter_run::Phase::Running)
     );
     capture(&mut shell, "prep-to-table__09-first-turn__1200x800");
+}
+
+/// M0495: the template editor's field is its template's. Words typed and erased in template A
+/// do not come back with Ctrl+Z in template B, even when both hold the same words.
+#[test]
+fn a_template_field_keeps_its_own_text_history() {
+    let mut shell = Shell::new("session-template-history", Seed::Campaign);
+    shell.click("Session");
+    shell.click("Templates");
+    for name in ["Downtime", "Travel"] {
+        shell.click("New template");
+        shell.type_text(name);
+        shell.click("Create template");
+    }
+    let words = |shell: &mut Shell| {
+        shell
+            .update(|root, _, _| root.app.sessions.gv_template())
+            .and_then(|view| view.file.map(|(_, words, ..)| words))
+            .expect("a template of the campaign")
+    };
+    shell.click("id:template-row-Downtime");
+    let downtime = words(&mut shell);
+    shell.click("Template text");
+    shell.press("ctrl-end");
+    shell.type_text("Dusk!");
+    assert!(words(&mut shell).ends_with("Dusk!"), "the words are typed");
+    for _ in 0.."Dusk!".len() {
+        shell.press("backspace");
+    }
+    assert_eq!(words(&mut shell), downtime, "and erased");
+    // The control: Ctrl+Z in Downtime brings back what was erased there. Then it is erased
+    // again, so both templates hold the same words.
+    shell.press("ctrl-z");
+    let back = words(&mut shell);
+    assert_ne!(
+        back, downtime,
+        "Ctrl+Z in Downtime brings back its own erased words"
+    );
+    for _ in 0..back.len() - downtime.len() {
+        shell.press("backspace");
+    }
+    assert_eq!(words(&mut shell), downtime);
+    shell.click("id:template-row-Travel");
+    let travel = words(&mut shell);
+    assert_eq!(travel, downtime, "both templates hold the same words");
+    shell.click("Template text");
+    shell.press("ctrl-z");
+    assert_eq!(
+        words(&mut shell),
+        travel,
+        "n0-template-owner: Ctrl+Z in Travel gave it the words typed in Downtime"
+    );
 }
 
 /// A template whose write failed is what closing would lose: the close prompt names it. Keep
