@@ -445,7 +445,7 @@ fn quick_actions_notices_and_amounts() {
                     tracker: Some("seals".into()),
                     instance: Some("Keyring".into()),
                     add: Some(1),
-                    why: Some("Take seal".into()),
+                    why: Some(format!("Seal {at:04}")),
                     session: Some(uuid::Uuid::from_u128(7)),
                     ..Entry::default()
                 },
@@ -474,7 +474,17 @@ fn quick_actions_notices_and_amounts() {
         "a frame built {built} of 602 rows; three views hold {}",
         3.0 * (view / pitch)
     );
-    // Far down the list, the rows in view are built at their places.
+    // Far down the list, the rows in view are built at their places: other rows than before.
+    let window = shell.size();
+    let in_view = |height| -> Vec<String> {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.starts_with("More actions for Seal "))
+            .filter(|name| shell_bounds_in_view(name, height))
+            .collect()
+    };
+    let first = in_view(window.height);
+    assert!(!first.is_empty(), "the first rows are in view");
     let heading = shell.bounds("Seals history 602").expect("the heading");
     shell.scroll(
         heading.center(),
@@ -488,15 +498,10 @@ fn quick_actions_notices_and_amounts() {
             .is_none_or(|moved| moved.bottom() < px(0.0)),
         "the reader scrolled past the heading"
     );
-    let window = shell.size();
-    let rows: Vec<_> = crate::gui::kit::probe::find_all("More actions for Take seal: Keyring +1")
-        .into_iter()
-        .filter(|row| row.top() >= px(0.0) && row.bottom() <= window.height)
-        .collect();
+    let rows = in_view(window.height);
     assert!(
-        rows.len() > 10,
-        "the rows in view after a long scroll are built: {} in view",
-        rows.len()
+        rows.len() > 10 && rows.iter().all(|name| !first.contains(name)),
+        "the rows in view after a long scroll are built, and they are not the first rows: {rows:?}"
     );
 }
 
@@ -512,4 +517,10 @@ fn trackers_at_the_smallest_window() {
     shell.settle();
     assert_eq!(shell.read(|root| root.app.trackers.due()), 1);
     capture(&mut shell, "trackers__03-trackers-a-notice__960x640");
+}
+
+/// Whether the target `name` was laid out within the window's height.
+fn shell_bounds_in_view(name: &str, height: gpui::Pixels) -> bool {
+    crate::gui::kit::probe::find(name)
+        .is_some_and(|row| row.top() >= px(0.0) && row.bottom() <= height)
 }

@@ -147,8 +147,6 @@ pub(crate) fn render(
             .cloned()
             .unwrap_or(0..FIRST_ROWS);
         let shown = shown.start.min(rows.len())..shown.end.min(rows.len());
-        #[cfg(test)]
-        ROWS_BUILT.with(|built| built.set(built.get() + shown.len()));
         let built: Vec<AnyElement> = rows[shown.clone()]
             .iter()
             .map(|row| history_row(row, id, played, window, cx))
@@ -241,6 +239,8 @@ fn history_row(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    #[cfg(test)]
+    ROWS_BUILT.with(|built| built.set(built.get() + 1));
     let c = colors();
     let removable = row.entry.session != played;
     let entry = row.entry.clone();
