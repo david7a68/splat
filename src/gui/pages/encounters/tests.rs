@@ -279,6 +279,14 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     );
     shell.press("escape");
     assert!(!shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)));
+    // So does the close prompt, the window's own modal.
+    shell.update(|root, _, _| root.app.confirm_close = true);
+    shell.press("ctrl-s");
+    assert!(
+        shell.read(|root| root.app.encounters.encounter_dirty()),
+        "Ctrl+S under the close prompt saves nothing"
+    );
+    shell.update(|root, _, _| root.app.confirm_close = false);
     // Ctrl+S saves it.
     shell.press("ctrl-s");
     assert!(
