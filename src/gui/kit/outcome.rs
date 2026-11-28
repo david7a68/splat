@@ -113,11 +113,12 @@ impl RenderOnce for Message {
         let (icon, color) = self.tone.parts();
         let ty = if self.small { Type::Small } else { Type::Body };
         let text = super::target(
-            div()
-                .ty(ty)
-                .text_color(colors().text)
-                .min_w_0()
-                .child(self.words.clone()),
+            {
+                let words = div().ty(ty).text_color(colors().text).min_w_0();
+                #[cfg(test)]
+                let words = super::shown_text(words, &self.words);
+                words.child(self.words.clone())
+            },
             self.words,
         );
         let band = actions_band(self.actions, self.destructive);

@@ -1,7 +1,7 @@
 //! Campaign → Packages: the
 //! save row of the package choices, the issues, then the package list beside the chosen
 //! package's entries (or `Needed by your entries`), and the page's footer.
-use crate::campaign_content::view::{Ready, SaveBar};
+use crate::campaign_content::view::{APPLY_HINT, Ready, Review, SaveBar};
 use crate::gui::kit::{self, Button, Checkbox, Message, Pane, Row, Section, TextField, Tone};
 use crate::gui::pages::settings;
 use crate::gui::theme::{Density, L, LIST_MEASURE, M, S, Type, XS, colors};
@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::*, px,
 };
+use gpui_component::scroll::ScrollableElement;
 
 fn id(prefix: &str, uuid: uuid::Uuid) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{uuid}")))
@@ -129,6 +130,7 @@ pub(super) fn render(
                 .child(kit::text(Type::Body, c.text, "Loading campaign content…")),
         );
     } else {
+        column = column.children(review(root, &active, cx));
         column = column.children(issues(root, &active, cx));
         if root.app.campaign_content.save_bar().is_some() {
             column = column.child(kit::rule()).child(lists(root, &active, cx));
@@ -412,6 +414,156 @@ fn save_bar(
     column.into_any_element()
 }
 
+/// The most rows the review shows whole; a longer one builds only the rows in view.
+const SHORT_REVIEW: usize = 6;
+
+#[cfg(test)]
+thread_local! {
+    /// How many review rows were built (tests).
+    pub(super) static REVIEW_ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One row of the review: a box for a change that can apply, or its words and why it cannot.
+fn review_row(
+    rows: &crate::campaign_content::view::ReviewRows,
+    at: usize,
+    entity: &gpui::Entity<SplatRoot>,
+) -> AnyElement {
+    #[cfg(test)]
+    REVIEW_ROWS_BUILT.with(|built| built.set(built.get() + 1));
+    let row = &rows.rows[at];
+    let element = match &row.blocked {
+        Some(reason) => kit::text(
+            Type::Small,
+            colors().muted,
+            format!("{}. Not available: {reason}", row.words),
+        )
+        .into_any_element(),
+        None => {
+            let (key, chosen, entity) = (row.key.clone(), row.chosen, entity.clone());
+            Checkbox::new(("content-review", at), row.words.clone(), chosen)
+                .on_click(move |_, _, cx| {
+                    entity.update(cx, |root, cx| {
+                        root.app.campaign_content.choose_change(&key, !chosen);
+                        cx.notify();
+                    });
+                })
+                .into_any_element()
+        }
+    };
+    div().pb(XS).child(element).into_any_element()
+}
+
+/// `Campaign package: changes to review` (`reconcile_section`): each change the check found, a box
+/// to tick it (or why it is not available), and `Apply N changes`. Nothing moves until the DM
+/// applies; while the Apply runs, its progress stands in their place.
+fn review(
+    root: &mut SplatRoot,
+    active: &crate::persistence::Campaign,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let c = colors();
+    let (rows, apply, refusal) = match root.app.campaign_content.review()? {
+        Review::Applying => {
+            return Some(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(S)
+                    .py(XS)
+                    .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
+                    .child(kit::text(
+                        Type::Body,
+                        c.text,
+                        "Applying changes to the campaign package…",
+                    ))
+                    .into_any_element(),
+            );
+        }
+        Review::List {
+            rows,
+            apply,
+            refusal,
+        } => (rows, apply, refusal),
+    };
+    // A short review shows every row; a long one builds only the rows in view, at their own
+    // heights, in a list as high as the short one may grow.
+    let entity = cx.entity();
+    let list = if rows.rows.len() <= SHORT_REVIEW {
+        div()
+            .flex()
+            .flex_col()
+            .children((0..rows.rows.len()).map(|at| review_row(&rows, at, &entity)))
+            .into_any_element()
+    } else {
+        // A tick words the rows again but moves none: the list and its scroll stay.
+        let same = |made: &crate::campaign_content::view::ReviewRows| {
+            std::ptr::eq(made, &*rows)
+                || (made.rows.len() == rows.rows.len()
+                    && made
+                        .rows
+                        .iter()
+                        .zip(&rows.rows)
+                        .all(|(a, b)| a.key == b.key && a.blocked == b.blocked))
+        };
+        let state = match &mut root.pages.campaigns.review_list {
+            Some((made, state)) if same(made) => {
+                *made = rows.clone();
+                state.clone()
+            }
+            _ => {
+                let state =
+                    gpui::ListState::new(rows.rows.len(), gpui::ListAlignment::Top, px(110.0));
+                root.pages.campaigns.review_list = Some((rows.clone(), state.clone()));
+                state
+            }
+        };
+        let shown = rows.clone();
+        div()
+            .h(px(220.0))
+            .child(kit::virtual_list::measured_column(
+                "content-review-rows",
+                &state,
+                move |at, _, _| review_row(&shown, at, &entity),
+            ))
+            .into_any_element()
+    };
+    let applied = active.clone();
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(XS)
+            .pb(S)
+            .child(kit::heading(
+                kit::Heading::Section("Campaign package: changes to review"),
+                true,
+            ))
+            .child(
+                div()
+                    .id("content-review-list")
+                    .max_h(px(220.0))
+                    .overflow_y_scrollbar()
+                    .child(list),
+            )
+            .child(
+                div().flex().child(
+                    Button::secondary("content-review-apply", apply)
+                        .density(Density::Read)
+                        .hint(APPLY_HINT)
+                        .blocked(refusal)
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            let crate::gui::SplatRoot { app, ctx, .. } = root;
+                            app.campaign_content
+                                .apply_changes(ctx, &app.campaigns, &applied);
+                            cx.notify();
+                        })),
+                ),
+            )
+            .into_any_element(),
+    )
+}
+
 /// The Campaign.md flags, the errors and missing dependencies, under one caret heading.
 fn issues(
     root: &mut SplatRoot,
@@ -454,10 +606,11 @@ fn issues(
     if issues.errors.is_empty() && issues.flags.is_empty() {
         return None;
     }
-    let open = root.pages.campaigns.issues_open;
+    let flagged = !issues.flags.is_empty();
+    let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
     let mut section = Section::new("content-issues", issues.heading.clone(), open).on_toggle(
-        cx.listener(|root, open: &bool, _, cx| {
-            root.pages.campaigns.issues_open = *open;
+        cx.listener(move |root, open: &bool, _, cx| {
+            root.pages.campaigns.issues_open[usize::from(flagged)] = Some(*open);
             cx.notify();
         }),
     );
@@ -728,17 +881,17 @@ fn package_column(
                 cx.notify();
             })),
     );
-    let rows = root.app.campaign_content.entry_rows();
-    let count = rows.len();
-    let rows = std::rc::Rc::new(rows);
+    let ids = root.app.campaign_content.entry_ids();
+    let count = ids.len();
     let list = gpui::uniform_list(
         ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
         count,
-        cx.processor(move |_root, range: std::ops::Range<usize>, _, cx| {
+        cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
             let c = colors();
             range
-                .map(|at| {
-                    let row = &rows[at];
+                .filter_map(|at| root.app.campaign_content.entry_row(ids[at]))
+                .map(|row| {
+                    let row = &row;
                     let (entry, checked) = (row.id, row.checked);
                     let mut check = Checkbox::new(id("content-entry", entry), "", checked)
                         .name(format!("Use {}", row.name));
