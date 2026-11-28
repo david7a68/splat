@@ -514,6 +514,34 @@ impl Shell {
         self.settle();
     }
 
+    /// Press the right button (down and up) on the middle of the target `name`, scrolled into
+    /// view first as `click` does, then settle: a right-click that opens a row's menu.
+    pub(crate) fn right_click(&mut self, name: &str) {
+        let at = self.scroll_into_view(name);
+        for input in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+        ] {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(input, cx);
+                })
+                .expect("the window");
+            self.settle();
+        }
+    }
+
     /// Let go of the left button at `at` (the end of `hold_and_move`), then settle.
     pub(crate) fn release(&mut self, at: Point<Pixels>) {
         let input = PlatformInput::MouseUp(MouseUpEvent {

@@ -8,7 +8,7 @@ use crate::gui::theme::{Density, L, S, Type, XL, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR, parts};
 use splat_encounters_ui::encounters::model::{ChangeEdit, ChangesOf};
@@ -29,6 +29,9 @@ pub struct LootState {
     reason: Option<String>,
     /// A creature's lines as typed (spaces and empty rows kept until they change the loot).
     cell: Option<Vec<String>>,
+    /// The suggestion the arrow keys chose, by the line it adds: Enter adds it (egui's
+    /// `suggestion_rows`). Typing lets go of it.
+    highlight: Option<String>,
 }
 
 /// Whose loot a list edits.
@@ -479,6 +482,7 @@ fn add_row(
                         } else {
                             lines.push(line);
                             state.add.clear();
+                            state.highlight = None;
                             state.reason = None;
                             state.removed = None;
                         }
@@ -505,11 +509,54 @@ fn add_row(
                 .entry(field_key.clone())
                 .or_default();
             state.add = words.to_owned();
+            state.highlight = None;
             state.reason = None;
             cx.notify();
         }),
     )
-    .on_enter(super::editor::on_key(cx, adder(None, true)));
+    // Enter adds the suggestion the arrows chose, else the typed words. A choice that a
+    // refresh took away adds nothing: the words stay and the choice goes, so the DM sees what
+    // the next Enter adds.
+    .on_enter(super::editor::on_key(cx, {
+        let (key, adder) = (key.to_owned(), adder.clone());
+        move |root: &mut SplatRoot| match chosen(root, &key) {
+            Some(line) => adder(Some(line), false)(root),
+            None if lost_choice(root, &key) => {}
+            None => adder(None, true)(root),
+        }
+    }))
+    // Escape lets go of the chosen suggestion first, then clears the words.
+    .on_escape(super::editor::on_key(cx, {
+        let key = key.to_owned();
+        move |root: &mut SplatRoot| {
+            let state = root.pages.encounters.loot.entry(key.clone()).or_default();
+            if state.highlight.take().is_none() {
+                state.add.clear();
+            }
+        }
+    }));
+    // Down and Up choose a suggestion while there are some; else the field keeps the keys.
+    let keys_key = key.to_owned();
+    let field = div()
+        .flex_1()
+        .min_w(px(120.0))
+        .capture_key_down(cx.listener(
+            move |root: &mut SplatRoot, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let down = match event.keystroke.key.as_str() {
+                    "down" => true,
+                    "up" => false,
+                    _ => return,
+                };
+                if step(root, &keys_key, down) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            },
+        ))
+        .child(field);
     let menu = table_menu(
         ElementId::Name(format!("loot-roll:{key}").into()),
         ROLL_MENU,
@@ -524,40 +571,23 @@ fn add_row(
             .flex_row()
             .items_center()
             .gap(S)
-            .child(div().flex_1().min_w(px(120.0)).child(field))
+            .child(field)
             .child(menu),
     );
     if let Some(sources) = sources.filter(|_| !typed.is_empty()) {
-        let (tables, items) = loot_editor::matching(sources, &typed);
+        let (tables, items) = suggestions(sources, &typed);
         let mut found = div().flex().flex_col();
-        if !tables.is_empty() {
-            found = found.child(kit::label("Roll tables", 0));
-            for table in tables {
-                let title = if times == 1 {
-                    table.key.clone()
-                } else {
-                    format!("{times} × {}", table.key)
-                };
-                let detail = table
-                    .fault()
-                    .unwrap_or_else(|| format!("{} · {}", table.dice, table.path));
-                found = found.child(suggestion(
-                    format!("loot-suggest-table:{key}:{}", table.key),
-                    title,
-                    detail,
-                    adder(Some(roll(table.key.clone())), false),
-                    cx,
-                ));
+        for (label, kind, rows) in [("Roll tables", "table", tables), ("Items", "item", items)] {
+            if rows.is_empty() {
+                continue;
             }
-        }
-        if !items.is_empty() {
-            found = found.child(kit::label("Items", 0));
-            for item in items {
+            found = found.child(kit::label(label, 0));
+            for row in rows {
+                let chosen = state.highlight.as_deref() == Some(row.line.as_str());
                 found = found.child(suggestion(
-                    format!("loot-suggest-item:{key}:{}", item.link),
-                    item.name.clone(),
-                    item.detail.clone(),
-                    adder(Some(item.link.clone()), false),
+                    format!("loot-suggest-{kind}:{key}:{}", row.id),
+                    (row.title, row.detail, chosen),
+                    adder(Some(row.line), false),
                     cx,
                 ));
             }
@@ -576,19 +606,132 @@ fn add_row(
     block
 }
 
-/// One suggestion under the add field: its title and detail; a press adds it.
-fn suggestion(
+/// One suggestion under the add field: the line it adds, its title and detail, and the
+/// identity of its row.
+struct Suggestion {
     id: String,
+    line: String,
     title: String,
     detail: String,
+}
+
+/// The suggestions for the typed words: the matching roll tables, then the items
+/// (`loot_editor::matching`). The rows and the arrow keys both read them.
+fn suggestions(sources: &Sources, typed: &str) -> (Vec<Suggestion>, Vec<Suggestion>) {
+    let (tables, items) = loot_editor::matching(sources, typed);
+    let times = loot_editor::typed_times(typed);
+    let tables = tables
+        .into_iter()
+        .map(|table| Suggestion {
+            id: table.key.clone(),
+            line: Loot::Roll {
+                times,
+                key: table.key.clone(),
+            }
+            .line(),
+            title: if times == 1 {
+                table.key.clone()
+            } else {
+                format!("{times} × {}", table.key)
+            },
+            detail: table
+                .fault()
+                .unwrap_or_else(|| format!("{} · {}", table.dice, table.path)),
+        })
+        .collect();
+    let items = items
+        .into_iter()
+        .map(|item| Suggestion {
+            id: item.link.clone(),
+            line: item.link.clone(),
+            title: item.name.clone(),
+            detail: item.detail.clone(),
+        })
+        .collect();
+    (tables, items)
+}
+
+/// The lines the list `key`'s suggestions add now, in their order.
+fn suggested_lines(root: &SplatRoot, key: &str) -> Vec<String> {
+    let typed = root
+        .pages
+        .encounters
+        .loot
+        .get(key)
+        .map(|state| state.add.trim().to_owned())
+        .unwrap_or_default();
+    match sources(root).filter(|_| !typed.is_empty()) {
+        Some(sources) => {
+            let (tables, items) = suggestions(&sources, &typed);
+            tables
+                .into_iter()
+                .chain(items)
+                .map(|row| row.line)
+                .collect()
+        }
+        None => Vec::new(),
+    }
+}
+
+/// The suggestion the arrows chose, while it is still offered.
+fn chosen(root: &SplatRoot, key: &str) -> Option<String> {
+    let highlight = root.pages.encounters.loot.get(key)?.highlight.clone()?;
+    suggested_lines(root, key)
+        .contains(&highlight)
+        .then_some(highlight)
+}
+
+/// Whether the list `key` had a choice that is no longer offered; it lets go of it.
+fn lost_choice(root: &mut SplatRoot, key: &str) -> bool {
+    root.pages
+        .encounters
+        .loot
+        .get_mut(key)
+        .and_then(|state| state.highlight.take())
+        .is_some()
+}
+
+/// Down or Up in the add field: the next or the previous suggestion, found by the one chosen
+/// now; Up from the first lets go of it. False when there are no suggestions.
+fn step(root: &mut SplatRoot, key: &str, down: bool) -> bool {
+    let lines = suggested_lines(root, key);
+    if lines.is_empty() {
+        return false;
+    }
+    let state = root
+        .pages
+        .encounters
+        .loot
+        .entry(key.to_owned())
+        .or_default();
+    let at = state
+        .highlight
+        .as_ref()
+        .and_then(|line| lines.iter().position(|shown| shown == line));
+    let next = if down {
+        Some(at.map_or(0, |at| (at + 1).min(lines.len() - 1)))
+    } else {
+        at.and_then(|at| at.checked_sub(1))
+    };
+    state.highlight = next.map(|at| lines[at].clone());
+    true
+}
+
+/// One suggestion under the add field: its title and detail, lit while the arrows chose it; a
+/// press adds it.
+fn suggestion(
+    id: String,
+    (title, detail, chosen): (String, String, bool),
     act: impl Fn(&mut SplatRoot) + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
     let name = title.clone();
-    kit::target(
+    let id = ElementId::Name(id.into());
+    let id_name = kit::button::element_name(&id);
+    let row = kit::target(
         div()
-            .id(ElementId::Name(id.into()))
+            .id(id)
             .flex()
             .flex_row()
             .items_baseline()
@@ -597,6 +740,7 @@ fn suggestion(
             .min_h(Density::Read.control())
             .rounded(crate::gui::theme::RADIUS_CONTROL)
             .cursor_pointer()
+            .when(chosen, |row| row.bg(c.selected))
             .hover(|row| row.bg(c.hover))
             .child(kit::text(Type::Body, c.text, title))
             .child(kit::text(Type::Small, c.muted, detail))
@@ -605,5 +749,7 @@ fn suggestion(
                 cx.notify();
             })),
         name,
-    )
+    );
+    // Its id names it too, so a test finds a row by what it adds.
+    kit::target(row, id_name)
 }

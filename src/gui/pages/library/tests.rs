@@ -917,6 +917,31 @@ fn creature_filter() {
     shell.click("Remove filter Habitat: Underdark");
     assert_eq!(list_heading(&mut shell), (None, 336));
 
+    // The facts open again as the DM left them (egui's menu kept them): Type is open.
+    shell.click("Filter creatures");
+    assert!(
+        shell.bounds("Filter Type: Aberration").is_some(),
+        "Type is still open"
+    );
+    // Escape closes one level: the last opened fact, then the next, then the menu.
+    shell.click("Challenge");
+    assert!(shell.bounds("Lowest CR 17").is_some());
+    shell.press("escape");
+    assert!(
+        shell.bounds("Lowest CR 17").is_none() && shell.bounds("Filter Type: Aberration").is_some(),
+        "the first Escape closes Challenge only"
+    );
+    shell.press("escape");
+    assert!(
+        shell.bounds("Filter Type: Aberration").is_none() && shell.bounds("Habitat").is_some(),
+        "the second Escape closes Type, and the menu stays"
+    );
+    shell.press("escape");
+    assert!(
+        shell.bounds("Habitat").is_none(),
+        "the third closes the menu"
+    );
+
     // The challenge: a lowest bound is a chip of its own; a second press removes it.
     shell.click("Filter creatures");
     shell.click("Challenge");
@@ -946,6 +971,41 @@ fn creature_filter() {
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
     assert!(shell.bounds("Filter creatures").is_some());
     shell.capture("creature-filter__02-search-terms__1200x800");
+
+    // A fact the scope's creatures lack is not in the menu, and Escape does not close it: the
+    // first Escape closes the menu, and the fact is open again in a scope that has it.
+    let mut campaign = Shell::new("creature-filter", Seed::Campaign);
+    library(&mut campaign);
+    scope(&mut campaign, "Can use");
+    campaign.click("Creatures");
+    campaign.click("Filter creatures");
+    campaign.click("Habitat");
+    assert!(campaign.bounds("Filter Habitat: Any").is_some());
+    campaign.click("Filter creatures");
+    scope(&mut campaign, "Ashen Marches");
+    if campaign.bounds("Filter creatures").is_none() {
+        campaign.click("Creatures");
+    }
+    campaign.click("Filter creatures");
+    assert!(
+        campaign.bounds("Habitat").is_none() && campaign.bounds("Type").is_some(),
+        "the package's creatures have no habitat: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    campaign.press("escape");
+    assert!(
+        campaign.bounds("Type").is_none(),
+        "one Escape closes the menu"
+    );
+    scope(&mut campaign, "Can use");
+    if campaign.bounds("Filter creatures").is_none() {
+        campaign.click("Creatures");
+    }
+    campaign.click("Filter creatures");
+    assert!(
+        campaign.bounds("Filter Habitat: Any").is_some(),
+        "Habitat is still open where the creatures have it"
+    );
 }
 
 /// Scenario `reader-tables`, step 01: a homebrewer makes a rule in the campaign with New entry,

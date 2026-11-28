@@ -65,7 +65,47 @@ pub(crate) fn render_strip(
         }
     }
     line = line.child(div().flex_1());
-    // Back to run first, then Next turn, as in egui.
+    // egui's strip ran from its right edge: Next turn, Back to run, Not saved, Sync stopped, a
+    // sync error, a conflict. Left to right that is the reverse.
+    if let Some(name) = &strip.conflict {
+        let full = format!("Sync conflict: {name}");
+        line = line.child(
+            kit::status_link(
+                "run-strip-conflict",
+                kit::Status::new(icons::WARN, full.clone(), c.sync.conflict),
+            )
+            .hint(full)
+            .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                if let Some(run) = root.app.encounters.run_mut() {
+                    run.review_conflict();
+                }
+                root.show_page(Page::Run, cx);
+            })),
+        );
+    }
+    if let Some(name) = strip
+        .sync_error
+        .as_ref()
+        .filter(|_| !strip.sync_stopped && strip.conflict.is_none())
+    {
+        line = line.child(kit::status(&kit::Status::new(
+            icons::ERROR,
+            format!("Sync error: {name}"),
+            c.result.error,
+        )));
+    }
+    // The rail says `Sync stopped` on every page, as a link to Party; the strip does not say
+    // it again.
+    if strip.sync_stopped && !root.app.party.sync_stopped {
+        line = line.child(kit::status(&super::status(&party::SyncStopped::rail())));
+    }
+    if strip.not_saved {
+        line = line.child(kit::status(&kit::Status::new(
+            icons::ERROR,
+            "Not saved",
+            c.document.invalid,
+        )));
+    }
     line = line.child(
         kit::Button::secondary("run-strip-back", "Back to run")
             .density(Density::Read)
@@ -87,45 +127,6 @@ pub(crate) fn render_strip(
                         .after_a_step_back_to_note(root.app.notes_gave_way);
                     cx.notify();
                 })),
-        );
-    }
-    if strip.not_saved {
-        line = line.child(kit::status(&kit::Status::new(
-            icons::ERROR,
-            "Not saved",
-            c.document.invalid,
-        )));
-    }
-    // The rail says `Sync stopped` on every page, as a link to Party; the strip does not say
-    // it again.
-    if strip.sync_stopped && !root.app.party.sync_stopped {
-        line = line.child(kit::status(&super::status(&party::SyncStopped::rail())));
-    }
-    if let Some(name) = strip
-        .sync_error
-        .as_ref()
-        .filter(|_| !strip.sync_stopped && strip.conflict.is_none())
-    {
-        line = line.child(kit::status(&kit::Status::new(
-            icons::ERROR,
-            format!("Sync error: {name}"),
-            c.result.error,
-        )));
-    }
-    if let Some(name) = &strip.conflict {
-        let full = format!("Sync conflict: {name}");
-        line = line.child(
-            kit::status_link(
-                "run-strip-conflict",
-                kit::Status::new(icons::WARN, full.clone(), c.sync.conflict),
-            )
-            .hint(full)
-            .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.review_conflict();
-                }
-                root.show_page(Page::Run, cx);
-            })),
         );
     }
     line.into_any_element()

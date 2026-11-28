@@ -162,7 +162,8 @@ pub fn link_label(link: &RollLink) -> &str {
 
 /// What a press on this number does, in words, for hover.
 pub fn hint(link: &RollLink) -> String {
-    let keys = " Shift: advantage. Ctrl: disadvantage. Right-click or Shift+F10 for more.";
+    // No right-click menu yet (docs/design-system.md, Known gaps): the hover promises none.
+    let keys = " Shift: advantage. Ctrl: disadvantage.";
     match link {
         RollLink::D20 {
             what, bonus, label, ..
@@ -1410,6 +1411,11 @@ mod tests {
             "+4 · 1d6+3 slashing, 1d6 fire"
         );
         assert_eq!(with_changes(&sickle, (0, 0)), sickle);
+        // The hover names the keys a press reads, and no menu that does not exist.
+        assert_eq!(
+            hint(&sickle),
+            "Roll 1d20 + 3: Scorching Sickle attack and damage. Shift: advantage. Ctrl: disadvantage."
+        );
         // `make` rolls the same: the bonus, and the damage change on the first part.
         let mut random = Random::controlled([10, 1, 1]);
         let outcome = make("Guard", &sickle, Mode::Normal, (1, 1), None, &mut random).unwrap();

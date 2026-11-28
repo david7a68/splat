@@ -114,9 +114,12 @@ pub(super) fn render(
     let head = head(&view, (roster_width, content, narrow), focus_name, cx);
     let body: AnyElement = match (roster, add, view.reading) {
         (Some(roster), Some(add), false) => {
+            super::common::scroll_owner(root, false, view.draft.as_u128());
+            let roster_scroll = root.pages.encounters.roster_scroll.clone();
             let roster_column = roster_column(root, &view, &roster, owned, !narrow, window, cx);
             let roster_pane = kit::Pane::new(("encounter-roster", view.draft.as_u128() as u64))
                 .flush()
+                .scroll(&roster_scroll)
                 .child(roster_column);
             let side: AnyElement = match &creature {
                 Some(creature) => super::creature::pane(creature, cx),
@@ -598,6 +601,7 @@ fn roster_column(
     if let Some(owned) = owned {
         column = column.child(owned_groups(root, owned, cx));
     }
+    super::common::reveal_drawn(root);
     kit::scroll_column(
         ElementId::Name(format!("encounter-roster-scroll:{}", view.draft).into()),
         column.max_w(LIST_MEASURE),
@@ -949,7 +953,7 @@ fn roster_row(
                 )
                 .small()
                 .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                    root.app.encounters.toggle_row(&open);
+                    super::common::toggle_row(root, &open);
                     cx.notify();
                 })),
             );
@@ -971,7 +975,7 @@ fn roster_row(
         kit::MenuItem::new("Edit").on_click({
             let key = key.clone();
             cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                root.app.encounters.toggle_row(&key);
+                super::common::toggle_row(root, &key);
                 cx.notify();
             })
         }),
@@ -1025,7 +1029,7 @@ fn roster_row(
             .density(Density::Read)
             .selected(row.open)
             .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                root.app.encounters.toggle_row(&toggle);
+                super::common::toggle_row(root, &toggle);
                 cx.notify();
             }))
             .into_any_element()
@@ -1065,24 +1069,20 @@ fn roster_row(
                     )),
             ),
     );
+    let this = ChangesOf::Row(key.clone());
     if let Some(form) = &row.form {
-        block = block.child(row_form(root, view, row, form, cx));
-        if let Some(changes) = root
-            .app
-            .encounters
-            .changes_form(&ChangesOf::Row(key.clone()))
-        {
-            block = block.child(changes::form(
-                root,
-                ChangesOf::Row(key.clone()),
-                changes,
-                cx,
-            ));
+        let mut fields = div()
+            .flex()
+            .flex_col()
+            .child(row_form(root, view, row, form, cx));
+        if let Some(changes) = root.app.encounters.changes_form(&this) {
+            fields = fields.child(changes::form(root, this.clone(), changes, cx));
         }
+        block = block.child(super::common::revealed_form(root, &this, fields));
     } else if row.open && row.missing.is_some() && row.repair.is_none() {
         let count = root.app.encounters.missing_rows(&key);
         let replaced = key.clone();
-        block = block.child(changes::replacement(
+        let picker = changes::replacement(
             root,
             &key,
             count,
@@ -1092,7 +1092,8 @@ fn roster_row(
                 root.pages.encounters.replacing.remove(&replaced);
             },
             cx,
-        ));
+        );
+        block = block.child(super::common::revealed_form(root, &this, picker));
     }
     block.child(kit::rule())
 }
@@ -1446,12 +1447,27 @@ fn npc_words(detail: &str) -> Option<String> {
 }
 
 /// The width of a result's stats line without its package: the cells and an NPC's words.
-fn stats_width(window: &Window, detail: &str) -> Pixels {
-    let cells = STAT_CELLS
-        .iter()
-        .map(|(_, width)| *width)
+fn stats_width(window: &Window, detail: &str, hp_missing: bool) -> Pixels {
+    let small = |words: &str| kit::measure::width(window, Type::Small, words);
+    // Each cell as `stat_cells` draws it: its widest value and gap, or its words and `S` when
+    // they are longer; a status its mark, `XS` and its word.
+    let status =
+        kit::measure::icon_width(window, Type::Small, icons::WARN) + XS + small(HP_NOT_SET);
+    let cells = stat_parts(detail, hp_missing)
+        .into_iter()
+        .map(|(cell, least)| match cell {
+            StatCell::Empty => least,
+            StatCell::Words(words) => least.max(small(words) + S),
+            StatCell::HpNotSet => least.max(status),
+        })
         .fold(px(0.0), |sum, width| sum + width);
+    let extra = if hp_missing && !detail.contains(HP_NOT_SET) {
+        status
+    } else {
+        px(0.0)
+    };
     cells
+        + extra
         + npc_words(detail).map_or(px(0.0), |npc| {
             XS + kit::measure::width(window, Type::Small, &npc)
         })
@@ -1480,7 +1496,7 @@ pub(super) fn results_columns(
                             kit::measure::width(window, Type::Small, why) + Type::Small.size() + XS
                         }
                         None => {
-                            stats_width(window, &row.detail)
+                            stats_width(window, &row.detail, row.hp_missing)
                                 + row.source.as_deref().map_or(px(0.0), |source| {
                                     XS + kit::measure::width(window, Type::Small, source)
                                 })
@@ -1646,7 +1662,7 @@ fn result_row(
             // The package only whole: a cut name says nothing, and Read always shows it.
             let source = row.source.clone().filter(|source| {
                 !columns.wrapped
-                    || stats_width(window, &row.detail)
+                    || stats_width(window, &row.detail, row.hp_missing)
                         + XS
                         + kit::measure::width(window, Type::Small, source)
                         <= columns.facts
@@ -1697,11 +1713,13 @@ fn result_row(
         }
         action.into_any_element()
     };
+    // Never wider than the row: a long name ends in `…` at the list's edge (egui's `one_line`).
     let facts = div()
         .flex()
         .flex_col()
         .flex_none()
         .w(columns.facts)
+        .max_w_full()
         .min_w_0()
         .child(div().flex().min_w_0().child(name_link(row, cx)))
         .child(detail);
@@ -1742,11 +1760,10 @@ fn name_link(row: &ResultRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             .cursor_pointer()
             .ty(Type::Body)
             .text_color(c.text)
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .text_ellipsis()
             .hover(|style| style.underline())
-            .child(row.name.clone())
+            // The words in a box of their own that may shrink, so a long name ends in `…`
+            // (egui's `one_line`) where a flex item's words would only be clipped.
+            .child(div().min_w_0().truncate().child(row.name.clone()))
             .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
                 root.app.encounters.peek = Some(peek);
                 cx.notify();
@@ -1769,9 +1786,18 @@ fn result_height(status: bool, wrapped: bool) -> Pixels {
     height
 }
 
-/// A result's stats, each in its own cell (`detail_columns`): CR, HP and AC.
-pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
-    let c = colors();
+const HP_NOT_SET: &str = "HP not set";
+
+/// What one stat cell shows.
+enum StatCell<'a> {
+    Empty,
+    Words(&'a str),
+    HpNotSet,
+}
+
+/// A result's stat cells (`detail_columns`): CR (or a party copy's word), HP and AC, each with
+/// the least width it keeps. Drawing (`stat_cells`) and fitting (`stats_width`) read them.
+fn stat_parts(detail: &str, hp_missing: bool) -> Vec<(StatCell<'_>, Pixels)> {
     let parts: Vec<&str> = detail.split(" · ").collect();
     let other = parts
         .iter()
@@ -1781,30 +1807,52 @@ pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
                 .any(|prefix| part.starts_with(prefix))
         })
         .copied();
+    STAT_CELLS
+        .iter()
+        .map(|(prefix, width)| {
+            let part = parts
+                .iter()
+                .find(|part| part.starts_with(prefix))
+                .copied()
+                .or(other.filter(|_| *prefix == "CR "));
+            let cell = match part {
+                Some(part) if hp_missing && part.contains(HP_NOT_SET) => StatCell::HpNotSet,
+                Some(part) => StatCell::Words(part),
+                None => StatCell::Empty,
+            };
+            (cell, *width)
+        })
+        .collect()
+}
+
+/// A result's stats, each in its own cell (`detail_columns`): CR, HP and AC.
+pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
+    let c = colors();
     let mut cells = Vec::new();
-    for (prefix, width) in STAT_CELLS {
-        let part = parts
-            .iter()
-            .find(|part| part.starts_with(prefix))
-            .copied()
-            .or(other.filter(|_| prefix == "CR "));
-        let cell = div().w(width).flex_none();
+    for (part, least) in stat_parts(detail, hp_missing) {
+        // At least its widest value and gap: a longer word (a party copy's) widens it, `S`
+        // before the next cell, as egui's cell grew to hold it (`stats_width` fits the same).
+        let cell = div().min_w(least).flex_none();
         cells.push(match part {
-            Some(part) if hp_missing && part.contains("HP not set") => cell.child(kit::status(
-                &kit::Status::new(icons::WARN, "HP not set", c.result.warning),
-            )),
-            Some(part) => {
+            StatCell::HpNotSet => cell.child(kit::status(&kit::Status::new(
+                icons::WARN,
+                HP_NOT_SET,
+                c.result.warning,
+            ))),
+            StatCell::Words(part) => {
+                let words = div().pr(S).child(part.to_owned());
+                // Tests read each cell's words where they are laid out (`Shell::texts`).
                 #[cfg(test)]
-                let cell = kit::shown_text(cell, part);
-                cell.child(part.to_owned())
+                let words = kit::shown_text(words, part);
+                cell.child(words)
             }
-            None => cell,
+            StatCell::Empty => cell,
         });
     }
-    if hp_missing && !detail.contains("HP not set") {
+    if hp_missing && !detail.contains(HP_NOT_SET) {
         cells.push(div().child(kit::status(&kit::Status::new(
             icons::WARN,
-            "HP not set",
+            HP_NOT_SET,
             c.result.warning,
         ))));
     }

@@ -38,6 +38,19 @@ type OnChange = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
 /// The menu's width: room for a value and its count, and for the challenge ratings, which wrap.
 const MENU_WIDTH: gpui::Pixels = px(280.0);
 
+/// Each bar's open facts, in the order they opened, by the bar's id. They stay as the DM left
+/// them when the menu closes and opens again, as egui's menu memory kept them.
+#[derive(Default)]
+struct OpenFacts(std::collections::HashMap<ElementId, Vec<Facet>>);
+
+impl gpui::Global for OpenFacts {}
+
+fn open_facts(id: &ElementId, cx: &App) -> Vec<Facet> {
+    cx.try_global::<OpenFacts>()
+        .and_then(|facts| facts.0.get(id).cloned())
+        .unwrap_or_default()
+}
+
 #[derive(IntoElement)]
 pub struct FilterBar {
     id: ElementId,
@@ -119,7 +132,30 @@ impl RenderOnce for FilterBar {
         .selected(count > 0)
         .name("Filter creatures");
         let menu = match &self.choices {
-            Some(choices) => menu(&self.id, filter, choices, &self.on_change, window, cx),
+            Some(choices) => {
+                // Escape closes the last opened fact that the menu shows first, then the menu
+                // (egui's `menu_submenus`). A fact these creatures lack is not drawn: it keeps
+                // its state for a scope that has it.
+                let bar = self.id.clone();
+                let shown: Vec<Facet> = choices.keys().copied().collect();
+                super::menu::on_inner_escape(
+                    &Self::menu_id(&self.id),
+                    move |_, cx| {
+                        let Some(open) = cx.default_global::<OpenFacts>().0.get_mut(&bar) else {
+                            return false;
+                        };
+                        match open.iter().rposition(|facet| shown.contains(facet)) {
+                            Some(at) => {
+                                open.remove(at);
+                                true
+                            }
+                            None => false,
+                        }
+                    },
+                    cx,
+                );
+                menu(&self.id, filter, choices, &self.on_change, window, cx)
+            }
             None => div().into_any_element(),
         };
         let mut bar = div()
@@ -179,15 +215,14 @@ fn menu(
             .into_any_element();
     }
     // The open facts, in the order they opened.
-    let open = window.use_keyed_state(child(id, "open"), cx, |_, _| Vec::<Facet>::new());
-    let opened = open.read(cx).clone();
+    let opened = open_facts(id, cx);
     let mut rows = div().flex().flex_col().w(MENU_WIDTH);
     for facet in Facet::ALL {
         let Some(values) = choices.get(&facet) else {
             continue;
         };
         let here = opened.contains(&facet);
-        let toggle = open.clone();
+        let bar = id.clone();
         let word: SharedString = facet_word(filter, facet).into();
         let row =
             div()
@@ -216,13 +251,16 @@ fn menu(
                     SharedString::new_static(if here { icons::DOWN } else { icons::NEXT }),
                 ))
                 .on_click(move |_, window, cx| {
-                    toggle.update(cx, |open, _| {
-                        if let Some(at) = open.iter().position(|f| *f == facet) {
-                            open.remove(at);
-                        } else {
-                            open.push(facet);
-                        }
-                    });
+                    let open = cx
+                        .default_global::<OpenFacts>()
+                        .0
+                        .entry(bar.clone())
+                        .or_default();
+                    if let Some(at) = open.iter().position(|f| *f == facet) {
+                        open.remove(at);
+                    } else {
+                        open.push(facet);
+                    }
                     window.refresh();
                 });
         let row = target(row, word);

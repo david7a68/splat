@@ -551,6 +551,213 @@ fn the_editors_at_the_smallest_window() {
         "Add at {add:?} is under the facts of the name at {name:?}"
     );
     shell.capture("encounter-build__09-saved-roster__960x640");
+    // A form opened low in a long roster comes into view (egui's M0237): the last row's Edit,
+    // pressed where the roster's scroll shows it at its foot, brings its first field whole
+    // into the roster's view.
+    for _ in 0..6 {
+        shell.update(|root, _, cx| {
+            let last = root
+                .app
+                .encounters
+                .roster_names()
+                .map_or(0, |names| names.len())
+                - 1;
+            root.app
+                .encounters
+                .roster_act(splat_encounters_ui::encounters::model::RosterAct::Duplicate(last));
+            cx.notify();
+        });
+    }
+    shell.settle();
+    // The last row of the roster, by its key.
+    let key = shell.update(|root, _, _| {
+        let ctx = root.ctx.clone();
+        root.app
+            .encounters
+            .roster_view(&ctx, &root.app.party, false)
+            .and_then(|roster| roster.rows.last().map(|row| row.key.clone()))
+            .expect("the roster’s last row")
+    });
+    shell.click(&format!("id:roster-edit:{key}"));
+    let side = format!("id:roster-side:{key}");
+    let (field, view) =
+        crate::gui::kit::probe::find_in_view(&side).expect("the opened form’s first field");
+    assert!(
+        field.top() >= view.top() && field.bottom() <= view.bottom(),
+        "the opened form’s first field {field:?} is whole in the roster’s view {view:?}"
+    );
+    // The roster's scroll is its draft's: another long encounter, B, opens at its top, and
+    // typing in it moves nothing. B is A saved and copied under its own id and name.
+    let offset = |shell: &mut Shell| {
+        shell.read(|root| f32::from(root.pages.encounters.roster_scroll.offset().y))
+    };
+    assert!(offset(&mut shell) < -1.0, "A's roster is scrolled down");
+    shell.press("ctrl-s");
+    assert!(!shell.read(|root| root.app.encounters.encounter_dirty()));
+    shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let a = root
+            .app
+            .encounters
+            .draft_path()
+            .expect("A's file")
+            .to_owned();
+        let text = std::fs::read_to_string(campaign.path.join(&a)).expect("A's text");
+        let text: String = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("splat_id: ") {
+                    format!("splat_id: {}", crate::hermetic::new_uuid())
+                } else if line.starts_with("splat_name: ") {
+                    "splat_name: Long Copy".to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(campaign.path.join("Encounters/Long Copy.md"), text + "\n")
+            .expect("write B");
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+    });
+    ready(&mut shell);
+    open_encounter(&mut shell, "Long Copy");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.draft_path().map(str::to_owned)),
+        Some("Encounters/Long Copy.md".to_owned())
+    );
+    let (first, view) =
+        crate::gui::kit::probe::find_in_view("Facts of row 1").expect("B's first row");
+    assert!(
+        offset(&mut shell).abs() < 0.5 && view.contains(&first.center()),
+        "B opens at its top: offset {}, first row {first:?} in {view:?}",
+        offset(&mut shell)
+    );
+    shell.click("Find a creature or party member");
+    shell.type_text("wolf");
+    assert!(
+        offset(&mut shell).abs() < 0.5,
+        "typing in B leaves its roster where it is"
+    );
+    // The place ends with its draft: B scrolled, closed and opened again starts at its top.
+    let row = shell.bounds("Facts of row 1").expect("B's first row");
+    shell.scroll(
+        row.center(),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-300.0))),
+        gpui::Modifiers::default(),
+    );
+    assert!(offset(&mut shell) < -1.0, "B's roster is scrolled down");
+    shell.click("id:encounter-back");
+    assert!(
+        !shell.read(|root| root.app.encounters.editor_open()),
+        "B closes"
+    );
+    open_encounter(&mut shell, "Long Copy");
+    assert!(
+        offset(&mut shell).abs() < 0.5,
+        "B opened again starts at its top: {}",
+        offset(&mut shell)
+    );
+    // The Add column's results (egui's `creature_name_link`, `detail_columns`): a long name
+    // ends in `…` inside the list, so its ink stops short of its box's edge; a party copy's
+    // word widens its cell and never runs into the HP after it; a list longer than its room
+    // draws its bar in the lane at its right.
+    const LONG: &str =
+        "Barrow Guardian of the Cinder Vale and the Long Hollow Road beyond the Salt Gate";
+    shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: creature\nsplat_name: {LONG}\nsplat_creature: {{size: medium, type: undead}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n",
+            crate::hermetic::new_uuid()
+        );
+        let text = splat::content::formats::fixture("Notes/Barrow.md", &fields, "").unwrap();
+        crate::library::write_note(&campaign.path, "Notes/Barrow.md", None, &text).unwrap();
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+    });
+    ready(&mut shell);
+    shell.click("Find a creature or party member");
+    shell.press("ctrl-a");
+    shell.type_text("barrow");
+    let name = shell.bounds(LONG).expect("the long name’s result");
+    let picture = shell.screenshot();
+    let window = shell.size().width;
+    let scale = picture.width() as f32 / f32::from(window);
+    let at = |x: gpui::Pixels| (f32::from(x) * scale) as u32;
+    let row = at(name.center().y);
+    let background = picture.get_pixel(at(name.right()) + 2, row).0;
+    let inked = |x: u32| {
+        (at(name.top())..at(name.bottom())).any(|y| {
+            let pixel = picture.get_pixel(x, y).0;
+            (0..3)
+                .map(|c| u32::from(pixel[c].abs_diff(background[c])))
+                .sum::<u32>()
+                > 96
+        })
+    };
+    let last = (at(name.left())..at(name.right()))
+        .rev()
+        .find(|&x| inked(x))
+        .expect("the name is drawn");
+    assert!(
+        last + at(px(3.0)) < at(name.right()),
+        "the long name’s ink ends at {last}, at its box’s edge {}: cut, not ended in …",
+        at(name.right())
+    );
+    // An empty lane here: one result.
+    let lane = |shell: &mut Shell| {
+        let picture = shell.screenshot();
+        let (from, to) = (
+            at(name.right()),
+            at(name.right() + crate::gui::theme::SCROLL_BAR_WIDTH),
+        );
+        let (top, bottom) = (at(name.top()), at(shell.size().height - px(24.0)));
+        (from..to)
+            .flat_map(|x| (top..bottom).map(move |y| (x, y)))
+            .map(|(x, y)| picture.get_pixel(x, y).0)
+            .collect::<Vec<_>>()
+    };
+    let empty = lane(&mut shell);
+    shell.press("ctrl-a");
+    shell.type_text("brannoch");
+    let shown = shell.texts();
+    let cell = |words: &str| {
+        shown
+            .iter()
+            .find(|(text, _)| text == words)
+            .map(|(_, seen)| *seen)
+    };
+    let (copy, hp) = (cell("Party copy"), cell("HP 62"));
+    let word = shell.update(|_, window, _| {
+        crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, "Party copy")
+    });
+    assert!(
+        copy.zip(hp).is_some_and(
+            |(copy, hp)| copy.left() + word + crate::gui::theme::S <= hp.left() + px(0.5)
+        ),
+        "Party copy ({word:?} wide at {copy:?}) runs into HP 62 at {hp:?}"
+    );
+    shell.press("ctrl-a");
+    shell.type_text("a");
+    let end = shell.read(|root| {
+        f32::from(
+            root.pages
+                .encounters
+                .results_scroll
+                .0
+                .borrow()
+                .base_handle
+                .max_offset()
+                .y,
+        )
+    });
+    assert!(end > 1.0, "the results run past the list’s foot: {end}");
+    assert_ne!(
+        lane(&mut shell),
+        empty,
+        "the list draws its bar in its lane"
+    );
     let mut shell = small("encounter-groups", Seed::Groups);
     ready(&mut shell);
     open_group(&mut shell, "Rival Team");
@@ -559,6 +766,49 @@ fn the_editors_at_the_smallest_window() {
         Some(false)
     );
     shell.capture("encounter-groups__02-group-editor__960x640");
+
+    // In a wide editor a result's cells as drawn fit beside its Add: a large HP widens its
+    // cell, and the AC and the package after it stay inside the facts, before Add.
+    let mut shell = Shell::new("encounter-build", Seed::Campaign);
+    shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: creature\nsplat_name: Zorp\nsplat_creature: {{size: huge, type: giant}}\nsplat_stats:\n  max_hp: {{value: 999999}}\n  armor_class: {{value: 12}}\n",
+            crate::hermetic::new_uuid()
+        );
+        let text = splat::content::formats::fixture("Notes/Zorp.md", &fields, "").unwrap();
+        crate::library::write_note(&campaign.path, "Notes/Zorp.md", None, &text).unwrap();
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+    });
+    ready(&mut shell);
+    open_encounter(&mut shell, "");
+    shell.click("Find a creature or party member");
+    shell.type_text("zorp");
+    let add = shell.bounds("Add Zorp").expect("Zorp's Add");
+    let shown = shell.texts();
+    let cell = |words: &str| {
+        shown
+            .iter()
+            .find(|(text, _)| text == words)
+            .map(|(_, seen)| *seen)
+            .unwrap_or_else(|| panic!("{words} is laid out: {shown:?}"))
+    };
+    let (hp, ac) = (cell("HP 999999"), cell("AC 12"));
+    let facts_end = add.left() - crate::gui::theme::L + px(0.5);
+    assert!(
+        hp.right() <= ac.left() + px(0.5) && ac.right() <= facts_end,
+        "HP {hp:?} and AC {ac:?} end inside the facts, before Add at {add:?}"
+    );
+    // The package's name stands on the AC's line (the rail's Campaign is elsewhere).
+    let source = crate::gui::kit::probe::find_all("Campaign")
+        .into_iter()
+        .find(|source| (source.center().y - ac.center().y).abs() < px(4.0))
+        .expect("the package is shown, as the wide row has room for it");
+    assert!(
+        source.left() >= ac.right() - px(0.5) && source.right() <= facts_end,
+        "the package {source:?} ends before Add at {add:?}"
+    );
 }
 
 /// Open the saved encounter `name` (`Encounters/<name>.md`) as its list's Edit does; with no
@@ -965,6 +1215,116 @@ fn the_encounters_loot_list() {
     );
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
+    // The arrow keys choose a suggestion (egui's `suggestion_rows`): Down from the field takes
+    // the first, Down the next, Up the one before; Enter adds the chosen one, not the words.
+    // The lines the suggestions add, top to bottom: a table's roll, an item's link.
+    let offered = |shell: &mut Shell| {
+        shell.settle();
+        let mut found: Vec<(gpui::Pixels, String)> = crate::gui::kit::probe::names()
+            .into_iter()
+            .filter_map(|name| {
+                let line = if let Some(rest) = name.strip_prefix("id:loot-suggest-table:") {
+                    format!("Roll {}", rest.rsplit_once(':')?.1)
+                } else {
+                    // An item's line is its link, `[[…]]`, after the list's key.
+                    let rest = name.strip_prefix("id:loot-suggest-item:")?;
+                    rest[rest.find("[[")?..].to_owned()
+                };
+                Some((shell.bounds(&name)?.top(), line))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        found.into_iter().map(|(_, line)| line).collect::<Vec<_>>()
+    };
+    const WORDS: &str = "e";
+    shell.click("Add loot to the encounter");
+    shell.type_text(WORDS);
+    let shown = offered(&mut shell);
+    assert!(shown.len() >= 2, "{WORDS} offers suggestions: {shown:?}");
+    shell.press("down");
+    shell.press("down");
+    shell.press("up");
+    let before = loot(&mut shell);
+    shell.press("enter");
+    assert_eq!(
+        loot(&mut shell),
+        [before, vec![shown[0].clone()]].concat(),
+        "Enter adds the suggestion the arrows chose, one line"
+    );
+    shell.type_text(WORDS);
+    shell.press("down");
+    shell.press("down");
+    let before = loot(&mut shell);
+    shell.press("enter");
+    assert_eq!(
+        loot(&mut shell),
+        [before, vec![shown[1].clone()]].concat(),
+        "Down twice chooses the second"
+    );
+    // Escape lets go of the chosen suggestion, then clears the words.
+    shell.type_text(WORDS);
+    shell.press("down");
+    shell.press("escape");
+    assert_eq!(
+        offered(&mut shell),
+        shown,
+        "the first Escape keeps the words"
+    );
+    let lines = loot(&mut shell);
+    shell.press("escape");
+    assert!(
+        offered(&mut shell).is_empty(),
+        "the second Escape clears them"
+    );
+    assert_eq!(loot(&mut shell), lines, "Escape adds nothing");
+    // A chosen table that a refresh takes away: Enter adds nothing, the words stay, and the
+    // choice goes.
+    shell.type_text(WORDS);
+    shell.press("down");
+    assert_eq!(offered(&mut shell)[0], "Roll gems", "the table is chosen");
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let table = walk_md(&campaign)
+        .into_iter()
+        .find(|path| {
+            std::fs::read_to_string(path).is_ok_and(|text| text.contains("splat:rolls key=gems"))
+        })
+        .expect("the gems table's note");
+    std::fs::remove_file(&table).expect("remove the table");
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    let gone = |shell: &mut Shell| {
+        shell.read(|root| {
+            splat_encounters_ui::loot_editor::sources(&root.ctx)
+                .is_some_and(|sources| !sources.tables.iter().any(|t| t.key == "gems"))
+        })
+    };
+    for _ in 0..600 {
+        if gone(&mut shell) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+    }
+    assert!(gone(&mut shell), "the index is read without the table");
+    let lines = loot(&mut shell);
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), lines, "a lost choice adds nothing");
+    assert!(
+        !offered(&mut shell).is_empty(),
+        "the words stay, with their other suggestions"
+    );
+}
+
+/// Every Markdown file under `folder`.
+fn walk_md(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(walk_md(&path));
+        } else if path.extension().is_some_and(|ext| ext == "md") {
+            found.push(path);
+        }
+    }
+    found
 }
 
 /// `Make it yours`: the creature pane in Add participants' place; a changed hit points value

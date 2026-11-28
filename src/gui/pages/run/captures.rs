@@ -8,7 +8,7 @@ use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::Shell;
 use crate::gui::kit;
-use gpui::{ElementId, point, px, size};
+use gpui::{point, px, size};
 
 const SHRINE: &str = "Encounters/Shrine of Cinders.md";
 
@@ -167,6 +167,12 @@ fn click_starting(shell: &mut Shell, prefix: &str) {
     shell.click(&name);
 }
 
+/// Where the first target whose name starts with `prefix` was laid out.
+fn bounds_starting(shell: &mut Shell, prefix: &str) -> gpui::Bounds<gpui::Pixels> {
+    let name = target_starting(shell, prefix);
+    shell.bounds(&name).unwrap_or_else(|| panic!("{name}"))
+}
+
 fn has_target(shell: &mut Shell, name: &str) -> bool {
     shell.settle();
     shell.bounds(name).is_some()
@@ -192,6 +198,36 @@ const ATTACKER: &str = "Cinder Wolf 1";
 const TARGET: &str = "Cinder Wolf 2";
 const CASTER: &str = "Ember Cultist";
 const PLAYER: &str = "Iselle Marrowind";
+const HERO: &str = "Brannoch Vale";
+
+/// The Library with the entry `name` of the campaign's package open from the package's list
+/// (egui's `open_local_package` and its row): the Library's read waited for on its result.
+fn library_entry(shell: &mut Shell, name: &str) {
+    shell.update(|root, _, cx| root.show_page(Page::Library, cx));
+    library_read(shell);
+    shell.click("id:library-scope");
+    shell.click("Ashen Marches");
+    click_starting(shell, &format!("{name} · "));
+    assert_eq!(
+        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        Some(name.to_owned())
+    );
+}
+
+/// Wait while the Library reads its entries (on a thread of its own) for its result.
+fn library_read(shell: &mut Shell) {
+    for _ in 0..200 {
+        if shell.read(|root| root.app.library.loaded() && !root.app.library.loading()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        shell.read(|root| root.app.library.loaded() && !root.app.library.loading()),
+        "the Library is read"
+    );
+}
 
 fn rolls_tiles(shell: &mut Shell) {
     open_saved(shell, RUN);
@@ -249,45 +285,34 @@ fn run_rolls() {
     shell.press("escape");
     assert!(with_run(&mut shell, |run| run.armed.is_none()));
     shell.click(ATTACKER);
-    // Bite armed with advantage, as the tile's press with Shift held arms it (egui's tile
-    // menu, `Roll with advantage`; the GPUI tile has no menu yet).
-    shell.update(|root, _, cx| {
-        let run = root.app.encounters.run().expect("an open run");
-        let row = run.panel_row();
-        let bite = run
-            .chips(row)
-            .into_iter()
-            .find(|chip| {
-                chip.label.starts_with("Bite")
-                    && matches!(chip.link, splat::content::dice_text::RollLink::D20 { .. })
-            })
-            .expect("the Bite attack");
-        // The tile's mouse-up makes the row the roller, then its press asks.
-        crate::rolls::set_roller(&root.ctx, Some(row));
-        crate::rolls::plain::ask_pressed_at(&root.ctx, &bite.link, None, true, false);
-        cx.notify();
-    });
-    shell.settle();
+    // Bite armed with advantage by a Shift+click on its tile (egui's tile menu, step 04, is
+    // not in the GPUI app: docs/design-system.md, Known gaps).
+    let bite = target_starting(&mut shell, "Bite");
+    let tile = shell.bounds(&bite).expect("the Bite tile");
+    shell.click_at_with(
+        tile.center(),
+        gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
     assert_eq!(
         with_run(&mut shell, |run| run.armed.as_ref().map(|armed| armed.mode)),
         Some(crate::rolls::Mode::Advantage),
-        "Bite is armed with advantage"
+        "Shift arms Bite with advantage"
     );
 
-    // The row menu, with Bite armed (a right-click on the row opens it).
+    // 05: the target's row menu, with Bite armed (a right-click on the row opens it).
     let target = index(&mut shell, TARGET);
-    let key = with_run(&mut shell, |run| run.state.participants[target].key.clone());
+    shell.right_click(TARGET);
     assert!(
-        with_run(&mut shell, |run| !run.row_menu_sections(target).is_empty()),
-        "the target’s row has a menu while Bite is armed"
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "Bite against Cinder Wolf 2"),
+        "the row menu is headed with the action and its target: {:?}",
+        kit::probe::names()
     );
-    shell.update(|_, window, cx| {
-        kit::menu::open_popup(
-            ElementId::Name(format!("run-row-menu-{key}").into()),
-            window,
-            cx,
-        );
-    });
     shell.capture("run-rolls__05-row-menu__1200x800");
     // The first Escape closes the row menu, the second stops the armed action.
     shell.press("escape");
@@ -348,6 +373,139 @@ fn run_rolls() {
     shell.click(ATTACKER);
     assert!(with_run(&mut shell, |run| run.armed.is_some()));
     shell.capture("run-rolls__09-player-attack__1200x800");
+    shell.press("enter");
+    shell.press("escape");
+
+    // 10: a roll made for a player, then the row's menu offers inspiration's reroll of each die.
+    select(&mut shell, HERO);
+    shell.click("id:run-sheet-pages-Actions");
+    click_starting(&mut shell, "Longsword");
+    shell.click(ATTACKER);
+    shell.click("Roll for them");
+    shell.right_click(ATTACKER);
+    let shown = shell.texts();
+    assert!(
+        shown
+            .iter()
+            .any(|(words, _)| words == "Inspiration: reroll one die"),
+        "the row menu offers the reroll: {:?}",
+        kit::probe::names()
+    );
+    let d20_words = kit::probe::names()
+        .into_iter()
+        .find(|name| name.ends_with(" on the d20"))
+        .unwrap_or_else(|| panic!("a reroll of the d20: {:?}", kit::probe::names()));
+    shell.capture("run-rolls__10-reroll-menu__1200x800");
+    let lines = with_run(&mut shell, Run::log_len);
+    let one_d8 = kit::probe::names()
+        .into_iter()
+        .find(|name| name.contains(" on 1d8"))
+        .unwrap_or_else(|| {
+            panic!(
+                "a reroll of the 1d8 ({d20_words}): {:?}",
+                kit::probe::names()
+            )
+        });
+    shell.click(&one_d8);
+    assert!(
+        with_run(&mut shell, Run::log_len) > lines,
+        "the reroll is logged"
+    );
+    assert!(
+        !shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
+        "the choice closes the row’s menu"
+    );
+    // The inspiration is spent: a new roll made for the same player offers no reroll, where
+    // the first one did (the run's spend is what the menu reads; the saved die alone is not).
+    shell.click(ATTACKER);
+    shell.click("Roll for them");
+    shell.right_click(ATTACKER);
+    let shown = shell.texts();
+    assert!(
+        shown
+            .iter()
+            .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
+        "a new roll’s menu opens: {:?}",
+        shown.iter().map(|(words, _)| words).collect::<Vec<_>>()
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|(words, _)| words == "Inspiration: reroll one die"),
+        "the inspiration is spent: the new roll offers no reroll"
+    );
+    shell.press("escape");
+    shell.press("escape");
+
+    // With Lookup open the actions are compact chips over the dock: Shift and Ctrl on a chip
+    // arm its attack as they do on a tile.
+    on_run(&mut shell, Run::disarm);
+    select(&mut shell, ATTACKER);
+    open_lookup(&mut shell);
+    for (keys, mode) in [
+        (
+            gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            crate::rolls::Mode::Advantage,
+        ),
+        (
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            crate::rolls::Mode::Disadvantage,
+        ),
+    ] {
+        let chip = bounds_starting(&mut shell, "id:run-compact-");
+        shell.click_at_with(chip.center(), keys);
+        assert_eq!(
+            with_run(&mut shell, |run| run
+                .armed
+                .as_ref()
+                .map(|armed| (armed.actor, armed.mode))),
+            Some((index(&mut shell, ATTACKER), mode)),
+            "the compact Bite reads {keys:?}"
+        );
+        on_run(&mut shell, Run::disarm);
+    }
+    shell.press("escape");
+    if shell.read(|root| root.app.lookup.open) {
+        shell.press("escape");
+    }
+
+    // 11: outside a run, a tile previews its attack and damage.
+    library_entry(&mut shell, "Cinder Wolf");
+    click_starting(&mut shell, "Bite");
+    let preview = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.ends_with(" to hit"))
+        .unwrap_or_else(|| panic!("the preview’s total: {:?}", shell.texts()));
+    let tile = bounds_starting(&mut shell, "Bite");
+    assert!(
+        preview.1.top() >= tile.bottom(),
+        "the preview {preview:?} is under its tile {tile:?}"
+    );
+    assert!(
+        f32::from(tile.size.width) > 2.0 * crate::rolls::plain::TILE_WIDTH,
+        "the Library’s lone Bite tile takes the line: {tile:?}"
+    );
+    shell.capture("run-rolls__11-library-preview__1200x800");
+
+    // 12: two tiles share a line where the reader has room.
+    library_entry(&mut shell, "Ember Cultist");
+    let sickle = bounds_starting(&mut shell, "Scorching Sickle");
+    let burst = bounds_starting(&mut shell, "Ember Burst");
+    assert!(
+        (sickle.top() - burst.top()).abs() < px(1.0) && sickle.right() < burst.left(),
+        "the two tiles share one line: {sickle:?}, {burst:?}"
+    );
+    shell.capture("run-rolls__12-library-two-tiles__1200x800");
 
     let mut shell = small("run-rolls", Seed::Campaign);
     rolls_tiles(&mut shell);
@@ -427,6 +585,36 @@ fn run_sync_states() {
         kit::probe::names()
     );
     shell.capture("run-sync-states__03-ended-with-conflict__1200x800");
+
+    // As in the egui scenario: keep Splat's value, stop the rest, and the ended run can close;
+    // Undo takes the end back, and a new conflict shows on the strip of another page.
+    shell.click("Keep Splat values and retry");
+    for (name, _) in SYNC_STATES {
+        let stop = format!("Stop sync for {name}");
+        if has_target(&mut shell, &stop) {
+            shell.click(&stop);
+        }
+    }
+    click_starting(&mut shell, "Undo: end encounter");
+    assert_eq!(phase(&mut shell), Phase::Running, "Undo takes the end back");
+    shell.update(|root, _, _| {
+        for (name, state) in SYNC_STATES {
+            root.app.encounters.simulate_sync_state(name, state);
+        }
+        root.app.encounters.simulate_sync_conflict("Brannoch Vale");
+    });
+    shell.update(|root, _, cx| root.show_page(Page::Library, cx));
+    library_read(&mut shell);
+    // The strip's link (`kit::status_link`) names its words as its target; it stands in view,
+    // before Back to run (egui's strip ran from its right edge).
+    let back = shell.bounds("Back to run").expect("Back to run");
+    let (link, view) = kit::probe::find_in_view("Sync conflict: Brannoch Vale")
+        .unwrap_or_else(|| panic!("the strip shows the conflict: {:?}", kit::probe::names()));
+    assert!(
+        view.contains(&link.center()) && link.right() < back.left(),
+        "the strip’s conflict link {link:?} is in view {view:?}, before Back to run {back:?}"
+    );
+    shell.capture("run-sync-states__04-conflict-on-strip__1200x800");
 
     let mut shell = small("run-sync-states", Seed::Campaign);
     every_sync_state(&mut shell);
@@ -732,10 +920,76 @@ fn run_edge_states() {
         new_path != path && new_path.exists(),
         "Save as a new run saves beside the changed file: {new_path:?}"
     );
+    let before = std::fs::read_to_string(&new_path).expect("read the new run");
     change_on_disk(&mut shell, &new_path, "1");
     shell.click("Close run");
     assert!(has_target(&mut shell, "Save as a new run and close"));
     shell.capture("run-edge-states__08-save-new-run-before-close__1200x800");
+
+    // 09: Save as a new run and close keeps the other file as it was and closes the run; the
+    // paused runs show the recovery copy's number and mark the kept file Changed on disk.
+    shell.click("Save as a new run and close");
+    assert!(
+        !shell.read(|root| root.app.encounters.has_run()),
+        "the run closes"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&new_path).expect("the changed file"),
+        before + "\n",
+        "the changed file is kept as it was"
+    );
+    // Each word on its own file's row: the kept file is marked Changed on disk, and the copy
+    // just saved (first: the list is last closed first) shows its number. A row's band is its
+    // Resume's, which stands across its two lines.
+    let shown = shell.texts();
+    let resumes: Vec<(String, gpui::Bounds<gpui::Pixels>)> = kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:resume:"))
+        .filter_map(|name| Some((name.clone(), shell.bounds(&name)?)))
+        .collect();
+    let file = new_path.file_name().unwrap().to_string_lossy().into_owned();
+    let kept = resumes
+        .iter()
+        .find(|(name, _)| name.ends_with(&file))
+        .map(|(_, bounds)| *bounds)
+        .expect("the kept file’s row");
+    let newest = resumes
+        .iter()
+        .map(|(_, bounds)| *bounds)
+        .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
+        .expect("a paused run");
+    for (words, row) in [("Changed on disk", kept), ("Copy 2", newest)] {
+        assert!(
+            shown.iter().any(|(text, seen)| (text == words
+                || text.starts_with(&format!("{words} · ")))
+                && (seen.center().y - row.center().y).abs() < row.size.height),
+            "{words:?} is on its row at {row:?}: {:?}",
+            shown.iter().map(|(text, _)| text).collect::<Vec<_>>()
+        );
+    }
+    shell.capture("run-edge-states__09-saved-new-run-and-closed__1200x800");
+
+    // 10: the first Resume (the list is last closed first) opens the recovery copy closed
+    // last, with End beside Close run. Three buttons say Resume: the DM presses the top one.
+    let top = kit::probe::find_all("Resume")
+        .into_iter()
+        .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
+        .expect("a Resume");
+    shell.click_at(top.center());
+    let resumed = with_run(&mut shell, |run| {
+        run.path().map(std::path::Path::to_path_buf)
+    });
+    assert!(
+        resumed
+            .as_ref()
+            .is_some_and(|copy| *copy != new_path && *copy != path),
+        "Resume opens the recovery copy: {resumed:?}, not {new_path:?} or {path:?}"
+    );
+    assert!(
+        has_target(&mut shell, "End encounter…"),
+        "End stays beside Close run"
+    );
+    shell.capture("run-edge-states__10-resumed-last-closed-copy__1200x800");
 
     let mut shell = small("run-edge-states", Seed::Campaign);
     long_effect(&mut shell);
@@ -925,6 +1179,66 @@ fn run_lookup() {
         "Alt+Left goes back in Lookup"
     );
     shell.capture("run-lookup__08-lookup-back-by-key__1200x800");
+    shell.press("escape");
+
+    // 09: a Library draft does not block Lookup, whose open action says why it is locked, and
+    // Lookup does not touch the draft.
+    const DRAFT_WORDS: &str = "Unfinished ruling. ";
+    library_entry(&mut shell, "Ash Exposure");
+    shell.click("Edit Markdown");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.type_text(DRAFT_WORDS);
+    assert!(shell.read(|root| root.app.library.dirty()), "a draft");
+    open_lookup(&mut shell);
+    shell.type_text("ashfall");
+    let half = shell.size().width / 2.0;
+    let reason = "To open this in Library, save or discard the Library draft first.";
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, seen)| words == reason && seen.left() > half),
+        "Lookup’s pane shows why its open action is locked: {:?}",
+        shell.texts()
+    );
+    shell.capture("run-lookup__09-lookup-with-draft-open__1200x800");
+    shell.press("escape");
+    assert!(
+        shell
+            .read(|root| root.app.library.dirty()
+                && root.app.library.draft_text().contains(DRAFT_WORDS)),
+        "the draft keeps its words"
+    );
+
+    // 10: Lookup lists the creatures that `wolf` finds in the one creature order.
+    const WOLF_ORDER: [&str; 6] = [
+        "Wolf",
+        "Cinder Wolf",
+        "Dire Wolf",
+        "Giant Wolf Spider",
+        "Werewolf",
+        "Winter Wolf",
+    ];
+    open_lookup(&mut shell);
+    shell.press("ctrl-a");
+    shell.type_text("wolf");
+    shell.settle();
+    let mut wolves: Vec<(gpui::Pixels, &str)> = kit::probe::names()
+        .into_iter()
+        .filter_map(|name| {
+            let wolf = WOLF_ORDER
+                .iter()
+                .find(|wolf| name.starts_with(&format!("{wolf} · ")))?;
+            let (bounds, view) = kit::probe::find_in_view(&name)?;
+            (bounds.left() > half && view.contains(&bounds.center()))
+                .then_some((bounds.top(), *wolf))
+        })
+        .collect();
+    wolves.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let wolves: Vec<&str> = wolves.into_iter().map(|(_, wolf)| wolf).collect();
+    assert_eq!(wolves, WOLF_ORDER, "Lookup’s wolves, top to bottom");
+    shell.capture("run-lookup__10-lookup-creature-order__1200x800");
 
     let mut shell = small("run-lookup", Seed::Campaign);
     in_the_run(&mut shell);
@@ -1016,6 +1330,30 @@ fn column_resize() {
 // ---------------------------------------------------------------------------------------------
 // npc-in-encounter
 
+/// The first pixel column, from `from` rightwards inside `band`'s rows, whose colour differs
+/// clearly from the column at `from` (the background): where the band's first ink starts.
+fn first_ink(
+    picture: &image::RgbaImage,
+    width: gpui::Pixels,
+    from: gpui::Pixels,
+    band: gpui::Bounds<gpui::Pixels>,
+) -> Option<u32> {
+    let scale = picture.width() as f32 / f32::from(width);
+    let at = |x: gpui::Pixels| (f32::from(x) * scale).round().max(0.0) as u32;
+    let (left, right) = (at(from), at(band.right()).min(picture.width() - 1));
+    let (top, bottom) = (at(band.top()), at(band.bottom()).min(picture.height() - 1));
+    let background = picture.get_pixel(left, (top + bottom) / 2).0;
+    (left..=right).find(|&x| {
+        (top..=bottom).any(|y| {
+            let pixel = picture.get_pixel(x, y).0;
+            (0..3)
+                .map(|channel| pixel[channel].abs_diff(background[channel]) as u32)
+                .sum::<u32>()
+                > 96
+        })
+    })
+}
+
 /// Wait while the Encounters page reads its campaign (on a thread of its own).
 fn encounters_read(shell: &mut Shell) {
     for _ in 0..400 {
@@ -1088,6 +1426,73 @@ fn npc_in_encounter() {
     assert_eq!(phase(&mut shell), Phase::Setup);
     index(&mut shell, "Rook Ambry");
     shell.capture("npc-in-encounter__03-npc-in-setup__1200x800");
+
+    // 04: Prep has no notes yet, and its Edit encounter (at its title's words, right of the
+    // panel's splitter) opens the encounter, with the way back to the run.
+    on_run(&mut shell, |run| run.panel = Panel::Encounter);
+    shell.settle();
+    let title = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == "No prep notes yet")
+        .map(|(_, seen)| seen)
+        .expect("Prep says it has no notes");
+    let action = shell.bounds("Edit encounter").expect("Edit encounter");
+    let splitter = shell
+        .bounds("Resize fight panel column")
+        .expect("the panel’s splitter");
+    assert!(
+        action.left() >= splitter.right(),
+        "Edit encounter {action:?} starts right of the splitter {splitter:?}"
+    );
+    // The action's words start at the title's (its padding hangs in the gutter): the first
+    // inked column of each line, read from the pixels.
+    let picture = shell.screenshot();
+    let width = shell.size().width;
+    let from = (title.left() - crate::gui::theme::M).min(action.left());
+    let (title_ink, action_ink) = (
+        first_ink(&picture, width, from, title),
+        first_ink(&picture, width, from, action),
+    );
+    assert!(
+        title_ink
+            .zip(action_ink)
+            .is_some_and(|(title, action)| title.abs_diff(action) <= 1),
+        "Edit encounter’s words start at its title’s: ink at {action_ink:?} and {title_ink:?}"
+    );
+    shell.click("Edit encounter");
+    encounters_read(&mut shell);
+    assert_eq!(shell.read(|root| root.app.page), Page::Encounters);
+    assert!(shell.read(|root| root.app.encounters.editor_open()));
+    assert!(
+        has_target(&mut shell, "Back to run"),
+        "the editor leads back to the run"
+    );
+    shell.capture("npc-in-encounter__04-edit-encounter-from-prep__1200x800");
+
+    // 05: notes saved in the encounter reach the open fight's Prep, and the fight keeps its
+    // setup.
+    const NOTES: &str = "Rook waits under the bridge.";
+    shell.click("Read-aloud and notes");
+    shell.type_text(NOTES);
+    shell.click("Save encounter");
+    assert!(!shell.read(|root| root.app.encounters.encounter_dirty()));
+    shell.click("Back to run");
+    assert_eq!(shell.read(|root| root.app.page), Page::Run);
+    on_run(&mut shell, |run| run.panel = Panel::Encounter);
+    shell.settle();
+    let shown = shell.texts();
+    assert!(
+        shown.iter().any(|(words, _)| words.contains(NOTES))
+            && !shown.iter().any(|(words, _)| words == "No prep notes yet"),
+        "Prep shows the saved notes: {:?}",
+        shown.iter().map(|(words, _)| words).collect::<Vec<_>>()
+    );
+    assert!(
+        has_target(&mut shell, "Initiative for Rook Ambry"),
+        "the fight keeps its setup"
+    );
+    shell.capture("npc-in-encounter__05-prep-after-encounter-save__1200x800");
 }
 
 // ---------------------------------------------------------------------------------------------

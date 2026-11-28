@@ -72,6 +72,8 @@ pub struct State {
     /// The height the live roster's box had when it was last laid out (its rows and the
     /// overflow line), which the next frame fits its rows to.
     roster_box: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The rows' box with the notice and messages under it, as last laid out.
+    roster_whole: std::rc::Rc<std::cell::Cell<f32>>,
     /// Lookup or Notes was open beside the run last frame.
     side_open: bool,
 }

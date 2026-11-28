@@ -209,11 +209,20 @@ impl Plan {
     }
 }
 
+/// The room kept free under the live roster's rows for a message of up to two lines: its two
+/// Body lines, its margin (`XS`) and the `S` above it, and never less than egui's 44 px.
+fn kept_for_message() -> f32 {
+    f32::from(Type::Body.line() * 2.0 + theme::S + theme::XS).max(44.0)
+}
+
 /// How a list uses room it does not need.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Spare {
-    /// The live roster: spare room goes to the rows, so no gap opens under the list.
-    ToRows,
+    /// The live roster: spare room goes to the rows, so no gap opens under the list, less the
+    /// room a message of up to two lines under it needs (egui's R6, FK1). `lent` is what a
+    /// message under the list takes now: the rows are fitted as if it were free, so a message
+    /// that comes or goes moves no row while the rows fit.
+    ToRows { lent: f32 },
     /// The ended view's final state: rows keep their scale's height, and the loot follows.
     Keep,
 }
@@ -257,7 +266,10 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     width.to_bits().hash(&mut hash);
     room.to_bits().hash(&mut hash);
-    (spare == Spare::ToRows).hash(&mut hash);
+    match spare {
+        Spare::ToRows { lent } => (1_u8, lent.to_bits()).hash(&mut hash),
+        Spare::Keep => 0_u8.hash(&mut hash),
+    }
     order.hash(&mut hash);
     run.current().hash(&mut hash);
     for (index, p) in run.state.participants.iter().enumerate() {
@@ -298,7 +310,20 @@ pub(super) fn plan(
     #[cfg(test)]
     PLANS_MADE.with(|made| made.set(made.get() + 1));
     let count = order.len();
-    let mut scale = RunScale::fit(room, width, count);
+    // egui's R6 (FK1): room for a message of up to two lines (and its margins) stays free under
+    // the rows while every row keeps its scale's height, so such a message comes into kept room:
+    // no row moves and none hides. The scale comes from the room less that while the rows still
+    // fit there at their smallest scale, else from the whole room.
+    let (lent, kept) = match spare {
+        Spare::ToRows { lent } => (lent, kept_for_message()),
+        Spare::Keep => (0.0, 0.0),
+    };
+    let kept_fits = count as f32 * theme::RUN_COMPACT.row <= room + lent - kept;
+    let mut scale = RunScale::fit(
+        room + lent - if kept_fits { kept } else { 0.0 },
+        width,
+        count,
+    );
     let total = |rows: &[RowPlan]| -> f32 { rows.iter().map(|row| row.height).sum() };
     let laid = |scale: RunScale, fit: Fit, width: f32, even: f32| {
         let columns = columns(run, scale, fit, width, window);
@@ -313,8 +338,9 @@ pub(super) fn plan(
     let (mut fit, mut even) = (Fit::Natural, 0.0);
     if natural <= room {
         // Spare room goes to the rows, so a short list leaves no gap under it.
-        if spare == Spare::ToRows {
-            let left = room - natural - 2.0;
+        if let Spare::ToRows { .. } = spare {
+            // Never more than the list has now, or the rows overflow it and compress.
+            let left = (room + lent - kept).min(room) - natural - 2.0;
             let share = left.max(0.0) / count.max(1) as f32;
             scale.row += share.min(scale.row * 0.4);
         }
@@ -1684,13 +1710,13 @@ fn state_word_owned(
         .gap(px(3.0))
         .text_color(color)
         .child(div().icon_font(Type::Small).text_size(size).child(icon))
-        .child(
-            div()
-                .ty(Type::Heading)
-                .text_size(size)
-                .whitespace_nowrap()
-                .child(word),
-        )
+        .child({
+            let shown = div().ty(Type::Heading).text_size(size).whitespace_nowrap();
+            // Tests read the word where it is drawn (`Shell::texts`).
+            #[cfg(test)]
+            let shown = kit::shown_text(shown, &word);
+            shown.child(word)
+        })
 }
 
 /// The row's menu: the armed action's rolls against it, a reroll with inspiration, or the
@@ -1718,7 +1744,14 @@ fn row_menu(
                 .plain()
                 .density(Density::Read)
                 .full_width()
-                .on_click(on_run(cx, move |run| run.row_choice(index, choice.clone()))),
+                .on_click({
+                    // A choice closes the menu, as egui's did.
+                    let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
+                    move |event, window, cx| {
+                        kit::menu::close_open_popup(window, cx);
+                        act(event, window, cx);
+                    }
+                }),
         )
     };
     if let Some(asking) = asking {
