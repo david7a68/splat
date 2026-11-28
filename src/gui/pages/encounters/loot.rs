@@ -514,11 +514,14 @@ fn add_row(
             cx.notify();
         }),
     )
-    // Enter adds the suggestion the arrows chose, else the typed words.
+    // Enter adds the suggestion the arrows chose, else the typed words. A choice that a
+    // refresh took away adds nothing: the words stay and the choice goes, so the DM sees what
+    // the next Enter adds.
     .on_enter(super::editor::on_key(cx, {
         let (key, adder) = (key.to_owned(), adder.clone());
         move |root: &mut SplatRoot| match chosen(root, &key) {
             Some(line) => adder(Some(line), false)(root),
+            None if lost_choice(root, &key) => {}
             None => adder(None, true)(root),
         }
     }))
@@ -676,6 +679,16 @@ fn chosen(root: &SplatRoot, key: &str) -> Option<String> {
     suggested_lines(root, key)
         .contains(&highlight)
         .then_some(highlight)
+}
+
+/// Whether the list `key` had a choice that is no longer offered; it lets go of it.
+fn lost_choice(root: &mut SplatRoot, key: &str) -> bool {
+    root.pages
+        .encounters
+        .loot
+        .get_mut(key)
+        .and_then(|state| state.highlight.take())
+        .is_some()
 }
 
 /// Down or Up in the add field: the next or the previous suggestion, found by the one chosen

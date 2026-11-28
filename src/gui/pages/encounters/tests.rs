@@ -1128,19 +1128,21 @@ fn the_encounters_loot_list() {
     shell.press("down");
     shell.press("down");
     shell.press("up");
+    let before = loot(&mut shell);
     shell.press("enter");
     assert_eq!(
-        loot(&mut shell).last(),
-        Some(&shown[0]),
-        "Enter adds the suggestion the arrows chose"
+        loot(&mut shell),
+        [before, vec![shown[0].clone()]].concat(),
+        "Enter adds the suggestion the arrows chose, one line"
     );
     shell.type_text(WORDS);
     shell.press("down");
     shell.press("down");
+    let before = loot(&mut shell);
     shell.press("enter");
     assert_eq!(
-        loot(&mut shell).last(),
-        Some(&shown[1]),
+        loot(&mut shell),
+        [before, vec![shown[1].clone()]].concat(),
         "Down twice chooses the second"
     );
     // Escape lets go of the chosen suggestion, then clears the words.
@@ -1159,6 +1161,54 @@ fn the_encounters_loot_list() {
         "the second Escape clears them"
     );
     assert_eq!(loot(&mut shell), lines, "Escape adds nothing");
+    // A chosen table that a refresh takes away: Enter adds nothing, the words stay, and the
+    // choice goes.
+    shell.type_text(WORDS);
+    shell.press("down");
+    assert_eq!(offered(&mut shell)[0], "Roll gems", "the table is chosen");
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let table = walk_md(&campaign)
+        .into_iter()
+        .find(|path| {
+            std::fs::read_to_string(path).is_ok_and(|text| text.contains("splat:rolls key=gems"))
+        })
+        .expect("the gems table's note");
+    std::fs::remove_file(&table).expect("remove the table");
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    let gone = |shell: &mut Shell| {
+        shell.read(|root| {
+            splat_encounters_ui::loot_editor::sources(&root.ctx)
+                .is_some_and(|sources| !sources.tables.iter().any(|t| t.key == "gems"))
+        })
+    };
+    for _ in 0..600 {
+        if gone(&mut shell) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+    }
+    assert!(gone(&mut shell), "the index is read without the table");
+    let lines = loot(&mut shell);
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), lines, "a lost choice adds nothing");
+    assert!(
+        !offered(&mut shell).is_empty(),
+        "the words stay, with their other suggestions"
+    );
+}
+
+/// Every Markdown file under `folder`.
+fn walk_md(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(walk_md(&path));
+        } else if path.extension().is_some_and(|ext| ext == "md") {
+            found.push(path);
+        }
+    }
+    found
 }
 
 /// `Make it yours`: the creature pane in Add participants' place; a changed hit points value
