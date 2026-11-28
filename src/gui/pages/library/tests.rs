@@ -1823,4 +1823,81 @@ fn package_to_table() {
     );
     shell.type_text("Copper Drake");
     shell.capture("package-to-table__02-new-entry-used-by-default__1200x800");
+    // 03: the new creature in the new package.
+    shell.click("Create entry");
+    loaded(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Copper Drake"));
+    let package = shell.read(|root| {
+        root.app
+            .campaigns
+            .modules()
+            .iter()
+            .find(|module| module.name == "Copper Coast")
+            .map(|module| module.path.clone())
+            .expect("the package")
+    });
+    let file = package.join("Creatures/Copper Drake.md");
+    assert!(file.exists(), "{file:?}");
+    shell.capture("package-to-table__03-created-entry__1200x800");
+    // 04: the open encounter adds it; the draft Save accepts says Unsaved.
+    shell.click("id:nav-Encounters");
+    shell.settle();
+    shell.click("Find a creature or party member");
+    shell.type_text("Copper Drake");
+    for _ in 0..100 {
+        if shell.bounds("Add Copper Drake").is_some() {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.click("Add Copper Drake");
+    assert!(shell.read(|root| root.app.encounters.draft_dirty()));
+    assert!(
+        !names_starting("Edit Copper Drake").is_empty(),
+        "the roster has the new creature: {:?}",
+        names_starting("Edit")
+    );
+    shell.capture("package-to-table__04-new-package-at-the-table__1200x800");
+    // 05: its stat block filled in and saved, then read.
+    library(&mut shell);
+    if !shell.read(|root| root.app.library.source_open()) {
+        shell.click("Edit Markdown");
+    }
+    let text = shell.read(|root| root.app.library.draft_text().to_owned());
+    let edited = text
+        .replace("| Hit Points |  |", "| Hit Points | 22 |")
+        .replace("| Armor Class |  |", "| Armor Class | 15 |")
+        .replace("| Str | 10 | +0 |", "| Str | 18 | +4 |")
+        .replace("| Dex | 10 | +0 |", "| Dex | 14 | +2 |");
+    assert_ne!(text, edited, "the template has the stat rows");
+    shell.update(move |root, _, _| root.app.library.edit_draft(&edited));
+    shell.click("id:library-save");
+    loaded(&mut shell);
+    shell.click("Read");
+    assert!(!shell.read(|root| root.app.library.source_open()));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("| Hit Points | 22 |") && saved.contains("| Str | 18 | +4 |"));
+    shell.capture("package-to-table__05-new-creature-read__1200x800");
+    // 06: a new spell in the package opens in its editor.
+    shell.click("id:library-new");
+    shell.type_text("Copper Spark");
+    shell.click("Kind of entry");
+    shell.click("Spell");
+    shell.click("Create entry");
+    loaded(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Copper Spark"));
+    assert!(shell.read(|root| root.app.library.source_open()));
+    shell.capture("package-to-table__06-new-spell-table-editor__1200x800");
+    // 07: read, it shows the template's words.
+    shell.click("Read");
+    assert!(
+        shell.read(|root| root
+            .app
+            .library
+            .draft_text()
+            .contains("Describe the spell.")),
+        "the spell's template words"
+    );
+    shell.capture("package-to-table__07-new-spell-table-reader__1200x800");
 }
