@@ -102,6 +102,11 @@ pub(super) fn detail_line(detail: &str, status: bool) -> Div {
     if status {
         line = line.child(small_icon(icons::RUN, c.muted).mr(XS));
     }
+    // Tests read the line's words where they are laid out (`Shell::texts`).
+    #[cfg(test)]
+    {
+        line = kit::shown_text(line, detail);
+    }
     if warning.is_none() {
         return line.child(detail.to_owned());
     }

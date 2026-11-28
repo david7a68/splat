@@ -874,10 +874,55 @@ fn run_edge_states() {
         new_path != path && new_path.exists(),
         "Save as a new run saves beside the changed file: {new_path:?}"
     );
+    let before = std::fs::read_to_string(&new_path).expect("read the new run");
     change_on_disk(&mut shell, &new_path, "1");
     shell.click("Close run");
     assert!(has_target(&mut shell, "Save as a new run and close"));
     shell.capture("run-edge-states__08-save-new-run-before-close__1200x800");
+
+    // 09: Save as a new run and close keeps the other file as it was and closes the run; the
+    // paused runs show the recovery copy's number and mark the kept file Changed on disk.
+    shell.click("Save as a new run and close");
+    assert!(
+        !shell.read(|root| root.app.encounters.has_run()),
+        "the run closes"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&new_path).expect("the changed file"),
+        before + "\n",
+        "the changed file is kept as it was"
+    );
+    let shown = shell.texts();
+    for words in ["Changed on disk", "Copy 2"] {
+        assert!(
+            shown.iter().any(|(text, _)| text.contains(words)),
+            "the paused runs say {words:?}: {:?}",
+            shown.iter().map(|(text, _)| text).collect::<Vec<_>>()
+        );
+    }
+    shell.capture("run-edge-states__09-saved-new-run-and-closed__1200x800");
+
+    // 10: the first Resume (the list is last closed first) opens the recovery copy closed
+    // last, with End beside Close run. Three buttons say Resume: the DM presses the top one.
+    let top = kit::probe::find_all("Resume")
+        .into_iter()
+        .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
+        .expect("a Resume");
+    shell.click_at(top.center());
+    let resumed = with_run(&mut shell, |run| {
+        run.path().map(std::path::Path::to_path_buf)
+    });
+    assert!(
+        resumed
+            .as_ref()
+            .is_some_and(|copy| *copy != new_path && *copy != path),
+        "Resume opens the recovery copy: {resumed:?}, not {new_path:?} or {path:?}"
+    );
+    assert!(
+        has_target(&mut shell, "End encounter…"),
+        "End stays beside Close run"
+    );
+    shell.capture("run-edge-states__10-resumed-last-closed-copy__1200x800");
 
     let mut shell = small("run-edge-states", Seed::Campaign);
     long_effect(&mut shell);
