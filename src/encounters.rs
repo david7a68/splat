@@ -3159,6 +3159,9 @@ pub struct Encounters {
     /// The snapshot revision that `ready_lines` was last trimmed to.
     ready_lines_seen: Option<Uuid>,
     pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
+    /// The read in flight began before this page changed the list itself (a save, the runs
+    /// read again): its result is older than the list, so it is dropped and read again.
+    read_older: bool,
     /// The load in progress keeps the open draft and any edited settings.
     refreshing: bool,
     draft: Option<Draft>,
@@ -4425,6 +4428,7 @@ impl Encounters {
     fn start_load(&mut self, ctx: &StateContext, campaign: Campaign, modules: Vec<Module>) {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        self.read_older = false;
         let ctx = ctx.waker();
         std::thread::spawn(move || {
             let _ = tx.send(Snapshot::load(&campaign, &modules));
@@ -4499,6 +4503,14 @@ impl Encounters {
         }
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
+                Ok(_) if std::mem::take(&mut self.read_older) => {
+                    // Begun before this page changed the list: it would put the old list
+                    // back. A read begun now has the change and whatever else is new.
+                    self.pending = None;
+                    if let Some(active) = self.active.clone() {
+                        self.start_load(ctx, active, campaigns.modules().to_vec());
+                    }
+                }
                 Ok(result) => {
                     self.pending = None;
                     match result {
@@ -4519,6 +4531,7 @@ impl Encounters {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.pending = None;
+                    self.read_older = false;
                     self.forget_ready_lines();
                     self.error = Some("Loading stopped. Reload to retry.".into());
                 }
@@ -4602,6 +4615,8 @@ impl Encounters {
                 if let (Some(s), Ok(entry)) =
                     (&mut self.snapshot, Entry::parse(&draft.path, &draft.source))
                 {
+                    // A read in flight began before this save: its list is older.
+                    self.read_older = self.pending.is_some();
                     s.templates.retain(|template| template.path != draft.path);
                     // A saved encounter can have a new name: what is read from the list is new.
                     s.revision = Uuid::new_v4();
@@ -4991,6 +5006,8 @@ impl Encounters {
         s.take_run_list(read, missing);
         self.note_run_folder(&mut s);
         self.snapshot = Some(s);
+        // A read in flight began before this one: its run list is older.
+        self.read_older = self.pending.is_some();
     }
 
     fn start_blocked(&self) -> Option<&'static str> {
@@ -6111,6 +6128,35 @@ mod tests {
                 .as_ref()
                 .is_some_and(|s| s.creatures.iter().any(|c| c.name == "Mist Rider")),
             "the read made now is the one kept"
+        );
+        // Review 2 of PR 950 (finding 3): the same for a change this page makes to the list
+        // itself. A read begun before a save lands after it: it is dropped, and a read begun
+        // then keeps the saved name.
+        let mut draft = Draft::new();
+        draft.name = "Ford Ambush".into();
+        draft.add(creature(dir.path(), "Ford Troll", false), false);
+        encounters.refresh_now(&active, &[]);
+        encounters.active = Some(active.clone());
+        encounters.draft = Some(draft);
+        let older = Snapshot::load(&active, &[]);
+        let (tx, rx) = mpsc::channel();
+        encounters.pending = Some(rx);
+        encounters.save_draft(&StateContext::new(), &active, &[]);
+        assert!(encounters.saved_names().contains(&"Ford Ambush".to_owned()));
+        tx.send(older).unwrap();
+        let campaigns = crate::campaigns::Campaigns::default();
+        encounters.poll(&StateContext::new(), &campaigns);
+        assert!(
+            encounters.saved_names().contains(&"Ford Ambush".to_owned()),
+            "the older read does not put the old list back: {:?}",
+            encounters.saved_names()
+        );
+        assert!(encounters.busy(), "a read begun now follows");
+        encounters.wait_for_load();
+        encounters.poll(&StateContext::new(), &campaigns);
+        assert!(
+            encounters.saved_names().contains(&"Ford Ambush".to_owned()),
+            "the read begun after the save has it"
         );
     }
 
