@@ -1531,6 +1531,7 @@ impl Encounters {
                 self.error = None;
                 self.message = Some("Group saved.".into());
                 self.stamp_kept(super::KeptResult::Saved);
+                self.note_write();
 
                 // The list and an open run read groups from the snapshot.
                 self.refreshing = true;

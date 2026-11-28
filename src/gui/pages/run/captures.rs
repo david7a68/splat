@@ -1162,7 +1162,10 @@ fn run_large_roster() {
     shell.click("id:run-end-confirm");
     assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
     shell.settle();
-    assert!(made() > live_fits, "the final state is fitted once it shows");
+    assert!(
+        made() > live_fits,
+        "the final state is fitted once it shows"
+    );
     let ended_built = || super::ended::ROWS_BUILT.with(std::cell::Cell::get);
     let before = made();
     shell.frame_cost(10);
