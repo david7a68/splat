@@ -51,6 +51,8 @@ pub struct State {
     final_scroll: gpui::ScrollHandle,
     /// The live roster's last plan, kept while nothing it reads changes.
     plan_cache: roster::PlanCache,
+    /// The ended view's last plan of its final state, kept the same way.
+    final_plan_cache: roster::PlanCache,
     /// The window height the roster was last laid out for: a new one scrolls to the selection.
     roster_room: Option<Pixels>,
     /// The height the live roster's box had when it was last laid out (its rows and the

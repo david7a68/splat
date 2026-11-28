@@ -1345,6 +1345,17 @@ fn package_delete_entry() {
         difficulty.contains("XP not known: Cinder Wolf"),
         "the roster's difficulty names the deleted creature: {difficulty}"
     );
+    // Edit and Replace… end at one x, so every row's ⋯ stands at one x (Encounters' roster).
+    shell.settle();
+    let menus: Vec<_> = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:roster-menu:") && name.ends_with("-button"))
+        .filter_map(|name| shell.bounds(&name))
+        .collect();
+    assert!(
+        menus.len() > 2 && menus.iter().all(|menu| menu.left() == menus[0].left()),
+        "one column of ⋯: {menus:?}"
+    );
     shell.capture("package-delete-entry__02-deleted-package-entry-in-encounter__1200x800");
     let footer = |shell: &mut Shell| {
         shell.update(|root, _, _| {

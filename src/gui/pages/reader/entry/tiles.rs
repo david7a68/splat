@@ -107,13 +107,36 @@ pub fn tile_row(
                 ));
         } else {
             let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
-            if let Some(parts) = plain::preview_words(ctx, entry, &links) {
+            if let Some(parts) = plain::preview_parts(ctx, entry, &links) {
+                // Each total in Strong with its dice (and a run change) in hover, its name the
+                // Log's words; the natural words in Body (egui's `outcome_line`).
                 let mut line = div().flex().flex_row().flex_wrap().items_center().gap(S);
                 for (at, part) in parts.into_iter().enumerate() {
                     if at > 0 {
                         line = line.child(kit::text(Type::Body, c.muted, "·"));
                     }
-                    line = line.child(kit::text(Type::Strong, c.text, part));
+                    let ty = if part.name.is_some() {
+                        Type::Strong
+                    } else {
+                        Type::Body
+                    };
+                    let words = kit::text(ty, c.text, part.words);
+                    line = match (part.name, part.hover) {
+                        (Some(name), Some(hover)) => line.child(kit::target(
+                            kit::WithTooltip::with_tooltip(
+                                // The Log's words are the total's accessible name in the
+                                // app, as egui named it.
+                                div()
+                                    .id(ElementId::Name(format!("roll-preview-part-{at}").into()))
+                                    .role(gpui::Role::Label)
+                                    .aria_label(name.clone())
+                                    .child(words),
+                                hover,
+                            ),
+                            name,
+                        )),
+                        _ => line.child(words),
+                    };
                 }
                 block = block.child(line);
             }

@@ -12,6 +12,12 @@ use gpui::{
 use splat::content::loot::Loot;
 use theme::{Density, Type, colors};
 
+#[cfg(test)]
+thread_local! {
+    /// How many final-state rows the last frame built (a test of the virtual list).
+    pub(super) static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The Ended phase.
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -40,7 +46,8 @@ pub(super) fn render(
         room - side - theme::M
     };
     let order = run.state.order.clone();
-    let plan = roster::plan(
+    let plan = roster::plan_cached(
+        &mut root.pages.run.final_plan_cache,
         run,
         &order,
         f32::from(rows_width - theme::S - theme::SCROLL_BAR_WIDTH),
@@ -87,7 +94,11 @@ pub(super) fn render(
         .iter()
         .map(|&(top, bottom, _)| (top, bottom))
         .collect();
+    #[cfg(test)]
+    ROWS_BUILT.with(|built| built.set(0));
     let rows = kit::placed_rows(&places, &handle, f32::from(height), |at| {
+        #[cfg(test)]
+        ROWS_BUILT.with(|built| built.set(built.get() + 1));
         roster::row(
             root,
             run,

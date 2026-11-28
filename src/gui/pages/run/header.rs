@@ -6,32 +6,138 @@ use super::{on_command, on_run};
 use crate::encounter_run::{Command, NOBODY_PRESENT, Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
+    Context, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
 use theme::{Density, Type, TypeExt, colors};
 
 /// What sync needs from the DM, on the notice line: the icon, the words and their colour.
 struct SyncAlert {
     icon: &'static str,
+    /// The words shown: the whole words, or with a long name shortened to the line's room.
     words: String,
+    /// The whole words: the hover and the accessible name.
+    full: String,
     color: gpui::Hsla,
 }
 
+/// `fitted` (whole words then `…`) cut to its letters when even its first word does not fit
+/// in `room`: letters then `…`, at least three letters (the design system's cut name).
+fn cut_letters(fitted: &str, room: Pixels, small: impl Fn(&str) -> Pixels) -> String {
+    if small(fitted) <= room {
+        return fitted.to_owned();
+    }
+    let letters: Vec<char> = fitted.trim_end_matches('…').chars().collect();
+    let mut keep = letters.len();
+    while keep > 3 {
+        let cut: String = letters[..keep].iter().collect::<String>();
+        let cut = format!("{}…", cut.trim_end());
+        if small(&cut) <= room {
+            return cut;
+        }
+        keep -= 1;
+    }
+    format!(
+        "{}…",
+        letters[..keep.min(letters.len())]
+            .iter()
+            .collect::<String>()
+    )
+}
+
+/// `name` cut to its first letters with its last word (a copy letter or number) kept:
+/// `Brannochv… A`, at least three letters.
+fn cut_with_suffix(name: &str, room: Pixels, small: impl Fn(&str) -> Pixels) -> String {
+    let (head, last) = name.rsplit_once(' ').unwrap_or((name, ""));
+    let suffix = if last.is_empty() {
+        String::new()
+    } else {
+        format!(" {last}")
+    };
+    let letters: Vec<char> = head.chars().collect();
+    let form = |keep: usize| {
+        let cut: String = letters[..keep].iter().collect();
+        format!("{}…{suffix}", cut.trim_end())
+    };
+    let mut keep = letters.len();
+    while keep > 3 && small(&form(keep)) > room {
+        keep -= 1;
+    }
+    form(keep.min(letters.len()))
+}
+
 /// The sync alert the notice line shows, if any, by its order of importance.
-fn sync_alert(run: &Run) -> Option<SyncAlert> {
+fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let c = colors();
     let strip = run.strip();
     let party_sync_off = run.party_sync_off();
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
-    let alert = |icon, words: String, color| Some(SyncAlert { icon, words, color });
+    // A name wider than the line beside the bare Undo shortens, as the dock's name does
+    // (egui); its words before it stay, and the whole words are its hover and name.
+    let needs_connection =
+        strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
+    let small = |words: &str| measure::width(window, Type::Small, words);
+    // The Undo the line really draws at its shortest (with `Nothing to undo` beside it while
+    // the history is empty), and a recording notice before the alert.
+    let undo = if run.history.is_empty() {
+        // Its reason gives way down to the short words (`undo`'s rule).
+        empty_undo_width(run, window)
+            + theme::S
+            + small(run.empty_undo_words()).min(small("Nothing to undo"))
+    } else {
+        undo_width(window, "Undo", false)
+    };
+    let recording = if run.recording_notice.is_some() && strip.conflict.is_none() {
+        small("Recording silence") + theme::ICON_SLOT + theme::L
+    } else {
+        px(0.0)
+    };
+    let room = width
+        - undo
+        - recording
+        - theme::L
+        - theme::S
+        - theme::ICON_SLOT
+        - if needs_connection {
+            small("Connect to sync") + theme::XS + theme::S * 2.0
+        } else {
+            px(0.0)
+        };
+    let named = |icon, prefix: &str, name: &str, color| {
+        let full = format!("{prefix}{name}");
+        let words = if small(&full) <= room {
+            full.clone()
+        } else {
+            let left = room - small(prefix);
+            let fitted = measure::fit_name(window, Type::Small, name, left);
+            // A form that kept only the copy letter or number (`… A`) lost the name: its
+            // letters come first, then `…` and that suffix, at least three of them.
+            let shown = if fitted.starts_with('…') {
+                cut_with_suffix(name, left, small)
+            } else {
+                cut_letters(&fitted, left, small)
+            };
+            format!("{prefix}{shown}")
+        };
+        Some(SyncAlert {
+            icon,
+            words,
+            full,
+            color,
+        })
+    };
+    let alert = |icon, words: String, color| {
+        Some(SyncAlert {
+            icon,
+            full: words.clone(),
+            words,
+            color,
+        })
+    };
     if let Some(name) = &strip.conflict {
-        alert(
-            icons::WARN,
-            format!("Sync conflict: {name}"),
-            c.sync.conflict,
-        )
+        named(icons::WARN, "Sync conflict: ", name, c.sync.conflict)
     } else if strip.sync_stopped {
         alert(icons::OFFLINE, "Signed out of D&D Beyond".into(), offline)
     } else if run.sync_needs_sign_in() && !party_sync_off {
@@ -43,7 +149,7 @@ fn sync_alert(run: &Run) -> Option<SyncAlert> {
             c.result.warning,
         )
     } else if let Some(name) = &strip.sync_error {
-        alert(icons::ERROR, format!("Sync error: {name}"), c.result.error)
+        named(icons::ERROR, "Sync error: ", name, c.result.error)
     } else if party_sync_off {
         alert(icons::SYNC_OFF, "Sync off for the party".into(), c.muted)
     } else {
@@ -310,7 +416,7 @@ fn notice_line(
     let c = colors();
     let strip = run.strip();
     let nobody_present = !run.state.participants.iter().any(|p| p.present);
-    let alert = sync_alert(run);
+    let alert = sync_alert(run, width, window);
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
     let mut left = div()
@@ -321,10 +427,35 @@ fn notice_line(
         .flex_1()
         .min_w_0()
         .overflow_hidden();
+    // The turn's reminders take only the room the notice, a sheet's changes and Undo leave
+    // (egui's rule): their whole words, else their count, else none. `Next: …` gives way.
+    let sheet = sheet_in_header(run, width, window);
+    let sheet_room = sheet
+        .as_ref()
+        .map_or(px(0.0), |form| sheet_width(window, form));
+    let line = width - sheet_room;
+    let undo_room_now = undo_room(run, line, window);
+    let (notice, state) = notice_width(run, line, window);
+    // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
+    let notice = if state { notice } else { px(0.0) };
+    let room = line - notice - undo_shown_width(run, undo_room_now, window) - theme::L - theme::S;
+    let reminder = run.turn_reminders().and_then(|(whole, count, full)| {
+        [whole, count]
+            .into_iter()
+            .find(|words| {
+                measure::icon_width(window, Type::Small, icons::PIN)
+                    + theme::XS
+                    + measure::width(window, Type::Small, words)
+                    <= room
+            })
+            .map(|words| (words, full))
+    });
     if let Some(notice) = run.recording_notice.filter(|_| strip.conflict.is_none()) {
         left = left.child(
             div()
                 .id("run-recording-silence")
+                .flex_none()
+                .whitespace_nowrap()
                 .child(kit::status(&kit::Status::new(
                     icons::WARN,
                     "Recording silence",
@@ -351,27 +482,35 @@ fn notice_line(
         );
     } else if let Some(alert) = &alert {
         if strip.conflict.is_some() {
-            let word = alert.words.clone();
+            // Whole on its line, as the sync alert: its words are already fitted to the room.
             left = left.child(
-                kit::status_link(
-                    "run-review-conflict",
-                    kit::Status::new(alert.icon, word.clone(), alert.color),
-                )
-                .hint(word)
-                .on_click(on_run(cx, |run| run.review_conflict())),
+                div().flex_none().whitespace_nowrap().child(
+                    kit::status_link(
+                        "run-review-conflict",
+                        kit::Status::new(alert.icon, alert.words.clone(), alert.color),
+                    )
+                    .hint(alert.full.clone())
+                    .on_click(on_run(cx, |run| run.review_conflict())),
+                ),
             );
         } else {
-            left = left.child(
+            // A state notice stays whole on its line (egui's rule): the reminders give way to
+            // it, and Undo shortens first (`undo_room`).
+            left = left.child(kit::target(
                 div()
                     .id("run-sync-alert")
-                    .min_w_0()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .role(gpui::Role::Label)
+                    .aria_label(alert.full.clone())
                     .child(kit::status(&kit::Status::new(
                         alert.icon,
                         alert.words.clone(),
                         alert.color,
                     )))
-                    .with_tooltip_words(alert.words.clone()),
-            );
+                    .with_tooltip_words(alert.full.clone()),
+                alert.words.clone(),
+            ));
         }
         if needs_connection {
             left = left.child(kit::gap(px(0.0)).w(theme::XS)).child(
@@ -382,6 +521,7 @@ fn notice_line(
             );
         }
     } else if run.recording_notice.is_none()
+        && reminder.is_none()
         && let Some(next) = &strip.next
     {
         next_shown = true;
@@ -394,17 +534,13 @@ fn notice_line(
     let _ = next_shown;
     // A sheet's changes: a warning with `Log` and its close, on this line in the first of its
     // forms that fits; with no room, under the roster (`live::live_notice`).
-    let sheet = sheet_in_header(run, width, window);
-    let sheet_room = sheet
-        .as_ref()
-        .map_or(px(0.0), |form| sheet_width(window, form));
     if let Some(form) = sheet {
         let detail = run.notice.clone().unwrap_or_else(|| form.clone());
         left = left
             .child(kit::gap(px(0.0)).w(theme::S))
             .child(sheet_notice(form, detail, cx));
     }
-    if let Some((words, _, full)) = run.turn_reminders() {
+    if let Some((words, full)) = reminder {
         left = left.child(kit::gap(px(0.0)).w(theme::S)).child(
             div()
                 .id("run-turn-reminders")
@@ -470,9 +606,27 @@ pub(super) fn sheet_in_header(run: &Run, width: Pixels, window: &Window) -> Opti
 /// words and `L`. A state notice stays whole; only `Next: …` gives way, down to Undo's shortest
 /// form with its target.
 fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
+    let (notice, state) = notice_width(run, width, window);
+    let room = width - notice - theme::L;
+    if state {
+        return room;
+    }
+    // `Next: …` gives way to Undo's shortest form that still names its target.
+    let label = run.undo_label();
+    let shortest = run
+        .undo_word_forms(&label)
+        .into_iter()
+        .rfind(|words| words.len() < label.len())
+        .unwrap_or(label);
+    room.max(undo_width(window, &shortest, false))
+}
+
+/// The notice's width on the line with its gap (`S`), and whether it is a state notice, which
+/// stays whole.
+fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
     let strip = run.strip();
     let nobody_present = !run.state.participants.iter().any(|p| p.present);
-    let alert = sync_alert(run);
+    let alert = sync_alert(run, width, window);
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
     let small = |words: &str| measure::width(window, Type::Small, words);
@@ -499,19 +653,44 @@ fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
             .as_ref()
             .map_or(px(0.0), |next| small(&format!("Next: {next}")))
     };
-    let notice = notice + theme::S;
-    let room = width - notice - theme::L;
-    if state {
-        return room;
-    }
-    // `Next: …` gives way to Undo's shortest form that still names its target.
+    (notice + theme::S, state)
+}
+
+/// Undo's words for `room` and whether it shows its key letter (`undo`'s rule).
+fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
     let label = run.undo_label();
-    let shortest = run
-        .undo_word_forms(&label)
-        .into_iter()
-        .rfind(|words| words.len() < label.len())
-        .unwrap_or(label);
-    room.max(undo_width(window, &shortest, false))
+    let keys = !run.lookup_open;
+    if undo_width(window, &label, keys) <= room {
+        (label, keys)
+    } else if undo_width(window, &label, false) <= room {
+        (label, false)
+    } else {
+        (
+            run.undo_word_forms(&label)
+                .into_iter()
+                .find(|words| undo_width(window, words, false) <= room)
+                .unwrap_or_else(|| "Undo".to_owned()),
+            false,
+        )
+    }
+}
+
+/// The width Undo takes on the line in `room`: its button, or `Nothing to undo` beside it.
+fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
+    if run.history.is_empty() {
+        return empty_undo_width(run, window)
+            + theme::S
+            + measure::width(window, Type::Small, run.empty_undo_words());
+    }
+    let (words, key) = undo_words(run, room, window);
+    undo_width(window, &words, key)
+}
+
+/// The blocked Undo as `undo_button` draws it while there is nothing to undo: `Undo`, and its
+/// key letter while the keys work (Running, Lookup closed).
+fn empty_undo_width(run: &Run, window: &Window) -> Pixels {
+    let key = matches!(run.state.phase, crate::encounter_run::Phase::Running) && !run.lookup_open;
+    undo_width(window, "Undo", key)
 }
 
 /// The width of the header's Undo with these words (an icon, `U` while the keys work).
@@ -519,39 +698,31 @@ fn undo_width(window: &Window, words: &str, key: bool) -> Pixels {
     measure::button_width(window, words, true, key.then_some("U"))
 }
 
-/// The header's sheet notice: its words, `Log`, and its close (`header_notice`).
+/// The header's sheet notice: its words, then `Log` and its close `L` after them when they fit
+/// on the words' line (`kit::Message`, `header_notice`).
 fn sheet_notice(summary: String, detail: String, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let c = colors();
-    div()
-        .id("run-sheet-notice")
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(theme::XS)
-        .min_w_0()
-        .pl(theme::S)
-        .border_l(theme::MARK_WIDTH)
-        .border_color(c.result.warning)
-        .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
-        .child(kit::text::one_line(Type::Small, c.text, summary))
-        .child(
-            kit::Button::quiet("run-sheet-notice-log", "Log")
-                .plain()
-                .density(Density::Read)
-                .on_click(on_run(cx, |run| {
-                    run.panel = Panel::Log;
-                    run.close_lookup = true;
-                })),
-        )
-        .child(
-            kit::IconButton::new("run-sheet-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
-                on_run(cx, |run| {
-                    run.notice = None;
-                    run.notice_summary = None;
-                }),
+    div().flex().min_w_0().child(
+        kit::Message::new(kit::Tone::Warning, summary)
+            .small()
+            .whole("run-sheet-notice", detail)
+            .action(
+                kit::Button::quiet("run-sheet-notice-log", "Log")
+                    .plain()
+                    .density(Density::Read)
+                    .on_click(on_run(cx, |run| {
+                        run.panel = Panel::Log;
+                        run.close_lookup = true;
+                    })),
+            )
+            .action(
+                kit::IconButton::new("run-sheet-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
+                    on_run(cx, |run| {
+                        run.notice = None;
+                        run.notice_summary = None;
+                    }),
+                ),
             ),
-        )
-        .with_tooltip_words(detail)
+    )
 }
 
 /// Undo with the newest step's words, or `Nothing to undo` beside the blocked Undo. Words too
@@ -567,17 +738,20 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
         .flex_none();
     if run.history.is_empty() {
         let full = run.empty_undo_reason().to_owned();
+        // Its words give way to the line's notice (Undo shortens first): cut to the room
+        // beside the button, whole on hover.
+        let words = run.empty_undo_words().to_owned();
+        let room = (room - empty_undo_width(run, window) - theme::S).max(px(0.0));
         return row
-            .child(
+            .child(kit::target(
                 div()
                     .id("run-nothing-to-undo")
-                    .child(kit::text::one_line(
-                        Type::Small,
-                        c.muted,
-                        run.empty_undo_words().to_owned(),
-                    ))
+                    .min_w_0()
+                    .max_w(room)
+                    .child(kit::text::one_line(Type::Small, c.muted, words.clone()))
                     .with_tooltip_words(full),
-            )
+                format!("Nothing to undo: {words}"),
+            ))
             .child(super::undo_button(
                 run,
                 "run-undo",
@@ -585,21 +759,7 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
                 Density::Read,
             ));
     }
-    let label = run.undo_label();
-    let keys = !run.lookup_open;
-    let (words, key) = if undo_width(window, &label, keys) <= room {
-        (label.clone(), keys)
-    } else if undo_width(window, &label, false) <= room {
-        (label.clone(), false)
-    } else {
-        (
-            run.undo_word_forms(&label)
-                .into_iter()
-                .find(|words| undo_width(window, words, false) <= room)
-                .unwrap_or_else(|| "Undo".to_owned()),
-            false,
-        )
-    };
+    let (words, key) = undo_words(run, room, window);
     let button = super::undo_button_keyed(run, "run-undo", words, Density::Read, key);
     row.child(button.on_click(on_run(cx, |run| {
         run.undo();
