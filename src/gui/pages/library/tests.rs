@@ -3071,6 +3071,49 @@ fn package_folder_copied() {
         "{:?}",
         names_starting("Make")
     );
+    // Both folders' repairs, single and whole-folder, each with the consequence under it.
+    let repairs = |shell: &mut Shell| {
+        let mut choices = names_starting("Make ");
+        choices.sort();
+        choices.dedup();
+        let mut consequences: Vec<String> = shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.starts_with("Bridge Ambush"))
+            .collect();
+        consequences.sort();
+        (choices, consequences)
+    };
+    let repairs_shown = repairs(&mut shell);
+    assert_eq!(
+        repairs_shown.0,
+        vec![
+            "Make Cinder Wolf.md in ashen-marches-copy/ a separate entry".to_owned(),
+            "Make Cinder Wolf.md in ashen-marches/ a separate entry".to_owned(),
+            format!(
+                "Make all {count} files in ashen-marches-copy/ separate entries",
+                count = entries
+                    .iter()
+                    .filter(|entry| entry.kind != "package")
+                    .count()
+            ),
+            format!(
+                "Make all {count} files in ashen-marches/ separate entries",
+                count = entries
+                    .iter()
+                    .filter(|entry| entry.kind != "package")
+                    .count()
+            ),
+        ],
+        "both folders' repairs"
+    );
+    assert_eq!(
+        repairs_shown.1.len(),
+        4,
+        "each with its consequence: {:?}",
+        repairs_shown.1
+    );
     shell.capture("package-folder-copied__12-manifest-only-hand-repair-keeps-both-files__1200x800");
     // egui's 13: choosing the original's row again changes nothing.
     search(&mut shell, "Cinder Wolf");
@@ -3085,7 +3128,15 @@ fn package_folder_copied() {
         Some(original_file),
         "the original is still the open entry"
     );
-    assert!(shell.bounds(single).is_some(), "with the same choices");
+    assert_eq!(
+        repairs(&mut shell),
+        repairs_shown,
+        "with the same four repairs and their consequences"
+    );
+    assert!(
+        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY),
+        "and the same warning"
+    );
 
     // 14: every file of the copied folder made separate at once, with one Undo.
     let count = entries
