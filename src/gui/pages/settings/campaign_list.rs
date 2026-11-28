@@ -215,8 +215,7 @@ fn import_hint(cx: &mut Context<SplatRoot>) -> AnyElement {
         .child(
             kit::Link::new("campaigns-connect-hint", "connect your account").on_click(cx.listener(
                 |root, _, _, cx| {
-                    root.pages.settings.focus_cookie = true;
-                    root.pages.settings.compact_open = true;
+                    super::open_connect(root);
                     cx.notify();
                 },
             )),
@@ -585,15 +584,18 @@ fn import(
     }
     let refreshing = root.app.dndbeyond.refreshing();
     let refresh_session = session.clone();
+    // At its words' width, as egui's action was: the section's column would stretch it.
     section = section.child(
-        Button::secondary("ddb-refresh", "Refresh from D&D Beyond")
-            .density(Density::Read)
-            .blocked(refreshing.then_some("Already refreshing."))
-            .on_click(cx.listener(move |root, _, _, cx| {
-                let SplatRoot { app, ctx, .. } = root;
-                app.dndbeyond.refresh_list(refresh_session.clone(), ctx);
-                cx.notify();
-            })),
+        div().flex().flex_row().child(
+            Button::secondary("ddb-refresh", "Refresh from D&D Beyond")
+                .density(Density::Read)
+                .blocked(refreshing.then_some("Already refreshing."))
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    let SplatRoot { app, ctx, .. } = root;
+                    app.dndbeyond.refresh_list(refresh_session.clone(), ctx);
+                    cx.notify();
+                })),
+        ),
     );
     if refreshing {
         section = section.child(
@@ -654,6 +656,7 @@ fn import(
                     .on_click(cx.listener(move |root, _, _, cx| {
                         if list_lock(root).is_none() {
                             root.app.campaigns.begin_import(&remote, &remote_name);
+                            root.pages.settings.reveal = Some(super::Reveal::Import);
                         }
                         cx.notify();
                     })),
@@ -661,7 +664,8 @@ fn import(
         }
         section = section.child(row);
         if importing {
-            section = section.child(add_form(root, true, unwritable, cx));
+            let form = add_form(root, true, unwritable, cx);
+            section = section.child(super::revealed(root, super::Reveal::Import, form));
         }
     }
     section.into_any_element()

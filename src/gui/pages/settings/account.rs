@@ -58,12 +58,13 @@ pub(super) fn compact(
     );
     if open {
         root.pages.settings.compact_open = true;
-        return div()
+        let form = div()
             .flex()
             .flex_col()
             .child(heading)
             .child(body(root, true, window, cx))
             .into_any_element();
+        return super::revealed(root, super::Reveal::Connect, form);
     }
     let details = !matches!(
         account,
@@ -95,8 +96,7 @@ pub(super) fn compact(
                     },
                 )
                 .on_click(cx.listener(|root, _, _, cx| {
-                    root.pages.settings.compact_open = true;
-                    root.pages.settings.focus_cookie = true;
+                    super::open_connect(root);
                     cx.notify();
                 })),
             )
