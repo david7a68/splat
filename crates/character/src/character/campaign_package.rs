@@ -984,6 +984,12 @@ fn generated_entry(campaign: &Path, note: &Entry) -> Option<Entry> {
 /// counts as stale, so the next check shows it for review again. Blocked proposals stay. A note
 /// that nothing uses any more goes to an archive. Nothing is forgotten until the saves succeed,
 /// so a failed apply can run again.
+///
+/// On disk, at each step: a package note can take the D&D Beyond ID first (its words stay, and
+/// the next check finds it again). The sheets are checked for the DM's edits before the route
+/// manifest changes, so such a refusal leaves the manifest and every sheet as they were. If a
+/// sheet save still fails after the manifest changed, the manifest goes back to its text before
+/// the Apply, so the same move is offered and can run again.
 pub fn apply(
     campaign: &Path,
     destinations: &Destinations,
@@ -1008,12 +1014,21 @@ pub fn apply(
     if chosen.is_empty() {
         return Ok(result);
     }
+    if let Some(path) = records
+        .iter()
+        .find_map(|record| record.edited_sheet(campaign))
+    {
+        return Err(format!(
+            "{} has local edits. Save or undo them, then apply again.",
+            path.display()
+        ));
+    }
     let owner = destinations.owner(campaign)?;
     let words = source_words(records);
     let mut replaced = Vec::new();
     let mut moved = BTreeSet::new();
     let manifest_path = campaign.join(MANIFEST);
-    {
+    let (before, written) = {
         let _saving = saving();
         let mut manifest = Manifest::read(campaign)?;
         let (entries, _) = crate::content::read_directory(campaign)?;
@@ -1075,11 +1090,17 @@ pub fn apply(
         }
         let text = manifest.text(owner)?;
         replace(&manifest_path, manifest.previous.as_deref(), &text)?;
-    }
+        (manifest.previous, text)
+    };
     for record in records {
-        record
-            .save_campaign_copy_to(campaign, destinations)
-            .map_err(|e| e.to_string())?;
+        if let Err(error) = record.save_campaign_copy_to(campaign, destinations) {
+            // The routes go back, so that the move is offered again and can run again.
+            let _saving = saving();
+            if let Some(before) = &before {
+                let _ = replace(&manifest_path, Some(&written), before);
+            }
+            return Err(error.to_string());
+        }
     }
     result.done += moved.len();
     let _saving = saving();
@@ -1698,6 +1719,52 @@ mod tests {
         );
         assert!(!note.exists());
         assert!(note.with_extension("md.splat-archive").exists());
+
+        // Review finding 2: a move back to the campaign package, refused by an edited sheet,
+        // leaves the routes, the sheet and the notes as they were, and can run again.
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = package(shared.path());
+        let records = [with_words()];
+        records[0]
+            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        let proposals = check(campaign.path(), &none(), &records).unwrap();
+        assert_eq!(proposals[0].change, Move::ToCampaign);
+        let sheet = records[0].campaign_path(campaign.path());
+        let routes = campaign.path().join(MANIFEST);
+        let (saved, routed) = (
+            fs::read_to_string(&sheet).unwrap(),
+            fs::read_to_string(&routes).unwrap(),
+        );
+        let edited = saved.replace("# Example", "# Edited");
+        fs::write(&sheet, &edited).unwrap();
+        assert!(apply(campaign.path(), &none(), &records, &proposals).is_err());
+        assert_eq!(
+            fs::read_to_string(&routes).unwrap(),
+            routed,
+            "the routes stay"
+        );
+        assert_eq!(fs::read_to_string(&sheet).unwrap(), edited);
+        assert!(
+            campaign_notes(campaign.path(), "item").is_empty(),
+            "no local note"
+        );
+        assert!(sheet_uses(&records[0], campaign.path(), WAND));
+        assert_eq!(
+            check(campaign.path(), &none(), &records).unwrap(),
+            proposals
+        );
+        // The edit undone, the same move runs, and the sheet names the local note it wrote.
+        fs::write(&sheet, &saved).unwrap();
+        let applied = apply(campaign.path(), &none(), &records, &proposals).unwrap();
+        assert_eq!(applied.done, 1);
+        let (entries, _) = crate::content::read_directory(campaign.path()).unwrap();
+        let local = entries
+            .iter()
+            .find(|entry| entry.kind == "item" && in_folder(&entry.path))
+            .expect("the local note");
+        assert!(sheet_uses(&records[0], campaign.path(), local.id));
+        assert!(!sheet_uses(&records[0], campaign.path(), WAND));
     }
 
     #[test]

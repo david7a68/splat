@@ -97,6 +97,14 @@ impl EntitySnapshot {
         self.current_campaign_path(campaign)
     }
 
+    /// The sheet a save would refuse because the DM edited its generated words, found before
+    /// anything is written (an Apply checks this before it changes any route).
+    pub(super) fn edited_sheet(&self, campaign: &Path) -> Option<PathBuf> {
+        let path = self.current_campaign_path(campaign).ok()?;
+        let text = fs::read_to_string(&path).ok()?;
+        (!parts(&text).intact).then_some(path)
+    }
+
     fn current_campaign_path(&self, campaign: &Path) -> Result<PathBuf, CampaignCopyError> {
         let (entries, errors) = crate::content::read_directory(campaign)?;
         let mut paths: Vec<_> = entries
