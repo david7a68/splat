@@ -3,7 +3,7 @@
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::timeline::Kind;
-use gpui::{px, size};
+use gpui::{point, px, size};
 use std::fs;
 
 /// A road table: a Bridge Ambush on 15-17, a toll gang (Shrine of Cinders) on 18-20.
@@ -344,6 +344,48 @@ fn add_name_rule_remove_and_save() {
     shell.settle();
     let saved = fs::read_to_string(&path).unwrap_or_default();
     assert!(saved.contains("Rest at the old mill"), "{saved}");
+
+    // The open event's column (`timeline_detail_panel`): a drag of its edge moves it, the width is
+    // kept for the next start, and Home on its splitter gives the natural width back.
+    let splitter = "Resize timeline details column";
+    let kept = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.remembered
+                .as_ref()
+                .and_then(|state| state.column_widths.get("timeline_detail_panel").copied())
+        })
+    };
+    let edge = shell.bounds(splitter).expect("the open event’s splitter");
+    let natural = edge.center().x;
+    shell.drag(edge.center(), point(natural - px(60.0), edge.center().y));
+    let dragged = kept(&mut shell).expect("the dragged width is kept");
+    let mut shell = shell.reopen("timeline-events");
+    assert_eq!(
+        kept(&mut shell),
+        Some(dragged),
+        "a new start reads the kept width"
+    );
+    shell.click("Timeline");
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.select(Some(rest_id.clone()));
+        cx.notify();
+    });
+    shell.settle();
+    let edge = shell.bounds(splitter).expect("the open event’s splitter");
+    assert!(
+        (f32::from(natural - edge.center().x) - 60.0).abs() <= 1.0,
+        "after a new start the column has the dragged width: its edge at {:?}, natural {natural:?}",
+        edge.center().x
+    );
+    shell.click_at(edge.center());
+    shell.press("home");
+    assert_eq!(kept(&mut shell), None, "Home forgets the kept width");
+    let edge = shell.bounds(splitter).expect("the open event’s splitter");
+    assert_eq!(
+        edge.center().x,
+        natural,
+        "Home gives the natural width back"
+    );
 }
 
 /// The open event at the smallest window: two columns still fit beside the rail.
@@ -683,4 +725,123 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         px(0.0),
         "opened again, the form is at its top"
     );
+    // Review of #817 (`m-p0-search-keeps-form`): a search that hides the open event's row
+    // changes the list only; its form keeps its place. The place is read with the search
+    // field's keyboard already on it: a focused field is 2 px taller (the kit's focus border),
+    // which moves the page under the filters, a fault of the kit's and not the search's.
+    shell.update(|root, _, cx| {
+        root.pages
+            .timeline
+            .form
+            .set_offset(gpui::point(px(0.0), px(-40.0)));
+        cx.notify();
+    });
+    shell.click("Search the timeline");
+    let kind = shell.bounds("Kind of event").expect("the form’s Kind");
+    shell.type_text("Stop 1");
+    assert_eq!(
+        shell.read(|root| root.app.timeline_page.search.clone()),
+        "Stop 1"
+    );
+    assert!(
+        row(&mut shell, 57).is_none() && row(&mut shell, 15).is_some(),
+        "the search hides the open event’s row"
+    );
+    assert_eq!(
+        shell.bounds("Kind of event"),
+        Some(kind),
+        "m-p0-search-keeps-form: the form keeps its place"
+    );
+}
+
+/// A Timeline of 60 events, `Stop 00` to `Stop 59`, in a `window` of its own, on its page.
+fn long_timeline(name: &str, window: gpui::Size<gpui::Pixels>) -> (Shell, Vec<String>) {
+    let mut shell = Shell::with_size(name, Seed::Campaign, window);
+    let ids: Vec<String> = shell.update(|root, _, _| {
+        let book = &mut root.app.timeline;
+        (0..60)
+            .map(|at| {
+                let id = book.add(Kind::Event, None);
+                book.event_mut(&id).unwrap().title = format!("Stop {at:02}");
+                id
+            })
+            .collect()
+    });
+    shell.click("Timeline");
+    shell.settle();
+    (shell, ids)
+}
+
+/// Narrow (the open event takes the list's place). Review of #817 (`m-p0-back-keeps-list`): an
+/// event opened from a row far down the list, then All events: the list is back at its place.
+/// Review of #827 (`m-p0-short-detail-footer`): with the Add result and its Undo in the footer,
+/// at every height of the sweep the header and the footer leave the form room, or the header
+/// scrolls with the form: wheel steps over the form bring its Kind whole into view above the
+/// footer.
+#[test]
+fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
+    let (mut shell, ids) = long_timeline("timeline-narrow", size(px(600.0), px(600.0)));
+    let row = |shell: &mut Shell, at: usize| shell.bounds(&format!("id:timeline-row-{}", ids[at]));
+    let place = row(&mut shell, 55).expect("the row of Stop 55, in view");
+    shell.click(&format!("id:timeline-row-{}", ids[55]));
+    assert_eq!(selected(&mut shell).as_deref(), Some(ids[55].as_str()));
+    assert!(
+        row(&mut shell, 55).is_none(),
+        "the form takes the list’s place"
+    );
+    shell.click("All events");
+    assert_eq!(
+        row(&mut shell, 55),
+        Some(place),
+        "m-p0-back-keeps-list: the list is back at its place"
+    );
+    for height in (260..=420).step_by(8) {
+        let window = size(px(600.0), px(height as f32));
+        let (mut shell, _) = long_timeline("timeline-narrow-short", window);
+        shell.click("More Add actions");
+        shell.click("Major event");
+        let footer = shell
+            .bounds("Undo add Major event")
+            .unwrap_or_else(|| panic!("{window:?}: the footer holds the Add result"))
+            .top();
+        let kind = |shell: &mut Shell| shell.bounds("Kind of event").expect("the form’s Kind");
+        let title = |shell: &mut Shell| shell.bounds("Title").expect("the Title field").bottom();
+        let back = shell.bounds("All events").expect("All events").bottom();
+        let whole = |shell: &mut Shell| {
+            let rect = kind(shell);
+            rect.top() >= title(shell).max(back) && rect.bottom() <= footer
+        };
+        let factor = shell.read(|root| root.app.touchpad_speed.factor());
+        let mut steps = 0;
+        while !whole(&mut shell) && steps < 80 {
+            // Over the form's room, towards the Kind: under the back line when the header
+            // scrolls with the form, under the Title when it stays.
+            let top = if steps % 2 == 0 {
+                back
+            } else {
+                title(&mut shell).max(back)
+            };
+            let at = gpui::point(window.width / 2.0, (top.min(footer) + footer) / 2.0);
+            // 20 px steps, as egui's: the app multiplies a touchpad's scroll by the DM's speed
+            // (`gui::touchpad`), so the step is asked for over that factor.
+            let step = px(20.0 / factor);
+            let by = if kind(&mut shell).top() < title(&mut shell).max(back) {
+                step
+            } else {
+                -step
+            };
+            shell.scroll(
+                at,
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.0), by)),
+                gpui::Modifiers::default(),
+            );
+            steps += 1;
+        }
+        let reached = kind(&mut shell);
+        assert!(
+            whole(&mut shell),
+            "m-p0-short-detail-footer: at {window:?} the form’s Kind comes whole above the \
+             footer at {footer:?}: {reached:?}"
+        );
+    }
 }
