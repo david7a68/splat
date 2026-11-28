@@ -1005,7 +1005,12 @@ image, `Close` or Escape closes it) and links. A note link (`[[Name]]`, resolved
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
 A paragraph's words join the window's text selection (gpui-base's, drawn and bound to Ctrl+C by the window
-root): a drag selects across paragraphs, list items and quotes, and Ctrl+C copies it. Each link has its own
+root): a drag selects across paragraphs, list items and quotes, and Ctrl+C copies it. A press on a link, a roll
+number, a tile or a figure acts only as a click, decided over the whole press: it goes down as a first
+click, never moves more than 2 px from where it went down (also if it comes back), never leaves the window,
+and its words do not change under it (`kit::link::is_press`). A drag acts on nothing (from a link it selects
+words). A double or triple click on a target is one click: the first press acts at once, and the later
+presses do nothing more and select no word or line. Each link has its own
 target over its words, placed where the last frame laid them out (`kit::markdown::select`).
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.

@@ -355,6 +355,36 @@ impl Shell {
         self.click_at_with(position, Modifiers::default());
     }
 
+    /// A double click at a place in the window (down and up as click 1, then as click 2, as
+    /// the platform counts them), then settle.
+    pub(crate) fn double_click_at(&mut self, position: gpui::Point<Pixels>) {
+        for count in [1, 2] {
+            for input in [
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::default(),
+                    click_count: count,
+                    first_mouse: false,
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::default(),
+                    click_count: count,
+                }),
+            ] {
+                self.cx
+                    .update_window(self.window, |_, window, cx| {
+                        window.dispatch_event(input, cx);
+                    })
+                    .expect("the window");
+                self.cx.run_until_parked();
+            }
+        }
+        self.settle();
+    }
+
     /// Press at a place in the window with `modifiers` held (a Ctrl+click), then settle.
     pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {
         for input in [

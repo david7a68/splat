@@ -264,7 +264,42 @@ fn creature_stat_block_and_its_dice() {
                 "the drag selected the skill's words"
             );
         }
-        shell.click_at(point(bounds.left() + px(3.0), y));
+        // A press that goes away and comes back to where it went down is no click either.
+        let start = point(bounds.left() + px(3.0), y);
+        shell.hold_and_move(start, point(start.x + px(40.0), y));
+        shell.mouse(
+            crate::gui::harness::MouseInput::Move,
+            start,
+            Default::default(),
+        );
+        shell.release(start);
+        assert!(
+            rolled_for(&mut shell, "Adult Black Dragon", link).is_none(),
+            "a press out and back on {name:?} rolls nothing"
+        );
+        // A double click is one click: it rolls once, and selects no words.
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("seed".into()))
+        });
+        let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
+        shell.double_click_at(start);
+        assert_eq!(
+            crate::rolls::ASKS.with(std::cell::Cell::get),
+            asks + 1,
+            "a double click on {name:?} rolls exactly once"
+        );
+        shell.press("ctrl-c");
+        let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(
+            copied.as_deref(),
+            Some("seed"),
+            "a double click on {name:?} selects nothing"
+        );
+        shell.update(|root, _, _| {
+            crate::rolls::set_entry(&root.ctx, "Adult Black Dragon");
+            crate::rolls::ask_pressed(&root.ctx, &other, false, false);
+        });
+        shell.click_at(start);
         assert!(
             rolled_for(&mut shell, "Adult Black Dragon", link).is_some(),
             "a click on {name:?} still rolls"

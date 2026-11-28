@@ -9,6 +9,7 @@
 //! ```ignore
 //! kit::RollNumber::new(("save", at), "+5", Type::Numeral, link).entry(&name)
 //! ```
+use super::link::PressTarget as _;
 use super::markdown::Host;
 use super::{WithTooltip as _, target};
 use crate::gui::theme::{
@@ -97,8 +98,9 @@ impl RenderOnce for RollNumber {
                     }),
             )
             .with_tooltip(hint)
+            .press_target()
             .on_click(move |event, window, cx| {
-                if !super::link::is_press(event) {
+                if !super::link::is_press(event, cx) {
                     return;
                 }
                 let Some(ctx) = cx.try_global::<Host>().map(|host| host.0.clone()) else {

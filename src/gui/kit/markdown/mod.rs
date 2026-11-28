@@ -30,6 +30,7 @@ mod viewer;
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
 
+use super::link::PressTarget as _;
 use crate::gui::icons;
 use crate::gui::theme::{
     FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S,
@@ -274,6 +275,8 @@ impl RenderOnce for Markdown {
                 },
             );
             short_links(&mut blocks, self.entries, window);
+            // The words under a press under way changed: it is no click any more.
+            super::link::cancel_press(cx);
             kept.update(cx, |kept, _| {
                 kept.key = key;
                 kept.blocks = Rc::new(blocks);
@@ -898,8 +901,9 @@ impl Draw {
                     .when(ring, |element| {
                         element.border(FOCUS_WIDTH).border_color(c.focus)
                     })
+                    .press_target()
                     .on_click(move |event, window, cx| {
-                        if super::link::is_press(event) {
+                        if super::link::is_press(event, cx) {
                             press(window, cx);
                         }
                     });
@@ -962,7 +966,7 @@ impl Draw {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone(), focus.clone());
                     move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                        if !super::link::is_press(event) {
+                        if !super::link::is_press(event, cx) {
                             return;
                         }
                         let viewing = viewer::Viewing::new(
@@ -984,6 +988,7 @@ impl Draw {
                         .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
+                        .press_target()
                         .on_click(open)
                         .child(
                             img(path.clone())

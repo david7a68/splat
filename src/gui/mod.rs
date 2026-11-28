@@ -879,6 +879,8 @@ impl Render for SplatRoot {
             .text_size(theme::Type::Body.size())
             // First, so a touchpad's scroll is at the chosen speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))
+            // A press on a reader target is a click only while it stays put (`kit::link`).
+            .child(kit::link::press_watch())
             .child(clock_on_press(self.ctx.clone()))
             .child(rail::column(self, window).render(
                 window.viewport_size().width,
