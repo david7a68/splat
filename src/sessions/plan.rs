@@ -1726,7 +1726,7 @@ impl Sessions {
                         note,
                         event: event.clone(),
                     }));
-                    self.caret_to_show = Some(shown);
+                    self.caret_to_show = Some((note, draft.revision(), shown));
                 }
                 if let Some(why) = refused {
                     rewards.fault = Some((
@@ -5395,12 +5395,13 @@ mod tests {
             &format!("## Loot and rewards\n\n{block_a}\n"),
         );
         assert_eq!(read(), with_a);
+        let shown = page.gv_take_caret_to_show(false);
+        let body = page.gv_note_words(false).unwrap_or_default();
         assert!(
-            page.caret_to_show.is_some(),
-            "the note beside the plan is asked to show the block"
+            shown.is_some_and(|at| body[..at].ends_with("30 gp")),
+            "the note beside the plan is asked to show the block's last line: {shown:?}"
         );
-        // B: another fight's rewards. A's Undo stays.
-        page.caret_to_show = None;
+        // B: another fight's rewards. A's Undo stays. B's jump waits for the editor.
         page.do_rewards_act(
             (RewardsAct::Add(b.clone(), shrine.id), None),
             &mut book,
@@ -5428,6 +5429,35 @@ mod tests {
         // Undo of A takes back A's block alone; B's stays.
         page.gv_plan_press(undo_a, &mut book, &plan);
         assert_eq!(read(), with_both.replace(&block_a, ""));
+        // A later write of the note (here A's Undo) ends B's waiting jump: its place is gone.
+        assert_eq!(
+            page.gv_take_caret_to_show(false),
+            None,
+            "a later write of the note ends the jump"
+        );
+        // An explicit request for the keyboard (Ctrl+J, Write) owns the caret: it ends a jump.
+        // (The note has its fresh line under What happened first, so the second request
+        // changes no words: only the request itself can end the jump.)
+        page.focus_notes = true;
+        let _ = page.gv_take_focus(false);
+        page.do_rewards_act(
+            (RewardsAct::Add(a.clone(), bridge.id), None),
+            &mut book,
+            &plan,
+        );
+        let revision = page.draft.as_ref().map(Draft::revision);
+        page.focus_notes = true;
+        let _ = page.gv_take_focus(false);
+        assert_eq!(
+            page.draft.as_ref().map(Draft::revision),
+            revision,
+            "the second request changed no words"
+        );
+        assert_eq!(
+            page.gv_take_caret_to_show(false),
+            None,
+            "the DM's request for the keyboard ends the jump"
+        );
     }
 
     /// A plan with these saved runs and nothing else, all its revisions `revision`: the

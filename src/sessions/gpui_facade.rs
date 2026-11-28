@@ -1317,8 +1317,13 @@ impl Sessions {
     /// view, focus or not, once: a byte offset in the editor's words (in the panel, past its
     /// slice's start). `None` when nothing waits, or the place is before the panel's slice.
     pub fn gv_take_caret_to_show(&mut self, in_panel: bool) -> Option<usize> {
-        let chars = self.caret_to_show.take()?;
-        let text = self.draft.as_ref()?.body.as_str();
+        let (session, revision, chars) = self.caret_to_show.take()?;
+        let draft = self.draft.as_ref()?;
+        // Its own note, as the write left it: else the place is another's, or gone.
+        if Some(session) != self.selected || draft.revision() != revision {
+            return None;
+        }
+        let text = draft.body.as_str();
         let byte = text
             .char_indices()
             .nth(chars)
@@ -1333,6 +1338,8 @@ impl Sessions {
         if !std::mem::take(&mut self.focus_notes) {
             return None;
         }
+        // The DM asked for the keyboard (Ctrl+J, Write): this caret wins over a rewards jump.
+        self.caret_to_show = None;
         let draft = self.draft.as_mut()?;
         self.break_before_words = false;
         let (caret, changed) = draft.body.edit(crate::sessions::fresh_line_in_note);

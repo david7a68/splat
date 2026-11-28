@@ -750,8 +750,11 @@ pub struct Sessions {
     /// sound` shown), with their revision.
     timed_words: TimedWords,
     note_had_focus: bool,
-    /// The caret to bring into view, on the frame after the editor has laid out.
-    caret_to_show: Option<usize>,
+    /// A place the plan wrote to (a rewards block's last line, in characters) for the note's
+    /// editor to show once: the session it was written in and the draft's revision after the
+    /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
+    /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
+    caret_to_show: Option<(Uuid, u64, usize)>,
     /// The Notes panel's slice of the open note (`PanelSlice`).
     panel_slice: Option<PanelSlice>,
     note_scroll_to_top: bool,
