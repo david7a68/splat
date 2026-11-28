@@ -434,6 +434,70 @@ fn quick_actions_notices_and_amounts() {
         &mut shell,
         "trackers__07-tracker-history-in-the-reader__1200x800",
     );
+    // A long history builds only the rows in or near the reader's view: the work of a frame
+    // does not grow with the history.
+    let long: Vec<_> = (0..600)
+        .map(|at| {
+            (
+                None,
+                Entry {
+                    id: format!("c-long{at:04}"),
+                    tracker: Some("seals".into()),
+                    instance: Some("Keyring".into()),
+                    add: Some(1),
+                    why: Some("Take seal".into()),
+                    session: Some(uuid::Uuid::from_u128(7)),
+                    ..Entry::default()
+                },
+            )
+        })
+        .collect();
+    ledger::commit(&ledger_path, |_| Ok(Op::Restore(long))).unwrap();
+    shell.update(|root, _, cx| {
+        root.app.trackers.read_disk();
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        shell.bounds("Seals history 602").is_some(),
+        "the history holds the long list: {:?}",
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.contains("history"))
+            .collect::<Vec<_>>()
+    );
+    let built = super::history::ROWS_BUILT.with(std::cell::Cell::get);
+    let view = shell.size().height;
+    let pitch = crate::gui::theme::Density::Read.control();
+    assert!(
+        built > 0 && (built as f32) <= 3.0 * (view / pitch) + 2.0,
+        "a frame built {built} of 602 rows; three views hold {}",
+        3.0 * (view / pitch)
+    );
+    // Far down the list, the rows in view are built at their places.
+    let heading = shell.bounds("Seals history 602").expect("the heading");
+    shell.scroll(
+        heading.center(),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-6000.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    assert!(
+        shell
+            .bounds("Seals history 602")
+            .is_none_or(|moved| moved.bottom() < px(0.0)),
+        "the reader scrolled past the heading"
+    );
+    let window = shell.size();
+    let rows: Vec<_> = crate::gui::kit::probe::find_all("More actions for Take seal: Keyring +1")
+        .into_iter()
+        .filter(|row| row.top() >= px(0.0) && row.bottom() <= window.height)
+        .collect();
+    assert!(
+        rows.len() > 10,
+        "the rows in view after a long scroll are built: {} in view",
+        rows.len()
+    );
 }
 
 /// The panel at the smallest window, with the race in play.
