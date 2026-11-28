@@ -772,10 +772,24 @@ fn a_members_changes_and_its_replacement() {
     shell.click("Done with changes");
     assert!(shell.bounds("Maximum HP: how it changes").is_none());
     shell.click("Save group");
-    // The save reads the campaign again: the list's groups are those of that read.
-    reads_done(&mut shell);
+    // The save reads the campaign again. A press while that read is in flight acts on the group
+    // it names (Edit opens by the group's path), and the read landing after it keeps that
+    // group open: held here, so the press always comes first.
+    shell.update(|root, _, _| root.app.encounters.hold_reads = true);
     shell.click("id:group-back");
     open_group(&mut shell, "Lost");
+    let lost = shell.read(|root| root.app.encounters.group_members().unwrap_or_default());
+    assert!(
+        shell.read(|root| root.app.encounters.busy()),
+        "the save's read is still in flight at the press"
+    );
+    shell.update(|root, _, _| root.app.encounters.hold_reads = false);
+    reads_done(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.group_members().unwrap_or_default()),
+        lost,
+        "Lost stays open as the read lands"
+    );
     // The member whose change cannot stand shows the change under its fault.
     let change = first_target(&mut shell, "Maximum HP: ");
     assert!(
