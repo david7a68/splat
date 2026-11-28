@@ -818,17 +818,17 @@ fn package_column(
                 cx.notify();
             })),
     );
-    let rows = root.app.campaign_content.entry_rows();
-    let count = rows.len();
-    let rows = std::rc::Rc::new(rows);
+    let ids = root.app.campaign_content.entry_ids();
+    let count = ids.len();
     let list = gpui::uniform_list(
         ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
         count,
-        cx.processor(move |_root, range: std::ops::Range<usize>, _, cx| {
+        cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
             let c = colors();
             range
-                .map(|at| {
-                    let row = &rows[at];
+                .filter_map(|at| root.app.campaign_content.entry_row(ids[at]))
+                .map(|row| {
+                    let row = &row;
                     let (entry, checked) = (row.id, row.checked);
                     let mut check = Checkbox::new(id("content-entry", entry), "", checked)
                         .name(format!("Use {}", row.name));

@@ -32,6 +32,10 @@ pub struct Snapshot {
     /// The issue list's error lines (`issue_errors`), worked out once for this catalogue and
     /// closure: a reload makes a new snapshot, and a new closure drops them (`selection_bar`).
     issues: Option<Vec<String>>,
+    /// The chosen package's selectable entries that match the search, sorted by name, for the
+    /// package and search words they were worked out for (`view::entry_ids`). A reload makes a
+    /// new snapshot, which drops them.
+    entry_ids: Option<((Uuid, String), std::sync::Arc<Vec<Uuid>>)>,
 }
 
 impl Snapshot {
@@ -1941,6 +1945,7 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             catalogue,
             issues: None,
+            entry_ids: None,
         })
     });
     (repairs, result)

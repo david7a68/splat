@@ -79,6 +79,12 @@ fn packages_choose_and_discard() {
             .any(|row| row.selected && row.name.starts_with("D&D 2024"))),
         "the built-in package's choices show"
     );
+    // Review 2 P3: the built-in package's thousands of entries are filtered and sorted once,
+    // not on each frame; the list builds only the rows it shows.
+    let sorts = || crate::campaign_content::view::ENTRY_SORTS.with(std::cell::Cell::get);
+    let before = sorts();
+    shell.frame_cost(5);
+    assert_eq!(sorts(), before, "a quiet frame sorts no entries");
     shell.capture("campaign-content__01-packages-tab__1200x800");
     shell.click(&row("Needed by your entries"));
     assert!(shell.read(|root| root.app.campaign_content.needed_shown()));

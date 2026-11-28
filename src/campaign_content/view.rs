@@ -127,6 +127,12 @@ pub struct ReviewRow {
 /// What Apply says about itself (`reconcile_section`'s hint).
 pub const APPLY_HINT: &str = "Sheets follow the change. Package notes get the D&D Beyond ID and keep their words. Old notes go to archives.";
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How often `entry_ids` filtered and sorted a package's entries (tests).
+    pub static ENTRY_SORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The issues above the package list.
 pub struct Issues {
     pub heading: String,
@@ -644,54 +650,70 @@ impl CampaignContent {
         Some(view)
     }
 
-    /// The entry rows of the package on the right, filtered by the search.
-    pub fn entry_rows(&mut self) -> Vec<EntryRow> {
+    /// The entries of the package on the right that match the search, sorted by name: worked
+    /// out once per package, search words and read, so the list builds only the rows it shows
+    /// (`entry_row`), as egui's `show_rows` did.
+    pub fn entry_ids(&mut self) -> std::sync::Arc<Vec<Uuid>> {
         let Some(module) = self.module else {
-            return Vec::new();
+            return std::sync::Arc::default();
         };
-        let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return std::sync::Arc::default();
         };
+        let key = (module, self.search.to_lowercase());
+        if let Some((kept, ids)) = &snapshot.entry_ids
+            && *kept == key
+        {
+            return ids.clone();
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        ENTRY_SORTS.with(|sorts| sorts.set(sorts.get() + 1));
         let catalogue = &snapshot.catalogue;
-        let closure = &snapshot.closure.1;
-        let query = self.search.to_lowercase();
-        let Some(package) = catalogue.modules.iter().find(|m| m.id == module) else {
-            return Vec::new();
+        let ids = match catalogue.modules.iter().find(|m| m.id == module) {
+            Some(package) => {
+                let mut ids: Vec<Uuid> = package
+                    .entries
+                    .iter()
+                    .copied()
+                    .filter(|id| catalogue.selectable(*id))
+                    .filter(|id| {
+                        catalogue.entries[id]
+                            .entry
+                            .name
+                            .to_lowercase()
+                            .contains(&key.1)
+                    })
+                    .collect();
+                ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
+                ids
+            }
+            None => Vec::new(),
         };
-        let mut ids: Vec<Uuid> = package
-            .entries
-            .iter()
-            .copied()
-            .filter(|id| catalogue.selectable(*id))
-            .filter(|id| {
-                catalogue.entries[id]
-                    .entry
-                    .name
-                    .to_lowercase()
-                    .contains(&query)
-            })
-            .collect();
-        ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
-        ids.into_iter()
-            .map(|id| {
-                let entry = &catalogue.entries[&id].entry;
-                let required = closure.required.get(&id);
-                EntryRow {
-                    id,
-                    name: entry.name.clone(),
-                    subtitle: snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
-                    needed: required.map(|reasons| needed_by(reasons.iter().cloned())),
-                    checked: closure.direct.contains(&id) || required.is_some(),
-                    locked: required.map(|reasons| {
-                        format!(
-                            "{} is needed by {}, so it stays selected.",
-                            entry.name,
-                            reasons.iter().cloned().collect::<Vec<_>>().join(", ")
-                        )
-                    }),
-                }
-            })
-            .collect()
+        let ids = std::sync::Arc::new(ids);
+        snapshot.entry_ids = Some((key, ids.clone()));
+        ids
+    }
+
+    /// One entry row of the package on the right, as the choices stand now.
+    pub fn entry_row(&self, id: Uuid) -> Option<EntryRow> {
+        let snapshot = self.snapshot.as_ref()?;
+        let entry = &snapshot.catalogue.entries.get(&id)?.entry;
+        let closure = &snapshot.closure.1;
+        let required = closure.required.get(&id);
+        Some(EntryRow {
+            id,
+            name: entry.name.clone(),
+            subtitle: snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
+            needed: required.map(|reasons| needed_by(reasons.iter().cloned())),
+            checked: closure.direct.contains(&id) || required.is_some(),
+            locked: required.map(|reasons| {
+                format!(
+                    "{} is needed by {}, so it stays selected.",
+                    entry.name,
+                    reasons.iter().cloned().collect::<Vec<_>>().join(", ")
+                )
+            }),
+        })
     }
 
     /// `Choose all` (or `Include future additions`): the whole package.
