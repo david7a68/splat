@@ -435,12 +435,13 @@ fn a_figure_opens_full_size() {
         6,
         "Strength",
     );
-    let source = format!(
+    let source = std::rc::Rc::new(std::cell::RefCell::new(format!(
         "*The keep* ([image](https://a/map.png))\n\n{} to lift the gate.\n",
         dice.markdown("+6")
-    );
+    )));
+    let note = source.clone();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
-        kit::markdown("keep", source.clone())
+        kit::markdown("keep", note.borrow().clone())
             .entry("The keep")
             .into_any_element()
     });
@@ -518,6 +519,26 @@ fn a_figure_opens_full_size() {
         shell.bounds(full).is_some(),
         "after Close the figure has the keyboard again"
     );
+    // The note reloads without its picture, its other words kept: the viewer closes, the new
+    // words show, and Enter opens no picture.
+    *source.borrow_mut() = format!(
+        "The keep burned down.\n\n{} to lift the gate.\n",
+        dice.markdown("+6")
+    );
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        shell.bounds(full).is_none(),
+        "the gone figure's viewer closes"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "The keep burned down."),
+        "the note's new words show"
+    );
+    shell.press("enter");
+    assert!(shell.bounds(full).is_none(), "Enter opens no picture");
 }
 
 #[test]

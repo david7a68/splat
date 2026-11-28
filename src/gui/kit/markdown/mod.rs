@@ -458,6 +458,16 @@ impl RenderOnce for Markdown {
         {
             document = document.max_w(measure);
         }
+        // The viewer shows a figure the document still has, at its place: after a reload, or
+        // with another entry in this reader, a figure that went closes its viewer, and the
+        // keyboard goes back to the reader (the window root's fallback when it was in it).
+        let gone = kept.read(cx).viewing.as_ref().is_some_and(|viewing| {
+            let (at, n) = viewing.at;
+            !matches!(blocks.get(at), Some(Block::Figures(paths, _)) if paths.get(n) == Some(&viewing.path))
+        });
+        if gone {
+            kept.update(cx, |kept, _| kept.viewing = None);
+        }
         if let Some(viewing) = kept.read(cx).viewing.clone() {
             let kept = kept.clone();
             let opener = viewing.opener.clone();
@@ -1003,6 +1013,7 @@ impl Draw {
                             viewing.0.clone(),
                             viewing.1.clone(),
                             viewing.2.clone(),
+                            (at, n),
                         );
                         kept.update(cx, |kept, _| kept.viewing = Some(viewing));
                         window.refresh();

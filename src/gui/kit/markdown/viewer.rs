@@ -23,10 +23,12 @@ pub(super) struct Viewing {
     pub size: Option<Size<Pixels>>,
     /// The figure that opened it: the keyboard goes back to it when the viewer closes.
     pub opener: FocusHandle,
+    /// Where that figure is: its block in the document and its place among the block's images.
+    pub at: (usize, usize),
 }
 
 impl Viewing {
-    pub fn new(path: PathBuf, name: String, opener: FocusHandle) -> Self {
+    pub fn new(path: PathBuf, name: String, opener: FocusHandle, at: (usize, usize)) -> Self {
         let size = image::image_dimensions(&path)
             .ok()
             .map(|(width, height)| size(px(width as f32), px(height as f32)));
@@ -35,6 +37,7 @@ impl Viewing {
             name,
             size,
             opener,
+            at,
         }
     }
 }
