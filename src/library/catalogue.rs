@@ -1806,13 +1806,18 @@ impl view::Links for Loaded {
     fn spell_named(&self, name: &str) -> Option<(usize, String)> {
         #[cfg(any(test, feature = "test-support"))]
         SPELL_LOOKUPS.with(|count| count.set(count.get() + 1));
-        self.notes
-            .iter()
-            .position(|note| {
-                note.entry.as_ref().is_some_and(|e| e.kind == "spell")
-                    && note.name().eq_ignore_ascii_case(name)
-            })
-            .map(|index| (index, self.notes[index].name().to_owned()))
+        let mut named = self.notes.iter().enumerate().filter_map(|(index, note)| {
+            let entry = note.entry.as_ref()?;
+            (entry.kind == "spell" && note.name().eq_ignore_ascii_case(name))
+                .then_some((index, entry.id))
+        });
+        let (index, id) = named.next()?;
+        // Two owners' copies of one spell (one id) are two files the name cannot choose
+        // between: the spell is not found, so no tile opens the first copy.
+        if named.any(|(_, other)| other == id) {
+            return None;
+        }
+        Some((index, self.notes[index].name().to_owned()))
     }
     fn entry(&self, index: usize) -> Option<&Entry> {
         self.notes.get(index)?.entry.as_ref()

@@ -4112,10 +4112,34 @@ mod tests {
             search: "bronze".into(),
             ..Default::default()
         };
-        // Detect Magic and Guiding Bolt open from the stat block's spell tiles
-        // (`Library::open_link`, the reader's link): a clean reader opens the spell in the
-        // Library, in its section and outside the search; a draft stays, and the spell opens
-        // beside it in Lookup.
+        // A press on the stat block's tile for `name` in the At Will list: the tile's own entry,
+        // file and owner (`Out::entry_id`) go to `Library::open_link_to`, as the reader sends
+        // them. `false` when the list has no tile for it.
+        fn press_tile(library: &mut Library, name: &str) -> bool {
+            let loaded = library.loaded.as_ref().unwrap();
+            let dragon = loaded.notes[0].entry.as_ref().unwrap();
+            let line = |start: &str| {
+                dragon
+                    .body
+                    .lines()
+                    .find(|line| line.starts_with(start))
+                    .unwrap()
+            };
+            let references = spells::resolve(dragon, loaded).references.clone();
+            let caster = spells::caster(dragon, line("Spellcasting."));
+            let tiles = spells::line(line("At Will:"), caster, &references, loaded).unwrap();
+            let Some(tile) = tiles.tiles.iter().find(|tile| tile.name == name) else {
+                return false;
+            };
+            let entry = view::Links::entry(loaded, tile.open).unwrap();
+            let (id, path) = (entry.id, entry.path.clone());
+            let owner = view::Links::owner(loaded, tile.open);
+            library.open_link_to(id, &path, owner.as_deref());
+            true
+        }
+        // Detect Magic and Guiding Bolt open from the stat block's spell tiles: a clean reader
+        // opens the spell in the Library, in its section and outside the search; a draft stays,
+        // and the spell opens beside it in Lookup.
         for (dirty, place, title) in [
             (false, 1, "# Detect Magic"),
             (false, 2, "# Guiding Bolt"),
@@ -4128,7 +4152,12 @@ mod tests {
             if dirty {
                 library.draft.push_str("\nUnsaved note.\n");
             }
-            library.open_link(place);
+            let name = if place == 1 {
+                "Detect Magic"
+            } else {
+                "Guiding Bolt"
+            };
+            assert!(press_tile(&mut library, name), "{name} has a tile");
             if dirty {
                 assert_eq!(library.selected, Some(0));
                 assert!(library.draft.ends_with("Unsaved note.\n"));
@@ -4152,6 +4181,37 @@ mod tests {
                 assert!(library.draft.contains(title));
             }
         }
+        // A second owner's copy of Detect Magic, with its name, id and path: the list's name
+        // cannot choose between the two files, so the tile does not open the first one.
+        let loaded = library.loaded.as_mut().unwrap();
+        let copy = Note {
+            owner: Owner::Campaign(Campaign {
+                id: Uuid::new_v4(),
+                name: "Ashen Marches".into(),
+                path: "ashen".into(),
+                dndbeyond_campaign_id: None,
+                dndbeyond_campaign_name: None,
+            }),
+            path: loaded.notes[1].path.clone(),
+            text: loaded.notes[1].text.clone(),
+            entry: loaded.notes[1].entry.clone(),
+            error: None,
+            fault: None,
+            manifest_gone: false,
+        };
+        loaded.notes.push(copy);
+        loaded.invalidate();
+        library.open_entry(0);
+        library.peek = None;
+        let pressed = press_tile(&mut library, "Detect Magic");
+        assert_eq!(
+            library.selected,
+            Some(0),
+            "a tile for two copies opens neither (pressed: {pressed})"
+        );
+        assert!(library.peek.is_none(), "nor in Lookup");
+        library.loaded.as_mut().unwrap().notes.pop();
+        library.loaded.as_mut().unwrap().invalidate();
         // The Druid's stat block lists end their lines with `\` and cast a spell no note has:
         // its spells resolve, and the same notes resolve them once.
         library.open_entry(8);

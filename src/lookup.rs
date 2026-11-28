@@ -1722,10 +1722,17 @@ impl view::Links for ContentIndex {
             .collect()
     }
     fn spell_named(&self, name: &str) -> Option<(usize, String)> {
-        self.spells
+        let mut named = self
+            .spells
             .iter()
-            .find(|index| self.items[**index].entry.name.eq_ignore_ascii_case(name))
-            .map(|index| (*index, self.items[*index].entry.name.clone()))
+            .map(|index| (*index, &self.items[*index].entry))
+            .filter(|(_, entry)| entry.name.eq_ignore_ascii_case(name));
+        let (index, entry) = named.next()?;
+        // As the Library's: two copies of one spell (one id) are not chosen between by name.
+        if named.any(|(_, other)| other.id == entry.id) {
+            return None;
+        }
+        Some((index, entry.name.clone()))
     }
     fn entry(&self, index: usize) -> Option<&splat::content::Entry> {
         self.items.get(index).map(|item| &item.entry)
