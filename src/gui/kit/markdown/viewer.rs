@@ -71,11 +71,12 @@ pub(super) fn fitted(image: Size<Pixels>, room: Size<Pixels>) -> Size<Pixels> {
 /// The harness's name for the open viewer's image.
 pub(crate) const FULL_SIZE: &str = "Full-size image";
 
-/// The viewer of `viewing`, drawn over the whole window; `close` closes it.
+/// The viewer of `viewing`, drawn over the whole window; `close` closes it (the keyboard goes
+/// back to its figure), `dismiss` closes it and leaves the keyboard where it is.
 pub(super) fn viewer(
     id: ElementId,
     viewing: &Viewing,
-    close: super::super::OnAct,
+    (close, dismiss): (super::super::OnAct, super::super::OnAct),
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -102,6 +103,11 @@ pub(super) fn viewer(
     if !keyboard.read(cx).taken {
         keyboard.update(cx, |keyboard, _| keyboard.taken = true);
         window.focus(&close_focus, cx);
+    } else if !frame_focus.contains_focused(window, cx) {
+        // Another layer gave the keyboard to something under the picture (the close prompt's
+        // Keep editing to a draft): the picture goes, so no typing reaches what it covers, and
+        // the keyboard stays where that layer put it.
+        dismiss(window, cx);
     }
     let shown = viewing
         .size

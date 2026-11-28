@@ -473,6 +473,13 @@ impl RenderOnce for Markdown {
         if let Some(viewing) = kept.read(cx).viewing.clone() {
             let kept = kept.clone();
             let opener = viewing.opener.clone();
+            let dismiss: super::OnAct = {
+                let kept = kept.clone();
+                Rc::new(move |window: &mut Window, cx: &mut App| {
+                    kept.update(cx, |kept, _| kept.viewing = None);
+                    window.refresh();
+                })
+            };
             let close: super::OnAct = Rc::new(move |window: &mut Window, cx: &mut App| {
                 kept.update(cx, |kept, _| kept.viewing = None);
                 // The keyboard goes back to the figure that opened it.
@@ -480,7 +487,7 @@ impl RenderOnce for Markdown {
                 window.refresh();
             });
             let id = draw.child_id("viewer".to_owned());
-            document = document.child(viewer::viewer(id, &viewing, close, window, cx));
+            document = document.child(viewer::viewer(id, &viewing, (close, dismiss), window, cx));
         }
         document
     }

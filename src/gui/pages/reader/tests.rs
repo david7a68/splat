@@ -456,6 +456,17 @@ fn a_figure_opens_full_size() {
         shell.bounds(full).is_some(),
         "after Close the figure has the keyboard again"
     );
+    // Another layer gives the keyboard to something under the picture (the close prompt's Keep
+    // editing gives it to a draft): the picture goes, so typing never reaches what it covers.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    assert!(
+        shell.bounds(full).is_none(),
+        "the picture closes when the keyboard goes under it"
+    );
+    // Open again for the steps below.
+    shell.click("The keep");
+    assert!(shell.bounds(full).is_some());
+    shell.press("escape");
     // The note reloads without its picture, its other words kept: the viewer closes, the new
     // words show, and Enter opens no picture.
     *source.borrow_mut() = format!(
