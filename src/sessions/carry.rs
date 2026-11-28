@@ -1303,6 +1303,108 @@ mod tests {
         with_runs(fights, &[], add)
     }
 
+    /// Read draws a session embed by its target (ported from egui's
+    /// `read_draws_a_session_embed_by_its_target`, on `gv_read`'s parts): a target with its
+    /// folder shows that note and never another note of the same file name; a part of a path
+    /// and a name two notes share stay links, not gone; a path no note has, a missing heading
+    /// and the DM's own recap that names nothing are gone, and say how to mend it; a renamed
+    /// source is then gone, and the note's file never changes.
+    #[test]
+    fn read_draws_a_session_embed_by_its_target() {
+        use super::super::gpui_facade::ReadPart;
+        let root = tempfile::tempdir().unwrap();
+        let campaign = crate::persistence::Campaign {
+            id: Uuid::new_v4(),
+            name: "Sample".into(),
+            path: root.path().into(),
+            dndbeyond_campaign_id: None,
+            dndbeyond_campaign_name: None,
+        };
+        let dir = root.path().join(crate::sessions::DEFAULT_FOLDER);
+        fs::create_dir_all(&dir).unwrap();
+        let last = note(&dir, 1, "The Road", LAST);
+        let first = note(
+            &dir,
+            5,
+            "First",
+            "## What happened\n\nThe correct first session.\n",
+        );
+        let second = note(
+            &dir,
+            6,
+            "Second",
+            "## What happened\n\nThe WRONG second session.\n",
+        );
+        for (note, folder) in [(&first, "Archive"), (&second, "Recent")] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+            fs::rename(&note.path, dir.join(folder).join("Same.md")).unwrap();
+        }
+        let own = TONIGHT.replace(
+            "## Recap of last time\n\n",
+            "## Recap of last time\n\n![[My missing session#What happened]]\n\n",
+        );
+        let tonight = note(
+            &dir,
+            2,
+            "The Crossing",
+            &format!(
+                "{own}## Notes\n\n![[{}#What happened]]\n\n![[Sessions/Archive/Same#What happened]]\n\n\
+                 ![[Archive/Same#What happened]]\n\n![[Same#What happened]]\n\n\
+                 ![[Sessions/Deleted/Same#What happened]]\n\n![[Recent/Same#No such part]]\n\n",
+                last.link(),
+            ),
+        );
+        let carried = fs::read_to_string(&tonight.path).unwrap();
+        let mut page = Sessions {
+            selected: Some(tonight.id),
+            notes: crate::sessions::list_notes(&dir),
+            folder: Some(dir.clone()),
+            draft: Some(Draft::open(&tonight.path).unwrap()),
+            reading_note: true,
+            ..Sessions::default()
+        };
+        let load = || crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
+            with_plan(&[], |plan| {
+                let view = page
+                    .gv_read(Some(index), plan, true, &Book::default())
+                    .expect("the Read view");
+                view.before
+                    .into_iter()
+                    .chain(view.after)
+                    .map(|part| match part {
+                        ReadPart::Words(words) | ReadPart::Gone(words) => words,
+                        ReadPart::Embed { label, words, .. } => format!("{label}\n{words}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        };
+        let shown = read(&mut page, &load());
+        assert!(shown.contains("Session 1: The Road"), "{shown}");
+        assert!(shown.contains("Wolves at the ford."));
+        assert!(shown.contains("The correct first session."));
+        assert!(!shown.contains("The WRONG second session."));
+        assert!(!shown.contains("The recap’s source is gone: Archive/Same "));
+        assert!(!shown.contains("The recap’s source is gone: Same "));
+        assert!(shown.contains(
+            "The recap’s source is gone: Sessions/Deleted/Same › What happened. Link the session again in Write."
+        ), "{shown}");
+        assert!(shown.contains("The recap’s source is gone: Recent/Same › No such part."));
+        assert!(shown.contains("The recap’s source is gone: My missing session › What happened."));
+        // The last note is renamed outside Splat: its embed now names nothing, and says so.
+        fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
+        page.notes = crate::sessions::list_notes(&dir);
+        page.carries.scanned();
+        let shown = read(&mut page, &load());
+        assert!(!shown.contains("Wolves at the ford."));
+        assert!(shown.contains(&format!(
+            "The recap’s source is gone: {} › What happened.",
+            last.link()
+        )));
+        assert_eq!(fs::read_to_string(&tonight.path).unwrap(), carried);
+    }
+
     /// T18.3: the recap's embed, the plan lines still to come and the open threads, each once,
     /// below the DM's words, with both properties in the same save; and its Undo is the exact
     /// inverse, also of properties that were absent.

@@ -1164,6 +1164,13 @@ fn notes_panel_beside_another_page() {
 #[test]
 fn slash_menu_in_the_note() {
     let mut shell = Shell::new("session-slash", Seed::Campaign);
+    // A plain note with a heading, which the `/` search can link (egui's `Verori`).
+    shell.update(|root, _, _| {
+        let dir = root.app.campaigns.active_campaign().unwrap().path.clone();
+        std::fs::create_dir_all(dir.join("Powers")).unwrap();
+        std::fs::write(dir.join("Powers/Verori.md"), "# Verori\n\n## Culture\n").unwrap();
+        root.app.lookup.refresh();
+    });
     shell.click("Session");
     new_session(&mut shell, TITLE);
     shell.click("Note text");
@@ -1291,6 +1298,25 @@ fn slash_menu_in_the_note() {
         words.ends_with("today x"),
         "no link, the words go on: {words:?}"
     );
+    // A heading in a note is a result too, and links to its place in that note.
+    shell.type_text(" /se");
+    shell.press("enter");
+    shell.type_text("culture");
+    let heading = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.contains("Culture"))
+        .unwrap_or_else(|| {
+            panic!(
+                "the search lists the heading: {:?}",
+                crate::gui::kit::probe::names()
+            )
+        });
+    shell.click(&heading);
+    let words = note_words(&mut shell);
+    assert!(
+        words.ends_with("today x [[Verori#Culture]]"),
+        "the heading's link takes the / place: {words:?}"
+    );
     // Generate NPC: Enter saves the NPC to the World and links it; the note goes on after it.
     let npcs = shell.read(|root| {
         root.app
@@ -1312,7 +1338,7 @@ fn slash_menu_in_the_note() {
     shell.type_text(" joined");
     let words = note_words(&mut shell);
     assert!(
-        words.ends_with("]] joined") && words.contains("x [["),
+        words.ends_with("]] joined") && words.contains("Culture]] [["),
         "the NPC's link takes the / place: {words:?}"
     );
 }
