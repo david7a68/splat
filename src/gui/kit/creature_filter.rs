@@ -133,17 +133,24 @@ impl RenderOnce for FilterBar {
         .name("Filter creatures");
         let menu = match &self.choices {
             Some(choices) => {
-                // Escape closes the last opened fact first, then the menu (egui's
-                // `menu_submenus`).
+                // Escape closes the last opened fact that the menu shows first, then the menu
+                // (egui's `menu_submenus`). A fact these creatures lack is not drawn: it keeps
+                // its state for a scope that has it.
                 let bar = self.id.clone();
+                let shown: Vec<Facet> = choices.keys().copied().collect();
                 super::menu::on_inner_escape(
                     &Self::menu_id(&self.id),
                     move |_, cx| {
-                        cx.default_global::<OpenFacts>()
-                            .0
-                            .get_mut(&bar)
-                            .and_then(Vec::pop)
-                            .is_some()
+                        let Some(open) = cx.default_global::<OpenFacts>().0.get_mut(&bar) else {
+                            return false;
+                        };
+                        match open.iter().rposition(|facet| shown.contains(facet)) {
+                            Some(at) => {
+                                open.remove(at);
+                                true
+                            }
+                            None => false,
+                        }
                     },
                     cx,
                 );

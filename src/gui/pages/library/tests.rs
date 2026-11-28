@@ -966,6 +966,41 @@ fn creature_filter() {
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
     assert!(shell.bounds("Filter creatures").is_some());
     shell.capture("creature-filter__02-search-terms__1200x800");
+
+    // A fact the scope's creatures lack is not in the menu, and Escape does not close it: the
+    // first Escape closes the menu, and the fact is open again in a scope that has it.
+    let mut campaign = Shell::new("creature-filter", Seed::Campaign);
+    library(&mut campaign);
+    scope(&mut campaign, "Can use");
+    campaign.click("Creatures");
+    campaign.click("Filter creatures");
+    campaign.click("Habitat");
+    assert!(campaign.bounds("Filter Habitat: Any").is_some());
+    campaign.click("Filter creatures");
+    scope(&mut campaign, "Ashen Marches");
+    if campaign.bounds("Filter creatures").is_none() {
+        campaign.click("Creatures");
+    }
+    campaign.click("Filter creatures");
+    assert!(
+        campaign.bounds("Habitat").is_none() && campaign.bounds("Type").is_some(),
+        "the package's creatures have no habitat: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    campaign.press("escape");
+    assert!(
+        campaign.bounds("Type").is_none(),
+        "one Escape closes the menu"
+    );
+    scope(&mut campaign, "Can use");
+    if campaign.bounds("Filter creatures").is_none() {
+        campaign.click("Creatures");
+    }
+    campaign.click("Filter creatures");
+    assert!(
+        campaign.bounds("Filter Habitat: Any").is_some(),
+        "Habitat is still open where the creatures have it"
+    );
 }
 
 /// Scenario `reader-tables`, step 01: a homebrewer makes a rule in the campaign with New entry,
