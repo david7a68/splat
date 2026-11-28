@@ -20,7 +20,7 @@ type OnChoice = Rc<dyn Fn(Mode, bool, &mut Window, &mut App)>;
 pub struct RollMenu {
     id: ElementId,
     wrapper: Div,
-    menu: Option<(String, Vec<(String, Mode, bool)>)>,
+    menu: Option<(String, Vec<crate::rolls::ModeChoice>)>,
     on_choice: Option<OnChoice>,
 }
 

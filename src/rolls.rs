@@ -142,10 +142,13 @@ pub fn mode_choices(verb: &str, inspired: bool) -> Vec<(String, Mode, bool)> {
     choices
 }
 
+/// One way to roll in a roll menu: its words, its mode, and whether inspiration pays for it.
+pub type ModeChoice = (String, Mode, bool);
+
 /// The right-click roll menu of a d20 control (egui's `mode_menu`): its heading (the action's
 /// name, `Bite`, or what the number rolls, `Dexterity save`) and each way to roll it
 /// (`mode_choices`), with inspiration when `inspired`. `None` for a roll with no d20.
-pub fn mode_menu(link: &RollLink, inspired: bool) -> Option<(String, Vec<(String, Mode, bool)>)> {
+pub fn mode_menu(link: &RollLink, inspired: bool) -> Option<(String, Vec<ModeChoice>)> {
     let heading = match link {
         RollLink::D20 {
             what: D20::Attack,
