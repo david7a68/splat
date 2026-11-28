@@ -81,7 +81,7 @@ impl Element for Selectable {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let handle = window.with_element_state(
-            global_id.expect("a paragraph's words have an element id"),
+            global_id.expect("a paragraph’s words have an element id"),
             |kept: Option<Owned>, window| {
                 let kept = kept.unwrap_or_else(|| {
                     let handle = TextSelectionHandle::new(self.text.clone(), cx);

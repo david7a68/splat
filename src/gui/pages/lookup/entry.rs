@@ -134,15 +134,15 @@ fn without_campaign(
 /// the entry now (egui: a vertical scroll over the reader closed it).
 fn scroll_closes_results(body: impl IntoElement, cx: &mut Context<SplatRoot>) -> gpui::Div {
     div()
-        .on_scroll_wheel(cx.listener(
-            |root: &mut SplatRoot, event: &gpui::ScrollWheelEvent, _, cx| {
+        .on_scroll(
+            cx.listener(|root: &mut SplatRoot, event: &gpui::ScrollEvent, _, cx| {
                 let moved = event.delta.pixel_delta(gpui::px(20.0)).y != gpui::px(0.0);
                 if moved && root.app.lookup.results_shown() {
                     root.app.lookup.close_results();
                     cx.notify();
                 }
-            },
-        ))
+            }),
+        )
         .child(body)
 }
 
