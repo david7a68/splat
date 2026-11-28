@@ -794,6 +794,8 @@ pub struct Choice {
     pub archived: Option<PathBuf>,
     /// The choice's route was removed from the campaign package, and the removal saved.
     pub route_removed: bool,
+    /// For a move that is done: the one file the Apply did not write for it, and what writes it.
+    pub left: Option<String>,
 }
 
 /// What an Apply did, per approved choice, and the error that stopped it. Only what happened on
@@ -1066,6 +1068,7 @@ pub fn apply(
                 package_note: None,
                 archived: None,
                 route_removed: false,
+                left: None,
             })
             .collect(),
         error: None,
@@ -1197,11 +1200,7 @@ fn apply_steps(
     }
     for record in records {
         if let Err(error) = record.save_campaign_copy_to(campaign, destinations) {
-            for &at in &moved {
-                result.choices[at].outcome = Outcome::NotDone(Some(
-                    "its route changed, but not every sheet was saved to follow it".into(),
-                ));
-            }
+            settle_moves(campaign, owner, approved, &moved, record, result)?;
             return Err(error.to_string());
         }
     }
@@ -1314,6 +1313,83 @@ fn apply_steps(
         }
     }
     save_removed(campaign, owner, &manifest, changed, &pending, result)
+}
+
+/// After a sheet save failed: each move's result from what is on disk. A move is done when no
+/// note uses its old entry any more (and, back in the campaign package, its new note exists);
+/// the failed sheet may then lack only its path record, which its next save writes. A move whose
+/// route changed while a sheet still uses the old entry is not done: saving or refreshing that
+/// sheet makes it follow the new route; removing the route first would lose the move.
+fn settle_moves(
+    campaign: &Path,
+    owner: Uuid,
+    approved: &[Proposal],
+    moved: &[usize],
+    failed: &EntitySnapshot,
+    result: &mut Applied,
+) -> Result<(), String> {
+    let (entries, _) = crate::content::read_directory(campaign)?;
+    let mut users: BTreeMap<Uuid, Vec<&str>> = BTreeMap::new();
+    for entry in &entries {
+        for reference in crate::content::required_references(entry).unwrap_or_default() {
+            if let Reference::Id(id) = reference {
+                users.entry(id).or_default().push(&entry.name);
+            }
+        }
+    }
+    let sheet = failed.current_campaign_text(campaign).unwrap_or_default();
+    let failed_sources: BTreeSet<String> = failed
+        .content_notes()
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|note| note.sources)
+        .collect();
+    let used = |id: Uuid| users.contains_key(&id);
+    for &at in moved {
+        let proposal = &approved[at];
+        let back = proposal.change == Move::ToCampaign;
+        let new = if back {
+            campaign_entry_id(owner, &proposal.key)
+        } else {
+            proposal.target.unwrap_or_default()
+        };
+        let exists = !back || entries.iter().any(|entry| entry.id == new);
+        // The failed sheet carries this move: it is done only if that sheet was written to
+        // follow it. Otherwise the sheets that carry it were saved: back in the campaign package
+        // its new note is in use; out to a package nothing uses its old local note.
+        let carried = failed_sources.contains(&proposal.key);
+        let done = exists
+            && if carried {
+                sheet.contains(&new.to_string())
+            } else if back {
+                used(new)
+            } else {
+                proposal.from.is_none_or(|from| !used(from))
+            };
+        let choice = &mut result.choices[at];
+        if done {
+            choice.outcome = Outcome::Moved;
+            if carried && !failed.path_record_current(campaign) {
+                choice.left = Some(format!(
+                    "the path record of {}; the next save of that sheet writes it",
+                    failed.definition.splat_name
+                ));
+            }
+            continue;
+        }
+        let sheets = if carried {
+            failed.definition.splat_name.clone()
+        } else {
+            proposal.from.and_then(|from| users.get(&from)).map_or_else(
+                || failed.definition.splat_name.clone(),
+                |names| names.join(", "),
+            )
+        };
+        choice.outcome = Outcome::NotDone(Some(format!(
+            "its route changed, but {sheets} still uses the old note. Refresh or save that sheet to follow the new route. Do not apply the removal the review offers for it first: that would lose the move"
+        )));
+    }
+    Ok(())
 }
 
 /// Saves the routes the removals took away; only then do those removals count as done.
@@ -1567,6 +1643,37 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         retire(campaign, &relative, id).unwrap().is_some()
+    }
+
+    /// A second character ("Second") whose one item, Staff, has the D&D Beyond ID item:1:9.
+    fn second_character() -> EntitySnapshot {
+        let abilities: Vec<_> = ["str", "dex", "con", "int", "wis", "cha"]
+            .iter()
+            .map(|name| json!({"name": name, "score": 14, "modifier": 2, "save": 4}))
+            .collect();
+        let skills: Vec<_> = [
+            "Athletics", "Acrobatics", "Sleight of Hand", "Stealth", "Arcana", "History",
+            "Investigation", "Nature", "Religion", "Animal Handling", "Insight", "Medicine",
+            "Perception", "Survival", "Deception", "Intimidation", "Performance", "Persuasion",
+        ]
+        .iter()
+        .map(|name| json!({"name": name, "modifier": 2, "isProficient": false, "isExpert": false, "isHalfProficient": false, "isAdvantage": false, "isDisadvantage": false}))
+        .collect();
+        let mut record = EntitySnapshot::from_beyond(
+            json!({"id": 124, "name": "Second", "campaign": {"id": 456}, "race": {"sizeId": 3, "creatureTypeId": 11}, "classes": [], "inventory": [{"id": 70, "quantity": 1, "equipped": false, "definition": {"id": 9, "entityTypeId": 9, "name": "Staff"}}]}),
+            json!({"characterId": 124, "name": "Second", "campaign": {"id": 456}, "level": 1, "armorClass": 12, "proficiencyBonus": 2, "initiativeBonus": 1, "passivePerception": 10, "passiveInsight": 10, "passiveInvestigation": 10, "abilities": abilities, "skills": skills, "hitPointInfo": {"maximum": 8, "current": 8, "temp": 0}, "deathSaveInfo": {"successCount": 0, "failCount": 0}, "speeds": [{"name": "Walking", "distance": 30}], "race": {"name": "Goblin"}, "classes": [], "attacks": [], "castingInfo": {"saveDcs": []}, "inspiration": false}),
+            "456",
+            "124",
+            10,
+            11,
+        )
+        .unwrap();
+        for item in &mut record.inventory {
+            item.definition["description"] =
+                json!("<p>A tall staff of pale ash, carved with runes along its length.</p>");
+            item.definition["definitionKey"] = json!("1:9");
+        }
+        record
     }
 
     /// A copy of a folder and everything in it.
@@ -2161,10 +2268,90 @@ mod tests {
             routed,
             "the routes are not put back"
         );
-        assert!(matches!(
-            &failed.choices[0].outcome,
-            Outcome::NotDone(Some(why)) if why.contains("not every sheet")
+        // The sheet and its note were written; only its path record was not: the move is done,
+        // and the result names the one file left.
+        assert_eq!(failed.choices[0].outcome, Outcome::Moved, "{failed:?}");
+        assert!(
+            failed.choices[0]
+                .left
+                .as_deref()
+                .is_some_and(|left| left.starts_with("the path record of Example")),
+            "{failed:?}"
+        );
+
+        // Two sheets, one move each: A's sheet saves, B's fails before it writes anything. A's
+        // move is done; B's is not, and says to refresh B's sheet, not to apply the removal.
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = package_with(
+            shared.path(),
+            "splat_dndbeyond_ids:\n- item:1:8\n- item:1:9\n",
+            "Other words entirely, about a different rod.",
+        );
+        let records = [with_words(), second_character()];
+        for record in &records {
+            record
+                .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+                .unwrap();
+        }
+        let proposals = check(campaign.path(), &none(), &records).unwrap();
+        assert_eq!(
+            proposals
+                .iter()
+                .map(|p| (p.key.as_str(), p.change.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("item:1:8", Move::ToCampaign),
+                ("item:1:9", Move::ToCampaign)
+            ]
+        );
+        let blocked = campaign.path().join(note_path_for(
+            "item",
+            "Staff",
+            campaign_entry_id(CAMPAIGN, "item:1:9"),
         ));
+        fs::create_dir_all(blocked.join("in the way")).unwrap();
+        let failed = apply(campaign.path(), &none(), &records, &proposals);
+        assert!(failed.error.is_some(), "{failed:?}");
+        let outcome = |key: &str| {
+            failed
+                .choices
+                .iter()
+                .find(|choice| choice.key == key)
+                .map(|choice| (choice.outcome.clone(), choice.left.clone()))
+                .unwrap()
+        };
+        assert_eq!(
+            outcome("item:1:8"),
+            (Outcome::Moved, None),
+            "A's move is done"
+        );
+        assert!(
+            matches!(
+                outcome("item:1:9").0,
+                Outcome::NotDone(Some(why)) if why.starts_with("its route changed, but Second still uses the old note. Refresh or save that sheet")
+            ),
+            "{failed:?}"
+        );
+        // The review that follows offers only the removal of B's new route, which the result
+        // warns against; A's move is not offered again.
+        let after = check(campaign.path(), &none(), &records).unwrap();
+        assert_eq!(
+            after
+                .iter()
+                .map(|p| (p.key.as_str(), p.change.clone()))
+                .collect::<Vec<_>>(),
+            vec![("item:1:9", Move::Forget)]
+        );
+        // The safe way: B's sheet saved again follows the new route; nothing is left to review.
+        fs::remove_dir_all(&blocked).unwrap();
+        records[1]
+            .save_campaign_copy_to(campaign.path(), &none())
+            .unwrap();
+        assert!(
+            check(campaign.path(), &none(), &records)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

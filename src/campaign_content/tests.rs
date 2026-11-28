@@ -940,6 +940,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
                         package_note: None,
                         archived: Some(format!("{name}.md.splat-archive").into()),
                         route_removed: false,
+                        left: None,
                     })
                     .into(),
                 error: None,

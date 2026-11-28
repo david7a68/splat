@@ -181,6 +181,25 @@ impl EntitySnapshot {
             .into()),
         }
     }
+    /// The text of this character's sheet in the campaign, as it is on disk now.
+    pub(super) fn current_campaign_text(&self, campaign: &Path) -> Option<String> {
+        fs::read_to_string(self.current_campaign_path(campaign).ok()?).ok()
+    }
+
+    /// Whether this character's path record names the sheet's file as it is now.
+    pub(super) fn path_record_current(&self, campaign: &Path) -> bool {
+        let Ok(path) = self.current_campaign_path(campaign) else {
+            return false;
+        };
+        let Ok(relative) = path.strip_prefix(campaign) else {
+            return false;
+        };
+        fs::read_to_string(self.path_record(campaign))
+            .ok()
+            .as_deref()
+            == Some(&*relative.to_string_lossy())
+    }
+
     fn path_record(&self, campaign: &Path) -> PathBuf {
         campaign
             .join("Characters/D&D Beyond")

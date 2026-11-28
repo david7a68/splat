@@ -724,7 +724,9 @@ fn applied_words(applied: &Applied) -> design::outcome::Sentence {
                 crate::sentence!("{}: not applied, because {}.", name, reason)
             }
             (Outcome::NotDone(why), archive) => {
-                left = true;
+                // A move left half done says itself what to do (refresh its sheet); a new
+                // review would offer the removal that loses it, so no lead to the review.
+                left |= why.is_none();
                 let said = match why {
                     Some(why) => crate::sentence!("{}: not done; {}.", name, why),
                     None => crate::sentence!("{}: not done.", name),
@@ -739,6 +741,9 @@ fn applied_words(applied: &Applied) -> design::outcome::Sentence {
             }
         };
         words = words.then(said);
+        if let Some(rest) = &choice.left {
+            words = words.then(crate::sentence!("Not written for {}: {}.", name, rest));
+        }
         if let Some(note) = &choice.package_note
             && choice.outcome != Outcome::Moved
         {
