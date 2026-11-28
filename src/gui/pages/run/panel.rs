@@ -1135,6 +1135,16 @@ fn record(
     let c = colors();
     let p = &run.state.participants[index];
     let sheet_decides = run.syncs.get(&index).is_some_and(|sync| sync.ready());
+    // One well for every value of the tab, from its longest value (three digits and a sign at
+    // least), so the values and their Clear start at one x (egui's FI5).
+    let setup = run.state.phase == Phase::Setup;
+    let longest = [p.hp, p.max_hp, p.initiative_bonus.filter(|_| setup)]
+        .into_iter()
+        .flatten()
+        .map(kit::stepper::digits)
+        .max()
+        .unwrap_or(1);
+    let well = kit::stepper::well_for(window, longest.max(3) + 1);
     let mut column = div()
         .flex()
         .flex_col()
@@ -1154,7 +1164,7 @@ fn record(
             p.hp,
             (0..=1_000_000, false),
             false,
-            window,
+            well,
             cx,
             move |run, value| {
                 let max = run.state.participants[index].max_hp;
@@ -1167,7 +1177,7 @@ fn record(
             p.max_hp,
             (1..=1_000_000, false),
             sheet_decides,
-            window,
+            well,
             cx,
             move |run, value| {
                 let hp = run.state.participants[index].hp;
@@ -1193,7 +1203,7 @@ fn record(
             p.initiative_bonus,
             (-1_000..=1_000, true),
             false,
-            window,
+            well,
             cx,
             move |_, value| Command::Bonus(index, value),
         ));
@@ -1352,7 +1362,7 @@ fn number_row(
     value: Option<i64>,
     (range, signed): (std::ops::RangeInclusive<i64>, bool),
     locked: bool,
-    window: &gpui::Window,
+    well: Pixels,
     cx: &mut Context<SplatRoot>,
     make: impl Fn(&Run, Option<i64>) -> Command + 'static,
 ) -> impl IntoElement {
@@ -1375,9 +1385,6 @@ fn number_row(
     );
     match value {
         Some(number) => {
-            // One well for every value of the tab (three digits and a sign, wider only for a
-            // longer value), so the values and their Clear start at one x (egui's FI5).
-            let well = kit::stepper::well_for(window, kit::stepper::digits(number).max(3) + 1);
             let mut stepper = kit::Stepper::new(id, label, number, range)
                 .well(well)
                 .disabled(locked)

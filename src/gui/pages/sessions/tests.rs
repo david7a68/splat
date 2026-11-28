@@ -2170,6 +2170,32 @@ fn prep_to_table() {
         "each Clear starts at one x: {clears:?}"
     );
     capture(&mut shell, "prep-to-table__03-correct-in-setup__1200x800");
+    // With values of one and four digits (HP 9 of 1,000), each Clear still starts at one x.
+    shell.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let at = run.selected;
+        run.run_command(crate::encounter_run::Command::Health(
+            at,
+            Some(9),
+            Some(1000),
+        ));
+        cx.notify();
+    });
+    let clears = ["Current HP", "Maximum HP", "Initiative bonus"].map(|label| {
+        shell
+            .bounds(&format!("Clear {label}"))
+            .map(|clear| clear.left())
+    });
+    assert!(
+        clears
+            .iter()
+            .all(|left| left.is_some() && *left == clears[0]),
+        "with HP 9 of 1,000 each Clear starts at one x: {clears:?}"
+    );
+    shell.update(|root, _, cx| {
+        root.app.encounters.run_mut().unwrap().undo();
+        cx.notify();
+    });
     shell.update(|root, _, cx| {
         root.app.encounters.run_mut().unwrap().panel = crate::encounter_run::Panel::Encounter;
         cx.notify();
