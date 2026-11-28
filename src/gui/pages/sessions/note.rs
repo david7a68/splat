@@ -247,6 +247,20 @@ pub(super) fn editor(
         .entry((session, in_panel))
         .or_insert_with(|| kit::EditorHandle::new("", window, cx))
         .clone();
+    // A program write changed the words the editor shows (rewards, a scene, the page's words
+    // in the panel, a reload): take them in now and keep the DM's selection, moved by the
+    // change's length when the change came before it (the field's own replace would reset it).
+    let shown = handle.shown_words(cx);
+    if !shown.is_empty() && shown.as_ref() != words.as_str() {
+        let selected = handle.selected(cx);
+        let kept = kept_range(&shown, &words, selected);
+        if own_write {
+            handle.show_words(words.clone(), window, cx);
+        } else {
+            handle.show_other_words(words.clone(), window, cx);
+        }
+        handle.select(kept, cx);
+    }
     // A request for the keyboard: a fresh line under What happened, or words typed elsewhere
     // put in at the caret.
     let mut words = words;
@@ -339,6 +353,48 @@ pub(super) fn editor(
         .child(editor)
         .children(menu)
         .into_any_element()
+}
+
+/// `selected` in `old`, as it stands in `new` after the program's changes: a place whose words
+/// before it are all unchanged stays; one whose words after it are all unchanged moves by the
+/// length of the changes before it; else it goes where the words just before it (or just after
+/// it) are found once in `new`; with none of these, to the start.
+fn kept_range(old: &str, new: &str, selected: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let map = |at: usize| {
+        let at = at.min(old.len());
+        if !old.is_char_boundary(at) {
+            return 0;
+        }
+        let (before, after) = old.split_at(at);
+        if new.starts_with(before) {
+            return at;
+        }
+        if new.ends_with(after) {
+            return new.len() - after.len();
+        }
+        let once = |words: &str| {
+            let mut found = new.match_indices(words);
+            match (found.next(), found.next()) {
+                (Some((place, _)), None) if !words.is_empty() => Some(place),
+                _ => None,
+            }
+        };
+        let back = before
+            .char_indices()
+            .rev()
+            .take(48)
+            .last()
+            .map_or(0, |(place, _)| place);
+        let ahead = after
+            .char_indices()
+            .nth(48)
+            .map_or(after.len(), |(place, _)| place);
+        once(&before[back..])
+            .map(|place| place + before.len() - back)
+            .or_else(|| once(&after[..ahead]))
+            .unwrap_or(0)
+    };
+    map(selected.start)..map(selected.end)
 }
 
 /// The note's Read view: its words as prose, `Nothing written yet.` with `Write` when empty.

@@ -1623,6 +1623,61 @@ fn notes_panel_beside_another_page() {
         after, before,
         "the panel's Undo history stays under the own write"
     );
+    // The DM's caret is after a sentence in the panel. Lookup covers the notes, and the program
+    // writes the note twice: rewards under `Loot and rewards` (after the caret) and a line under
+    // `What happened` (before it). Lookup closes, the notes come back, and the DM types on with
+    // no click: the words go after the sentence, the heading and the rewards stay whole.
+    shell.click("Note text");
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &words.replace("## What happened\n", "## What happened\n\nThe bell rang.\n"),
+    );
+    shell.update(|root, window, cx| {
+        let session = root.app.sessions.gv_selected();
+        let panel = root.app.sessions.gv_note_words(true).unwrap_or_default();
+        let at = panel.find("The bell rang.").expect("the sentence") + "The bell rang.".len();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, true))
+            .cloned();
+        let handle = handle.expect("the panel's editor");
+        handle.focus(window, cx);
+        handle.set_caret(at, cx);
+    });
+    shell.press("ctrl-k");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Lookup covers the notes"
+    );
+    let words = note_words(&mut shell);
+    let rewards = "## Loot and rewards\n\n- [[Timeline#^t-test|Bridge]]\n  - 30 gp\n";
+    set_note(
+        &mut shell,
+        &words
+            .replace("## Loot and rewards\n", rewards)
+            .replace("## What happened\n", "## What happened\n\nA line before.\n"),
+    );
+    shell.press("escape");
+    assert!(
+        shell.read(|root| !root.app.lookup.open && root.app.sessions.notes_open),
+        "the notes come back"
+    );
+    shell.type_text(" It rang twice.");
+    shell.press("ctrl-s");
+    let path = shell
+        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .expect("the note");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(
+        file.contains("## What happened\n\nA line before.\n")
+            && file.contains("The bell rang. It rang twice.")
+            && file.contains(rewards),
+        "the words go after the sentence; the heading and the rewards stay: {file:?}"
+    );
     // The file changes under the draft: the panel shows the comparison, not an editor.
     shell.update(|root, _, cx| {
         root.app.sessions.simulate_conflict();

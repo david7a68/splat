@@ -500,6 +500,17 @@ impl EditorHandle {
         self.1.read(cx).selected_range()
     }
 
+    /// The selected bytes (empty at the caret): a page that replaces the words keeps them with
+    /// it (`select` after `show_words`).
+    pub fn selected(&self, cx: &App) -> std::ops::Range<usize> {
+        self.1.read(cx).selected_range()
+    }
+
+    /// The words the field shows now, as it last took or sent them.
+    pub fn shown_words(&self, cx: &App) -> SharedString {
+        self.0.read(cx).last.clone()
+    }
+
     /// Where the character at byte `at` was last drawn, in window coordinates (its line's
     /// height, no width): a place to open a menu at (the note's `/` menu). `None` while that
     /// line is not drawn.
