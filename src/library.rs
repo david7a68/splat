@@ -2766,7 +2766,7 @@ mod tests {
                     let path = format!("{name}.md");
                     Note {
                         entry: Some(Entry::parse(&path, &text).unwrap()),
-                        path: path.into(),
+                        path,
                         text: crate::design::memo::Revised::new(text),
                         error: None,
                         fault: None,
