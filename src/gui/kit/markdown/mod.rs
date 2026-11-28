@@ -711,7 +711,7 @@ impl Draw {
             .w_full()
             .text_size(paragraph.size)
             .line_height(words.line);
-        let block = super::shown_text(block, &SharedString::from(words.text.clone()));
+        let block = super::shown_text(block, &words.text);
         if paragraph.links.is_empty() {
             return block.child(text).into_any_element();
         }

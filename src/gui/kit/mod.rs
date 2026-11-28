@@ -106,13 +106,12 @@ pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E 
 /// (`harness::Shell::texts`). Kit text and Markdown words call it. In a normal build it does
 /// nothing.
 #[allow(unused_variables)]
-pub fn shown_text<E: ParentElement>(element: E, words: &SharedString) -> E {
+pub fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
     #[cfg(test)]
     {
         let mut element = element;
-        element.extend(std::iter::once(
-            probe::text(words.clone()).into_any_element(),
-        ));
+        let words = SharedString::from(words.to_owned());
+        element.extend(std::iter::once(probe::text(words).into_any_element()));
         element
     }
     #[cfg(not(test))]
