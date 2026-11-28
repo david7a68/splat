@@ -1744,7 +1744,14 @@ fn row_menu(
                 .plain()
                 .density(Density::Read)
                 .full_width()
-                .on_click(on_run(cx, move |run| run.row_choice(index, choice.clone()))),
+                .on_click({
+                    // A choice closes the menu, as egui's did.
+                    let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
+                    move |event, window, cx| {
+                        kit::menu::close_open_popup(window, cx);
+                        act(event, window, cx);
+                    }
+                }),
         )
     };
     if let Some(asking) = asking {

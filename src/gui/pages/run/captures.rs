@@ -421,10 +421,24 @@ fn run_rolls() {
         with_run(&mut shell, Run::log_len) > lines,
         "the reroll is logged"
     );
-    shell.right_click(ATTACKER);
     assert!(
         !shell
             .texts()
+            .iter()
+            .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
+        "the choice closes the row's menu"
+    );
+    shell.right_click(ATTACKER);
+    let shown = shell.texts();
+    assert!(
+        shown
+            .iter()
+            .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
+        "the row's menu opens again: {:?}",
+        shown.iter().map(|(words, _)| words).collect::<Vec<_>>()
+    );
+    assert!(
+        !shown
             .iter()
             .any(|(words, _)| words == "Inspiration: reroll one die"),
         "the inspiration is spent"
