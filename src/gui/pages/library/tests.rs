@@ -1126,6 +1126,13 @@ fn package_about() {
             .any(|row| row.name == "Emberfall Watch")),
         "the campaign lists the renamed package"
     );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("Emberfall Watch")),
+        "Campaign lays out the package's new name"
+    );
     shell.capture("package-about__05-renamed-package-in-campaign__1200x800");
     // 06: a manifest that cannot be read, replaced from the campaign with an Undo.
     let broken = manifest.replace("splat_kind: package", "splat_kind: [");
@@ -1145,6 +1152,13 @@ fn package_about() {
         !folder.join("Package.md").exists(),
         "the file keeps its name"
     );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with("Emberfall Watch: Module.md was written again.")),
+        "the campaign lays out the write's result"
+    );
     shell.capture("package-about__06-legacy-manifest-replaced-in-campaign__1200x800");
     // 07: Undo brings the broken text back; the Library replaces it again, with its own Undo.
     shell.click("Undo write Module.md");
@@ -1160,6 +1174,10 @@ fn package_about() {
         names_starting("Undo")
     );
     assert_ne!(std::fs::read_to_string(&path).unwrap(), broken);
+    assert!(
+        reader_shows(&mut shell, "Module.md was written again."),
+        "the Library lays out the write's result"
+    );
     shell.capture("package-about__07-legacy-manifest-replaced-in-library__1200x800");
     // 08: the write's Undo stays while Save refuses an invalid draft, beside its reason.
     if !shell.read(|root| root.app.library.source_open()) {
@@ -1590,6 +1608,10 @@ fn package_delete_entry() {
     );
     let words = footer(&mut shell);
     let next_act = "No fight started from Bridge Ambush. The creature of the 2 Cinder Wolf rows was deleted. Choose replacements for the 2 Cinder Wolf rows first.";
+    assert!(
+        shell.texts().iter().any(|(text, _)| text == next_act),
+        "the editor lays out the refusal"
+    );
     assert_eq!(
         words
             .iter()
@@ -1650,6 +1672,13 @@ fn package_delete_entry() {
             .iter()
             .any(|words| words.contains("rows replaced with Guard")),
         "{words:?}"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("rows replaced with Guard")),
+        "the editor lays out the replacement's result"
     );
     assert!(!names_starting("Undo replace").is_empty());
     shell.capture("package-delete-entry__06-deleted-package-entry-replaced__1200x800");
@@ -2381,6 +2410,18 @@ fn share_to_package() {
         vec![splat::content::Reference::Id(captain.id)]
     );
     assert_ne!(captain.id, varra_id);
+    let done = shell
+        .read(|root| {
+            root.app
+                .copy_dialog
+                .as_ref()
+                .and_then(|d| d.completed().map(|(message, _, _)| message.to_owned()))
+        })
+        .expect("the dialog's result");
+    assert!(
+        shell.texts().iter().any(|(text, _)| *text == done),
+        "the dialog lays out its result: {done}"
+    );
     shell.capture("share-to-package__03-shared-copy-created__1200x800");
     // 04: the shared rule in the package needs nothing that is in the campaign only.
     shell.click("Close");
@@ -2396,6 +2437,10 @@ fn share_to_package() {
             .open_path()
             .is_some_and(|path| path.starts_with("Watch/Captains/"))),
         "the package's copy is open"
+    );
+    assert!(
+        reader_shows(&mut shell, "Captains/Watch Orders.md"),
+        "the file line lays out the new folder"
     );
     shell.capture("share-to-package__04-shared-entry-ready__1200x800");
 }
@@ -2978,6 +3023,10 @@ fn package_to_table() {
     });
     let file = package.join("Creatures/Copper Drake.md");
     assert!(file.exists(), "{file:?}");
+    assert!(
+        reader_shows(&mut shell, "Creatures/Copper Drake.md"),
+        "the reader's file line lays out the new file"
+    );
     shell.capture("package-to-table__03-created-entry__1200x800");
     // 04: the open encounter adds it; the draft Save accepts says Unsaved.
     shell.click("id:nav-Encounters");
