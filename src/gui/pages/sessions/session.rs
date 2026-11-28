@@ -24,7 +24,7 @@ pub(super) enum Shown {
 /// The session pane's footer press: the page's `session_press`.
 pub(super) fn on_session_press() -> footer::OnPress {
     Rc::new(|root, press, _, _| {
-        with_plan(&mut root.app, |sessions, _, book, plan| {
+        with_plan(root, |sessions, _, book, plan| {
             sessions.gv_session_press(press, book, plan);
         });
     })
@@ -47,7 +47,7 @@ pub(super) fn render(
         .expect("a selected note");
     let index = root.app.lookup.index();
     let conflict = root.app.sessions.gv_conflict();
-    let editing_group_here = with_plan(&mut root.app, |sessions, _, _, plan| {
+    let editing_group_here = with_plan(root, |sessions, _, _, plan| {
         sessions.gv_editing_group_here(plan)
     })
     .unwrap_or(false);
@@ -145,7 +145,7 @@ pub(super) fn render(
         },
     ));
     let offers_read = (shown == Shown::Note || (shown == Shown::Plan && beside))
-        && with_plan(&mut root.app, |sessions, _, _, plan| {
+        && with_plan(root, |sessions, _, _, plan| {
             sessions.gv_offers_read(plan, index.as_deref(), beside)
         })
         .unwrap_or(false);
@@ -213,7 +213,7 @@ pub(super) fn render(
     let footer_lines = if plan_footer {
         Vec::new()
     } else {
-        with_plan(&mut root.app, |sessions, settings, book, plan| {
+        with_plan(root, |sessions, settings, book, plan| {
             sessions.gv_session_footer(settings, book, plan)
         })
         .unwrap_or_default()
@@ -405,7 +405,7 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
 /// `Last time: <link> — <first line>`, and `Carry over` while this session is prepared.
 fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let c = colors();
-    let last = with_plan(&mut root.app, |sessions, _, book, plan| {
+    let last = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_last_time(book, plan)
     })??;
     let id = last.id;
@@ -423,7 +423,7 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
             Err(reason) => button = button.blocked(Some(reason)),
         }
         button.on_click(cx.listener(move |root, _, _, cx| {
-            with_plan(&mut root.app, |sessions, _, book, plan| {
+            with_plan(root, |sessions, _, book, plan| {
                 sessions.gv_carry_over(id, plan, book);
             });
             cx.notify();

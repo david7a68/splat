@@ -167,7 +167,7 @@ fn id(words: impl std::fmt::Display) -> ElementId {
 pub(super) fn act(root: &mut SplatRoot, act: PlanAct) {
     let ctx = root.ctx.clone();
     let index = root.app.lookup.index();
-    with_plan(&mut root.app, |sessions, _, book, plan| {
+    with_plan(root, |sessions, _, book, plan| {
         sessions.gv_plan_act(act, book, plan, index.as_deref(), &ctx);
     });
 }
@@ -192,7 +192,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let index = root.app.lookup.index();
-    let editing_group = with_plan(&mut root.app, |sessions, _, _, plan| {
+    let editing_group = with_plan(root, |sessions, _, _, plan| {
         sessions.gv_editing_group_here(plan)
     })
     .unwrap_or(false);
@@ -200,7 +200,7 @@ pub(super) fn render(
         // The group being assembled takes the pane: the group editor, and on
         // the narrow Plan tab the page's messages keep their footer under it.
         let lines = if page_footer {
-            with_plan(&mut root.app, |sessions, settings, book, plan| {
+            with_plan(root, |sessions, settings, book, plan| {
                 sessions.gv_session_footer(settings, book, plan)
             })
             .unwrap_or_default()
@@ -227,7 +227,7 @@ pub(super) fn render(
             cx.notify();
         }
     }
-    let Some(view) = with_plan(&mut root.app, |sessions, _, book, plan| {
+    let Some(view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_plan(book, plan, index.as_deref())
     }) else {
         return div().into_any_element();
@@ -238,12 +238,12 @@ pub(super) fn render(
         probes.now.details = vec![px(0.0); view.rows.len()];
         probes.now.folded = view.folded;
     }
-    let lines = with_plan(&mut root.app, |sessions, settings, book, plan| {
+    let lines = with_plan(root, |sessions, settings, book, plan| {
         sessions.gv_plan_footer(settings, book, plan, index.as_deref(), page_footer)
     })
     .unwrap_or_default();
     let on_press: footer::OnPress = Rc::new(|root, press, _, _| {
-        with_plan(&mut root.app, |sessions, _, book, plan| {
+        with_plan(root, |sessions, _, book, plan| {
             sessions.gv_plan_press(press, book, plan);
         });
     });
@@ -976,7 +976,7 @@ fn travel_block(
 ) -> Option<(String, AnyElement)> {
     use crate::gui::pages::timeline::checks::{Host, render_in};
     let index = root.app.lookup.index();
-    let view = with_plan(&mut root.app, |sessions, _, book, plan| {
+    let view = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_travel(book, plan, index.as_deref())
     })
     .flatten()?;
@@ -1129,7 +1129,7 @@ fn fight_block(
 ) -> Option<(String, AnyElement)> {
     use crate::gui::pages::trackers::measure;
     use crate::sessions::page::gpui_facade::FightBlockView;
-    let (event, view) = with_plan(&mut root.app, |sessions, _, book, plan| {
+    let (event, view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_fight_block(book, plan)
     })
     .flatten()?;
