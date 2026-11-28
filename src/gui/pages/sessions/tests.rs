@@ -161,6 +161,19 @@ fn session_notes_main_states() {
         "the party strip keeps the planned rest"
     );
     capture(&mut shell, "session-notes__24-note-conflict__1200x800");
+    // The title line ends at the note: the title wraps and keeps clear of the note's state.
+    let state = shell.bounds("Note state").expect("the note's state");
+    let title = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, at)| text == "Session 1: Ash on the Road" && at.top() < state.bottom())
+        .map(|(_, at)| at)
+        .max_by(|a, b| a.left().partial_cmp(&b.left()).expect("a place"))
+        .expect("the session's title");
+    assert!(
+        title.right() <= state.left(),
+        "the title {title:?} runs into the note's state {state:?}"
+    );
     assert!(shell.bounds("Overwrite with my draft").is_some());
     shell.click("Overwrite with my draft");
     let state = shell.read(|root| root.app.sessions.gv_draft_state().cloned());

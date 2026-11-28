@@ -108,7 +108,8 @@ pub(super) fn render(
         .gap_x(S)
         .flex_1()
         .min_w_0()
-        .child(kit::text(Type::Title, c.text, note.label()))
+        // The title wraps inside its box, so it never runs under the note's state beside it.
+        .child(kit::text(Type::Title, c.text, note.label()).max_w_full())
         .child(kit::text(Type::Small, c.muted, note.date.clone()));
     let title_line = div()
         .flex()
@@ -292,7 +293,7 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .app
         .sessions
         .gv_note_status()
-        .map(|status| kit::status(&kit::Status::of(&status)));
+        .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Note state"));
     div()
         .flex()
         .flex_row()
