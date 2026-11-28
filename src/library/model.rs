@@ -1977,14 +1977,16 @@ impl Library {
         let footer = messages.into_plain();
         let link_choices = if self.link_choices.len() > 1 {
             let loaded = self.loaded.as_ref().unwrap();
+            // Every file with each id, each with its owner: two files with one id are two
+            // choices the DM tells apart, never one that opens the first.
             self.link_choices
                 .iter()
-                .filter_map(|id| {
+                .flat_map(|id| {
                     loaded
                         .notes
                         .iter()
                         .enumerate()
-                        .find(|(_, n)| n.entry.as_ref().is_some_and(|e| e.id == *id))
+                        .filter(move |(_, n)| n.entry.as_ref().is_some_and(|e| e.id == *id))
                         .map(|(at, note)| (at, format!("{} · {}", note.name(), note.owner.label())))
                 })
                 .collect()
@@ -2236,36 +2238,45 @@ impl Library {
                 .collect(),
             _ => Vec::new(),
         };
-        if self.link_choices.len() == 1 {
-            let id = self.link_choices.remove(0);
-            match self.loaded.as_ref().and_then(|loaded| {
-                loaded
-                    .notes
-                    .iter()
-                    .position(|n| n.entry.as_ref().is_some_and(|e| e.id == id))
-            }) {
-                Some(at) => self.open_link(at),
-                None => self.peek = Some(id),
-            }
+        if self.link_choices.len() == 1
+            && let crate::world::Go::Item(at, _) = index.resolve_link(target, from)
+        {
+            self.link_choices.clear();
+            let entry = &index.items[at].entry;
+            self.open_link_to(entry.id, &entry.path, None);
         }
     }
 
-    /// A followed link to the entry `id` in the file `path`, found in the notes loaded now (a
-    /// reload moves places, and two files can claim one id): as `open_link`, or nothing when that
-    /// entry is no longer that file.
-    /// With `owner` (`Links::owner`), only that owner's file: two packages can hold one path
-    /// and one id.
+    /// The one way a link opens a Library entry (an entry link, a wiki link, a link's choice):
+    /// the entry `id` in the file `path`, of `owner` when the link knows it (`Links::owner`;
+    /// two packages can hold one path and one id), found in the notes loaded now (a reload moves
+    /// places). One such file opens (`open_link`). Two or more that nothing tells apart open
+    /// nothing, and the current entry stays. An id no loaded file has is not the Library's: it
+    /// opens in Lookup (`peek`).
     pub fn open_link_to(&mut self, id: uuid::Uuid, path: &str, owner: Option<&str>) {
-        let at = self.loaded.as_ref().and_then(|loaded| {
-            loaded.notes.iter().position(|note| {
+        let Some(loaded) = self.loaded.as_ref() else {
+            return;
+        };
+        let matching: Vec<usize> = loaded
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| {
                 note.entry
                     .as_ref()
                     .is_some_and(|entry| entry.id == id && entry.path == path)
                     && owner.is_none_or(|owner| format!("{:?}", note.owner.key()) == owner)
             })
-        });
-        if let Some(at) = at {
-            self.open_link(at);
+            .map(|(at, _)| at)
+            .collect();
+        let has_id = loaded
+            .notes
+            .iter()
+            .any(|note| note.entry.as_ref().is_some_and(|entry| entry.id == id));
+        match matching.as_slice() {
+            [at] => self.open_link(*at),
+            [] if !has_id => self.peek = Some(id),
+            _ => {}
         }
     }
 

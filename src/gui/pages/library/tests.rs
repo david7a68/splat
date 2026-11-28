@@ -1616,6 +1616,37 @@ fn library_navigation() {
         names_starting("Read")
     );
     shell.capture("library-navigation__01-homebrew-reference__1200x800");
+    // A copy of the package's spell in the campaign, with the same id and path and another name,
+    // and a wiki link to that id in the rule: nothing tells the two files apart, so the link
+    // opens neither, and the rule stays open.
+    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
+    let spell_text = std::fs::read_to_string(&spell).unwrap();
+    let spell_id = splat::content::Entry::parse("Spells/Ashfall.md", &spell_text)
+        .unwrap()
+        .id;
+    let copy = crate::content_workspace::patch_fields(
+        &spell_text,
+        &[("splat_name", Some("Alpha Ashfall".into()))],
+    )
+    .unwrap();
+    let copy_path = campaign_folder(&mut shell).join("Spells/Ashfall.md");
+    std::fs::create_dir_all(copy_path.parent().unwrap()).unwrap();
+    std::fs::write(&copy_path, copy).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{text}\n[[{spell_id}|Watch by id]]\n")).unwrap();
+    reload(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    // The link's own target (the paragraph's, of the same words, is wider).
+    let link = crate::gui::kit::probe::find_all("Watch by id")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the wiki link by id");
+    shell.click_at(link.center());
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Ash Exposure"),
+        "an id two files claim opens neither"
+    );
 }
 
 /// Scenario `share-to-package`, step 01: a campaign rule that needs a campaign note, copied to
