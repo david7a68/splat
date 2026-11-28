@@ -35,8 +35,44 @@ pub struct State {
     pub(crate) focus_name: bool,
     /// `Add from D&D Beyond` is open (`None`: open while there is no campaign).
     pub(crate) import_open: Option<bool>,
+    /// The campaign column's scroll (wide: its pane; narrow: the tab's one pane), which a form
+    /// that just opened brings into view (`reveal`).
+    pub(crate) scroll: gpui::ScrollHandle,
+    /// The form that opened this frame and comes into view once: the import form (egui's R30
+    /// reveal of `start_import`) or the account's sign-in form (`Connect…`).
+    pub(crate) reveal: Option<Reveal>,
     /// Recording and processing's own state.
     pub(crate) recording: recording::State,
+}
+
+/// A form that comes into view when it opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reveal {
+    /// The import form under the D&D Beyond campaign the DM pressed Add… on.
+    Import,
+    /// The narrow tab's account form, opened for the sign-in cookie.
+    Connect,
+}
+
+/// `Connect…` and the add form's `connect your account`: the narrow account group shows its
+/// whole form, the cookie field takes the keyboard, and the form comes into view.
+pub(crate) fn open_connect(root: &mut SplatRoot) {
+    root.pages.settings.compact_open = true;
+    root.pages.settings.focus_cookie = true;
+    root.pages.settings.reveal = Some(Reveal::Connect);
+}
+
+/// `element` brought into view this frame when it is the form that just opened (`reveal`).
+pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement) -> AnyElement {
+    if root.pages.settings.reveal != Some(which) {
+        return element;
+    }
+    root.pages.settings.reveal = None;
+    kit::reveal::revealed(
+        element,
+        &root.pages.settings.scroll,
+        Some(kit::reveal::Align::Least),
+    )
 }
 
 /// Once, when the root is built.
@@ -134,7 +170,10 @@ pub(crate) fn render_account(
         let account_lines = account_lines(root);
         let list = campaign_list::list(root, session, blocked, window, cx);
         let account = account::wide(root, window, cx);
-        let mut campaigns = Pane::new("settings-campaigns").flush().child(list);
+        let mut campaigns = Pane::new("settings-campaigns")
+            .flush()
+            .scroll(&root.pages.settings.scroll)
+            .child(list);
         for line in footer("settings-campaign-footer", campaign_lines, cx) {
             campaigns = campaigns.footer(line);
         }
@@ -175,12 +214,16 @@ pub(crate) fn render_account(
         }
         let mut pane = Pane::new("settings-narrow")
             .flush()
+            .scroll(&root.pages.settings.scroll)
             .child(column.max_w(LIST_MEASURE));
         for line in footer("settings-footer", lines, cx) {
             pane = pane.footer(line);
         }
         pane.into_any_element()
     };
+    // A reveal this frame did not draw (its form went with a resize) ends here, so it never
+    // scrolls the page later.
+    root.pages.settings.reveal = None;
     div()
         .size_full()
         .child(body)

@@ -256,9 +256,10 @@ impl MenuItem {
         } else {
             c.text
         };
-        let mark = self
-            .icon
-            .or(self.checked.filter(|on| *on).map(|_| icons::OK));
+        // The one checked value the painted mark, the accessible state and the tests' record are
+        // all made from, here.
+        let checked = self.checked;
+        let mark = self.icon.or(checked.filter(|on| *on).map(|_| icons::OK));
         let mut row = div()
             .id(id.clone())
             .flex()
@@ -273,6 +274,10 @@ impl MenuItem {
             .role(gpui::Role::MenuItem)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.label.clone())
+            // A checked item says so to assistive technology, as its painted mark does.
+            .when_some(checked, |row, on| {
+                row.aria_toggled(gpui::accesskit::Toggled::from(on))
+            })
             .when(icon_slot, |row| {
                 row.child(
                     div()
@@ -320,6 +325,12 @@ impl MenuItem {
                     .child(reason),
             );
         }
+        // Tests: the checked value the mark and the accessible state are made from, by the
+        // item's words. The accessibility tree itself cannot be read in the headless window.
+        let item = match checked {
+            Some(true) => target(item, format!("{} (checked)", self.label)),
+            _ => item,
+        };
         target(item, element_name(&id)).into_any_element()
     }
 }

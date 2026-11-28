@@ -179,6 +179,43 @@ pub(crate) fn render(
             "The timeline could not be read.",
         ))
         .child(kit::Message::new(kit::Tone::Info, "Sync is off.").small())
+        // Too narrow for both choices on one line: the one that loses data wraps to the text.
+        .child(
+            div().w(px(320.0)).child(
+                kit::Message::new(kit::Tone::Warning, "Mira changed on disk.")
+                    .action(kit::Button::secondary("g-narrow-keep", "Keep my draft"))
+                    .destructive(kit::Button::destructive(
+                        "g-narrow-lose",
+                        "Reload and lose my draft",
+                    )),
+            ),
+        )
+        // A footer line's Undo: under its help it starts its line at the text; with no help it
+        // follows the words.
+        .children(kit::messages::lines(
+            "g-lines",
+            {
+                let mut helped = crate::design::outcome::plain::PlainLine::<()>::for_test(
+                    "Removed Ash.",
+                    Some(1),
+                );
+                helped.help = vec!["Its notes stay in the campaign folder.".to_owned()];
+                helped.undo = Some(crate::design::outcome::plain::PlainUndo {
+                    label: "Undo remove Ash".to_owned(),
+                    locked: None,
+                });
+                let mut plain = crate::design::outcome::plain::PlainLine::<()>::for_test(
+                    "Removed Rook.",
+                    Some(2),
+                );
+                plain.undo = Some(crate::design::outcome::plain::PlainUndo {
+                    label: "Undo remove Rook".to_owned(),
+                    locked: None,
+                });
+                vec![helped, plain]
+            },
+            |_, _, _| {},
+        ))
         .child(
             row()
                 .child(kit::status(&kit::Status::new(

@@ -315,6 +315,13 @@ fn signed_in_remote_list_and_link() {
             .bounds("Add The Emberfall Marches from D&D Beyond")
             .is_none()
     );
+    // Refresh stands at its words' width, as egui's action did, not the section's.
+    let refresh = shell.bounds("Refresh from D&D Beyond").expect("Refresh");
+    let add = shell.bounds("Add Salt Road from D&D Beyond").expect("Add…");
+    assert!(
+        refresh.right() < add.right() + crate::gui::theme::L,
+        "Refresh is not stretched to the section: {refresh:?}"
+    );
     shell.capture("signed-in__02-remote-campaign-list__1200x800");
     shell.click("Add Salt Road from D&D Beyond");
     assert!(
@@ -358,6 +365,61 @@ fn signed_in_remote_list_and_link() {
             .and_then(|campaign| campaign.dndbeyond_campaign_id)),
         current,
         "a blocked choice changes nothing"
+    );
+    // In a short window the import form opens below the fold: Add… brings it into view whole,
+    // down to its Cancel, once (egui's R30 reveal of `start_import`).
+    let height = px(560.0);
+    let mut shell = Shell::with_size("signed-in", Seed::Campaign, size(px(1200.0), height));
+    shell.click("Settings");
+    shell.update(|root, _, _| root.app.settings.simulate(Account::Connected));
+    if shell.bounds("Add Salt Road from D&D Beyond").is_none() {
+        shell.click("Add from D&D Beyond");
+    }
+    for _ in 0..200 {
+        if shell.read(|root| root.app.dndbeyond.loaded()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.settle();
+    shell.click("Add Salt Road from D&D Beyond");
+    let cancel = shell.bounds("Cancel").expect("the import form's Cancel");
+    assert!(
+        cancel.bottom() <= height,
+        "the import form came into view: Cancel at {cancel:?}"
+    );
+    // The reveal is once: the DM's own scroll afterwards stays.
+    let top = cancel.top();
+    shell.scroll(
+        gpui::point(px(400.0), px(300.0)),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(120.0))),
+        gpui::Modifiers::default(),
+    );
+    let after = shell.bounds("Cancel").expect("the import form's Cancel");
+    assert!(
+        after.top() > top,
+        "the page scrolls back up and stays: {after:?}"
+    );
+}
+
+/// Not connected, in the narrow tab: the add form's `connect your account` opens the account's
+/// sign-in form below the campaigns and brings it into view, with the cookie field ready.
+#[test]
+fn connect_from_the_add_form_comes_into_view() {
+    let height = px(480.0);
+    let mut shell = Shell::with_size("settings", Seed::Campaign, size(px(960.0), height));
+    shell.click("Settings");
+    if shell.bounds("connect your account").is_none() {
+        shell.click("Add campaign");
+    }
+    shell.click("connect your account");
+    let field = shell
+        .bounds("Paste sign-in cookie")
+        .expect("the sign-in form");
+    assert!(
+        field.top() >= px(0.0) && field.bottom() <= height,
+        "the cookie field came into view: {field:?}"
     );
 }
 

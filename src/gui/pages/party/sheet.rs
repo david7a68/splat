@@ -27,6 +27,7 @@ fn id(words: String) -> ElementId {
 pub(super) fn view(
     root: &mut SplatRoot,
     connected: bool,
+    room: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -116,18 +117,7 @@ pub(super) fn view(
         );
     let page = root.pages.party.page;
     column = column
-        .child(
-            Segmented::new(
-                "party-sheet-pages",
-                SHEET_PAGES.map(|(_, words)| words),
-                page,
-            )
-            .on_select(cx.listener(|root, index: &usize, _, cx| {
-                root.pages.party.page = *index;
-                root.pages.party.search.clear();
-                cx.notify();
-            })),
-        )
+        .child(page_tabs(page, room, window, cx))
         .child(kit::rule());
     if page > 0 && sheet_entries(record, page).len() > 8 {
         column = column.child(
@@ -1238,4 +1228,123 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
         body.push(files.into_any_element());
         body
     })
+}
+
+/// A sheet page's tab: its words' width in their widest state (`Strong`), and its sides.
+fn tab_width(window: &mut Window, words: &str) -> gpui::Pixels {
+    kit::text::width(window, Type::Strong, words) + S * 2.0
+}
+
+/// How many of the sheet's pages keep a tab when `menu` (the menu button's words) takes room
+/// at the line's end in `room` (egui's `overflow_tabs`).
+fn tabs_that_fit(window: &mut Window, room: gpui::Pixels, menu: &str) -> usize {
+    let mut used = tab_width(window, menu) + kit::text::width(window, Type::Body, icons::DOWN) + L;
+    let mut count = 0;
+    for (_, words) in SHEET_PAGES {
+        let width = tab_width(window, words);
+        if used + width > room {
+            break;
+        }
+        used += width;
+        count += 1;
+    }
+    count
+}
+
+/// The sheet's pages keep one line (egui's `overflow_tabs`): the tabs that fit, then a quiet
+/// menu with the rest, named `More sheet pages`. While the chosen page is in the menu, the menu
+/// shows its name and the accent underline, so the chosen page always shows in the line.
+fn page_tabs(
+    page: usize,
+    room: gpui::Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let all: gpui::Pixels = SHEET_PAGES
+        .iter()
+        .map(|(_, words)| tab_width(window, words))
+        .fold(px(0.0), |sum, width| sum + width);
+    let count = if all <= room {
+        SHEET_PAGES.len()
+    } else {
+        let more = tabs_that_fit(window, room, "More");
+        match SHEET_PAGES[more..].iter().find(|(at, _)| *at == page) {
+            // The menu names the chosen page: room for the wider of its words and More.
+            Some((_, words)) => {
+                let wider = if tab_width(window, words) > tab_width(window, "More") {
+                    words
+                } else {
+                    "More"
+                };
+                tabs_that_fit(window, room, wider)
+            }
+            None => more,
+        }
+    };
+    let in_menu = SHEET_PAGES[count..].iter().any(|(at, _)| *at == page);
+    let tabs = Segmented::new(
+        "party-sheet-pages",
+        SHEET_PAGES[..count].iter().map(|(_, words)| *words),
+        // The chosen page is in the menu: no tab is chosen.
+        if in_menu { usize::MAX } else { page },
+    )
+    .on_select(cx.listener(|root, index: &usize, _, cx| {
+        choose_page(root, *index);
+        cx.notify();
+    }));
+    if count == SHEET_PAGES.len() {
+        return tabs.into_any_element();
+    }
+    let menu_words = SHEET_PAGES[count..]
+        .iter()
+        .find(|(at, _)| *at == page)
+        .map_or("More", |(_, words)| *words);
+    let mut menu = kit::MenuButton::new(
+        "party-sheet-more",
+        kit::Button::quiet("party-sheet-more-button", menu_words)
+            .icon_after(icons::DOWN)
+            .density(Density::Read)
+            // Its accessible name says the chosen page while it is in the menu.
+            .name(if in_menu {
+                format!("More sheet pages, {menu_words} chosen")
+            } else {
+                "More sheet pages".to_owned()
+            }),
+    );
+    for (at, words) in &SHEET_PAGES[count..] {
+        let at = *at;
+        menu = menu.item(
+            kit::MenuItem::new(*words)
+                .checked(at == page)
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    choose_page(root, at);
+                    cx.notify();
+                })),
+        );
+    }
+    let c = colors();
+    let menu = div().relative().child(menu).when(in_menu, |menu| {
+        menu.child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left(px(2.0))
+                .right(px(2.0))
+                .h(crate::gui::theme::UNDERLINE_WIDTH)
+                .bg(c.accent),
+        )
+    });
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(tabs)
+        .child(menu)
+        .into_any_element()
+}
+
+/// A sheet page chosen from its tab or the menu: one rule for both.
+fn choose_page(root: &mut SplatRoot, page: usize) {
+    root.pages.party.page = page;
+    root.pages.party.search.clear();
 }

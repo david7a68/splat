@@ -204,6 +204,67 @@ fn party_sync_editor() {
         assert!(shell.bounds("Take short rest").is_some());
         shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
     }
+    // At 960 the sheet's pages do not all fit beside the list (egui's `overflow_tabs`): the
+    // tabs that fit, then `More sheet pages` on the same line with the rest.
+    let mut shell = signed_in("signed-in", gpui::size(gpui::px(960.0), gpui::px(640.0)));
+    let more = shell.bounds("More sheet pages").expect("the pages' menu");
+    let overview = shell.bounds("Overview").expect("the first page's tab");
+    assert!(
+        (more.center().y - overview.center().y).abs() < px(1.0) && more.right() <= px(960.0),
+        "one line of tabs, in the window: {overview:?} {more:?}"
+    );
+    assert!(
+        shell.bounds("Background").is_none(),
+        "the last page is in the menu"
+    );
+    // A page from the menu: the menu names it, and its accent underline shows it is chosen.
+    let before = more;
+    shell.click("More sheet pages");
+    shell.click("Background");
+    assert_eq!(shell.read(|root| root.pages.party.page), 5);
+    // The chosen page in the menu: the trigger's name (its accessible name) says it, and the
+    // menu item's checked value, which kit::MenuItem makes both its painted mark and its
+    // accessible state from, is Background's alone. The accessibility tree itself is not
+    // tested: the headless window builds none.
+    let more = shell
+        .bounds("More sheet pages, Background chosen")
+        .expect("the trigger names the chosen page");
+    shell.click("More sheet pages, Background chosen");
+    let checked = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.ends_with(" (checked)"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        checked(),
+        vec!["Background (checked)".to_owned()],
+        "only the chosen page's item is checked"
+    );
+    shell.click("Overview");
+    shell.click("More sheet pages");
+    assert!(
+        checked().is_empty() && shell.bounds("Background").is_some(),
+        "back on Overview, no item in the menu is checked"
+    );
+    shell.press("escape");
+    shell.click("More sheet pages");
+    shell.click("Background");
+    let accent = gpui::Rgba::from(crate::gui::theme::colors().accent);
+    let picture = shell.screenshot();
+    let y = (f32::from(more.bottom()) - 1.0) as u32;
+    let x = f32::from(more.center().x) as u32;
+    let pixel = picture.get_pixel(x, y).0;
+    let near = |a: u8, b: f32| (f32::from(a) - b * 255.0).abs() <= 24.0;
+    assert!(
+        near(pixel[0], accent.r) && near(pixel[1], accent.g) && near(pixel[2], accent.b),
+        "the chosen page's underline is under the menu: {pixel:?} at {x},{y}"
+    );
+    // The button's words are not kit text: its width tells `Background` from `More`.
+    assert!(
+        more.size.width > before.size.width,
+        "the menu shows the chosen page's longer name: {before:?} then {more:?}"
+    );
 }
 
 /// Presses through the editor change the sync's values: HP, inspiration, a condition, a coin,

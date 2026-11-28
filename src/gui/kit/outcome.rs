@@ -48,6 +48,7 @@ pub struct Message {
     small: bool,
     details: Vec<AnyElement>,
     actions: Vec<AnyElement>,
+    after: Vec<AnyElement>,
     destructive: Option<AnyElement>,
     dismiss: Option<AnyElement>,
     actions_under: bool,
@@ -62,6 +63,7 @@ impl Message {
             small: false,
             details: Vec::new(),
             actions: Vec::new(),
+            after: Vec::new(),
             destructive: None,
             dismiss: None,
             actions_under: false,
@@ -99,6 +101,12 @@ impl Message {
     /// the words, the first at their edge. The safe choice comes first.
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.actions.push(action.into_any_element());
+        self
+    }
+
+    /// A line under the actions, at the words' edge (a blocked Undo's reason).
+    pub fn after(mut self, line: impl IntoElement) -> Self {
+        self.after.push(line.into_any_element());
         self
     }
 
@@ -167,6 +175,11 @@ impl RenderOnce for Message {
                 .children(self.details)
                 .when_some(band, |words, band| words.child(band))
         };
+        let words = if self.after.is_empty() {
+            words
+        } else {
+            words.gap(XS).children(self.after)
+        };
         let dismissed = self.dismiss.is_some();
         let words = if dismissed {
             words.max_w(LIST_MEASURE)
@@ -210,16 +223,13 @@ impl RenderOnce for Message {
 }
 
 /// The actions in one band: the safe ones `S` apart, then the one that loses data `L` after them.
+/// The safe ones are one wrapping row, joined with the destructive one by a gap that lies only
+/// between parts on one line, so a destructive action that wraps starts at the text edge.
 fn actions_band(actions: Vec<AnyElement>, destructive: Option<AnyElement>) -> Option<Div> {
     if actions.is_empty() && destructive.is_none() {
         return None;
     }
-    let gap_before = if actions.is_empty() {
-        gpui::px(0.0)
-    } else {
-        L - S
-    };
-    Some(
+    let safe = (!actions.is_empty()).then(|| {
         div()
             .flex()
             .flex_row()
@@ -227,6 +237,16 @@ fn actions_band(actions: Vec<AnyElement>, destructive: Option<AnyElement>) -> Op
             .items_center()
             .gap(S)
             .children(actions)
-            .children(destructive.map(|action| div().ml(gap_before).child(action))),
+    });
+    Some(
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_x(L)
+            .gap_y(S)
+            .children(safe)
+            .children(destructive),
     )
 }

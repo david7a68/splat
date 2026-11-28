@@ -72,13 +72,15 @@ fn status_line(status: &Status, underlined: bool) -> Div {
                 .text_color(status.icon_color.unwrap_or(status.color))
                 .child(status.icon.clone()),
         )
-        .child(
-            div()
+        .child({
+            let word = div()
                 .ty(Type::Small)
                 .min_w_0()
-                .when(underlined, |word| word.underline())
-                .child(status.word.clone()),
-        )
+                .when(underlined, |word| word.underline());
+            #[cfg(test)]
+            let word = super::shown_text(word, &status.word);
+            word.child(status.word.clone())
+        })
 }
 
 /// A status that opens where the DM can act on it: the status with a hover fill, a 24 px target
