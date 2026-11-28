@@ -3,29 +3,16 @@
 //! (`reading_view`); and the dialog that deletes a recording (`delete_dialog`).
 use crate::design::outcome::plain::ChoiceForm as Kind;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::gpui_facade::{MarkerLine, ReadingView, RecordingAct, RecordingRow};
+use crate::sessions::page::gpui_facade::{ReadingView, RecordingAct, RecordingRow};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, ScrollHandle, SharedString, Styled,
-    Window, canvas, div, prelude::*,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    prelude::*,
 };
-use std::cell::Cell;
 use std::path::PathBuf;
-use std::rc::Rc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
 fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
-}
-
-/// The recording text's GPUI state.
-#[derive(Default)]
-pub(crate) struct ReadingState {
-    pub(super) scroll: ScrollHandle,
-    /// The marker's line reached the column's top (or as near as the text lets it) in the last
-    /// frame: the scroll is the DM's from now on.
-    landed: Rc<Cell<bool>>,
-    /// The reading these belong to (`gv_reading_opened`): a newly opened one gets its own.
-    opened: u64,
 }
 
 fn on(
@@ -289,11 +276,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                 facts = facts.child(
                     kit::Link::new(id(format!("marker-at-{key}-{index}")), at)
                         .hint("Read the transcript here")
-                        .on_click(on(
-                            cx,
-                            path.clone(),
-                            RecordingAct::ReadMarker(marker.place.clone()),
-                        )),
+                        .on_click(on(cx, path.clone(), RecordingAct::ReadMarker(index))),
                 );
             }
             facts = facts.child(kit::text(Type::Small, c.muted, marker.facts.clone()));
@@ -307,11 +290,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                 None => kit::Button::secondary(id(format!("marker-add-{key}-{index}")), "Add")
                     .name(format!("Add to timeline: {} ({index})", marker.title))
                     .density(Density::Read)
-                    .on_click(on(
-                        cx,
-                        path.clone(),
-                        RecordingAct::AddMarker(marker.place.clone()),
-                    ))
+                    .on_click(on(cx, path.clone(), RecordingAct::AddMarker(index)))
                     .into_any_element(),
             };
             column = column.child(
@@ -366,26 +345,9 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
 /// A recording's text, one part at a time (`reading_view`).
 fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    // A newly opened reading starts at its own top, with no reveal of the last one's: the DM's
-    // scroll stays only while that reading stays open.
-    let opened = root.app.sessions.gv_reading_opened();
-    let state = &mut root.pages.sessions.reading;
-    if state.opened != opened {
-        *state = ReadingState {
-            opened,
-            ..ReadingState::default()
-        };
-    }
-    if root.pages.sessions.reading.landed.take() {
-        root.app.sessions.gv_reading_marked();
-    }
-    let Some(view) = root.app.sessions.gv_reading_view(&root.app.timeline) else {
+    let Some(view) = root.app.sessions.gv_reading_view() else {
         return div().into_any_element();
     };
-    let path = root.app.sessions.gv_reading_path().unwrap_or_default();
-    let blocked = root.app.timeline.unreadable.is_some();
-    let scroll = root.pages.sessions.reading.scroll.clone();
-    let landed = root.pages.sessions.reading.landed.clone();
     let ReadingView {
         name,
         views,
@@ -396,7 +358,6 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         part,
         times,
         body,
-        marker,
     } = view;
     let back = kit::Button::quiet("reading-back", "Back to recordings")
         .icon(icons::HISTORY_BACK)
@@ -512,140 +473,14 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .children(short)
         .children(draft)
         .children(parts)
-        .child(
-            kit::target(div().flex_1().min_h_0(), "Recording text").child(
-                kit::scroll::scroll_column_with(
-                    "reading-body",
-                    &scroll,
-                    reading_text(
-                        made,
-                        part,
-                        body,
-                        marker,
-                        (&path, blocked),
-                        (&scroll, landed),
-                        cx,
-                    ),
-                ),
-            ),
-        )
+        .child(div().flex_1().min_h_0().child(kit::scroll_column(
+            "reading-body",
+            div().max_w(READER_MEASURE).child(kit::markdown(
+                id(format!("reading-text-{made}-{part}")),
+                body,
+            )),
+        )))
         .into_any_element()
-}
-
-/// The part's words. Opened at a marker, as egui's: the words before its line, its line with
-/// its own Add or `On the timeline`, and the words after; the line goes to the column's top
-/// until it is there (M0481).
-fn reading_text(
-    made: u8,
-    part: usize,
-    body: String,
-    marker: Option<MarkerLine>,
-    (path, blocked): (&std::path::Path, bool),
-    (scroll, landed): (&ScrollHandle, Rc<Cell<bool>>),
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let text = |words: &str, at: &str| {
-        kit::markdown(
-            id(format!("reading-text-{made}-{part}{at}")),
-            words.to_owned(),
-        )
-    };
-    let Some(marker) = marker else {
-        return div()
-            .max_w(READER_MEASURE)
-            .child(text(&body, ""))
-            .into_any_element();
-    };
-    let c = colors();
-    // The marker's own act, by its key. A marker gone from the recording's list since the text
-    // opened has none.
-    let action = match marker.added {
-        Some(event) => Some(
-            kit::status_link(
-                "reading-marker-on-timeline",
-                kit::Status::new(icons::OK, "On the timeline", c.result.success),
-            )
-            .on_click(on(cx, path.to_owned(), RecordingAct::OpenEvent(event)))
-            .into_any_element(),
-        ),
-        None if marker.listed => Some(
-            kit::Button::secondary("reading-marker-add", "Add")
-                .name("Add this event to the timeline")
-                .density(Density::Read)
-                .blocked(blocked.then_some("The timeline file must be repaired first."))
-                .on_click(on(
-                    cx,
-                    path.to_owned(),
-                    RecordingAct::AddMarker(marker.place.clone()),
-                ))
-                .into_any_element(),
-        ),
-        None => None,
-    };
-    let line = div()
-        .id("reading-marker-line")
-        .relative()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(S)
-        // The marker's words are one bold line in the text (`reading_words`): drawn as text, so
-        // its act follows them on the line, as egui's did.
-        .child(kit::text(
-            Type::ProseStrong,
-            c.text,
-            body[marker.at..marker.end]
-                .trim()
-                .trim_matches('*')
-                .to_owned(),
-        ))
-        .children(action)
-        .when(marker.reveal, |line| {
-            line.child(reveal_top(scroll.clone(), landed))
-        });
-    let line = kit::target(line, "Marker line");
-    div()
-        .max_w(READER_MEASURE)
-        .flex()
-        .flex_col()
-        .gap(theme::LINE_GAP)
-        .when(marker.at > 0, |column| {
-            column.child(text(&body[..marker.at], "-before"))
-        })
-        .child(line)
-        .when(marker.end < body.len(), |column| {
-            column.child(text(&body[marker.end..], "-after"))
-        })
-        .into_any_element()
-}
-
-/// Over the marker's line: scrolls the column so the line's top is the column's top, and says
-/// when no scroll is left to make (`landed`).
-fn reveal_top(handle: ScrollHandle, landed: Rc<Cell<bool>>) -> impl IntoElement {
-    canvas(
-        move |bounds, window: &mut Window, _| {
-            let now = handle.offset();
-            let y = kit::reveal::offset_for(
-                bounds,
-                handle.bounds(),
-                now.y,
-                handle.max_offset().y,
-                kit::reveal::Align::Top,
-            );
-            if y != now.y {
-                handle.set_offset(gpui::point(now.x, y));
-            } else {
-                landed.set(true);
-            }
-            window.refresh();
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
 }
 
 /// `Delete this recording?`, while one waits for the DM's choice.

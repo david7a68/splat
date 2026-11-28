@@ -366,73 +366,6 @@ struct Reading {
     short_of: Option<(u64, u64)>,
     /// The shown part as the reader draws it, made once per part (`ShownPart`).
     shown: Option<ShownPart>,
-    /// Opened at a marker (`Read the transcript here`): the marker itself, by its key. Its line
-    /// carries its own Add or `On the timeline`, as egui's did.
-    marker: Option<ReadingMarker>,
-    /// The text scrolls its marker's line to the top until that scroll has landed (M0481).
-    mark: bool,
-}
-
-/// The marker a reading was opened at (`MarkerPlace`, which every press resolves against the
-/// recording's list as it is then), and where its line starts in the opened text: its part,
-/// and the byte offset in that part's words. Found once, when the text opens.
-struct ReadingMarker {
-    place: gpui_facade::MarkerPlace,
-    part: usize,
-    offset: usize,
-}
-
-/// The opened text with each marker comment as its reading line (as
-/// `timeline::markers_for_reading` writes it), and where the line of the `nth` marker (in
-/// `timeline::parse_markers`' order) starts, when that comment's marker has the key `key` under
-/// the recording `name`. One pass over the text.
-fn reading_text(raw: &str, wanted: Option<(usize, &str, &str)>) -> (String, Option<usize>) {
-    const START: &str = "<!-- splat:event ";
-    const END: &str = "-->";
-    let mut out = String::with_capacity(raw.len());
-    let (mut copied, mut from, mut nth, mut line) = (0, 0, 0, None);
-    while let Some(start) = raw[from..].find(START).map(|at| at + from) {
-        let inner = start + START.len();
-        let Some(end) = raw[inner..].find(END).map(|at| at + inner + END.len()) else {
-            break;
-        };
-        // A comment of a kind no marker has stays in the text, as the parser leaves it.
-        if let Some(marker) = timeline::parse_markers(&raw[start..end]).first() {
-            out.push_str(&raw[copied..start]);
-            if let Some((wanted, key, name)) = wanted
-                && wanted == nth
-                && crate::sessions::marker_key(marker, name) == key
-            {
-                line = Some(out.len());
-            }
-            out.push_str(&marker.reading_words());
-            out.push('\n');
-            copied = end;
-            nth += 1;
-        }
-        from = end;
-    }
-    out.push_str(&raw[copied..]);
-    (out, line)
-}
-
-/// A part's words as the reader shows them: the draft's warning line out, and with several
-/// parts, the part's own heading out. A prefix of the words shows as a prefix of this.
-fn shown_words(time: &str, text: &str, several: bool) -> String {
-    let cleaned = text.replace(
-        "> This is a draft from an LLM. Check it against your own memory.\n",
-        "",
-    );
-    let heading = format!("## {time}");
-    if several {
-        cleaned
-            .trim_start()
-            .strip_prefix(&heading)
-            .filter(|rest| rest.starts_with('\n'))
-            .map_or_else(|| cleaned.clone(), |rest| rest.trim_start().to_owned())
-    } else {
-        cleaned
-    }
 }
 
 /// The shown part's words as the reader draws them (the draft's warning line out; with several
@@ -441,8 +374,6 @@ fn shown_words(time: &str, text: &str, several: bool) -> String {
 struct ShownPart {
     part: usize,
     body: String,
-    /// The marker's line in `body`: where it starts and where its line ends.
-    marker_at: Option<(usize, usize)>,
 }
 
 #[cfg(test)]
@@ -456,22 +387,23 @@ impl ShownPart {
         #[cfg(test)]
         SHOWN_PARTS_MADE.with(|made| made.set(made.get() + 1));
         let (time, text) = &reading.parts[reading.part];
-        let several = reading.parts.len() > 1;
-        let body = shown_words(time, text, several);
-        // The marker's line, from its place in the part's words.
-        let marker_at = reading
-            .marker
-            .as_ref()
-            .filter(|marker| marker.part == reading.part)
-            .map(|marker| {
-                let at = shown_words(time, &text[..marker.offset], several).len();
-                let end = body[at..].find('\n').map_or(body.len(), |end| at + end);
-                (at, end)
-            });
+        let cleaned = text.replace(
+            "> This is a draft from an LLM. Check it against your own memory.\n",
+            "",
+        );
+        let heading = format!("## {time}");
+        let body = if reading.parts.len() > 1 {
+            cleaned
+                .trim_start()
+                .strip_prefix(&heading)
+                .filter(|rest| rest.starts_with('\n'))
+                .map_or_else(|| cleaned.clone(), |rest| rest.trim_start().to_owned())
+        } else {
+            cleaned
+        };
         Self {
             part: reading.part,
             body,
-            marker_at,
         }
     }
 }
@@ -761,8 +693,6 @@ pub struct Sessions {
     notice_context: Option<(Option<Uuid>, View)>,
     job: Option<(Job, Uuid)>,
     reading: Option<Reading>,
-    /// How many readings were opened: each one starts at its own top (`gv_reading_opened`).
-    readings_opened: u64,
     confirm_delete: Option<PathBuf>,
     confirm_again: Option<PathBuf>,
     pub notes_open: bool,
@@ -4032,49 +3962,16 @@ impl Sessions {
         }
     }
 
-    /// Read a text once, and open it at a time, or at its start. Opened at a marker (its place
-    /// in the recording's list), the text scrolls to the marker's line.
-    fn open_reading(
-        &mut self,
-        recording: &Recording,
-        made: Made,
-        at: Option<&str>,
-        marker: Option<&gpui_facade::MarkerPlace>,
-    ) {
+    /// Read a text once, and open it at a time, or at its start.
+    fn open_reading(&mut self, recording: &Recording, made: Made, at: Option<&str>) {
         let text = fs::read_to_string(made.path(&recording.path)).unwrap_or_default();
-        // The marker's own comment in the text opened now: the one in its place among the
-        // text's markers, if it is still that marker. Else the text opens with no marker line.
-        let wanted = marker.map(|place| {
-            (
-                place.source.nth,
-                place.key.as_str(),
-                recording.name.as_str(),
-            )
-        });
-        let (body, line) = reading_text(body_of(&text), wanted);
+        let body = timeline::markers_for_reading(body_of(&text));
         let parts = parts_of(&body);
-        let marker = marker.zip(line).and_then(|(place, line)| {
-            let mut start = 0;
-            parts.iter().enumerate().find_map(|(part, (_, words))| {
-                let end = start + words.len();
-                let found = (line >= start && line < end).then(|| ReadingMarker {
-                    place: place.clone(),
-                    part,
-                    offset: line - start,
-                });
-                start = end;
-                found
-            })
-        });
         self.clear_success();
-        // The part that holds the marker's line; else the last part that starts at or before
-        // the time. A time is not always a heading.
-        let part = marker
-            .as_ref()
-            .map(|marker| marker.part)
-            .or_else(|| at.and_then(|at| parts.iter().rposition(|(time, _)| time.as_str() <= at)))
+        // The last part that starts at or before the time. A time is not always a heading.
+        let part = at
+            .and_then(|at| parts.iter().rposition(|(time, _)| time.as_str() <= at))
             .unwrap_or(0);
-        self.readings_opened += 1;
         self.reading = Some(Reading {
             recording: recording.path.clone(),
             name: recording.title.clone(),
@@ -4085,8 +3982,6 @@ impl Sessions {
                 .then(|| processing::transcript_short_of(&recording.path))
                 .flatten(),
             shown: None,
-            mark: marker.is_some(),
-            marker,
         });
     }
 
@@ -4787,11 +4682,6 @@ impl Sessions {
         draft.body.push_str("\nTyped before the outside edit.\n");
         draft.edited();
         draft.save();
-    }
-
-    /// The recordings are read again, as a finished job reads them.
-    pub fn simulate_recordings_read(&mut self) {
-        self.refresh_recordings();
     }
 
     /// The open note changes outside Splat, as when Obsidian edits the same file.

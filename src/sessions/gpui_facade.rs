@@ -1321,8 +1321,6 @@ impl Sessions {
         }
     }
 
-    /// The note asked for the keyboard (a new session, `Write`, the Notes panel): a fresh line at
-    /// the end of `What happened`, and the caret there, as a byte offset of the editor's words.
     /// A place another act wrote to (the plan's rewards), for the page's note editor to bring
     /// into view, focus or not, once: a byte offset in its words. `None` when nothing waits, in
     /// the Notes panel, and when the note changed since the write.
@@ -1346,6 +1344,8 @@ impl Sessions {
         Some(byte)
     }
 
+    /// The note asked for the keyboard (a new session, `Write`, the Notes panel): a fresh line at
+    /// the end of `What happened`, and the caret there, as a byte offset of the editor's words.
     pub fn gv_take_focus(&mut self, in_panel: bool) -> Option<usize> {
         if !std::mem::take(&mut self.focus_notes) {
             return None;
@@ -2388,32 +2388,8 @@ pub struct RecordingChoice {
     pub act: RecordingAct,
 }
 
-/// A marker as a press carries it: its key (`Marker::key`, what its event keeps) and where it
-/// came from (`MarkerSource`). Two equal markers share a key and differ by source.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MarkerPlace {
-    pub key: String,
-    pub source: crate::sessions::MarkerSource,
-}
-
-impl MarkerPlace {
-    /// The marker's place in the recording's list as it is now: the one from the same source
-    /// with the same key, or `None`.
-    pub fn find(&self, recording: &crate::sessions::Recording) -> Option<usize> {
-        let at = recording
-            .marker_sources
-            .iter()
-            .position(|source| *source == self.source)?;
-        (recording.marker_keys[at] == self.key).then_some(at)
-    }
-}
-
 pub struct MarkerRow {
     pub index: usize,
-    /// Its key (`Marker::key`), the key its timeline event keeps.
-    pub key: String,
-    /// The marker itself, as its presses carry it (`MarkerPlace`).
-    pub place: MarkerPlace,
     pub icon: &'static str,
     pub title: String,
     /// Its time, a link into the clean transcript (when there is one).
@@ -2439,12 +2415,8 @@ pub enum RecordingAct {
     AgainNotNow,
     AgainReplace,
     Cancel,
-    /// A marker's Add or `Read the transcript here`, by the marker's place (`MarkerPlace`): the
-    /// press finds that marker in the list as it is then, and acts on nothing when the list no
-    /// longer has it there, so a list read again since the draw never gives its press to
-    /// another marker.
-    AddMarker(MarkerPlace),
-    ReadMarker(MarkerPlace),
+    AddMarker(usize),
+    ReadMarker(usize),
     OpenEvent(String),
 }
 
@@ -2461,23 +2433,6 @@ pub struct ReadingView {
     pub part: usize,
     pub times: Vec<String>,
     pub body: String,
-    /// Opened at a marker whose line is in this part: its line in `body`.
-    pub marker: Option<MarkerLine>,
-}
-
-/// The marker's line in a text opened at it: the words split around it, and its act.
-pub struct MarkerLine {
-    /// Where the line starts in `body`, and where it ends.
-    pub at: usize,
-    pub end: usize,
-    /// The marker (`RecordingAct::AddMarker`).
-    pub place: MarkerPlace,
-    /// The marker is still in the recording's list: else its line has no act.
-    pub listed: bool,
-    /// Its event, once it is on the timeline.
-    pub added: Option<String>,
-    /// The text still scrolls the line to its top (until `gv_reading_marked`).
-    pub reveal: bool,
 }
 
 fn made_of(index: u8) -> super::Made {
@@ -2829,12 +2784,8 @@ impl Sessions {
                         } else {
                             marker.title.clone()
                         };
-                        let key = recording.marker_keys[index].clone();
+                        let key = marker.key(&recording.name);
                         let added = book.event_of_marker(&key).map(|event| event.id.clone());
-                        let place = MarkerPlace {
-                            key: key.clone(),
-                            source: recording.marker_sources[index],
-                        };
                         let mut facts = vec![marker.kind.word()];
                         for fact in [&marker.duration, &marker.place] {
                             if !fact.is_empty() {
@@ -2853,8 +2804,6 @@ impl Sessions {
                         });
                         MarkerRow {
                             index,
-                            key: key.clone(),
-                            place,
                             icon: crate::timeline::kind_icon(marker.kind),
                             title,
                             at: (!marker.at.is_empty() && recording.marked)
@@ -2937,19 +2886,20 @@ impl Sessions {
                 self.wants_processing_settings = true;
                 self.wants_speech_key = key;
             }
-            RecordingAct::Read(made) => self.open_reading(&recording, made_of(made), None, None),
+            RecordingAct::Read(made) => self.open_reading(&recording, made_of(made), None),
             RecordingAct::AgainNotNow => self.confirm_again = None,
             RecordingAct::Cancel => {
                 if let Some((job, _)) = &self.job {
                     job.cancel();
                 }
             }
-            RecordingAct::AddMarker(place) => {
+            RecordingAct::AddMarker(index) => {
                 if book.unreadable.is_some() {
                     return;
                 }
-                if let Some(marker) = place.find(&recording).map(|at| &recording.markers[at]) {
-                    let id = book.add_marker(marker, &place.key, session);
+                if let Some(marker) = recording.markers.get(index) {
+                    let key = marker.key(&recording.name);
+                    let id = book.add_marker(marker, &key, session);
                     book.save();
                     let title = if marker.title.is_empty() {
                         marker.kind.word()
@@ -2966,24 +2916,17 @@ impl Sessions {
                     });
                 }
             }
-            RecordingAct::ReadMarker(place) => {
-                let made = match place.source.text {
-                    crate::sessions::MarkerText::Marked => super::Made::Marked,
-                    crate::sessions::MarkerText::Summary => super::Made::Summary,
-                };
-                // Gone from the list: the text opens at its top, at no marker.
-                let at = place
-                    .find(&recording)
-                    .map(|at| recording.markers[at].at.clone());
-                let marker = at.is_some().then_some(&place);
-                self.open_reading(&recording, made, at.as_deref(), marker);
+            RecordingAct::ReadMarker(index) => {
+                if let Some(marker) = recording.markers.get(index) {
+                    self.open_reading(&recording, super::Made::Marked, Some(&marker.at.clone()));
+                }
             }
             RecordingAct::OpenEvent(id) => self.wants_event = Some(id),
         }
     }
 
     /// The recording text being read (`reading_view`).
-    pub fn gv_reading_view(&mut self, book: &Book) -> Option<ReadingView> {
+    pub fn gv_reading_view(&mut self) -> Option<ReadingView> {
         let in_notes = self
             .draft
             .as_ref()
@@ -3036,46 +2979,7 @@ impl Sessions {
                 .as_ref()
                 .map(|shown| shown.body.clone())
                 .unwrap_or_default(),
-            marker: reading
-                .marker
-                .as_ref()
-                .zip(reading.shown.as_ref().and_then(|shown| shown.marker_at))
-                .map(|(marker, (at, end))| MarkerLine {
-                    at,
-                    end,
-                    place: marker.place.clone(),
-                    // The marker in the list as it is now: gone, its line has no act.
-                    listed: recordings
-                        .iter()
-                        .find(|recording| recording.path == path)
-                        .and_then(|recording| marker.place.find(recording))
-                        .is_some(),
-                    added: book
-                        .event_of_marker(&marker.place.key)
-                        .map(|event| event.id.clone()),
-                    reveal: reading.mark,
-                }),
         })
-    }
-
-    /// Which reading is open: a new one each time a text is opened (Read, a marker's time,
-    /// another text of the recording), so its view starts at its own top.
-    pub fn gv_reading_opened(&self) -> u64 {
-        self.readings_opened
-    }
-
-    /// The text opened at a marker has scrolled its line to the top: the DM's scroll is theirs.
-    pub fn gv_reading_marked(&mut self) {
-        if let Some(reading) = &mut self.reading {
-            reading.mark = false;
-        }
-    }
-
-    /// The path of the recording being read.
-    pub fn gv_reading_path(&self) -> Option<std::path::PathBuf> {
-        self.reading
-            .as_ref()
-            .map(|reading| reading.recording.clone())
     }
 
     /// `Back to recordings`.
@@ -3098,7 +3002,7 @@ impl Sessions {
             .find(|recording| recording.path == path)
             .cloned()
         {
-            self.open_reading(&recording, made_of(made), None, None);
+            self.open_reading(&recording, made_of(made), None);
         }
     }
 

@@ -50,8 +50,6 @@ pub struct State {
     /// The plan's Add menus (Fight, Group) were open last frame: a search takes the keyboard
     /// as its menu opens.
     pub(super) add_menu_open: [bool; 2],
-    /// The recording text's scroll, and whether its marker's line has reached the top.
-    pub(super) reading: recordings::ReadingState,
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
     /// facts stay the same (`with_plan`).
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<Vec<SavedRunInfo>>)>,
