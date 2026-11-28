@@ -159,6 +159,22 @@ fn packages_choose_and_discard() {
         "the issue list opened with the flag: {:?}",
         crate::gui::kit::probe::names()
     );
+    // Review finding 4: Discard and close during an Apply waits for its writes too.
+    let row = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns)[0].id);
+    shell.click(&format!("id:content-use-{row}"));
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "the prompt asks first"
+    );
+    let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+    shell.click("id:close-discard");
+    assert!(
+        !shell.closed_after_a_frame(),
+        "Discard and close waits during the Apply"
+    );
+    held.finish();
+    assert!(shell.closed_after_a_frame(), "then the window closes");
 }
 
 /// Rules and runs: an edit makes the form Unsaved; Discard brings the saved settings back with
@@ -488,6 +504,17 @@ fn packages_review_and_apply() {
         "{footer:?}"
     );
     shell.capture("campaign-content__20-package-change-applied__1200x800");
+    // Review finding 4: with nothing unsaved, a close during an Apply waits for its writes,
+    // then the window closes.
+    let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+    let close = shell.update(|root, window, cx| root.should_close(window, cx));
+    assert!(!close, "the window waits while Apply writes");
+    assert!(!shell.closed_after_a_frame(), "still open during the Apply");
+    held.finish();
+    assert!(
+        shell.closed_after_a_frame(),
+        "the close goes on once the result is in"
+    );
 }
 
 fn active_id(root: &crate::gui::SplatRoot) -> uuid::Uuid {

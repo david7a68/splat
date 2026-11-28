@@ -268,6 +268,13 @@ impl SplatRoot {
 
     /// Whether the window may close now.
     pub fn should_close(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        // An Apply writes notes, routes and sheets on its own thread: quitting between two of
+        // its writes would leave them out of step. The window closes when its result is in.
+        if self.app.campaign_content.applying() {
+            self.app.close_after_apply = true;
+            cx.notify();
+            return false;
+        }
         let app = &mut self.app;
         app.sessions.flush();
         crate::timeline::checks::settle_length(&mut app.timeline, None);
@@ -337,7 +344,26 @@ impl SplatRoot {
         app.route_rolls(ctx);
         app.route(ctx);
         app.follow_page_change();
+        if app.close_after_apply && !app.campaign_content.applying() {
+            app.close_after_apply = false;
+            // The Apply's result is in: the close the DM asked for goes on, through the guard
+            // (a draft still opens the prompt; after Discard and close, nothing does).
+            if app.discard_on_close || self.should_close(window, cx) {
+                window.remove_window();
+                return;
+            }
+        }
         self.remember(cx);
+    }
+
+    /// Close the window, or, while an Apply writes, as soon as its result is in.
+    pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app.campaign_content.applying() {
+            self.app.close_after_apply = true;
+            cx.notify();
+        } else {
+            window.remove_window();
+        }
     }
 
     /// Save what this computer remembers, when it changed. A drag (a splitter's) writes the file

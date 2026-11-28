@@ -148,6 +148,9 @@ struct Splat {
     started: bool,
     confirm_close: bool,
     discard_on_close: bool,
+    /// The DM asked to close while an Apply wrote campaign package files: the window closes
+    /// when the Apply's result is in (`SplatRoot::close_window`).
+    close_after_apply: bool,
     library: library::Library,
     campaign_content: campaign_content::CampaignContent,
     copy_dialog: Option<copy_dialog::CopyDialog>,
@@ -189,6 +192,7 @@ impl Default for Splat {
             started: false,
             confirm_close: false,
             discard_on_close: false,
+            close_after_apply: false,
             library: Default::default(),
             campaign_content: Default::default(),
             copy_dialog: None,

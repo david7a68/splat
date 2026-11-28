@@ -961,6 +961,16 @@ impl CampaignContent {
         self.reconcile.campaign = owner;
     }
 
+    /// An Apply that runs until the test lets it finish (`HeldApply::finish`), for `campaign`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_apply(&mut self, campaign: Uuid) -> HeldApply {
+        let (tx, rx) = mpsc::channel();
+        self.set_check_owner(Some(campaign));
+        self.reconcile.pending = Some(rx);
+        self.reconcile.applying = true;
+        HeldApply(tx)
+    }
+
     /// An Apply runs: its writes are under way, so the campaign switch waits for it
     /// (`Splat::blocked_switch`) and it is never cancelled.
     pub fn applying(&self) -> bool {
@@ -1958,6 +1968,21 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
 /// package list's rows and in `Needed by your entries` (round 28 FB7).
 fn needed_by(reasons: impl Iterator<Item = String>) -> String {
     format!("needed by {}", reasons.collect::<Vec<_>>().join(", "))
+}
+
+/// A test's Apply that has not finished (`CampaignContent::hold_apply`).
+#[cfg(any(test, feature = "test-support"))]
+pub struct HeldApply(mpsc::Sender<Checked>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl HeldApply {
+    /// The Apply's result comes in: nothing changed, nothing to review.
+    pub fn finish(self) {
+        let _ = self.0.send(Checked {
+            applied: Some(Ok(Default::default())),
+            proposals: Ok(Vec::new()),
+        });
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

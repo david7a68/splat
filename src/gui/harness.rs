@@ -140,6 +140,17 @@ impl Shell {
         self.cx.run_until_parked();
     }
 
+    /// Run a frame; whether the window has closed (a frame's logic can remove it).
+    pub(crate) fn closed_after_a_frame(&mut self) -> bool {
+        self.cx.run_until_parked();
+        let drawn = self.cx.update_window(self.window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        self.cx.run_until_parked();
+        drawn.is_err() || self.cx.update_window(self.window, |_, _, _| ()).is_err()
+    }
+
     /// Let `time` pass (timers, the background poll), then settle.
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);
