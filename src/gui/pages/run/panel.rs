@@ -115,16 +115,12 @@ pub(super) fn render(
         .border_l(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .child(top)
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .pt(theme::S)
-                .child(kit::scroll_column(
-                    ElementId::Name(format!("run-panel-body-{:?}-{}", run.panel, p.key).into()),
-                    body,
-                )),
-        )
+        .child(div().flex_1().min_h_0().pt(theme::S).child({
+            let id = format!("run-panel-body-{:?}-{}", run.panel, p.key);
+            let scroll = root.pages.run.panel_scroll(&id);
+            kit::scroll::scroll_column_with(ElementId::Name(id.into()), &scroll, body)
+                .into_any_element()
+        }))
         .when(!footer.is_empty(), |panel| {
             panel.child(
                 div()
@@ -547,8 +543,12 @@ fn reference(root: &SplatRoot, run: &Run, index: usize, cx: &mut Context<SplatRo
             .child(sheet(root, run, index, &record, cx))
             .into_any_element();
     }
-    let _ = root;
-    super::stat_block::render(run, index, cx)
+    let p = &run.state.participants[index];
+    let scroll = root
+        .pages
+        .run
+        .panel_scroll(&format!("run-panel-body-{:?}-{}", run.panel, p.key));
+    super::stat_block::render(run, index, &scroll, cx)
 }
 
 /// A linked character's Sheet tab (`reference_tab`): what the run changed, the sheet's age and

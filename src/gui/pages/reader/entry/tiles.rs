@@ -36,7 +36,7 @@ pub fn tile_row(
     id: &ElementId,
     ctx: Option<&StateContext>,
     entry: &str,
-    tiles: Vec<(TileView, Press)>,
+    (tiles, keys): (Vec<(TileView, Press)>, Vec<super::Keyboard>),
     chips: &[Chip],
     on_open: Option<OnOpen>,
 ) -> AnyElement {
@@ -44,21 +44,25 @@ pub fn tile_row(
         return div().into_any_element();
     }
     let c = colors();
-    let row =
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(S)
-            .children(tiles.into_iter().enumerate().map(|(at, (view, press))| {
+    let row = div().flex().flex_row().flex_wrap().gap(S).children(
+        tiles
+            .into_iter()
+            .zip(
+                keys.into_iter()
+                    .map(Some)
+                    .chain(std::iter::repeat_with(|| None)),
+            )
+            .enumerate()
+            .map(|(at, ((view, press), keys))| {
                 tile(
                     super::parts::child(id, format!("tile-{at}")),
-                    view,
+                    (view, keys),
                     press,
                     (ctx.cloned(), entry.to_owned()),
                     on_open.clone(),
                 )
-            }));
+            }),
+    );
     let mut block = div()
         .flex()
         .flex_col()
@@ -126,7 +130,7 @@ pub fn tile_row(
 /// One tile: its frame, its icon and name, its keys at the right, its numbers and its facts.
 fn tile(
     id: ElementId,
-    view: TileView,
+    (view, keys): (TileView, Option<super::Keyboard>),
     press: Press,
     (ctx, entry): (Option<StateContext>, String),
     on_open: Option<OnOpen>,
@@ -153,9 +157,8 @@ fn tile(
         .border_color(edge)
         .bg(if view.armed { c.selected } else { c.page })
         .cursor_pointer()
-        // Tab reaches it, with the ring; Enter or Space presses it.
-        .focusable()
-        .tab_stop(true)
+        // Tab reaches it (its own focus handle, `Out::keyboard`), with the ring; Enter or Space
+        // presses it.
         .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .hover(move |s| {
             if view.armed {
@@ -226,6 +229,12 @@ fn tile(
                 }
             }
         });
+    // A tile of an entry view has its own focus handle (its reveal on Tab); one elsewhere (a
+    // party sheet) GPUI's.
+    let element = match keys {
+        Some(keys) => keys.on(element, &name),
+        None => element.focusable().tab_stop(true),
+    };
     kit::target(element, name).into_any_element()
 }
 

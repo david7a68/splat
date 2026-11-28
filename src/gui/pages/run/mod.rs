@@ -37,6 +37,17 @@ use theme::{Type, colors};
 
 pub(crate) use strip::render_strip;
 
+impl State {
+    /// The scroll of the side panel body `id` (made once).
+    pub(super) fn panel_scroll(&self, id: &str) -> gpui::ScrollHandle {
+        self.panel_scrolls
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_default()
+            .clone()
+    }
+}
+
 /// This area's GPUI-only state, kept in `root.pages.run`.
 #[derive(Default)]
 pub struct State {
@@ -47,6 +58,9 @@ pub struct State {
     /// The live roster's scroll, kept so the selected row can be brought into view and the
     /// overflow line can say what is out of it.
     roster_scroll: gpui::ScrollHandle,
+    /// Each side panel body's scroll, by the body's id: the stat block's controls come into its
+    /// view when Tab reaches them (`EntryView::jump_in`). A handful: one per panel and row seen.
+    panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     /// The ended view's final state and loot, so only the rows in view are built.
     final_scroll: gpui::ScrollHandle,
     /// The live roster's last plan, kept while nothing it reads changes.

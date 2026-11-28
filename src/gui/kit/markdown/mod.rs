@@ -1049,6 +1049,23 @@ impl Draw {
                     )
                     .read(cx)
                     .clone();
+                // On Tab it comes into its column's view, in the frame it takes the keyboard.
+                let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+                let shown = window.use_keyed_state(
+                    self.child_id(format!("figure-shown-{at}-{n}")),
+                    cx,
+                    |_, _| false,
+                );
+                let reveal = (ring && !*shown.read(cx))
+                    .then(|| self.column.clone())
+                    .flatten()
+                    .map(|column| {
+                        super::reveal::reveal(&column, super::reveal::Align::Least)
+                            .into_any_element()
+                    });
+                if *shown.read(cx) != ring {
+                    shown.update(cx, |shown, _| *shown = ring);
+                }
                 let open = {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone(), focus.clone());
@@ -1083,7 +1100,8 @@ impl Draw {
                                 .max_w_full()
                                 .max_h(px(520.0))
                                 .object_fit(ObjectFit::Contain),
-                        ),
+                        )
+                        .children(reveal),
                     name.clone(),
                 )
             }))

@@ -107,11 +107,14 @@ fn prose(
             .collect();
         let chips: Vec<_> = tiles.iter().map(|(_, chip)| chip.clone()).collect();
         let id = out.next_id("tiles");
+        let keys = (0..presses.len())
+            .map(|at| out.keyboard(&format!("{id}-tile-{at}")))
+            .collect();
         let row = tiles::tile_row(
             &id,
             out.ctx.as_ref(),
             name,
-            presses,
+            (presses, keys),
             &chips,
             out.on_open.clone(),
         );
@@ -234,9 +237,8 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         .justify_end()
         .rounded(RADIUS_CONTROL)
         .cursor_pointer()
-        // Tab reaches it, with the ring; Enter or Space rolls it.
-        .focusable()
-        .tab_stop(true)
+        // Tab reaches it (its own focus handle, `Out::keyboard`), with the ring; Enter or Space
+        // rolls it.
         .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .ty(Type::Stat)
         .text_color(c.accent)
@@ -268,7 +270,11 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
                 window.refresh();
             }
         });
-    kit::target(element, format!("{} {text}", dice_name(link))).into_any_element()
+    let name = format!("{} {text}", dice_name(link));
+    let element = out
+        .keyboard(&format!("dice-{}", link.destination()))
+        .on(element, &name);
+    kit::target(element, name).into_any_element()
 }
 
 /// The name of a dice cell for tests and the harness (`Strength +6`).
@@ -489,7 +495,10 @@ fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
                     .full_width()
                     .document(out.document)
                     .entry(out.name.clone())
-                    .reader(out.reader_key()),
+                    .reader(out.reader_key())
+                    .when_some(out.jump.as_ref(), |markdown, column| {
+                        markdown.jump_in(column)
+                    }),
                 out.window,
             )
             .into_any_element()
@@ -644,11 +653,14 @@ impl SpellLinks<'_> {
             }
         }
         let id = out.next_id("spell-tiles");
+        let keys = (0..tiles.len())
+            .map(|at| out.keyboard(&format!("{id}-tile-{at}")))
+            .collect();
         let row = tiles::tile_row(
             &id,
             out.ctx.as_ref(),
             &self.entry.name,
-            tiles,
+            (tiles, keys),
             &chips,
             out.on_open.clone(),
         );

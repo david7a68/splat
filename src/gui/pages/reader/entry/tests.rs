@@ -87,7 +87,8 @@ fn show_entries(
                             source,
                             links,
                         )
-                        .on_open(move |link, _, _| opened.set(Some(link.id))),
+                        .on_open(move |link, _, _| opened.set(Some(link.id)))
+                        .jump_in(&column),
                     )
                     .children(also.as_ref().map(|also| {
                         EntryView::new(
@@ -348,6 +349,45 @@ fn creature_stat_block_and_its_dice() {
         shell.read(|root| crate::rolls::take_armed_action(&root.ctx)),
         Some(crate::rolls::ArmedAction::Stop),
         "Stop goes to the run"
+    );
+    // Tab from the top through the stat block: each control that takes the keyboard (ability
+    // numbers, the Skills links, the action tiles) comes into the column's view.
+    shell.update(|root, _, cx| {
+        crate::rolls::set_armed(&root.ctx, None);
+        crate::rolls::set_roller(&root.ctx, None);
+        cx.notify();
+    });
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    scroll.set_offset(point(px(0.0), px(0.0)));
+    shell.settle();
+    let column = scroll.bounds();
+    let mut reached = Vec::new();
+    for _ in 0..90 {
+        shell.press("tab");
+        let focused = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED));
+        if let Some(name) = focused {
+            let place = shell.bounds(&name).expect("the focused control");
+            assert!(
+                place.top() >= column.top() && place.bottom() <= column.bottom(),
+                "{name} is in view: {place:?} in {column:?}"
+            );
+            if reached.last() != Some(&name) {
+                reached.push(name);
+            }
+        }
+        if reached.iter().any(|name| name.ends_with("Rend")) {
+            break;
+        }
+    }
+    assert!(
+        reached.iter().any(|name| name.contains("Strength")),
+        "Tab reached an ability number: {reached:?}"
+    );
+    assert!(
+        reached.iter().any(|name| name.ends_with("Rend")),
+        "Tab reached the Rend tile: {reached:?}"
     );
 }
 

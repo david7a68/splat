@@ -1074,7 +1074,7 @@ fn attack_tiles(
         &id(format!("{key}-attack-tiles")),
         Some(&ctx),
         name,
-        presses,
+        (presses, Vec::new()),
         &shown,
         None,
     )

@@ -242,9 +242,69 @@ pub(super) struct Out<'w> {
     pub wide: bool,
     items: Vec<AnyElement>,
     count: usize,
+    /// The app, for the focus handles of the view's controls (`Out::keyboard`).
+    pub app: &'w App,
+    /// The view's controls' focus handles, and which of them showed the ring last frame.
+    keys: Rc<std::cell::RefCell<Keys>>,
+}
+
+/// An entry view's controls' focus handles (tiles, ability numbers), by name, kept between
+/// frames; and which showed the focus ring in the last frame.
+#[derive(Default)]
+struct Keys {
+    handles: std::collections::HashMap<String, gpui::FocusHandle>,
+    shown: std::collections::HashMap<String, bool>,
+}
+
+/// A control's keyboard: its focus handle (a tab stop), whether it shows the ring (the keyboard
+/// is on it), and, in the frame it takes the keyboard, the reveal that brings it into the
+/// reader's view.
+pub struct Keyboard {
+    pub focus: gpui::FocusHandle,
+    pub ring: bool,
+    pub reveal: Option<AnyElement>,
+}
+
+impl Keyboard {
+    /// Put it on `element`: the element tracks the focus handle, carries the reveal, and in
+    /// tests is named `Focus: <name>` while it shows the ring.
+    pub fn on<E>(self, element: E, name: &str) -> E
+    where
+        E: InteractiveElement + ParentElement,
+    {
+        let element = element.track_focus(&self.focus).children(self.reveal);
+        if self.ring {
+            kit::target(element, format!("{}{name}", kit::markdown::FOCUSED))
+        } else {
+            element
+        }
+    }
 }
 
 impl Out<'_> {
+    /// The keyboard of the control `name` (see [`Keyboard`]).
+    pub fn keyboard(&self, name: &str) -> Keyboard {
+        let mut keys = self.keys.borrow_mut();
+        let focus = keys
+            .handles
+            .entry(name.to_owned())
+            .or_insert_with(|| self.app.focus_handle().tab_stop(true))
+            .clone();
+        let ring = focus.is_focused(self.window) && self.window.last_input_was_keyboard();
+        let was = keys.shown.insert(name.to_owned(), ring).unwrap_or(false);
+        let reveal = (ring && !was)
+            .then(|| self.jump.as_ref())
+            .flatten()
+            .map(|column| {
+                kit::reveal::reveal(column, kit::reveal::Align::Least).into_any_element()
+            });
+        Keyboard {
+            focus,
+            ring,
+            reveal,
+        }
+    }
+
     /// A part at the reader's measure.
     pub fn push(&mut self, element: impl IntoElement) {
         let element = if self.wide {
@@ -379,9 +439,17 @@ impl EntryView {
             crate::rolls::set_entry(ctx, &self.name);
         }
         let entry = self.entry.as_ref();
+        let keys = window
+            .use_keyed_state(parts::child(&self.id, "keyboard"), cx, |_, _| {
+                Rc::new(std::cell::RefCell::new(Keys::default()))
+            })
+            .read(cx)
+            .clone();
         let mut out = Out {
             id: self.id.clone(),
             window,
+            app: cx,
+            keys,
             links,
             ctx,
             document: entry.map(|entry| entry.id),

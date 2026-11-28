@@ -21,7 +21,12 @@ use theme::{Type, colors};
 const OWNER: &str = "Starting snapshot, saved with this run";
 
 /// The tab's body for a stat block (not a sheet, and not a creature made up in the fight).
-pub(super) fn render(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    run: &Run,
+    index: usize,
+    panel_scroll: &gpui::ScrollHandle,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let p = &run.state.participants[index];
     let definition = &p.definition;
@@ -67,6 +72,8 @@ pub(super) fn render(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> An
         },
         links,
     )
+    // Its controls come into the panel's view when Tab reaches them.
+    .jump_in(panel_scroll)
     .run(values)
     .on_open({
         let open = cx.listener(
