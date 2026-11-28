@@ -761,6 +761,8 @@ pub struct Sessions {
     notice_context: Option<(Option<Uuid>, View)>,
     job: Option<(Job, Uuid)>,
     reading: Option<Reading>,
+    /// How many readings were opened: each one starts at its own top (`gv_reading_opened`).
+    readings_opened: u64,
     confirm_delete: Option<PathBuf>,
     confirm_again: Option<PathBuf>,
     pub notes_open: bool,
@@ -4072,6 +4074,7 @@ impl Sessions {
             .map(|marker| marker.part)
             .or_else(|| at.and_then(|at| parts.iter().rposition(|(time, _)| time.as_str() <= at)))
             .unwrap_or(0);
+        self.readings_opened += 1;
         self.reading = Some(Reading {
             recording: recording.path.clone(),
             name: recording.title.clone(),

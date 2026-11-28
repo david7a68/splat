@@ -3058,6 +3058,12 @@ impl Sessions {
         })
     }
 
+    /// Which reading is open: a new one each time a text is opened (Read, a marker's time,
+    /// another text of the recording), so its view starts at its own top.
+    pub fn gv_reading_opened(&self) -> u64 {
+        self.readings_opened
+    }
+
     /// The text opened at a marker has scrolled its line to the top: the DM's scroll is theirs.
     pub fn gv_reading_marked(&mut self) {
         if let Some(reading) = &mut self.reading {

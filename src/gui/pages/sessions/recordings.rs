@@ -24,6 +24,8 @@ pub(crate) struct ReadingState {
     /// The marker's line reached the column's top (or as near as the text lets it) in the last
     /// frame: the scroll is the DM's from now on.
     landed: Rc<Cell<bool>>,
+    /// The reading these belong to (`gv_reading_opened`): a newly opened one gets its own.
+    opened: u64,
 }
 
 fn on(
@@ -364,6 +366,16 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
 /// A recording's text, one part at a time (`reading_view`).
 fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
+    // A newly opened reading starts at its own top, with no reveal of the last one's: the DM's
+    // scroll stays only while that reading stays open.
+    let opened = root.app.sessions.gv_reading_opened();
+    let state = &mut root.pages.sessions.reading;
+    if state.opened != opened {
+        *state = ReadingState {
+            opened,
+            ..ReadingState::default()
+        };
+    }
     if root.pages.sessions.reading.landed.take() {
         root.app.sessions.gv_reading_marked();
     }

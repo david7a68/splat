@@ -660,7 +660,44 @@ fn session_recording_states() {
             .is_none_or(|moved| moved.top() > text.bottom()),
         "the text stays where the DM scrolled it"
     );
+    // Scrolled far down, then Back, and another long text opened by Read: it starts at its own
+    // top, not at the last text's place.
+    let recording = shell
+        .update(|root, _, _| root.app.sessions.gv_reading_path())
+        .expect("the recording being read");
+    scroll.set_offset(gpui::point(offset.x, px(-2000.0)));
+    shell.settle();
+    assert!(
+        scroll.offset().y < px(-1000.0),
+        "the text is scrolled far down"
+    );
     shell.click("Back to recordings");
+    let summary = crate::processing::summary_path(&recording);
+    let kept_summary = std::fs::read_to_string(&summary).ok();
+    std::fs::write(
+        &summary,
+        format!("# Summary\n\nThe first line of the summary.\n\n{long}"),
+    )
+    .expect("the long summary");
+    shell.update(|root, _, cx| {
+        let ctx = root.ctx.clone();
+        let app = &mut root.app;
+        app.sessions.gv_recording_act(
+            &recording,
+            crate::sessions::page::gpui_facade::RecordingAct::Read(0),
+            &app.processing,
+            &mut app.timeline,
+            &ctx,
+        );
+        cx.notify();
+    });
+    let top = shell.update(|root, _, _| root.pages.sessions.reading.scroll.offset().y);
+    assert_eq!(top, px(0.0), "the newly opened text starts at its top");
+    shell.click("Back to recordings");
+    match kept_summary {
+        Some(words) => std::fs::write(&summary, words).expect("the summary"),
+        None => std::fs::remove_file(&summary).expect("the summary"),
+    }
     // Two rests with the same words, at 00:10:00 and at 00:12:00. The second's time opens the
     // text at its own line, not the first one with its words.
     let marker = |kind: &str, at: &str, title: &str| {
