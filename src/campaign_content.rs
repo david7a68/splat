@@ -688,46 +688,71 @@ fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
-/// An apply's result: the changes it carried out, the archives it made, and the reviewed
-/// changes that no longer matched the files. Only what happened is said.
-fn applied_words(applied: Applied) -> design::outcome::Sentence {
-    let Applied {
-        done,
-        archived,
-        stale,
-    } = applied;
-    let changes = design::count(done, "change", "changes");
-    let waiting = design::count(stale, "change", "changes");
-    match (done, archived.min(2), stale) {
-        (0, _, 0) => crate::sentence!("No change applied. The notes stay as they were."),
-        (0, _, _) => crate::sentence!(
-            "No change applied. The notes changed since the review, so the list shows them again."
-        ),
-        (_, 0, 0) => crate::sentence!("{} applied.", changes),
-        (_, 1, 0) => crate::sentence!(
-            "{} applied. The old note is archived beside its path.",
-            changes
-        ),
-        (_, _, 0) => crate::sentence!(
-            "{} applied. The old notes are archived beside their paths.",
-            changes
-        ),
-        (_, 0, _) => crate::sentence!(
-            "{} applied. {} changed since the review and wait in the list.",
-            changes,
-            waiting
-        ),
-        (_, 1, _) => crate::sentence!(
-            "{} applied. The old note is archived beside its path. {} changed since the review and wait in the list.",
-            changes,
-            waiting
-        ),
-        _ => crate::sentence!(
-            "{} applied. The old notes are archived beside their paths. {} changed since the review and wait in the list.",
-            changes,
-            waiting
-        ),
+/// An Apply's result, per approved choice: what it did on disk (moved, archived with the
+/// archive's path, route removed), what it did not do and why (stale, skipped, not done after
+/// the error), and a package note it changed. It promises nothing about the next review.
+fn applied_words(applied: &Applied) -> design::outcome::Sentence {
+    use campaign_package::Outcome;
+    let done = applied.done();
+    let mut words = match &applied.error {
+        Some(error) => design::outcome::Sentence::outside(format!("Apply stopped: {error}"))
+            .unwrap_or(crate::sentence!("Apply stopped.")),
+        None if done == 0 => crate::sentence!("No change applied."),
+        None => crate::sentence!("{} applied.", design::count(done, "change", "changes")),
+    };
+    let mut left = false;
+    for choice in &applied.choices {
+        let name = &choice.name;
+        let said = match (&choice.outcome, &choice.archived) {
+            (Outcome::Moved, None) => crate::sentence!("{}: moved.", name),
+            (Outcome::Moved, Some(archive)) => crate::sentence!(
+                "{}: moved. The old note is archived at {}.",
+                name,
+                archive.display()
+            ),
+            (Outcome::Removed, Some(archive)) => {
+                crate::sentence!("{}: archived at {}.", name, archive.display())
+            }
+            (Outcome::Removed, None) => crate::sentence!("{}: its route is removed.", name),
+            (Outcome::Stale, _) => {
+                left = true;
+                crate::sentence!("{}: not applied. It changed since the review.", name)
+            }
+            (Outcome::Skipped(reason), _) => {
+                crate::sentence!("{}: not applied, because {}.", name, reason)
+            }
+            (Outcome::NotDone(why), archive) => {
+                left = true;
+                let said = match why {
+                    Some(why) => crate::sentence!("{}: not done; {}.", name, why),
+                    None => crate::sentence!("{}: not done.", name),
+                };
+                match archive {
+                    Some(archive) => said.then(crate::sentence!(
+                        "Its note is archived at {}.",
+                        archive.display()
+                    )),
+                    None => said,
+                }
+            }
+        };
+        words = words.then(said);
+        if let Some(note) = &choice.package_note
+            && choice.outcome != Outcome::Moved
+        {
+            words = words.then(crate::sentence!(
+                "{} took the D&D Beyond ID of {}.",
+                note.display(),
+                name
+            ));
+        }
     }
+    if left {
+        words = words.then(crate::sentence!(
+            "Review the changes again to apply what is not done."
+        ));
+    }
+    words
 }
 
 /// A faulty manifest's warning, in the page's footer.
@@ -851,7 +876,7 @@ fn outcome_of(payload: &Payload, locked: bool) -> design::outcome::KeptOutcome<C
             .undo(undo(Verb::Remove, &removed.name))
             .into(),
         Payload::Saved => Said::new(crate::sentence!("Campaign selections saved.")).into(),
-        Payload::Applied(count) => Said::new(applied_words(*count)).into(),
+        Payload::Applied(applied) => Said::new(applied_words(applied)).into(),
     }
 }
 
@@ -1060,8 +1085,18 @@ impl CampaignContent {
             Err(error) => self.reconcile.error = Some(error),
         }
         match checked.applied {
-            Some(Ok(count)) => {
-                new_result!(self, Payload::Applied(count));
+            // An Apply that stopped on an error is the newest answer (ruling Q-x), and it says
+            // what was done before the error and what was not.
+            Some(Ok(applied)) if applied.error.is_some() => {
+                self.answer = Some(Answer {
+                    campaign: owner.unwrap_or(Uuid::nil()),
+                    cause: Cause::Failed,
+                    words: applied_words(&applied).as_str().to_owned(),
+                });
+                self.refresh_pending = !self.dirty();
+            }
+            Some(Ok(applied)) => {
+                new_result!(self, Payload::Applied(applied));
                 self.refresh_pending = !self.dirty();
             }
             // The DM's Apply failed: the newest answer (ruling Q-x), in the campaign that
@@ -1101,7 +1136,7 @@ impl CampaignContent {
                 },
             );
             let applied = approved.map(|approved| {
-                records.as_ref().map_err(Clone::clone).and_then(|records| {
+                records.as_ref().map_err(Clone::clone).map(|records| {
                     campaign_package::apply(&campaign.path, &destinations, records, &approved)
                 })
             });

@@ -520,8 +520,8 @@ fn packages_review_and_apply() {
                 .collect::<Vec<_>>()
         })
     };
-    // Review finding 3: the DM adds personal words to Old Rod after the review. Apply leaves it
-    // and says no change was applied; the list shows it again, blocked.
+    // Review finding 3, D and E: the DM adds personal words to Old Rod after the review. Apply
+    // leaves it, and says per choice what it did and did not do.
     let old_text = std::fs::read_to_string(active.path.join(OLD)).unwrap();
     std::fs::write(
         active.path.join(OLD),
@@ -546,17 +546,28 @@ fn packages_review_and_apply() {
             .exists(),
         "no archive"
     );
-    assert!(
+    assert_eq!(
         review(&mut shell)
             .0
-            .iter()
-            .all(|(_, blocked, _)| blocked.is_some()),
-        "Old Rod is blocked now"
+            .into_iter()
+            .map(|(words, blocked, _)| (words, blocked))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                "Kept Rod (item): remove; no current entry uses it".to_owned(),
+                Some("It has personal notes.".to_owned())
+            ),
+            (
+                "Old Rod (item): remove; no current entry uses it".to_owned(),
+                Some("It has personal notes.".to_owned())
+            ),
+        ],
+        "the review shows exactly what is left"
     );
     let words = footer(&mut shell);
     assert!(
         words.iter().any(|words| words
-            == "No change applied. The notes changed since the review, so the list shows them again.")
+            == "No change applied. Old Rod: not applied. It changed since the review. Review the changes again to apply what is not done.")
             && !words.iter().any(|words| words.contains("archived")),
         "{words:?}"
     );
@@ -587,12 +598,13 @@ fn packages_review_and_apply() {
         shell.read(|root| root.app.campaign_content.review_detail()),
         Some("1 to review".to_owned())
     );
-    let footer = footer(&mut shell);
+    let words = footer(&mut shell);
     assert!(
-        footer
+        words
             .iter()
-            .any(|words| words == "1 change applied. The old note is archived beside its path."),
-        "{footer:?}"
+            .any(|words| words
+                == "1 change applied. Old Rod: archived at Campaign Package/Items/Old Rod.md.splat-archive."),
+        "{words:?}"
     );
     shell.capture("campaign-content__20-package-change-applied__1200x800");
     // Review finding 7: a long review is worded once, not on each redraw, and builds only the
@@ -631,6 +643,35 @@ fn packages_review_and_apply() {
     shell.click("Spare Rod 00 (item): remove; no current entry uses it");
     assert_eq!(review(&mut shell).1, "Apply 15 changes");
     assert_eq!(wordings(), worded + 1, "the tick words the rows once");
+    // Review E: a mixed batch. One ticked note is gone before the Apply: it is stale, the
+    // others go to their archives, and the footer names each; the review keeps the rest.
+    std::fs::remove_file(active.path.join("Campaign Package/Items/Spare Rod 15.md")).unwrap();
+    shell.click("Apply 15 changes");
+    checked(&mut shell);
+    let words = footer(&mut shell);
+    let said = words
+        .iter()
+        .find(|words| words.starts_with("14 changes applied."))
+        .unwrap_or_else(|| panic!("{words:?}"));
+    assert!(
+        said.contains(
+            "Spare Rod 01: archived at Campaign Package/Items/Spare Rod 01.md.splat-archive."
+        ) && said.contains("Spare Rod 15: not applied. It changed since the review.")
+            && said.ends_with("Review the changes again to apply what is not done."),
+        "{said}"
+    );
+    assert_eq!(
+        review(&mut shell)
+            .0
+            .into_iter()
+            .map(|(words, ..)| words)
+            .collect::<Vec<_>>(),
+        vec![
+            "Kept Rod (item): remove; no current entry uses it".to_owned(),
+            "Spare Rod 00 (item): remove; no current entry uses it".to_owned(),
+        ],
+        "the review keeps the unticked and the blocked change only"
+    );
     // Review finding 4: with nothing unsaved, a close during an Apply waits for its writes,
     // then the window closes.
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));

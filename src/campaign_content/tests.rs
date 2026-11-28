@@ -270,6 +270,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         blocked: blocked.map(str::to_owned),
         from: None,
         target: None,
+        package: None,
     };
     finished(
         &mut content,
@@ -931,9 +932,17 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         &mut content,
         Checked {
             applied: Some(Ok(Applied {
-                done: 2,
-                archived: 2,
-                stale: 0,
+                choices: ["Rod", "Staff"]
+                    .map(|name| campaign_package::Choice {
+                        key: name.into(),
+                        name: name.into(),
+                        outcome: campaign_package::Outcome::Removed,
+                        package_note: None,
+                        archived: Some(format!("{name}.md.splat-archive").into()),
+                        route_removed: false,
+                    })
+                    .into(),
+                error: None,
             })),
             proposals: Ok(Vec::new()),
         },
@@ -941,10 +950,13 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     assert!(content.refresh_pending);
     assert_eq!(content.review_detail(), None);
     let applied = kinds_and(&content, Uuid::nil(), |payload| match payload {
-        Payload::Applied(count) => Some(*count),
+        Payload::Applied(applied) => Some(applied.clone()),
         _ => None,
     });
-    assert!(applied_words(applied[0]).as_str().starts_with("2 changes"));
+    assert_eq!(
+        applied_words(&applied[0]).as_str(),
+        "2 changes applied. Rod: archived at Rod.md.splat-archive. Staff: archived at Staff.md.splat-archive."
+    );
     finished(
         &mut content,
         Checked {
@@ -1033,6 +1045,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         blocked: None,
         from: None,
         target: None,
+        package: None,
     };
     finished_in(
         &mut content,
