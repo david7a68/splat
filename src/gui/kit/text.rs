@@ -12,7 +12,7 @@ pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     } else {
         words
     };
-    super::shown_text(div().ty(ty).text_color(color), &words).child(words)
+    super::shown_text(div().ty(ty).text_color(color), &words.clone(), words)
 }
 
 /// A hair space (U+200A): 0.059 em in IBM Plex Sans, 0.65 px at `Label`'s 11 px.

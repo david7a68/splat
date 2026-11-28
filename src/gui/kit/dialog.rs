@@ -223,6 +223,7 @@ impl RenderOnce for Dialog {
                     .h(viewport.height)
                     .bg(c.backdrop)
                     .occlude()
+                    .child(super::cover())
                     .flex()
                     .flex_col()
                     .items_center()

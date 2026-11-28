@@ -1016,6 +1016,16 @@ Read the row for your class level. A slot is spent when you cast a spell of that
 }
 
 /// Print the harness names that start with `start` (for a failed step's message).
+/// Whether the reader pane (right of its Read tab's left edge) shows text holding `words`,
+/// painted where it is seen.
+fn reader_shows(shell: &mut Shell, words: &str) -> bool {
+    let reader = shell.bounds("Read").expect("the reader's Read tab").left() - px(4.0);
+    shell
+        .texts()
+        .iter()
+        .any(|(text, seen)| text.contains(words) && seen.left() >= reader)
+}
+
 fn names_starting(start: &str) -> Vec<String> {
     crate::gui::kit::probe::names()
         .into_iter()
@@ -1129,10 +1139,18 @@ fn package_about() {
     assert!(shell.bounds("Undo write Module.md").is_some());
     // The footer's one order: the write's result with its live Undo first, then Save's
     // reason for refusing the draft.
-    let written = shell.bounds(
+    let seen = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == words)
+            .map(|(_, seen)| seen)
+    };
+    let written = seen(
+        &mut shell,
         "Module.md was written again. It now has the package’s name and ID in the current format. Undo puts your old text back.",
     );
-    let refusal = shell.bounds("Line 4 opens a list with [ that never closes.");
+    let refusal = seen(&mut shell, "Line 4 opens a list with [ that never closes.");
     assert!(
         written
             .zip(refusal)
@@ -1344,7 +1362,7 @@ fn package_delete_entry() {
         shell
             .texts()
             .iter()
-            .any(|(text, _)| text.ends_with(" Cinder Wolf")),
+            .any(|(text, _)| *text == format!("{} Cinder Wolf", crate::design::icons::WARN)),
         "the reader keeps the deleted creature's words: {:?}",
         shell
             .texts()
@@ -1752,8 +1770,7 @@ fn book_to_package() {
             .contains("HP 180 (20d10 + 70)")),
         "the draft keeps the record's change"
     );
-    let shown =
-        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let shown = reader_shows;
     assert!(
         shown(&mut shell, "150 (20d10 + 40)") && !shown(&mut shell, "180 (20d10"),
         "the reader shows the table's HP, not the printed record's: {:?}",
@@ -1940,6 +1957,22 @@ fn package_to_table() {
     assert!(!shell.read(|root| root.app.library.source_open()));
     let saved = std::fs::read_to_string(&file).unwrap();
     assert!(saved.contains("| Hit Points | 22 |") && saved.contains("| Str | 18 | +4 |"));
+    let exact = |shell: &mut Shell, words: &str| {
+        let reader = shell.bounds("Read").expect("the Read tab").left() - px(4.0);
+        shell
+            .texts()
+            .iter()
+            .any(|(text, seen)| text == words && seen.left() >= reader)
+    };
+    assert!(
+        exact(&mut shell, "22") && exact(&mut shell, "15"),
+        "the reader shows the creature's HP and AC: {:?}",
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>()
+    );
     shell.capture("package-to-table__05-new-creature-read__1200x800");
     // 06: a new spell in the package opens in its editor.
     shell.click("id:library-new");
@@ -1950,6 +1983,19 @@ fn package_to_table() {
     loaded(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Copper Spark"));
     assert!(shell.read(|root| root.app.library.source_open()));
+    // The template's stat table, with its Level row, is in the editor and in view.
+    let level = shell
+        .read(|root| root.app.library.draft_text().find("| Level |"))
+        .expect("the template's Level row");
+    let editor = shell.bounds("Markdown editor").expect("the editor");
+    let place = shell.update(move |root, _, cx| {
+        let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
+        handle.bounds_at(level, cx)
+    });
+    assert!(
+        place.is_some_and(|place| editor.contains(&place.center())),
+        "the Level row is in view: {place:?} in {editor:?}"
+    );
     shell.capture("package-to-table__06-new-spell-table-editor__1200x800");
     // 07: read, it shows the template's words.
     shell.click("Read");
@@ -1966,10 +2012,7 @@ fn package_to_table() {
         "Read closed the editor"
     );
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text == "Describe the spell."),
+        reader_shows(&mut shell, "Describe the spell."),
         "the reader shows the spell's words: {:?}",
         shell
             .texts()
