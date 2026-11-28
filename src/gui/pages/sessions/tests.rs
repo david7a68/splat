@@ -974,12 +974,13 @@ fn note_typing_saves_at_ctrl_s() {
         words.contains("Ogre arrives.!"),
         "a correction keeps the line: {words:?}"
     );
-    shell.press("ctrl-s");
+    // The last letters and Ctrl+S in one frame: the file has those letters (issue 513).
+    shell.type_and_press(" Last words before the save.", "ctrl-s");
     let path = shell.read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()));
     let file = std::fs::read_to_string(path.expect("a note")).expect("the note's file");
     assert!(
-        file.contains("Wolves at the ford."),
-        "Ctrl+S saved the typed words"
+        file.contains("Wolves at the ford.") && file.contains("Last words before the save."),
+        "Ctrl+S saved the typed words, the last ones too: {file:?}"
     );
 }
 
@@ -1209,8 +1210,15 @@ fn template_delete_and_undo() {
         "nothing saves under a modal"
     );
     shell.press("escape");
-    shell.press("ctrl-s");
-    assert!(file().contains("Rest days."), "Ctrl+S saves the template");
+    // The last letters and Ctrl+S in one frame: the file has those letters (issue 513).
+    shell.click("Template text");
+    shell.press("ctrl-end");
+    shell.type_and_press(" Market day.", "ctrl-s");
+    assert!(
+        file().contains("Rest days. Market day."),
+        "Ctrl+S saves the template, its last words too: {:?}",
+        file()
+    );
 }
 
 /// Ctrl+J opens the notes panel beside another page, with the note's slice from What happened;

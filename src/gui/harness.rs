@@ -397,6 +397,43 @@ impl Shell {
         self.settle();
     }
 
+    /// Type words into the focused field and press `keystrokes` with no draw between, as a fast
+    /// DM's last letters and Ctrl+S arrive in one frame; then settle. A field whose words reach
+    /// its owner only at the next draw loses them here (issue 513).
+    pub(crate) fn type_and_press(&mut self, words: &str, keystrokes: &str) {
+        let os = self.cx.update(|cx| cx.platform_info().os);
+        let mut strokes: Vec<Keystroke> = words
+            .chars()
+            .map(|character| Keystroke {
+                modifiers: Modifiers::default(),
+                key: character.to_string(),
+                key_char: Some(character.to_string()),
+            })
+            .collect();
+        strokes.extend(keystrokes.split_whitespace().map(|text| {
+            Keystroke::parse_with_os(text, os)
+                .unwrap_or_else(|_| panic!("{text:?} is not a keystroke"))
+        }));
+        // Each key is its own platform event, as the OS sends it (its effects end with it), and
+        // no frame is drawn and no task runs between them.
+        for keystroke in strokes {
+            let up = PlatformInput::KeyUp(gpui::KeyUpEvent {
+                keystroke: keystroke.clone(),
+            });
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_keystroke(keystroke, cx);
+                })
+                .expect("the window");
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(up, cx);
+                })
+                .expect("the window");
+        }
+        self.settle();
+    }
+
     /// Put words into the focused field in one input, as a paste or an input method gives them:
     /// the field changes once, not once per character.
     pub(crate) fn insert_text(&mut self, words: &str) {
