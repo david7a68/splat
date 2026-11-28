@@ -273,6 +273,10 @@ impl MenuItem {
             .role(gpui::Role::MenuItem)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.label.clone())
+            // A checked item says so to assistive technology, as its painted mark does.
+            .when_some(self.checked, |row, on| {
+                row.aria_toggled(gpui::accesskit::Toggled::from(on))
+            })
             .when(icon_slot, |row| {
                 row.child(
                     div()
@@ -320,6 +324,11 @@ impl MenuItem {
                     .child(reason),
             );
         }
+        // Tests: the checked state the item gives assistive technology, by its words.
+        let item = match self.checked {
+            Some(true) => target(item, format!("{} (checked)", self.label)),
+            _ => item,
+        };
         target(item, element_name(&id)).into_any_element()
     }
 }

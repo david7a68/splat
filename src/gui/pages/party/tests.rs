@@ -222,7 +222,25 @@ fn party_sync_editor() {
     shell.click("More sheet pages");
     shell.click("Background");
     assert_eq!(shell.read(|root| root.pages.party.page), 5);
-    let more = shell.bounds("More sheet pages").expect("the pages' menu");
+    // Assistive technology hears the chosen page: the trigger's accessible name says it, and
+    // the menu's item is checked.
+    let more = shell
+        .bounds("More sheet pages, Background chosen")
+        .expect("the trigger names the chosen page");
+    shell.click("More sheet pages, Background chosen");
+    assert!(
+        shell.bounds("Background (checked)").is_some(),
+        "the chosen page's item is checked"
+    );
+    shell.click("Overview");
+    shell.click("More sheet pages");
+    assert!(
+        shell.bounds("Background (checked)").is_none() && shell.bounds("Background").is_some(),
+        "back on Overview, no item in the menu is checked"
+    );
+    shell.press("escape");
+    shell.click("More sheet pages");
+    shell.click("Background");
     let accent = gpui::Rgba::from(crate::gui::theme::colors().accent);
     let picture = shell.screenshot();
     let y = (f32::from(more.bottom()) - 1.0) as u32;

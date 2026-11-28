@@ -1304,7 +1304,12 @@ fn page_tabs(
         kit::Button::quiet("party-sheet-more-button", menu_words)
             .icon_after(icons::DOWN)
             .density(Density::Read)
-            .name("More sheet pages"),
+            // Its accessible name says the chosen page while it is in the menu.
+            .name(if in_menu {
+                format!("More sheet pages, {menu_words} chosen")
+            } else {
+                "More sheet pages".to_owned()
+            }),
     );
     for (at, words) in &SHEET_PAGES[count..] {
         let at = *at;
