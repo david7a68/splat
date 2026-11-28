@@ -172,15 +172,17 @@ fn tile(
                     Type::Body,
                     if view.armed { c.accent } else { c.text },
                 ))
-                .child(
-                    div()
+                .child({
+                    let words = div()
                         .flex_1()
                         .min_w_0()
                         .ty(Type::Strong)
                         .text_color(c.text)
-                        .truncate()
-                        .child(view.name.clone()),
-                )
+                        .truncate();
+                    #[cfg(test)]
+                    let words = kit::shown_text(words, &view.name);
+                    words.child(view.name.clone())
+                })
                 .children(
                     view.keys
                         .map(|keys| div().ty(Type::Small).text_color(c.faint).child(keys)),

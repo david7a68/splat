@@ -1990,6 +1990,288 @@ fn package_file_changed() {
     open_row(&mut shell, "Cinder Wolf · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     shell.capture("package-file-changed__01-package-before-disk-edit__1200x800");
+    // 02: the file changed outside Splat; the window's focus reads it again.
+    let path = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");
+    let before = std::fs::read_to_string(&path).unwrap();
+    let changed = before
+        .replace("max_hp: {value: 22}", "max_hp: {value: 28}")
+        .replace(
+            "hit_points_text: '22 (4d8 + 4)'",
+            "hit_points_text: '28 (4d8 + 10)'",
+        )
+        .replace("HP 22 (4d8 + 4)", "HP 28 (4d8 + 10)")
+        .replace("Bite.", "Cinder Bite.");
+    assert_ne!(before, changed);
+    std::fs::write(&path, &changed).unwrap();
+    shell.focus_window_again();
+    loaded(&mut shell);
+    assert!(
+        reader_shows(&mut shell, "Cinder Bite"),
+        "the reader lays out the renamed action"
+    );
+    shell.capture("package-file-changed__02-package-edit-round-trip__1200x800");
+    // 03: Lookup reads the changed file too.
+    shell.press("ctrl-k");
+    for _ in 0..200 {
+        if shell.read(|root| root.app.lookup.index().is_some() && !root.app.lookup.busy()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.type_text("Cinder Wolf");
+    shell.settle();
+    let lookup_left = shell.bounds("Search everything").map(|field| field.left());
+    let in_lookup = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, seen)| {
+            text.contains("Cinder Bite") && lookup_left.is_some_and(|left| seen.left() >= left)
+        })
+        .count();
+    assert!(
+        in_lookup > 0,
+        "Lookup lays out the renamed action: {lookup_left:?} {:?}",
+        names_starting("Search")
+    );
+    shell.capture("package-file-changed__03-changed-package-in-lookup__1200x800");
+    // 04: a draft open while the file changes again keeps the draft, with the two ways on.
+    shell.press("escape");
+    shell.click("Edit Markdown");
+    shell.update(|root, _, _| {
+        let draft = format!("{}The draft stays safe.\n", root.app.library.draft_text());
+        root.app.library.edit_draft(&draft);
+    });
+    std::fs::write(&path, changed.replace("Cinder Bite.", "Ash Bite.")).unwrap();
+    shell.focus_window_again();
+    loaded(&mut shell);
+    assert!(
+        reader_shows(
+            &mut shell,
+            "Cinder Wolf changed on disk. Your draft is safe until you choose."
+        ) && shell.bounds("Overwrite with my draft").is_some()
+            && shell.bounds("Reload and lose my draft").is_some(),
+        "{:?}",
+        names_starting("Overwrite")
+    );
+    shell.capture("package-file-changed__04-package-draft-changed-on-disk__1200x800");
+    // 05: Reload and lose my draft takes the disk's version, with an Undo.
+    shell.click("Reload and lose my draft");
+    loaded(&mut shell);
+    if shell.read(|root| root.app.library.source_open()) {
+        shell.click("Read");
+    }
+    assert!(!shell.read(|root| root.app.library.dirty()));
+    assert!(
+        reader_shows(&mut shell, "Ash Bite")
+            && shell.bounds("Undo discard of Cinder Wolf").is_some(),
+        "the disk's version and the draft's Undo: {:?}",
+        names_starting("Undo")
+    );
+    shell.capture("package-file-changed__05-package-disk-version-kept__1200x800");
+    // 06: the file broken on disk: the entry cannot be read, and the error offers its repair.
+    scope(&mut shell, "Ashen Marches");
+    let valid = std::fs::read_to_string(&path).unwrap();
+    let broken = valid.replace("splat_kind: creature", "splat_kind: [");
+    assert_ne!(broken, valid);
+    std::fs::write(&path, &broken).unwrap();
+    shell.focus_window_again();
+    loaded(&mut shell);
+    if open_name(&mut shell).is_none() {
+        open_row(&mut shell, "Creatures/Cinder Wolf.md · ");
+    }
+    assert!(
+        reader_shows(&mut shell, "Cannot be read")
+            && reader_shows(&mut shell, "Line 4 opens a list")
+            && shell.bounds("Fix in Edit Markdown").is_some(),
+        "the unreadable entry, its error and its repair: {:?}",
+        names_starting("Fix")
+    );
+    shell.capture("package-file-changed__06-package-yaml-broken-on-disk__1200x800");
+    // 07: Fix in Edit Markdown opens the editor at the faulty line; the discarded draft's Undo
+    // has gone.
+    shell.click("Fix in Edit Markdown");
+    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(names_starting("Undo discard").is_empty());
+    let fault = broken.find("splat_kind: [").unwrap();
+    let editor = shell.bounds("Markdown editor").expect("the editor");
+    let place = shell.update(move |root, _, cx| {
+        let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
+        handle.bounds_at(fault, cx)
+    });
+    assert!(
+        place.is_some_and(|place| editor.contains(&place.center())),
+        "the faulty line is in view: {place:?} in {editor:?}"
+    );
+    shell.capture("package-file-changed__07-package-yaml-repair-editor__1200x800");
+    // 08: typing lands at the error line; Discard gives the file's words back, with an Undo.
+    shell.type_text("repair ");
+    assert_eq!(
+        shell.read(|root| root.app.library.draft_text().to_owned()),
+        broken.replacen("splat_kind: [", "repair splat_kind: [", 1),
+        "typing lands at the start of the error line"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        shell.read(|root| root.app.library.draft_text().to_owned()),
+        broken
+    );
+    shell.type_text("draft ");
+    let unsent = shell.read(|root| root.app.library.draft_text().to_owned());
+    assert_ne!(unsent, broken);
+    shell.click("Discard");
+    assert_eq!(
+        shell.read(|root| root.app.library.draft_text().to_owned()),
+        broken
+    );
+    let undo = "Undo discard of Creatures/Cinder Wolf.md";
+    assert!(
+        reader_shows(&mut shell, "Line 4 opens a list") && shell.bounds(undo).is_some(),
+        "the error and the Undo: {:?}",
+        names_starting("Undo")
+    );
+    shell.capture("package-file-changed__08-repair-draft-discarded__1200x800");
+    // 09: Undo gives the draft back; the valid words saved repair the entry.
+    shell.click(undo);
+    assert_eq!(
+        shell.read(|root| root.app.library.draft_text().to_owned()),
+        unsent
+    );
+    let edit = |shell: &mut Shell, words: &str| {
+        let words = words.to_owned();
+        shell.update(move |root, _, _| root.app.library.edit_draft(&words));
+        shell.settle();
+    };
+    edit(&mut shell, &valid);
+    shell.click("id:library-save");
+    loaded(&mut shell);
+    shell.click("Read");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), valid);
+    assert!(
+        reader_shows(&mut shell, "Ash Bite")
+            && reader_shows(&mut shell, "Ashen Marches · Chosen for this campaign"),
+        "the repaired entry is read"
+    );
+    shell.capture("package-file-changed__09-package-yaml-repaired__1200x800");
+    // 10: broken again, the encounter that uses it names the file and its line; no replacement
+    // is offered for a creature that still exists.
+    std::fs::write(&path, &broken).unwrap();
+    shell.focus_window_again();
+    open_paused_encounter(&mut shell);
+    let shown =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    assert!(
+        shown(&mut shell, "Cinder Wolf.md cannot be read (line 4)"),
+        "the roster names the unreadable file"
+    );
+    assert!(shell.bounds("Replacement creature").is_none());
+    shell.capture("package-file-changed__10-invalid-package-in-encounter__1200x800");
+    // 11: a new fight is refused, and the answer says the next act once.
+    let runs = shell.read(|root| root.app.encounters.run().map(|run| run.id));
+    shell.click("More actions for Bridge Ambush");
+    shell.click("Start another fight");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().map(|run| run.id)),
+        runs,
+        "no fight started"
+    );
+    let fix_words = "No fight started from Bridge Ambush. Splat cannot read the file of Cinder Wolf. Fix Cinder Wolf in Library first.";
+    assert!(
+        shown(&mut shell, fix_words) && !shown(&mut shell, "Open in Library to fix it"),
+        "{:?}",
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.contains("fight"))
+            .collect::<Vec<_>>()
+    );
+    shell.capture("package-file-changed__11-invalid-package-blocks-new-fight__1200x800");
+    // 12: Open in Library opens the file in its editor, with its error.
+    let open = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("id:roster-repair:"))
+        .expect("the row's Open in Library");
+    shell.click(&open);
+    loaded(&mut shell);
+    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(reader_shows(&mut shell, "Line 4 opens a list"));
+    shell.capture("package-file-changed__12-invalid-package-opened-for-repair__1200x800");
+    // 13: the paused run keeps its creature: its stat block reads, and the panel says the file
+    // cannot be read now.
+    let wolf_panel = |shell: &mut Shell| {
+        open_paused_encounter(shell);
+        shell.click("Resume");
+        shell.settle();
+        let row = names_starting("Cinder Wolf")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("the run's wolf: {:?}", names_starting("C")));
+        shell.click(&row);
+        shell.click("Stat block");
+    };
+    wolf_panel(&mut shell);
+    assert!(
+        shown(&mut shell, "Bite") && shown(&mut shell, "Cinder Wolf.md cannot be read now."),
+        "{:?}",
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.contains("Cinder"))
+            .collect::<Vec<_>>()
+    );
+    shell.capture("package-file-changed__13-invalid-package-in-paused-run__1200x800");
+    // The file repaired in Library.
+    shell.click("Close run");
+    shell.settle();
+    library(&mut shell);
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Creatures/Cinder Wolf.md · ");
+    shell.click("Edit Markdown");
+    edit(&mut shell, &valid);
+    shell.click("id:library-save");
+    loaded(&mut shell);
+    shell.click("Read");
+    assert!(reader_shows(
+        &mut shell,
+        "Ashen Marches · Chosen for this campaign"
+    ));
+    // 14: the encounter reads its creature again.
+    open_paused_encounter(&mut shell);
+    assert!(!shown(&mut shell, "cannot be read"));
+    assert!(!shown(
+        &mut shell,
+        "Not found. Its package entry was deleted."
+    ));
+    shell.capture("package-file-changed__14-repaired-package-in-encounter__1200x800");
+    // 15: the paused run keeps its saved snapshot and offers the new version.
+    wolf_panel(&mut shell);
+    assert!(
+        shown(&mut shell, "Bite") && shell.bounds("Read the new version").is_some(),
+        "{:?}",
+        names_starting("Read")
+    );
+    shell.capture("package-file-changed__15-repaired-package-in-paused-run__1200x800");
+    // 16: broken once more, a repair draft that parses says Unsaved and no line fault; the file
+    // stays unreadable until Save.
+    shell.click("Close run");
+    shell.settle();
+    std::fs::write(&path, &broken).unwrap();
+    shell.focus_window_again();
+    library(&mut shell);
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Creatures/Cinder Wolf.md · ");
+    shell.click("Edit Markdown");
+    assert!(reader_shows(&mut shell, "Line 4 opens a list"));
+    edit(&mut shell, &valid);
+    assert!(
+        !reader_shows(&mut shell, "Line 4 opens a list")
+            && reader_shows(&mut shell, "Ashen Marches · Cannot be read"),
+        "no line fault; the owner line still says the file cannot be read"
+    );
+    assert!(shell.read(|root| root.app.library.dirty()), "Unsaved");
+    shell.capture("package-file-changed__16-repair-draft-parses__1200x800");
 }
 
 /// Scenario `library-navigation`, step 01: a package rule whose reading links a campaign note,
