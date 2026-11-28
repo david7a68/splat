@@ -6,32 +6,72 @@ use super::{on_command, on_run};
 use crate::encounter_run::{Command, NOBODY_PRESENT, Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
+    Context, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
 use theme::{Density, Type, TypeExt, colors};
 
 /// What sync needs from the DM, on the notice line: the icon, the words and their colour.
 struct SyncAlert {
     icon: &'static str,
+    /// The words shown: the whole words, or with a long name shortened to the line's room.
     words: String,
+    /// The whole words: the hover and the accessible name.
+    full: String,
     color: gpui::Hsla,
 }
 
 /// The sync alert the notice line shows, if any, by its order of importance.
-fn sync_alert(run: &Run) -> Option<SyncAlert> {
+fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let c = colors();
     let strip = run.strip();
     let party_sync_off = run.party_sync_off();
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
-    let alert = |icon, words: String, color| Some(SyncAlert { icon, words, color });
+    // A name wider than the line beside the bare Undo shortens, as the dock's name does
+    // (egui); its words before it stay, and the whole words are its hover and name.
+    let needs_connection =
+        strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
+    let small = |words: &str| measure::width(window, Type::Small, words);
+    let room = width
+        - undo_width(window, "Undo", false)
+        - theme::L
+        - theme::S
+        - theme::ICON_SLOT
+        - if needs_connection {
+            small("Connect to sync") + theme::XS + theme::S * 2.0
+        } else {
+            px(0.0)
+        };
+    let named = |icon, prefix: &str, name: &str, color| {
+        let full = format!("{prefix}{name}");
+        let words = if small(&full) <= room {
+            full.clone()
+        } else {
+            let left = room - small(prefix);
+            format!(
+                "{prefix}{}",
+                measure::fit_name(window, Type::Small, name, left)
+            )
+        };
+        Some(SyncAlert {
+            icon,
+            words,
+            full,
+            color,
+        })
+    };
+    let alert = |icon, words: String, color| {
+        Some(SyncAlert {
+            icon,
+            full: words.clone(),
+            words,
+            color,
+        })
+    };
     if let Some(name) = &strip.conflict {
-        alert(
-            icons::WARN,
-            format!("Sync conflict: {name}"),
-            c.sync.conflict,
-        )
+        named(icons::WARN, "Sync conflict: ", name, c.sync.conflict)
     } else if strip.sync_stopped {
         alert(icons::OFFLINE, "Signed out of D&D Beyond".into(), offline)
     } else if run.sync_needs_sign_in() && !party_sync_off {
@@ -43,7 +83,7 @@ fn sync_alert(run: &Run) -> Option<SyncAlert> {
             c.result.warning,
         )
     } else if let Some(name) = &strip.sync_error {
-        alert(icons::ERROR, format!("Sync error: {name}"), c.result.error)
+        named(icons::ERROR, "Sync error: ", name, c.result.error)
     } else if party_sync_off {
         alert(icons::SYNC_OFF, "Sync off for the party".into(), c.muted)
     } else {
@@ -310,7 +350,7 @@ fn notice_line(
     let c = colors();
     let strip = run.strip();
     let nobody_present = !run.state.participants.iter().any(|p| p.present);
-    let alert = sync_alert(run);
+    let alert = sync_alert(run, width, window);
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
     let mut left = div()
@@ -329,7 +369,7 @@ fn notice_line(
         .map_or(px(0.0), |form| sheet_width(window, form));
     let line = width - sheet_room;
     let undo_room_now = undo_room(run, line, window);
-    let (notice, state) = notice_width(run, window);
+    let (notice, state) = notice_width(run, line, window);
     // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
     let notice = if state { notice } else { px(0.0) };
     let room = line - notice - undo_shown_width(run, undo_room_now, window) - theme::L - theme::S;
@@ -376,13 +416,12 @@ fn notice_line(
         );
     } else if let Some(alert) = &alert {
         if strip.conflict.is_some() {
-            let word = alert.words.clone();
             left = left.child(
                 kit::status_link(
                     "run-review-conflict",
-                    kit::Status::new(alert.icon, word.clone(), alert.color),
+                    kit::Status::new(alert.icon, alert.words.clone(), alert.color),
                 )
-                .hint(word)
+                .hint(alert.full.clone())
                 .on_click(on_run(cx, |run| run.review_conflict())),
             );
         } else {
@@ -393,12 +432,14 @@ fn notice_line(
                     .id("run-sync-alert")
                     .flex_none()
                     .whitespace_nowrap()
+                    .role(gpui::Role::Label)
+                    .aria_label(alert.full.clone())
                     .child(kit::status(&kit::Status::new(
                         alert.icon,
                         alert.words.clone(),
                         alert.color,
                     )))
-                    .with_tooltip_words(alert.words.clone()),
+                    .with_tooltip_words(alert.full.clone()),
                 alert.words.clone(),
             ));
         }
@@ -496,7 +537,7 @@ pub(super) fn sheet_in_header(run: &Run, width: Pixels, window: &Window) -> Opti
 /// words and `L`. A state notice stays whole; only `Next: …` gives way, down to Undo's shortest
 /// form with its target.
 fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
-    let (notice, state) = notice_width(run, window);
+    let (notice, state) = notice_width(run, width, window);
     let room = width - notice - theme::L;
     if state {
         return room;
@@ -513,10 +554,10 @@ fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
 
 /// The notice's width on the line with its gap (`S`), and whether it is a state notice, which
 /// stays whole.
-fn notice_width(run: &Run, window: &Window) -> (Pixels, bool) {
+fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
     let strip = run.strip();
     let nobody_present = !run.state.participants.iter().any(|p| p.present);
-    let alert = sync_alert(run);
+    let alert = sync_alert(run, width, window);
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
     let small = |words: &str| measure::width(window, Type::Small, words);

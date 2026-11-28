@@ -1370,6 +1370,43 @@ fn conflict_of_12(shell: &mut Shell) {
 /// conditions read from their summary, the loaded roster with a fault, and a full round of 20.
 #[test]
 fn run_roster_conflict() {
+    // At 960 a long conflicted name shortens beside Undo, as egui's did: one line, clear of
+    // Undo, the whole words its hover and name (`Sync conflict: …`).
+    const LONG: &str = "Brannoch Vale of the Ninefold Ashen Watchtowers";
+    let mut shell = small("run-roster-conflict", Seed::LargeRosters);
+    open_saved(&mut shell, RUN_12);
+    let at = index(&mut shell, "Brannoch Vale");
+    on_run(&mut shell, |run| {
+        run.state.participants[at].name = LONG.into()
+    });
+    shell.update(|root, _, _| {
+        root.app
+            .settings
+            .simulate(crate::settings::Account::Connected);
+        root.app
+            .encounters
+            .simulate_sync_state(LONG, crate::combat_sync::SyncState::Conflict);
+    });
+    shell.settle();
+    let shown = kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Sync conflict: "))
+        .expect("the conflict's link");
+    assert!(
+        shown.contains('…') && shown != format!("Sync conflict: {LONG}"),
+        "{shown}"
+    );
+    let link = shell.bounds(&shown).expect("the link's bounds");
+    let undo = shell.bounds("id:run-undo").expect("Undo");
+    assert!(
+        link.size.height <= crate::gui::theme::Density::Read.control(),
+        "one line: {link:?}"
+    );
+    assert!(
+        link.right() <= undo.left(),
+        "{link:?} reaches Undo at {undo:?}"
+    );
+
     let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
     conflict_of_12(&mut shell);
     shell.capture("run-roster-conflict__01-roster-of-12-with-conflict__1200x800");
