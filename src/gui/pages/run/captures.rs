@@ -812,6 +812,34 @@ fn run_overrides() {
     open_saved(&mut shell, RUN_ARENA);
     select(&mut shell, "Rival Captain");
     shell.capture("run-overrides__01-overridden-participant__1200x800");
+    // The captain's attack through its tile and a target: the target row's roll words say,
+    // on hover and as their name, the dice and the run change with the bonus it replaced.
+    click_starting(&mut shell, "Scorching Sickle");
+    assert!(
+        with_run(&mut shell, |run| run.armed.is_some()),
+        "the attack arms"
+    );
+    let target = with_run(&mut shell, |run| {
+        run.state
+            .participants
+            .iter()
+            .find(|p| p.name != "Rival Captain" && p.present)
+            .map(|p| p.name.clone())
+            .expect("a target")
+    });
+    shell.click(&target);
+    // Its damage asks whether the cultist moved first.
+    click_starting(&mut shell, "No · ");
+    shell.settle();
+    let detail = kit::probe::names()
+        .into_iter()
+        .find(|name| name.contains("to hit:"))
+        .unwrap_or_else(|| panic!("the roll's detail: {:?}", kit::probe::names()));
+    assert!(
+        detail.contains("+4 (changed from +3)"),
+        "the run change and the bonus it replaced: {detail}"
+    );
+    shell.press("escape");
 
     start(&mut shell, &format!("Encounters/{RUN_ARENA}.md"));
     assert_eq!(phase(&mut shell), Phase::Setup);

@@ -826,7 +826,23 @@ impl Run {
             words.push(format!("{} damage", damage.total));
             self.amount = damage.total.max(0).to_string();
         }
-        self.badges.insert(row, words.join(" · "));
+        let words = words.join(" · ");
+        // Each total's dice, and a run change with the bonus it replaced (egui's
+        // `outcome_line` hover), for the row's words.
+        let detail = rolls::plain::outcome_parts(outcome)
+            .into_iter()
+            .filter_map(|part| part.hover.map(|hover| format!("{}: {hover}", part.words)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.badge_details.insert(row, (words.clone(), detail));
+        self.badges.insert(row, words);
+    }
+
+    /// The dice and run change behind the row's roll words, while the row still shows them.
+    pub fn row_badge_detail(&self, row: usize) -> Option<String> {
+        let (words, detail) = self.badge_details.get(&row)?;
+        (self.row_badge(row).as_deref() == Some(words.as_str()) && !detail.is_empty())
+            .then(|| detail.clone())
     }
 
     /// A click on a row while a save is armed: a new row becomes a target and rolls its

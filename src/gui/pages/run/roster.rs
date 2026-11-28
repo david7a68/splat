@@ -1467,12 +1467,28 @@ pub(super) fn row(
             .child(second_line(p, &layout.line, scale, plan.fit, live, cx))
     });
     // The roll words: after the second line while they fit there, else on their own line.
+    let detail = run.row_badge_detail(index);
     let badge = run.row_badge(index).map(|badge| {
         let words = div()
             .ty(Type::Small)
             .text_color(c.accent)
             .whitespace_nowrap()
             .child(badge);
+        // A rolled attack's dice and run change: on hover, and as the words' name.
+        let words = match detail.clone() {
+            Some(detail) => kit::target(
+                div().child(kit::WithTooltip::with_tooltip(
+                    words
+                        .id(ElementId::Name(format!("run-row-roll-{}", p.key).into()))
+                        .role(gpui::Role::Label)
+                        .aria_label(detail.clone()),
+                    detail.clone(),
+                )),
+                detail,
+            )
+            .into_any_element(),
+            None => words.into_any_element(),
+        };
         let own_line = layout.line.badge_below || !has_line;
         let top = if own_line && has_line {
             second_top + condition_line * if layout.line.wraps { 2.0 } else { 1.0 }

@@ -394,6 +394,9 @@ pub struct Run {
     pub armed: Option<rolling::Armed>,
     /// What each row shows from the current action: its chance to hit or its result.
     pub badges: BTreeMap<usize, String>,
+    /// A rolled attack's dice and its run change (`+4 (changed from +3)`), by row, with the
+    /// badge words they belong to: shown only while the row's words are still those.
+    pub badge_details: BTreeMap<usize, (String, String)>,
     /// Each save target's roll, shown where its AC is.
     pub saves: BTreeMap<usize, i64>,
     /// The dice field's last roll, beside it in the dock.
@@ -886,6 +889,7 @@ impl Run {
             rest_order: 0,
             armed: None,
             badges: BTreeMap::new(),
+            badge_details: BTreeMap::new(),
             saves: BTreeMap::new(),
             dock_roll: None,
             recharged: None,
@@ -4006,6 +4010,7 @@ impl Run {
             rest_order: saved.rest_order,
             armed: None,
             badges: BTreeMap::new(),
+            badge_details: BTreeMap::new(),
             saves: BTreeMap::new(),
             dock_roll: None,
             recharged: None,
