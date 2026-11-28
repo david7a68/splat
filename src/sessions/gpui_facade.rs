@@ -2398,6 +2398,21 @@ pub struct ReadingView {
     pub part: usize,
     pub times: Vec<String>,
     pub body: String,
+    /// Opened at a marker whose line is in this part: its line in `body`.
+    pub marker: Option<MarkerLine>,
+}
+
+/// The marker's line in a text opened at it: the words split around it, and its act.
+pub struct MarkerLine {
+    /// Where the line starts in `body`, and where it ends.
+    pub at: usize,
+    pub end: usize,
+    /// The marker's place in the recording's list (`RecordingAct::AddMarker`).
+    pub index: usize,
+    /// Its event, once it is on the timeline.
+    pub added: Option<String>,
+    /// The text still scrolls the line to its top (until `gv_reading_marked`).
+    pub reveal: bool,
 }
 
 fn made_of(index: u8) -> super::Made {
@@ -2851,7 +2866,7 @@ impl Sessions {
                 self.wants_processing_settings = true;
                 self.wants_speech_key = key;
             }
-            RecordingAct::Read(made) => self.open_reading(&recording, made_of(made), None),
+            RecordingAct::Read(made) => self.open_reading(&recording, made_of(made), None, None),
             RecordingAct::AgainNotNow => self.confirm_again = None,
             RecordingAct::Cancel => {
                 if let Some((job, _)) = &self.job {
@@ -2883,7 +2898,8 @@ impl Sessions {
             }
             RecordingAct::ReadMarker(index) => {
                 if let Some(marker) = recording.markers.get(index) {
-                    self.open_reading(&recording, super::Made::Marked, Some(&marker.at.clone()));
+                    let at = marker.at.clone();
+                    self.open_reading(&recording, super::Made::Marked, Some(&at), Some(index));
                 }
             }
             RecordingAct::OpenEvent(id) => self.wants_event = Some(id),
@@ -2891,7 +2907,7 @@ impl Sessions {
     }
 
     /// The recording text being read (`reading_view`).
-    pub fn gv_reading_view(&mut self) -> Option<ReadingView> {
+    pub fn gv_reading_view(&mut self, book: &Book) -> Option<ReadingView> {
         let in_notes = self
             .draft
             .as_ref()
@@ -2944,7 +2960,39 @@ impl Sessions {
                 .as_ref()
                 .map(|shown| shown.body.clone())
                 .unwrap_or_default(),
+            marker: reading
+                .marker
+                .as_ref()
+                .zip(reading.shown.as_ref().and_then(|shown| shown.marker_at))
+                .map(|((index, _), (at, end))| MarkerLine {
+                    at,
+                    end,
+                    index: *index,
+                    added: recordings
+                        .iter()
+                        .find(|recording| recording.path == path)
+                        .and_then(|recording| recording.markers.get(*index).map(|m| (recording, m)))
+                        .and_then(|(recording, marker)| {
+                            book.event_of_marker(&marker.key(&recording.name))
+                        })
+                        .map(|event| event.id.clone()),
+                    reveal: reading.mark,
+                }),
         })
+    }
+
+    /// The text opened at a marker has scrolled its line to the top: the DM's scroll is theirs.
+    pub fn gv_reading_marked(&mut self) {
+        if let Some(reading) = &mut self.reading {
+            reading.mark = false;
+        }
+    }
+
+    /// The path of the recording being read.
+    pub fn gv_reading_path(&self) -> Option<std::path::PathBuf> {
+        self.reading
+            .as_ref()
+            .map(|reading| reading.recording.clone())
     }
 
     /// `Back to recordings`.
@@ -2967,7 +3015,7 @@ impl Sessions {
             .find(|recording| recording.path == path)
             .cloned()
         {
-            self.open_reading(&recording, made_of(made), None);
+            self.open_reading(&recording, made_of(made), None, None);
         }
     }
 

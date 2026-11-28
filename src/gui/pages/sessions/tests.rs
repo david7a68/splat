@@ -569,6 +569,78 @@ fn session_recording_states() {
         shell.bounds("Undo add Rest at the mill").is_none(),
         "the marker's result ended when the DM left the tab"
     );
+    // As egui's scenario: the marker's time opens the marked text at its part, and its line
+    // carries its timeline state (M0481).
+    shell.click("00:10:00");
+    let part = shell.update(|root, _, _| {
+        let app = &mut root.app;
+        app.sessions
+            .gv_reading_view(&app.timeline)
+            .map(|view| (view.part, view.times.len()))
+    });
+    assert_eq!(part, Some((1, 2)), "the marker's part: Part 2 of 2");
+    let line = shell
+        .bounds("The marker's line")
+        .expect("the marker's line");
+    let text = shell.bounds("The recording's text").expect("the text");
+    let on_timeline = shell.bounds("id:reading-marker-on-timeline");
+    assert!(
+        on_timeline.is_some_and(|state| text.contains(&state.center())
+            && line.contains(&state.center())
+            && state.top() < line.top() + px(8.0)),
+        "the line's `On the timeline` {on_timeline:?} is in view after its words {line:?}"
+    );
+    capture(
+        &mut shell,
+        "session-recording__25-marked-transcript__1200x800",
+    );
+    shell.click("id:reading-marker-on-timeline");
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Timeline);
+    assert!(
+        shell.bounds("Copy link").is_some(),
+        "the marker's event is open"
+    );
+    capture(
+        &mut shell,
+        "session-recording__26-transcript-marker-on-timeline__1200x800",
+    );
+    shell.click("id:nav-Session");
+    // A long part: the text opens with the marker's line at its top, not at the part's start.
+    let marked = shell.update(|root, _, _| root.app.sessions.gv_reading_path());
+    let marked = crate::processing::marked_path(&marked.expect("the recording being read"));
+    let text = std::fs::read_to_string(&marked).expect("the marked text");
+    let long = (1..=60).fold(String::new(), |words, n| {
+        words + &format!("The party walked on through the ash, hour {n}.\n\n")
+    });
+    let text = text
+        .replace("## 00:10:00\n\n", &format!("## 00:10:00\n\n{long}"))
+        .replace(
+            "We rest at the mill.\n",
+            &format!("We rest at the mill.\n\n{long}"),
+        );
+    std::fs::write(&marked, text).expect("the long marked text");
+    shell.click("Back to recordings");
+    shell.click("00:10:00");
+    let line = shell
+        .bounds("The marker's line")
+        .expect("the marker's line");
+    let text = shell.bounds("The recording's text").expect("the text");
+    assert!(
+        (line.top() - text.top()).abs() < px(1.0),
+        "the marker's line {line:?} is at the top of the text {text:?}"
+    );
+    // The DM's own scroll stays: the reveal has landed and ended.
+    let scroll = shell.update(|root, _, _| root.pages.sessions.reading.scroll.clone());
+    let offset = scroll.offset();
+    scroll.set_offset(gpui::point(offset.x, px(0.0)));
+    shell.settle();
+    assert!(
+        shell
+            .bounds("The marker's line")
+            .is_none_or(|moved| moved.top() > text.bottom()),
+        "the text stays where the DM scrolled it"
+    );
+    shell.click("Back to recordings");
     // The recording is processed again, with a warning, before the DM deletes it.
     shell.update(|root, _, cx| {
         root.app

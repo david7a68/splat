@@ -366,6 +366,11 @@ struct Reading {
     short_of: Option<(u64, u64)>,
     /// The shown part as the reader draws it, made once per part (`ShownPart`).
     shown: Option<ShownPart>,
+    /// Opened at a marker (`Read the transcript here`): the marker's place in the recording's
+    /// list and its line's words. Its line carries its own Add or `On the timeline`, as egui's did.
+    marker: Option<(usize, String)>,
+    /// The text scrolls its marker's line to the top until that scroll has landed (M0481).
+    mark: bool,
 }
 
 /// The shown part's words as the reader draws them (the draft's warning line out; with several
@@ -374,6 +379,8 @@ struct Reading {
 struct ShownPart {
     part: usize,
     body: String,
+    /// The marker's line in `body`: where it starts and where its line ends.
+    marker_at: Option<(usize, usize)>,
 }
 
 #[cfg(test)]
@@ -401,9 +408,15 @@ impl ShownPart {
         } else {
             cleaned
         };
+        let marker_at = reading.marker.as_ref().and_then(|(_, words)| {
+            let at = body.find(words.as_str())?;
+            let end = body[at..].find('\n').map_or(body.len(), |end| at + end);
+            Some((at, end))
+        });
         Self {
             part: reading.part,
             body,
+            marker_at,
         }
     }
 }
@@ -3942,8 +3955,21 @@ impl Sessions {
         }
     }
 
-    /// Read a text once, and open it at a time, or at its start.
-    fn open_reading(&mut self, recording: &Recording, made: Made, at: Option<&str>) {
+    /// Read a text once, and open it at a time, or at its start. Opened at a marker (its place
+    /// in the recording's list), the text scrolls to the marker's line.
+    fn open_reading(
+        &mut self,
+        recording: &Recording,
+        made: Made,
+        at: Option<&str>,
+        marker: Option<usize>,
+    ) {
+        let marker = marker.and_then(|index| {
+            recording
+                .markers
+                .get(index)
+                .map(|marker| (index, marker.reading_words()))
+        });
         let text = fs::read_to_string(made.path(&recording.path)).unwrap_or_default();
         let body = timeline::markers_for_reading(body_of(&text));
         let parts = parts_of(&body);
@@ -3962,6 +3988,8 @@ impl Sessions {
                 .then(|| processing::transcript_short_of(&recording.path))
                 .flatten(),
             shown: None,
+            mark: marker.is_some(),
+            marker,
         });
     }
 
