@@ -60,6 +60,58 @@ fn packages_choose_and_discard() {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // The package list's splitter (`kit::EdgeColumn`, as egui's `campaign_modules` column): a
+    // drag moves its edge and the width is saved under its id; a new start draws it there; Home
+    // gives the natural width back.
+    let saved = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.remembered
+                .as_ref()
+                .and_then(|state| state.column_widths.get("campaign_modules").copied())
+        })
+    };
+    let splitter = "Resize campaign packages column";
+    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    // The splitter runs the list's height, past the window's bottom: it is held near its top.
+    let natural = edge.center().x;
+    let needed = shell
+        .bounds("id:content-needed")
+        .expect("Needed by your entries");
+    assert!(
+        needed.right() <= edge.left(),
+        "the list's rows end clear of the splitter: {needed:?} {edge:?}"
+    );
+    let at = gpui::point(natural, edge.top() + gpui::px(40.0));
+    shell.drag(at, gpui::point(natural + gpui::px(60.0), at.y));
+    let dragged = saved(&mut shell).expect("the dragged width is saved");
+    assert_eq!(dragged, 236.0 + 60.0, "the edge followed the drag");
+    let widths = shell.read(|root| root.remembered.as_ref().unwrap().column_widths.clone());
+    {
+        let mut restarted = campaign("campaign-content");
+        restarted.update(move |_, _, cx| {
+            crate::gui::kit::edge::restore_column_widths(widths, cx);
+            cx.refresh_windows();
+        });
+        content_loaded(&mut restarted);
+        let edge = restarted
+            .bounds(splitter)
+            .expect("the splitter after a start");
+        assert_eq!(
+            edge.center().x,
+            natural + gpui::px(60.0),
+            "a new start draws the saved width"
+        );
+    }
+    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    shell.click_at(gpui::point(edge.center().x, edge.top() + gpui::px(40.0)));
+    shell.press("home");
+    assert_eq!(saved(&mut shell), None, "Home forgets the dragged width");
+    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    assert_eq!(
+        edge.center().x,
+        natural,
+        "Home gives the natural width back"
+    );
     // The scenario's steps: the built-in package, Needed by your entries, then Ashen Marches,
     // where one entry is left out; choosing it changes that package only.
     let row = |start: &str| {

@@ -133,7 +133,9 @@ pub(super) fn render(
         column = column.children(review(root, &active, cx));
         column = column.children(issues(root, &active, cx));
         if root.app.campaign_content.save_bar().is_some() {
-            column = column.child(kit::rule()).child(lists(root, &active, cx));
+            column = column
+                .child(kit::rule())
+                .child(lists(root, &active, window, cx));
         }
     }
     let mut pane = Pane::new("campaign-content").flush().child(column);
@@ -652,9 +654,25 @@ fn issues(
 }
 
 /// The package list, left; the chosen package's entries or `Needed by your entries`, right.
+/// The package list's column (egui's `Column::left("campaign_modules", 236.0, 180.0..=420.0)`):
+/// the DM drags its edge, and the width is kept with the other columns' (`kit::edge`), here and
+/// after a restart; Home on its splitter gives the natural width back.
+pub(super) const MODULES_COLUMN: &str = "campaign_modules";
+
+fn modules_column() -> kit::EdgeColumn {
+    kit::EdgeColumn::new(
+        MODULES_COLUMN,
+        kit::edge::Side::Left,
+        px(236.0),
+        px(180.0)..=px(420.0),
+    )
+    .name(kit::edge::column_words(MODULES_COLUMN))
+}
+
 fn lists(
     root: &mut SplatRoot,
     active: &crate::persistence::Campaign,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -753,6 +771,8 @@ fn lists(
             cx.notify();
         })),
     );
+    // The list's room: the page, at most the list measure the column above keeps.
+    let room = root.page_width(window).min(LIST_MEASURE);
     let right = if root.app.campaign_content.needed_shown() {
         needed_column(root, active, cx)
     } else {
@@ -764,7 +784,13 @@ fn lists(
         .w_full()
         .gap(M)
         .pt(XS)
-        .child(div().w(px(236.0)).flex_none().child(left))
+        // The rows end clear of the splitter, which stands half over the column's edge.
+        .child(modules_column().render(
+            room,
+            left.pr(crate::gui::theme::SPLITTER_WIDTH / 2.0),
+            window,
+            cx,
+        ))
         .child(div().flex_1().min_w_0().child(right))
         .into_any_element()
 }
