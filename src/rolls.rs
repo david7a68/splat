@@ -429,7 +429,7 @@ pub fn roll(
                 by_kind.push((rolled.total, part.kind.clone()));
                 pieces.push(Piece {
                     label: part_text(part),
-                    faces: rolled.dice.iter().map(|face| (*face, false)).collect(),
+                    faces: faces(&rolled),
                     dice: part.dice.clone(),
                 });
             }
@@ -1300,6 +1300,30 @@ mod tests {
         .unwrap();
         assert_eq!(rolled.total, 1 + 2 + 4 + 3 + 4);
         assert_eq!(rolled.headline(), "14 damage: 7 piercing, 7 fire");
+        // A keep rule (a sheet's `2d6kh1`): the total counts the kept die, and the detail shows
+        // the dropped one in brackets, not as counted.
+        let keep = RollLink::Damage {
+            label: "Bite".into(),
+            parts: vec![DamagePart {
+                dice: "2d6kh1".into(),
+                kind: Some("Piercing".into()),
+                when: None,
+            }],
+        };
+        let rolled = roll(
+            "Wolf",
+            &keep,
+            Mode::Normal,
+            0,
+            &mut Random::controlled([2, 5]),
+        )
+        .unwrap();
+        assert_eq!(rolled.total, 5);
+        assert!(
+            rolled.parts_words().contains("(2), 5"),
+            "{}",
+            rolled.parts_words()
+        );
     }
 
     #[test]
