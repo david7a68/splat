@@ -4,7 +4,6 @@
 use super::{on_command, on_run};
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::{Command, MAX_FROM_SHEET, Panel, Participant, Phase, Run, view};
-use crate::gui::kit::link::PressTarget as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rolls::{self, ArmedAction, Ask, Mode};
 use gpui::{
@@ -719,10 +718,8 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .border_color(if marked { c.accent } else { c.field_border })
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            // A press arms it only as a click (`kit::link::is_press`): a drag arms nothing. It is
-            // no tab stop, as a sheet's other tiles: nothing brings it into the panel's view on
+            // No tab stop, as a sheet's other tiles: nothing brings it into the panel's view on
             // Tab (docs/design-system.md, Known gaps).
-            .press_target()
             .child(
                 div()
                     .flex()
@@ -743,9 +740,6 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .children(facts.map(|facts| kit::text(Type::Small, c.muted, facts)))
             .on_click(
                 cx.listener(move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
-                    if !kit::link::is_press(event, cx) {
-                        return;
-                    }
                     if let Some(run) = root.app.encounters.run_mut() {
                         let modifiers = event.modifiers();
                         let d20 = matches!(link, splat::content::dice_text::RollLink::D20 { .. });

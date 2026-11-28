@@ -1011,11 +1011,8 @@ rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) a
 image, `Close` or Escape closes it) and links. A note link (`[[Name]]`, resolved in the link index) goes to Lookup.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
-Reader words cannot be selected or copied yet (Known gaps): a drag over them does nothing. A press on a
-link, a roll number, a tile or a figure acts only as a click, decided over the whole press: it goes down as a
-first click, never moves more than 2 px from where it went down (also if it comes back), never leaves the
-window, and its words do not change under it (`kit::link::is_press`). A drag acts on nothing. A double or
-triple click on a target is one click: the first press acts at once, and the later presses do nothing more.
+Reader words cannot be selected or copied yet (Known gaps). A reader link, number, tile or figure acts as a
+button does: on a click (down and up on it), or on Enter or Space with the keyboard on it.
 Each link has its own target over its words, placed where the last frame laid them out
 (`kit::markdown::words`).
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept

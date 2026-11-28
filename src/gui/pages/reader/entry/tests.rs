@@ -225,68 +225,6 @@ fn creature_stat_block_and_its_dice() {
             "{link:?} takes the keyboard, and Enter rolls it"
         );
     }
-    // A drag across a skill link or a tile rolls nothing (in a run it would roll for the
-    // participant). A click after it still rolls.
-    let other = RollLink::d20(D20::Save, 3, "Wisdom");
-    // The link's own target (`Perception +11`), not its row's.
-    let skill_name = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Perception") && !name.contains(','))
-        .expect("the Perception link's target")
-        .to_string();
-    for (link, name) in [
-        (&skill, skill_name),
-        (
-            &action.1.link,
-            crate::rolls::link_label(&action.1.link).to_owned(),
-        ),
-    ] {
-        shell.update(|root, _, _| {
-            crate::rolls::set_entry(&root.ctx, "Adult Black Dragon");
-            crate::rolls::ask_pressed(&root.ctx, &other, false, false);
-        });
-        scroll_to(&mut shell, &both, &name);
-        let bounds = shell.bounds(&name).expect("the target's place");
-        let y = bounds.top() + px(10.0);
-        shell.drag(
-            point(bounds.left() + px(3.0), y),
-            point(bounds.right() - px(3.0), y),
-        );
-        assert!(
-            rolled_for(&mut shell, "Adult Black Dragon", link).is_none(),
-            "a drag across {name:?} rolls nothing"
-        );
-        // A press that goes away and comes back to where it went down is no click either.
-        let start = point(bounds.left() + px(3.0), y);
-        shell.hold_and_move(start, point(start.x + px(40.0), y));
-        shell.mouse(
-            crate::gui::harness::MouseInput::Move,
-            start,
-            Default::default(),
-        );
-        shell.release(start);
-        assert!(
-            rolled_for(&mut shell, "Adult Black Dragon", link).is_none(),
-            "a press out and back on {name:?} rolls nothing"
-        );
-        // A double click is one click: it rolls once.
-        let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
-        shell.double_click_at(start);
-        assert_eq!(
-            crate::rolls::ASKS.with(std::cell::Cell::get),
-            asks + 1,
-            "a double click on {name:?} rolls exactly once"
-        );
-        shell.update(|root, _, _| {
-            crate::rolls::set_entry(&root.ctx, "Adult Black Dragon");
-            crate::rolls::ask_pressed(&root.ctx, &other, false, false);
-        });
-        shell.click_at(start);
-        assert!(
-            rolled_for(&mut shell, "Adult Black Dragon", link).is_some(),
-            "a click on {name:?} still rolls"
-        );
-    }
     // The keyboard goes back to the window, as before the presses.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     let scroll = show_entry(

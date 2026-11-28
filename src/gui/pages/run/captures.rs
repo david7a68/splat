@@ -340,20 +340,6 @@ fn run_rolls() {
     // targets the row.
     select(&mut shell, PLAYER);
     shell.click("id:run-sheet-pages-Actions");
-    // A press that goes out 40 px and comes back arms nothing (it is a drag, not a click).
-    let dagger = target_starting(&mut shell, "Dagger");
-    let at = shell.bounds(&dagger).expect("the Dagger tile").center();
-    shell.hold_and_move(at, gpui::point(at.x + gpui::px(40.0), at.y));
-    shell.mouse(
-        crate::gui::harness::MouseInput::Move,
-        at,
-        Default::default(),
-    );
-    shell.release(at);
-    assert!(
-        with_run(&mut shell, |run| run.armed.is_none()),
-        "a press out and back on Dagger arms nothing"
-    );
     click_starting(&mut shell, "Dagger");
     assert!(
         with_run(&mut shell, |run| run.armed.is_some()),

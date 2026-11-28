@@ -36,99 +36,6 @@ pub struct Link {
     )>,
 }
 
-/// The press under way on a reader target: where it went down, and whether it can still be a
-/// click. One record for the window, as one pointer presses at a time.
-#[derive(Default)]
-struct Held(Option<(gpui::Point<gpui::Pixels>, bool)>);
-
-impl gpui::Global for Held {}
-
-/// GPUI's drag threshold (`elements/div.rs`): a press that goes farther is not a click.
-const CLICK_LIMIT: f32 = 2.0;
-
-fn within(from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) -> bool {
-    let moved = to - from;
-    (f32::from(moved.x).powi(2) + f32::from(moved.y).powi(2)).sqrt() <= CLICK_LIMIT
-}
-
-/// A reader target (a link, a roll number, a tile, a figure): its mouse-down starts a press
-/// (`press_started`), which `is_press` decides on at the release.
-pub trait PressTarget: InteractiveElement + Sized {
-    fn press_target(self) -> Self {
-        self.on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
-            press_started(event, cx);
-        })
-    }
-}
-
-impl<T: InteractiveElement + Sized> PressTarget for T {}
-
-/// A press goes down on a reader target: it is recorded. A double or triple click on a target is
-/// one click: only its first press can act.
-pub fn press_started(event: &gpui::MouseDownEvent, cx: &mut App) {
-    if event.button != gpui::MouseButton::Left {
-        return;
-    }
-    cx.set_global(Held(Some((event.position, event.click_count <= 1))));
-}
-
-/// The press under way stops being a click: the words under it changed.
-pub fn cancel_press(cx: &mut App) {
-    if let Some(held) = cx.try_global::<Held>()
-        && held.0.is_some()
-    {
-        cx.set_global(Held(None));
-    }
-}
-
-/// Whether a click on a reader target acts, decided over the whole press: a key (Enter, Space)
-/// or a tap acts; a mouse click acts only when its press went down on a target as the first
-/// click of its count, never moved more than the click limit from where it went down (also if it
-/// came back), never left the window, and came up as a single click (`press_watch` follows it).
-/// So a drag, a double or triple click past its first, and a press whose words changed follow no
-/// link, roll no dice, arm no tile and open no figure. One rule for every reader target.
-pub fn is_press(event: &ClickEvent, cx: &mut App) -> bool {
-    match event {
-        ClickEvent::Mouse(mouse) => {
-            let held = cx.try_global::<Held>().and_then(|held| held.0);
-            cx.set_global(Held(None));
-            held.is_some_and(|(at, clean)| {
-                clean && mouse.up.click_count <= 1 && within(at, mouse.up.position)
-            })
-        }
-        ClickEvent::Keyboard(_) | ClickEvent::Touch(_) => true,
-    }
-}
-
-/// Follows the press under way through the whole window (the root draws it once): a move past
-/// the click limit, or the pointer leaving the window, ends its chance to be a click.
-pub fn press_watch() -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        |_, _, window, _| {
-            window.on_mouse_event(|event: &gpui::MouseMoveEvent, phase, _, cx| {
-                if phase.capture()
-                    && let Some(Held(Some((at, true)))) = cx.try_global::<Held>()
-                    && !within(*at, event.position)
-                {
-                    let at = *at;
-                    cx.set_global(Held(Some((at, false))));
-                }
-            });
-            window.on_mouse_event(|_: &gpui::MouseExitEvent, phase, _, cx| {
-                if phase.capture()
-                    && let Some(Held(Some((at, true)))) = cx.try_global::<Held>()
-                {
-                    let at = *at;
-                    cx.set_global(Held(Some((at, false))));
-                }
-            });
-        },
-    )
-    .absolute()
-    .size_0()
-}
-
 /// `link(id, "Show file").on_click(…)`: the same as `Link::new`.
 pub fn link(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Link {
     Link::new(id, words)
@@ -245,11 +152,7 @@ impl RenderOnce for Link {
             link = link.tooltip(tip(hint));
         }
         if let Some(on_click) = self.on_click {
-            link = link.press_target().on_click(move |event, window, cx| {
-                if is_press(event, cx) {
-                    on_click(event, window, cx);
-                }
-            });
+            link = link.on_click(move |event, window, cx| on_click(event, window, cx));
         }
         let link = match self.name.filter(|name| *name != self.words) {
             Some(name) => target(link, name),

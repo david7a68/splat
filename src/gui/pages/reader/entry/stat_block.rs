@@ -6,7 +6,6 @@ use super::tiles::{self, Press};
 use super::{Out, SpellLinks};
 use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::kit::link::PressTarget as _;
 use crate::gui::theme::{
     FOCUS_WIDTH, HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL, XS, colors,
 };
@@ -257,11 +256,7 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
                 }),
         )
         .with_tooltip(crate::rolls::hint(link))
-        .press_target()
-        .on_click(move |event, window, cx| {
-            if !kit::link::is_press(event, cx) {
-                return;
-            }
+        .on_click(move |_, window, _| {
             if let Some(ctx) = &ctx {
                 // Named at the press: the reader drawn last is not the one pressed.
                 crate::rolls::set_entry(ctx, &entry);

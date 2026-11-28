@@ -5,7 +5,6 @@
 //! action's status and what can follow it; outside a run, the last preview's result.
 use super::OnOpen;
 use crate::gui::kit;
-use crate::gui::kit::link::PressTarget as _;
 use crate::gui::theme::{
     FOCUS_WIDTH, HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS, colors,
 };
@@ -228,9 +227,7 @@ fn tile(
                 .map(|facts| kit::text(Type::Small, c.muted, facts)),
         )
         .with_tooltip(tip)
-        .press_target()
-        .on_click(move |event, window, cx| match &press {
-            _ if !kit::link::is_press(event, cx) => {}
+        .on_click(move |_, window, cx| match &press {
             Press::Roll { link, occurrence } => {
                 if let Some(ctx) = &ctx {
                     // Named at the press: the reader drawn last is not the one pressed.

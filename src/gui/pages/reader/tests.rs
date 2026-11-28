@@ -163,7 +163,7 @@ fn press_words(shell: &mut Shell, start: &str) {
 }
 
 /// A note link: its target is at least `MIN_TARGET` high; a press opens its note in Lookup, and
-/// so do Tab to it (with the focus ring) and Enter. A drag acts on nothing.
+/// so do Tab to it (with the focus ring) and Enter.
 #[test]
 fn a_note_link_opens_its_note_in_lookup() {
     let mut shell = Shell::new("markdown-links", Seed::World);
@@ -208,16 +208,6 @@ fn a_note_link_opens_its_note_in_lookup() {
     assert!(
         words.is_none(),
         "an unlinked paragraph has no target of its own"
-    );
-    // A drag within the link opens nothing.
-    let y = link.top() + px(10.0);
-    shell.drag(
-        gpui::point(link.left() + px(4.0), y),
-        gpui::point(link.right() - px(4.0), y),
-    );
-    assert!(
-        !shell.read(|root| root.app.lookup.open),
-        "a drag within the link follows no link"
     );
     // Tab reaches the link, which shows the ring; Enter opens its note.
     let ring = format!("{}The home country", kit::markdown::FOCUSED);
