@@ -2344,6 +2344,75 @@ mod tests {
         assert_eq!(proposals[0].blocked, None);
         assert!(note.exists());
 
+        // I1: after the review the same key comes to mean another note, another package or
+        // another file. The reviewed choice is stale, and Apply writes nothing.
+        let rod = folder.join("Items/Rod.md");
+        let manifest = folder.join("Package.md");
+        let (rod_text, manifest_text) = (
+            fs::read_to_string(&rod).unwrap(),
+            fs::read_to_string(&manifest).unwrap(),
+        );
+        let changes: [(&str, Box<dyn Fn()>, Uuid); 3] = [
+            (
+                "another note",
+                Box::new(|| {
+                    fs::write(&rod, rod_text.replace(LISTED, "")).unwrap();
+                    fs::write(
+                        folder.join("Items/Copy.md"),
+                        package_note(LISTED, "Other words.")
+                            .replace(&WAND.to_string(), &Uuid::from_u128(4).to_string())
+                            .replace("test:items/wand", "test:items/copy"),
+                    )
+                    .unwrap();
+                }),
+                PACKAGE,
+            ),
+            (
+                "another package",
+                Box::new(|| {
+                    fs::write(
+                        &manifest,
+                        manifest_text.replace(&PACKAGE.to_string(), &Uuid::from_u128(12).to_string()),
+                    )
+                    .unwrap();
+                }),
+                Uuid::from_u128(12),
+            ),
+            (
+                "another file",
+                Box::new(|| {
+                    fs::remove_file(&rod).unwrap();
+                    fs::write(folder.join("Items/Rod again.md"), &rod_text).unwrap();
+                }),
+                PACKAGE,
+            ),
+        ];
+        for (change, make, package) in &changes {
+            make();
+            let now = Destinations::new(
+                CAMPAIGN,
+                vec![EnabledPackage {
+                    id: *package,
+                    name: "Test".into(),
+                    path: folder.clone(),
+                    only: None,
+                }],
+            );
+            let fresh = check(campaign.path(), &now, &records).unwrap();
+            assert_eq!(fresh.len(), 1, "{change}: {fresh:?}");
+            assert_eq!(fresh[0].key, proposals[0].key, "{change}");
+            let (campaign_files, package_files) = (tree(campaign.path()), tree(shared.path()));
+            let applied = apply(campaign.path(), &now, &records, &proposals);
+            assert_eq!(applied.lines[0].outcome, Outcome::Stale, "{change}");
+            assert_eq!(tree(campaign.path()), campaign_files, "{change}: nothing written");
+            assert_eq!(tree(shared.path()), package_files, "{change}: nothing written");
+            let _ = fs::remove_file(folder.join("Items/Copy.md"));
+            let _ = fs::remove_file(folder.join("Items/Rod again.md"));
+            fs::write(&rod, &rod_text).unwrap();
+            fs::write(&manifest, &manifest_text).unwrap();
+        }
+        assert_eq!(check(campaign.path(), &destinations, &records).unwrap(), proposals);
+
         let keys = proposals.clone();
         assert_eq!(
             apply(campaign.path(), &destinations, &records, &keys).done(),
@@ -2519,6 +2588,129 @@ mod tests {
         let mut found = BTreeMap::new();
         walk(root, root, &mut found);
         found
+    }
+
+    /// A sheet that carries these items: (definition id, name, words).
+    fn character(id: u64, name: &str, items: &[(u64, &str, &str)]) -> EntitySnapshot {
+        let abilities: Vec<_> = ["str", "dex", "con", "int", "wis", "cha"]
+            .iter()
+            .map(|name| json!({"name": name, "score": 14, "modifier": 2, "save": 4}))
+            .collect();
+        let skills: Vec<_> = [
+            "Athletics", "Acrobatics", "Sleight of Hand", "Stealth", "Arcana", "History",
+            "Investigation", "Nature", "Religion", "Animal Handling", "Insight", "Medicine",
+            "Perception", "Survival", "Deception", "Intimidation", "Performance", "Persuasion",
+        ]
+            .iter()
+            .map(|name| json!({"name": name, "modifier": 2, "isProficient": false, "isExpert": false, "isHalfProficient": false, "isAdvantage": false, "isDisadvantage": false}))
+            .collect();
+        let inventory: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(at, (item, name, _))| json!({"id": 100 + at, "quantity": 1, "equipped": false, "definition": {"id": item, "entityTypeId": 9, "name": name}}))
+            .collect();
+        let mut record = EntitySnapshot::from_beyond(
+            json!({"id": id, "name": name, "campaign": {"id": 456}, "race": {"sizeId": 3, "creatureTypeId": 11}, "classes": [], "inventory": inventory}),
+            json!({"characterId": id, "name": name, "campaign": {"id": 456}, "level": 1, "armorClass": 12, "proficiencyBonus": 2, "initiativeBonus": 1, "passivePerception": 10, "passiveInsight": 10, "passiveInvestigation": 10, "abilities": abilities, "skills": skills, "hitPointInfo": {"maximum": 8, "current": 8, "temp": 0}, "deathSaveInfo": {"successCount": 0, "failCount": 0}, "speeds": [{"name": "Walking", "distance": 30}], "race": {"name": "Goblin"}, "classes": [], "attacks": [], "castingInfo": {"saveDcs": []}, "inspiration": false}),
+            "456",
+            &id.to_string(),
+            10,
+            11,
+        )
+        .unwrap();
+        for item in &mut record.inventory {
+            let (id, _, words) = items
+                .iter()
+                .find(|(id, ..)| item.definition["id"] == json!(id))
+                .unwrap();
+            item.definition["description"] = json!(format!("<p>{words}</p>"));
+            item.definition["definitionKey"] = json!(format!("1:{id}"));
+        }
+        record
+    }
+    #[test]
+    fn a_committed_move_waits_for_its_sheets_and_any_save_pays() {
+        for sheet_goes in [false, true] {
+            let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let folder = package(shared.path());
+            let records = [with_words()];
+            records[0]
+                .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+                .unwrap();
+            let proposals = check(campaign.path(), &none(), &records).unwrap();
+            assert_eq!(proposals[0].change, Move::ToCampaign);
+            // The dry run cannot see this: the sheet's save fails at its path record, after
+            // the commit and after the sheet itself.
+            let record = campaign.path().join(format!(
+                "Characters/D&D Beyond/.splat-path-{}",
+                records[0].definition.splat_id
+            ));
+            fs::remove_file(&record).unwrap();
+            fs::create_dir_all(record.join("in the way")).unwrap();
+            let applied = apply(campaign.path(), &none(), &records, &proposals);
+            assert!(
+                matches!(&applied.lines[0].outcome, Outcome::Unfinished { waiting, error }
+                    if waiting == &["Example".to_owned()] && error.starts_with("Example: ")),
+                "{applied:?}"
+            );
+            let finish = |waiting: &[&str]| {
+                let now = check(campaign.path(), &none(), &records).unwrap();
+                assert_eq!(now.len(), 1, "{now:?}");
+                assert_eq!(
+                    now[0].change,
+                    Move::Finish {
+                        waiting: waiting.iter().map(|name| (*name).to_owned()).collect()
+                    }
+                );
+                assert_eq!(now[0].blocked, None);
+                now
+            };
+            finish(&["Example"]);
+            fs::remove_dir_all(&record).unwrap();
+
+            // A save of another sheet keeps the record as it is.
+            let moves = Manifest::read(campaign.path()).unwrap().moves;
+            let routes = Manifest::read(campaign.path()).unwrap().routes.len();
+            character(
+                301,
+                "Cedar",
+                &[(40, "Bell", "A small bronze bell that rings without a sound at all.")],
+            )
+            .save_campaign_copy_to(campaign.path(), &none())
+            .unwrap();
+            let after = Manifest::read(campaign.path()).unwrap();
+            assert_eq!(after.routes.len(), routes + 1, "the other sheet added a route");
+            assert_eq!(after.moves, moves, "and kept the record");
+
+            if sheet_goes {
+                // An owed sheet whose file is gone owes nothing.
+                fs::remove_file(records[0].campaign_path(campaign.path())).unwrap();
+            } else {
+                // Any later save of the sheet pays: here a refresh from outside Apply.
+                records[0]
+                    .save_campaign_copy_to(campaign.path(), &none())
+                    .unwrap();
+                assert!(Manifest::read(campaign.path()).unwrap().moves[IDENTITY]
+                    .owed
+                    .is_empty());
+            }
+            let rows = finish(&[]);
+            let applied = apply(campaign.path(), &none(), &records, &rows);
+            assert_eq!(
+                applied.lines[0].outcome,
+                Outcome::Moved {
+                    archived: None,
+                    kept: None
+                },
+                "{sheet_goes}"
+            );
+            assert!(Manifest::read(campaign.path()).unwrap().moves.is_empty());
+            assert_eq!(
+                records[0].campaign_path(campaign.path()).exists(),
+                !sheet_goes,
+                "a sheet that is gone stays gone"
+            );
+        }
     }
 
     #[test]
@@ -2791,12 +2983,40 @@ mod tests {
         assert_eq!(proposals[0].change, Move::Forget);
         assert!(proposals[0].key.starts_with(UNROUTED));
         let keys = proposals.clone();
+
+        // A copy with the same identity in another folder, which sorts first: the removal names
+        // one file, so it is blocked, and the reviewed choice archives neither.
+        let text = fs::read_to_string(&note).unwrap();
+        let backup = campaign.path().join("A-backup/Kept.md");
+        fs::create_dir_all(backup.parent().unwrap()).unwrap();
+        fs::write(&backup, &text).unwrap();
+        let blocked = check(campaign.path(), &destinations, &records).unwrap();
+        assert_eq!(blocked.len(), 1);
+        assert!(
+            blocked[0]
+                .blocked
+                .as_deref()
+                .is_some_and(|why| why.starts_with("2 notes have this identity: A-backup/Kept.md, ")
+                    && why.ends_with(". Keep one.")),
+            "{blocked:?}"
+        );
+        let applied = apply(campaign.path(), &destinations, &records, &keys);
+        assert_eq!(applied.lines[0].outcome, Outcome::Stale);
+        assert_eq!(fs::read_to_string(&backup).unwrap(), text);
+        assert_eq!(fs::read_to_string(&note).unwrap(), text);
+        assert!(!backup.with_extension("md.splat-archive").exists());
+        fs::remove_file(&backup).unwrap();
+
+        let applied = apply(campaign.path(), &destinations, &records, &keys);
+        let archive = note.with_extension("md.splat-archive");
         assert_eq!(
-            apply(campaign.path(), &destinations, &records, &keys).done(),
-            1
+            applied.lines[0].outcome,
+            Outcome::Removed {
+                archived: Some(archive.clone())
+            }
         );
         assert!(!note.exists());
-        assert!(note.with_extension("md.splat-archive").exists());
+        assert_eq!(fs::read_to_string(&archive).unwrap(), text);
         assert!(
             check(campaign.path(), &destinations, &records)
                 .unwrap()
@@ -3088,44 +3308,6 @@ mod tests {
         use super::*;
 
 
-        /// A sheet that carries these items: (definition id, name, words).
-        fn character(id: u64, name: &str, items: &[(u64, &str, &str)]) -> EntitySnapshot {
-            let abilities: Vec<_> = ["str", "dex", "con", "int", "wis", "cha"]
-                .iter()
-                .map(|name| json!({"name": name, "score": 14, "modifier": 2, "save": 4}))
-                .collect();
-            let skills: Vec<_> = [
-                "Athletics", "Acrobatics", "Sleight of Hand", "Stealth", "Arcana", "History",
-                "Investigation", "Nature", "Religion", "Animal Handling", "Insight", "Medicine",
-                "Perception", "Survival", "Deception", "Intimidation", "Performance", "Persuasion",
-            ]
-                .iter()
-                .map(|name| json!({"name": name, "modifier": 2, "isProficient": false, "isExpert": false, "isHalfProficient": false, "isAdvantage": false, "isDisadvantage": false}))
-                .collect();
-            let inventory: Vec<_> = items
-                .iter()
-                .enumerate()
-                .map(|(at, (item, name, _))| json!({"id": 100 + at, "quantity": 1, "equipped": false, "definition": {"id": item, "entityTypeId": 9, "name": name}}))
-                .collect();
-            let mut record = EntitySnapshot::from_beyond(
-                json!({"id": id, "name": name, "campaign": {"id": 456}, "race": {"sizeId": 3, "creatureTypeId": 11}, "classes": [], "inventory": inventory}),
-                json!({"characterId": id, "name": name, "campaign": {"id": 456}, "level": 1, "armorClass": 12, "proficiencyBonus": 2, "initiativeBonus": 1, "passivePerception": 10, "passiveInsight": 10, "passiveInvestigation": 10, "abilities": abilities, "skills": skills, "hitPointInfo": {"maximum": 8, "current": 8, "temp": 0}, "deathSaveInfo": {"successCount": 0, "failCount": 0}, "speeds": [{"name": "Walking", "distance": 30}], "race": {"name": "Goblin"}, "classes": [], "attacks": [], "castingInfo": {"saveDcs": []}, "inspiration": false}),
-                "456",
-                &id.to_string(),
-                10,
-                11,
-            )
-            .unwrap();
-            for item in &mut record.inventory {
-                let (id, _, words) = items
-                    .iter()
-                    .find(|(id, ..)| item.definition["id"] == json!(id))
-                    .unwrap();
-                item.definition["description"] = json!(format!("<p>{words}</p>"));
-                item.definition["definitionKey"] = json!(format!("1:{id}"));
-            }
-            record
-        }
         const WAND_ITEM: (u64, &str, &str) = (8, "Wand", WORDS);
         const STAFF_ITEM: (u64, &str, &str) =
             (9, "Staff", "A tall staff of pale ash, carved with runes along its length.");
