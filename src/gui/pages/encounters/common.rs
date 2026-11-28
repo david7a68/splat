@@ -288,3 +288,15 @@ pub(super) fn revealed_form(
 pub(super) fn reveal_drawn(root: &mut SplatRoot) {
     root.pages.encounters.reveal = None;
 }
+
+/// Before the editor draws the draft `owner` (`group`: a group's id, else an encounter
+/// draft's): the roster pane's scroll is that draft's, so another draft starts at the top.
+pub(super) fn scroll_owner(root: &mut SplatRoot, group: bool, owner: u128) {
+    let state = &mut root.pages.encounters;
+    if state.roster_owner != Some((group, owner)) {
+        state.roster_owner = Some((group, owner));
+        state
+            .roster_scroll
+            .set_offset(gpui::point(px(0.0), px(0.0)));
+    }
+}

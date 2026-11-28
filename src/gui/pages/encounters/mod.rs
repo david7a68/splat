@@ -57,6 +57,9 @@ pub struct State {
     /// The roster pane's scroll in the encounter editor, and the members pane's in the group
     /// editor (one shows at a time), so an opened form can be brought into view.
     pub roster_scroll: gpui::ScrollHandle,
+    /// The draft whose pane `roster_scroll` scrolls (an encounter's or a group's, by its id):
+    /// another draft starts it at the top (`common::scroll_owner`).
+    pub roster_owner: Option<(bool, u128)>,
     /// The form a press just opened, to bring into view in the next frame (egui's M0237
     /// `roster_reveal`): owned by the editor that drew the press, it ends with that frame.
     pub reveal: Option<splat_encounters_ui::encounters::model::ChangesOf>,

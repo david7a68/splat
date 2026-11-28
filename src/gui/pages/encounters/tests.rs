@@ -586,6 +586,60 @@ fn the_editors_at_the_smallest_window() {
         field.top() >= view.top() && field.bottom() <= view.bottom(),
         "the opened form’s first field {field:?} is whole in the roster’s view {view:?}"
     );
+    // The roster's scroll is its draft's: another long encounter, B, opens at its top, and
+    // typing in it moves nothing. B is A saved and copied under its own id and name.
+    let offset = |shell: &mut Shell| {
+        shell.read(|root| f32::from(root.pages.encounters.roster_scroll.offset().y))
+    };
+    assert!(offset(&mut shell) < -1.0, "A's roster is scrolled down");
+    shell.press("ctrl-s");
+    assert!(!shell.read(|root| root.app.encounters.encounter_dirty()));
+    shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let a = root
+            .app
+            .encounters
+            .draft_path()
+            .expect("A's file")
+            .to_owned();
+        let text = std::fs::read_to_string(campaign.path.join(&a)).expect("A's text");
+        let text: String = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("splat_id: ") {
+                    format!("splat_id: {}", crate::hermetic::new_uuid())
+                } else if line.starts_with("splat_name: ") {
+                    "splat_name: Long Copy".to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(campaign.path.join("Encounters/Long Copy.md"), text + "\n")
+            .expect("write B");
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+    });
+    ready(&mut shell);
+    open_encounter(&mut shell, "Long Copy");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.draft_path().map(str::to_owned)),
+        Some("Encounters/Long Copy.md".to_owned())
+    );
+    let (first, view) =
+        crate::gui::kit::probe::find_in_view("Facts of row 1").expect("B's first row");
+    assert!(
+        offset(&mut shell).abs() < 0.5 && view.contains(&first.center()),
+        "B opens at its top: offset {}, first row {first:?} in {view:?}",
+        offset(&mut shell)
+    );
+    shell.click("Find a creature or party member");
+    shell.type_text("wolf");
+    assert!(
+        offset(&mut shell).abs() < 0.5,
+        "typing in B leaves its roster where it is"
+    );
     // The Add column's results (egui's `creature_name_link`, `detail_columns`): a long name
     // ends in `…` inside the list, so its ink stops short of its box's edge; a party copy's
     // word widens its cell and never runs into the HP after it; a list longer than its room

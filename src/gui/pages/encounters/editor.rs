@@ -114,6 +114,7 @@ pub(super) fn render(
     let head = head(&view, (roster_width, content, narrow), focus_name, cx);
     let body: AnyElement = match (roster, add, view.reading) {
         (Some(roster), Some(add), false) => {
+            super::common::scroll_owner(root, false, view.draft.as_u128());
             let roster_scroll = root.pages.encounters.roster_scroll.clone();
             let roster_column = roster_column(root, &view, &roster, owned, !narrow, window, cx);
             let roster_pane = kit::Pane::new(("encounter-roster", view.draft.as_u128() as u64))

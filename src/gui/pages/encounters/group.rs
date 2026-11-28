@@ -77,6 +77,7 @@ pub(super) fn render(
     let body: AnyElement =
         match add {
             Some(add) if !view.reading => {
+                super::common::scroll_owner(root, true, view.id.as_u128());
                 let members = kit::Pane::new(("group-members", view.id.as_u128() as u64))
                     .flush()
                     .scroll(&root.pages.encounters.roster_scroll.clone())
