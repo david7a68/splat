@@ -533,7 +533,7 @@ impl SplatRoot {
     /// these but the menu (`kit::Dialog`); under the close prompt or the copy dialog nothing
     /// else gets it. True when the root took it.
     fn take_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if kit::menu::close_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
+        if kit::menu::escape_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
             cx.notify();
             return true;
         }

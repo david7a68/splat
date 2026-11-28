@@ -7,7 +7,8 @@
 //!
 //! One layer is open at a time. The kit keeps which one in a GPUI global (`OpenPopup`), so a
 //! caller keeps no open flag: a press on the trigger opens or closes it, a press outside closes
-//! it, a choice closes it, and the root's Escape closes it (`close_open_popup`). The layer opens
+//! it, a choice closes it, and the root's Escape closes it (`escape_open_popup`; a layer with
+//! levels of its own closes its inner one first, `on_inner_escape`). The layer opens
 //! under its trigger, or above it when there is more room there, inside the pane or column that
 //! holds the trigger (`kit::layer`); a long one scrolls.
 use super::{OnClick, button::element_name, target, tooltip::tip};
@@ -32,6 +33,9 @@ const DROPDOWN_PADDING: Pixels = px(2.5);
 #[derive(Default)]
 pub struct OpenPopup {
     open: Option<ElementId>,
+    /// What Escape closes first inside the open layer, as the layer last drew it
+    /// (`on_inner_escape`).
+    inner_escape: Option<(ElementId, InnerEscape)>,
     closed: Option<(ElementId, Point<Pixels>)>,
     /// The open layer was drawn from its trigger, in view, in the last frame.
     drawn: bool,
@@ -40,6 +44,9 @@ pub struct OpenPopup {
 }
 
 impl Global for OpenPopup {}
+
+/// One level inside an open layer that Escape closes first; true when it closed one.
+type InnerEscape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 /// As each frame starts (the root calls it): a layer that stayed open but was not drawn in the
 /// last frame closes. Its trigger left the window (a row a reload removed, a form that closed)
@@ -53,6 +60,40 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     }
     popup.drawn = false;
     popup.fresh = false;
+    // The open layer gives its inner Escape again as it draws.
+    popup.inner_escape = None;
+}
+
+/// While the open layer `id` draws: what Escape closes inside it first (a filter menu's open
+/// fact, egui's `menu_submenus`). `escape` returns true when it closed one level, and the layer
+/// stays open; false lets the Escape close the layer (`escape_open_popup`).
+pub fn on_inner_escape(
+    id: &ElementId,
+    escape: impl Fn(&mut Window, &mut App) -> bool + 'static,
+    cx: &mut App,
+) {
+    let popup = cx.default_global::<OpenPopup>();
+    if popup.open.as_ref() == Some(id) {
+        popup.inner_escape = Some((id.clone(), Rc::new(escape)));
+    }
+}
+
+/// The root's Escape: one level inside the open layer (`on_inner_escape`), else the layer
+/// (`close_open_popup`). True when it closed something.
+pub fn escape_open_popup(window: &mut Window, cx: &mut App) -> bool {
+    let inner = cx.try_global::<OpenPopup>().and_then(|popup| {
+        popup
+            .inner_escape
+            .clone()
+            .filter(|(id, _)| popup.open.as_ref() == Some(id))
+    });
+    if let Some((_, escape)) = inner
+        && escape(window, cx)
+    {
+        window.refresh();
+        return true;
+    }
+    close_open_popup(window, cx)
 }
 
 /// The open layer `id` was placed in view in this frame (`kit::layer`).

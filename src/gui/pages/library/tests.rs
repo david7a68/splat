@@ -912,6 +912,31 @@ fn creature_filter() {
     shell.click("Remove filter Habitat: Underdark");
     assert_eq!(list_heading(&mut shell), (None, 336));
 
+    // The facts open again as the DM left them (egui's menu kept them): Type is open.
+    shell.click("Filter creatures");
+    assert!(
+        shell.bounds("Filter Type: Aberration").is_some(),
+        "Type is still open"
+    );
+    // Escape closes one level: the last opened fact, then the next, then the menu.
+    shell.click("Challenge");
+    assert!(shell.bounds("Lowest CR 17").is_some());
+    shell.press("escape");
+    assert!(
+        shell.bounds("Lowest CR 17").is_none() && shell.bounds("Filter Type: Aberration").is_some(),
+        "the first Escape closes Challenge only"
+    );
+    shell.press("escape");
+    assert!(
+        shell.bounds("Filter Type: Aberration").is_none() && shell.bounds("Habitat").is_some(),
+        "the second Escape closes Type, and the menu stays"
+    );
+    shell.press("escape");
+    assert!(
+        shell.bounds("Habitat").is_none(),
+        "the third closes the menu"
+    );
+
     // The challenge: a lowest bound is a chip of its own; a second press removes it.
     shell.click("Filter creatures");
     shell.click("Challenge");
