@@ -349,30 +349,34 @@ fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -
 /// Rows of items in columns (egui's `sheet_columns`): where six tiles fit, three columns two
 /// tiles wide; where three fit, a two-tile column and the rest; else two halves. The items fill
 /// each column in turn, top to bottom.
-fn columns(items: Vec<AnyElement>) -> AnyElement {
+pub(super) fn columns(items: Vec<AnyElement>) -> AnyElement {
     let spans: &[usize] = match tile_columns(ROOM.with(std::cell::Cell::get)) {
         6 => &[2, 2, 2],
         3 => &[2, 1],
         _ => &[1, 1],
     };
+    // One row per line, as egui's `sheet_columns`: a value that wraps pushes its whole line
+    // down, so the next line's cells stay level. Items still fill each column top to bottom.
     let rows = items.len().div_ceil(spans.len());
-    let mut parts: Vec<gpui::Div> = spans
-        .iter()
-        .enumerate()
-        .map(|(at, span)| {
-            let part = div().flex().flex_col().min_w_0().gap(XS);
-            if at + 1 == spans.len() {
-                part.flex_1()
+    let mut items: Vec<Option<AnyElement>> = items.into_iter().map(Some).collect();
+    let lines = (0..rows).map(|line| {
+        let cells = spans.iter().enumerate().map(|(column, span)| {
+            let cell = div().min_w_0();
+            let cell = if column + 1 == spans.len() {
+                cell.flex_1()
             } else {
-                part.flex_none().w((TILE_WIDTH + S) * *span as f32 - S)
-            }
-        })
-        .collect();
-    for (at, item) in items.into_iter().enumerate() {
-        let part = parts.remove(at / rows);
-        parts.insert(at / rows, part.child(item));
-    }
-    measured(div().flex().flex_row().gap(S).children(parts))
+                cell.flex_none().w((TILE_WIDTH + S) * *span as f32 - S)
+            };
+            cell.children(items.get_mut(column * rows + line).and_then(Option::take))
+        });
+        div()
+            .flex()
+            .flex_row()
+            .gap(S)
+            .children(cells.collect::<Vec<_>>())
+    });
+    let lines: Vec<gpui::Div> = lines.collect();
+    measured(div().flex().flex_col().gap(XS).children(lines))
 }
 
 /// A bonus in the numeral type that rolls (or a dash), then its words.

@@ -3,7 +3,7 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
-use gpui::px;
+use gpui::{IntoElement, Styled, px};
 
 fn party(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
@@ -81,6 +81,32 @@ fn list_and_sheet() {
     }
     shell.click("Overview");
     assert_eq!(shell.read(|root| root.pages.party.page), 0);
+    // Review finding 8 (egui's `wrapped_sheet_cells_keep_the_next_pair_on_one_row`): a value
+    // that wraps in the first column pushes its whole line down, so the next pair stays level.
+    let preview: crate::gui::pages::reader::Preview = std::rc::Rc::new(|_, _, _| {
+        let cell = |at: usize, lines: f32| {
+            crate::gui::kit::target(
+                gpui::div().h(crate::gui::theme::L * lines),
+                format!("cell {at}"),
+            )
+            .into_any_element()
+        };
+        super::sheet::columns(vec![cell(0, 3.0), cell(1, 1.0), cell(2, 1.0), cell(3, 1.0)])
+    });
+    shell.update(|root, _, cx| {
+        root.pages.reader.preview = Some(preview);
+        cx.notify();
+    });
+    shell.settle();
+    let cell =
+        |shell: &mut Shell, at: usize| shell.bounds(&format!("cell {at}")).expect("the cell");
+    let cells = [0, 1, 2, 3].map(|at| cell(&mut shell, at));
+    assert_eq!(
+        cells[1].top(),
+        cells[3].top(),
+        "the next pair on one line: {cells:?}"
+    );
+    assert!(cells[1].top() >= cells[0].bottom() && cells[1].top() >= cells[2].bottom());
 }
 
 /// A campaign with no link asks to link it, and the press opens Campaign → Link and folder.
