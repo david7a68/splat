@@ -451,6 +451,29 @@ fn row_words(shell: &mut Shell, name: &str) -> String {
         .unwrap_or_else(|| panic!("no row {name}"))
 }
 
+/// Three reminders on one turn that start with the same words (egui's T20.4, case D).
+const REMINDERS: [&str; 3] = [
+    "Wis save DC 15 (Hold Person) on its turn",
+    "Wis save DC 15 (Hold Person) ends 10 rounds",
+    "Wis save DC 15 (Hold Monster) on its turn",
+];
+
+/// The header's reminders for `current`, where they are laid out, and the words they show:
+/// none when they gave way.
+fn reminders_shown(current: &str) -> Option<(gpui::Bounds<gpui::Pixels>, String)> {
+    let name = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with(&format!("Reminders for {current}")))?;
+    let bounds = crate::gui::kit::probe::find(&name)?;
+    let words = crate::gui::kit::probe::texts()
+        .into_iter()
+        .filter(|(_, seen)| bounds.contains(&seen.center()))
+        .map(|(text, _)| text)
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some((bounds, words))
+}
+
 fn sync_of(shell: &mut Shell, name: &str) -> Option<splat_party::combat_sync::SyncState> {
     shell.read(|root| {
         let run = root.app.encounters.run()?;
@@ -625,11 +648,7 @@ fn run_sync_conflict() {
             .unwrap()
     });
     shell.click(&current);
-    for words in [
-        "Wis save DC 15 (Hold Person) on its turn",
-        "Wis save DC 15 (Hold Person) ends 10 rounds",
-        "Wis save DC 15 (Hold Monster) on its turn",
-    ] {
+    for words in REMINDERS {
         shell.update(|root, _, cx| {
             let run = root.app.encounters.run_mut().unwrap();
             run.run_command(Command::Condition(at, words.to_owned()));
@@ -657,30 +676,78 @@ fn run_sync_conflict() {
         shell.bounds("Review").is_none(),
         "the conflict’s words are its one review link"
     );
-    // The reminders show whole (their words or their count) between the conflict and Undo,
-    // or give way: never cut.
-    if let Some(reminders) = crate::gui::kit::probe::names()
+    // Beside Lookup at 1200 the reminders' count has no room between the conflict and Undo:
+    // they give way, never cut (their room counts the line's gaps).
+    assert!(
+        reminders_shown(&current).is_none(),
+        "the reminders give way where their count does not fit: {:?}",
+        reminders_shown(&current)
+    );
+    shell.capture("run-sync-conflict__09-conflict-and-reminders-beside-lookup__1200x800");
+    // At 1920x1080 the count fits where the whole reminders do not: it shows whole between
+    // the conflict and Undo.
+    let mut wide = Shell::with_size(
+        "run-sync-conflict",
+        Seed::Campaign,
+        size(px(1920.0), px(1080.0)),
+    );
+    signed_in_run(&mut wide);
+    let current = current_name(&mut wide).expect("a turn");
+    wide.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let at = run
+            .state
+            .participants
+            .iter()
+            .position(|p| p.name == current)
+            .unwrap();
+        for words in REMINDERS {
+            run.run_command(Command::Condition(at, words.to_owned()));
+        }
+        root.app
+            .encounters
+            .simulate_sync_conflict("Oren Thistlewick");
+        cx.notify();
+    });
+    wide.settle();
+    let (reminders, words) = reminders_shown(&current).unwrap_or_else(|| {
+        panic!(
+            "the reminders show at 1920: {:?}",
+            crate::gui::kit::probe::names()
+        )
+    });
+    assert_eq!(words, "3", "the count, as the whole reminders do not fit");
+    let conflict = crate::gui::kit::probe::names()
         .into_iter()
-        .find(|name| name.starts_with(&format!("Reminders for {current}")))
-        .and_then(|name| shell.bounds(&name))
-    {
-        let count = shell.update(|_, window, _| {
+        .find(|name| name.starts_with("Sync conflict: Oren"))
+        .and_then(|name| wide.bounds(&name))
+        .expect("the conflict");
+    let undo = wide.bounds("id:run-undo").expect("Undo");
+    let (count, shown) = wide.update(|_, window, _| {
+        (
             super::measure::icon_width(
                 window,
                 crate::gui::theme::Type::Small,
                 crate::gui::icons::PIN,
             ) + crate::gui::theme::XS
-                + super::measure::width(window, crate::gui::theme::Type::Small, "3")
-        });
-        assert!(
-            reminders.left() > conflict.right()
-                && reminders.right() < undo.left()
-                && reminders.size.width >= count,
-            "the reminders {reminders:?} stand whole ({count:?}) between the conflict \
-             {conflict:?} and Undo {undo:?}"
-        );
-    }
-    shell.capture("run-sync-conflict__09-conflict-and-reminders-beside-lookup__1200x800");
+                + super::measure::width(window, crate::gui::theme::Type::Small, "3"),
+            super::measure::width(window, crate::gui::theme::Type::Small, "3"),
+        )
+    });
+    let drawn = wide
+        .texts()
+        .into_iter()
+        .find(|(text, seen)| text == "3" && reminders.contains(&seen.center()))
+        .map(|(_, seen)| seen)
+        .expect("the count's words are laid out in the reminders");
+    assert!(
+        reminders.left() > conflict.right()
+            && reminders.right() < undo.left()
+            && reminders.size.width >= count
+            && drawn.size.width >= shown,
+        "the reminders {reminders:?} (count {drawn:?}) stand whole ({count:?}) between the \
+         conflict {conflict:?} and Undo {undo:?}"
+    );
     // The same panel at 960x640.
     let mut small = Shell::with_size(
         "run-sync-conflict",
