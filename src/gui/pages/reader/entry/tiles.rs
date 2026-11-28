@@ -183,7 +183,10 @@ fn tile(
                         .ty(Type::Strong)
                         .text_color(c.text)
                         .truncate()
-                        .child(view.name.clone()),
+                        .child(kit::words::record(
+                            div().child(view.name.clone()),
+                            view.name.clone(),
+                        )),
                 )
                 .children(
                     view.keys

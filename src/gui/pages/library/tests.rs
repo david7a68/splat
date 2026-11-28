@@ -1432,18 +1432,32 @@ fn package_to_table() {
 /// The words the Library's reader shows for the built-in entry `name`, one part a line, top to
 /// bottom (`Shell::words`, right of the list column), as egui's `reader_text` read them.
 fn reader_text(shell: &mut Shell, name: &str) -> String {
+    reader_words(shell, name)
+        .into_iter()
+        .map(|(words, _)| words)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The words of `reader_text` with their places: only those right of the list column and wholly
+/// inside the window (no dialog or layer is open in these tests).
+fn reader_words(shell: &mut Shell, name: &str) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
     open_found(shell, name);
     let edge = shell
         .bounds("id:library-search")
         .expect("the list column")
         .right();
+    let window = shell.size();
     shell
         .words()
         .into_iter()
-        .filter(|(_, bounds)| bounds.left() >= edge)
-        .map(|(words, _)| words)
-        .collect::<Vec<_>>()
-        .join("\n")
+        .filter(|(_, bounds)| {
+            bounds.left() >= edge
+                && bounds.top() >= px(0.0)
+                && bounds.bottom() <= window.height
+                && bounds.right() <= window.width
+        })
+        .collect()
 }
 
 /// Built-in entries read as egui's Library reader read them: an item's one identity line before
@@ -1470,7 +1484,15 @@ fn builtin_reader_text() {
     );
     let text = reader_text(&mut shell, "Wizard");
     assert!(text.contains("Class features"), "{text}");
-    assert!(text.find("Arcane Recovery").unwrap() < text.find("Signature Spells").unwrap());
+    // The feature links' own lines (after the class table, whose cells name them too).
+    let line = |text: &str, words: &str| {
+        text.split('\n')
+            .collect::<Vec<_>>()
+            .iter()
+            .rposition(|line| *line == words)
+            .unwrap_or_else(|| panic!("no line {words:?}: {text}"))
+    };
+    assert!(line(&text, "Arcane Recovery") < line(&text, "Signature Spells"));
     assert!(text.contains("Wizard Spell List"), "{text}");
     assert!(text.contains("Wizard Progression"), "{text}");
     // The table's own title is its one heading.
@@ -1487,30 +1509,57 @@ fn builtin_reader_text() {
     assert!(text.contains("Primary ability\nStrength"), "{text}");
     assert!(text.contains("Starting equipment"), "{text}");
     assert!(!text.contains("dnd2024:class_features/"), "{text}");
-    assert!(text.find("Rage").unwrap() < text.find("Relentless Rage").unwrap());
+    assert!(line(&text, "Rage") < line(&text, "Relentless Rage"));
     assert_eq!(text.matches("Barbarian Features").count(), 1, "{text}");
     assert!(!text.contains("Class table"), "{text}");
-    let text = reader_text(&mut shell, "Vampire Familiar");
-    assert_eq!(text.matches("65 (10d8 + 20)").count(), 1, "{text}");
-    for expected in [
-        "ARMOR CLASS",
-        "STR",
-        "Vampiric Connection.",
-        // An action is a tile with its name; its rules text is in hover.
-        "Umbral Dagger",
-        "Deathless Agility.",
-        "except from its vampire master",
-    ] {
-        assert!(text.contains(expected), "Missing {expected}: {text}");
-    }
-    for duplicate in [
-        "Creature data",
-        "Abilities data",
-        "Stats data",
-        "MOD SAVE",
-        "AC 15",
-    ] {
-        assert!(!text.contains(duplicate), "{duplicate}: {text}");
+    // The creature at two reader widths, as egui read it at two.
+    for width in [1200.0, 960.0] {
+        let mut shell = Shell::with_size(
+            "library-reader-text",
+            Seed::Empty,
+            size(px(width), px(3000.0)),
+        );
+        library(&mut shell);
+        let words = reader_words(&mut shell, "Vampire Familiar");
+        let text = words
+            .iter()
+            .map(|(words, _)| words.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(text.matches("65 (10d8 + 20)").count(), 1, "{text}");
+        for expected in [
+            "ARMOR CLASS",
+            "STR",
+            "Save +5",
+            "Vampiric Connection.",
+            "Deathless Agility.",
+            "except from its vampire master",
+        ] {
+            assert!(
+                text.contains(expected),
+                "Missing {expected} at {width}: {text}"
+            );
+        }
+        // An action is a tile with its name; its rules text is in hover. The title is the
+        // tile's own words, inside the tile (the Multiattack paragraph names it too).
+        let tile = shell
+            .bounds("Umbral Dagger")
+            .expect("the Umbral Dagger tile");
+        assert!(
+            words
+                .iter()
+                .any(|(words, bounds)| words == "Umbral Dagger" && tile.contains(&bounds.origin)),
+            "the tile shows its title at {width}: {tile:?}"
+        );
+        for duplicate in [
+            "Creature data",
+            "Abilities data",
+            "Stats data",
+            "MOD SAVE",
+            "AC 15",
+        ] {
+            assert!(!text.contains(duplicate), "{duplicate}: {text}");
+        }
     }
     let text = reader_text(&mut shell, "Adult Bronze Dragon");
     assert!(text.contains("Spellcasting."), "{text}");

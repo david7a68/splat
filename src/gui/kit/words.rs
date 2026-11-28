@@ -1,6 +1,11 @@
-//! Tests only: the words the kit's text parts draw, and where, so the harness can read a page as
-//! the DM sees it (`harness::Shell::words`), as egui's tests read the painted text shapes. A part
-//! that draws words itself marks them with [`record`]; in a normal build it does nothing.
+//! Tests only: the words the kit's text parts lay out, and where, so the harness can read a page
+//! (`harness::Shell::words`), as egui's tests read the painted text shapes. A part that draws
+//! words itself marks them with [`record`]; in a normal build it does nothing.
+//!
+//! These are laid-out words, recorded as each part is placed: a scroll pane's clip, a truncated
+//! line and a layer over them (a dialog, the full-size viewer) are not taken into account. A
+//! check about what the DM can see keeps only words inside the window and its pane, with no
+//! layer open, and finds a part's own words inside that part's bounds, not anywhere on the page.
 use gpui::{ParentElement, SharedString};
 
 /// Mark `element`'s words for the harness (see the module's doc).
