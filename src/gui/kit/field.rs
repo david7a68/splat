@@ -47,6 +47,7 @@ pub struct FieldState<S: 'static> {
     /// caret through it while the field itself may be busy (its own change event).
     folding: Rc<std::cell::RefCell<Folding>>,
     /// A link that Ctrl+press found under the pointer, followed if the release is a click there.
+    /// The words changing, focus leaving and the pointer moving past `CLICK_SLOP` drop it.
     pressed: Option<(gpui::Point<gpui::Pixels>, super::markdown::LinkTarget)>,
     /// The field has taken the caller's words once (`follow`).
     shown: bool,
@@ -103,6 +104,8 @@ macro_rules! field_state {
                             this.refold(window, cx);
                         }
                         if matches!(event, InputEvent::Blur) {
+                            // A press belongs to the gesture: focus left (a dialog opened).
+                            this.pressed = None;
                             if let Some(on_blur) = this.on_blur.clone() {
                                 on_blur(window, cx);
                             }
@@ -116,6 +119,7 @@ macro_rules! field_state {
                             return;
                         }
                         this.last = now.clone();
+                        this.pressed = None;
                         this.restyle(&now, window, cx);
                         if let Some(on_change) = this.on_change.clone() {
                             on_change(&now, window, cx);
@@ -150,29 +154,24 @@ macro_rules! field_state {
                 {
                     let mut folding = self.folding.borrow_mut();
                     folding.folds = style.folds;
-                    folding.fold = None;
-                    // New words: a parked selection was in the old ones (the caller places the
-                    // caret again after its write).
-                    folding.parked = None;
+                    folding.key = None;
                 }
                 self.input
                     .update(cx, |input, cx| input.decorate(style.decorations, cx));
                 self.refold(window, cx);
             }
 
-            /// Fold each `splat:` mark off the lines that hold the caret or the selection, and
-            /// open the marks on them; while the field does not have the keyboard, all fold
-            /// (egui's layouter). The fold never moves a byte that callers read: a selection in a
-            /// mark that folds is parked (`parked`) and comes back with the keyboard.
+            /// Fold each `splat:` mark that holds no end of the selection: with the keyboard, the
+            /// marks on the selection's lines stay open too (egui's layouter). The fold never moves
+            /// a selection: when the input refuses the tokens (an extra caret Splat cannot see is
+            /// in a mark), every mark stays open.
             ///
-            /// Cost: a caret move inside the cached line is a compare; a move to another line
-            /// looks the marks up by binary search; only a change of which marks are open rebuilds
-            /// the input's tokens.
+            /// Cost: while the selection's two ends stay on their lines, a compare; else a binary
+            /// search for the open marks, and only a change of them rebuilds the tokens.
             fn refold(&mut self, window: &Window, cx: &mut Context<Self>) {
                 let folding = self.folding.clone();
-                let mut guard = folding.borrow_mut();
-                let f = &mut *guard;
-                if !self.markdown || (f.folds.is_empty() && f.fold.is_some()) {
+                let mut folding = folding.borrow_mut();
+                if !self.markdown || (folding.folds.is_empty() && folding.key.is_some()) {
                     return;
                 }
                 let input = self.input.read(cx);
@@ -183,66 +182,41 @@ macro_rules! field_state {
                 }
                 let focused = input.focus_handle(cx).is_focused(window);
                 let selection = input.selected_range();
-                if let Some(fold) = &f.fold
-                    && fold.focused == focused
-                    && f.parked.is_none()
-                    && fold.lines.as_ref().is_none_or(|lines| {
-                        lines.start <= selection.start && selection.end <= lines.end
-                    })
-                    && (focused || !splits(&f.folds, fold.open.clone(), &selection))
-                {
+                if folding.key.as_ref().is_some_and(|key| {
+                    key.focused == focused
+                        && within(&key.start_line, selection.start)
+                        && within(&key.end_line, selection.end)
+                }) {
                     return;
                 }
-                // The keyboard came back: the parked selection returns, unless the DM pressed
-                // somewhere else meanwhile.
-                let mut selection = selection;
-                if focused && let Some(parked) = f.parked.take() {
-                    if selection == parked.shown {
-                        selection = parked.selection;
-                    }
-                }
-                let lines = focused
-                    .then(|| super::markdown_source::caret_lines(&self.last, selection.clone()));
-                let open = lines.as_ref().map_or(0..0, |lines| {
-                    super::markdown_source::open_marks(&f.folds, lines)
-                });
-                // Without the keyboard every mark folds: a selection in one waits at its start.
-                let mut shown = selection.clone();
-                if !focused && splits(&f.folds, open.clone(), &selection) {
-                    shown = outside(&f.folds, &selection);
-                    let cursor = self.input.read(cx).cursor();
-                    let parked = f.parked.get_or_insert(Parked {
-                        selection: selection.clone(),
-                        cursor,
-                        shown: shown.clone(),
-                    });
-                    parked.shown = shown.clone();
-                }
-                let same = f
-                    .fold
-                    .as_ref()
-                    .is_some_and(|fold| same_open(&fold.open, &open));
-                if !same {
-                    let content = folded_content(&self.last, &f.folds, open.clone());
+                let line = |at| super::markdown_source::caret_lines(&self.last, at..at);
+                let (start_line, end_line) = (line(selection.start), line(selection.end));
+                let folds = &folding.folds;
+                let open: Vec<usize> = if focused {
+                    super::markdown_source::open_marks(folds, &(start_line.start..end_line.end))
+                        .collect()
+                } else {
+                    let mut held: Vec<usize> = [selection.start, selection.end]
+                        .into_iter()
+                        .filter_map(|at| mark_holding(folds, at))
+                        .collect();
+                    held.dedup();
+                    held
+                };
+                let changed = folding.key.as_ref().is_none_or(|key| key.open != open);
+                if changed {
+                    let content = folded_content(&self.last, folds, &open);
+                    let text = self.last.clone();
                     self.input.update(cx, |input, cx| {
-                        // Without the keyboard the selection leaves the marks first, so the
-                        // tokens never split it; with it, the selection's marks are open.
-                        if !focused && input.selected_range() != shown {
-                            input.set_selected_range(shown.clone(), cx);
-                        }
                         if input.fold(content, cx).is_err() {
-                            let _ = input.fold(InputContent::new(input.value()), cx);
+                            let _ = input.fold(InputContent::new(text), cx);
                         }
                     });
                 }
-                if focused && self.input.read(cx).selected_range() != selection {
-                    let exact = selection.clone();
-                    self.input
-                        .update(cx, |input, cx| input.set_selected_range(exact, cx));
-                }
-                f.fold = Some(Fold {
+                folding.key = Some(FoldKey {
                     focused,
-                    lines,
+                    start_line,
+                    end_line,
                     open,
                 });
             }
@@ -267,6 +241,8 @@ macro_rules! field_state {
                 if *value != self.last {
                     let keep = own && self.shown;
                     self.last = value.clone();
+                    // A press belongs to the words it was made on.
+                    self.pressed = None;
                     self.shown = true;
                     let value = value.clone();
                     self.input.update(cx, |input, cx| {
@@ -287,73 +263,47 @@ macro_rules! field_state {
 field_state!(InputState);
 field_state!(TextareaState);
 
-/// The fold of a Markdown source's `splat:` marks (`FieldState::folding`).
+/// The fold of a Markdown source's `splat:` marks (`FieldState::folding`), shared with an
+/// `EditorHandle`, which places the caret while the field may be busy (its own change event).
 #[derive(Default)]
 struct Folding {
     /// The marks, in order (`kit::markdown_source`).
     folds: Vec<Range<usize>>,
-    /// The fold the input holds now; `None` after a change of the words.
-    fold: Option<Fold>,
-    /// The DM's selection while the field does not have the keyboard and that selection is in a
-    /// folded mark: the input's own selection waits at the mark's start (`shown`), and callers
-    /// read this one. The keyboard coming back puts it back.
-    parked: Option<Parked>,
+    /// What the input folds now; `None` after a change of the words or a placed caret.
+    key: Option<FoldKey>,
 }
 
-/// Put the selection at the bytes `range` exactly: the marks on its lines open first, so a
-/// folded mark never pulls the caret to its edge (a caret placed after a program write). Without
-/// the keyboard, `refold` parks it again.
+/// The selection's lines a fold was made for, and the marks it left open.
+struct FoldKey {
+    /// The field had the keyboard.
+    focused: bool,
+    /// The bytes of the line that holds the selection's start, and of the line of its end.
+    start_line: Range<usize>,
+    end_line: Range<usize>,
+    /// The indices of the open marks, in order.
+    open: Vec<usize>,
+}
+
+/// Put the selection at the bytes `range` exactly: no mark is a token while it moves, so none
+/// pulls the caret to its edge (a caret placed after a program write); then `refold` folds every
+/// mark that holds no end of it.
 fn place(
     folding: &std::cell::RefCell<Folding>,
     input: &Entity<TextareaState>,
     range: Range<usize>,
     cx: &mut App,
 ) {
-    let mut guard = folding.borrow_mut();
-    let f = &mut *guard;
-    f.parked = None;
-    if f.folds.is_empty() {
-        drop(guard);
-        input.update(cx, |input, cx| input.set_selected_range(range, cx));
-        return;
-    }
-    let text = input.read(cx).value();
-    let range = range.start.min(text.len())..range.end.min(text.len());
-    let lines = super::markdown_source::caret_lines(&text, range.clone());
-    let open = super::markdown_source::open_marks(&f.folds, &lines);
-    let content = folded_content(&text, &f.folds, open.clone());
+    folding.borrow_mut().key = None;
     input.update(cx, |input, cx| {
-        // No token while the selection moves, then the marks on its lines open.
+        let text = input.value();
         let _ = input.set_tokens(InputContent::new(text), cx);
         input.set_selected_range(range, cx);
-        let _ = input.set_tokens(content, cx);
-    });
-    // Not yet known whether the field has the keyboard: `refold` checks.
-    f.fold = Some(Fold {
-        focused: true,
-        lines: Some(lines),
-        open,
     });
 }
 
-/// What the input folds now.
-struct Fold {
-    /// The field had the keyboard.
-    focused: bool,
-    /// The bytes of the caret's lines, while the field has the keyboard.
-    lines: Option<Range<usize>>,
-    /// The indices of the marks open now (on the caret's lines).
-    open: Range<usize>,
-}
-
-/// A selection kept aside while the input's waits outside a folded mark (`FieldState::parked`).
-struct Parked {
-    /// The DM's selection, in bytes.
-    selection: Range<usize>,
-    /// Its caret end.
-    cursor: usize,
-    /// Where the input's selection waits.
-    shown: Range<usize>,
+/// Whether byte `at` is on the line `line` (its end included).
+fn within(line: &Range<usize>, at: usize) -> bool {
+    line.start <= at && at <= line.end
 }
 
 /// The mark of `folds` (by index) whose inside holds byte `at`, if any. A binary search.
@@ -365,43 +315,22 @@ fn mark_holding(folds: &[Range<usize>], at: usize) -> Option<usize> {
         .map(|_| index)
 }
 
-/// Whether an end of `selection` is inside a mark that folds (one not in `open`).
-fn splits(folds: &[Range<usize>], open: Range<usize>, selection: &Range<usize>) -> bool {
-    [selection.start, selection.end]
-        .into_iter()
-        .any(|at| mark_holding(folds, at).is_some_and(|index| !open.contains(&index)))
-}
-
-/// `selection` with each end inside a mark moved to the mark's start.
-fn outside(folds: &[Range<usize>], selection: &Range<usize>) -> Range<usize> {
-    let out = |at: usize| mark_holding(folds, at).map_or(at, |index| folds[index].start);
-    out(selection.start)..out(selection.end)
-}
-
-/// Two sets of open marks are the same: equal, or both none.
-fn same_open(a: &Range<usize>, b: &Range<usize>) -> bool {
-    a == b || (a.is_empty() && b.is_empty())
-}
-
-/// The words with every mark but the `open` ones as a token. A mark that cannot be a token (its
-/// edge splits a letter) leaves every mark open.
-fn folded_content(text: &SharedString, folds: &[Range<usize>], open: Range<usize>) -> InputContent {
-    let tokens = folds
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !open.contains(index))
-        .map(|(_, range)| {
-            count_fold_visit();
-            let token = InlineToken::new(
-                super::markdown_source::FOLD_TOKEN,
-                text[range.clone()].to_owned(),
-            )
-            .with_label(super::markdown_source::FOLD_MARK);
-            (range.clone(), token)
-        });
+/// The words with every mark but the `open` ones as a token. gpui-base has no batch
+/// constructor: `InputContent::with_token` checks each token's edges from the start of the
+/// words. A mark that cannot be a token (its edge splits a letter) leaves every mark open.
+fn folded_content(text: &SharedString, folds: &[Range<usize>], open: &[usize]) -> InputContent {
     let mut content = InputContent::new(text.clone());
-    for (range, token) in tokens {
-        match content.with_token(range, token) {
+    for (index, range) in folds.iter().enumerate() {
+        if open.binary_search(&index).is_ok() {
+            continue;
+        }
+        count_fold_visit();
+        let token = InlineToken::new(
+            super::markdown_source::FOLD_TOKEN,
+            text[range.clone()].to_owned(),
+        )
+        .with_label(super::markdown_source::FOLD_MARK);
+        match content.with_token(range.clone(), token) {
             Ok(next) => content = next,
             Err(_) => return InputContent::new(text.clone()),
         }
@@ -740,10 +669,7 @@ impl EditorHandle {
     /// folded mark never moves it: while the editor does not have the keyboard and its caret is
     /// in a mark, this is that byte, not where the input waits.
     pub fn caret(&self, cx: &App) -> usize {
-        match &self.2.borrow().parked {
-            Some(parked) => parked.cursor,
-            None => self.1.read(cx).cursor(),
-        }
+        self.1.read(cx).cursor()
     }
 
     /// Put the caret at byte offset `at` (clipped to a character boundary), exactly: a folded
@@ -760,10 +686,7 @@ impl EditorHandle {
     /// The selected bytes (empty at the caret), for a test of where a page put the caret.
     #[cfg(test)]
     pub fn selection(&self, cx: &App) -> std::ops::Range<usize> {
-        match &self.2.borrow().parked {
-            Some(parked) => parked.selection.clone(),
-            None => self.1.read(cx).selected_range(),
-        }
+        self.1.read(cx).selected_range()
     }
 
     /// The byte ranges folded to a mark now (`kit::markdown_source`), for a test.
@@ -854,10 +777,10 @@ impl TextEditor {
         }
     }
 
-    /// With Ctrl held (Cmd on a Mac), a press on a link in the words follows it, as in the
-    /// Reader; a plain press only places the caret (egui's `pressed_note_link`). A web link opens
-    /// the browser, a dice link asks for its roll, a note link opens in Lookup, and a link that
-    /// names nothing in the campaign does nothing. `from` is the note being edited.
+    /// With Ctrl held (Cmd on a Mac), a click on a link in the words follows it (egui's
+    /// `pressed_note_link`): a note link opens in Lookup, a web link in the browser. A link that
+    /// names nothing in the campaign and a dice link do nothing (rolls are made in a reader). A
+    /// plain press only places the caret. `from` is the note being edited.
     pub fn follow_links(mut self, from: Option<uuid::Uuid>) -> Self {
         let on_note = self.links.take().and_then(|links| links.on_note);
         self.links = Some(Links { from, on_note });
@@ -1037,6 +960,20 @@ impl RenderOnce for TextEditor {
                     down.update(cx, |state, _| {
                         state.pressed = link.map(|target| (event.position, target));
                     });
+                })
+                .on_mouse_move({
+                    let state = state.clone();
+                    move |event, _, cx| {
+                        let far = state.read(cx).pressed.as_ref().is_some_and(|(at, _)| {
+                            (event.position.x - at.x)
+                                .abs()
+                                .max((event.position.y - at.y).abs())
+                                > CLICK_SLOP
+                        });
+                        if far {
+                            state.update(cx, |state, _| state.pressed = None);
+                        }
+                    }
                 })
                 .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
                     let Some((at, target)) = up.update(cx, |state, _| state.pressed.take()) else {
@@ -1353,18 +1290,24 @@ mod tests {
         shell.update(|_, window, cx| window.blur(cx));
     }
 
-    /// A `splat:` mark folds while the caret is off its line and opens on it, as egui's did. The
-    /// fold never changes the words, what `on_change` gives, the caret callers read or the Undo
-    /// history: around a program write, a caret placed in a mark, a blur with the caret in a
-    /// mark, a selection across a mark, a delete next to one and a paste of one. The focused
-    /// editor draws its caret in a capture.
+    /// A `splat:` mark folds while the caret is off its line and opens on it, as egui's did, and
+    /// a mark that holds an end of the selection stays open with or without the keyboard: the
+    /// fold never moves a selection. It never changes the words, what `on_change` gives, the
+    /// caret callers read or the Undo history: around a blur in a mark, a program write and a
+    /// caret placed in a mark, a selection across a mark (collapsed, then deleted), a delete next
+    /// to a mark, a paste of a mark and a reload of shorter Unicode words. The focused editor
+    /// draws its caret in a capture.
     #[test]
     fn a_splat_mark_folds_off_the_carets_line_and_the_caret_shows() {
         let mut shell = Shell::new("gpui-source-fold", Seed::Campaign);
-        let text = format!("\nThe road east.\n{MARK}\nWolves at dusk.\n");
+        let other = MARK.replace("j-1", "j-2");
+        let text = format!("\nThe road east.\n{MARK}\nWolves at dusk.\n{other}\n");
         let editor = show(&mut shell, &text, false, true);
         let start = text.find(MARK).unwrap();
         let mark = start..start + MARK.len();
+        let second = text.find(&other).unwrap();
+        let mark2 = second..second + other.len();
+        let both = vec![mark.clone(), mark2.clone()];
         // The caret is drawn in an editor the program gave the keyboard as it made it: the window
         // has the keyboard, and the caret does not blink (`docs/design-system.md`, Motion). Half
         // a second on, a blinking caret would be in its hidden half. On the empty first line only
@@ -1383,66 +1326,73 @@ mod tests {
             (-1..=1).any(|dx| at(x + dx as f32, y) != well),
             "a caret is drawn at {caret:?}"
         );
-        assert_eq!(
-            editor.folded(&mut shell),
-            vec![mark.clone()],
-            "off its line"
-        );
+        assert_eq!(editor.folded(&mut shell), both, "off their lines");
         // Down onto the mark's line: it opens, letter by letter.
         shell.press("down down");
-        assert!(editor.folded(&mut shell).is_empty(), "on its line it opens");
-        shell.press("down");
         assert_eq!(
             editor.folded(&mut shell),
-            vec![mark.clone()],
-            "and folds after"
+            vec![mark2.clone()],
+            "on its line it opens"
         );
+        shell.press("down");
+        assert_eq!(editor.folded(&mut shell), both, "and folds after");
         // Words typed elsewhere keep the mark whole, and it stays folded.
         shell.type_text("Grey ");
-        let text = format!("\nThe road east.\n{MARK}\nGrey Wolves at dusk.\n");
+        let text = format!("\nThe road east.\n{MARK}\nGrey Wolves at dusk.\n{other}\n");
+        let mark2 = mark2.start + 5..mark2.end + 5;
+        let both = vec![mark.clone(), mark2.clone()];
         editor.agree(&mut shell, &text, "typing");
-        assert_eq!(editor.folded(&mut shell), vec![mark.clone()]);
+        assert_eq!(editor.folded(&mut shell), both);
         shell.capture("gpui-source-fold__01-caret-off-the-mark__1200x800");
 
-        // A blur with the caret inside the open mark: the mark folds, and the caret callers read
-        // stays on its byte; the keyboard coming back puts the input's caret there too.
+        // A backward selection inside the open mark, then a blur: the mark that holds the
+        // selection stays open and the other folds; the selection, its direction and the caret do
+        // not move; typing after the keyboard comes back replaces exactly that selection.
         let inside = start + 24;
-        editor.set_caret(&mut shell, inside);
-        assert!(
-            editor.folded(&mut shell).is_empty(),
-            "the caret's mark is open"
+        editor.set_caret(&mut shell, inside + 2);
+        shell.press("shift-left shift-left");
+        let backward = inside..inside + 2;
+        assert_eq!(
+            editor.read(&mut shell).2,
+            inside,
+            "the caret is the selection's start"
         );
         blur(&mut shell);
-        let (folded, words, caret, _) = editor.read(&mut shell);
+        let (folded, words, caret, selection) = editor.read(&mut shell);
         assert_eq!(
             folded,
-            vec![mark.clone()],
-            "without the keyboard the mark folds"
+            vec![mark2.clone()],
+            "the held mark stays open, the other folds"
         );
         assert_eq!(words, text, "the fold keeps every byte");
-        assert_eq!(caret, inside, "the caret callers read stays in the mark");
+        assert_eq!(
+            (caret, selection),
+            (inside, backward.clone()),
+            "nothing moved"
+        );
         editor.focus(&mut shell);
-        let (folded, _, caret, selection) = editor.read(&mut shell);
-        assert!(folded.is_empty(), "the keyboard back: its mark opens");
-        assert_eq!((caret, selection), (inside, inside..inside));
-        // A selection that ends in the mark, blurred and back, keeps both ends.
-        let across = start - 5..start + 10;
-        editor.select(&mut shell, across.clone());
-        blur(&mut shell);
-        assert_eq!(editor.read(&mut shell).3, across, "parked whole");
-        editor.focus(&mut shell);
-        assert_eq!(editor.read(&mut shell).3, across, "back whole");
+        assert_eq!(editor.read(&mut shell).2, inside, "the direction stays");
+        shell.type_text("Q");
+        let typed = format!("{}Q{}", &text[..inside], &text[inside + 2..]);
+        editor.agree(&mut shell, &typed, "typing over the kept selection");
+        shell.press("secondary-z");
+        editor.agree(&mut shell, &text, "Undo gave the two letters back");
 
         // A program write while the editor lacks the keyboard, then a caret placed in a mark (the
-        // Notes panel puts a letter at its saved caret): the caret lands on that byte, and the
-        // next letter goes there; Ctrl+Z takes back the letter, then the write.
+        // Notes panel puts a letter at its saved caret): the caret lands on that byte and its
+        // mark stays open; the next letter goes there; Undo takes back the letter, then the write.
         blur(&mut shell);
         let written = format!("{text}Ash.\n");
         editor.write(&mut shell, &written);
         editor.agree(&mut shell, &written, "a program write");
-        assert_eq!(editor.folded(&mut shell), vec![mark.clone()]);
+        assert_eq!(editor.folded(&mut shell), both);
         editor.set_caret(&mut shell, inside);
         assert_eq!(editor.read(&mut shell).2, inside, "placed exactly");
+        assert_eq!(
+            editor.folded(&mut shell),
+            vec![mark2.clone()],
+            "its mark opens"
+        );
         let part = start + 4..start + 9;
         editor.select(&mut shell, part.clone());
         assert_eq!(
@@ -1461,26 +1411,39 @@ mod tests {
         let typed = format!("{}Q{}", &written[..inside], &written[inside..]);
         editor.agree(&mut shell, &typed, "a letter at the placed caret");
         assert_eq!(editor.read(&mut shell).2, inside + 1);
-        shell.press("ctrl-z");
-        editor.agree(&mut shell, &written, "Ctrl+Z took the letter");
-        shell.press("ctrl-z");
-        editor.agree(&mut shell, &text, "Ctrl+Z took the write");
+        shell.press("secondary-z");
+        editor.agree(&mut shell, &written, "Undo took the letter");
+        shell.press("secondary-z");
+        editor.agree(&mut shell, &text, "Undo took the write");
 
-        // A selection across the mark's line and a delete of it: the words lose exactly those
-        // bytes, and Ctrl+Z gives them back.
+        // A selection across the mark's line opens it; collapsed to its end (another line), the
+        // mark folds again; selected again and deleted, the words lose exactly those bytes.
         let line_start = text.find("The road").unwrap() + 4;
         let after = text.find("Grey").unwrap() + 2;
         editor.select(&mut shell, line_start..after);
-        assert!(
-            editor.folded(&mut shell).is_empty(),
+        assert_eq!(
+            editor.folded(&mut shell),
+            vec![mark2.clone()],
             "the selected lines' mark is open"
         );
+        shell.press("right");
+        assert_eq!(
+            editor.read(&mut shell).3,
+            after..after,
+            "collapsed to its end"
+        );
+        assert_eq!(
+            editor.folded(&mut shell),
+            both,
+            "the mark off the caret's line folds again"
+        );
+        editor.select(&mut shell, line_start..after);
         shell.press("backspace");
         let cut = format!("{}{}", &text[..line_start], &text[after..]);
         editor.agree(&mut shell, &cut, "a selection across a mark, deleted");
         assert_eq!(editor.read(&mut shell).2, line_start);
-        shell.press("ctrl-z");
-        editor.agree(&mut shell, &text, "Ctrl+Z gave the mark back");
+        shell.press("secondary-z");
+        editor.agree(&mut shell, &text, "Undo gave the mark back");
 
         // A delete next to the mark: Backspace at the start of the next line joins the lines.
         editor.set_caret(&mut shell, mark.end + 1);
@@ -1488,8 +1451,8 @@ mod tests {
         let joined = format!("{}{}", &text[..mark.end], &text[mark.end + 1..]);
         editor.agree(&mut shell, &joined, "a delete next to a mark");
         assert_eq!(editor.read(&mut shell).2, mark.end);
-        shell.press("ctrl-z");
-        editor.agree(&mut shell, &text, "Ctrl+Z split them again");
+        shell.press("secondary-z");
+        editor.agree(&mut shell, &text, "Undo split them again");
 
         // A paste of a mark on the first line: it stays whole, and folds once the caret leaves.
         editor.set_caret(&mut shell, 0);
@@ -1498,27 +1461,44 @@ mod tests {
         editor.agree(&mut shell, &pasted, "a pasted mark");
         assert_eq!(editor.read(&mut shell).2, MARK.len());
         shell.press("down");
-        let second = text.find(MARK).unwrap() + MARK.len();
+        let n = MARK.len();
         assert_eq!(
             editor.folded(&mut shell),
-            vec![0..MARK.len(), second..second + MARK.len()],
+            vec![
+                0..n,
+                mark.start + n..mark.end + n,
+                mark2.start + n..mark2.end + n
+            ],
             "the pasted mark folds off its line"
         );
-        shell.press("ctrl-z");
-        editor.agree(&mut shell, &text, "Ctrl+Z took the paste");
+        shell.press("secondary-z");
+        editor.agree(&mut shell, &text, "Undo took the paste");
+
+        // Shorter Unicode words from elsewhere (a reload): the caret is in the new words, on a
+        // letter's edge, and their mark folds off its line.
+        let reload = format!("Ünïcödé\n{MARK}\n");
+        let (handle, model, words) = (editor.handle.clone(), editor.model.clone(), reload.clone());
+        shell.update(move |_, window, cx| {
+            *model.borrow_mut() = words.clone();
+            handle.show_other_words(words, window, cx);
+        });
+        editor.agree(&mut shell, &reload, "a reload");
+        let (folded, _, caret, _) = editor.read(&mut shell);
+        assert!(
+            caret <= reload.len() && reload.is_char_boundary(caret),
+            "caret {caret}"
+        );
+        let at = reload.find(MARK).unwrap();
+        assert_eq!(folded, vec![at..at + MARK.len()]);
     }
 
-    /// Nothing that grows with the note runs on a caret move inside a line or on a repaint: the
-    /// fold visits no mark then. Moving to another line looks the marks up and visits none unless
-    /// which marks are open changes.
+    /// Splat's own fold work does not grow with the note on a caret move inside a line, on a
+    /// repaint or on a move between lines with no mark: it visits no mark then. (gpui-base checks
+    /// every token on each layout itself: `fold_frame_cost_report` measures that.)
     #[test]
     fn a_caret_move_in_a_line_visits_no_mark() {
         let mut shell = Shell::new("gpui-source-fold-cost", Seed::Campaign);
-        let mut text = String::from("Words on the first line.\nWords on the second line.\n");
-        for _ in 0..200 {
-            text.push_str(MARK);
-            text.push('\n');
-        }
+        let text = marked_note(200);
         let editor = show(&mut shell, &text, false, true);
         assert_eq!(editor.folded(&mut shell).len(), 200, "all folded");
         let visits = || FOLD_VISITS.with(|visits| visits.get());
@@ -1526,7 +1506,7 @@ mod tests {
         shell.press("right right right");
         assert_eq!(visits() - before, 0, "moves inside a line");
         shell.update(|_, _, cx| cx.refresh_windows());
-        assert_eq!(visits() - before, 0, "a repaint");
+        assert_eq!(visits() - before, 0, "Splat's fold on a repaint");
         shell.press("down");
         assert_eq!(visits() - before, 0, "a move to a line with no mark");
         shell.press("down");
@@ -1535,6 +1515,31 @@ mod tests {
             199,
             "onto a mark's line: the others fold once"
         );
+    }
+
+    /// Two plain lines, then `marks` lines of one mark each.
+    fn marked_note(marks: usize) -> String {
+        let mut text = String::from("Words on the first line.\nWords on the second line.\n");
+        for _ in 0..marks {
+            text.push_str(MARK);
+            text.push('\n');
+        }
+        text
+    }
+
+    /// The time of an unchanged frame with 1 and with 200 folded marks below the view: gpui-base
+    /// checks every token's width on each layout (`measure_tokens`), a known limit
+    /// (`docs/design-system.md`, Editor). Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing report, not a check"]
+    fn fold_frame_cost_report() {
+        let mut costs = Vec::new();
+        for marks in [1, 200] {
+            let mut shell = Shell::new("gpui-source-fold-time", Seed::Campaign);
+            show(&mut shell, &marked_note(marks), false, true);
+            costs.push((marks, shell.frame_cost(200)));
+        }
+        println!("fold frame cost: {costs:?}");
     }
 
     /// A click with Ctrl (Cmd on a Mac) on a link in the words follows it, as egui's editor did; a
@@ -1588,6 +1593,25 @@ mod tests {
             !open(&mut shell),
             "a drag that ends on a link follows nothing"
         );
+        // A press belongs to the words and the gesture it was made on: the words changing, the
+        // keyboard leaving (a dialog opened) and a move past the click's room each end it, so the
+        // release follows nothing.
+        use crate::gui::harness::MouseInput::{Down, Move, Up};
+        shell.mouse(Down, home, key);
+        let changed = format!("{text}!");
+        editor.write(&mut shell, &changed);
+        shell.mouse(Up, home, key);
+        assert!(!open(&mut shell), "the words changed under the press");
+        shell.mouse(Down, home, key);
+        blur(&mut shell);
+        editor.focus(&mut shell);
+        shell.mouse(Up, home, key);
+        assert!(!open(&mut shell), "the keyboard left during the press");
+        shell.mouse(Down, home, key);
+        shell.mouse(Move, point(home.x + px(40.0), home.y), key);
+        shell.mouse(Move, home, key);
+        shell.mouse(Up, home, key);
+        assert!(!open(&mut shell), "the pointer went away and came back");
         // A dice link: no roll, so another reader's result stays its own.
         shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Mechanics"));
         let lift = place(&mut shell, "+6");
@@ -1599,7 +1623,7 @@ mod tests {
         assert!(open(&mut shell), "Ctrl+click opened the note in Lookup");
         assert_eq!(
             *editor.model.borrow(),
-            text,
+            changed,
             "following a link changed no word"
         );
     }

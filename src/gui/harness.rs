@@ -24,6 +24,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A part of a left-button press (`Shell::mouse`).
+#[derive(Clone, Copy)]
+pub(crate) enum MouseInput {
+    Down,
+    Move,
+    Up,
+}
+
 /// The app in a headless window.
 pub(crate) struct Shell {
     cx: HeadlessAppContext,
@@ -322,6 +330,38 @@ impl Shell {
                 .expect("the window");
             self.settle();
         }
+    }
+
+    /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
+    /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), or the button comes
+    /// up at `at` (`Up`). A test splits a click this way to change things between its parts.
+    pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
+        let input = match part {
+            MouseInput::Down => PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            MouseInput::Move => PlatformInput::MouseMove(MouseMoveEvent {
+                position: at,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            MouseInput::Up => PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers,
+                click_count: 1,
+            }),
+        };
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(input, cx);
+            })
+            .expect("the window");
+        self.settle();
     }
 
     /// Let go of the left button at `at` (the end of `hold_and_move`), then settle.
