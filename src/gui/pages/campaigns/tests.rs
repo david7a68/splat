@@ -418,7 +418,7 @@ fn packages_review_and_apply() {
     shell.click("Reload from disk");
     content_loaded(&mut shell);
     assert!(
-        shell.read(|root| root.app.campaign_content.review().is_none()),
+        shell.update(|root, _, _| root.app.campaign_content.review().is_none()),
         "no list before a check"
     );
     shell.update(|root, _, _| {
@@ -427,14 +427,15 @@ fn packages_review_and_apply() {
     });
     checked(&mut shell);
     let review = |shell: &mut Shell| {
-        shell.read(|root| match root.app.campaign_content.review() {
+        shell.update(|root, _, _| match root.app.campaign_content.review() {
             Some(crate::campaign_content::view::Review::List {
                 rows,
                 apply,
                 refusal,
             }) => (
-                rows.into_iter()
-                    .map(|row| (row.words, row.blocked, row.chosen))
+                rows.rows
+                    .iter()
+                    .map(|row| (row.words.clone(), row.blocked.clone(), row.chosen))
                     .collect::<Vec<_>>(),
                 apply,
                 refusal,
@@ -594,6 +595,42 @@ fn packages_review_and_apply() {
         "{footer:?}"
     );
     shell.capture("campaign-content__20-package-change-applied__1200x800");
+    // Review finding 7: a long review is worded once, not on each redraw, and builds only the
+    // rows in view; a tick words it again and changes the count.
+    for at in 0..16 {
+        let path = format!("Campaign Package/Items/Spare Rod {at:02}.md");
+        std::fs::write(
+            active.path.join(&path),
+            generated_note(
+                &path,
+                uuid::Uuid::from_u128(0x5000 + at),
+                &format!("Spare Rod {at:02}"),
+                personal,
+            ),
+        )
+        .unwrap();
+    }
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    let (rows, apply, _) = review(&mut shell);
+    assert_eq!((rows.len(), apply.as_str()), (17, "Apply 16 changes"));
+    let wordings = || crate::campaign_content::view::REVIEW_WORDINGS.with(std::cell::Cell::get);
+    let built = || super::packages::REVIEW_ROWS_BUILT.with(std::cell::Cell::get);
+    let (worded, made) = (wordings(), built());
+    shell.frame_cost(5);
+    assert_eq!(wordings(), worded, "quiet frames word no row");
+    let per_frame = (built() - made) / 5;
+    assert!(
+        per_frame > 0 && per_frame < rows.len(),
+        "a frame builds only the rows in view: {per_frame} of {}",
+        rows.len()
+    );
+    shell.click("Spare Rod 00 (item): remove; no current entry uses it");
+    assert_eq!(review(&mut shell).1, "Apply 15 changes");
+    assert_eq!(wordings(), worded + 1, "the tick words the rows once");
     // Review finding 4: with nothing unsaved, a close during an Apply waits for its writes,
     // then the window closes.
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));

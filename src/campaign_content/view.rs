@@ -105,12 +105,25 @@ pub enum Review {
     Applying,
     /// The changes, and `Apply N changes` with its refusal.
     List {
-        rows: Vec<ReviewRow>,
+        rows: std::sync::Arc<ReviewRows>,
         /// `Apply 1 change`, `Apply 2 changes`.
         apply: String,
         /// Why Apply cannot run now.
         refusal: Option<&'static str>,
     },
+}
+
+/// The review's rows, worded once for the proposals and ticks they were made from, and how many
+/// are ticked.
+pub struct ReviewRows {
+    pub rows: Vec<ReviewRow>,
+    pub chosen: usize,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How often the review's rows were worded (tests).
+    pub static REVIEW_WORDINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// One change the check found.
@@ -1018,36 +1031,46 @@ impl CampaignContent {
     }
 
     /// The changes to review, while there are any or an Apply runs.
-    pub fn review(&self) -> Option<Review> {
-        let reconcile = &self.reconcile;
-        if reconcile.applying {
+    pub fn review(&mut self) -> Option<Review> {
+        if self.reconcile.applying {
             return Some(Review::Applying);
         }
-        if reconcile.proposals.is_empty() {
+        if self.reconcile.proposals.is_empty() {
             return None;
         }
+        let reconcile = &mut self.reconcile;
         let rows = reconcile
-            .proposals
-            .iter()
-            .map(|proposal| ReviewRow {
-                key: proposal.key.clone(),
-                words: format!(
-                    "{} ({}): {}",
-                    proposal.name,
-                    proposal.kind,
-                    match &proposal.change {
-                        Move::ToPackage(package) => format!("move to {package}"),
-                        Move::ToCampaign =>
-                            "move back to the campaign package; its package is no longer enabled"
-                                .to_owned(),
-                        Move::Forget => "remove; no current entry uses it".to_owned(),
-                    }
-                ),
-                blocked: proposal.blocked.clone(),
-                chosen: proposal.blocked.is_none() && !reconcile.declined.contains(&proposal.key),
+            .rows
+            .get_or_insert_with(|| {
+                #[cfg(any(test, feature = "test-support"))]
+                REVIEW_WORDINGS.with(|count| count.set(count.get() + 1));
+                let rows = reconcile
+                    .proposals
+                    .iter()
+                    .map(|proposal| ReviewRow {
+                        key: proposal.key.clone(),
+                        words: format!(
+                            "{} ({}): {}",
+                            proposal.name,
+                            proposal.kind,
+                            match &proposal.change {
+                                Move::ToPackage(package) => format!("move to {package}"),
+                                Move::ToCampaign =>
+                                    "move back to the campaign package; its package is no longer enabled"
+                                        .to_owned(),
+                                Move::Forget => "remove; no current entry uses it".to_owned(),
+                            }
+                        ),
+                        blocked: proposal.blocked.clone(),
+                        chosen: proposal.blocked.is_none()
+                            && !reconcile.declined.contains(&proposal.key),
+                    })
+                    .collect::<Vec<_>>();
+                let chosen = rows.iter().filter(|row| row.chosen).count();
+                std::sync::Arc::new(ReviewRows { rows, chosen })
             })
-            .collect::<Vec<_>>();
-        let count = rows.iter().filter(|row| row.chosen).count();
+            .clone();
+        let count = rows.chosen;
         let refusal = if self.selections_unsaved() {
             Some("Save or discard your selection changes first.")
         } else if count == 0 {
@@ -1069,6 +1092,7 @@ impl CampaignContent {
 
     /// The DM ticks or unticks a change to review.
     pub fn choose_change(&mut self, key: &str, chosen: bool) {
+        self.reconcile.rows = None;
         if chosen {
             self.reconcile.declined.remove(key);
         } else {

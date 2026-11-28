@@ -414,6 +414,46 @@ fn save_bar(
     column.into_any_element()
 }
 
+/// The most rows the review shows whole; a longer one builds only the rows in view.
+const SHORT_REVIEW: usize = 6;
+
+#[cfg(test)]
+thread_local! {
+    /// How many review rows were built (tests).
+    pub(super) static REVIEW_ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One row of the review: a box for a change that can apply, or its words and why it cannot.
+fn review_row(
+    rows: &crate::campaign_content::view::ReviewRows,
+    at: usize,
+    entity: &gpui::Entity<SplatRoot>,
+) -> AnyElement {
+    #[cfg(test)]
+    REVIEW_ROWS_BUILT.with(|built| built.set(built.get() + 1));
+    let row = &rows.rows[at];
+    let element = match &row.blocked {
+        Some(reason) => kit::text(
+            Type::Small,
+            colors().muted,
+            format!("{}. Not available: {reason}", row.words),
+        )
+        .into_any_element(),
+        None => {
+            let (key, chosen, entity) = (row.key.clone(), row.chosen, entity.clone());
+            Checkbox::new(("content-review", at), row.words.clone(), chosen)
+                .on_click(move |_, _, cx| {
+                    entity.update(cx, |root, cx| {
+                        root.app.campaign_content.choose_change(&key, !chosen);
+                        cx.notify();
+                    });
+                })
+                .into_any_element()
+        }
+    };
+    div().pb(XS).child(element).into_any_element()
+}
+
 /// `Campaign package: changes to review` (`reconcile_section`): each change the check found, a box
 /// to tick it (or why it is not available), and `Apply N changes`. Nothing moves until the DM
 /// applies; while the Apply runs, its progress stands in their place.
@@ -446,26 +486,48 @@ fn review(
             refusal,
         } => (rows, apply, refusal),
     };
-    let mut list = div().flex().flex_col().gap(XS);
-    for (at, row) in rows.into_iter().enumerate() {
-        list = list.child(match row.blocked {
-            Some(reason) => kit::text(
-                Type::Small,
-                c.muted,
-                format!("{}. Not available: {reason}", row.words),
-            )
-            .into_any_element(),
-            None => {
-                let (key, chosen) = (row.key, row.chosen);
-                Checkbox::new(("content-review", at), row.words, chosen)
-                    .on_click(cx.listener(move |root, _, _, cx| {
-                        root.app.campaign_content.choose_change(&key, !chosen);
-                        cx.notify();
-                    }))
-                    .into_any_element()
+    // A short review shows every row; a long one builds only the rows in view, at their own
+    // heights, in a list as high as the short one may grow.
+    let entity = cx.entity();
+    let list = if rows.rows.len() <= SHORT_REVIEW {
+        div()
+            .flex()
+            .flex_col()
+            .children((0..rows.rows.len()).map(|at| review_row(&rows, at, &entity)))
+            .into_any_element()
+    } else {
+        // A tick words the rows again but moves none: the list and its scroll stay.
+        let same = |made: &crate::campaign_content::view::ReviewRows| {
+            std::ptr::eq(made, &*rows)
+                || (made.rows.len() == rows.rows.len()
+                    && made
+                        .rows
+                        .iter()
+                        .zip(&rows.rows)
+                        .all(|(a, b)| a.key == b.key && a.blocked == b.blocked))
+        };
+        let state = match &mut root.pages.campaigns.review_list {
+            Some((made, state)) if same(made) => {
+                *made = rows.clone();
+                state.clone()
             }
-        });
-    }
+            _ => {
+                let state =
+                    gpui::ListState::new(rows.rows.len(), gpui::ListAlignment::Top, px(110.0));
+                root.pages.campaigns.review_list = Some((rows.clone(), state.clone()));
+                state
+            }
+        };
+        let shown = rows.clone();
+        div()
+            .h(px(220.0))
+            .child(kit::virtual_list::measured_column(
+                "content-review-rows",
+                &state,
+                move |at, _, _| review_row(&shown, at, &entity),
+            ))
+            .into_any_element()
+    };
     let applied = active.clone();
     Some(
         div()

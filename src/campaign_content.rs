@@ -160,6 +160,9 @@ struct Reconcile {
     /// Proposals that the DM unticked.
     declined: BTreeSet<String>,
     error: Option<String>,
+    /// The review's rows as last made (`view::review`), until the proposals or the ticks
+    /// change: a redraw does not word them again.
+    rows: Option<std::sync::Arc<view::ReviewRows>>,
 }
 
 /// The error that says Campaign.md is missing, as `Campaigns` words it.
@@ -985,6 +988,7 @@ impl CampaignContent {
         if self.reconcile.campaign != owner {
             self.reconcile.proposals.clear();
             self.reconcile.declined.clear();
+            self.reconcile.rows = None;
             self.reconcile.error = None;
             self.reconcile.checked_at = None;
         }
@@ -1051,6 +1055,7 @@ impl CampaignContent {
         match checked.proposals {
             Ok(proposals) => {
                 self.reconcile.proposals = proposals;
+                self.reconcile.rows = None;
             }
             Err(error) => self.reconcile.error = Some(error),
         }

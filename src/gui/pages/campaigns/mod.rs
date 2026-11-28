@@ -18,6 +18,11 @@ pub struct State {
     /// flags come or go, it starts again open with flags, else closed; a change of count keeps
     /// the DM's choice (egui's `default_open`, its state keyed by the flags' presence).
     pub(crate) issues_open: Option<(bool, bool)>,
+    /// The long review's list, with the rows it was made for (`packages::review`).
+    pub(crate) review_list: Option<(
+        std::sync::Arc<crate::campaign_content::view::ReviewRows>,
+        gpui::ListState,
+    )>,
     /// The repairs whose editor is open, by their files.
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
     /// Packages' keyboard focus, so Ctrl+S reaches the tab while nothing else holds the
