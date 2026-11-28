@@ -280,7 +280,7 @@ fn run_rolls() {
     shell.right_click(&bite);
     let splitter = shell
         .bounds("Resize fight panel column")
-        .expect("the panel's splitter");
+        .expect("the panel’s splitter");
     let heading = shell
         .texts()
         .into_iter()
@@ -1373,7 +1373,7 @@ fn npc_in_encounter() {
     let action = shell.bounds("Edit encounter").expect("Edit encounter");
     let splitter = shell
         .bounds("Resize fight panel column")
-        .expect("the panel's splitter");
+        .expect("the panel’s splitter");
     assert!(
         action.left() >= splitter.right(),
         "Edit encounter {action:?} starts right of the splitter {splitter:?}"

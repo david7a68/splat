@@ -1718,7 +1718,7 @@ fn prep_to_table() {
     assert_eq!(panel, crate::encounter_run::Panel::Record);
     assert_eq!(selected, "Brannoch Vale");
     let (bonus, view) = crate::gui::kit::probe::find_in_view("Initiative bonus")
-        .expect("the Correct tab's initiative bonus");
+        .expect("the Correct tab’s initiative bonus");
     assert!(
         view.contains(&bonus.center()),
         "the initiative bonus {bonus:?} is in view {view:?}"

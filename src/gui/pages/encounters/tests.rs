@@ -569,19 +569,22 @@ fn the_editors_at_the_smallest_window() {
         });
     }
     shell.settle();
-    let edit = crate::gui::kit::probe::names()
-        .into_iter()
-        .filter(|name| name.starts_with("id:roster-edit:"))
-        .last()
-        .expect("the last row's Edit");
-    let key = edit.trim_start_matches("id:roster-edit:").to_owned();
-    shell.click(&edit);
+    // The last row of the roster, by its key.
+    let key = shell.update(|root, _, _| {
+        let ctx = root.ctx.clone();
+        root.app
+            .encounters
+            .roster_view(&ctx, &root.app.party, false)
+            .and_then(|roster| roster.rows.last().map(|row| row.key.clone()))
+            .expect("the roster’s last row")
+    });
+    shell.click(&format!("id:roster-edit:{key}"));
     let side = format!("id:roster-side:{key}");
     let (field, view) =
-        crate::gui::kit::probe::find_in_view(&side).expect("the opened form's first field");
+        crate::gui::kit::probe::find_in_view(&side).expect("the opened form’s first field");
     assert!(
         field.top() >= view.top() && field.bottom() <= view.bottom(),
-        "the opened form's first field {field:?} is whole in the roster's view {view:?}"
+        "the opened form’s first field {field:?} is whole in the roster’s view {view:?}"
     );
     // The Add column's results (egui's `creature_name_link`, `detail_columns`): a long name
     // ends in `…` inside the list, so its ink stops short of its box's edge; a party copy's
@@ -604,7 +607,7 @@ fn the_editors_at_the_smallest_window() {
     shell.click("Find a creature or party member");
     shell.press("ctrl-a");
     shell.type_text("barrow");
-    let name = shell.bounds(LONG).expect("the long name's result");
+    let name = shell.bounds(LONG).expect("the long name’s result");
     let picture = shell.screenshot();
     let window = shell.size().width;
     let scale = picture.width() as f32 / f32::from(window);
@@ -626,7 +629,7 @@ fn the_editors_at_the_smallest_window() {
         .expect("the name is drawn");
     assert!(
         last + at(px(3.0)) < at(name.right()),
-        "the long name's ink ends at {last}, at its box's edge {}: cut, not ended in …",
+        "the long name’s ink ends at {last}, at its box’s edge {}: cut, not ended in …",
         at(name.right())
     );
     // An empty lane here: one result.
@@ -676,7 +679,7 @@ fn the_editors_at_the_smallest_window() {
                 .y,
         )
     });
-    assert!(end > 1.0, "the results run past the list's foot: {end}");
+    assert!(end > 1.0, "the results run past the list’s foot: {end}");
     assert_ne!(
         lane(&mut shell),
         empty,
