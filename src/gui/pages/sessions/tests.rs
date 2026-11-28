@@ -2690,6 +2690,26 @@ fn note_frame_keeps_its_dragged_width() {
         (f32::from(editor.size.width - narrower.size.width) - 80.0).abs() <= 2.0,
         "the editor follows the drag: {editor:?}, then {narrower:?}"
     );
+    // The title line's controls end where the note does (egui: the session's content edge).
+    let record_ends_at_note = |shell: &mut Shell| {
+        let record = shell.bounds("Record this session").expect("Record");
+        let note = shell.bounds("Note text").expect("the note’s editor");
+        (record.right() - note.right()).abs() <= px(2.0)
+    };
+    assert!(
+        record_ends_at_note(&mut shell),
+        "Record follows the dragged note"
+    );
+    // The Notes panel beside another page keeps its own width: the page's drag is not its.
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    let panel = shell.bounds("Note text").expect("the panel’s editor");
+    assert!(
+        panel.size.width > narrower.size.width + px(40.0),
+        "the panel’s editor {panel:?} is not held to the page note’s {narrower:?}"
+    );
+    shell.press("ctrl-j");
+    shell.click("Session");
     let mut shell = shell.reopen("session-note-frame");
     assert_eq!(
         kept(&mut shell),
@@ -2711,5 +2731,83 @@ fn note_frame_keeps_its_dragged_width() {
         edge.center().x,
         natural,
         "Home gives the natural width back"
+    );
+    assert!(record_ends_at_note(&mut shell), "Record follows Home");
+    // Wider than the reader's measure: the editor, the title line and Read follow.
+    let at_home = shell.bounds("Note text").expect("the note’s editor");
+    shell.drag(
+        edge.center(),
+        gpui::point(natural + px(120.0), edge.center().y),
+    );
+    let widened = kept(&mut shell).expect("the widened width is kept");
+    let wider = shell.bounds("Note text").expect("the note’s editor");
+    assert!(
+        (f32::from(wider.size.width - at_home.size.width) - 120.0).abs() <= 2.0
+            && wider.size.width > crate::gui::theme::READER_MEASURE + px(100.0),
+        "the editor widens past the reader's measure: {at_home:?}, then {wider:?}"
+    );
+    assert!(
+        record_ends_at_note(&mut shell),
+        "Record follows the widened note"
+    );
+    let long = "The ferryman spoke of ash on the water and of lanterns under the bridge at night.";
+    let words = note_words(&mut shell);
+    let lines: String = (0..60).map(|at| format!("Line {at}.\n\n")).collect();
+    set_note(&mut shell, &format!("{words}{long}\n\n{lines}"));
+    shell.click("Read");
+    assert!(
+        shell.read(|root| root.app.sessions.gv_reading_note()),
+        "Read is shown"
+    );
+    let paragraph = |shell: &mut Shell| {
+        shell.settle();
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text.starts_with("The ferryman spoke"))
+            .map(|(_, at)| at)
+    };
+    let read = paragraph(&mut shell).expect("the long paragraph in Read");
+    assert!(
+        read.size.width > crate::gui::theme::READER_MEASURE + px(40.0),
+        "Read fills the widened frame: {read:?}"
+    );
+    // The reader's scroll bar lies clear of the splitter: a drag at its centre scrolls the
+    // note and leaves the kept width as it was.
+    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    let bar = gpui::point(
+        edge.center().x
+            - crate::gui::theme::SPLITTER_WIDTH / 2.0
+            - crate::gui::theme::SCROLL_BAR_WIDTH / 2.0,
+        edge.center().y,
+    );
+    shell.drag(bar, gpui::point(bar.x, bar.y + px(200.0)));
+    assert_eq!(
+        kept(&mut shell),
+        Some(widened),
+        "the drag did not resize the note"
+    );
+    assert!(
+        paragraph(&mut shell).is_none_or(|now| now.top() < read.top()),
+        "the drag at the scroll bar scrolled the note"
+    );
+}
+
+/// At 960, the note on its own tab: Record ends where the note does.
+#[test]
+fn note_tab_title_line_ends_at_the_note() {
+    let mut shell = Shell::with_size(
+        "session-note-tab",
+        Seed::Campaign,
+        size(px(960.0), px(640.0)),
+    );
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    shell.click("id:session-tabs-Note");
+    let record = shell.bounds("Record this session").expect("Record");
+    let note = shell.bounds("Note text").expect("the note’s editor");
+    assert!(
+        (record.right() - note.right()).abs() <= px(2.0),
+        "Record {record:?} ends where the note {note:?} does"
     );
 }

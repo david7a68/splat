@@ -221,6 +221,12 @@ pub(super) fn frame_width(cx: &gpui::App) -> gpui::Pixels {
     kit::edge::column_width(NOTE_COLUMN, cx).map_or_else(natural_frame_width, gpui::px)
 }
 
+/// Room kept free at the note column's right edge for its splitter's inner half, so the note's
+/// scroll bar and frame never lie under the splitter.
+pub(super) fn splitter_gutter() -> gpui::Pixels {
+    theme::SPLITTER_WIDTH / 2.0
+}
+
 /// The note's column beside the plan (egui's `note_column`): until the DM drags its edge it has
 /// the frame's natural width, and the room beside it stays empty. A drag keeps it at least
 /// `PANEL_MIN_WIDTH`, and it may take the whole room (`page_keeps(0)`). Home on its splitter
@@ -387,7 +393,13 @@ pub(super) fn editor(
         .key_context("SessionNote")
         .relative()
         .size_full()
-        .max_w(frame_width(cx))
+        // The page's note frame has the DM's width; the Notes panel's is its own (egui: the
+        // natural measure in the side panel).
+        .max_w(if in_panel {
+            natural_frame_width()
+        } else {
+            frame_width(cx)
+        })
         .child(editor)
         .children(menu)
         .into_any_element()
@@ -506,8 +518,10 @@ fn parts(
                 cx.notify();
             });
             match part {
+                // The frame sets the measure (`frame_width`): the words fill it.
                 ReadPart::Words(words) => {
                     kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
+                        .full_width()
                         .on_link(link)
                         .into_any_element()
                 }
@@ -534,6 +548,7 @@ fn parts(
                     )
                     .child(
                         kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
+                            .full_width()
                             .on_link(link),
                     )
                     .into_any_element(),
