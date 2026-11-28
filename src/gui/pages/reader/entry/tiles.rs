@@ -124,8 +124,12 @@ pub fn tile_row(
                     line = match (part.name, part.hover) {
                         (Some(name), Some(hover)) => line.child(kit::target(
                             kit::WithTooltip::with_tooltip(
+                                // The Log's words are the total's accessible name in the
+                                // app, as egui named it.
                                 div()
                                     .id(ElementId::Name(format!("roll-preview-part-{at}").into()))
+                                    .role(gpui::Role::Label)
+                                    .aria_label(name.clone())
                                     .child(words),
                                 hover,
                             ),

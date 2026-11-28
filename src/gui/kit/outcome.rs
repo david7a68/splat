@@ -128,8 +128,13 @@ impl RenderOnce for Message {
             .child(self.words.clone());
         let text = match self.whole {
             Some((id, whole)) => super::target(
+                // The whole words are the shortened words' accessible name in the app (a
+                // screen reader says them), as they are their hover.
                 div().min_w_0().child(super::WithTooltip::with_tooltip(
-                    words.id(id),
+                    words
+                        .id(id)
+                        .role(gpui::Role::Label)
+                        .aria_label(whole.clone()),
                     whole.clone(),
                 )),
                 whole,
