@@ -22,9 +22,9 @@ mod parse;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
 mod select;
-#[cfg(test)]
-pub(crate) use select::PROJECTIONS;
 pub(crate) use select::begin_frame;
+#[cfg(test)]
+pub(crate) use select::{MEASURES, PROJECTIONS};
 mod table;
 mod viewer;
 #[cfg(test)]
@@ -238,7 +238,27 @@ struct Prepared {
     /// Each link's hover words and accessible name, by its paragraph and its place: a note
     /// link's are found in the link index, so they are kept with the blocks (made again with
     /// them, when the words, the document or the index change), not found on each frame.
-    words: HashMap<(usize, usize), (Option<String>, String)>,
+    words: HashMap<(usize, usize), (Option<SharedString>, SharedString)>,
+    /// Each linked paragraph's pressable links (their places and ranges) and their words, kept
+    /// with the blocks: an unchanged redraw builds none of it again.
+    targets: HashMap<usize, Rc<Targets>>,
+}
+
+/// A linked paragraph's pressable links, as kept with its blocks.
+struct Targets {
+    /// Each pressable link's place among the paragraph's links.
+    places: Vec<usize>,
+    /// Their byte ranges, for the words to measure their boxes.
+    ranges: Rc<Vec<std::ops::Range<usize>>>,
+    /// Their words, trimmed: the harness's names and the ring's.
+    words: Vec<SharedString>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a linked paragraph's link targets were built (a test reads it: an unchanged
+    /// redraw builds none).
+    pub(crate) static TARGET_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl RenderOnce for Markdown {
@@ -294,6 +314,7 @@ impl RenderOnce for Markdown {
                 kept.tables.clear();
                 kept.links.clear();
                 kept.words.clear();
+                kept.targets.clear();
             });
         }
         let blocks = kept.read(cx).blocks.clone();
@@ -802,28 +823,49 @@ impl Draw {
         if paragraph.links.is_empty() {
             return block.child(selectable).into_any_element();
         }
-        let pressable: Vec<(usize, std::ops::Range<usize>)> = paragraph
-            .links
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, target))| !matches!(target, LinkTarget::Missing))
-            .map(|(index, (range, _))| (index, range.clone()))
-            .collect();
+        let kept = self.kept.read(cx).targets.get(&at).cloned();
+        let targets = match kept {
+            Some(targets) => targets,
+            None => {
+                #[cfg(test)]
+                TARGET_BUILDS.with(|count| count.set(count.get() + 1));
+                let (places, ranges): (Vec<usize>, Vec<_>) = paragraph
+                    .links
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, target))| !matches!(target, LinkTarget::Missing))
+                    .map(|(index, (range, _))| (index, range.clone()))
+                    .unzip();
+                let words = ranges
+                    .iter()
+                    .map(|range| {
+                        SharedString::from(
+                            text[range.clone()]
+                                .trim_matches(|c: char| c.is_whitespace())
+                                .to_owned(),
+                        )
+                    })
+                    .collect();
+                let targets = Rc::new(Targets {
+                    places,
+                    ranges: Rc::new(ranges),
+                    words,
+                });
+                self.kept.update(cx, |kept, _| {
+                    kept.targets.insert(at, targets.clone());
+                });
+                targets
+            }
+        };
         let boxes = self
             .kept
             .update(cx, |kept, _| kept.links.entry(at).or_default().clone());
         let laid = boxes.borrow().boxes.clone();
-        let selectable = selectable.links(
-            pressable.iter().map(|(_, range)| range.clone()).collect(),
-            boxes,
-        );
+        let selectable = selectable.links(targets.ranges.clone(), boxes);
         let mut block = block.child(selectable);
-        for (n, (index, range)) in pressable.iter().enumerate() {
-            if let Some(lines) = laid.get(n) {
+        for (n, index) in targets.places.iter().enumerate() {
+            if let (Some(lines), Some(words)) = (laid.get(n), targets.words.get(n)) {
                 let (_, target) = &paragraph.links[*index];
-                let words = text[range.clone()]
-                    .trim_matches(|c: char| c.is_whitespace())
-                    .to_owned();
                 block = block.children(self.link_target(
                     (at, *index),
                     target,
@@ -844,7 +886,7 @@ impl Draw {
         &self,
         (at, index): (usize, usize),
         target: &LinkTarget,
-        words: String,
+        words: &SharedString,
         lines: &[Bounds<Pixels>],
         window: &mut Window,
         cx: &mut App,
@@ -880,8 +922,13 @@ impl Draw {
             Some(kept) => kept,
             None => {
                 let made = (
-                    hint(target, self.ctx.as_ref(), self.document),
-                    accessible_name(&words, target, self.ctx.as_ref(), self.document),
+                    hint(target, self.ctx.as_ref(), self.document).map(SharedString::from),
+                    SharedString::from(accessible_name(
+                        words,
+                        target,
+                        self.ctx.as_ref(),
+                        self.document,
+                    )),
                 );
                 self.kept.update(cx, |kept, _| {
                     kept.words.insert((at, index), made.clone());
@@ -948,7 +995,7 @@ impl Draw {
                         }
                     });
                 if let Some(tip) = &tip {
-                    element = element.tooltip(super::tooltip::tip(tip.clone().into()));
+                    element = element.tooltip(super::tooltip::tip(tip.clone()));
                 }
                 if line == 0 {
                     if let Some(column) = &reveal {
@@ -958,7 +1005,7 @@ impl Draw {
                     element = element
                         .track_focus(&focus)
                         .role(gpui::Role::Link)
-                        .aria_label(SharedString::from(name.clone()));
+                        .aria_label(name.clone());
                     let element = super::target(element, words.clone());
                     // The harness sees which link shows the ring (`Focus: <words>`).
                     if ring {

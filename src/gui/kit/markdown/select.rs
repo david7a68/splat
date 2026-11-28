@@ -25,7 +25,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Laid {
     pub size: Option<gpui::Size<Pixels>>,
-    pub boxes: Vec<Vec<Bounds<Pixels>>>,
+    pub boxes: Rc<Vec<Vec<Bounds<Pixels>>>>,
 }
 
 /// A paragraph's link boxes, kept between frames by its document.
@@ -37,7 +37,7 @@ pub(super) struct Selectable {
     text: SharedString,
     styled: StyledText,
     /// Each link's byte range, and where to leave their boxes.
-    links: Option<(Vec<Range<usize>>, LinkBoxes)>,
+    links: Option<(Rc<Vec<Range<usize>>>, LinkBoxes)>,
     /// Its place in this frame's reading order (`next_order`).
     order: u64,
     /// Its reader's key (`kit::Markdown::reader`).
@@ -103,7 +103,7 @@ impl Selectable {
     }
 
     /// Measure the boxes of the links at `ranges` into `boxes`.
-    pub fn links(mut self, ranges: Vec<Range<usize>>, boxes: LinkBoxes) -> Self {
+    pub fn links(mut self, ranges: Rc<Vec<Range<usize>>>, boxes: LinkBoxes) -> Self {
         self.links = Some((ranges, boxes));
         self
     }
@@ -128,6 +128,13 @@ type Key = (
     u64,
     Option<gpui_base::TextSelectionSnapshot>,
 );
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a linked paragraph measured its link boxes (a test reads it: an unchanged
+    /// redraw measures none).
+    pub(crate) static MEASURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
 thread_local! {
@@ -210,12 +217,18 @@ impl Element for Selectable {
                 let layout = self.styled.layout();
                 let laid = Laid {
                     size: Some(bounds.size),
-                    boxes: ranges
-                        .iter()
-                        .map(|range| line_boxes(layout, range.clone(), &self.text, bounds.origin))
-                        .collect(),
+                    boxes: Rc::new(
+                        ranges
+                            .iter()
+                            .map(|range| {
+                                line_boxes(layout, range.clone(), &self.text, bounds.origin)
+                            })
+                            .collect(),
+                    ),
                 };
-                let changed = kept.borrow().boxes != laid.boxes;
+                #[cfg(test)]
+                MEASURES.with(|count| count.set(count.get() + 1));
+                let changed = *kept.borrow().boxes != *laid.boxes;
                 *kept.borrow_mut() = laid;
                 if changed {
                     // The link targets are placed from these boxes in the next frame.

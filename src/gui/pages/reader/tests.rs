@@ -184,6 +184,8 @@ fn a_note_link_opens_its_note_in_lookup() {
         (
             kit::markdown::RESOLVES.with(std::cell::Cell::get),
             kit::markdown::PROJECTIONS.with(std::cell::Cell::get),
+            kit::markdown::TARGET_BUILDS.with(std::cell::Cell::get),
+            kit::markdown::MEASURES.with(std::cell::Cell::get),
         )
     };
     let quiet = |shell: &mut Shell| {
@@ -344,11 +346,18 @@ fn a_note_link_opens_its_note_in_lookup() {
         "Strength",
     );
     let side_by_side = format!("Go [[Verori|homeland]]{} now.", dice.markdown("+6"));
+    let built = work();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         kit::markdown("pair", side_by_side.clone())
             .entry("Pair")
             .into_any_element()
     });
+    let now = work();
+    assert!(
+        now.2 > built.2 && now.3 > built.3,
+        "a new linked paragraph builds and measures its targets"
+    );
+    quiet(&mut shell);
     let note = shell.bounds("homeland").expect("the note link");
     let roll = shell.bounds("+6").expect("the dice link");
     assert!(
