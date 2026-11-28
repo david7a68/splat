@@ -35,8 +35,11 @@ pub struct Snapshot {
     /// The chosen package's selectable entries that match the search, sorted by name, for the
     /// package and search words they were worked out for (`view::entry_ids`). A reload makes a
     /// new snapshot, which drops them.
-    entry_ids: Option<((Uuid, String), std::sync::Arc<Vec<Uuid>>)>,
+    entry_ids: Option<KeptIds>,
 }
+
+/// Sorted entry ids, with the package and search words they were worked out for.
+type KeptIds = ((Uuid, String), std::sync::Arc<Vec<Uuid>>);
 
 impl Snapshot {
     /// The issue list's error lines for `campaign`, from the kept ones while they stand.
