@@ -712,6 +712,8 @@ impl Draw {
             .text_size(paragraph.size)
             .line_height(words.line);
         if paragraph.links.is_empty() {
+            #[cfg(test)]
+            let block = super::shown_text(block, &words.text);
             return block.child(text).into_any_element();
         }
         let links: Rc<Vec<_>> = Rc::new(paragraph.links.clone());
@@ -759,6 +761,8 @@ impl Draw {
         };
         // The harness finds a linked paragraph by its words.
         let name = words.text.clone();
+        #[cfg(test)]
+        let block = super::shown_text(block, &words.text);
         super::target(
             block.child(
                 InteractiveText::new(self.child_id(format!("words-{at}")), text)

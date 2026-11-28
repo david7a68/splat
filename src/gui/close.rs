@@ -182,7 +182,7 @@ pub fn prompt(
                 |root, _, window, cx| {
                     if root.app.library.save_for_close() {
                         root.app.confirm_close = false;
-                        window.remove_window();
+                        root.close_window(window, cx);
                     }
                     cx.notify();
                 },
@@ -224,6 +224,7 @@ fn keep_editing(root: &mut SplatRoot, background: usize, cx: &mut Context<SplatR
 /// Close and lose what is unsaved.
 fn discard_and_close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     root.app.discard_on_close = true;
+    root.app.confirm_close = false;
     cx.notify();
-    window.remove_window();
+    root.close_window(window, cx);
 }

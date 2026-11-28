@@ -79,6 +79,12 @@ fn packages_choose_and_discard() {
             .any(|row| row.selected && row.name.starts_with("D&D 2024"))),
         "the built-in package's choices show"
     );
+    // Review 2 P3: the built-in package's thousands of entries are filtered and sorted once,
+    // not on each frame; the list builds only the rows it shows.
+    let sorts = || crate::campaign_content::view::ENTRY_SORTS.with(std::cell::Cell::get);
+    let before = sorts();
+    shell.frame_cost(5);
+    assert_eq!(sorts(), before, "a quiet frame sorts no entries");
     shell.capture("campaign-content__01-packages-tab__1200x800");
     shell.click(&row("Needed by your entries"));
     assert!(shell.read(|root| root.app.campaign_content.needed_shown()));
@@ -127,6 +133,159 @@ fn packages_choose_and_discard() {
     assert!(!shell.read(|root| root.app.campaign_content.selections_changed()));
     let saved = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns));
     assert_eq!(saved[0].checked, !checked, "Ctrl+S saved the choice");
+    // A Campaign.md flag (a rule choice that is not a rule) opens the issue list as it comes,
+    // with its way to fix it (egui's `default_open`).
+    let manifest = shell.read(|root| {
+        root.app
+            .campaigns
+            .active_campaign()
+            .expect("a campaign")
+            .path
+            .join("Campaign.md")
+    });
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let flagged = text.replacen(
+        "| --- | --- |\n",
+        "| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n",
+        1,
+    );
+    assert_ne!(flagged, text, "the saved Campaign.md has its rules table");
+    assert!(shell.bounds("Choose in Rules and runs").is_none());
+    std::fs::write(&manifest, flagged).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    assert!(
+        shell.bounds("Choose in Rules and runs").is_some(),
+        "the issue list opened with the flag: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    // Review finding 6: the DM closes the flagged list; a second flag (a new count) keeps it
+    // closed, as egui kept the choice while Campaign.md had flags.
+    let heading = shell.update(|root, _, _| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        root.app
+            .campaign_content
+            .issues(&active)
+            .expect("the issues")
+            .heading
+    });
+    shell.click(&heading);
+    assert!(shell.bounds("Choose in Rules and runs").is_none(), "closed");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replacen(
+            "| Combat initiative |",
+            "| Flanking | Imaginary flanking %% splat rule=dnd2024:rules/flanking id=00000000-0000-0000-0000-000000000003 %% |\n| Combat initiative |",
+            1,
+        ),
+    )
+    .unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    let now = shell.update(|root, _, _| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        root.app
+            .campaign_content
+            .issues(&active)
+            .map(|issues| (issues.heading, issues.flags.len()))
+    });
+    assert!(
+        now.as_ref()
+            .is_some_and(|(words, flags)| *words != heading && *flags == 2),
+        "a second flag changes the heading: {now:?}"
+    );
+    assert!(
+        shell.bounds("Choose in Rules and runs").is_none(),
+        "the list stays closed"
+    );
+    // Re-check 3, finding 2: each value of flag presence keeps its own setting. Two files of
+    // the package claim one entry: an error that stays throughout.
+    let package = shell.read(|root| {
+        root.app
+            .campaigns
+            .modules()
+            .iter()
+            .find(|module| module.name == "Ashen Marches")
+            .map(|module| module.path.clone())
+            .expect("the package")
+    });
+    std::fs::copy(
+        package.join("Rules/Ash Exposure.md"),
+        package.join("Rules/Ash Exposure copy.md"),
+    )
+    .unwrap();
+    let flagless: String = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.contains("Imaginary"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let issues = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let active = root.app.campaigns.active_campaign().expect("a campaign");
+            root.app
+                .campaign_content
+                .issues(&active)
+                .map(|issues| (issues.heading, issues.errors, issues.flags.len()))
+                .expect("the issues")
+        })
+    };
+    let error_seen =
+        |shell: &mut Shell, error: &str| shell.texts().iter().any(|(text, _)| text == error);
+    std::fs::write(&manifest, &flagless).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    let (heading, errors, flags) = issues(&mut shell);
+    assert!(
+        flags == 0 && !errors.is_empty(),
+        "an error, no flag: {errors:?}"
+    );
+    let error = errors[0].clone();
+    if !error_seen(&mut shell, &error) {
+        shell.click(&heading);
+    }
+    assert!(
+        error_seen(&mut shell, &error),
+        "the error-only list is open"
+    );
+    // A flag comes; the DM closes the flagged list.
+    std::fs::write(&manifest, flagged_manifest(&flagless)).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    let (heading, _, flags) = issues(&mut shell);
+    assert_eq!(flags, 1);
+    if shell.bounds("Choose in Rules and runs").is_some() {
+        shell.click(&heading);
+    }
+    assert!(
+        shell.bounds("Choose in Rules and runs").is_none(),
+        "the flagged list is closed"
+    );
+    // The flag repaired: the error-only list is open as the DM left it, with no press.
+    std::fs::write(&manifest, &flagless).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    assert!(
+        error_seen(&mut shell, &error),
+        "the error-only list keeps its own setting (open)"
+    );
+    // Review finding 4: Discard and close during an Apply waits for its writes too.
+    let row = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns)[0].id);
+    shell.click(&format!("id:content-use-{row}"));
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "the prompt asks first"
+    );
+    let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+    shell.click("id:close-discard");
+    assert!(
+        !shell.closed_after_a_frame(),
+        "Discard and close waits during the Apply"
+    );
+    held.finish();
+    assert!(shell.closed_after_a_frame(), "then the window closes");
 }
 
 /// Rules and runs: an edit makes the form Unsaved; Discard brings the saved settings back with
@@ -163,6 +322,15 @@ fn rules_and_runs_discard_and_undo() {
         shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
         format!("{saved} 2")
     );
+}
+
+/// `manifest` with one rule choice that is not a rule (a Campaign.md flag).
+fn flagged_manifest(manifest: &str) -> String {
+    manifest.replacen(
+        "| --- | --- |\n",
+        "| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n",
+        1,
+    )
 }
 
 /// Wait for the Packages tab's load (it reads on a thread).
@@ -256,4 +424,332 @@ fn packages_repair_an_invalid_note() {
         valid
     );
     assert!(open(&mut shell).is_empty(), "the repaired note reads again");
+}
+
+/// Wait for the campaign package check (and its Apply), which runs on a thread.
+fn checked(shell: &mut Shell) {
+    for _ in 0..200 {
+        if shell.read(|root| !root.app.campaign_content.busy()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.settle();
+}
+
+/// A generated campaign package note, as Splat writes one: its words, then the stamp of their
+/// hash, then `notes`.
+fn generated_note(path: &str, id: uuid::Uuid, name: &str, notes: &str) -> String {
+    use sha2::Digest;
+    let generated = splat::content::formats::fixture(
+        path,
+        &format!(
+            "splat_id: {id}\nsplat_kind: item\nsplat_name: {name}\nsplat_item:\n  category: gear\n"
+        ),
+        &format!("\n# {name}\n"),
+    )
+    .expect("schema-2 fixture");
+    let hash = format!("{:x}", sha2::Sha256::digest(generated.as_bytes()));
+    format!("{generated}\n<!-- splat-generated-sha256:{hash} -->\n{notes}")
+}
+
+/// The campaign package check (egui's `reconcile_section`; no egui capture): the changes to review
+/// under their heading, a box for each one that can apply and the reason for one that cannot, and
+/// `Apply N changes` with its refusals. Apply carries out the ticked change on the disk (the old
+/// note goes to its archive) and says so in the footer; the blocked change stays to review.
+#[test]
+fn packages_review_and_apply() {
+    const OLD: &str = "Campaign Package/Items/Old Rod.md";
+    const KEPT: &str = "Campaign Package/Items/Kept Rod.md";
+    let mut shell = campaign("campaign-content-review");
+    content_loaded(&mut shell);
+    let active = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"));
+    std::fs::create_dir_all(active.path.join("Campaign Package/Items")).unwrap();
+    std::fs::write(
+        active.path.join("Campaign Package/Package.md"),
+        splat::content::formats::fixture(
+            "Campaign Package/Package.md",
+            &format!(
+                "splat_id: {}\nsplat_kind: package\nsplat_name: Campaign package\nsplat_namespace: campaign\n",
+                uuid::Uuid::from_u128(0x5e1f)
+            ),
+            "",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let personal = "\n## Personal notes\n\nThis section is kept when the sheet refreshes.\n";
+    std::fs::write(
+        active.path.join(OLD),
+        generated_note(OLD, uuid::Uuid::from_u128(0x01d), "Old Rod", personal),
+    )
+    .unwrap();
+    std::fs::write(
+        active.path.join(KEPT),
+        generated_note(
+            KEPT,
+            uuid::Uuid::from_u128(0x6e7),
+            "Kept Rod",
+            "\n## Personal notes\n\nThe smith wants it back.\n",
+        ),
+    )
+    .unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    assert!(
+        shell.update(|root, _, _| root.app.campaign_content.review().is_none()),
+        "no list before a check"
+    );
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    let review = |shell: &mut Shell| {
+        shell.update(|root, _, _| match root.app.campaign_content.review() {
+            Some(crate::campaign_content::view::Review::List {
+                rows,
+                apply,
+                refusal,
+            }) => (
+                rows.rows
+                    .iter()
+                    .map(|row| (row.words.clone(), row.blocked.clone(), row.chosen))
+                    .collect::<Vec<_>>(),
+                apply,
+                refusal,
+            ),
+            _ => panic!("the changes to review show"),
+        })
+    };
+    let (rows, apply, refusal) = review(&mut shell);
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "Kept Rod (item): remove; no current entry uses it".to_owned(),
+                Some("It has personal notes.".to_owned()),
+                false
+            ),
+            (
+                "Old Rod (item): remove; no current entry uses it".to_owned(),
+                None,
+                true
+            ),
+        ]
+    );
+    assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
+    assert_eq!(
+        shell.read(|root| root.app.campaign_content.review_detail()),
+        Some("2 to review".to_owned()),
+        "the rail counts both"
+    );
+    assert!(
+        shell.bounds("Apply 1 change").is_some(),
+        "the list shows with its Apply"
+    );
+    assert!(
+        shell
+            .bounds("Kept Rod (item): remove; no current entry uses it")
+            .is_none(),
+        "a blocked change has no box"
+    );
+    shell.capture("campaign-content__19-package-changes-to-review__1200x800");
+    // Unticked, Apply has nothing to do; ticked again, it has one change.
+    shell.click("Old Rod (item): remove; no current entry uses it");
+    let (_, apply, refusal) = review(&mut shell);
+    assert_eq!(
+        (apply.as_str(), refusal),
+        ("Apply changes", Some("Tick a change to apply it."))
+    );
+    shell.click("Apply changes");
+    assert!(
+        active.path.join(OLD).exists(),
+        "a refused Apply changes nothing"
+    );
+    shell.click("Old Rod (item): remove; no current entry uses it");
+    // Re-check 3: a copy of Old Rod (the same UUID) gives a second row with the same key. The
+    // label counts the keys Apply sends, as egui's set did: one change; unticking either row
+    // unticks the key, and ticking it again gives one change again.
+    let copy = active.path.join("Campaign Package/Items/Old Rod copy.md");
+    std::fs::copy(active.path.join(OLD), &copy).unwrap();
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    let (rows, apply, refusal) = review(&mut shell);
+    assert_eq!(
+        rows.iter()
+            .filter(|(words, blocked, _)| words.starts_with("Old Rod") && blocked.is_none())
+            .count(),
+        2,
+        "two rows for one key"
+    );
+    assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
+    shell.click("Old Rod (item): remove; no current entry uses it");
+    let (_, apply, refusal) = review(&mut shell);
+    assert_eq!(
+        (apply.as_str(), refusal),
+        ("Apply changes", Some("Tick a change to apply it."))
+    );
+    shell.click("Old Rod (item): remove; no current entry uses it");
+    assert_eq!(review(&mut shell).1, "Apply 1 change");
+    std::fs::remove_file(&copy).unwrap();
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    // Unsaved package choices refuse Apply until they are saved or discarded.
+    let package = shell.read(|root| {
+        root.app
+            .campaign_content
+            .package_rows(&root.app.campaigns)
+            .first()
+            .map(|row| (row.id, row.checked))
+            .expect("a package")
+    });
+    shell.update(move |root, _, _| {
+        root.app
+            .campaign_content
+            .toggle_package(active_id(root), package.0, !package.1);
+    });
+    assert_eq!(
+        review(&mut shell).2,
+        Some("Save or discard your selection changes first.")
+    );
+    shell.click("Discard");
+    assert_eq!(review(&mut shell).2, None);
+    let footer = |shell: &mut Shell| {
+        shell.read(|root| {
+            let active = root.app.campaigns.active_campaign().expect("a campaign");
+            root.app
+                .campaign_content
+                .footer_lines(&root.app.campaigns, &active, &|_| false)
+                .into_iter()
+                .map(|line| line.words)
+                .collect::<Vec<_>>()
+        })
+    };
+    // A failed Apply (egui-main campaign_content.rs:1108, 1129): the campaign package's
+    // manifest breaks after the review. The error is the newest answer, in the system's words,
+    // and stays on screen; the page is not read again, so the review is as it was and no file
+    // changed.
+    let manifest = active.path.join("Campaign Package/Package.md");
+    let kept_manifest = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
+    let before = review(&mut shell).0;
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    let answer = shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned));
+    let answer = answer.expect("the Apply's error is the newest answer");
+    shell.frame_cost(3);
+    assert!(
+        footer(&mut shell)
+            .iter()
+            .any(|words| words.contains(answer.trim_end_matches('.'))),
+        "the error stays in the footer after the next frames: {:?}",
+        footer(&mut shell)
+    );
+    assert!(
+        !shell.read(|root| root.app.campaign_content.loading()),
+        "no reload"
+    );
+    assert_eq!(review(&mut shell).0, before, "the review is unchanged");
+    assert!(
+        active.path.join(OLD).exists(),
+        "the failed Apply changed no file"
+    );
+    std::fs::write(&manifest, &kept_manifest).unwrap();
+    // Apply: the old note goes to its archive, the footer says so, and the blocked change stays.
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    assert!(
+        !active.path.join(OLD).exists(),
+        "the applied change moved the note"
+    );
+    assert!(
+        active
+            .path
+            .join("Campaign Package/Items/Old Rod.md.splat-archive")
+            .exists()
+    );
+    assert!(active.path.join(KEPT).exists());
+    let (rows, ..) = review(&mut shell);
+    assert_eq!(rows.len(), 1, "the blocked change stays to review");
+    assert_eq!(
+        shell.read(|root| root.app.campaign_content.review_detail()),
+        Some("1 to review".to_owned())
+    );
+    // egui's words for a successful Apply (egui-main campaign_content.rs:682).
+    let words = footer(&mut shell);
+    assert!(
+        words
+            .iter()
+            .any(|words| words == "1 change applied. The old note is archived beside its path."),
+        "{words:?}"
+    );
+    assert!(
+        !words
+            .iter()
+            .any(|words| words.contains(answer.trim_end_matches('.'))),
+        "a newer act ends the failed answer"
+    );
+    shell.capture("campaign-content__20-package-change-applied__1200x800");
+    // Review finding 7: a long review is worded once, not on each redraw, and builds only the
+    // rows in view; a tick words it again and changes the count.
+    for at in 0..16 {
+        let path = format!("Campaign Package/Items/Spare Rod {at:02}.md");
+        std::fs::write(
+            active.path.join(&path),
+            generated_note(
+                &path,
+                uuid::Uuid::from_u128(0x5000 + at),
+                &format!("Spare Rod {at:02}"),
+                personal,
+            ),
+        )
+        .unwrap();
+    }
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    let (rows, apply, _) = review(&mut shell);
+    assert_eq!((rows.len(), apply.as_str()), (17, "Apply 16 changes"));
+    let wordings = || crate::campaign_content::view::REVIEW_WORDINGS.with(std::cell::Cell::get);
+    let built = || super::packages::REVIEW_ROWS_BUILT.with(std::cell::Cell::get);
+    let (worded, made) = (wordings(), built());
+    shell.frame_cost(5);
+    assert_eq!(wordings(), worded, "quiet frames word no row");
+    let per_frame = (built() - made) / 5;
+    assert!(
+        per_frame > 0 && per_frame < rows.len(),
+        "a frame builds only the rows in view: {per_frame} of {}",
+        rows.len()
+    );
+    shell.click("Spare Rod 00 (item): remove; no current entry uses it");
+    assert_eq!(review(&mut shell).1, "Apply 15 changes");
+    assert_eq!(wordings(), worded + 1, "the tick words the rows once");
+    // Review finding 4: with nothing unsaved, a close during an Apply waits for its writes,
+    // then the window closes.
+    let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+    let close = shell.update(|root, window, cx| root.should_close(window, cx));
+    assert!(!close, "the window waits while Apply writes");
+    assert!(!shell.closed_after_a_frame(), "still open during the Apply");
+    // Re-check G: the worker ends without a result (an unwind) and asks for no frame. With no
+    // frame drawn by the test, the poll timer alone reads the closed channel and the close goes
+    // on. (The Discard and close test below delivers a result.)
+    held.vanish();
+    assert!(
+        shell.idle_until_closed(std::time::Duration::from_secs(1)),
+        "the waiting close goes on after the worker ends"
+    );
+}
+
+fn active_id(root: &crate::gui::SplatRoot) -> uuid::Uuid {
+    root.app.campaigns.active_campaign().expect("a campaign").id
 }
