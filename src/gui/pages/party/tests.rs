@@ -3,6 +3,7 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use gpui::px;
 
 fn party(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
@@ -24,6 +25,32 @@ fn party(name: &str) -> Shell {
 #[test]
 fn list_and_sheet() {
     let mut shell = party("party");
+    // egui's `tiles`: the six ability scores break evenly, three across where three tiles fit
+    // (not four, which would leave two on a line of their own).
+    let ability = |shell: &mut Shell, name: &str| {
+        let target = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|target| {
+                target.starts_with(&format!("{name} "))
+                    && target[name.len() + 1..].starts_with(['+', '\u{2212}', '-'])
+            })
+            .unwrap_or_else(|| panic!("{name}'s score rolls"));
+        // The save of the same name comes later; the score's tile is the first.
+        let _ = shell;
+        crate::gui::kit::probe::find_all(&target)[0].origin
+    };
+    shell.settle();
+    let (strength, constitution, intelligence) = (
+        ability(&mut shell, "Strength"),
+        ability(&mut shell, "Constitution"),
+        ability(&mut shell, "Intelligence"),
+    );
+    assert!(
+        constitution.y == strength.y
+            && intelligence.y > strength.y
+            && (intelligence.x - strength.x).abs() < px(1.0),
+        "three across: Str {strength:?}, Con {constitution:?}, Int {intelligence:?}"
+    );
     shell.capture("party__01-list-and-sheet__1200x800");
     let members = shell.read(|root| {
         root.app

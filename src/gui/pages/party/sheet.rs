@@ -280,16 +280,59 @@ fn tile(label: impl Into<SharedString>, value: impl Into<SharedString>) -> AnyEl
         .into_any_element()
 }
 
-fn tiles(children: Vec<AnyElement>) -> AnyElement {
+thread_local! {
+    /// The sheet's room for tiles and columns, as the last frame laid it out (`measured`). One
+    /// sheet draws at a time; each test's app runs on its own thread.
+    static ROOM: std::cell::Cell<gpui::Pixels> = const { std::cell::Cell::new(px(0.0)) };
+}
+
+/// How many tiles go across `room` (egui's `tile_columns`): six, or three, or two, so a row
+/// breaks evenly and a lone tile never stands on a line of its own.
+fn tile_columns(room: gpui::Pixels) -> usize {
+    [6, 3]
+        .into_iter()
+        .find(|n| (TILE_WIDTH + S) * *n as f32 <= room)
+        .unwrap_or(2)
+}
+
+/// A box as wide as its parent that notes that width for the next frame's tiles and columns,
+/// and asks for that frame when it changed.
+fn measured(content: impl IntoElement) -> AnyElement {
     div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap_x(S)
-        .gap_y(XS)
-        .max_w(TILE_WIDTH * 6.0 + S * 6.0)
-        .children(children)
+        .relative()
+        .w_full()
+        .child(
+            gpui::canvas(
+                |bounds, window, _| {
+                    let width = bounds.size.width;
+                    if ROOM.with(|room| room.replace(width)) != width {
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .child(content)
         .into_any_element()
+}
+
+/// A row of stat tiles that breaks evenly: six across, or three, or two (egui's `tiles`).
+fn tiles(children: Vec<AnyElement>) -> AnyElement {
+    let across = tile_columns(ROOM.with(std::cell::Cell::get));
+    measured(
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_x(S)
+            .gap_y(XS)
+            .w((TILE_WIDTH + S) * across as f32)
+            .children(children),
+    )
 }
 
 /// `Label: value · value` (`design::fact::line`).
@@ -303,25 +346,33 @@ fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -
     .into_any_element()
 }
 
-/// Rows of items in two columns (`sheet_columns`).
+/// Rows of items in columns (egui's `sheet_columns`): where six tiles fit, three columns two
+/// tiles wide; where three fit, a two-tile column and the rest; else two halves. The items fill
+/// each column in turn, top to bottom.
 fn columns(items: Vec<AnyElement>) -> AnyElement {
-    let rows = items.len().div_ceil(2);
-    let mut left = div().flex().flex_col().flex_1().min_w_0().gap(XS);
-    let mut right = div().flex().flex_col().flex_1().min_w_0().gap(XS);
+    let spans: &[usize] = match tile_columns(ROOM.with(std::cell::Cell::get)) {
+        6 => &[2, 2, 2],
+        3 => &[2, 1],
+        _ => &[1, 1],
+    };
+    let rows = items.len().div_ceil(spans.len());
+    let mut parts: Vec<gpui::Div> = spans
+        .iter()
+        .enumerate()
+        .map(|(at, span)| {
+            let part = div().flex().flex_col().min_w_0().gap(XS);
+            if at + 1 == spans.len() {
+                part.flex_1()
+            } else {
+                part.flex_none().w((TILE_WIDTH + S) * *span as f32 - S)
+            }
+        })
+        .collect();
     for (at, item) in items.into_iter().enumerate() {
-        if at < rows {
-            left = left.child(item);
-        } else {
-            right = right.child(item);
-        }
+        let part = parts.remove(at / rows);
+        parts.insert(at / rows, part.child(item));
     }
-    div()
-        .flex()
-        .flex_row()
-        .gap(S)
-        .child(left)
-        .child(right)
-        .into_any_element()
+    measured(div().flex().flex_row().gap(S).children(parts))
 }
 
 /// A bonus in the numeral type that rolls (or a dash), then its words.
