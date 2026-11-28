@@ -508,25 +508,17 @@ fn roster_column(
     }
     // The actions stand `L` after the widest row's facts (egui's measured column); spare
     // width lies after them. Where they do not fit, the facts give way.
-    let widest = roster
-        .rows
-        .iter()
-        .map(|row| facts_width(window, row))
-        .fold(px(0.0), Pixels::max);
-    // Every row reserves the widest action's slot, its action at the slot's end, so each ⋯
-    // stands at one x (egui's reserved slots): `Edit` and `Replace…` end together.
-    let action = roster
-        .rows
-        .iter()
-        .map(|row| {
-            let words = row
-                .repair
-                .as_ref()
-                .map_or(row.edit_word, |(label, _)| *label);
-            // A quiet button: its words and `S` each side (`kit::Button`).
-            kit::measure::width(window, Type::Strong, words) + S * 2.0
-        })
-        .fold(px(0.0), Pixels::max);
+    // Measured again only when the words they are measured from change (a row's name,
+    // facts, mark, change or action), not on every frame (`roster_columns`).
+    let key = roster_columns_key(&roster.rows);
+    let (widest, action) = match root.pages.encounters.roster_columns {
+        Some((kept, widest, action)) if kept == key => (widest, action),
+        _ => {
+            let columns = measure_roster_columns(window, &roster.rows);
+            root.pages.encounters.roster_columns = Some((key, columns.0, columns.1));
+            columns
+        }
+    };
     for row in &roster.rows {
         column = column.child(roster_row(root, view, row, (widest, action), cx));
     }
@@ -787,8 +779,55 @@ fn owned_act(
     })
 }
 
-/// One roster row: its name and second line, Edit and its menu, and while open its fields and
-/// its Changes, or a missing creature's replacement picker.
+#[cfg(test)]
+thread_local! {
+    /// How many times the roster's columns were measured (a test of `roster_columns`).
+    pub(super) static COLUMNS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Every word the roster's two columns are measured from, hashed.
+fn roster_columns_key(rows: &[RosterRow]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for row in rows {
+        (row.index, &row.name, row.edit_word).hash(&mut hash);
+        for (words, _, bloodied) in &row.parts {
+            (words, bloodied).hash(&mut hash);
+        }
+        row.missing
+            .as_ref()
+            .map(|(glyph, ..)| *glyph)
+            .hash(&mut hash);
+        row.changed.hash(&mut hash);
+        row.repair.as_ref().map(|(label, _)| *label).hash(&mut hash);
+    }
+    hash.finish()
+}
+
+/// The widest row's facts and the widest action's slot (a quiet button: its words and `S`
+/// each side, `kit::Button`).
+fn measure_roster_columns(window: &Window, rows: &[RosterRow]) -> (Pixels, Pixels) {
+    #[cfg(test)]
+    COLUMNS_MEASURED.with(|made| made.set(made.get() + 1));
+    let widest = rows
+        .iter()
+        .map(|row| facts_width(window, row))
+        .fold(px(0.0), Pixels::max);
+    // Every row reserves the widest action's slot, its action at the slot's end, so each ⋯
+    // stands at one x (egui's reserved slots): `Edit` and `Replace…` end together.
+    let action = rows
+        .iter()
+        .map(|row| {
+            let words = row
+                .repair
+                .as_ref()
+                .map_or(row.edit_word, |(label, _)| *label);
+            kit::measure::width(window, Type::Strong, words) + S * 2.0
+        })
+        .fold(px(0.0), Pixels::max);
+    (widest, action)
+}
+
 /// A row's facts as drawn: its name line, or its second line (its parts with their dots, the
 /// fault's mark before its words, Bloodied's mark, the change's mark and words).
 pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
@@ -845,6 +884,8 @@ pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     name.max(line) + px(1.0)
 }
 
+/// One roster row: its name and second line, Edit and its menu, and while open its fields and
+/// its Changes, or a missing creature's replacement picker.
 fn roster_row(
     root: &mut SplatRoot,
     view: &EditorView,

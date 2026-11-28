@@ -49,6 +49,9 @@ pub struct State {
     pub results_scroll: gpui::UniformListScrollHandle,
     /// The results' facts width, by the ranking it was measured for (`editor::results_facts`).
     pub results_facts: Option<((usize, usize), gpui::Pixels)>,
+    /// The roster's facts and action columns, by the hash of the words they were measured
+    /// from (`editor::roster_columns_key`).
+    pub roster_columns: Option<(u64, gpui::Pixels, gpui::Pixels)>,
     /// Each open replacement picker's words and its `Replace all`, by its row's key.
     pub replacing: std::collections::HashMap<String, (String, bool)>,
     /// The page's own keyboard focus, so its keys (Ctrl+S) reach it when the control that had

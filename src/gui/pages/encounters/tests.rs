@@ -298,10 +298,17 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
             "Edit stands L after the widest facts: {gap}"
         );
     }
+    // The columns are measured again only when their words change: quiet frames do no
+    // measuring; moving a row (its number) does.
+    let measured = || super::editor::COLUMNS_MEASURED.with(std::cell::Cell::get);
+    let before = measured();
+    shell.frame_cost(5);
+    assert_eq!(measured(), before, "quiet frames measure no column");
     // Move the first row down.
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
     shell.click("Move down");
+    assert!(measured() > before, "a moved row is measured again");
     let moved = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
     assert_eq!(moved[1], names[0], "Move down swaps the first two rows");
     assert_eq!(moved[0], names[1]);
