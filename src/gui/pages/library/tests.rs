@@ -1278,6 +1278,227 @@ fn package_rename() {
         "the heading says the new name"
     );
     shell.capture("package-rename__03-renamed-entry-heading-fixed__1200x800");
+    // Undo gives the old heading back; the fix is used again.
+    shell.click("Undo heading change");
+    loaded(&mut shell);
+    assert!(
+        std::fs::read_to_string(package.join("Spells/Watch Ashfall.md"))
+            .unwrap()
+            .contains("# Ashfall")
+    );
+    shell.click("Use Watch Ashfall");
+    loaded(&mut shell);
+    // 04: a Hit Points line typed in the draft differs from the stat block; Use 24 changes the
+    // stat block, and its result keeps an Undo.
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
+    shell.click("Edit Markdown");
+    let draft = shell.read(|root| root.app.library.draft_text().to_owned());
+    let typed = format!("{draft}\nHit Points 24 (4d8 + 4)\n");
+    let edit = |shell: &mut Shell, words: &str| {
+        let words = words.to_owned();
+        shell.update(move |root, _, _| root.app.library.edit_draft(&words));
+        shell.settle();
+    };
+    edit(&mut shell, &typed);
+    assert!(
+        reader_shows(
+            &mut shell,
+            "Hit Points line says 24; stat block says 22. The fight uses 22."
+        ) && shell.bounds("Use 24").is_some(),
+        "the stat warning and its fix: {:?}",
+        names_starting("Use")
+    );
+    shell.click("Use 24");
+    let fixed = shell.read(|root| root.app.library.draft_text().to_owned());
+    assert_ne!(fixed, typed, "Use 24 changed the draft");
+    assert!(
+        fixed.contains("Hit Points 24 (4d8 + 4)"),
+        "the typed line is kept"
+    );
+    assert!(
+        reader_shows(&mut shell, "The stat block now says Hit Points 24.")
+            && shell.bounds("Undo stat change").is_some(),
+        "the result and its Undo: {:?}",
+        names_starting("Undo")
+    );
+    shell.capture("package-rename__04-stat-fix-undo-message__1200x800");
+    // Undo gives back the draft before the fix.
+    shell.click("Undo stat change");
+    shell.settle();
+    assert_eq!(
+        shell.read(|root| root.app.library.draft_text().to_owned()),
+        typed
+    );
+    // 05: the creature renamed and saved: its reader offers to update the link to it; another
+    // entry's reader does not.
+    let renamed =
+        crate::content_workspace::patch_fields(&draft, &[("splat_name", Some("Ash Wolf".into()))])
+            .unwrap()
+            .replace("# Cinder Wolf", "# Ash Wolf");
+    edit(&mut shell, &renamed);
+    shell.click("id:library-save");
+    loaded(&mut shell);
+    assert!(
+        shell.bounds("Update 1 link").is_some(),
+        "{:?}",
+        names_starting("Update")
+    );
+    let ash_exposure = std::fs::read_to_string(&path).unwrap();
+    search(&mut shell, "Ash Exposure");
+    open_row(&mut shell, "Ash Exposure · ");
+    assert!(
+        reader_shows(&mut shell, "The watch knows this spell.")
+            && shell.bounds("Update 1 link").is_none()
+            && !reader_shows(&mut shell, "Change links from"),
+        "another entry's reader does not show the rename's offer"
+    );
+    search(&mut shell, "Ash Wolf");
+    open_row(&mut shell, "Ash Wolf · ");
+    let offer = "Change links from “Cinder Wolf” to “Ash Wolf”.";
+    assert!(
+        reader_shows(&mut shell, offer) && shell.bounds("Update 1 link").is_some(),
+        "the offer names both names, and its action the count"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        ash_exposure,
+        "the offer writes nothing"
+    );
+    shell.capture("package-rename__05-renamed-creature-offers-link-update__1200x800");
+    // 06: Update 1 link rewrites the link; the result takes the offer's place, with an Undo.
+    shell.click("Update 1 link");
+    loaded(&mut shell);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("[[Ash Wolf]]")
+    );
+    assert!(
+        reader_shows(&mut shell, "Links now say “Ash Wolf”.")
+            && shell.bounds("Undo link update").is_some()
+            && shell.bounds("Update 1 link").is_none()
+            && !reader_shows(&mut shell, offer),
+        "the result and its Undo replace the offer: {:?}",
+        names_starting("U")
+    );
+    shell.capture("package-rename__06-renamed-creature-links-updated__1200x800");
+    // 08: the package's folder moved outside Splat: Campaign → Packages names both folders and
+    // offers the new one.
+    let moved = package.with_file_name("watch-package");
+    std::fs::rename(&package, &moved).unwrap();
+    shell.click("Campaign");
+    shell.click("id:campaign-tabs-Packages");
+    content_loaded(&mut shell);
+    shell.click("id:content-reload");
+    content_loaded(&mut shell);
+    let warning = "Ashen Marches moved from modules/ashen-marches/ to modules/watch-package/.";
+    let shown =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    assert!(
+        shown(&mut shell, warning)
+            && shell.bounds("Use this folder").is_some()
+            && shell.bounds("Find the folder…").is_some(),
+        "the moved-folder warning and its ways on: {:?}",
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.contains("Ashen"))
+            .collect::<Vec<_>>()
+    );
+    assert!(!shown(&mut shell, "Splat cannot find Ashen Marches"));
+    shell.capture("package-rename__08-package-folder-moved-on-disk__1200x800");
+    // 09: a folder that holds another package is refused.
+    let wrong = package.with_file_name("wrong-package");
+    std::fs::create_dir(&wrong).unwrap();
+    std::fs::write(
+        wrong.join("Package.md"),
+        crate::library::note_text("Wrong package", "package", Some("wrong")),
+    )
+    .unwrap();
+    crate::hermetic::closed::next_folder(wrong);
+    shell.click("Find the folder…");
+    content_loaded(&mut shell);
+    assert!(
+        shown(
+            &mut shell,
+            "The folder wrong-package/ holds a different package. Choose the folder that holds Ashen Marches."
+        ),
+        "the refusal says why"
+    );
+    shell.capture("package-rename__09-package-wrong-folder-picked__1200x800");
+    // 10: the right folder recovers the package, with an Undo.
+    crate::hermetic::closed::next_folder(moved.clone());
+    shell.click("Find the folder…");
+    content_loaded(&mut shell);
+    let undo = "Undo recover Ashen Marches in modules/watch-package/";
+    assert!(
+        shown(
+            &mut shell,
+            "Ashen Marches recovered in modules/watch-package/."
+        ) && shell.bounds(undo).is_some(),
+        "{:?}",
+        names_starting("Undo")
+    );
+    assert_eq!(package_folder(&mut shell), moved);
+    shell.capture("package-rename__10-package-correct-folder-picked__1200x800");
+    // Undo, then Use this folder: the same recovery.
+    shell.click(undo);
+    content_loaded(&mut shell);
+    shell.click("Use this folder");
+    content_loaded(&mut shell);
+    assert!(shell.bounds(undo).is_some());
+    // 12: a Library draft whose file moved outside Splat keeps the draft, with the two ways on.
+    let package = moved;
+    library(&mut shell);
+    reload(&mut shell);
+    search(&mut shell, "Ash Exposure");
+    open_row(&mut shell, "Ash Exposure · ");
+    shell.click("Edit Markdown");
+    shell.update(|root, _, _| {
+        let draft = format!("{}My moved draft.\n", root.app.library.draft_text());
+        root.app.library.edit_draft(&draft);
+    });
+    let old = package.join("Rules/Ash Exposure.md");
+    let moved = package.join("Moved/Ash Exposure.md");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&old, &moved).unwrap();
+    shell.focus_window_again();
+    loaded(&mut shell);
+    let save_moved = "Save my draft to Moved/Ash Exposure.md";
+    assert!(
+        shell.bounds(save_moved).is_some() && shell.bounds("Reload and lose my draft").is_some(),
+        "the two ways on: {:?}",
+        names_starting("Save")
+    );
+    assert!(
+        reader_shows(&mut shell, crate::library::MOVED_ON_DISK.as_str()),
+        "the moved-file warning says the draft is safe"
+    );
+    shell.capture("package-rename__12-draft-file-moved-on-disk__1200x800");
+    // 13: the draft saved at the moved path; the old path stays gone and the id is unique.
+    let before_save = std::fs::read_to_string(&moved).unwrap();
+    shell.click(save_moved);
+    loaded(&mut shell);
+    assert!(!old.exists());
+    let saved = std::fs::read_to_string(&moved).unwrap();
+    assert!(saved.contains("My moved draft.") && saved != before_save);
+    let id = crate::content_workspace::note_id(&saved).unwrap();
+    let (entries, errors) = splat::content::read_directory(&package).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(entries.iter().filter(|entry| entry.id == id).count(), 1);
+    assert!(!shell.read(|root| root.app.library.dirty()), "saved");
+    assert!(
+        shell.read(|root| root
+            .app
+            .library
+            .open_path()
+            .is_some_and(|path| path == "Moved/Ash Exposure.md")),
+        "the open entry is the moved file"
+    );
+    assert!(shell.bounds("Undo save").is_none());
+    shell.capture("package-rename__13-draft-saved-at-moved-path__1200x800");
 }
 
 /// Scenario `package-delete-entry`, steps 01 and 02: an entry that links a package creature; the
