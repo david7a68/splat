@@ -111,6 +111,24 @@ fn escape_in_the_field_closes() {
     shell.press("ctrl-k");
     wait_for_index(&mut shell);
     shell.type_text("firelit");
+    // The window's focus reads the campaign again on a thread: wait for the new notes' rows.
+    for _ in 0..200 {
+        let found = shell.read(|root| {
+            root.app
+                .lookup
+                .result_rows()
+                .iter()
+                .filter(|row| row.title.starts_with("Firelit"))
+                .count()
+        });
+        if found == 4 {
+            break;
+        }
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.settle();
     let details: Vec<String> = shell.read(|root| {
         root.app
             .lookup
