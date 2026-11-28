@@ -970,7 +970,7 @@ pub(super) fn edit_form(
         .flex_col()
         .pt(theme::M)
         .max_w(theme::FORM_WIDTH);
-    if let Some(conflict) = &view.conflict {
+    if let (crate::world::edit::SaveOffer::Choosing, Some(conflict)) = (view.save, &view.conflict) {
         let choose = |cx: &mut Context<SplatRoot>, choice: DiskConflictChoice| {
             act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, _| {
                 if let Some(at) = index.position(id)
@@ -1118,7 +1118,7 @@ pub(super) fn edit_form(
     // sentence, and Save and Cancel stay open, since either ends the wait.
     let mut state = DraftState::new(
         DraftOrigin::Saved,
-        Changed::from(view.dirty),
+        Changed::from(view.save == crate::world::edit::SaveOffer::Save),
         if view.live {
             Primary::Elsewhere
         } else {

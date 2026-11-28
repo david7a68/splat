@@ -529,12 +529,13 @@ fn world_edit_round_trip() {
     shell.click("Edit Ashfall Faction");
     shell.click("Status");
     shell.type_text(" now");
-    shell.click("Save changes");
+    // Ctrl+S does what the form's Save does: the open Log line does not hold it.
+    shell.press("ctrl-s");
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()
             .contains("ready now"),
-        "Save writes while the Log line waits"
+        "Ctrl+S writes while the Log line waits"
     );
     reload(&mut shell, None);
     assert!(!editing(&mut shell));
@@ -542,7 +543,8 @@ fn world_edit_round_trip() {
     shell.click("Edit Ashfall Faction");
     shell.click("Status");
     shell.type_text(" later");
-    let outside = std::fs::read_to_string(&path).unwrap() + "\nChanged in Obsidian.\n";
+    let baseline = std::fs::read_to_string(&path).unwrap();
+    let outside = baseline.clone() + "\nChanged in Obsidian.\n";
     std::fs::write(&path, &outside).unwrap();
     reload(&mut shell, None);
     shell.press("ctrl-s");
@@ -555,6 +557,20 @@ fn world_edit_round_trip() {
         outside,
         "nothing written"
     );
+    // While the form shows only the two choices, it has no Save, so Ctrl+S saves nothing: also
+    // when the file goes back to the bytes the form started from.
+    std::fs::write(&path, &baseline).unwrap();
+    shell.press("ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        baseline,
+        "Ctrl+S writes nothing under the choices"
+    );
+    assert!(
+        shell.bounds("Reload and lose my draft").is_some(),
+        "the choices stay until the DM picks one"
+    );
+    std::fs::write(&path, &outside).unwrap();
     shell.click("Reload and lose my draft");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -562,6 +578,18 @@ fn world_edit_round_trip() {
         "Reload writes nothing"
     );
     assert!(shell.bounds("Reload and lose my draft").is_none());
+    // A file removed outside Splat under a changed form: Ctrl+S writes no new file and keeps
+    // the form, as its Save does.
+    reload(&mut shell, None);
+    if !editing(&mut shell) {
+        shell.click("Edit Ashfall Faction");
+    }
+    shell.click("Status");
+    shell.type_text(" gone");
+    std::fs::remove_file(&path).unwrap();
+    shell.press("ctrl-s");
+    assert!(!path.exists(), "Ctrl+S makes no file where the note went");
+    assert!(editing(&mut shell), "the form stays with its words");
 }
 
 /// A note that cannot be read: the header's count opens its repair, which saves the fixed text

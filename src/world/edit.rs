@@ -256,6 +256,20 @@ impl EditDraft {
         self.now.text.as_str()
     }
 
+    /// What the form's save row offers now. While the file changed on disk waits for the DM's
+    /// choice, the comparison's two choices take the save row's place: there is no Save. Else
+    /// Save works when the form has changes (an open Log line of the note says why it waits,
+    /// and does not hold Save). The row draws from this, and Ctrl+S saves only on `Save`.
+    pub fn save_offer(&self) -> SaveOffer {
+        if self.disk.is_some() {
+            SaveOffer::Choosing
+        } else if self.dirty() {
+            SaveOffer::Save
+        } else {
+            SaveOffer::NoChanges
+        }
+    }
+
     pub fn dirty(&self) -> bool {
         let changed = self.now.changed(&self.start, &self.same_start);
         changed.status || changed.creature || changed.place || changed.groups || changed.text
@@ -619,9 +633,9 @@ impl Reader {
     /// of the note does not hold the form's own Save (`LOG_WAITS_FOR_SAVE` is a sentence on the
     /// save row, not a block), so it does not hold Ctrl+S. Ctrl+S follows this in both readers.
     pub fn draft_can_save(&self, id: Uuid, campaign: &Campaign) -> bool {
-        self.edits
-            .get(&id)
-            .is_some_and(|draft| draft.campaign == campaign.id && draft.dirty())
+        self.edits.get(&id).is_some_and(|draft| {
+            draft.campaign == campaign.id && draft.save_offer() == SaveOffer::Save
+        })
     }
 
     /// An edit form with changes, or a Log line with typed words, that is not saved.
@@ -1997,6 +2011,17 @@ pub struct ConflictView {
 }
 
 /// The edit form as data, for the GPUI reader.
+/// What an edit form's save row offers (`EditDraft::save_offer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveOffer {
+    /// The file changed on disk: the comparison's choices stand in the save row's place.
+    Choosing,
+    /// Save is off: `No changes to save.`
+    NoChanges,
+    /// Save writes the form.
+    Save,
+}
+
 pub struct DraftView {
     pub path: String,
     /// Stat block, for an NPC; Place; Part of.
@@ -2008,7 +2033,9 @@ pub struct DraftView {
     pub status: String,
     pub text: String,
     pub conflict: Option<ConflictView>,
-    pub dirty: bool,
+    /// What the save row offers (`EditDraft::save_offer`): the one rule of its `Save changes`
+    /// and of Ctrl+S.
+    pub save: SaveOffer,
     /// A Log field of this note waits for the form.
     pub log_waits: bool,
     /// A live run owns the screen's primary action.
@@ -2107,7 +2134,7 @@ impl Reader {
             status: draft.now.status.clone(),
             text: draft.now.text.as_str().to_owned(),
             conflict,
-            dirty: draft.dirty(),
+            save: draft.save_offer(),
             log_waits: super::takes_log(item, index) && self.log_waits((campaign.id, id)),
             live: self.live,
         };
