@@ -719,11 +719,9 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .border_color(if marked { c.accent } else { c.field_border })
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            // Tab reaches it, with the ring; Enter or Space arms it as a click does. A press
-            // arms it only as a click (`kit::link::is_press`): a drag arms nothing.
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(move |s| s.border(theme::FOCUS_WIDTH).border_color(c.focus))
+            // A press arms it only as a click (`kit::link::is_press`): a drag arms nothing. It is
+            // no tab stop, as a sheet's other tiles: nothing brings it into the panel's view on
+            // Tab (docs/design-system.md, Known gaps).
             .press_target()
             .child(
                 div()

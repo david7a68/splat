@@ -359,14 +359,6 @@ fn run_rolls() {
         with_run(&mut shell, |run| run.armed.is_some()),
         "a click arms Dagger"
     );
-    // The click gave the tile the keyboard: Escape stops it, Enter arms it again.
-    shell.press("escape");
-    assert!(with_run(&mut shell, |run| run.armed.is_none()));
-    shell.press("enter");
-    assert!(
-        with_run(&mut shell, |run| run.armed.is_some()),
-        "Enter on the Dagger tile arms it"
-    );
     shell.click(ATTACKER);
     assert!(with_run(&mut shell, |run| run.armed.is_some()));
     shell.capture("run-rolls__09-player-attack__1200x800");
