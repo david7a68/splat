@@ -493,7 +493,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .children(draft)
         .children(parts)
         .child(
-            kit::target(div().flex_1().min_h_0(), "The recording's text").child(
+            kit::target(div().flex_1().min_h_0(), "Recording text").child(
                 kit::scroll::scroll_column_with(
                     "reading-body",
                     &scroll,
@@ -574,7 +574,7 @@ fn reading_text(
         .when(marker.reveal, |line| {
             line.child(reveal_top(scroll.clone(), landed))
         });
-    let line = kit::target(line, "The marker's line");
+    let line = kit::target(line, "Marker line");
     div()
         .max_w(READER_MEASURE)
         .flex()

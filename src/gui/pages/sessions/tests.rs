@@ -608,10 +608,8 @@ fn session_recording_states() {
             .map(|view| (view.part, view.times.len()))
     });
     assert_eq!(part, Some((1, 2)), "the marker's part: Part 2 of 2");
-    let line = shell
-        .bounds("The marker's line")
-        .expect("the marker's line");
-    let text = shell.bounds("The recording's text").expect("the text");
+    let line = shell.bounds("Marker line").expect("the marker's line");
+    let text = shell.bounds("Recording text").expect("the text");
     let on_timeline = shell.bounds("id:reading-marker-on-timeline");
     assert!(
         on_timeline.is_some_and(|state| text.contains(&state.center())
@@ -650,10 +648,8 @@ fn session_recording_states() {
     std::fs::write(&marked, text).expect("the long marked text");
     shell.click("Back to recordings");
     shell.click("00:10:00");
-    let line = shell
-        .bounds("The marker's line")
-        .expect("the marker's line");
-    let text = shell.bounds("The recording's text").expect("the text");
+    let line = shell.bounds("Marker line").expect("the marker's line");
+    let text = shell.bounds("Recording text").expect("the text");
     assert!(
         (line.top() - text.top()).abs() < px(1.0),
         "the marker's line {line:?} is at the top of the text {text:?}"
@@ -665,7 +661,7 @@ fn session_recording_states() {
     shell.settle();
     assert!(
         shell
-            .bounds("The marker's line")
+            .bounds("Marker line")
             .is_none_or(|moved| moved.top() > text.bottom()),
         "the text stays where the DM scrolled it"
     );
