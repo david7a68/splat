@@ -14,8 +14,10 @@ use gpui::{AnyElement, Context, Window};
 pub struct State {
     /// Link and folder's `Technical details` is open.
     pub(crate) details_open: bool,
-    /// Packages' issue list is open.
-    pub(crate) issues_open: bool,
+    /// Packages' issue list as the DM left it, by its heading. A new heading (an issue came or
+    /// went) starts it again open when Campaign.md has flags, else closed (egui's
+    /// `default_open`, whose state its heading keyed).
+    pub(crate) issues_open: Option<(String, bool)>,
     /// The repairs whose editor is open, by their files.
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
     /// Packages' keyboard focus, so Ctrl+S reaches the tab while nothing else holds the

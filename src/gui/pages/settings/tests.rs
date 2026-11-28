@@ -255,7 +255,10 @@ fn recording_tab() {
     shell.update(|root, _, _| root.app.sessions.wants_recording_input = true);
     shell.settle();
     assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Recording));
-    assert!(shell.bounds("Table microphone").is_none(), "the list is closed");
+    assert!(
+        shell.bounds("Table microphone").is_none(),
+        "the list is closed"
+    );
     shell.press("enter");
     assert!(
         shell.bounds("Table microphone").is_some(),

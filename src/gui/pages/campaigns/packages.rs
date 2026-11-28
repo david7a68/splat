@@ -544,10 +544,14 @@ fn issues(
     if issues.errors.is_empty() && issues.flags.is_empty() {
         return None;
     }
-    let open = root.pages.campaigns.issues_open;
+    let open = match &root.pages.campaigns.issues_open {
+        Some((heading, open)) if *heading == issues.heading => *open,
+        _ => !issues.flags.is_empty(),
+    };
+    let heading = issues.heading.clone();
     let mut section = Section::new("content-issues", issues.heading.clone(), open).on_toggle(
-        cx.listener(|root, open: &bool, _, cx| {
-            root.pages.campaigns.issues_open = *open;
+        cx.listener(move |root, open: &bool, _, cx| {
+            root.pages.campaigns.issues_open = Some((heading.clone(), *open));
             cx.notify();
         }),
     );

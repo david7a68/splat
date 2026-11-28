@@ -133,6 +133,32 @@ fn packages_choose_and_discard() {
     assert!(!shell.read(|root| root.app.campaign_content.selections_changed()));
     let saved = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns));
     assert_eq!(saved[0].checked, !checked, "Ctrl+S saved the choice");
+    // A Campaign.md flag (a rule choice that is not a rule) opens the issue list as it comes,
+    // with its way to fix it (egui's `default_open`).
+    let manifest = shell.read(|root| {
+        root.app
+            .campaigns
+            .active_campaign()
+            .expect("a campaign")
+            .path
+            .join("Campaign.md")
+    });
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let flagged = text.replacen(
+        "| --- | --- |\n",
+        "| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n",
+        1,
+    );
+    assert_ne!(flagged, text, "the saved Campaign.md has its rules table");
+    assert!(shell.bounds("Choose in Rules and runs").is_none());
+    std::fs::write(&manifest, flagged).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    assert!(
+        shell.bounds("Choose in Rules and runs").is_some(),
+        "the issue list opened with the flag: {:?}",
+        crate::gui::kit::probe::names()
+    );
 }
 
 /// Rules and runs: an edit makes the form Unsaved; Discard brings the saved settings back with
