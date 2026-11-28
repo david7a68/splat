@@ -96,7 +96,16 @@ pub(super) fn render(
             .children(changes_block(p))
             .child(record(run, index, window, cx)),
         Panel::Log => body.child(log(run)),
-        Panel::Encounter => body.child(prep(run, cx)),
+        Panel::Encounter => body.child(prep(
+            run,
+            Some(
+                &root
+                    .pages
+                    .run
+                    .panel_scroll(&format!("run-panel-body-{:?}-{}", run.panel, p.key)),
+            ),
+            cx,
+        )),
         Panel::Keys => body.child(keys(run)),
         Panel::Groups => body.child(arrivals(run, inner, window, cx)),
     };
@@ -115,16 +124,12 @@ pub(super) fn render(
         .border_l(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .child(top)
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .pt(theme::S)
-                .child(kit::scroll_column(
-                    ElementId::Name(format!("run-panel-body-{:?}-{}", run.panel, p.key).into()),
-                    body,
-                )),
-        )
+        .child(div().flex_1().min_h_0().pt(theme::S).child({
+            let id = format!("run-panel-body-{:?}-{}", run.panel, p.key);
+            let scroll = root.pages.run.panel_scroll(&id);
+            kit::scroll::scroll_column_with(ElementId::Name(id.into()), &scroll, body)
+                .into_any_element()
+        }))
         .when(!footer.is_empty(), |panel| {
             panel.child(
                 div()
@@ -547,8 +552,12 @@ fn reference(root: &SplatRoot, run: &Run, index: usize, cx: &mut Context<SplatRo
             .child(sheet(root, run, index, &record, cx))
             .into_any_element();
     }
-    let _ = root;
-    super::stat_block::render(run, index, cx)
+    let p = &run.state.participants[index];
+    let scroll = root
+        .pages
+        .run
+        .panel_scroll(&format!("run-panel-body-{:?}-{}", run.panel, p.key));
+    super::stat_block::render(run, index, &scroll, cx)
 }
 
 /// A linked character's Sheet tab (`reference_tab`): what the run changed, the sheet's age and
@@ -718,6 +727,8 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .border_color(if marked { c.accent } else { c.field_border })
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
+            // No tab stop, as a sheet's other tiles: nothing brings it into the panel's view on
+            // Tab (docs/design-system.md, Known gaps).
             .child(
                 div()
                     .flex()
@@ -1439,7 +1450,13 @@ pub(super) fn log(run: &Run) -> AnyElement {
 }
 
 /// The Prep tab (`prep_notes`): the encounter's read-aloud text and notes, or how to add them.
-pub(super) fn prep(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The fight's prep notes; `scroll` is the scroll column they are drawn in, so their links are
+/// Tab stops that come into its view (`Markdown::jump_in`); without one they are not Tab stops.
+pub(super) fn prep(
+    run: &Run,
+    scroll: Option<&gpui::ScrollHandle>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let (prep, technical) = run.prep();
     let mut column = div().flex().flex_col().gap(theme::XS);
@@ -1480,9 +1497,11 @@ pub(super) fn prep(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
             )),
         };
     } else {
-        column = column
-            .child(kit::label(view::READ_ALOUD, 0))
-            .child(kit::markdown::Markdown::new("run-prep", prep.to_owned()).compact());
+        column = column.child(kit::label(view::READ_ALOUD, 0)).child(
+            kit::markdown::Markdown::new("run-prep", prep.to_owned())
+                .compact()
+                .when_some(scroll, |markdown, scroll| markdown.jump_in(scroll)),
+        );
     }
     if let Some(technical) = technical {
         let technical = technical.to_owned();

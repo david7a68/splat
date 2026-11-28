@@ -106,7 +106,12 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
             .ty(Type::StatLabel)
             .line_height(line)
             .text_color(c.text)
-            .child(label.clone())
+            .child({
+                let shown = div().child(label.clone());
+                #[cfg(test)]
+                let shown = kit::shown_text(shown, &label);
+                shown
+            })
     };
     if width(&label, Type::StatLabel, window) > LABEL_WIDTH - XS {
         return div()
@@ -128,13 +133,19 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
 /// One row of a reference table: a label column, then a wrapped `Stat` value.
 pub fn detail(label: &str, value: impl Into<SharedString>, window: &Window) -> Div {
     let line = Type::Stat.line();
+    let value = value.into();
     detail_row(
         label,
         line,
-        div()
-            .ty(Type::Stat)
-            .text_color(colors().text)
-            .child(value.into()),
+        {
+            let shown = div()
+                .ty(Type::Stat)
+                .text_color(colors().text)
+                .child(value.clone());
+            #[cfg(test)]
+            let shown = kit::shown_text(shown, &value);
+            shown
+        },
         window,
     )
 }
@@ -147,14 +158,20 @@ pub fn stat_detail(
     color: gpui::Hsla,
     window: &Window,
 ) -> Div {
+    let value = value.into();
     detail_row(
         label,
         XL,
-        div()
-            .ty(Type::Stat)
-            .line_height(XL)
-            .text_color(color)
-            .child(value.into()),
+        {
+            let shown = div()
+                .ty(Type::Stat)
+                .line_height(XL)
+                .text_color(color)
+                .child(value.clone());
+            #[cfg(test)]
+            let shown = kit::shown_text(shown, &value);
+            shown
+        },
         window,
     )
 }

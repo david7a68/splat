@@ -6,7 +6,7 @@
 use super::OnOpen;
 use crate::gui::kit;
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS, colors,
+    FOCUS_WIDTH, HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS, colors,
 };
 use crate::rolls::plain::{self, TileView};
 use crate::rolls::{Chip, SpellOccurrence};
@@ -25,8 +25,8 @@ pub enum Press {
         link: RollLink,
         occurrence: Option<SpellOccurrence>,
     },
-    /// Open the entry at this place in the reader's links.
-    Open(usize),
+    /// Open this entry (its id, from the reader's links as the view was built).
+    Open(Option<super::EntryLink>),
 }
 
 /// A row of tiles and what is under them, then `S`. `chips` are the rolled tiles' actions, which
@@ -35,7 +35,7 @@ pub fn tile_row(
     id: &ElementId,
     ctx: Option<&StateContext>,
     entry: &str,
-    tiles: Vec<(TileView, Press)>,
+    (tiles, keys): (Vec<(TileView, Press)>, Vec<super::Keyboard>),
     chips: &[Chip],
     on_open: Option<OnOpen>,
 ) -> AnyElement {
@@ -43,21 +43,25 @@ pub fn tile_row(
         return div().into_any_element();
     }
     let c = colors();
-    let row =
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(S)
-            .children(tiles.into_iter().enumerate().map(|(at, (view, press))| {
+    let row = div().flex().flex_row().flex_wrap().gap(S).children(
+        tiles
+            .into_iter()
+            .zip(
+                keys.into_iter()
+                    .map(Some)
+                    .chain(std::iter::repeat_with(|| None)),
+            )
+            .enumerate()
+            .map(|(at, ((view, press), keys))| {
                 tile(
                     super::parts::child(id, format!("tile-{at}")),
-                    view,
+                    (view, keys),
                     press,
                     (ctx.cloned(), entry.to_owned()),
                     on_open.clone(),
                 )
-            }));
+            }),
+    );
     let mut block = div()
         .flex()
         .flex_col()
@@ -148,7 +152,7 @@ pub fn tile_row(
 /// One tile: its frame, its icon and name, its keys at the right, its numbers and its facts.
 fn tile(
     id: ElementId,
-    view: TileView,
+    (view, keys): (TileView, Option<super::Keyboard>),
     press: Press,
     (ctx, entry): (Option<StateContext>, String),
     on_open: Option<OnOpen>,
@@ -175,6 +179,9 @@ fn tile(
         .border_color(edge)
         .bg(if view.armed { c.selected } else { c.page })
         .cursor_pointer()
+        // Tab reaches it (its own focus handle, `Out::keyboard`), with the ring; Enter or Space
+        // presses it.
+        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .hover(move |s| {
             if view.armed {
                 s
@@ -202,7 +209,12 @@ fn tile(
                         .ty(Type::Strong)
                         .text_color(c.text)
                         .truncate()
-                        .child(view.name.clone()),
+                        .child({
+                            let shown = div().child(view.name.clone());
+                            #[cfg(test)]
+                            let shown = kit::shown_text(shown, &view.name);
+                            shown
+                        }),
                 )
                 .children(
                     view.keys
@@ -231,12 +243,18 @@ fn tile(
                     window.refresh();
                 }
             }
-            Press::Open(place) => {
-                if let Some(on_open) = &on_open {
-                    on_open(*place, window, cx);
+            Press::Open(id) => {
+                if let (Some(on_open), Some(id)) = (&on_open, id) {
+                    on_open(id, window, cx);
                 }
             }
         });
+    // A tile of an entry view has its own focus handle (its reveal on Tab). One elsewhere (a
+    // party or Run sheet) is no tab stop: no reader column there brings it into view on Tab.
+    let element = match keys {
+        Some(keys) => keys.on(element, &name),
+        None => element,
+    };
     kit::target(element, name).into_any_element()
 }
 

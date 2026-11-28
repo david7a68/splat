@@ -21,19 +21,26 @@
 mod parse;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
+mod words;
+#[cfg(test)]
+pub(crate) use words::MEASURES;
 mod table;
+mod viewer;
+#[cfg(test)]
+pub(crate) use viewer::FULL_SIZE;
 
 use crate::gui::icons;
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, L, LINE_GAP, M, READER_MEASURE, S, Type, TypeExt, XL, XS, colors,
+    FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S,
+    Type, TypeExt, XL, XS, colors,
 };
 pub use crate::markdown_view::LinkTarget;
 use crate::state_context::{Key, StateContext};
 use gpui::{
-    AnyElement, App, AppContext, Bounds, ElementId, Entity, FontStyle, FontWeight, InteractiveText,
-    IntoElement, ObjectFit, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
-    StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, canvas,
-    div, img, point, prelude::*, px,
+    AnyElement, App, AppContext, Bounds, ElementId, Entity, FontStyle, FontWeight,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, RenderOnce, ScrollHandle,
+    SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText,
+    TextRun, UnderlineStyle, Window, canvas, div, img, point, prelude::*, px,
 };
 use parse::{Block, Look, Mode, Paragraph, Words};
 use std::collections::HashMap;
@@ -211,6 +218,34 @@ struct Prepared {
     tables: HashMap<usize, (Pixels, Rc<table::Laid>)>,
     /// Each roll table's typed roll.
     typed: HashMap<usize, String>,
+    /// Where each linked paragraph's links were laid out, for their targets.
+    links: HashMap<usize, words::LinkBoxes>,
+    /// The figure the DM opened full size, if any.
+    viewing: Option<viewer::Viewing>,
+    /// Each link's hover words and accessible name, by its paragraph and its place: a note
+    /// link's are found in the link index, so they are kept with the blocks (made again with
+    /// them, when the words, the document or the index change), not found on each frame.
+    words: HashMap<(usize, usize), (Option<SharedString>, SharedString)>,
+    /// Each linked paragraph's pressable links (their places and ranges) and their words, kept
+    /// with the blocks: an unchanged redraw builds none of it again.
+    targets: HashMap<usize, Rc<Targets>>,
+}
+
+/// A linked paragraph's pressable links, as kept with its blocks.
+struct Targets {
+    /// Each pressable link's place among the paragraph's links.
+    places: Vec<usize>,
+    /// Their byte ranges, for the words to measure their boxes.
+    ranges: Rc<Vec<std::ops::Range<usize>>>,
+    /// Their words, trimmed: the harness's names and the ring's.
+    words: Vec<SharedString>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a linked paragraph's link targets were built (a test reads it: an unchanged
+    /// redraw builds none).
+    pub(crate) static TARGET_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl RenderOnce for Markdown {
@@ -262,6 +297,9 @@ impl RenderOnce for Markdown {
                 kept.key = key;
                 kept.blocks = Rc::new(blocks);
                 kept.tables.clear();
+                kept.links.clear();
+                kept.words.clear();
+                kept.targets.clear();
             });
         }
         let blocks = kept.read(cx).blocks.clone();
@@ -294,6 +332,7 @@ impl RenderOnce for Markdown {
             entry: self.entry.clone(),
             kept: kept.clone(),
             reader: Key::new("gpui_reader").with(format!("{:?}", self.id)),
+            column: self.jump.clone(),
         };
         // The width tables share: the whole document's in a wide reader, else the measure's.
         let table_width = width.map(|width| {
@@ -355,14 +394,16 @@ impl RenderOnce for Markdown {
                             .flex()
                             .flex_col()
                             .when_some(prose_measure, |block, measure| block.max_w(measure))
-                            .child(draw.paragraph(at, paragraph))
+                            .child(draw.paragraph(at, paragraph, window, cx))
                             .when(!row, |block| {
                                 block.pb(spacing).child(super::gap(paragraph.after))
                             })
                             .into_any_element(),
                     )
                 }
-                Block::Figures(paths, caption) => Some(figures(paths, caption)),
+                Block::Figures(paths, caption) => {
+                    Some(draw.figures(at, paths, caption, window, cx))
+                }
                 Block::Table(table) => Some(match table_width {
                     Some(width) => {
                         let laid = draw.laid_table(at, table, width, window, cx);
@@ -418,6 +459,35 @@ impl RenderOnce for Markdown {
             && let Some(measure) = self.measure
         {
             document = document.max_w(measure);
+        }
+        // The viewer shows a figure the document still has, at its place: after a reload, or
+        // with another entry in this reader, a figure that went closes its viewer, and the
+        // keyboard goes back to the reader (the window root's fallback when it was in it).
+        let gone = kept.read(cx).viewing.as_ref().is_some_and(|viewing| {
+            let (at, n) = viewing.at;
+            !matches!(blocks.get(at), Some(Block::Figures(paths, _)) if paths.get(n) == Some(&viewing.path))
+        });
+        if gone {
+            kept.update(cx, |kept, _| kept.viewing = None);
+        }
+        if let Some(viewing) = kept.read(cx).viewing.clone() {
+            let kept = kept.clone();
+            let opener = viewing.opener.clone();
+            let dismiss: super::OnAct = {
+                let kept = kept.clone();
+                Rc::new(move |window: &mut Window, cx: &mut App| {
+                    kept.update(cx, |kept, _| kept.viewing = None);
+                    window.refresh();
+                })
+            };
+            let close: super::OnAct = Rc::new(move |window: &mut Window, cx: &mut App| {
+                kept.update(cx, |kept, _| kept.viewing = None);
+                // The keyboard goes back to the figure that opened it.
+                window.focus(&opener, cx);
+                window.refresh();
+            });
+            let id = draw.child_id("viewer".to_owned());
+            document = document.child(viewer::viewer(id, &viewing, (close, dismiss), window, cx));
         }
         document
     }
@@ -535,7 +605,12 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
             let count = (spare / space).ceil() as usize;
             let text = &paragraph.words.text;
             // Punctuation right after the words stays with them; the space goes after it.
-            let punctuation = text[range.end..]
+            // Never past the next link's start: its words are its own target's.
+            let limit = paragraph
+                .links
+                .get(index + 1)
+                .map_or(text.len(), |(next, _)| next.start.max(range.end));
+            let punctuation = text[range.end..limit]
                 .char_indices()
                 .take_while(|(_, c)| closes_phrase(*c))
                 .last()
@@ -662,6 +737,8 @@ struct Draw {
     kept: Entity<Prepared>,
     /// The reader's key in the state context, where a roll table keeps its state.
     reader: Key,
+    /// The scroll column the document is in (`Markdown::jump_in`).
+    column: Option<ScrollHandle>,
 }
 
 impl Draw {
@@ -670,8 +747,14 @@ impl Draw {
     }
 
     /// One paragraph: its words, its links, a list item's mark or a task's box.
-    fn paragraph(&self, at: usize, paragraph: &Paragraph) -> AnyElement {
-        let words = self.words(at, paragraph);
+    fn paragraph(
+        &self,
+        at: usize,
+        paragraph: &Paragraph,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let words = self.words(at, paragraph, window, cx);
         let row = matches!(self.mode, Mode::Row { .. });
         if paragraph.lead.is_none() && paragraph.depth == 0 {
             return words;
@@ -703,75 +786,312 @@ impl Draw {
             .into_any_element()
     }
 
-    /// A paragraph's styled words, its links pressable.
-    fn words(&self, at: usize, paragraph: &Paragraph) -> AnyElement {
+    /// A paragraph's styled words (`words`), and a target
+    /// over each link: at least `MIN_TARGET` high, pressed by the mouse, or reached with Tab
+    /// (with the focus ring) and pressed with Enter or Space. The targets are placed where the
+    /// last frame laid the links out, so they come one frame after the words.
+    fn words(
+        &self,
+        at: usize,
+        paragraph: &Paragraph,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let words = &paragraph.words;
-        let text = StyledText::new(words.text.clone()).with_runs(runs(words));
+        let text = SharedString::from(words.text.clone());
+        let styled = StyledText::new(text.clone()).with_runs(runs(words));
+        let words_part =
+            words::Words::new(self.child_id(format!("words-{at}")), text.clone(), styled);
         let block = div()
+            .relative()
             .w_full()
             .text_size(paragraph.size)
             .line_height(words.line);
+        // The words where they are seen (main's text probe), linked or not.
+        #[cfg(test)]
+        let block = super::shown_text(block, &words.text);
         if paragraph.links.is_empty() {
-            #[cfg(test)]
-            let block = super::shown_text(block, &words.text);
-            return block.child(text).into_any_element();
+            return block.child(words_part).into_any_element();
         }
-        let links: Rc<Vec<_>> = Rc::new(paragraph.links.clone());
-        let pressable: Vec<_> = links
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, target))| !matches!(target, LinkTarget::Missing))
-            .map(|(index, (range, _))| (index, range.clone()))
-            .collect();
-        let (which, ranges): (Vec<usize>, Vec<_>) = pressable.into_iter().unzip();
-        let follow = {
-            let links = links.clone();
+        let kept = self.kept.read(cx).targets.get(&at).cloned();
+        let targets = match kept {
+            Some(targets) => targets,
+            None => {
+                #[cfg(test)]
+                TARGET_BUILDS.with(|count| count.set(count.get() + 1));
+                let (places, ranges): (Vec<usize>, Vec<_>) = paragraph
+                    .links
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, target))| !matches!(target, LinkTarget::Missing))
+                    .map(|(index, (range, _))| (index, range.clone()))
+                    .unzip();
+                let words = ranges
+                    .iter()
+                    .map(|range| {
+                        SharedString::from(
+                            text[range.clone()]
+                                .trim_matches(|c: char| c.is_whitespace())
+                                .to_owned(),
+                        )
+                    })
+                    .collect();
+                let targets = Rc::new(Targets {
+                    places,
+                    ranges: Rc::new(ranges),
+                    words,
+                });
+                self.kept.update(cx, |kept, _| {
+                    kept.targets.insert(at, targets.clone());
+                });
+                targets
+            }
+        };
+        let boxes = self
+            .kept
+            .update(cx, |kept, _| kept.links.entry(at).or_default().clone());
+        let laid = boxes.borrow().boxes.clone();
+        let words_part = words_part.links(targets.ranges.clone(), boxes);
+        let mut block = block.child(words_part);
+        for (n, index) in targets.places.iter().enumerate() {
+            if let (Some(lines), Some(words)) = (laid.get(n), targets.words.get(n)) {
+                let (_, target) = &paragraph.links[*index];
+                block = block.children(self.link_target(
+                    (at, *index),
+                    target,
+                    words,
+                    lines,
+                    window,
+                    cx,
+                ));
+            }
+        }
+        // The harness finds a linked paragraph by its words.
+        super::target(block, text).into_any_element()
+    }
+
+    /// The target of the link `index` of paragraph `at`: one box over each line its words take.
+    /// The first box takes the keyboard; the ring shows on every box while it has it.
+    fn link_target(
+        &self,
+        (at, index): (usize, usize),
+        target: &LinkTarget,
+        words: &SharedString,
+        lines: &[Bounds<Pixels>],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let c = colors();
+        let focus = window
+            .use_keyed_state(
+                self.child_id(format!("link-focus-{at}-{index}")),
+                cx,
+                |_, cx| {
+                    // A tracked handle is a tab stop by its own setting, not the element's.
+                    cx.focus_handle().tab_stop(true)
+                },
+            )
+            .read(cx)
+            .clone();
+        let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+        // A link that takes the keyboard (Tab) comes into its column's view, in the frame it
+        // takes it: only then, so a wheel scroll while it keeps the keyboard is the DM's.
+        let shown = window.use_keyed_state(
+            self.child_id(format!("link-shown-{at}-{index}")),
+            cx,
+            |_, _| false,
+        );
+        let reveal = (ring && !*shown.read(cx))
+            .then(|| self.column.clone())
+            .flatten();
+        if *shown.read(cx) != ring {
+            shown.update(cx, |shown, _| *shown = ring);
+        }
+        let kept = self.kept.read(cx).words.get(&(at, index)).cloned();
+        let (tip, name) = match kept {
+            Some(kept) => kept,
+            None => {
+                let made = (
+                    hint(target, self.ctx.as_ref(), self.document).map(SharedString::from),
+                    SharedString::from(accessible_name(
+                        words,
+                        target,
+                        self.ctx.as_ref(),
+                        self.document,
+                    )),
+                );
+                self.kept.update(cx, |kept, _| {
+                    kept.words.insert((at, index), made.clone());
+                });
+                made
+            }
+        };
+        let press: super::OnAct = {
+            let target = target.clone();
             let on_link = self.on_link.clone();
             let on_target = self.on_target.clone();
             let ctx = self.ctx.clone();
             let document = self.document;
             let entry = self.entry.clone();
-            move |pressed: usize, window: &mut Window, cx: &mut App| {
-                let Some((_, target)) = which.get(pressed).and_then(|index| links.get(*index))
-                else {
-                    return;
-                };
+            Rc::new(move |window: &mut Window, cx: &mut App| {
                 let from = From {
                     document,
                     entry: entry.as_ref(),
                 };
                 follow(
-                    target,
+                    &target,
                     from,
                     (on_link.as_ref(), on_target.as_ref(), ctx.as_ref()),
                     window,
                     cx,
                 );
-            }
+            })
         };
-        let tips = {
-            let links = links.clone();
-            let ctx = self.ctx.clone();
-            let from = self.document;
-            move |index: usize, window: &mut Window, cx: &mut App| -> Option<gpui::AnyView> {
-                let (_, target) = links.iter().find(|(range, _)| range.contains(&index))?;
-                let words = hint(target, ctx.as_ref(), from)?;
-                Some(super::tooltip::tip(words.into())(window, cx))
-            }
+        lines
+            .iter()
+            .enumerate()
+            .map(|(line, bounds)| {
+                let height = bounds.size.height.max(MIN_TARGET);
+                let press = press.clone();
+                // The ring sits `XS / 2` outside the words, so it never covers a letter.
+                // The target is the words' own box (at least `MIN_TARGET` high): two links side
+                // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
+                // the words, and takes no press.
+                let mut element = div()
+                    .id(self.child_id(format!("link-{at}-{index}-{line}")))
+                    .absolute()
+                    .left(bounds.left())
+                    .top(bounds.top() - (height - bounds.size.height) / 2.0)
+                    .w(bounds.size.width)
+                    .h(height)
+                    .cursor_pointer()
+                    .when(ring, |element| {
+                        element.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(-XS / 2.0)
+                                .right(-XS / 2.0)
+                                .rounded(RADIUS_CONTROL)
+                                .border(FOCUS_WIDTH)
+                                .border_color(c.focus),
+                        )
+                    })
+                    .on_click(move |_, window, cx| {
+                        press(window, cx);
+                    });
+                if let Some(tip) = &tip {
+                    element = element.tooltip(super::tooltip::tip(tip.clone()));
+                }
+                if line == 0 {
+                    if let Some(column) = &reveal {
+                        element = element
+                            .child(super::reveal::reveal(column, super::reveal::Align::Least));
+                    }
+                    // A Tab stop only where the Markdown knows its scroll column, which brings the
+                    // link into view as it takes the keyboard (`Markdown::jump_in`): a focus the
+                    // DM cannot see is worse than none.
+                    if self.column.is_some() {
+                        element = element.track_focus(&focus);
+                    }
+                    element = element.role(gpui::Role::Link).aria_label(name.clone());
+                    let element = super::target(element, words.clone());
+                    // The harness sees which link shows the ring (`Focus: <words>`).
+                    if ring {
+                        super::target(element, format!("{FOCUSED}{words}")).into_any_element()
+                    } else {
+                        element.into_any_element()
+                    }
+                } else {
+                    element.into_any_element()
+                }
+            })
+            .collect()
+    }
+
+    /// Images in the flow of a note, as wide as the text and at most 520 px tall. A press, or
+    /// Enter with the keyboard on it, opens one full size (`viewer`).
+    fn figures(
+        &self,
+        at: usize,
+        paths: &[std::path::PathBuf],
+        caption: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let c = colors();
+        let name = match caption.trim() {
+            "" => "Image".to_owned(),
+            caption => caption.to_owned(),
         };
-        // The harness finds a linked paragraph by its words.
-        let name = words.text.clone();
-        #[cfg(test)]
-        let block = super::shown_text(block, &words.text);
-        super::target(
-            block.child(
-                InteractiveText::new(self.child_id(format!("words-{at}")), text)
-                    .on_click(ranges, follow)
-                    .tooltip(tips),
-            ),
-            name,
-        )
-        .into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(XS)
+            .pb(XS)
+            .children(paths.iter().enumerate().map(|(n, path)| {
+                let focus = window
+                    .use_keyed_state(
+                        self.child_id(format!("figure-focus-{at}-{n}")),
+                        cx,
+                        |_, cx| cx.focus_handle().tab_stop(true),
+                    )
+                    .read(cx)
+                    .clone();
+                // On Tab it comes into its column's view, in the frame it takes the keyboard.
+                let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+                let shown = window.use_keyed_state(
+                    self.child_id(format!("figure-shown-{at}-{n}")),
+                    cx,
+                    |_, _| false,
+                );
+                let reveal = (ring && !*shown.read(cx))
+                    .then(|| self.column.clone())
+                    .flatten()
+                    .map(|column| {
+                        super::reveal::reveal(&column, super::reveal::Align::Least)
+                            .into_any_element()
+                    });
+                if *shown.read(cx) != ring {
+                    shown.update(cx, |shown, _| *shown = ring);
+                }
+                let open = {
+                    let kept = self.kept.clone();
+                    let viewing = (path.clone(), name.clone(), focus.clone());
+                    move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        let viewing = viewer::Viewing::new(
+                            viewing.0.clone(),
+                            viewing.1.clone(),
+                            viewing.2.clone(),
+                            (at, n),
+                        );
+                        kept.update(cx, |kept, _| kept.viewing = Some(viewing));
+                        window.refresh();
+                    }
+                };
+                super::target(
+                    div()
+                        .id(self.child_id(format!("figure-{at}-{n}")))
+                        .max_w_full()
+                        .rounded(RADIUS_CONTROL)
+                        .cursor_pointer()
+                        .when(self.column.is_some(), |figure| figure.track_focus(&focus))
+                        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
+                        .role(gpui::Role::Button)
+                        .aria_label(SharedString::from(format!("{name}, open full size")))
+                        .on_click(open)
+                        .child(
+                            img(path.clone())
+                                .max_w_full()
+                                .max_h(px(520.0))
+                                .object_fit(ObjectFit::Contain),
+                        )
+                        .children(reveal),
+                    name.clone(),
+                )
+            }))
+            .into_any_element()
     }
 
     /// A table's columns and rows, kept for the width they were laid out at.
@@ -947,6 +1267,9 @@ impl Draw {
     }
 }
 
+/// The harness's name before a link's words while it shows the focus ring.
+pub(crate) const FOCUSED: &str = "Focus: ";
+
 /// The harness's name for a roll table's result line.
 pub(crate) const ROLL_RESULT: &str = "Roll result";
 
@@ -1019,6 +1342,24 @@ fn follow(
     window.refresh();
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a note link was found in the link index for its words (a test reads it:
+    /// an unchanged frame finds none).
+    pub(crate) static RESOLVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A note link looked up in the link index, for its words.
+fn resolve(
+    index: &crate::lookup::ContentIndex,
+    note: &str,
+    from: Option<uuid::Uuid>,
+) -> crate::world::Go {
+    #[cfg(test)]
+    RESOLVES.with(|count| count.set(count.get() + 1));
+    index.resolve_link(note, from)
+}
+
 /// A link's hover words: where it goes, or why it goes nowhere.
 fn hint(
     target: &LinkTarget,
@@ -1033,7 +1374,7 @@ fn hint(
         // A linked world page says what it is before the DM opens it.
         LinkTarget::Note(note) => {
             let index = link_index(ctx?)?;
-            match index.resolve_link(note, from) {
+            match resolve(&index, note, from) {
                 crate::world::Go::Item(at, _) if !index.items[at].summary().is_empty() => {
                     Some(index.items[at].summary().to_owned())
                 }
@@ -1043,29 +1384,28 @@ fn hint(
     }
 }
 
-/// Images in the flow of a note, as wide as the text and at most 520 px tall.
-fn figures(paths: &[std::path::PathBuf], caption: &str) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(XS)
-        .pb(XS)
-        .children(paths.iter().map(|path| {
-            let name = match caption.trim() {
-                "" => "Image".to_owned(),
-                caption => caption.to_owned(),
-            };
-            super::target(
-                div().max_w_full().child(
-                    img(path.clone())
-                        .max_w_full()
-                        .max_h(px(520.0))
-                        .object_fit(ObjectFit::Contain),
-                ),
-                name,
-            )
-        }))
-        .into_any_element()
+/// A link's accessible name: its words, and for a note link the note it opens
+/// (`the bell keeper (opens Oskar)`).
+fn accessible_name(
+    words: &str,
+    target: &LinkTarget,
+    ctx: Option<&StateContext>,
+    from: Option<uuid::Uuid>,
+) -> String {
+    let opens = match target {
+        LinkTarget::Note(note) => {
+            ctx.and_then(link_index)
+                .and_then(|index| match resolve(&index, note, from) {
+                    crate::world::Go::Item(at, _) => Some(index.items[at].entry.name.clone()),
+                    _ => None,
+                })
+        }
+        _ => None,
+    };
+    match opens {
+        Some(name) if name != words => format!("{words} (opens {name})"),
+        _ => words.to_owned(),
+    }
 }
 
 /// A compact reader's `Field`/`Value` rows: the field's name in `StatLabel`, its value in `Stat`.

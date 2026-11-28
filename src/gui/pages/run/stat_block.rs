@@ -21,7 +21,12 @@ use theme::{Type, colors};
 const OWNER: &str = "Starting snapshot, saved with this run";
 
 /// The tab's body for a stat block (not a sheet, and not a creature made up in the fight).
-pub(super) fn render(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    run: &Run,
+    index: usize,
+    panel_scroll: &gpui::ScrollHandle,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let p = &run.state.participants[index];
     let definition = &p.definition;
@@ -67,16 +72,28 @@ pub(super) fn render(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> An
         },
         links,
     )
+    // Its controls come into the panel's view when Tab reaches them.
+    .jump_in(panel_scroll)
     .run(values)
     .on_open({
-        let open = cx.listener(|root: &mut SplatRoot, at: &usize, _, cx| {
-            // A followed related, feature or spell link opens in Lookup beside the run.
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.lookup_request = Some(*at);
-            }
-            cx.notify();
-        });
-        move |at, window, cx| open(&at, window, cx)
+        let open = cx.listener(
+            |root: &mut SplatRoot, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+                // A followed related, feature or spell link opens in Lookup beside the run, at
+                // the press: the entry by its id and file, at its place in Lookup's index now (a
+                // queued place could meet a newer index).
+                let at = root
+                    .app
+                    .lookup
+                    .index()
+                    .and_then(|index| link.place_in(&index));
+                if let Some(at) = at {
+                    root.app.notes_give_way();
+                    root.app.lookup.open_position(at);
+                }
+                cx.notify();
+            },
+        );
+        move |link, window, cx| open(link, window, cx)
     });
     column
         .child(RunReader {
@@ -204,6 +221,15 @@ impl RenderOnce for RunReader {
             // up), the row becomes the roller again; the next frame's poll clears it.
             .capture_any_mouse_up(move |_, _, cx| {
                 if let Some(ctx) = host(cx) {
+                    rolls::set_roller(&ctx, Some(row));
+                }
+            })
+            // Enter or Space on a tile, an ability number or a dice link does what its click
+            // does: its keyboard click comes with the key's release, after this.
+            .capture_key_up(move |event, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    && let Some(ctx) = host(cx)
+                {
                     rolls::set_roller(&ctx, Some(row));
                 }
             })

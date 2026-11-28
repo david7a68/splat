@@ -97,6 +97,12 @@ pub fn ask_pressed(ctx: &StateContext, link: &RollLink, shift: bool, command: bo
     );
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many rolls were asked for (a test reads it: a gesture asks exactly once, or never).
+    pub static ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Ask for `link`, from the roller and entry set for what is drawn now.
 fn ask(
     ctx: &StateContext,
@@ -105,6 +111,8 @@ fn ask(
     mode: Mode,
     inspired: bool,
 ) {
+    #[cfg(any(test, feature = "test-support"))]
+    ASKS.with(|asks| asks.set(asks.get() + 1));
     let roller = ctx.get(ROLLER);
     let entry = ctx.get(ENTRY).unwrap_or_default();
     ctx.set(

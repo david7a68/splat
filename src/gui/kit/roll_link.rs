@@ -11,7 +11,9 @@
 //! ```
 use super::markdown::Host;
 use super::{WithTooltip as _, target};
-use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, Type, TypeExt, colors};
+use crate::gui::theme::{
+    FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, colors,
+};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*,
@@ -72,7 +74,10 @@ impl RenderOnce for RollNumber {
             .justify_center()
             .min_w(MIN_TARGET)
             .min_h(MIN_TARGET)
+            .rounded(RADIUS_CONTROL)
             .cursor_pointer()
+            // Not a tab stop: a sheet has no reader column that could bring it into view on Tab
+            // (a focus the DM cannot see is worse than none).
             .ty(self.ty)
             .text_color(c.accent)
             .hover(move |s| s.text_color(c.focus))
@@ -82,7 +87,12 @@ impl RenderOnce for RollNumber {
                 div()
                     .border_b(HAIRLINE_WIDTH)
                     .border_color(c.accent.opacity(0.6))
-                    .child(self.words),
+                    .child({
+                        let shown = div().child(self.words.clone());
+                        #[cfg(test)]
+                        let shown = super::shown_text(shown, &self.words);
+                        shown
+                    }),
             )
             .with_tooltip(hint)
             .on_click(move |_, window, cx| {
