@@ -2751,14 +2751,6 @@ pub enum DraftResult {
     Replacement,
 }
 
-/// What a background read of the list began after: the page's writes so far and the
-/// campaign it reads (`Encounters::read_is_current`).
-#[derive(Clone, Debug, PartialEq)]
-struct ReadStamp {
-    writes: u64,
-    campaign: (Uuid, std::path::PathBuf),
-}
-
 /// Whose editor result it is: the campaign, the encounter draft's content (`results_key`), and
 /// its kind (one of each per draft; a newer one of a kind replaces it).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3167,14 +3159,6 @@ pub struct Encounters {
     /// The snapshot revision that `ready_lines` was last trimmed to.
     ready_lines_seen: Option<Uuid>,
     pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
-    /// What the read in flight began after (`ReadStamp`): its result lands only while no write
-    /// came after its start and its campaign is still the open one; else it is dropped and a
-    /// read begun now takes its place.
-    read_from: Option<ReadStamp>,
-    /// The packages the page's reads use (`take_inputs`).
-    modules: Vec<Module>,
-    /// The open run's file as of the last poll: a new one means it saved as a new run.
-    run_file: Option<std::path::PathBuf>,
     /// The load in progress keeps the open draft and any edited settings.
     refreshing: bool,
     draft: Option<Draft>,
@@ -3544,16 +3528,6 @@ impl Encounters {
 
     /// Block until the load in flight has its result (its completion signal, never a clock),
     /// and hand that result to the next `poll`, which takes it as it takes any. A test's wait.
-    /// A test's read in flight: `rx` stamped as `start_read` stamps a read begun now.
-    #[cfg(test)]
-    fn hold_read(&mut self, rx: mpsc::Receiver<Result<Snapshot, String>>) {
-        self.pending = Some(rx);
-        self.read_from = self.active.as_ref().map(|active| ReadStamp {
-            writes: splat_campaign::content_writes::count(),
-            campaign: (active.id, active.path.clone()),
-        });
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
         if let Some(rx) = self.pending.take() {
@@ -3743,9 +3717,7 @@ impl Encounters {
             .as_ref()
             .and_then(crate::encounter_run::Run::live_info)
         {
-            // The open run's own file is the open run: no older row of it stays, by its id, or
-            // by its path for a row with no id (an unreadable file it replaced).
-            runs.retain(|run| run.id != open.id && !(run.id.is_none() && run.path == open.path));
+            runs.retain(|run| run.id != open.id);
             runs.push(open);
         }
         runs
@@ -3807,14 +3779,13 @@ impl Encounters {
     }
 
     pub fn plan_fights(&self) -> Vec<PlanFight> {
-        // The runs as they stand now: the open run over its saved rows (`saved_runs`).
-        let runs = self.saved_runs();
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
                 .templates
                 .iter()
                 .map(|template| PlanFight {
-                    saved: runs
+                    saved: snapshot
+                        .runs
                         .iter()
                         .find(|run| {
                             run.source == Some(template.id)
@@ -4443,8 +4414,7 @@ impl Encounters {
         self.forget_ready_lines();
         self.error = None;
         self.refreshing = false;
-        self.modules = modules;
-        self.start_read(ctx);
+        self.start_load(ctx, campaign, modules);
     }
     /// G118: the Ready rows' kept lines end with the snapshot they were fitted for: at a
     /// reload or a campaign switch, and when a load fails.
@@ -4452,34 +4422,9 @@ impl Encounters {
         self.ready_lines = crate::difficulty::Kept::default();
         self.ready_lines_seen = None;
     }
-    /// The page's campaign and packages as the app has them now: the registered campaign with
-    /// the page's id and folder (its D&D Beyond link can change without either), kept also while
-    /// a dirty draft holds the page on its campaign through a switch.
-    fn take_inputs(&mut self, campaigns: &[Campaign], modules: &[Module]) {
-        if let Some(active) = &self.active
-            && let Some(now) = campaigns
-                .iter()
-                .find(|now| now.id == active.id && now.path == active.path)
-        {
-            self.active = Some(now.clone());
-            self.modules = modules.to_vec();
-        }
-    }
-
-    /// The one start of a background read of the list. Its inputs are the page's current
-    /// campaign and packages (`take_inputs`), never an older read's; a dropped read's
-    /// replacement starts here too. It stamps the app's writes so far (`content_writes`).
-    fn start_read(&mut self, ctx: &StateContext) {
-        let Some(campaign) = self.active.clone() else {
-            return;
-        };
-        let modules = self.modules.clone();
+    fn start_load(&mut self, ctx: &StateContext, campaign: Campaign, modules: Vec<Module>) {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
-        self.read_from = Some(ReadStamp {
-            writes: splat_campaign::content_writes::count(),
-            campaign: (campaign.id, campaign.path.clone()),
-        });
         let ctx = ctx.waker();
         std::thread::spawn(move || {
             let _ = tx.send(Snapshot::load(&campaign, &modules));
@@ -4503,27 +4448,12 @@ impl Encounters {
             // A disk change: a separated copy changed by another program ends its result.
             self.refresh_separations();
             self.refreshing = true;
-            self.take_inputs(campaigns.all(), campaigns.modules());
-            self.start_read(ctx);
+            self.start_load(ctx, active, campaigns.modules().to_vec());
         }
     }
     /// Keep the snapshot current. The shell calls this every frame.
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.poll_reads(ctx, campaigns);
-        // The open run saved itself as another file (Save as a new run): the runs are read
-        // again, so its original shows as it stands on disk.
-        let run_file = self
-            .run
-            .as_ref()
-            .and_then(|run| run.path().map(std::path::Path::to_path_buf));
-        if run_file.is_some()
-            && self.run_file.is_some()
-            && run_file != self.run_file
-            && let Some(active) = self.active.clone()
-        {
-            self.read_runs_again(&active);
-        }
-        self.run_file = run_file;
         self.note_run_facts();
     }
 
@@ -4557,8 +4487,6 @@ impl Encounters {
         if self.hold_reads {
             return;
         }
-        // Every read starts from the app's campaign as it is now (a new D&D Beyond link).
-        self.take_inputs(campaigns.all(), campaigns.modules());
         // A run restored at startup comes before the first load. With nothing loaded,
         // there is nothing a load could drop, so it does not wait for the run to close.
         if let Some(active) = campaigns.active_campaign()
@@ -4571,17 +4499,8 @@ impl Encounters {
         }
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok(_) if !self.read_is_current() => {
-                    // Begun before a write this page made, or for another campaign: it would put
-                    // an older list back. A read begun now has the write and whatever else is
-                    // new.
-                    self.pending = None;
-                    self.read_from = None;
-                    self.start_read(ctx);
-                }
                 Ok(result) => {
                     self.pending = None;
-                    self.read_from = None;
                     match result {
                         Ok(mut s) => {
                             if std::mem::take(&mut self.refreshing)
@@ -4600,7 +4519,6 @@ impl Encounters {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.pending = None;
-                    self.read_from = None;
                     self.forget_ready_lines();
                     self.error = Some("Loading stopped. Reload to retry.".into());
                 }
@@ -4720,8 +4638,7 @@ impl Encounters {
         }
         if groups_saved {
             self.refreshing = true;
-            self.take_inputs(std::slice::from_ref(active), modules);
-            self.start_read(ctx);
+            self.start_load(ctx, active.clone(), modules.to_vec());
         }
     }
     /// Make the creature on this row the campaign's own: a copy, swapped in, and open beside
@@ -5036,7 +4953,6 @@ impl Encounters {
         if run.untouched_setup()
             && let Some(path) = run.path()
         {
-            splat_campaign::content_writes::note();
             let _ = fs::remove_file(path);
         }
         self.run = None;
@@ -5075,16 +4991,6 @@ impl Encounters {
         s.take_run_list(read, missing);
         self.note_run_folder(&mut s);
         self.snapshot = Some(s);
-    }
-
-    /// The read in flight began after every write this page made, for the open campaign.
-    fn read_is_current(&self) -> bool {
-        self.read_from.as_ref().is_some_and(|stamp| {
-            stamp.writes == splat_campaign::content_writes::count()
-                && self.active.as_ref().is_some_and(|active| {
-                    (active.id, &active.path) == (stamp.campaign.0, &stamp.campaign.1)
-                })
-        })
     }
 
     fn start_blocked(&self) -> Option<&'static str> {
@@ -6206,191 +6112,6 @@ mod tests {
                 .is_some_and(|s| s.creatures.iter().any(|c| c.name == "Mist Rider")),
             "the read made now is the one kept"
         );
-        // Review 2 of PR 950 (finding 3): the same for a change this page makes to the list
-        // itself. A read begun before a save lands after it: it is dropped, and a read begun
-        // then keeps the saved name.
-        let mut draft = Draft::new();
-        draft.name = "Ford Ambush".into();
-        draft.add(creature(dir.path(), "Ford Troll", false), false);
-        encounters.refresh_now(&active, &[]);
-        encounters.active = Some(active.clone());
-        encounters.draft = Some(draft);
-        let older = Snapshot::load(&active, &[]);
-        let (tx, rx) = mpsc::channel();
-        encounters.hold_read(rx);
-        encounters.save_draft(&StateContext::new(), &active, &[]);
-        assert!(encounters.saved_names().contains(&"Ford Ambush".to_owned()));
-        tx.send(older).unwrap();
-        let campaigns = crate::campaigns::Campaigns::default();
-        encounters.poll(&StateContext::new(), &campaigns);
-        assert!(
-            encounters.saved_names().contains(&"Ford Ambush".to_owned()),
-            "the older read does not put the old list back: {:?}",
-            encounters.saved_names()
-        );
-        assert!(encounters.busy(), "a read begun now follows");
-        encounters.wait_for_load();
-        encounters.poll(&StateContext::new(), &campaigns);
-        assert!(
-            encounters.saved_names().contains(&"Ford Ambush".to_owned()),
-            "the read begun after the save has it"
-        );
-
-        // Review of the follow-ups (finding 1): a fight restored at start, ended and closed
-        // before the first read of the list lands. That read saw the fight unfinished; it is
-        // dropped, and the read begun after the close lists the fight as ended.
-        let mut run = encounters.start_run(&active, &[]).unwrap();
-        for at in 0..run.state.participants.len() {
-            run.run_command(crate::encounter_run::Command::Initiative(at, Some(10)));
-        }
-        run.run_command(crate::encounter_run::Command::Begin);
-        run.autosave();
-        let path = run.path().unwrap().to_path_buf();
-        let id = run.live_info().and_then(|info| info.id);
-        let mut restored = Encounters {
-            active: Some(active.clone()),
-            ..Default::default()
-        };
-        restored.restore_run(&path, &active, &[]);
-        let older = Snapshot::load(&active, &[]);
-        let (tx, rx) = mpsc::channel();
-        restored.hold_read(rx);
-        let shown = restored.run.as_mut().unwrap();
-        shown.run_command(crate::encounter_run::Command::End("Fled".into()));
-        shown.autosave();
-        restored.close_shown_run(&active);
-        tx.send(older).unwrap();
-        restored.poll(&StateContext::new(), &campaigns);
-        let standing = |page: &Encounters| {
-            page.saved_runs()
-                .into_iter()
-                .find(|row| row.id == id)
-                .map(|row| row.standing)
-        };
-        assert_ne!(
-            standing(&restored),
-            Some(crate::encounter_run::Standing::Unfinished),
-            "the read begun before the close does not offer Resume"
-        );
-        restored.wait_for_load();
-        restored.poll(&StateContext::new(), &campaigns);
-        assert_eq!(
-            standing(&restored),
-            Some(crate::encounter_run::Standing::Ended),
-            "the read begun after the close lists it as ended"
-        );
-
-        // A read for one campaign never lands in another.
-        let other = campaign(tempfile::tempdir().unwrap().keep().as_path());
-        let older = Snapshot::load(&active, &[]);
-        let (tx, rx) = mpsc::channel();
-        restored.hold_read(rx);
-        restored.active = Some(other);
-        restored.snapshot = None;
-        tx.send(older).unwrap();
-        restored.poll(&StateContext::new(), &campaigns);
-        assert!(
-            restored.snapshot.is_none(),
-            "the first campaign's list does not land in the open campaign"
-        );
-
-        // Re-check finding 2: fight A is open and a read sees it unfinished. Another writer
-        // ends A on disk; a change here meets that conflict and is saved as a new run B. The
-        // old read lands after it: A shows ended, B is the open run, and no Resume for A.
-        let mut run = encounters.start_run(&active, &[]).unwrap();
-        for at in 0..run.state.participants.len() {
-            run.run_command(crate::encounter_run::Command::Initiative(at, Some(10)));
-        }
-        run.run_command(crate::encounter_run::Command::Begin);
-        run.autosave();
-        let original = run.path().unwrap().to_path_buf();
-        let a = run.live_info().and_then(|info| info.id);
-        let mut page = Encounters {
-            active: Some(active.clone()),
-            ..Default::default()
-        };
-        page.refresh_now(&active, &[]);
-        page.restore_run(&original, &active, &[]);
-        let older = Snapshot::load(&active, &[]);
-        let (tx, rx) = mpsc::channel();
-        page.hold_read(rx);
-        page.poll(&StateContext::new(), &campaigns);
-        let mut outside = crate::encounter_run::Run::open(&original, active.id).unwrap();
-        outside.run_command(crate::encounter_run::Command::End("Fled".into()));
-        outside.autosave();
-        let shown = page.run.as_mut().unwrap();
-        shown
-            .apply(crate::encounter_run::Command::Damage(0, 1))
-            .unwrap();
-        shown.autosave();
-        assert!(
-            shown.has_disk_conflict(),
-            "the change meets the outside ending"
-        );
-        shown.save_as_new_run().unwrap();
-        let b = shown.live_info().and_then(|info| info.id);
-        assert_ne!(a, b, "the copy is a run of its own");
-        tx.send(older).unwrap();
-        page.poll(&StateContext::new(), &campaigns);
-        let rows = page.saved_runs();
-        let row_a = rows
-            .iter()
-            .find(|row| row.id == a)
-            .expect("the original's row");
-        assert_eq!(
-            row_a.standing,
-            crate::encounter_run::Standing::Ended,
-            "the original shows as it stands on disk: {:?}",
-            rows.iter()
-                .map(|row| (&row.label, row.standing))
-                .collect::<Vec<_>>()
-        );
-        assert!(
-            rows.iter()
-                .filter(|row| row.standing == crate::encounter_run::Standing::Unfinished)
-                .all(|row| row.id == b),
-            "only the open copy is unfinished: {:?}",
-            rows.iter()
-                .map(|row| (&row.label, row.standing))
-                .collect::<Vec<_>>()
-        );
-
-        // Re-check finding 1: the campaign is linked to D&D Beyond while a read is in flight.
-        // A write drops that read; its replacement reads with the app's campaign as it is now
-        // (the new link), so a party sheet of that link is the party's.
-        let linked_dir = tempfile::tempdir().unwrap();
-        let linked = campaign(linked_dir.path());
-        let local = Campaign {
-            dndbeyond_campaign_id: None,
-            ..linked.clone()
-        };
-        creature(linked_dir.path(), "Iselle Marrowind", true);
-        let mut campaigns =
-            crate::campaigns::Campaigns::open_at(linked_dir.path().join("settings.json"));
-        campaigns.open_for_test(&linked);
-        let mut page = Encounters {
-            active: Some(local.clone()),
-            ..Default::default()
-        };
-        let older = Snapshot::load(&local, &[]);
-        let (tx, rx) = mpsc::channel();
-        page.hold_read(rx);
-        splat_campaign::content_writes::note();
-        tx.send(older).unwrap();
-        page.poll(&StateContext::new(), &campaigns);
-        assert!(
-            page.snapshot.is_none(),
-            "the read begun before the write is dropped"
-        );
-        page.wait_for_load();
-        page.poll(&StateContext::new(), &campaigns);
-        let party = page.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot
-                .creatures
-                .iter()
-                .any(|creature| creature.name == "Iselle Marrowind" && creature.party)
-        });
-        assert!(party, "the replacement read knows the linked party");
     }
 
     #[test]

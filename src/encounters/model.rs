@@ -880,12 +880,16 @@ impl Encounters {
     /// The open encounter's unfinished run, if it has one.
     fn unfinished_run(&self) -> Option<SavedRunInfo> {
         let draft = self.draft.as_ref()?;
-        // The runs as they stand now: an open run that ended is not unfinished on its row.
-        self.saved_runs().into_iter().find(|run| {
-            run.standing == crate::encounter_run::Standing::Unfinished
-                && (run.source == Some(draft.id)
-                    || (run.source.is_none() && run.encounter == draft.saved_name))
-        })
+        self.snapshot
+            .as_ref()?
+            .runs
+            .iter()
+            .find(|run| {
+                run.standing == crate::encounter_run::Standing::Unfinished
+                    && (run.source == Some(draft.id)
+                        || (run.source.is_none() && run.encounter == draft.saved_name))
+            })
+            .cloned()
     }
 
     /// A press in the encounter editor's head (`editor_view`). True when the editor closed.

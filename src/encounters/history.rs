@@ -74,13 +74,7 @@ pub(super) fn arrange<'a>(
 ) -> Arranged<'a> {
     let on_disk = runs
         .iter()
-        // The open run's own file shows as the open run, never as an older row of it: by its
-        // id, or by its path for a row with no id (an unreadable file it replaced).
-        .filter(|run| {
-            open.is_none_or(|open| {
-                run.id != open.id && !(run.id.is_none() && run.path == open.path)
-            })
-        });
+        .filter(|run| open.is_none_or(|open| run.id != open.id));
     let mut page = Arranged::default();
     page.in_progress
         .extend(open.filter(|run| run.standing == Standing::Unfinished));
