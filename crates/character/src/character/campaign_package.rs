@@ -1377,7 +1377,7 @@ fn retire(campaign: &Path, relative: &str, id: Uuid) -> Result<Option<PathBuf>, 
             let _ = fs::rename(&holding, path);
         }
         if holding.exists() {
-            format!("{error} The note's words are in {}.", holding.display())
+            format!("{error} The note’s words are in {}.", holding.display())
         } else {
             error
         }
