@@ -248,11 +248,21 @@ impl Shell {
     /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
     /// drag), then settle.
     pub(crate) fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.drag_with(from, to, Modifiers::default());
+    }
+
+    /// As `drag`, with `modifiers` held throughout (a Ctrl+drag that selects words).
+    pub(crate) fn drag_with(
+        &mut self,
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+        modifiers: Modifiers,
+    ) {
         let steps = 4;
         let mut inputs = vec![PlatformInput::MouseDown(MouseDownEvent {
             button: MouseButton::Left,
             position: from,
-            modifiers: Modifiers::default(),
+            modifiers,
             click_count: 1,
             first_mouse: false,
         })];
@@ -264,13 +274,13 @@ impl Shell {
                     from.y + (to.y - from.y) * along,
                 ),
                 pressed_button: Some(MouseButton::Left),
-                modifiers: Modifiers::default(),
+                modifiers,
             }));
         }
         inputs.push(PlatformInput::MouseUp(MouseUpEvent {
             button: MouseButton::Left,
             position: to,
-            modifiers: Modifiers::default(),
+            modifiers,
             click_count: 1,
         }));
         for input in inputs {

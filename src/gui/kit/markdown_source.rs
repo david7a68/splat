@@ -54,14 +54,12 @@ pub(crate) fn caret_lines(text: &str, selection: Range<usize>) -> Range<usize> {
     start..end
 }
 
-/// The marks of `folds` that are shut while `open` (the caret's lines, if the editor has the
-/// keyboard) is where it is: every mark off those lines.
-pub(crate) fn shut(folds: &[Range<usize>], open: Option<&Range<usize>>) -> Vec<Range<usize>> {
-    folds
-        .iter()
-        .filter(|fold| open.is_none_or(|open| fold.end < open.start || fold.start > open.end))
-        .cloned()
-        .collect()
+/// The indices of the marks of `folds` (in order) on the bytes `lines`: those that stay open on
+/// the caret's lines. Two binary searches.
+pub(crate) fn open_marks(folds: &[Range<usize>], lines: &Range<usize>) -> Range<usize> {
+    let first = folds.partition_point(|fold| fold.end < lines.start);
+    let last = folds.partition_point(|fold| fold.start <= lines.end);
+    first..last.max(first)
 }
 
 const OPTIONS: Options = Options::ENABLE_TABLES
