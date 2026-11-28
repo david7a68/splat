@@ -57,8 +57,9 @@ pub struct State {
     /// The roster pane's scroll in the encounter editor, and the members pane's in the group
     /// editor (one shows at a time), so an opened form can be brought into view.
     pub roster_scroll: gpui::ScrollHandle,
-    /// The draft whose pane `roster_scroll` scrolls (an encounter's or a group's, by its id):
-    /// another draft starts it at the top (`common::scroll_owner`).
+    /// The open draft whose pane `roster_scroll` scrolls (an encounter's or a group's, by its
+    /// id): another draft, or the same file opened again after it closed, starts it at the top
+    /// (`common::scroll_owner`, `poll`).
     pub roster_owner: Option<(bool, u128)>,
     /// The form a press just opened, to bring into view in the next frame (egui's M0237
     /// `roster_reveal`): owned by the editor that drew the press, it ends with that frame.
@@ -73,8 +74,14 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     root.pages.encounters.focus = Some(cx.focus_handle());
 }
 
-/// Once per frame, before anything draws.
-pub(crate) fn poll(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
+/// Once per frame, before anything draws: the roster pane's scroll place ends when its draft
+/// closes (no encounter or group is open), so the same file opened again starts at the top.
+pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+    let open = root.app.encounters.editor_open() || root.app.encounters.group_open().is_some();
+    if !open {
+        root.pages.encounters.roster_owner = None;
+    }
+}
 
 /// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): the open creature
 /// while it has changes, else the encounter or group (`Encounters::save_shortcut`). The Session

@@ -640,6 +640,25 @@ fn the_editors_at_the_smallest_window() {
         offset(&mut shell).abs() < 0.5,
         "typing in B leaves its roster where it is"
     );
+    // The place ends with its draft: B scrolled, closed and opened again starts at its top.
+    let row = shell.bounds("Facts of row 1").expect("B's first row");
+    shell.scroll(
+        row.center(),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-300.0))),
+        gpui::Modifiers::default(),
+    );
+    assert!(offset(&mut shell) < -1.0, "B's roster is scrolled down");
+    shell.click("id:encounter-back");
+    assert!(
+        !shell.read(|root| root.app.encounters.editor_open()),
+        "B closes"
+    );
+    open_encounter(&mut shell, "Long Copy");
+    assert!(
+        offset(&mut shell).abs() < 0.5,
+        "B opened again starts at its top: {}",
+        offset(&mut shell)
+    );
     // The Add column's results (egui's `creature_name_link`, `detail_columns`): a long name
     // ends in `…` inside the list, so its ink stops short of its box's edge; a party copy's
     // word widens its cell and never runs into the HP after it; a list longer than its room
