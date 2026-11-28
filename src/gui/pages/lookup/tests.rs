@@ -297,7 +297,7 @@ fn npc_in_lookup() {
     shell.press("enter");
     shell.type_text("Never names the captain. Owes Nell a favour.");
     assert!(
-        shell.bounds("id:world-pick-cancel").is_none(),
+        shell.bounds("id:lookup-world-pick-cancel").is_none(),
         "the place is chosen and the picker closed"
     );
     shell.capture("npc-in-lookup__04-npc-edit-form-in-lookup__1200x800");

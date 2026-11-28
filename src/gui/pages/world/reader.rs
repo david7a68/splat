@@ -109,6 +109,25 @@ pub(crate) enum Host {
 }
 
 impl Host {
+    /// An element id of this host's reader: World's as given, Lookup's with `lookup-` before
+    /// its name. Both readers can be open at once, on the same note: a part that keeps state
+    /// by its own id (a Markdown roll table, a layer's anchor) or that the harness finds by it
+    /// must not be the other reader's (`both_readers::no_id_is_in_both_readers`).
+    pub(crate) fn id(self, id: impl Into<gpui::ElementId>) -> gpui::ElementId {
+        use gpui::ElementId;
+        let id = id.into();
+        match (self, id) {
+            (Host::World, id) => id,
+            (Host::Lookup, ElementId::Name(name)) => {
+                ElementId::Name(format!("lookup-{name}").into())
+            }
+            (Host::Lookup, ElementId::NamedInteger(name, n)) => {
+                ElementId::NamedInteger(format!("lookup-{name}").into(), n)
+            }
+            (Host::Lookup, id) => ElementId::NamedChild(std::sync::Arc::new(id), "lookup".into()),
+        }
+    }
+
     /// The host's reader.
     pub(crate) fn reader(self, root: &mut SplatRoot) -> &mut crate::world::Reader {
         match self {
@@ -277,7 +296,7 @@ pub(crate) fn render_reader(
             let to = index.items[position].entry.id;
             column = column.child(
                 kit::Link::new(
-                    ("world-many", position),
+                    host.id(("world-many", position)),
                     index.items[position].entry.path.clone(),
                 )
                 .wrap()
@@ -407,7 +426,7 @@ fn entry_text(
         cx.notify();
     });
     crate::gui::pages::reader::entry::EntryView::new(
-        ("world-entry", id.as_u128() as u64),
+        host.id(("world-entry", id.as_u128() as u64)),
         item.entry.name.clone(),
         Some(entry),
         item.entry.body.clone(),
@@ -454,7 +473,7 @@ fn title_line(
     };
     if facts.edit {
         actions.push(
-            kit::Button::quiet("world-edit", "Edit")
+            kit::Button::quiet(host.id("world-edit"), "Edit")
                 .icon(icons::EDIT)
                 .density(theme::Density::Read)
                 .name(format!("Edit {}", item.entry.name))
@@ -464,7 +483,7 @@ fn title_line(
     }
     if let Some(start) = &facts.start {
         actions.push(
-            kit::Button::quiet("world-start-fight", "Start fight")
+            kit::Button::quiet(host.id("world-start-fight"), "Start fight")
                 .icon(icons::RUN)
                 .density(theme::Density::Read)
                 .name(format!("Start a fight with {}", start.name))
@@ -475,7 +494,7 @@ fn title_line(
     }
     if let Some(add) = &facts.add {
         actions.push(
-            kit::Button::quiet("world-add-to-fight", "Add to fight")
+            kit::Button::quiet(host.id("world-add-to-fight"), "Add to fight")
                 .icon(icons::ADD)
                 .density(theme::Density::Read)
                 .name(format!("Add {} to the fight", add.name))
@@ -485,7 +504,7 @@ fn title_line(
     }
     if facts.edit {
         actions.push(
-            kit::Button::quiet("world-add-to-log", "Add to Log")
+            kit::Button::quiet(host.id("world-add-to-log"), "Add to Log")
                 .icon(icons::ADD_TO_LOG)
                 .density(theme::Density::Read)
                 .on_click(action(cx, TitleAct::AddToLog))
@@ -556,7 +575,7 @@ fn log_field(
         host.reader(root).log_cancel(campaign_id, id);
         window.focus(&root.focus, cx);
     });
-    let field = kit::TextField::new(("world-log", id.as_u128() as u64), view.words)
+    let field = kit::TextField::new(host.id(("world-log", id.as_u128() as u64)), view.words)
         .placeholder("What happened?")
         .name(view.name)
         .focus_selected(view.select)
@@ -566,12 +585,12 @@ fn log_field(
         }))
         .on_enter(enter)
         .on_escape(escape);
-    let add = kit::Button::secondary("world-log-add", "Add")
+    let add = kit::Button::secondary(host.id("world-log-add"), "Add")
         .density(theme::Density::Read)
         .on_click(on_item(cx, host, id, |page, item, _, campaign| {
             page.reader.log_enter(item, campaign)
         }));
-    let cancel = kit::Button::quiet("world-log-cancel", "Cancel")
+    let cancel = kit::Button::quiet(host.id("world-log-cancel"), "Cancel")
         .density(theme::Density::Read)
         .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
             host.reader(root).log_cancel(campaign_id, id);
@@ -636,13 +655,13 @@ fn faults(
                 )
                 .when(line.editor, |links| {
                     links.child(
-                        kit::Link::new("world-file-edit", "Edit in Obsidian")
+                        kit::Link::new(host.id("world-file-edit"), "Edit in Obsidian")
                             .hint(whole.clone())
                             .on_click(move |_, _, cx| cx.open_url(&edit)),
                     )
                 })
                 .child(
-                    kit::Link::new("world-file-show", "Show file")
+                    kit::Link::new(host.id("world-file-show"), "Show file")
                         .hint(whole)
                         .on_click(move |_, _, cx| cx.open_url(&show)),
                 ),
@@ -653,16 +672,16 @@ fn faults(
         if facts.file_line.is_none() {
             let url = obsidian_link(&campaign.path.join(&item.entry.path));
             message = message.action(
-                kit::Button::secondary("world-unread-edit", "Edit in Obsidian")
+                kit::Button::secondary(host.id("world-unread-edit"), "Edit in Obsidian")
                     .density(theme::Density::Read)
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             );
         }
-        column = column.child(with_hint("world-unread", message, whole));
+        column = column.child(with_hint(host.id("world-unread"), message, whole));
     }
     for (at, (notice, whole)) in facts.notices.iter().enumerate() {
         column = column.child(with_hint(
-            ("world-notice", at),
+            host.id(("world-notice", at)),
             kit::Message::new(kit::Tone::Warning, notice.clone()),
             whole,
         ));
@@ -677,21 +696,27 @@ fn faults(
         );
         let to_note = stem.clone();
         message = message.action(
-            kit::Button::secondary("world-rename-note", format!("Rename the note to {stem}"))
-                .density(theme::Density::Read)
-                .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                    page.reader.rename_note(campaign, item, &to_note)
-                })),
+            kit::Button::secondary(
+                host.id("world-rename-note"),
+                format!("Rename the note to {stem}"),
+            )
+            .density(theme::Density::Read)
+            .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
+                page.reader.rename_note(campaign, item, &to_note)
+            })),
         );
         if let Some(to) = file {
             let name = to.rsplit('/').next().unwrap_or(to).to_owned();
             let to = to.clone();
             message = message.action(
-                kit::Button::secondary("world-rename-file", format!("Rename the file to {name}"))
-                    .density(theme::Density::Read)
-                    .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                        page.reader.rename_file(campaign, item, &to)
-                    })),
+                kit::Button::secondary(
+                    host.id("world-rename-file"),
+                    format!("Rename the file to {name}"),
+                )
+                .density(theme::Density::Read)
+                .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
+                    page.reader.rename_file(campaign, item, &to)
+                })),
             );
         }
         column = column.child(message);
@@ -715,7 +740,7 @@ fn faults(
                     .items_start()
                     .gap(theme::XS)
                     .child(
-                        kit::Button::secondary(("world-separate", at), words.clone())
+                        kit::Button::secondary(host.id(("world-separate", at)), words.clone())
                             .density(theme::Density::Read)
                             .on_click(act(cx, move |root, campaign, index, _, _| {
                                 if let Some(nav) = host.reader(root).separate(campaign, &path) {
@@ -796,7 +821,7 @@ fn values(
     for row in rows {
         let key = row.key;
         let value: AnyElement = match row.value {
-            ValueShown::Link(at, name) => kit::Link::new(("world-value", at), name)
+            ValueShown::Link(at, name) => kit::Link::new(host.id(("world-value", at)), name)
                 .wrap()
                 .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
                 .into_any_element(),
@@ -807,7 +832,7 @@ fn values(
                 .gap(theme::XS)
                 .child(kit::icon(icons::WARN, theme::Type::Body, c.result.warning))
                 .child(
-                    kit::Link::new("world-place-choices", words)
+                    kit::Link::new(host.id("world-place-choices"), words)
                         .wrap()
                         .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
                             host.reader(root).toggle_place_choices(id);
@@ -833,7 +858,7 @@ fn values(
                 .gap_x(theme::S)
                 .children(groups.into_iter().enumerate().map(|(n, (name, target))| {
                     match target {
-                        Some(at) => kit::Link::new(("world-group", n), name)
+                        Some(at) => kit::Link::new(host.id(("world-group", n)), name)
                             .wrap()
                             .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
                             .into_any_element(),
@@ -843,7 +868,7 @@ fn values(
                 .into_any_element(),
         };
         let change = kit::Button::quiet(
-            gpui::ElementId::Name(format!("world-change-{key}").into()),
+            host.id(gpui::ElementId::Name(format!("world-change-{key}").into())),
             "Change",
         )
         .name(format!("Change {}", row.label))
@@ -876,7 +901,7 @@ fn values(
             );
             column = column.child(
                 kit::status_link(
-                    "world-in-run",
+                    host.id("world-in-run"),
                     kit::Status::new(icons::RUN, words, c.accent),
                 )
                 .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
@@ -967,20 +992,28 @@ fn place_chooser(
                     // takes the next line rather than run over the file: a link does not wrap
                     // inside a row (kit `Link::wrap`).
                     div().flex_none().min_w(width).child(
-                        kit::Link::new(("world-place-file", at), path.clone())
+                        kit::Link::new(host.id(("world-place-file", at)), path.clone())
                             .wrap()
                             .on_click(on_item(cx, host, id, go(to))),
                     ),
                 )
                 .child(
                     div().pl(theme::L).flex_none().child(
-                        kit::Button::secondary(("world-place-use", at), "Always use this one")
-                            .density(theme::Density::Read)
-                            .name(format!("Always use {path}"))
-                            .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
+                        kit::Button::secondary(
+                            host.id(("world-place-use", at)),
+                            "Always use this one",
+                        )
+                        .density(theme::Density::Read)
+                        .name(format!("Always use {path}"))
+                        .on_click(on_item(
+                            cx,
+                            host,
+                            id,
+                            move |page, item, index, campaign| {
                                 let at = index.position(to)?;
                                 page.reader.choose_place(campaign, item, index, at)
-                            })),
+                            },
+                        )),
                     ),
                 ),
         );
@@ -1032,7 +1065,9 @@ pub(super) fn picker(
         .max_w(theme::FORM_WIDTH)
         .child(
             kit::TextField::new(
-                gpui::ElementId::Name(format!("world-picker-{}", view.key).into()),
+                host.id(gpui::ElementId::Name(
+                    format!("world-picker-{}", view.key).into(),
+                )),
                 view.search,
             )
             .search()
@@ -1058,7 +1093,7 @@ pub(super) fn picker(
         // The match by its identity: its place is found again at the press.
         let to = index.items[at].entry.id;
         column = column.child(
-            kit::Link::new(("world-pick", at), name)
+            kit::Link::new(host.id(("world-pick", at)), name)
                 .wrap()
                 .on_click(on_item::<gpui::ClickEvent>(
                     cx,
@@ -1078,7 +1113,7 @@ pub(super) fn picker(
     }
     for (at, name) in removes.into_iter().enumerate() {
         column = column.child(
-            kit::Button::quiet(("world-pick-remove", at), name)
+            kit::Button::quiet(host.id(("world-pick-remove", at)), name)
                 .line_start()
                 .on_click(pick(cx, PickAct::Remove(at))),
         );
@@ -1090,35 +1125,41 @@ pub(super) fn picker(
             .is_empty()
             .then_some("Type a name first.");
         column = column.child(
-            kit::QuietSection::new(("world-new-location", id.as_u128() as u64), "New location…")
-                .child(kit::field(
-                    "Location name",
-                    None,
-                    None,
-                    kit::TextField::new(
-                        ("world-new-location-name", id.as_u128() as u64),
-                        view.new_location,
-                    )
-                    .name("Location name")
-                    .on_change(on_words(cx, move |root, words| {
-                        host.reader(root).set_new_location(words);
-                    })),
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(theme::S)
-                        .child(
-                            kit::Button::secondary("world-create-location", "Create location here")
-                                .blocked(reason)
-                                .on_click(pick(cx, PickAct::CreateLocation)),
+            kit::QuietSection::new(
+                host.id(("world-new-location", id.as_u128() as u64)),
+                "New location…",
+            )
+            .child(kit::field(
+                "Location name",
+                None,
+                None,
+                kit::TextField::new(
+                    host.id(("world-new-location-name", id.as_u128() as u64)),
+                    view.new_location,
+                )
+                .name("Location name")
+                .on_change(on_words(cx, move |root, words| {
+                    host.reader(root).set_new_location(words);
+                })),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(theme::S)
+                    .child(
+                        kit::Button::secondary(
+                            host.id("world-create-location"),
+                            "Create location here",
                         )
-                        .when_some(reason, |line, reason| {
-                            line.child(kit::text(theme::Type::Small, theme::colors().muted, reason))
-                        }),
-                ),
+                        .blocked(reason)
+                        .on_click(pick(cx, PickAct::CreateLocation)),
+                    )
+                    .when_some(reason, |line, reason| {
+                        line.child(kit::text(theme::Type::Small, theme::colors().muted, reason))
+                    }),
+            ),
         );
     }
     let mut actions = div()
@@ -1129,13 +1170,13 @@ pub(super) fn picker(
         .gap(theme::S);
     if view.key != "part_of" {
         actions = actions.child(
-            kit::Button::quiet("world-pick-clear", "Clear value")
+            kit::Button::quiet(host.id("world-pick-clear"), "Clear value")
                 .line_start()
                 .on_click(pick(cx, PickAct::Clear)),
         );
     }
-    let cancel =
-        kit::Button::quiet("world-pick-cancel", "Cancel").on_click(pick(cx, PickAct::Cancel));
+    let cancel = kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
+        .on_click(pick(cx, PickAct::Cancel));
     actions = actions.child(if view.key == "part_of" {
         cancel.line_start()
     } else {
@@ -1165,7 +1206,7 @@ fn status_field(
         })
     };
     let enter = save(cx);
-    let field = kit::TextField::new(("world-status", id.as_u128() as u64), words)
+    let field = kit::TextField::new(host.id(("world-status", id.as_u128() as u64)), words)
         .name("Status")
         .focus_selected(select)
         .on_change(on_words(cx, move |root, words| {
@@ -1191,7 +1232,7 @@ fn status_field(
                     c.document.unsaved,
                 )))
                 .child(
-                    kit::Button::secondary("world-save-status", "Save status")
+                    kit::Button::secondary(host.id("world-save-status"), "Save status")
                         .density(theme::Density::Read)
                         .on_click(save(cx)),
                 ),
@@ -1251,7 +1292,7 @@ fn join_form(
                     .child(kit::text(theme::Type::Small, c.muted, "Stat block"))
                     .child(kit::text(theme::Type::Body, c.text, name))
                     .child(
-                        kit::Button::quiet("world-join-change", "Change")
+                        kit::Button::quiet(host.id("world-join-change"), "Change")
                             .density(theme::Density::Read)
                             .on_click(join(cx, JoinAct::ChangeStatBlock)),
                     ),
@@ -1259,15 +1300,18 @@ fn join_form(
         }
         None => {
             form = form.child(
-                kit::TextField::new(("world-join-search", id.as_u128() as u64), view.search)
-                    .search()
-                    .placeholder("Stat block: Commoner, Guard…")
-                    .name("Stat block")
-                    .on_change(words(cx, JoinAct::Search)),
+                kit::TextField::new(
+                    host.id(("world-join-search", id.as_u128() as u64)),
+                    view.search,
+                )
+                .search()
+                .placeholder("Stat block: Commoner, Guard…")
+                .name("Stat block")
+                .on_change(words(cx, JoinAct::Search)),
             );
             for (at, name) in view.matches {
                 form = form.child(
-                    kit::Link::new(("world-join-match", at), name)
+                    kit::Link::new(host.id(("world-join-match", at)), name)
                         .wrap()
                         .on_click(join(cx, JoinAct::Choose(at))),
                 );
@@ -1276,8 +1320,12 @@ fn join_form(
     }
     if let Some(save) = view.save {
         form = form.child(
-            kit::Checkbox::new("world-join-save", "Save this as their stat block", save)
-                .on_click(join(cx, JoinAct::Save(!save))),
+            kit::Checkbox::new(
+                host.id("world-join-save"),
+                "Save this as their stat block",
+                save,
+            )
+            .on_click(join(cx, JoinAct::Save(!save))),
         );
     }
     if view.sides.len() > 1 {
@@ -1288,7 +1336,7 @@ fn join_form(
             None,
             None,
             kit::Dropdown::new(
-                "world-join-side",
+                host.id("world-join-side"),
                 "Side",
                 view.sides
                     .iter()
@@ -1316,7 +1364,7 @@ fn join_form(
         Some("Leave empty to roll it.".into()),
         None,
         kit::TextField::new(
-            ("world-join-initiative", id.as_u128() as u64),
+            host.id(("world-join-initiative", id.as_u128() as u64)),
             view.initiative,
         )
         .name("Initiative")
@@ -1331,13 +1379,13 @@ fn join_form(
             .items_center()
             .gap(theme::S)
             .child(
-                kit::Button::secondary("world-join-add", "Add to fight")
+                kit::Button::secondary(host.id("world-join-add"), "Add to fight")
                     .density(theme::Density::Read)
                     .blocked(blocked)
                     .on_click(join(cx, JoinAct::Add)),
             )
             .child(
-                kit::Button::quiet("world-join-cancel", "Cancel")
+                kit::Button::quiet(host.id("world-join-cancel"), "Cancel")
                     .density(theme::Density::Read)
                     .on_click(join(cx, JoinAct::Cancel)),
             ),
@@ -1357,7 +1405,7 @@ fn duplicate_values(
     let mut column = div().flex().flex_col();
     for (label, name, target) in crate::world::Reader::duplicate_rows(item, index) {
         let value = match target {
-            Some(at) => kit::Link::new(("world-dup-value", at), name)
+            Some(at) => kit::Link::new(host.id(("world-dup-value", at)), name)
                 .wrap()
                 .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
                 .into_any_element(),
@@ -1463,7 +1511,7 @@ fn related(
             .flex()
             .flex_col()
             .child(
-                kit::Link::new(("world-related", at), page.name)
+                kit::Link::new(host.id(("world-related", at)), page.name)
                     .wrap()
                     .on_click(on_item(cx, host, id, go(index.items[at].entry.id))),
             )
@@ -1527,13 +1575,13 @@ fn related(
     }
     for (group_at, group) in facts.from.into_iter().enumerate() {
         let mut section = kit::QuietSection::new(
-            ("world-from", group_at),
+            host.id(("world-from", group_at)),
             format!("{} {}", group.title.to_uppercase(), group.count),
         );
         for (source, name, lines, more) in group.pages {
             let to = index.items[source].entry.id;
             section = section.child(
-                kit::Link::new(("world-from-page", source), name)
+                kit::Link::new(host.id(("world-from-page", source)), name)
                     .wrap()
                     .on_click(on_item(cx, host, id, go(to))),
             );
@@ -1541,7 +1589,7 @@ fn related(
                 let heading = line.heading.clone();
                 section = section.child(
                     div()
-                        .id(("world-from-line", source * 8 + line_at))
+                        .id(host.id(("world-from-line", source * 8 + line_at)))
                         .cursor_pointer()
                         .flex()
                         .flex_row()
@@ -1579,7 +1627,7 @@ fn related(
             .child(kit::text(theme::Type::Small, c.muted, "Also linked from"));
         for (source, name) in facts.also {
             line = line.child(
-                kit::Link::new(("world-also", source), name)
+                kit::Link::new(host.id(("world-also", source)), name)
                     .wrap()
                     .on_click(on_item(cx, host, id, go(index.items[source].entry.id))),
             );
@@ -1604,7 +1652,7 @@ fn make_type(
         })
     };
     let mut section = kit::QuietSection::new(
-        ("world-make-type", id.as_u128() as u64),
+        host.id(("world-make-type", id.as_u128() as u64)),
         "Give this note a type",
     )
     .child(kit::help(crate::world::TYPE_HELP))
@@ -1615,13 +1663,13 @@ fn make_type(
             .flex_wrap()
             .gap(theme::S)
             .child(
-                kit::Button::quiet("world-make-npc", "Make NPC")
+                kit::Button::quiet(host.id("world-make-npc"), "Make NPC")
                     .density(theme::Density::Read)
                     .line_start()
                     .on_click(make(cx, "npc".to_owned())),
             )
             .child(
-                kit::Button::quiet("world-make-location", "Make location")
+                kit::Button::quiet(host.id("world-make-location"), "Make location")
                     .density(theme::Density::Read)
                     .on_click(make(cx, "location".to_owned())),
             ),
@@ -1632,7 +1680,7 @@ fn make_type(
             Some("A word of your own, such as faction or quest.".into()),
             None,
             kit::TextField::new(
-                ("world-other-type", id.as_u128() as u64),
+                host.id(("world-other-type", id.as_u128() as u64)),
                 host.reader(root).other_type().to_owned(),
             )
             .name("Another type")
@@ -1643,7 +1691,7 @@ fn make_type(
     );
     if !other.is_empty() {
         section = section.child(
-            kit::Button::quiet("world-make-other", format!("Make {other}"))
+            kit::Button::quiet(host.id("world-make-other"), format!("Make {other}"))
                 .density(theme::Density::Read)
                 .line_start()
                 .on_click(make(cx, other.clone())),
@@ -1651,7 +1699,7 @@ fn make_type(
     }
     section = section.child(
         kit::QuietSection::new(
-            ("world-type-storage", id.as_u128() as u64),
+            host.id(("world-type-storage", id.as_u128() as u64)),
             "Technical details",
         )
         .child(kit::help(crate::world::TYPE_STORAGE)),
@@ -1712,5 +1760,73 @@ mod tests {
             "the press opens the note it was drawn for"
         );
         assert_ne!(opened, target, "the reload moved the note's place");
+    }
+}
+
+#[cfg(test)]
+mod both_readers {
+    use crate::fixtures::Seed;
+    use crate::gui::harness::Shell;
+    use crate::gui::kit::probe;
+    use crate::gui::pages::lookup::tests::{reload, world_entry};
+
+    /// The `id:` targets drawn both left of Lookup's column (World's reader) and in it.
+    fn in_both(shell: &mut Shell) -> Vec<String> {
+        let edge = shell
+            .bounds("Resize Lookup column")
+            .expect("Lookup is open beside the page")
+            .left();
+        let mut twice: Vec<String> = probe::names()
+            .into_iter()
+            .filter(|name| name.starts_with("id:"))
+            .filter(|name| {
+                let all = probe::find_all(name);
+                all.iter().any(|b| b.right() <= edge) && all.iter().any(|b| b.left() >= edge)
+            })
+            .collect();
+        twice.sort();
+        twice.dedup();
+        twice
+    }
+
+    /// World's reader and Lookup's, open on the same note at once, never share an element id:
+    /// a field, an editor or a roll table keyed by its id would show the other reader's words
+    /// (as Lookup once showed World's roll result), and the harness would find the wrong one.
+    #[test]
+    fn no_id_is_in_both_readers() {
+        let mut shell = Shell::new("world-lookup-ids", Seed::Campaign);
+        for _ in 0..300 {
+            if shell.read(|root| root.app.lookup.index().is_some()) {
+                break;
+            }
+            shell.wait(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let rook = world_entry(&mut shell, "NPCs/Rook Ambry.md", "Rook Ambry", "npc", "");
+        reload(&mut shell, rook);
+        shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
+        shell.click(&format!("id:world-note-{}", rook.as_u128() as u64));
+        shell.press("ctrl-k");
+        shell.type_text("Rook Ambry");
+        // The Log field, then the edit form, open in both readers (the page's first).
+        for act in ["Add to Log", "Edit Rook Ambry"] {
+            let places = probe::find_all(act);
+            assert_eq!(places.len(), 2, "{act} shows in both readers");
+            for place in places {
+                shell.click_at(place.center());
+            }
+            let fields = if act == "Add to Log" {
+                "Log line for Rook Ambry"
+            } else {
+                "Text"
+            };
+            assert_eq!(
+                probe::find_all(fields).len(),
+                2,
+                "{fields} is open in both readers"
+            );
+            let twice = in_both(&mut shell);
+            assert!(twice.is_empty(), "ids in both readers: {twice:?}");
+        }
     }
 }
