@@ -290,7 +290,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                         .on_click(on(
                             cx,
                             path.clone(),
-                            RecordingAct::ReadMarker(marker.key.clone()),
+                            RecordingAct::ReadMarker(marker.place.clone()),
                         )),
                 );
             }
@@ -308,7 +308,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                     .on_click(on(
                         cx,
                         path.clone(),
-                        RecordingAct::AddMarker(marker.key.clone()),
+                        RecordingAct::AddMarker(marker.place.clone()),
                     ))
                     .into_any_element(),
             };
@@ -564,7 +564,7 @@ fn reading_text(
                 .on_click(on(
                     cx,
                     path.to_owned(),
-                    RecordingAct::AddMarker(marker.key.clone()),
+                    RecordingAct::AddMarker(marker.place.clone()),
                 ))
                 .into_any_element(),
         ),

@@ -711,7 +711,7 @@ fn session_recording_states() {
             .gv_reading_view(&app.timeline)
             .expect("the text");
         let first = view.body.find("**Long rest: Rest at the mill**");
-        (view.marker.map(|line| (line.at, line.key)), first)
+        (view.marker.map(|line| (line.at, line.place.key)), first)
     });
     assert!(
         line.as_ref()
@@ -722,8 +722,9 @@ fn session_recording_states() {
         shell.bounds("id:reading-marker-add").is_some(),
         "the second rest is not on the timeline yet"
     );
-    // The list is read again with a new marker before it, while the text stays open: its Add
-    // still adds the second rest, not the marker that took its place in the list.
+    // The list is read again with a new marker before it, while the text stays open: the new
+    // marker has the second rest's place in the file, so the open line offers nothing that
+    // could act on it. The second rest's row, opened again, adds the second rest.
     write_marked(&marker("short_rest", "00:11:00", "Camp by the ford"));
     let listed = keys(&mut shell);
     let camp = listed
@@ -731,6 +732,12 @@ fn session_recording_states() {
         .find(|(_, title, _)| title == "Camp by the ford")
         .map(|(.., key)| key.clone())
         .expect("the new marker");
+    assert!(
+        shell.bounds("id:reading-marker-add").is_none(),
+        "the line whose place another marker took offers no Add"
+    );
+    shell.click("Back to recordings");
+    shell.click("00:12:00");
     shell.click("id:reading-marker-add");
     let (rest_added, camp_added) = shell.read(|root| {
         let book = &root.app.timeline;
@@ -778,7 +785,7 @@ fn session_recording_states() {
     // each row's Add saves its own facts.
     let rest = |place: &str, duration: &str| {
         format!(
-            "<!-- splat:event kind=\"long_rest\" at=\"00:12:00\" title=\"Rest at the mill\" place=\"{place}\" duration=\"{duration}\" -->\n"
+            "<!-- splat:event kind=\"long_rest\" at=\"00:13:00\" title=\"Rest at the mill\" place=\"{place}\" duration=\"{duration}\" -->\n"
         )
     };
     std::fs::write(
@@ -813,9 +820,11 @@ fn session_recording_states() {
         .cloned()
         .expect("the ford's row");
     assert!(
-        rows.len() == 2 && rows[0].1 != rows[1].1,
-        "equal markers that say different things have their own keys: {rows:?}"
+        rows.len() == 2,
+        "two rows, each with its own facts: {rows:?}"
     );
+    // (Equal time, kind and title are one key, as egui saved it: the two rows share one
+    // event once one is added. Each row's press is its own marker's, by its source.)
     shell.click(&format!("Add to timeline: Rest at the mill ({})", ford.0));
     let saved = shell.read(|root| {
         root.app
@@ -828,6 +837,83 @@ fn session_recording_states() {
         Some(("the ford".to_owned(), "1 hour".to_owned())),
         "the ford's Add saves the ford's facts"
     );
+    // Two identical comments at two sentences, after a literal private-use character: each
+    // row's time opens the text at its own comment's line, and the character stays.
+    let same = marker("long_rest", "00:12:00", "Rest at the mill");
+    std::fs::write(
+        &marked,
+        format!(
+            "{head}## 00:10:00\n\nA mark \u{E000} in the words.\n\n{same}The first sentence.\n\n{long}{same}The second sentence.\n\n{long}"
+        ),
+    )
+    .expect("the marked text");
+    keys(&mut shell);
+    let (path, places) = shell.update(|root, _, _| {
+        let app = &mut root.app;
+        let row = app
+            .sessions
+            .gv_recording_rows(&app.processing, &app.timeline)
+            .into_iter()
+            .next()
+            .expect("the recording");
+        let places: Vec<_> = row
+            .markers
+            .iter()
+            .filter(|marker| marker.at.as_deref() == Some("00:12:00"))
+            .map(|marker| marker.place.clone())
+            .collect();
+        (row.path, places)
+    });
+    assert_eq!(places.len(), 2, "two rows for the two comments");
+    let read_at = |shell: &mut Shell, act: crate::sessions::page::gpui_facade::RecordingAct| {
+        shell.update(|root, _, cx| {
+            let ctx = root.ctx.clone();
+            let app = &mut root.app;
+            app.sessions
+                .gv_recording_act(&path, act, &app.processing, &mut app.timeline, &ctx);
+            cx.notify();
+        });
+        shell.update(|root, _, _| {
+            let app = &mut root.app;
+            let view = app
+                .sessions
+                .gv_reading_view(&app.timeline)
+                .expect("the text");
+            let after = view
+                .marker
+                .map(|line| view.body[line.end..].trim_start().to_owned())
+                .unwrap_or_default();
+            (view.body, after)
+        })
+    };
+    let (body, after) = read_at(
+        &mut shell,
+        crate::sessions::page::gpui_facade::RecordingAct::ReadMarker(places[1].clone()),
+    );
+    assert!(
+        after.starts_with("The second sentence."),
+        "the second comment's row opens at the second sentence: then {:?}",
+        &after[..after.len().min(40)]
+    );
+    assert!(body.contains('\u{E000}'), "the literal character stays");
+    shell.update(|root, _, _| root.app.sessions.gv_close_reading());
+    read_at(
+        &mut shell,
+        crate::sessions::page::gpui_facade::RecordingAct::Read(1),
+    );
+    let body = shell.update(|root, _, _| {
+        root.app.sessions.gv_read_part(1);
+        let app = &mut root.app;
+        app.sessions
+            .gv_reading_view(&app.timeline)
+            .map(|view| view.body)
+            .unwrap_or_default()
+    });
+    assert!(
+        body.contains("A mark \u{E000} in the words."),
+        "ordinary reading keeps the literal character"
+    );
+    shell.update(|root, _, _| root.app.sessions.gv_close_reading());
     std::fs::write(&marked, &original).expect("the marked text");
     keys(&mut shell);
     // The recording is processed again, with a warning, before the DM deletes it.

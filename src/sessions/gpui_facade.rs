@@ -2388,10 +2388,32 @@ pub struct RecordingChoice {
     pub act: RecordingAct,
 }
 
+/// A marker as a press carries it: its key (`Marker::key`, what its event keeps) and where it
+/// came from (`MarkerSource`). Two equal markers share a key and differ by source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkerPlace {
+    pub key: String,
+    pub source: crate::sessions::MarkerSource,
+}
+
+impl MarkerPlace {
+    /// The marker's place in the recording's list as it is now: the one from the same source
+    /// with the same key, or `None`.
+    pub fn find(&self, recording: &crate::sessions::Recording) -> Option<usize> {
+        let at = recording
+            .marker_sources
+            .iter()
+            .position(|source| *source == self.source)?;
+        (recording.marker_keys[at] == self.key).then_some(at)
+    }
+}
+
 pub struct MarkerRow {
     pub index: usize,
-    /// Its key (`Marker::key`), which its presses carry.
+    /// Its key (`Marker::key`), the key its timeline event keeps.
     pub key: String,
+    /// The marker itself, as its presses carry it (`MarkerPlace`).
+    pub place: MarkerPlace,
     pub icon: &'static str,
     pub title: String,
     /// Its time, a link into the clean transcript (when there is one).
@@ -2417,11 +2439,12 @@ pub enum RecordingAct {
     AgainNotNow,
     AgainReplace,
     Cancel,
-    /// A marker's Add or `Read the transcript here`, by the marker's key (`Marker::key`): the
-    /// press finds that marker in the list as it is then, so a list read again since the draw
-    /// never gives its place to another marker.
-    AddMarker(String),
-    ReadMarker(String),
+    /// A marker's Add or `Read the transcript here`, by the marker's place (`MarkerPlace`): the
+    /// press finds that marker in the list as it is then, and acts on nothing when the list no
+    /// longer has it there, so a list read again since the draw never gives its press to
+    /// another marker.
+    AddMarker(MarkerPlace),
+    ReadMarker(MarkerPlace),
     OpenEvent(String),
 }
 
@@ -2447,8 +2470,8 @@ pub struct MarkerLine {
     /// Where the line starts in `body`, and where it ends.
     pub at: usize,
     pub end: usize,
-    /// The marker's key (`RecordingAct::AddMarker`).
-    pub key: String,
+    /// The marker (`RecordingAct::AddMarker`).
+    pub place: MarkerPlace,
     /// The marker is still in the recording's list: else its line has no act.
     pub listed: bool,
     /// Its event, once it is on the timeline.
@@ -2796,7 +2819,6 @@ impl Sessions {
                             super::processing_llm(settings)
                         )
                     });
-                let keys = recording.marker_keys();
                 let markers = recording
                     .markers
                     .iter()
@@ -2807,10 +2829,12 @@ impl Sessions {
                         } else {
                             marker.title.clone()
                         };
-                        let key = keys[index].clone();
-                        let added = recording
-                            .marker_event(book, &keys, index)
-                            .map(|event| event.id.clone());
+                        let key = recording.marker_keys[index].clone();
+                        let added = book.event_of_marker(&key).map(|event| event.id.clone());
+                        let place = MarkerPlace {
+                            key: key.clone(),
+                            source: recording.marker_sources[index],
+                        };
                         let mut facts = vec![marker.kind.word()];
                         for fact in [&marker.duration, &marker.place] {
                             if !fact.is_empty() {
@@ -2830,6 +2854,7 @@ impl Sessions {
                         MarkerRow {
                             index,
                             key: key.clone(),
+                            place,
                             icon: crate::timeline::kind_icon(marker.kind),
                             title,
                             at: (!marker.at.is_empty() && recording.marked)
@@ -2919,17 +2944,12 @@ impl Sessions {
                     job.cancel();
                 }
             }
-            RecordingAct::AddMarker(key) => {
+            RecordingAct::AddMarker(place) => {
                 if book.unreadable.is_some() {
                     return;
                 }
-                let keys = recording.marker_keys();
-                if let Some(marker) = keys
-                    .iter()
-                    .position(|one| *one == key)
-                    .and_then(|at| recording.markers.get(at))
-                {
-                    let id = book.add_marker(marker, &key, session);
+                if let Some(marker) = place.find(&recording).map(|at| &recording.markers[at]) {
+                    let id = book.add_marker(marker, &place.key, session);
                     book.save();
                     let title = if marker.title.is_empty() {
                         marker.kind.word()
@@ -2946,16 +2966,17 @@ impl Sessions {
                     });
                 }
             }
-            RecordingAct::ReadMarker(key) => {
-                let keys = recording.marker_keys();
-                if let Some(marker) = keys
-                    .iter()
-                    .position(|one| *one == key)
-                    .and_then(|at| recording.markers.get(at))
-                {
-                    let at = marker.at.clone();
-                    self.open_reading(&recording, super::Made::Marked, Some(&at), Some(&key));
-                }
+            RecordingAct::ReadMarker(place) => {
+                let made = match place.source.text {
+                    crate::sessions::MarkerText::Marked => super::Made::Marked,
+                    crate::sessions::MarkerText::Summary => super::Made::Summary,
+                };
+                // Gone from the list: the text opens at its top, at no marker.
+                let at = place
+                    .find(&recording)
+                    .map(|at| recording.markers[at].at.clone());
+                let marker = at.is_some().then_some(&place);
+                self.open_reading(&recording, made, at.as_deref(), marker);
             }
             RecordingAct::OpenEvent(id) => self.wants_event = Some(id),
         }
@@ -3019,30 +3040,20 @@ impl Sessions {
                 .marker
                 .as_ref()
                 .zip(reading.shown.as_ref().and_then(|shown| shown.marker_at))
-                .map(|(marker, (at, end))| {
-                    // The marker in the list as it is now, by its key: gone, its line has no act.
-                    let now = recordings
+                .map(|(marker, (at, end))| MarkerLine {
+                    at,
+                    end,
+                    place: marker.place.clone(),
+                    // The marker in the list as it is now: gone, its line has no act.
+                    listed: recordings
                         .iter()
                         .find(|recording| recording.path == path)
-                        .and_then(|recording| {
-                            let keys = recording.marker_keys();
-                            let place = keys.iter().position(|one| *one == marker.key)?;
-                            Some(
-                                recording
-                                    .marker_event(book, &keys, place)
-                                    .map(|event| event.id.clone()),
-                            )
-                        });
-                    MarkerLine {
-                        at,
-                        end,
-                        key: marker.key.clone(),
-                        listed: now.is_some(),
-                        added: now
-                            .flatten()
-                            .or_else(|| book.event_of_marker(&marker.key).map(|e| e.id.clone())),
-                        reveal: reading.mark,
-                    }
+                        .and_then(|recording| marker.place.find(recording))
+                        .is_some(),
+                    added: book
+                        .event_of_marker(&marker.place.key)
+                        .map(|event| event.id.clone()),
+                    reveal: reading.mark,
                 }),
         })
     }

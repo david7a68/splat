@@ -938,53 +938,67 @@ pub struct Recording {
     pub status: Option<String>,
     /// The events an LLM marked. The DM chooses which go on the timeline.
     pub markers: Vec<crate::timeline::Marker>,
+    /// Each marker's key (`Marker::key`), made once as the list is read: what its timeline
+    /// event keeps, and what a press checks.
+    pub marker_keys: Vec<String>,
+    /// Where each marker came from: the text and its place among that text's markers. Never
+    /// saved: a reading opens at that comment.
+    pub marker_sources: Vec<MarkerSource>,
 }
 
-impl Recording {
-    /// Each marker's key, in the list's order: what its row and its presses carry, and what its
-    /// timeline event keeps. Markers that share a key's words (`Marker::key`: the recording, the
-    /// time, the kind and the title) and say the same are one event (a summary's copy of a
-    /// marked line), so they share it. Ones that say different things (another place or
-    /// length) are told apart by those facts.
-    pub fn marker_keys(&self) -> Vec<String> {
-        self.markers
-            .iter()
-            .map(|marker| {
-                let key = marker.key(&self.name);
-                let differ = self.markers.iter().any(|other| {
-                    other.key(&self.name) == key
-                        && (other.place != marker.place || other.duration != marker.duration)
-                });
-                if differ {
-                    format!("{key} · {} · {}", marker.place, marker.duration)
-                } else {
-                    key
-                }
-            })
-            .collect()
-    }
+/// The text a marker came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MarkerText {
+    Marked,
+    Summary,
+}
 
-    /// The timeline event of the marker at `at` in the list: by its key, or, for the first of
-    /// markers whose words alone were once their key, by those words (an event added before
-    /// equal markers were told apart).
-    pub fn marker_event<'b>(
-        &self,
-        book: &'b crate::timeline::Book,
-        keys: &[String],
-        at: usize,
-    ) -> Option<&'b crate::timeline::Event> {
-        let marker = self.markers.get(at)?;
-        book.event_of_marker(&keys[at]).or_else(|| {
-            let words = marker.key(&self.name);
-            let first = self
-                .markers
-                .iter()
-                .position(|other| other.key(&self.name) == words);
-            (keys[at] != words && first == Some(at))
-                .then(|| book.event_of_marker(&words))
-                .flatten()
-        })
+/// Where a marker came from: its text, and its place among the markers of that text as the
+/// loader read them (`timeline::parse_markers`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MarkerSource {
+    pub text: MarkerText,
+    pub nth: usize,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many marker keys the Sessions page made (tests): once per marker as a list is read,
+    /// and once as a reading opens at a marker; never on a draw.
+    pub static MARKER_KEYS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A marker's key under the recording `name` (`Marker::key`): the one way the Sessions page
+/// makes one.
+pub fn marker_key(marker: &crate::timeline::Marker, name: &str) -> String {
+    #[cfg(any(test, feature = "test-support"))]
+    MARKER_KEYS_MADE.with(|made| made.set(made.get() + 1));
+    marker.key(name)
+}
+
+/// A recording's markers from its texts as they are now, with each one's key and source.
+fn read_markers(
+    path: &Path,
+    name: &str,
+) -> (Vec<crate::timeline::Marker>, Vec<String>, Vec<MarkerSource>) {
+    let (mut markers, mut keys, mut sources) = (Vec::new(), Vec::new(), Vec::new());
+    for (text, made) in [
+        (MarkerText::Marked, crate::processing::marked_path(path)),
+        (MarkerText::Summary, crate::processing::summary_path(path)),
+    ] {
+        let Ok(words) = fs::read_to_string(made) else {
+            continue;
+        };
+        for (nth, marker) in crate::timeline::parse_markers(&words)
+            .into_iter()
+            .enumerate()
+        {
+            keys.push(marker_key(&marker, name));
+            sources.push(MarkerSource { text, nth });
+            markers.push(marker);
+        }
     }
+    (markers, keys, sources)
 }
 
 impl Recording {
@@ -1026,31 +1040,30 @@ pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
             .collect();
     let mut recordings: Vec<Recording> = paths
         .into_iter()
-        .map(|path| Recording {
-            name: path
+        .map(|path| {
+            let name = path
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            title: recording_title(&path),
-            seconds: crate::recording::Layout::read(&path)
-                .ok()
-                .map(|l| l.seconds()),
-            bytes: fs::metadata(&path).map_or(0, |metadata| metadata.len()),
-            transcript: crate::processing::transcript_path(&path).exists(),
-            summary: crate::processing::summary_path(&path).exists(),
-            marked: crate::processing::marked_path(&path).exists(),
-            review: crate::processing::review_path(&path).exists(),
-            warning: fs::read_to_string(crate::processing::warning_path(&path)).ok(),
-            status: fs::read_to_string(path.with_extension("state.txt")).ok(),
-            markers: [
-                crate::processing::marked_path(&path),
-                crate::processing::summary_path(&path),
-            ]
-            .iter()
-            .filter_map(|made| fs::read_to_string(made).ok())
-            .flat_map(|text| crate::timeline::parse_markers(&text))
-            .collect(),
-            path,
+                .unwrap_or_default();
+            let (markers, marker_keys, marker_sources) = read_markers(&path, &name);
+            Recording {
+                name,
+                title: recording_title(&path),
+                seconds: crate::recording::Layout::read(&path)
+                    .ok()
+                    .map(|l| l.seconds()),
+                bytes: fs::metadata(&path).map_or(0, |metadata| metadata.len()),
+                transcript: crate::processing::transcript_path(&path).exists(),
+                summary: crate::processing::summary_path(&path).exists(),
+                marked: crate::processing::marked_path(&path).exists(),
+                review: crate::processing::review_path(&path).exists(),
+                warning: fs::read_to_string(crate::processing::warning_path(&path)).ok(),
+                status: fs::read_to_string(path.with_extension("state.txt")).ok(),
+                markers,
+                marker_keys,
+                marker_sources,
+                path,
+            }
         })
         .collect();
     recordings.sort_by(|a, b| b.name.cmp(&a.name));
