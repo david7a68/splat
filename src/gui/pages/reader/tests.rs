@@ -476,9 +476,22 @@ fn a_typed_jump_scrolls_to_its_heading() {
     // The content index arrives from a thread, and a new index prepares a note again (its links
     // may resolve differently): wait for it, so the count below sees only the jump.
     with_index(&mut shell);
+    // Every sixth line starts with a dice link: links far below the column's view.
+    let line = |n: i64| {
+        if n % 6 == 0 {
+            let dice = crate::content::dice_text::RollLink::d20(
+                crate::content::dice_text::D20::Check,
+                n,
+                "Strength",
+            );
+            format!("{} words on a line.\n\n", dice.markdown(&format!("+{n}")))
+        } else {
+            "Words on a line.\n\n".to_owned()
+        }
+    };
     let long = format!(
         "{}\n\n## Later that night\n\nThe end.\n",
-        "Words on a line.\n\n".repeat(60)
+        (0..60).map(line).collect::<String>()
     );
     let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
         kit::markdown("long", long.clone())
@@ -503,4 +516,42 @@ fn a_typed_jump_scrolls_to_its_heading() {
         prepares,
         "a repaint of an unchanged note prepares it again"
     );
+    // Tab from the top through the note's links, and back with Shift+Tab: each link that takes
+    // the keyboard is brought into the column's view.
+    scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+    shell.settle();
+    let column = scroll.bounds();
+    let focused = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(kit::markdown::FOCUSED))
+    };
+    let mut reached = Vec::new();
+    for key in std::iter::repeat_n("tab", 60).chain(std::iter::repeat_n("shift-tab", 6)) {
+        shell.press(key);
+        if let Some(name) = focused() {
+            let link = shell.bounds(&name).expect("the focused link");
+            assert!(
+                link.top() >= column.top() && link.bottom() <= column.bottom(),
+                "{name} is in view: {link:?} in {column:?}"
+            );
+            reached.push(name);
+        }
+        if reached.last().is_some_and(|name| name.ends_with("+54")) && key == "tab" {
+            break;
+        }
+    }
+    assert!(
+        reached.iter().any(|name| name.ends_with("+54")),
+        "Tab reached the last link: {reached:?}"
+    );
+    for _ in 0..3 {
+        shell.press("shift-tab");
+        let name = focused().expect("Shift+Tab stays on the note's links");
+        let link = shell.bounds(&name).expect("the focused link");
+        assert!(
+            link.top() >= column.top() && link.bottom() <= column.bottom(),
+            "{name} is in view going back"
+        );
+    }
 }

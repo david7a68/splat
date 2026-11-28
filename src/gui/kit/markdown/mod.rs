@@ -305,6 +305,7 @@ impl RenderOnce for Markdown {
             entry: self.entry.clone(),
             kept: kept.clone(),
             reader: Key::new("gpui_reader").with(format!("{:?}", self.id)),
+            column: self.jump.clone(),
         };
         // The width tables share: the whole document's in a wide reader, else the measure's.
         let table_width = width.map(|width| {
@@ -687,6 +688,8 @@ struct Draw {
     kept: Entity<Prepared>,
     /// The reader's key in the state context, where a roll table keeps its state.
     reader: Key,
+    /// The scroll column the document is in (`Markdown::jump_in`).
+    column: Option<ScrollHandle>,
 }
 
 impl Draw {
@@ -819,6 +822,19 @@ impl Draw {
             .read(cx)
             .clone();
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+        // A link that takes the keyboard (Tab) comes into its column's view, in the frame it
+        // takes it: only then, so a wheel scroll while it keeps the keyboard is the DM's.
+        let shown = window.use_keyed_state(
+            self.child_id(format!("link-shown-{at}-{index}")),
+            cx,
+            |_, _| false,
+        );
+        let reveal = (ring && !*shown.read(cx))
+            .then(|| self.column.clone())
+            .flatten();
+        if *shown.read(cx) != ring {
+            shown.update(cx, |shown, _| *shown = ring);
+        }
         let tip = hint(target, self.ctx.as_ref(), self.document);
         let name = accessible_name(&words, target, self.ctx.as_ref(), self.document);
         let press: super::OnAct = {
@@ -870,6 +886,10 @@ impl Draw {
                     element = element.tooltip(super::tooltip::tip(tip.clone().into()));
                 }
                 if line == 0 {
+                    if let Some(column) = &reveal {
+                        element = element
+                            .child(super::reveal::reveal(column, super::reveal::Align::Least));
+                    }
                     element = element
                         .track_focus(&focus)
                         .role(gpui::Role::Link)
