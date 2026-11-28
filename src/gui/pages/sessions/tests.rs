@@ -1562,10 +1562,19 @@ fn notes_panel_beside_another_page() {
         after, before,
         "the panel's Undo history stays under the own write"
     );
-    // A reload of an outside edit ends it: Ctrl+Z after the reload takes back nothing typed
-    // before it.
-    shell.type_text("Typed before the reload.");
+    // egui's `n0-panel-reload`: typed and saved, Notes hidden; an outside edit of the note's
+    // end, which the disk check reloads; the app's summary before Notes draws again. The reload
+    // ends the panel's Undo: Ctrl+Z there takes out neither the outside words nor the app's.
+    let panel = |shell: &mut Shell| {
+        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default())
+    };
+    shell.type_text(" Before the reload.");
     shell.update(|root, _, _| root.app.sessions.flush());
+    shell.press("ctrl-j");
+    assert!(
+        !shell.read(|root| root.app.sessions.notes_open),
+        "Notes is hidden"
+    );
     let path = shell
         .read(|root| {
             root.app
@@ -1574,27 +1583,47 @@ fn notes_panel_beside_another_page() {
                 .map(|note| note.path.clone())
         })
         .expect("the open note");
-    let outside = format!(
-        "{}Outside words.\n",
-        std::fs::read_to_string(&path).expect("the note's file")
-    );
-    std::fs::write(&path, &outside).expect("the outside edit");
+    let file = || std::fs::read_to_string(&path).expect("the note's file");
+    std::fs::write(&path, format!("{}Outside words.\n", file())).expect("the outside edit");
     shell.update(|root, _, cx| {
         root.app.sessions.check_disk_now();
         cx.notify();
     });
     shell.settle();
-    let reloaded =
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
     assert!(
-        reloaded.contains("Typed before the reload.") && reloaded.ends_with("Outside words.\n"),
-        "the panel shows the reloaded note: {reloaded:?}"
+        note_words(&mut shell).ends_with("Outside words.\n"),
+        "the disk check reloaded the outside edit"
     );
-    shell.press("ctrl-z");
-    assert_eq!(
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default()),
-        reloaded,
-        "a reload ends the panel's Undo history"
+    assert!(shell.update(|root, _, _| root.app.sessions.simulate_add_to_note("A second summary.")));
+    shell.press("ctrl-j");
+    assert!(
+        shell.read(|root| root.app.sessions.notes_open),
+        "Notes is back"
+    );
+    shell.click("Note text");
+    let reloaded = panel(&mut shell);
+    assert!(
+        reloaded.contains("Outside words.") && reloaded.contains("A second summary."),
+        "the panel shows the reload and the summary: {reloaded:?}"
+    );
+    let mut undone = Vec::new();
+    for _ in 0..4 {
+        shell.press("ctrl-z");
+        undone.push(panel(&mut shell));
+    }
+    shell.update(|root, _, _| root.app.sessions.flush());
+    // Opening Notes puts the caret on a fresh line (the panel's own edit, which Ctrl+Z may take
+    // back); no Ctrl+Z reaches past the reload.
+    let kept = |words: &str| {
+        words.contains(" Before the reload.")
+            && words.contains("Outside words.")
+            && words.contains("A second summary.")
+    };
+    assert!(
+        undone.iter().all(|words| kept(words)) && kept(&file()),
+        "n0-panel-reload: Ctrl+Z in Notes takes out neither the outside words, the summary, nor \
+         what was typed before the reload: {reloaded:?} then {undone:?}, saved {:?}",
+        file()
     );
     // The DM selects "bell" in the panel. Lookup covers the notes, and the program writes
     // rewards under `Loot and rewards`, after the selection. Lookup closes, the notes come back

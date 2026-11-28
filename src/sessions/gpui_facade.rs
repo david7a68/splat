@@ -3036,6 +3036,13 @@ impl Sessions {
         let _ = self.add_to_note(&summary);
     }
 
+    /// The app's own write of `words` into the note, as a summary's `Add to notes` makes it
+    /// (`add_to_note`), for a test with no processed recording.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_add_to_note(&mut self, words: &str) -> bool {
+        self.add_to_note(words)
+    }
+
     /// The delete dialog's recording, while it is open.
     pub fn gv_confirm_delete(&self) -> Option<String> {
         self.confirm_delete
