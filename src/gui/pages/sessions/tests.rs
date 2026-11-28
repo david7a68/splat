@@ -1321,32 +1321,13 @@ fn plan_scene_add_and_tick() {
     );
     assert_ne!(outside, read(), "the outside edit changes the file");
     std::fs::write(&path, &outside).expect("the outside edit");
+    // The scene's box, as the DM presses it: found by its name at the press, open or done.
     let tick = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
-            let ctx = root.ctx.clone();
-            let index = root.app.lookup.index();
-            super::with_plan(root, |sessions, _, book, plan| {
-                let view = sessions.gv_plan(book, plan, index.as_deref());
-                let line = view.rows.iter().find_map(|row| match row {
-                    crate::sessions::page::gpui_facade::PlanRow::Scene(scene)
-                        if scene.words.contains("ferryman") =>
-                    {
-                        Some(scene.line)
-                    }
-                    _ => None,
-                });
-                if let Some(line) = line {
-                    sessions.gv_plan_act(
-                        crate::sessions::page::gpui_facade::PlanAct::SceneTick(line),
-                        book,
-                        plan,
-                        index.as_deref(),
-                        &ctx,
-                    );
-                }
-            });
-            cx.notify();
-        });
+        let name = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name == "Open: Meet the ferryman" || name == "Done: Meet the ferryman")
+            .expect("the scene's box");
+        shell.click(&name);
     };
     tick(&mut shell);
     assert!(note_words(&mut shell).contains("- [x] Meet the ferryman"));

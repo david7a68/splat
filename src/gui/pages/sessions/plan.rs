@@ -1495,7 +1495,10 @@ fn scene_row(
         ..
     } = row;
     let plain = crate::sessions::plain_links(&words);
+    // Its name says the scene's state and words, as egui's (`Open: …`, `Done: …`).
+    let state = if done { "Done" } else { "Open" };
     let lead = kit::Checkbox::new(id(format!("plan-scene-box-{line}-{plain}")), "", done)
+        .name(format!("{state}: {plain}"))
         .on_click(on(cx, PlanAct::SceneTick(line)))
         .into_any_element();
     let title = scene_words(line, &words, cx);
