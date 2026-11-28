@@ -526,6 +526,25 @@ impl EditorHandle {
         self.0.read(cx).last.clone()
     }
 
+    /// Start or go on with an input method's composition at the caret: `text` is marked, not
+    /// yet committed (tests).
+    #[cfg(test)]
+    pub fn compose(&self, text: &str, window: &mut Window, cx: &mut App) {
+        use gpui::EntityInputHandler as _;
+        self.1.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+    }
+
+    /// Commit the composition as `text` (tests).
+    #[cfg(test)]
+    pub fn commit(&self, text: &str, window: &mut Window, cx: &mut App) {
+        use gpui::EntityInputHandler as _;
+        self.1.update(cx, |input, cx| {
+            input.replace_text_in_range(None, text, window, cx);
+        });
+    }
+
     /// Where the character at byte `at` was last drawn, in window coordinates (its line's
     /// height, no width): a place to open a menu at (the note's `/` menu). `None` while that
     /// line is not drawn.

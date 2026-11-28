@@ -250,11 +250,15 @@ pub(super) fn editor(
     // A program write changed the words the editor shows (rewards, a scene, the page's words
     // in the panel, a reload after an outside edit): take them in now and keep the DM's
     // selection as `kept_selection` places it (the field's own replace would reset it). The
-    // DM's own keys never come here: their words are the field's already.
+    // DM's own keys never come here: their words are the field's already. The selection
+    // belongs to the input's live words, which hold an input method's marked text (a
+    // composition, no change event yet) or a change whose event has not come: those are the
+    // old words it is placed against, never the field's last ones.
     let shown = handle.shown_words(cx);
     if !shown.is_empty() && shown.as_ref() != words.as_str() {
+        let live = handle.words(cx);
         let (selected, reversed) = handle.selected(cx);
-        let (kept, reversed) = kept_selection(&shown, &words, selected, reversed);
+        let (kept, reversed) = kept_selection(&live, &words, selected, reversed);
         if own_write {
             handle.show_words(words.clone(), window, cx);
         } else {

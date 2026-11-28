@@ -968,6 +968,59 @@ fn note_typing_saves_at_ctrl_s() {
             && file.contains("Wolves at the ford."),
         "the next key erased nothing above the change: {file:?}"
     );
+    // An input method composes two letters after "The café was shut."; outside Splat a line
+    // goes in above, under the recap. The clean note follows the file while the composition is
+    // open (no change event yet: the input's live words hold the marked letters), then the
+    // letters are committed.
+    shell.press("ctrl-s");
+    let body = note_words(&mut shell);
+    let at = body.find("The café was shut.").expect("the sentence") + "The café was shut.".len();
+    shell.update(|root, window, cx| {
+        let session = root.app.sessions.gv_selected();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, false))
+            .cloned();
+        let handle = handle.expect("the note's editor");
+        handle.set_caret(at, cx);
+        handle.compose("qz", window, cx);
+    });
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    std::fs::write(
+        &path,
+        file.replace(
+            "## Recap of last time\n",
+            "## Recap of last time\n\nRain all week.\n",
+        ),
+    )
+    .expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.update(|root, window, cx| {
+        let session = root.app.sessions.gv_selected();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, false))
+            .cloned();
+        handle.expect("the note's editor").commit("qz", window, cx);
+    });
+    shell.press("ctrl-s");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(
+        file.contains("---\n# Session 1: Ash on the Road\n")
+            && file.contains("## Recap of last time\n\nRain all week.\n")
+            && file.contains("## What happened\n\nThe café was shut.qz\n"),
+        "the committed letters are where the DM composed them, the outside line and the heading \
+         stay: {file:?}"
+    );
 }
 
 /// Ctrl+\ hides and shows the session list; the header's toggle does too.
