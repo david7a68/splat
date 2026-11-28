@@ -1869,20 +1869,30 @@ impl Lookup {
         self.pending.is_some() || self.checking.is_some()
     }
 
-    /// Block until the index read in flight has its result (its completion signal, never a
-    /// clock), and hand that result to the next `poll`, which takes it as it takes any. A test's
-    /// wait. `false` when no read was in flight.
+    /// Block until the index read and the files check in flight have their results (their
+    /// completion signals, never a clock), and hand them to the next `poll`, which takes them
+    /// as it takes any. A test's wait. `false` when neither was in flight. The files check
+    /// counts: when it lands late and finds a change, every page reads again (`files_changed`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) -> bool {
-        let Some(rx) = self.pending.take() else {
-            return false;
-        };
-        let (tx, ready) = mpsc::channel();
-        if let Ok(result) = rx.recv() {
-            let _ = tx.send(result);
+        let mut waited = false;
+        if let Some(rx) = self.checking.take() {
+            let (tx, ready) = mpsc::channel();
+            if let Ok(seen) = rx.recv() {
+                let _ = tx.send(seen);
+            }
+            self.checking = Some(ready);
+            waited = true;
         }
-        self.pending = Some(ready);
-        true
+        if let Some(rx) = self.pending.take() {
+            let (tx, ready) = mpsc::channel();
+            if let Ok(result) = rx.recv() {
+                let _ = tx.send(result);
+            }
+            self.pending = Some(ready);
+            waited = true;
+        }
+        waited
     }
 
     pub fn index(&self) -> Option<Arc<ContentIndex>> {
