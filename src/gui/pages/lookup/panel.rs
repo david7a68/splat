@@ -237,17 +237,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// What the result rows' fitted details were measured for: the words searched, the matches, the
-/// rows listed, the index's generation and the rows' room in whole pixels.
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct FitKey {
-    query: String,
-    matches: usize,
-    rows: usize,
-    generation: Option<u64>,
-    room: i32,
-}
-
 /// The separator between a result row's name and the parts of its detail.
 const DETAIL_SEPARATOR: &str = " · ";
 
@@ -399,27 +388,20 @@ fn results(
     let mut column = div().flex().flex_col();
     // A row's room: the panel less the row's sides and the list's scroll bar lane.
     let room = width - S * 2.0 - crate::gui::theme::SCROLL_BAR_WIDTH;
-    let key = FitKey {
-        query: lookup.query().to_owned(),
-        matches: lookup.match_count(),
-        rows: rows.len(),
-        generation: lookup.index().map(|index| index.generation()),
-        room: f32::from(room).floor() as i32,
-    };
-    if root
-        .pages
-        .lookup
-        .fitted
-        .as_ref()
-        .is_none_or(|(kept, _)| *kept != key)
-    {
-        // The measure needs the window mutably; `fitted_detail` asks it many times.
-        let measured = std::cell::Cell::new(0usize);
-        let fitted = {
-            let measure = std::cell::RefCell::new(&mut *window);
-            rows.iter()
-                .map(|row| {
-                    measured.set(measured.get() + 1);
+    let room_px = f32::from(room).floor() as i32;
+    if root.pages.lookup.fitted.0 != room_px {
+        root.pages.lookup.fitted = (room_px, std::collections::HashMap::new());
+    }
+    for (at, row) in rows.iter().enumerate() {
+        let full = format!("{} · {}", row.title, row.detail);
+        let key = (row.title.clone(), row.detail.clone());
+        let fitted = match root.pages.lookup.fitted.1.get(&key) {
+            Some(fitted) => fitted.clone(),
+            None => {
+                // The measure needs the window mutably; `fitted_detail` asks it many times.
+                let measured = std::cell::Cell::new(1usize);
+                let fitted = {
+                    let measure = std::cell::RefCell::new(&mut *window);
                     let left =
                         room - kit::text::width(&mut measure.borrow_mut(), Type::Body, &row.title);
                     fitted_detail(&row.detail, &|words| {
@@ -427,25 +409,15 @@ fn results(
                         let words = format!("{DETAIL_SEPARATOR}{words}");
                         kit::text::width(&mut measure.borrow_mut(), Type::Small, &words) <= left
                     })
-                })
-                .collect()
+                };
+                #[cfg(test)]
+                {
+                    root.pages.lookup.measured += measured.get();
+                }
+                root.pages.lookup.fitted.1.insert(key, fitted.clone());
+                fitted
+            }
         };
-        #[cfg(test)]
-        {
-            root.pages.lookup.measured += measured.get();
-        }
-        root.pages.lookup.fitted = Some((key, fitted));
-    }
-    let fitted_rows = root
-        .pages
-        .lookup
-        .fitted
-        .as_ref()
-        .map(|(_, fitted)| fitted.clone())
-        .unwrap_or_default();
-    for (at, row) in rows.iter().enumerate() {
-        let full = format!("{} · {}", row.title, row.detail);
-        let fitted = fitted_rows.get(at).cloned().unwrap_or_default();
         column = column.child(
             Row::new(("lookup-result", at), full.clone())
                 .height(RESULT_ROW)

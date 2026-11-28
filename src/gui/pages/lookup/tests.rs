@@ -184,6 +184,60 @@ fn escape_in_the_field_closes() {
     );
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
+    // The review's walk-through: two Timeline events found by one word, at the Mill. One moves
+    // to the Ford while Lookup is closed; Lookup opens again on the same words, with the same
+    // count and width, and that row says Ford, not Mill.
+    shell.update(|root, _, _| {
+        let timeline = &mut root.app.timeline;
+        for title in ["Watchfire road", "Watchfire crossing"] {
+            timeline.add(crate::timeline::Kind::Travel, None);
+            let event = timeline.events.last_mut().expect("the new event");
+            event.title = title.to_owned();
+            event.place = "Mill".to_owned();
+        }
+    });
+    let place_shown = |shell: &mut Shell, place: &str| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with(" · ") && text.contains(place))
+    };
+    shell.press("ctrl-k");
+    shell.press("ctrl-a");
+    shell.type_text("Watchfire");
+    let count = shell.read(|root| root.app.lookup.match_count());
+    assert!(
+        place_shown(&mut shell, "Mill") && !place_shown(&mut shell, "Ford"),
+        "both events show the Mill"
+    );
+    shell.press("escape");
+    shell.update(|root, _, _| {
+        let event = root
+            .app
+            .timeline
+            .events
+            .iter_mut()
+            .find(|event| event.title == "Watchfire crossing")
+            .expect("the second event");
+        event.place = "Ford".to_owned();
+    });
+    shell.press("ctrl-k");
+    assert_eq!(
+        shell.read(|root| root.app.lookup.query().to_owned()),
+        "Watchfire"
+    );
+    assert_eq!(shell.read(|root| root.app.lookup.match_count()), count);
+    assert!(
+        place_shown(&mut shell, "Ford"),
+        "the moved event's row says Ford: {:?}",
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.starts_with(" · "))
+            .collect::<Vec<_>>()
+    );
+    shell.press("escape");
 }
 
 /// Nothing found says so, and offers New NPC for the typed name.
