@@ -803,11 +803,10 @@ fn roster_row(
                 c.hp.bloodied,
             )));
         } else {
-            line = line.child(
-                div()
-                    .text_color(crate::gui::theme::color(*color))
-                    .child(words.clone()),
-            );
+            let part = div().text_color(crate::gui::theme::color(*color));
+            #[cfg(test)]
+            let part = kit::shown_text(part, words);
+            line = line.child(part.child(words.clone()));
         }
     }
     if let Some((icon, color, _)) = &row.missing {
@@ -1660,7 +1659,11 @@ pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
             Some(part) if hp_missing && part.contains("HP not set") => cell.child(kit::status(
                 &kit::Status::new(icons::WARN, "HP not set", c.result.warning),
             )),
-            Some(part) => cell.child(part.to_owned()),
+            Some(part) => {
+                #[cfg(test)]
+                let cell = kit::shown_text(cell, part);
+                cell.child(part.to_owned())
+            }
             None => cell,
         });
     }

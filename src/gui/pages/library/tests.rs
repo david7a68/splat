@@ -1546,6 +1546,207 @@ fn package_duplicate_id() {
     shell.click("Edit Markdown");
     assert!(shell.read(|root| root.app.library.source_open()));
     shell.capture("package-duplicate-id__02-duplicate-original-editor__1200x800");
+    // 03: a Save writes only the original; the encounter that uses the creature marks both
+    // rows with the short cause.
+    let original = package.join("Creatures/Cinder Wolf.md");
+    let copy = package.join("Creatures/Cinder Wolf copy.md");
+    let copy_text = std::fs::read_to_string(&copy).unwrap();
+    let original_id = crate::content_workspace::note_id(&before);
+    shell.update(|root, _, _| {
+        let draft = format!(
+            "{}Saved only to the original.\n",
+            root.app.library.draft_text()
+        );
+        root.app.library.edit_draft(&draft);
+    });
+    shell.click("id:library-save");
+    loaded(&mut shell);
+    assert!(
+        std::fs::read_to_string(&original)
+            .unwrap()
+            .contains("Saved only to the original.")
+    );
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), copy_text);
+    open_paused_encounter(&mut shell);
+    // Each row's second line says the short cause (its warning icon follows it), and no row
+    // repeats the file names, which are on the row's hover.
+    let marked = |shell: &mut Shell| {
+        shell
+            .texts()
+            .into_iter()
+            .filter(|(text, _)| text.contains(crate::library::SAME_ENTRY))
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>()
+    };
+    let rows = marked(&mut shell);
+    assert_eq!(
+        rows,
+        vec![crate::library::SAME_ENTRY; 2],
+        "both Cinder Wolf rows lay out the short cause in view"
+    );
+    assert!(
+        !shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("These two files claim to be the same entry")),
+        "no row repeats the file names"
+    );
+    shell.capture("package-duplicate-id__03-duplicate-package-in-roster__1200x800");
+    // 04: Open in Library opens the copy; its reader names the duplicate with both choices.
+    let open = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("id:roster-repair:"))
+        .expect("the row's Open in Library");
+    shell.click(&open);
+    loaded(&mut shell);
+    if shell.read(|root| root.app.library.source_open()) {
+        shell.click("Read");
+    }
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf copy"));
+    let separate_copy = "Make Cinder Wolf copy.md a separate entry";
+    let separate_original = "Make Cinder Wolf.md a separate entry";
+    assert!(
+        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY)
+            && shell.bounds(separate_copy).is_some()
+            && shell.bounds(separate_original).is_some(),
+        "the copy's reader lays out the duplicate warning and both choices: {:?}",
+        names_starting("Make")
+    );
+    shell.capture("package-duplicate-id__04-duplicate-copy-reader__1200x800");
+    // 05: the copy made a separate entry: a new identity, the original's kept, with an Undo.
+    shell.click(separate_copy);
+    loaded(&mut shell);
+    assert!(
+        shell.bounds("Undo separate entry").is_some(),
+        "{:?}",
+        names_starting("Undo")
+    );
+    assert!(
+        reader_shows(&mut shell, "Cinder Wolf copy.md is now a separate entry."),
+        "the result is laid out in view"
+    );
+    let note_id = |path: &std::path::Path| {
+        crate::content_workspace::note_id(&std::fs::read_to_string(path).unwrap())
+    };
+    assert_eq!(note_id(&original), original_id);
+    assert_ne!(note_id(&copy), original_id);
+    shell.capture("package-duplicate-id__05-duplicate-copy-new-identity__1200x800");
+    // Undo gives the copy the original's identity back, and both warnings.
+    shell.click("Undo separate entry");
+    loaded(&mut shell);
+    assert_eq!(note_id(&copy), original_id);
+    assert!(
+        shell.bounds(separate_copy).is_some(),
+        "{:?}",
+        names_starting("Make")
+    );
+    // Separate again, then chosen for this campaign.
+    shell.click(separate_copy);
+    loaded(&mut shell);
+    assert_ne!(note_id(&copy), original_id);
+    if shell.bounds("Choose for this campaign").is_none() {
+        shell.click("More");
+    }
+    shell.click("Choose for this campaign");
+    loaded(&mut shell);
+    assert!(
+        shell.bounds("Choose for this campaign").is_none(),
+        "the copy is chosen"
+    );
+    // 07: the repaired encounter keeps the original's wolves (HP 22).
+    open_paused_encounter(&mut shell);
+    assert!(
+        marked(&mut shell).is_empty(),
+        "the roster has no duplicate left"
+    );
+    let hp = shell.update(|root, _, _| {
+        let ctx = root.ctx.clone();
+        root.app
+            .encounters
+            .roster_view(&ctx, &root.app.party, true)
+            .expect("the roster")
+            .rows
+            .iter()
+            .filter(|row| row.name.contains("Cinder Wolf"))
+            .map(|row| {
+                row.parts
+                    .iter()
+                    .map(|(words, _, _)| words.as_str())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        hp.len() == 2 && hp.iter().all(|row| row.contains("HP\u{a0}22")),
+        "both rows keep the original's HP: {hp:?}"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .filter(|(text, _)| text.contains("HP\u{a0}22"))
+            .count()
+            >= 2,
+        "the rows lay out HP 22 in view"
+    );
+    shell.capture("package-duplicate-id__07-repaired-encounter-keeps-original-wolves__1200x800");
+    // 08: the search finds the copy as its own creature, with its own HP.
+    shell.click("Find a creature or party member");
+    shell.type_text("Cinder Wolf");
+    for _ in 0..100 {
+        if shell.bounds("Add Cinder Wolf copy").is_some() {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        shell.bounds("Add Cinder Wolf copy").is_some() && shell.bounds("Add Cinder Wolf").is_some(),
+        "the two creatures are separate results: {:?}",
+        names_starting("Add")
+    );
+    // The copy's own HP is laid out on its result's row, beside its Add.
+    let add = shell
+        .bounds("Add Cinder Wolf copy")
+        .expect("the copy's Add");
+    let hp: Vec<_> = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, _)| text.starts_with("HP 44"))
+        .map(|(_, seen)| seen)
+        .collect();
+    assert!(
+        hp.iter()
+            .any(|seen| (seen.center().y - add.center().y).abs() < px(24.0)),
+        "the copy's result lays out HP 44 on its row: {hp:?} beside {add:?}"
+    );
+    shell.capture("package-duplicate-id__08-repaired-creatures-are-separate-results__1200x800");
+}
+
+/// Open Encounters and the paused run's encounter (Bridge Ambush) in its editor.
+fn open_paused_encounter(shell: &mut Shell) {
+    shell.click("id:nav-Encounters");
+    for _ in 0..100 {
+        if shell.read(|root| {
+            !root.app.lookup.busy() && root.app.encounters.loaded() && !root.app.encounters.busy()
+        }) {
+            break;
+        }
+        shell.update(|root, _, _| {
+            root.app.lookup.wait_for_load();
+            root.app.encounters.wait_for_load();
+        });
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !shell.read(|root| root.app.encounters.editor_open()) {
+        let edit = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("id:edit:") && name.contains("Encounter Runs"))
+            .expect("the paused run's Edit");
+        shell.click(&edit);
+    }
+    assert!(shell.read(|root| root.app.encounters.editor_open()));
 }
 
 /// The open campaign's folder.
@@ -2067,4 +2268,47 @@ fn package_to_table() {
         "the spell's words are drawn in a colour other than the background's: {words:?}"
     );
     shell.capture("package-to-table__07-new-spell-table-reader__1200x800");
+    // 08: the encounter is named and started; the new creature's stat block is read beside the
+    // run.
+    shell.click("id:nav-Encounters");
+    shell.settle();
+    shell.click("Encounter name");
+    shell.press("ctrl-a");
+    shell.type_text("Copper Coast patrol");
+    shell.click("Start fight");
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.encounters.run().is_some_and(|run| run
+            .state
+            .participants
+            .iter()
+            .any(|p| p.name == "Copper Drake"))),
+        "the fight has the new creature"
+    );
+    let row = names_starting("Copper Drake")
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("the run's row: {:?}", names_starting("C")));
+    shell.click(&row);
+    shell.click("Stat block");
+    // The ability table's cells are not kit text: its Strength modifier, which rolls the check,
+    // names the row. The saved score 18 gives +4; the template's 10 would give +0.
+    let strength = names_starting("Strength");
+    let modifier = strength
+        .iter()
+        .find(|name| name.ends_with("+4"))
+        .unwrap_or_else(|| panic!("the panel's Strength check is +4: {strength:?}"))
+        .clone();
+    let panel = shell.bounds("Stat block").expect("the panel's tab");
+    let cell = shell.bounds(&modifier).expect("the Strength cell");
+    assert!(
+        cell.left() >= panel.left() && cell.bottom() <= shell.size().height,
+        "the ability table is in the panel, in view: {cell:?}"
+    );
+    let picture = shell.screenshot();
+    assert!(
+        inked(&picture, cell, shell.size().width),
+        "the Strength modifier is drawn: {cell:?}"
+    );
+    shell.capture("package-to-table__08-authored-creature-beside-run__1200x800");
 }
