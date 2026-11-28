@@ -426,7 +426,7 @@ fn run_rolls() {
             .texts()
             .iter()
             .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
-        "the choice closes the row's menu"
+        "the choice closes the row’s menu"
     );
     shell.right_click(ATTACKER);
     let shown = shell.texts();
@@ -434,7 +434,7 @@ fn run_rolls() {
         shown
             .iter()
             .any(|(words, _)| words == "Longsword against Cinder Wolf 1"),
-        "the row's menu opens again: {:?}",
+        "the row’s menu opens again: {:?}",
         shown.iter().map(|(words, _)| words).collect::<Vec<_>>()
     );
     assert!(
@@ -468,7 +468,7 @@ fn run_rolls() {
     shell.right_click(&longsword);
     assert!(
         has_target(&mut shell, "Roll with advantage") && armed(&mut shell).is_none(),
-        "the sheet's tile opens its menu and arms nothing"
+        "the sheet’s tile opens its menu and arms nothing"
     );
     shell.click("Roll with advantage");
     assert_eq!(
@@ -478,7 +478,7 @@ fn run_rolls() {
             "Longsword".to_owned(),
             crate::rolls::Mode::Advantage
         )),
-        "the sheet's menu arms Longsword with advantage for its player"
+        "the sheet’s menu arms Longsword with advantage for its player"
     );
     assert_eq!(
         with_run(&mut shell, Run::log_len),
@@ -498,7 +498,7 @@ fn run_rolls() {
             "Bite".to_owned(),
             crate::rolls::Mode::Disadvantage
         )),
-        "the compact chip's menu arms Bite with disadvantage for its creature"
+        "the compact chip’s menu arms Bite with disadvantage for its creature"
     );
     on_run(&mut shell, Run::disarm);
     shell.press("escape");
@@ -512,7 +512,7 @@ fn run_rolls() {
     select(&mut shell, CASTER);
     assert!(
         !has_target(&mut shell, "Roll with advantage"),
-        "the old row's menu is gone with its tile"
+        "the old row’s menu is gone with its tile"
     );
 
     // 11: outside a run, a tile previews its attack and damage.
@@ -552,13 +552,13 @@ fn run_rolls() {
     let (tile, view) = kit::probe::find_in_view(&bite).expect("the Bite tile");
     assert!(
         view.bottom() > tile.top() && view.bottom() < tile.bottom(),
-        "the panel's foot cuts the tile: {tile:?} in {view:?}"
+        "the panel’s foot cuts the tile: {tile:?} in {view:?}"
     );
     short.right_click_at(point(tile.center().x, (tile.top() + view.bottom()) / 2.0));
     let window = short.size();
     for choice in ["Roll with advantage", "Roll with disadvantage"] {
         let (bounds, seen) = kit::probe::find_in_view(choice)
-            .unwrap_or_else(|| panic!("the cut tile's menu offers {choice}"));
+            .unwrap_or_else(|| panic!("the cut tile’s menu offers {choice}"));
         assert!(
             seen.contains(&bounds.center())
                 && bounds.bottom() <= window.height
@@ -1012,7 +1012,7 @@ fn run_edge_states() {
         .iter()
         .find(|(name, _)| name.ends_with(&file))
         .map(|(_, bounds)| *bounds)
-        .expect("the kept file's row");
+        .expect("the kept file’s row");
     let newest = resumes
         .iter()
         .map(|(_, bounds)| *bounds)
