@@ -90,9 +90,62 @@ fn search_open_and_back() {
 #[test]
 fn escape_in_the_field_closes() {
     let mut shell = Shell::new("lookup-escape", Seed::Campaign);
+    // At its narrowest, Lookup's result rows shorten their details by whole words (egui's
+    // `fitted_detail`), never inside a word.
+    // Long names leave little room for their details.
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    for name in [
+        "Firelit Watchkeeper of the Gates",
+        "Firelit Warden of the Eastern Road",
+        "Firelit Keeper of the Long Winter",
+        "Firelit Keeper of the Long Winter Night",
+    ] {
+        std::fs::write(
+            campaign.join(format!("{name}.md")),
+            crate::library::note_text(name, "rule", None),
+        )
+        .unwrap();
+    }
+    shell.focus_window_again();
+    shell.update(|_, _, cx| crate::gui::kit::edge::set_column_width("lookup", Some(0.0), cx));
     shell.press("ctrl-k");
     wait_for_index(&mut shell);
-    shell.type_text("fire");
+    shell.type_text("firelit");
+    let details: Vec<String> = shell.read(|root| {
+        root.app
+            .lookup
+            .result_rows()
+            .into_iter()
+            .map(|row| row.detail)
+            .collect()
+    });
+    let shown: Vec<String> = shell
+        .texts()
+        .into_iter()
+        .filter_map(|(text, _)| text.strip_prefix(" · ").map(str::to_owned))
+        .collect();
+    assert!(
+        shown.iter().any(|words| words.ends_with('…')),
+        "a detail is shortened at this width: {shown:?} {:?}",
+        shell.read(|root| root
+            .app
+            .lookup
+            .result_rows()
+            .into_iter()
+            .map(|r| (r.title, r.detail))
+            .collect::<Vec<_>>())
+    );
+    for words in &shown {
+        let fitted = details.iter().any(|detail| {
+            detail == words
+                || words.strip_suffix('…').is_some_and(|kept| {
+                    detail.starts_with(kept)
+                        && detail[kept.len()..].starts_with(' ')
+                        && !kept.trim_end().ends_with('·')
+                })
+        });
+        assert!(fitted, "{words:?} is a row's detail cut at a whole word");
+    }
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
 }
@@ -393,4 +446,77 @@ fn entry_name(root: &crate::gui::SplatRoot) -> Option<String> {
         .lookup
         .index()
         .and_then(|index| index.items.get(at).map(|item| item.entry.name.clone()))
+}
+
+/// egui's FD6 (`result_detail_shortens_by_whole_parts`): a result row shortens by whole parts.
+/// The kind goes first, then the parts after the fault. The file stays whole while the fault
+/// shortens to whole words and then to its mark; the file is cut last. No cut is inside a word
+/// or ends on a separator before `…`. The measure here is one unit a character.
+#[test]
+fn result_detail_shortens_by_whole_parts() {
+    use super::panel::fitted_detail;
+    use crate::gui::icons;
+    let width = |text: &str| format!(" · {text}").chars().count();
+    let room = |text: &str| width(text);
+    let fit = |detail: &str, room: usize| fitted_detail(detail, &|text| width(text) <= room);
+    let mark = icons::WARN;
+    let fault = format!("{mark} Same note in two files");
+    let path = "NPCs/Rook Ambry copy.md";
+    let detail = format!("{path} · NPC · {fault} · Campaign");
+    // A cut keeps whole words of `whole` and ends with `…`.
+    let whole_cut = |cut: &str, whole: &str| {
+        cut.strip_suffix('…').is_some_and(|kept| {
+            whole.starts_with(kept)
+                && whole[kept.len()..].starts_with(' ')
+                && !kept.trim_end().ends_with('·')
+        })
+    };
+    assert_eq!(fit(&detail, room(&detail)), detail, "whole");
+    let no_kind = format!("{path} · {fault} · Campaign");
+    assert_eq!(fit(&detail, room(&no_kind)), no_kind, "kind first");
+    let file_and_fault = format!("{path} · {fault}");
+    assert_eq!(
+        fit(&detail, room(&file_and_fault)),
+        file_and_fault,
+        "then after the fault"
+    );
+    let cut = fit(&detail, room(&file_and_fault) - 1);
+    let rest = cut
+        .strip_prefix(&format!("{path} · "))
+        .unwrap_or_else(|| panic!("the file stays whole: {cut:?}"));
+    assert!(
+        whole_cut(rest, &fault),
+        "the fault ends on a whole word: {cut:?}"
+    );
+    let file_and_mark = format!("{path} · {mark}");
+    assert_eq!(
+        fit(&detail, room(&file_and_mark)),
+        file_and_mark,
+        "the mark stays"
+    );
+    let short = fit(&detail, room(&file_and_mark) - 1);
+    let file = short
+        .strip_suffix(&format!(" · {mark}"))
+        .unwrap_or_else(|| panic!("the mark stays: {short:?}"));
+    assert!(
+        whole_cut(file, path),
+        "the file ends on a whole word: {short:?}"
+    );
+    assert_eq!(fit(&detail, 4), "", "no room");
+    assert_eq!(fit("", 200), "", "empty");
+    let first = format!("{fault} · World note · Campaign");
+    assert_eq!(fit(&first, room(&fault)), fault, "fault first");
+    let first_cut = fit(&first, room(&fault) - 1);
+    assert!(whole_cut(&first_cut, &fault), "{first_cut:?}");
+    let plain = "Monster · CR 1/4 · Small humanoid (goblinoid) · SRD 5.1";
+    let plain_cut = fit(plain, room("Monster · CR 1/4 · Small humanoid"));
+    assert!(whole_cut(&plain_cut, plain), "{plain_cut:?}");
+    let long =
+        format!("NPCs/The Venerable Watchkeeper of the Northern Gate copy.md · NPC · {fault}");
+    let long_cut = fit(&long, room(&format!("NPCs/The Venerable… · {mark}")));
+    assert_eq!(
+        long_cut,
+        format!("NPCs/The Venerable… · {mark}"),
+        "long file"
+    );
 }
