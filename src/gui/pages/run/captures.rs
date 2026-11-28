@@ -1744,8 +1744,8 @@ fn roll_table_author() {
     assert_eq!(kit::probe::find_all(kit::markdown::ROLL_RESULT).len(), 2);
 }
 
-/// The Prep panel's notes are drawn in the side panel's scroll column: a link at the end of a
-/// long note comes into the panel's view when Tab reaches it.
+/// The Prep panel’s notes are drawn in the side panel’s scroll column: a link at the end of a
+/// long note comes into the panel’s view when Tab reaches it.
 #[test]
 fn a_prep_link_comes_into_view_on_tab() {
     let mut shell = Shell::new("run-prep-links", Seed::Campaign);
@@ -1787,7 +1787,7 @@ fn a_prep_link_comes_into_view_on_tab() {
         if let Some(place) = shell.bounds(&ring) {
             assert!(
                 place.top() >= column.top() && place.bottom() <= column.bottom(),
-                "the focused link is in the panel's view: {place:?} in {column:?}"
+                "the focused link is in the panel’s view: {place:?} in {column:?}"
             );
             return;
         }
