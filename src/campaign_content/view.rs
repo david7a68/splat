@@ -10,6 +10,7 @@ use crate::content_workspace::{EntryRef, PackageSelection, Selection};
 use crate::design::outcome::plain::PlainLine;
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
+use splat::character::campaign_package::Move;
 use uuid::Uuid;
 
 /// What the page can show now.
@@ -96,6 +97,35 @@ pub struct NeededRow {
     pub name: String,
     pub detail: String,
 }
+
+/// `Campaign package: changes to review` (`reconcile_section`): what the last check found. Nothing
+/// moves until the DM applies it.
+pub enum Review {
+    /// An Apply runs: its writes are under way.
+    Applying,
+    /// The changes, and `Apply N changes` with its refusal.
+    List {
+        rows: Vec<ReviewRow>,
+        /// `Apply 1 change`, `Apply 2 changes`.
+        apply: String,
+        /// Why Apply cannot run now.
+        refusal: Option<&'static str>,
+    },
+}
+
+/// One change the check found.
+pub struct ReviewRow {
+    pub key: String,
+    /// `Witch Bolt (spell): move to Player's Handbook`.
+    pub words: String,
+    /// What the DM must decide first: the row has no box.
+    pub blocked: Option<String>,
+    /// Ticked: Apply carries it out.
+    pub chosen: bool,
+}
+
+/// What Apply says about itself (`reconcile_section`'s hint).
+pub const APPLY_HINT: &str = "Sheets follow the change. Package notes get the D&D Beyond ID and keep their words. Old notes go to archives.";
 
 /// The issues above the package list.
 pub struct Issues {
@@ -962,6 +992,103 @@ impl CampaignContent {
                 },
                 failure,
             );
+        }
+    }
+
+    /// The changes to review, while there are any or an Apply runs.
+    pub fn review(&self) -> Option<Review> {
+        let reconcile = &self.reconcile;
+        if reconcile.applying {
+            return Some(Review::Applying);
+        }
+        if reconcile.proposals.is_empty() {
+            return None;
+        }
+        let rows = reconcile
+            .proposals
+            .iter()
+            .map(|proposal| ReviewRow {
+                key: proposal.key.clone(),
+                words: format!(
+                    "{} ({}): {}",
+                    proposal.name,
+                    proposal.kind,
+                    match &proposal.change {
+                        Move::ToPackage(package) => format!("move to {package}"),
+                        Move::ToCampaign =>
+                            "move back to the campaign package; its package is no longer enabled"
+                                .to_owned(),
+                        Move::Forget => "remove; no current entry uses it".to_owned(),
+                    }
+                ),
+                blocked: proposal.blocked.clone(),
+                chosen: proposal.blocked.is_none() && !reconcile.declined.contains(&proposal.key),
+            })
+            .collect::<Vec<_>>();
+        let count = rows.iter().filter(|row| row.chosen).count();
+        let refusal = if self.selections_unsaved() {
+            Some("Save or discard your selection changes first.")
+        } else if count == 0 {
+            Some("Tick a change to apply it.")
+        } else {
+            None
+        };
+        Some(Review::List {
+            rows,
+            // egui said `Apply ` with no count when nothing was ticked.
+            apply: if count == 0 {
+                "Apply changes".to_owned()
+            } else {
+                format!("Apply {}", crate::design::count(count, "change", "changes"))
+            },
+            refusal,
+        })
+    }
+
+    /// The DM ticks or unticks a change to review.
+    pub fn choose_change(&mut self, key: &str, chosen: bool) {
+        if chosen {
+            self.reconcile.declined.remove(key);
+        } else {
+            self.reconcile.declined.insert(key.to_owned());
+        }
+    }
+
+    /// `Apply N changes`: carries out the ticked changes, then checks again. It does nothing while
+    /// its refusal stands or a check runs.
+    pub fn apply_changes(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
+        if !matches!(self.review(), Some(Review::List { refusal: None, .. }))
+            || self.reconcile.pending.is_some()
+        {
+            return;
+        }
+        let keys: std::collections::BTreeSet<String> = self
+            .reconcile
+            .proposals
+            .iter()
+            .filter(|p| p.blocked.is_none() && !self.reconcile.declined.contains(&p.key))
+            .map(|p| p.key.clone())
+            .collect();
+        self.end_plain(PageResult::Applied);
+        // A new act: an older failure no longer answers the last act.
+        self.answer = None;
+        self.start_check(ctx, campaigns, active.clone(), Some(keys));
+    }
+
+    /// The package choices differ from Campaign.md's.
+    fn selections_unsaved(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|s| s.document.selections != self.saved_selections)
+    }
+
+    /// Runs the campaign package check now, as `tick` does when one is due (tests do not tick it).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn check_now(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+        if let Some(active) = campaigns.active_campaign()
+            && self.reconcile.pending.is_none()
+        {
+            self.start_check(ctx, campaigns, active, None);
         }
     }
 }

@@ -257,3 +257,207 @@ fn packages_repair_an_invalid_note() {
     );
     assert!(open(&mut shell).is_empty(), "the repaired note reads again");
 }
+
+/// Wait for the campaign package check (and its Apply), which runs on a thread.
+fn checked(shell: &mut Shell) {
+    for _ in 0..200 {
+        if shell.read(|root| !root.app.campaign_content.busy()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.settle();
+}
+
+/// A generated campaign package note, as Splat writes one: its words, then the stamp of their
+/// hash, then `notes`.
+fn generated_note(path: &str, id: uuid::Uuid, name: &str, notes: &str) -> String {
+    use sha2::Digest;
+    let generated = splat::content::formats::fixture(
+        path,
+        &format!(
+            "splat_id: {id}\nsplat_kind: item\nsplat_name: {name}\nsplat_item:\n  category: gear\n"
+        ),
+        &format!("\n# {name}\n"),
+    )
+    .expect("schema-2 fixture");
+    let hash = format!("{:x}", sha2::Sha256::digest(generated.as_bytes()));
+    format!("{generated}\n<!-- splat-generated-sha256:{hash} -->\n{notes}")
+}
+
+/// The campaign package check (egui's `reconcile_section`; no egui capture): the changes to review
+/// under their heading, a box for each one that can apply and the reason for one that cannot, and
+/// `Apply N changes` with its refusals. Apply carries out the ticked change on the disk (the old
+/// note goes to its archive) and says so in the footer; the blocked change stays to review.
+#[test]
+fn packages_review_and_apply() {
+    const OLD: &str = "Campaign Package/Items/Old Rod.md";
+    const KEPT: &str = "Campaign Package/Items/Kept Rod.md";
+    let mut shell = campaign("campaign-content-review");
+    content_loaded(&mut shell);
+    let active = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"));
+    std::fs::create_dir_all(active.path.join("Campaign Package/Items")).unwrap();
+    std::fs::write(
+        active.path.join("Campaign Package/Package.md"),
+        splat::content::formats::fixture(
+            "Campaign Package/Package.md",
+            &format!(
+                "splat_id: {}\nsplat_kind: package\nsplat_name: Campaign package\nsplat_namespace: campaign\n",
+                uuid::Uuid::from_u128(0x5e1f)
+            ),
+            "",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let personal = "\n## Personal notes\n\nThis section is kept when the sheet refreshes.\n";
+    std::fs::write(
+        active.path.join(OLD),
+        generated_note(OLD, uuid::Uuid::from_u128(0x01d), "Old Rod", personal),
+    )
+    .unwrap();
+    std::fs::write(
+        active.path.join(KEPT),
+        generated_note(
+            KEPT,
+            uuid::Uuid::from_u128(0x6e7),
+            "Kept Rod",
+            "\n## Personal notes\n\nThe smith wants it back.\n",
+        ),
+    )
+    .unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    assert!(
+        shell.read(|root| root.app.campaign_content.review().is_none()),
+        "no list before a check"
+    );
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    let review = |shell: &mut Shell| {
+        shell.read(|root| match root.app.campaign_content.review() {
+            Some(crate::campaign_content::view::Review::List {
+                rows,
+                apply,
+                refusal,
+            }) => (
+                rows.into_iter()
+                    .map(|row| (row.words, row.blocked, row.chosen))
+                    .collect::<Vec<_>>(),
+                apply,
+                refusal,
+            ),
+            _ => panic!("the changes to review show"),
+        })
+    };
+    let (rows, apply, refusal) = review(&mut shell);
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "Kept Rod (item): remove; no current entry uses it".to_owned(),
+                Some("It has personal notes.".to_owned()),
+                false
+            ),
+            (
+                "Old Rod (item): remove; no current entry uses it".to_owned(),
+                None,
+                true
+            ),
+        ]
+    );
+    assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
+    assert_eq!(
+        shell.read(|root| root.app.campaign_content.review_detail()),
+        Some("2 to review".to_owned()),
+        "the rail counts both"
+    );
+    assert!(
+        shell.bounds("Apply 1 change").is_some(),
+        "the list shows with its Apply"
+    );
+    assert!(
+        shell
+            .bounds("Kept Rod (item): remove; no current entry uses it")
+            .is_none(),
+        "a blocked change has no box"
+    );
+    shell.capture("campaign-content__19-package-changes-to-review__1200x800");
+    // Unticked, Apply has nothing to do; ticked again, it has one change.
+    shell.click("Old Rod (item): remove; no current entry uses it");
+    let (_, apply, refusal) = review(&mut shell);
+    assert_eq!(
+        (apply.as_str(), refusal),
+        ("Apply changes", Some("Tick a change to apply it."))
+    );
+    shell.click("Apply changes");
+    assert!(
+        active.path.join(OLD).exists(),
+        "a refused Apply changes nothing"
+    );
+    shell.click("Old Rod (item): remove; no current entry uses it");
+    // Unsaved package choices refuse Apply until they are saved or discarded.
+    let package = shell.read(|root| {
+        root.app
+            .campaign_content
+            .package_rows(&root.app.campaigns)
+            .first()
+            .map(|row| (row.id, row.checked))
+            .expect("a package")
+    });
+    shell.update(move |root, _, _| {
+        root.app
+            .campaign_content
+            .toggle_package(active_id(root), package.0, !package.1);
+    });
+    assert_eq!(
+        review(&mut shell).2,
+        Some("Save or discard your selection changes first.")
+    );
+    shell.click("Discard");
+    assert_eq!(review(&mut shell).2, None);
+    // Apply: the old note goes to its archive, the footer says so, and the blocked change stays.
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    assert!(
+        !active.path.join(OLD).exists(),
+        "the applied change moved the note"
+    );
+    assert!(
+        active
+            .path
+            .join("Campaign Package/Items/Old Rod.md.splat-archive")
+            .exists()
+    );
+    assert!(active.path.join(KEPT).exists());
+    let (rows, ..) = review(&mut shell);
+    assert_eq!(rows.len(), 1, "the blocked change stays to review");
+    assert_eq!(
+        shell.read(|root| root.app.campaign_content.review_detail()),
+        Some("1 to review".to_owned())
+    );
+    let footer = shell.read(|root| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        root.app
+            .campaign_content
+            .footer_lines(&root.app.campaigns, &active, &|_| false)
+            .into_iter()
+            .map(|line| line.words)
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        footer
+            .iter()
+            .any(|words| words == "1 change applied. The old note is archived beside its path."),
+        "{footer:?}"
+    );
+    shell.capture("campaign-content__20-package-change-applied__1200x800");
+}
+
+fn active_id(root: &crate::gui::SplatRoot) -> uuid::Uuid {
+    root.app.campaigns.active_campaign().expect("a campaign").id
+}

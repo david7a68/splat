@@ -1,7 +1,7 @@
 //! Campaign → Packages: the
 //! save row of the package choices, the issues, then the package list beside the chosen
 //! package's entries (or `Needed by your entries`), and the page's footer.
-use crate::campaign_content::view::{Ready, SaveBar};
+use crate::campaign_content::view::{APPLY_HINT, Ready, Review, SaveBar};
 use crate::gui::kit::{self, Button, Checkbox, Message, Pane, Row, Section, TextField, Tone};
 use crate::gui::pages::settings;
 use crate::gui::theme::{Density, L, LIST_MEASURE, M, S, Type, XS, colors};
@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::*, px,
 };
+use gpui_component::scroll::ScrollableElement;
 
 fn id(prefix: &str, uuid: uuid::Uuid) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{uuid}")))
@@ -129,6 +130,7 @@ pub(super) fn render(
                 .child(kit::text(Type::Body, c.text, "Loading campaign content…")),
         );
     } else {
+        column = column.children(review(root, &active, cx));
         column = column.children(issues(root, &active, cx));
         if root.app.campaign_content.save_bar().is_some() {
             column = column.child(kit::rule()).child(lists(root, &active, cx));
@@ -410,6 +412,94 @@ fn save_bar(
         )));
     }
     column.into_any_element()
+}
+
+/// `Campaign package: changes to review` (`reconcile_section`): each change the check found, a box
+/// to tick it (or why it is not available), and `Apply N changes`. Nothing moves until the DM
+/// applies; while the Apply runs, its progress stands in their place.
+fn review(
+    root: &mut SplatRoot,
+    active: &crate::persistence::Campaign,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let c = colors();
+    let (rows, apply, refusal) = match root.app.campaign_content.review()? {
+        Review::Applying => {
+            return Some(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(S)
+                    .py(XS)
+                    .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
+                    .child(kit::text(
+                        Type::Body,
+                        c.text,
+                        "Applying changes to the campaign package…",
+                    ))
+                    .into_any_element(),
+            );
+        }
+        Review::List {
+            rows,
+            apply,
+            refusal,
+        } => (rows, apply, refusal),
+    };
+    let mut list = div().flex().flex_col().gap(XS);
+    for (at, row) in rows.into_iter().enumerate() {
+        list = list.child(match row.blocked {
+            Some(reason) => kit::text(
+                Type::Small,
+                c.muted,
+                format!("{}. Not available: {reason}", row.words),
+            )
+            .into_any_element(),
+            None => {
+                let (key, chosen) = (row.key, row.chosen);
+                Checkbox::new(("content-review", at), row.words, chosen)
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        root.app.campaign_content.choose_change(&key, !chosen);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }
+        });
+    }
+    let applied = active.clone();
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(XS)
+            .pb(S)
+            .child(kit::heading(
+                kit::Heading::Section("Campaign package: changes to review"),
+                true,
+            ))
+            .child(
+                div()
+                    .id("content-review-list")
+                    .max_h(px(220.0))
+                    .overflow_y_scrollbar()
+                    .child(list),
+            )
+            .child(
+                div().flex().child(
+                    Button::secondary("content-review-apply", apply)
+                        .density(Density::Read)
+                        .hint(APPLY_HINT)
+                        .blocked(refusal)
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            let crate::gui::SplatRoot { app, ctx, .. } = root;
+                            app.campaign_content
+                                .apply_changes(ctx, &app.campaigns, &applied);
+                            cx.notify();
+                        })),
+                ),
+            )
+            .into_any_element(),
+    )
 }
 
 /// The Campaign.md flags, the errors and missing dependencies, under one caret heading.
