@@ -1112,6 +1112,66 @@ fn run_lookup() {
         "Alt+Left goes back in Lookup"
     );
     shell.capture("run-lookup__08-lookup-back-by-key__1200x800");
+    shell.press("escape");
+
+    // 09: a Library draft does not block Lookup, whose open action says why it is locked, and
+    // Lookup does not touch the draft.
+    const DRAFT_WORDS: &str = "Unfinished ruling. ";
+    library_entry(&mut shell, "Ash Exposure");
+    shell.click("Edit Markdown");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.type_text(DRAFT_WORDS);
+    assert!(shell.read(|root| root.app.library.dirty()), "a draft");
+    open_lookup(&mut shell);
+    shell.type_text("ashfall");
+    let half = shell.size().width / 2.0;
+    let reason = "To open this in Library, save or discard the Library draft first.";
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, seen)| words == reason && seen.left() > half),
+        "Lookup’s pane shows why its open action is locked: {:?}",
+        shell.texts()
+    );
+    shell.capture("run-lookup__09-lookup-with-draft-open__1200x800");
+    shell.press("escape");
+    assert!(
+        shell
+            .read(|root| root.app.library.dirty()
+                && root.app.library.draft_text().contains(DRAFT_WORDS)),
+        "the draft keeps its words"
+    );
+
+    // 10: Lookup lists the creatures that `wolf` finds in the one creature order.
+    const WOLF_ORDER: [&str; 6] = [
+        "Wolf",
+        "Cinder Wolf",
+        "Dire Wolf",
+        "Giant Wolf Spider",
+        "Werewolf",
+        "Winter Wolf",
+    ];
+    open_lookup(&mut shell);
+    shell.press("ctrl-a");
+    shell.type_text("wolf");
+    shell.settle();
+    let mut wolves: Vec<(gpui::Pixels, &str)> = kit::probe::names()
+        .into_iter()
+        .filter_map(|name| {
+            let wolf = WOLF_ORDER
+                .iter()
+                .find(|wolf| name.starts_with(&format!("{wolf} · ")))?;
+            let (bounds, view) = kit::probe::find_in_view(&name)?;
+            (bounds.left() > half && view.contains(&bounds.center()))
+                .then_some((bounds.top(), *wolf))
+        })
+        .collect();
+    wolves.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let wolves: Vec<&str> = wolves.into_iter().map(|(_, wolf)| wolf).collect();
+    assert_eq!(wolves, WOLF_ORDER, "Lookup’s wolves, top to bottom");
+    shell.capture("run-lookup__10-lookup-creature-order__1200x800");
 
     let mut shell = small("run-lookup", Seed::Campaign);
     in_the_run(&mut shell);
