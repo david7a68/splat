@@ -591,6 +591,14 @@ fn run_sync_conflict() {
     shell.update(|root, _, _| root.app.encounters.simulate_connection());
     shell.click("Sync party");
     for name in PARTY {
+        // The state word drawn in the row, not only its accessible name.
+        let row = shell.bounds(name).expect("the party row");
+        assert!(
+            shell.texts().iter().any(|(text, seen)| {
+                (text == "Reading sheet…" || text == "Synced") && row.contains(&seen.center())
+            }),
+            "{name}’s row draws its sync state"
+        );
         let words = row_words(&mut shell, name);
         assert!(
             words.ends_with(", Reading sheet…") || words.ends_with(", Synced"),

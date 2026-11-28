@@ -1710,13 +1710,13 @@ fn state_word_owned(
         .gap(px(3.0))
         .text_color(color)
         .child(div().icon_font(Type::Small).text_size(size).child(icon))
-        .child(
-            div()
-                .ty(Type::Heading)
-                .text_size(size)
-                .whitespace_nowrap()
-                .child(word),
-        )
+        .child({
+            let shown = div().ty(Type::Heading).text_size(size).whitespace_nowrap();
+            // Tests read the word where it is drawn (`Shell::texts`).
+            #[cfg(test)]
+            let shown = kit::shown_text(shown, &word);
+            shown.child(word)
+        })
 }
 
 /// The row's menu: the armed action's rolls against it, a reroll with inspiration, or the
