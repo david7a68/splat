@@ -372,7 +372,9 @@ impl RenderOnce for Markdown {
                             .into_any_element(),
                     )
                 }
-                Block::Figures(paths, caption) => Some(draw.figures(at, paths, caption)),
+                Block::Figures(paths, caption) => {
+                    Some(draw.figures(at, paths, caption, window, cx))
+                }
                 Block::Table(table) => Some(match table_width {
                     Some(width) => {
                         let laid = draw.laid_table(at, table, width, window, cx);
@@ -431,8 +433,11 @@ impl RenderOnce for Markdown {
         }
         if let Some(viewing) = kept.read(cx).viewing.clone() {
             let kept = kept.clone();
+            let opener = viewing.opener.clone();
             let close: super::OnAct = Rc::new(move |window: &mut Window, cx: &mut App| {
                 kept.update(cx, |kept, _| kept.viewing = None);
+                // The keyboard goes back to the figure that opened it.
+                window.focus(&opener, cx);
                 window.refresh();
             });
             let id = draw.child_id("viewer".to_owned());
@@ -884,7 +889,14 @@ impl Draw {
 
     /// Images in the flow of a note, as wide as the text and at most 520 px tall. A press, or
     /// Enter with the keyboard on it, opens one full size (`viewer`).
-    fn figures(&self, at: usize, paths: &[std::path::PathBuf], caption: &str) -> AnyElement {
+    fn figures(
+        &self,
+        at: usize,
+        paths: &[std::path::PathBuf],
+        caption: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let c = colors();
         let name = match caption.trim() {
             "" => "Image".to_owned(),
@@ -896,14 +908,26 @@ impl Draw {
             .gap(XS)
             .pb(XS)
             .children(paths.iter().enumerate().map(|(n, path)| {
+                let focus = window
+                    .use_keyed_state(
+                        self.child_id(format!("figure-focus-{at}-{n}")),
+                        cx,
+                        |_, cx| cx.focus_handle().tab_stop(true),
+                    )
+                    .read(cx)
+                    .clone();
                 let open = {
                     let kept = self.kept.clone();
-                    let viewing = (path.clone(), name.clone());
+                    let viewing = (path.clone(), name.clone(), focus.clone());
                     move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                         if !super::link::is_press(event) {
                             return;
                         }
-                        let viewing = viewer::Viewing::new(viewing.0.clone(), viewing.1.clone());
+                        let viewing = viewer::Viewing::new(
+                            viewing.0.clone(),
+                            viewing.1.clone(),
+                            viewing.2.clone(),
+                        );
                         kept.update(cx, |kept, _| kept.viewing = Some(viewing));
                         window.refresh();
                     }
@@ -914,8 +938,7 @@ impl Draw {
                         .max_w_full()
                         .rounded(RADIUS_CONTROL)
                         .cursor_pointer()
-                        .focusable()
-                        .tab_stop(true)
+                        .track_focus(&focus)
                         .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))

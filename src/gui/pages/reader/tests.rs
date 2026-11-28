@@ -256,8 +256,20 @@ fn a_figure_opens_full_size() {
     .unwrap();
     let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
     shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
-        kit::markdown("keep", "*The keep* ([image](https://a/map.png))").into_any_element()
+    // A dice link after the figure: a control under the viewer.
+    let dice = crate::content::dice_text::RollLink::d20(
+        crate::content::dice_text::D20::Check,
+        6,
+        "Strength",
+    );
+    let source = format!(
+        "*The keep* ([image](https://a/map.png))\n\n{} to lift the gate.\n",
+        dice.markdown("+6")
+    );
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        kit::markdown("keep", source.clone())
+            .entry("The keep")
+            .into_any_element()
     });
     let full = kit::markdown::FULL_SIZE;
     assert!(shell.bounds(full).is_none(), "the figure shows in place");
@@ -278,6 +290,52 @@ fn a_figure_opens_full_size() {
     assert!(shell.bounds(full).is_some(), "Enter opens it");
     shell.click("Close");
     assert!(shell.bounds(full).is_none(), "Close closes it");
+    // The keyboard went back to the figure: Enter opens it again. While it is open, Tab and
+    // Shift+Tab stay inside it, and no control or key under it acts: Enter presses Close.
+    shell.press("enter");
+    assert!(
+        shell.bounds(full).is_some(),
+        "the figure has the keyboard again"
+    );
+    // Close has the keyboard as it opens: Enter at once closes it.
+    shell.press("enter");
+    assert!(shell.bounds(full).is_none(), "Close had the keyboard");
+    shell.press("enter");
+    assert!(shell.bounds(full).is_some());
+    for key in [
+        "tab",
+        "tab",
+        "tab",
+        "shift-tab",
+        "tab",
+        "shift-tab",
+        "shift-tab",
+    ] {
+        shell.press(key);
+    }
+    shell.press("ctrl-k");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K does not open Lookup under the viewer"
+    );
+    shell.press("ctrl-j");
+    assert!(
+        !shell.read(|root| root.app.sessions.notes_open),
+        "Ctrl+J does not open the notes under the viewer"
+    );
+    shell.press("enter");
+    assert!(shell.bounds(full).is_none(), "Enter pressed Close");
+    assert!(
+        shell
+            .read(|root| crate::rolls::plain::preview_words(&root.ctx, "The keep", &[&dice]))
+            .is_none(),
+        "the dice link under the viewer did not roll"
+    );
+    shell.press("enter");
+    assert!(
+        shell.bounds(full).is_some(),
+        "after Close the figure has the keyboard again"
+    );
 }
 
 #[test]

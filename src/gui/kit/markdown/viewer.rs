@@ -6,28 +6,45 @@
 //! goes when its reader goes.
 use crate::gui::icons;
 use crate::gui::theme::{Density, S, Type, XXL, colors};
+use gpui::FocusHandle;
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Size,
     StatefulInteractiveElement, Styled, StyledImage, Window, anchored, deferred, div, img, point,
     prelude::*, px, size,
 };
+use gpui_component::FocusTrapElement;
 use std::path::PathBuf;
 
 /// The figure the DM opened, its name, and its size from the file's header.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct Viewing {
     pub path: PathBuf,
     pub name: String,
     pub size: Option<Size<Pixels>>,
+    /// The figure that opened it: the keyboard goes back to it when the viewer closes.
+    pub opener: FocusHandle,
 }
 
 impl Viewing {
-    pub fn new(path: PathBuf, name: String) -> Self {
+    pub fn new(path: PathBuf, name: String, opener: FocusHandle) -> Self {
         let size = image::image_dimensions(&path)
             .ok()
             .map(|(width, height)| size(px(width as f32), px(height as f32)));
-        Self { path, name, size }
+        Self {
+            path,
+            name,
+            size,
+            opener,
+        }
     }
+}
+
+/// The viewer's keyboard: its frame (the focus trap's owner) and Close, which takes the keyboard
+/// when the viewer opens.
+struct Keyboard {
+    frame: FocusHandle,
+    close: FocusHandle,
+    taken: bool,
 }
 
 /// The room the image may take: the window less `XXL` on each side, and less the Close line and
@@ -63,6 +80,26 @@ pub(super) fn viewer(
     let viewport = window.viewport_size();
     // A layer above the page: the root's Escape and Ctrl+S see it as they see a dialog.
     super::super::dialog::open_layer(cx, close.clone());
+    // A modal layer: Close takes the keyboard when it opens, and Tab and Shift+Tab stay inside
+    // it (gpui-component's focus trap, which the window root's Tab honours), so no control
+    // under it takes a key (as `kit::Dialog`).
+    let keyboard = window.use_keyed_state(
+        ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keyboard".into()),
+        cx,
+        |_, cx| Keyboard {
+            frame: cx.focus_handle(),
+            close: cx.focus_handle().tab_stop(true),
+            taken: false,
+        },
+    );
+    let (frame_focus, close_focus) = {
+        let keyboard = keyboard.read(cx);
+        (keyboard.frame.clone(), keyboard.close.clone())
+    };
+    if !keyboard.read(cx).taken {
+        keyboard.update(cx, |keyboard, _| keyboard.taken = true);
+        window.focus(&close_focus, cx);
+    }
     let shown = viewing
         .size
         .filter(|size| size.width > px(0.0) && size.height > px(0.0))
@@ -97,6 +134,7 @@ pub(super) fn viewer(
         .child(
             div().flex().flex_row().justify_end().child(
                 super::super::Button::quiet(child("close"), "Close")
+                    .focus_handle(&close_focus)
                     .icon(icons::CLOSE)
                     .key("Esc")
                     .on_click(move |_, window, cx| close(window, cx)),
@@ -107,7 +145,10 @@ pub(super) fn viewer(
             Type::Small,
             c.text,
             viewing.name.clone(),
-        ));
+        ))
+        .id(child("frame"))
+        .track_focus(&frame_focus)
+        .focus_trap(child("trap"), &frame_focus);
     deferred(
         anchored().position(point(px(0.0), px(0.0))).child(
             div()
