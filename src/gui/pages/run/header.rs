@@ -62,7 +62,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     // the history is empty), and a recording notice before the alert.
     let undo = if run.history.is_empty() {
         // Its reason gives way down to the short words (`undo`'s rule).
-        undo_width(window, "Undo", false)
+        empty_undo_width(run, window)
             + theme::S
             + small(run.empty_undo_words()).min(small("Nothing to undo"))
     } else {
@@ -650,12 +650,19 @@ fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
 /// The width Undo takes on the line in `room`: its button, or `Nothing to undo` beside it.
 fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
     if run.history.is_empty() {
-        return undo_width(window, "Undo", false)
+        return empty_undo_width(run, window)
             + theme::S
             + measure::width(window, Type::Small, run.empty_undo_words());
     }
     let (words, key) = undo_words(run, room, window);
     undo_width(window, &words, key)
+}
+
+/// The blocked Undo as `undo_button` draws it while there is nothing to undo: `Undo`, and its
+/// key letter while the keys work (Running, Lookup closed).
+fn empty_undo_width(run: &Run, window: &Window) -> Pixels {
+    let key = matches!(run.state.phase, crate::encounter_run::Phase::Running) && !run.lookup_open;
+    undo_width(window, "Undo", key)
 }
 
 /// The width of the header's Undo with these words (an icon, `U` while the keys work).
@@ -706,7 +713,7 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
         // Its words give way to the line's notice (Undo shortens first): cut to the room
         // beside the button, whole on hover.
         let words = run.empty_undo_words().to_owned();
-        let room = (room - undo_width(window, "Undo", false) - theme::S).max(px(0.0));
+        let room = (room - empty_undo_width(run, window) - theme::S).max(px(0.0));
         return row
             .child(kit::target(
                 div()

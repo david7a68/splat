@@ -1426,10 +1426,18 @@ fn run_roster_conflict() {
             "the reason shows with no history"
         );
         any_empty |= empty_now;
+        // The notice's words end `L` before the Undo row (the line's gap), so its box never
+        // clips them; the Undo row, its key letter too, ends inside the roster's column.
         assert!(
-            notice.left() + crate::gui::theme::ICON_SLOT + words <= band,
+            notice.left() + crate::gui::theme::ICON_SLOT + words + crate::gui::theme::L <= band,
             "{shown}: {words:?} from {:?} reaches the Undo row at {band:?}",
             notice.left()
+        );
+        let column = shell.read(|root| root.pages.run.roster_scroll.bounds().right());
+        assert!(
+            undo.right() <= column + px(1.0),
+            "Undo ends at {:?}, past the column at {column:?}",
+            undo.right()
         );
         assert!(
             notice.size.height <= crate::gui::theme::Density::Read.control(),
