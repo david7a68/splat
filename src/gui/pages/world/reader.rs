@@ -249,6 +249,7 @@ pub(crate) fn render_reader(
 ) -> AnyElement {
     let c = theme::colors();
     let id = item.entry.id;
+    super::super::trackers::history::reader_shows(root, host, id);
     // A followed link's heading: the text scrolls to it in this frame (`read_in_pane`).
     let heading = host.reader(root).take_heading_for(id);
     let ctx = root.ctx.clone();

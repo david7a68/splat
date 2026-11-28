@@ -542,6 +542,45 @@ fn quick_actions_notices_and_amounts() {
         world.len() > 3 && lookup.len() > 3 && world.iter().all(|name| !lookup.contains(name)),
         "each reader builds its own rows: World {world:?}, Lookup {lookup:?}"
     );
+    // World's reader moves to another note: its range of this history ends, and Lookup's stays.
+    let rule = splat::character::stable_id("Tournament.md");
+    shell.update(|root, _, cx| {
+        let other = root
+            .app
+            .lookup
+            .index()
+            .and_then(|index| {
+                index
+                    .items
+                    .iter()
+                    .find(|item| item.is_world_note() && item.entry.id != rule)
+                    .map(|item| item.entry.id)
+            })
+            .expect("another World note");
+        root.app.world_page.press_note(other);
+        cx.notify();
+    });
+    let kept = shell.read(|root| {
+        let shown = root.pages.trackers.history_shown.borrow();
+        let of = |host| {
+            shown
+                .keys()
+                .any(|(reader, note, _)| *reader == host && *note == rule)
+        };
+        (
+            of(crate::gui::pages::world::reader::Host::World),
+            of(crate::gui::pages::world::reader::Host::Lookup),
+        )
+    });
+    assert_eq!(
+        kept,
+        (false, true),
+        "World’s range of the history it no longer shows ends; Lookup’s stays"
+    );
+    assert!(
+        !shown(&mut shell, true).is_empty(),
+        "Lookup's rows are still built"
+    );
 }
 
 /// The panel at the smallest window, with the race in play.

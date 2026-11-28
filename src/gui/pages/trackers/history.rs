@@ -29,6 +29,16 @@ pub(crate) type Shown = Rc<RefCell<HashMap<ShownKey, Range<usize>>>>;
 /// Whose history a visible range is: the reader, the note and the member key.
 pub(crate) type ShownKey = (Host, uuid::Uuid, String);
 
+/// A reader shows `note` now: its visible ranges of other notes' histories end (World's reader
+/// and Lookup's call this for every note they draw).
+pub(crate) fn reader_shows(root: &mut SplatRoot, host: Host, note: uuid::Uuid) {
+    root.pages
+        .trackers
+        .history_shown
+        .borrow_mut()
+        .retain(|(reader, shown, _), _| *reader != host || *shown == note);
+}
+
 /// The rows a history builds before its first frame has seen where it lands: a tall window's
 /// worth.
 const FIRST_ROWS: usize = 48;
