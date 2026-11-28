@@ -834,7 +834,7 @@ fn run_overrides() {
     let detail = kit::probe::names()
         .into_iter()
         .find(|name| name.contains("to hit:"))
-        .unwrap_or_else(|| panic!("the roll's detail: {:?}", kit::probe::names()));
+        .unwrap_or_else(|| panic!("the roll’s detail: {:?}", kit::probe::names()));
     assert!(
         detail.contains("+4 (changed from +3)"),
         "the run change and the bonus it replaced: {detail}"
@@ -1391,12 +1391,12 @@ fn run_roster_conflict() {
     let shown = kit::probe::names()
         .into_iter()
         .find(|name| name.starts_with("Sync conflict: "))
-        .expect("the conflict's link");
+        .expect("the conflict’s link");
     assert!(
         shown.contains('…') && shown != format!("Sync conflict: {LONG}"),
         "{shown}"
     );
-    let link = shell.bounds(&shown).expect("the link's bounds");
+    let link = shell.bounds(&shown).expect("the link’s bounds");
     let undo = shell.bounds("id:run-undo").expect("Undo");
     assert!(
         link.size.height <= crate::gui::theme::Density::Read.control(),
