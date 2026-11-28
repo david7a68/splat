@@ -300,10 +300,11 @@ impl SplatRoot {
             || app.party.unconfirmed()
             || app.sessions.recording()
             || app.sessions.processing()
-            || app.sessions.busy_with_edit()
+            || !app.sessions.not_saved().is_empty()
             || app.timeline.not_saved();
         if loses && !app.discard_on_close {
             app.confirm_close = true;
+            app.close_save_failed = false;
             cx.notify();
             return false;
         }

@@ -894,6 +894,120 @@ fn form_creates_cancels_and_edits() {
         selected_label(&mut shell).as_deref(),
         Some("Session 1: The Crossing")
     );
+    // Changed Details are what closing would lose: the prompt names them, Keep editing goes back
+    // to the form with the typed title, and Save and close writes them to the note's file.
+    let folder = note_folder(&mut shell);
+    change_title(&mut shell, "The Ford");
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    let details = "Details of “Session 1: The Crossing” are not saved.";
+    assert!(shown(&mut shell, details), "{:?}", shell.texts());
+    shell.click("Keep editing");
+    assert_eq!(form_title(&mut shell).as_deref(), Some("The Ford"));
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    assert!(shell.click_to_close("Save and close"));
+    assert!(
+        session_files(&folder).contains("The Ford"),
+        "Save and close wrote the Details"
+    );
+
+    // Two at once: the note's write fails and the Details changed. The prompt names both; Save
+    // and close while the write still fails keeps the window open, says so and writes neither;
+    // once writes hold it saves both. Discard and close writes neither.
+    for discard in [false, true] {
+        let mut shell = Shell::new(&format!("session-form-close-{discard}"), Seed::Campaign);
+        shell.click("Session");
+        new_session(&mut shell, TITLE);
+        let folder = note_folder(&mut shell);
+        let before = session_files(&folder);
+        shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.type_text("Wolves at the ford.");
+        change_title(&mut shell, "The Ford");
+        assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+        let note = "Notes in “Session 1 - Ash on the Road” are not saved.";
+        let details = "Details of “Session 1: Ash on the Road” are not saved.";
+        assert!(
+            shown(&mut shell, note) && shown(&mut shell, details),
+            "the prompt names both: {:?}",
+            shell.texts()
+        );
+        if discard {
+            assert!(shell.click_to_close("Discard and close"));
+            assert_eq!(
+                session_files(&folder),
+                before,
+                "Discard and close wrote nothing"
+            );
+            continue;
+        }
+        assert!(
+            !shell.click_to_close("Save and close"),
+            "a write that fails keeps the window open"
+        );
+        assert_eq!(session_files(&folder), before, "nothing was written");
+        assert!(
+            shown(
+                &mut shell,
+                "Not everything could be saved. What is listed is still not saved."
+            ),
+            "the prompt says the save failed: {:?}",
+            shell.texts()
+        );
+        shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+        assert!(shell.click_to_close("Save and close"));
+        let saved = session_files(&folder);
+        assert!(
+            saved.contains("Wolves at the ford.") && saved.contains("The Ford"),
+            "Save and close wrote the note and the Details: {saved:?}"
+        );
+    }
+}
+
+/// Words shown on the page, inside the clip and under no dialog but the top one.
+fn shown(shell: &mut Shell, words: &str) -> bool {
+    shell.settle();
+    shell.texts().iter().any(|(text, _)| text == words)
+}
+
+/// The open note's folder.
+fn note_folder(shell: &mut Shell) -> std::path::PathBuf {
+    shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .and_then(|note| note.path.parent().map(std::path::Path::to_path_buf))
+        })
+        .expect("the open note's folder")
+}
+
+/// Every session note's words in `folder`, read from disk.
+fn session_files(folder: &std::path::Path) -> String {
+    let mut paths: Vec<_> = std::fs::read_dir(folder)
+        .expect("the session folder")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "md"))
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .map(|path| std::fs::read_to_string(path).expect("a note"))
+        .collect()
+}
+
+/// Details, with a new title typed and not saved.
+fn change_title(shell: &mut Shell, title: &str) {
+    shell.click("Details");
+    shell.click("Session title");
+    shell.press("ctrl-a");
+    shell.type_text(title);
+}
+
+/// The Details form's title, while it is open.
+fn form_title(shell: &mut Shell) -> Option<String> {
+    shell.update(|root, _, _| root.app.sessions.gv_form().map(|form| form.title))
 }
 
 /// Words typed into the note save at Ctrl+S, and reach the file.
@@ -2442,6 +2556,10 @@ fn template_close_prompt_choices() {
         shell.click("Template text");
         shell.press("ctrl-end");
         shell.type_text("Rest days.");
+        // The DM goes back to the session notes before closing: Keep editing must find the
+        // template in the other view.
+        shell.click("id:templates-back");
+        assert!(!shell.read(|root| root.app.sessions.gv_templates_shown()));
         let closes = shell.update(|root, window, cx| root.should_close(window, cx));
         assert!(!closes, "the failed template keeps the window open");
         shell.settle();
@@ -2463,8 +2581,16 @@ fn template_close_prompt_choices() {
         "Keep editing ends the prompt"
     );
     assert!(
-        shell.read(|root| root.app.sessions.gv_templates_shown()),
-        "Keep editing shows the template"
+        shell.read(|root| root.app.sessions.gv_templates_shown())
+            && shell.bounds("Template text").is_some(),
+        "Keep editing shows the template’s editor"
+    );
+    assert!(
+        shell
+            .update(|root, _, _| root.app.sessions.gv_template())
+            .and_then(|view| view.file)
+            .is_some_and(|(_, words, ..)| words.ends_with("Rest days.")),
+        "the template’s editor holds its unsaved words"
     );
     // The write fails again: the window stays, with the prompt.
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
@@ -2503,6 +2629,24 @@ fn template_close_prompt_choices() {
         before,
         "Discard and close left the file as it was"
     );
+    // The other way round: the note's write failed and the DM is on Templates. Keep editing
+    // shows the note's editor, with its words.
+    let mut shell = Shell::new("session-note-close-keep", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("Wolves at the ford.");
+    shell.click("Templates");
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    shell.click("Keep editing");
+    assert!(
+        !shell.read(|root| root.app.sessions.gv_templates_shown())
+            && shell.bounds("Note text").is_some(),
+        "Keep editing shows the note’s editor"
+    );
+    assert!(note_words(&mut shell).contains("Wolves at the ford."));
 }
 
 /// The note's column beside the plan (`session_note_frame`): a drag of its edge moves it, the

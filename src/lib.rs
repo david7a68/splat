@@ -147,6 +147,8 @@ struct Splat {
     notes_gave_way: bool,
     started: bool,
     confirm_close: bool,
+    /// The close prompt's `Save and close` left something unsaved: the prompt says so.
+    close_save_failed: bool,
     discard_on_close: bool,
     /// The DM asked to close while an Apply wrote campaign package files: the window closes
     /// when the Apply's result is in (`SplatRoot::close_window`).
@@ -191,6 +193,7 @@ impl Default for Splat {
             notes_gave_way: false,
             started: false,
             confirm_close: false,
+            close_save_failed: false,
             discard_on_close: false,
             close_after_apply: false,
             library: Default::default(),

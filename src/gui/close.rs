@@ -76,12 +76,19 @@ pub fn prompt(
                 "Keep running to finish sync. Closing keeps the saved run."
             },
         )
-    } else {
+    } else if can_save_for_close(app, &items) {
         (
             "Unsaved changes",
             "Keep editing",
             "Discard and close",
             "Save and close, keep editing, or close and lose these changes.",
+        )
+    } else {
+        (
+            "Unsaved changes",
+            "Keep editing",
+            "Discard and close",
+            "Keep editing, or close and lose these changes.",
         )
     };
     let title = if items.len() == background {
@@ -106,6 +113,15 @@ pub fn prompt(
         for (item, _) in &items {
             dialog = dialog.child(kit::text(Type::Body, c.text, item.clone()));
         }
+    }
+    if app.close_save_failed {
+        dialog = dialog.child(
+            kit::Message::new(
+                kit::Tone::Error,
+                "Not everything could be saved. What is listed is still not saved.",
+            )
+            .small(),
+        );
     }
     if !advice.is_empty() {
         dialog = dialog.child(kit::text(Type::Small, c.muted, advice));
@@ -176,15 +192,15 @@ pub fn prompt(
                 }),
             ),
         );
-    } else if items.len() == 1
-        && (app.library.can_save_and_close() || app.sessions.can_save_and_close())
-    {
+    } else if can_save_for_close(app, &items) {
         dialog = dialog.action(
             kit::Button::primary("close-save", "Save and close").on_click(cx.listener(
                 |root, _, window, cx| {
                     if save_for_close(&mut root.app) {
                         root.app.confirm_close = false;
                         root.close_window(window, cx);
+                    } else {
+                        root.app.close_save_failed = true;
                     }
                     cx.notify();
                 },
@@ -216,21 +232,39 @@ fn keep_editing(root: &mut SplatRoot, background: usize, cx: &mut Context<SplatR
     }
     match app.page {
         Page::Library => app.library.refocus_draft(),
-        Page::Sessions => app.sessions.return_focus_to_note(),
+        Page::Sessions => app.sessions.show_unsaved(),
         Page::Encounters => app.encounters.refocus_draft(),
         _ => {}
     }
     cx.notify();
 }
 
-/// `Save and close`: save the one thing closing would lose (a Library draft, or a session note or
-/// template whose write failed); whether it saved.
+/// Whether `Save and close` can save everything the prompt lists: each item's owner says it
+/// can (a Library draft, a session's drafts whose writes failed and its changed Details). One
+/// list, `Splat::unsaved_items`, is what the prompt names and what this counts.
+fn can_save_for_close(app: &crate::Splat, items: &[(String, crate::Page)]) -> bool {
+    let library = usize::from(app.library.draft_place().is_some());
+    let sessions = app.sessions.not_saved().len();
+    !items.is_empty()
+        && items.len() == library + sessions
+        && (library == 0 || app.library.can_save_and_close())
+        && (sessions == 0 || app.sessions.can_save_and_close())
+}
+
+/// `Save and close`: save everything the prompt lists; whether nothing is left to lose. What
+/// could not be saved stays listed, with its reason at its place.
 fn save_for_close(app: &mut crate::Splat) -> bool {
-    if app.library.can_save_and_close() {
-        app.library.save_for_close()
-    } else {
-        app.sessions.save_for_close()
+    let items = app.unsaved_items();
+    if !can_save_for_close(app, &items) {
+        return false;
     }
+    if app.library.draft_place().is_some() {
+        app.library.save_for_close();
+    }
+    if !app.sessions.not_saved().is_empty() {
+        app.sessions.save_for_close();
+    }
+    app.unsaved_items().is_empty()
 }
 
 /// Close and lose what is unsaved.
