@@ -1320,11 +1320,9 @@ fn number_row(
     );
     match value {
         Some(number) => {
-            let start = *range.start();
-            let well = kit::stepper::well_for(
-                window,
-                kit::stepper::digits(number).max(kit::stepper::digits(start)) + 1,
-            );
+            // One well for every value of the tab (three digits and a sign, wider only for a
+            // longer value), so the values and their Clear start at one x (egui's FI5).
+            let well = kit::stepper::well_for(window, kit::stepper::digits(number).max(3) + 1);
             let mut stepper = kit::Stepper::new(id, label, number, range)
                 .well(well)
                 .disabled(locked)

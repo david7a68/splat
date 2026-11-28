@@ -1708,7 +1708,95 @@ fn prep_to_table() {
     capture(&mut shell, "prep-to-table__01-run-setup__1200x800");
     shell.click("More actions for Brannoch Vale");
     capture(&mut shell, "prep-to-table__02-setup-row-menu__1200x800");
-    shell.press("escape");
+    // 03: the menu's Correct… opens that participant's correction fields in the panel; ties
+    // stay on the roster.
+    shell.click("Correct…");
+    let (panel, selected) = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        (run.panel, run.state.participants[run.selected].name.clone())
+    });
+    assert_eq!(panel, crate::encounter_run::Panel::Record);
+    assert_eq!(selected, "Brannoch Vale");
+    let (bonus, view) = crate::gui::kit::probe::find_in_view("Initiative bonus")
+        .expect("the Correct tab's initiative bonus");
+    assert!(
+        view.contains(&bonus.center()),
+        "the initiative bonus {bonus:?} is in view {view:?}"
+    );
+    // The values, and each one's Clear, start at one x.
+    let clears = ["Current HP", "Maximum HP", "Initiative bonus"].map(|label| {
+        shell
+            .bounds(&format!("Clear {label}"))
+            .map(|clear| clear.left())
+    });
+    assert!(
+        clears
+            .iter()
+            .all(|left| left.is_some() && *left == clears[0]),
+        "each Clear starts at one x: {clears:?}"
+    );
+    capture(&mut shell, "prep-to-table__03-correct-in-setup__1200x800");
+    shell.update(|root, _, cx| {
+        root.app.encounters.run_mut().unwrap().panel = crate::encounter_run::Panel::Encounter;
+        cx.notify();
+    });
+
+    // 04: a player who did not arrive is marked in setup: no field moves, Add to fight keeps
+    // its place under a longer Undo, and the absent player is not counted among those who
+    // still need initiative.
+    let (absent, _) = PLAYERS[0];
+    let fields = |shell: &mut Shell| {
+        PLAYERS.map(|(player, _)| {
+            shell
+                .bounds(&format!("Initiative for {player}"))
+                .map(|field| field.left())
+        })
+    };
+    let before = (fields(&mut shell), shell.bounds("Add to fight"));
+    shell.click(&format!("Absent: {absent}"));
+    assert!(
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            run.state
+                .participants
+                .iter()
+                .any(|p| p.name == absent && !p.present)
+        }),
+        "{absent} is absent"
+    );
+    assert!(before.0.iter().all(Option::is_some) && before.1.is_some());
+    assert_eq!(
+        (fields(&mut shell), shell.bounds("Add to fight")),
+        before,
+        "marking a player absent moves no field and not Add to fight"
+    );
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with(&format!("Undo: mark {absent} absent"))),
+        "Undo names the act: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("6 need initiative")),
+        "the absent player is not counted: {:?}",
+        shell.texts()
+    );
+    capture(&mut shell, "prep-to-table__04-absent-at-start__1200x800");
+    shell.click(&format!("Absent: {absent}"));
+    assert!(
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            run.state
+                .participants
+                .iter()
+                .any(|p| p.name == absent && p.present)
+        }),
+        "one press marks {absent} back"
+    );
     shell.click("Roll NPCs");
     capture(&mut shell, "prep-to-table__05-npcs-rolled__1200x800");
     for (at, (player, total)) in PLAYERS.iter().enumerate() {
@@ -1755,10 +1843,63 @@ fn prep_to_table() {
         "Setup shows the tie note: {:?}",
         crate::gui::kit::probe::names()
     );
+    // Each initiative field shows its two digits whole.
+    for (player, total) in PLAYERS {
+        let room = shell
+            .bounds(&format!("Initiative for {player} words"))
+            .unwrap_or_else(|| panic!("{player}’s initiative field"))
+            .size
+            .width;
+        let digits = shell.update(|_, window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, total)
+        });
+        assert!(
+            room >= digits,
+            "{player}’s field has {room:?} for {total} ({digits:?})"
+        );
+    }
     capture(
         &mut shell,
         "prep-to-table__07-all-initiative-entered__1200x800",
     );
+    // 08: a tie arrow moves a tied row, its Undo names the row and its direction, the places
+    // change, and the ready line names who goes first.
+    let places = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.starts_with("Place of "))
+            .collect::<Vec<_>>()
+    };
+    shell.settle();
+    let before = places();
+    let tie = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Move ") && name.contains(" before "))
+        .unwrap_or_else(|| panic!("a tie arrow: {:?}", crate::gui::kit::probe::names()));
+    shell.click(&tie);
+    let after = places();
+    assert_ne!(before, after, "the places change");
+    assert!(
+        crate::gui::kit::probe::names().iter().any(|name| {
+            name.starts_with("Undo: move ") && (name.ends_with(" up") || name.ends_with(" down"))
+        }),
+        "the tie’s Undo names the row and its direction: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    let first = after
+        .iter()
+        .find_map(|place| place.strip_prefix("Place of ")?.strip_suffix(": 1st"))
+        .expect("a first place")
+        .to_owned();
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains(&format!("{first} goes first"))),
+        "the ready line names {first}: {:?}",
+        shell.texts()
+    );
+    capture(&mut shell, "prep-to-table__08-shared-roll-order__1200x800");
     shell.click("Begin combat");
     assert_eq!(
         phase(&mut shell),
