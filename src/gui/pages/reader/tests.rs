@@ -179,6 +179,25 @@ fn a_note_link_opens_its_note_in_lookup() {
         .into_any_element()
     });
     let link = shell.bounds("The home country").expect("the link's target");
+    // Unchanged frames find no link in the index and project no selection again.
+    let work = || {
+        (
+            kit::markdown::RESOLVES.with(std::cell::Cell::get),
+            kit::markdown::PROJECTIONS.with(std::cell::Cell::get),
+        )
+    };
+    let quiet = |shell: &mut Shell| {
+        let before = work();
+        for _ in 0..3 {
+            shell.update(|_, _, cx| cx.notify());
+        }
+        assert_eq!(
+            work(),
+            before,
+            "an unchanged frame does the link and selection work again"
+        );
+    };
+    quiet(&mut shell);
     assert!(
         link.size.height >= crate::gui::theme::MIN_TARGET,
         "the link's target is at least 24 px high: {link:?}"
@@ -243,7 +262,15 @@ fn a_note_link_opens_its_note_in_lookup() {
             Some("First words here.\nAn item here\nA quote here"),
             "the left reader's words, in reading order"
         );
+        // A kept selection projects nothing more on unchanged frames; a new one does.
+        quiet(&mut shell);
     }
+    let before = work().1;
+    shell.drag(
+        start,
+        gpui::point(first.right() - px(2.0), first.center().y),
+    );
+    assert!(work().1 > before, "a changed selection is projected again");
     show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
         kit::markdown(
             "setting",

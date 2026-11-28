@@ -22,6 +22,8 @@ mod parse;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
 mod select;
+#[cfg(test)]
+pub(crate) use select::PROJECTIONS;
 pub(crate) use select::begin_frame;
 mod table;
 mod viewer;
@@ -221,6 +223,10 @@ struct Prepared {
     links: HashMap<usize, select::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
+    /// Each link's hover words and accessible name, by its paragraph and its place: a note
+    /// link's are found in the link index, so they are kept with the blocks (made again with
+    /// them, when the words, the document or the index change), not found on each frame.
+    words: HashMap<(usize, usize), (Option<String>, String)>,
 }
 
 impl RenderOnce for Markdown {
@@ -273,6 +279,7 @@ impl RenderOnce for Markdown {
                 kept.blocks = Rc::new(blocks);
                 kept.tables.clear();
                 kept.links.clear();
+                kept.words.clear();
             });
         }
         let blocks = kept.read(cx).blocks.clone();
@@ -835,8 +842,20 @@ impl Draw {
         if *shown.read(cx) != ring {
             shown.update(cx, |shown, _| *shown = ring);
         }
-        let tip = hint(target, self.ctx.as_ref(), self.document);
-        let name = accessible_name(&words, target, self.ctx.as_ref(), self.document);
+        let kept = self.kept.read(cx).words.get(&(at, index)).cloned();
+        let (tip, name) = match kept {
+            Some(kept) => kept,
+            None => {
+                let made = (
+                    hint(target, self.ctx.as_ref(), self.document),
+                    accessible_name(&words, target, self.ctx.as_ref(), self.document),
+                );
+                self.kept.update(cx, |kept, _| {
+                    kept.words.insert((at, index), made.clone());
+                });
+                made
+            }
+        };
         let press: super::OnAct = {
             let target = target.clone();
             let on_link = self.on_link.clone();
@@ -1224,6 +1243,24 @@ fn follow(
     window.refresh();
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a note link was found in the link index for its words (a test reads it:
+    /// an unchanged frame finds none).
+    pub(crate) static RESOLVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A note link looked up in the link index, for its words.
+fn resolve(
+    index: &crate::lookup::ContentIndex,
+    note: &str,
+    from: Option<uuid::Uuid>,
+) -> crate::world::Go {
+    #[cfg(test)]
+    RESOLVES.with(|count| count.set(count.get() + 1));
+    index.resolve_link(note, from)
+}
+
 /// A link's hover words: where it goes, or why it goes nowhere.
 fn hint(
     target: &LinkTarget,
@@ -1238,7 +1275,7 @@ fn hint(
         // A linked world page says what it is before the DM opens it.
         LinkTarget::Note(note) => {
             let index = link_index(ctx?)?;
-            match index.resolve_link(note, from) {
+            match resolve(&index, note, from) {
                 crate::world::Go::Item(at, _) if !index.items[at].summary().is_empty() => {
                     Some(index.items[at].summary().to_owned())
                 }
@@ -1259,7 +1296,7 @@ fn accessible_name(
     let opens = match target {
         LinkTarget::Note(note) => {
             ctx.and_then(link_index)
-                .and_then(|index| match index.resolve_link(note, from) {
+                .and_then(|index| match resolve(&index, note, from) {
                     crate::world::Go::Item(at, _) => Some(index.items[at].entry.name.clone()),
                     _ => None,
                 })

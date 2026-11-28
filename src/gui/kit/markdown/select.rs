@@ -12,7 +12,9 @@ use gpui::{
     HitboxBehavior, InspectorElementId, LayoutId, PaintQuad, Pixels, Point, SharedString,
     StyledText, Subscription, Window, point, px, transparent_black,
 };
-use gpui_base::{TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
+use gpui_base::{
+    TextSelectionHandle, TextSelectionProjection, TextSelectionRegistration, TextSelectionRun,
+};
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -83,10 +85,30 @@ impl Selectable {
 struct Owned {
     handle: TextSelectionHandle,
     _refresh: Subscription,
+    projected: Projected,
+}
+
+/// The selection's last projection on a paragraph, with what it was made for: its words, its
+/// place, the order and the selection. A paint with all four the same reuses it, so a kept
+/// selection does not walk the words again on each frame.
+type Projected = Rc<RefCell<Option<(Key, TextSelectionProjection)>>>;
+
+type Key = (
+    SharedString,
+    Bounds<Pixels>,
+    u64,
+    Option<gpui_base::TextSelectionSnapshot>,
+);
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a paragraph projected the selection (a test reads it: an unchanged frame
+    /// projects none).
+    pub(crate) static PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Element for Selectable {
-    type RequestLayoutState = TextSelectionHandle;
+    type RequestLayoutState = (TextSelectionHandle, Projected);
     type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
@@ -111,11 +133,12 @@ impl Element for Selectable {
                     let handle = TextSelectionHandle::new(self.text.clone(), cx);
                     let refresh = handle.refresh_window_on_change(window, cx);
                     Owned {
+                        projected: Rc::default(),
                         handle,
                         _refresh: refresh,
                     }
                 });
-                (kept.handle.clone(), kept)
+                ((kept.handle.clone(), kept.projected.clone()), kept)
             },
         );
         let (layout, ()) = self
@@ -140,8 +163,8 @@ impl Element for Selectable {
         let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
             .with_document_order(self.order)
             .with_text_bounds(vec![bounds])
-            .with_rendered_element(handle, window, cx);
-        handle.register(registration, window, cx);
+            .with_rendered_element(&handle.0, window, cx);
+        handle.0.register(registration, window, cx);
         if let Some((ranges, kept)) = &self.links {
             // Measured again only when the paragraph's size changes: a quiet frame measures
             // nothing.
@@ -175,14 +198,30 @@ impl Element for Selectable {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let (handle, projected) = handle;
         let layout = self.styled.layout().clone();
-        let projection = handle.update_runs(
-            &[
-                TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
-                    .with_document_order(self.order),
-            ],
-            cx,
-        );
+        let key = (self.text.clone(), bounds, self.order, handle.snapshot(cx));
+        let kept = projected
+            .borrow()
+            .as_ref()
+            .filter(|(kept, _)| *kept == key)
+            .map(|(_, projection)| projection.clone());
+        let projection = match kept {
+            Some(projection) => projection,
+            None => {
+                #[cfg(test)]
+                PROJECTIONS.with(|count| count.set(count.get() + 1));
+                let projection = handle.update_runs(
+                    &[
+                        TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
+                            .with_document_order(self.order),
+                    ],
+                    cx,
+                );
+                *projected.borrow_mut() = Some((key, projection.clone()));
+                projection
+            }
+        };
         let color = colors().selection;
         for range in projection.ranges().iter().flatten().cloned() {
             paint_selection(&layout, range, color, window);
