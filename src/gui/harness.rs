@@ -24,6 +24,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A part of a left-button press (`Shell::mouse`).
+#[derive(Clone, Copy)]
+pub(crate) enum MouseInput {
+    Down,
+    Move,
+    /// The pointer leaves the window with the button held.
+    Exit,
+    Up,
+}
+
 /// The app in a headless window.
 pub(crate) struct Shell {
     cx: HeadlessAppContext,
@@ -315,18 +325,23 @@ impl Shell {
 
     /// Press at a place in the window, then settle.
     pub(crate) fn click_at(&mut self, position: gpui::Point<Pixels>) {
+        self.click_at_with(position, Modifiers::default());
+    }
+
+    /// Press at a place in the window with `modifiers` held (a Ctrl+click), then settle.
+    pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {
         for input in [
             PlatformInput::MouseDown(MouseDownEvent {
                 button: MouseButton::Left,
                 position,
-                modifiers: Modifiers::default(),
+                modifiers,
                 click_count: 1,
                 first_mouse: false,
             }),
             PlatformInput::MouseUp(MouseUpEvent {
                 button: MouseButton::Left,
                 position,
-                modifiers: Modifiers::default(),
+                modifiers,
                 click_count: 1,
             }),
         ] {
@@ -343,11 +358,21 @@ impl Shell {
     /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
     /// drag), then settle.
     pub(crate) fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.drag_with(from, to, Modifiers::default());
+    }
+
+    /// As `drag`, with `modifiers` held throughout (a Ctrl+drag that selects words).
+    pub(crate) fn drag_with(
+        &mut self,
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+        modifiers: Modifiers,
+    ) {
         let steps = 4;
         let mut inputs = vec![PlatformInput::MouseDown(MouseDownEvent {
             button: MouseButton::Left,
             position: from,
-            modifiers: Modifiers::default(),
+            modifiers,
             click_count: 1,
             first_mouse: false,
         })];
@@ -359,13 +384,13 @@ impl Shell {
                     from.y + (to.y - from.y) * along,
                 ),
                 pressed_button: Some(MouseButton::Left),
-                modifiers: Modifiers::default(),
+                modifiers,
             }));
         }
         inputs.push(PlatformInput::MouseUp(MouseUpEvent {
             button: MouseButton::Left,
             position: to,
-            modifiers: Modifiers::default(),
+            modifiers,
             click_count: 1,
         }));
         for input in inputs {
@@ -407,6 +432,43 @@ impl Shell {
                 .expect("the window");
             self.settle();
         }
+    }
+
+    /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
+    /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), leaves the window
+    /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
+    pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
+        let input = match part {
+            MouseInput::Down => PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            MouseInput::Move => PlatformInput::MouseMove(MouseMoveEvent {
+                position: at,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            MouseInput::Exit => PlatformInput::MouseExited(gpui::MouseExitEvent {
+                position: at,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            MouseInput::Up => PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers,
+                click_count: 1,
+            }),
+        };
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(input, cx);
+            })
+            .expect("the window");
+        self.settle();
     }
 
     /// Let go of the left button at `at` (the end of `hold_and_move`), then settle.
@@ -542,6 +604,14 @@ impl Shell {
             })
             .expect("the window");
         self.settle();
+    }
+
+    /// Render the window and give its pixels (a test reads what a capture shows).
+    pub(crate) fn screenshot(&mut self) -> image::RgbaImage {
+        self.settle();
+        self.cx
+            .capture_screenshot(self.window)
+            .unwrap_or_else(|error| panic!("no screenshot: {error:#}"))
     }
 
     /// Render the window and write it to `artifacts/screenshots/gpui/<name>.png`. Test builds
