@@ -468,6 +468,64 @@ fn packages_review_and_apply() {
     );
     shell.click("Discard");
     assert_eq!(review(&mut shell).2, None);
+    let footer = |shell: &mut Shell| {
+        shell.read(|root| {
+            let active = root.app.campaigns.active_campaign().expect("a campaign");
+            root.app
+                .campaign_content
+                .footer_lines(&root.app.campaigns, &active, &|_| false)
+                .into_iter()
+                .map(|line| line.words)
+                .collect::<Vec<_>>()
+        })
+    };
+    // Review finding 3: the DM adds personal words to Old Rod after the review. Apply leaves it
+    // and says no change was applied; the list shows it again, blocked.
+    let old_text = std::fs::read_to_string(active.path.join(OLD)).unwrap();
+    std::fs::write(
+        active.path.join(OLD),
+        old_text.replace(
+            "This section is kept when the sheet refreshes.",
+            "Keep this rod.",
+        ),
+    )
+    .unwrap();
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    assert!(
+        std::fs::read_to_string(active.path.join(OLD))
+            .unwrap()
+            .contains("Keep this rod."),
+        "the note keeps the DM's words"
+    );
+    assert!(
+        !active
+            .path
+            .join("Campaign Package/Items/Old Rod.md.splat-archive")
+            .exists(),
+        "no archive"
+    );
+    assert!(
+        review(&mut shell)
+            .0
+            .iter()
+            .all(|(_, blocked, _)| blocked.is_some()),
+        "Old Rod is blocked now"
+    );
+    let words = footer(&mut shell);
+    assert!(
+        words.iter().any(|words| words
+            == "No change applied. The notes changed since the review, so the list shows them again.")
+            && !words.iter().any(|words| words.contains("archived")),
+        "{words:?}"
+    );
+    // The words gone again, a new check offers Old Rod again.
+    std::fs::write(active.path.join(OLD), &old_text).unwrap();
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
     // Apply: the old note goes to its archive, the footer says so, and the blocked change stays.
     shell.click("Apply 1 change");
     checked(&mut shell);
@@ -488,15 +546,7 @@ fn packages_review_and_apply() {
         shell.read(|root| root.app.campaign_content.review_detail()),
         Some("1 to review".to_owned())
     );
-    let footer = shell.read(|root| {
-        let active = root.app.campaigns.active_campaign().expect("a campaign");
-        root.app
-            .campaign_content
-            .footer_lines(&root.app.campaigns, &active, &|_| false)
-            .into_iter()
-            .map(|line| line.words)
-            .collect::<Vec<_>>()
-    });
+    let footer = footer(&mut shell);
     assert!(
         footer
             .iter()

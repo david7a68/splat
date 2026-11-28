@@ -10,7 +10,7 @@ use crate::content_workspace::{EntryRef, PackageSelection, Selection};
 use crate::design::outcome::plain::PlainLine;
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
-use splat::character::campaign_package::Move;
+use splat::character::campaign_package::{Move, Proposal};
 use uuid::Uuid;
 
 /// What the page can show now.
@@ -1084,17 +1084,19 @@ impl CampaignContent {
         {
             return;
         }
-        let keys: std::collections::BTreeSet<String> = self
+        // The changes as the DM reviewed them: Apply carries out each only while it still
+        // matches the files (the same change, from the same entry, to the same note).
+        let approved: Vec<Proposal> = self
             .reconcile
             .proposals
             .iter()
             .filter(|p| p.blocked.is_none() && !self.reconcile.declined.contains(&p.key))
-            .map(|p| p.key.clone())
+            .cloned()
             .collect();
         self.end_plain(PageResult::Applied);
         // A new act: an older failure no longer answers the last act.
         self.answer = None;
-        self.start_check(ctx, campaigns, active.clone(), Some(keys));
+        self.start_check(ctx, campaigns, active.clone(), Some(approved));
     }
 
     /// The package choices differ from Campaign.md's.

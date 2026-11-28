@@ -268,6 +268,8 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         kind: "spell".into(),
         change: Move::ToPackage("Player's Handbook".into()),
         blocked: blocked.map(str::to_owned),
+        from: None,
+        target: None,
     };
     finished(
         &mut content,
@@ -928,7 +930,11 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     finished(
         &mut content,
         Checked {
-            applied: Some(Ok(2)),
+            applied: Some(Ok(Applied {
+                done: 2,
+                archived: 2,
+                stale: 0,
+            })),
             proposals: Ok(Vec::new()),
         },
     );
@@ -1025,6 +1031,8 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         kind: "spell".into(),
         change: Move::ToPackage("Player's Handbook".into()),
         blocked: None,
+        from: None,
+        target: None,
     };
     finished_in(
         &mut content,

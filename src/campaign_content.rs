@@ -11,7 +11,7 @@ use crate::{
     library::{note_path, write_note},
     persistence::{Campaign, Module},
 };
-use splat::character::campaign_package::{self, Proposal};
+use splat::character::campaign_package::{self, Applied, Proposal};
 use std::{
     collections::BTreeSet,
     fs,
@@ -146,7 +146,7 @@ impl Repair {
 }
 type Loaded = (Vec<Repair>, Result<Snapshot, String>);
 struct Checked {
-    applied: Option<Result<usize, String>>,
+    applied: Option<Result<Applied, String>>,
     proposals: Result<Vec<Proposal>, String>,
 }
 /// What the last check of the campaign package found. Nothing moves until the DM applies it.
@@ -229,7 +229,7 @@ enum Payload {
     },
     Saved,
     /// How many changes the apply made.
-    Applied(usize),
+    Applied(Applied),
 }
 
 impl Payload {
@@ -685,15 +685,45 @@ fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
-/// An apply's result: how many changes it made, and where the old notes are.
-fn applied_words(count: usize) -> design::outcome::Sentence {
-    if count == 1 {
-        crate::sentence!("1 change applied. The old note is archived beside its path.")
-    } else {
-        crate::sentence!(
+/// An apply's result: the changes it carried out, the archives it made, and the reviewed
+/// changes that no longer matched the files. Only what happened is said.
+fn applied_words(applied: Applied) -> design::outcome::Sentence {
+    let Applied {
+        done,
+        archived,
+        stale,
+    } = applied;
+    let changes = design::count(done, "change", "changes");
+    let waiting = design::count(stale, "change", "changes");
+    match (done, archived.min(2), stale) {
+        (0, _, 0) => crate::sentence!("No change applied. The notes stay as they were."),
+        (0, _, _) => crate::sentence!(
+            "No change applied. The notes changed since the review, so the list shows them again."
+        ),
+        (_, 0, 0) => crate::sentence!("{} applied.", changes),
+        (_, 1, 0) => crate::sentence!(
+            "{} applied. The old note is archived beside its path.",
+            changes
+        ),
+        (_, _, 0) => crate::sentence!(
             "{} applied. The old notes are archived beside their paths.",
-            design::count(count, "change", "changes")
-        )
+            changes
+        ),
+        (_, 0, _) => crate::sentence!(
+            "{} applied. {} changed since the review and wait in the list.",
+            changes,
+            waiting
+        ),
+        (_, 1, _) => crate::sentence!(
+            "{} applied. The old note is archived beside its path. {} changed since the review and wait in the list.",
+            changes,
+            waiting
+        ),
+        _ => crate::sentence!(
+            "{} applied. The old notes are archived beside their paths. {} changed since the review and wait in the list.",
+            changes,
+            waiting
+        ),
     }
 }
 
@@ -1041,18 +1071,19 @@ impl CampaignContent {
             None => {}
         }
     }
-    /// With `keys`, carries out those proposals first. The check itself changes nothing.
+    /// With `approved`, carries out those reviewed proposals first (each only while it still
+    /// matches the files). The check itself changes nothing.
     fn start_check(
         &mut self,
         ctx: &StateContext,
         campaigns: &Campaigns,
         campaign: Campaign,
-        keys: Option<BTreeSet<String>>,
+        approved: Option<Vec<Proposal>>,
     ) {
         let (tx, rx) = mpsc::channel();
         self.set_check_owner(Some(campaign.id));
         self.reconcile.pending = Some(rx);
-        self.reconcile.applying = keys.is_some();
+        self.reconcile.applying = approved.is_some();
         let modules = campaigns.modules().to_vec();
         let ctx = ctx.waker();
         std::thread::spawn(move || {
@@ -1064,9 +1095,9 @@ impl CampaignContent {
                         .and_then(|cache| cache.load_all(campaign.id, remote))
                 },
             );
-            let applied = keys.map(|keys| {
+            let applied = approved.map(|approved| {
                 records.as_ref().map_err(Clone::clone).and_then(|records| {
-                    campaign_package::apply(&campaign.path, &destinations, records, &keys)
+                    campaign_package::apply(&campaign.path, &destinations, records, &approved)
                 })
             });
             let proposals = records.and_then(|records| {

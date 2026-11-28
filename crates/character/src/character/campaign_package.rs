@@ -581,8 +581,12 @@ pub(super) fn route(
                     // A regenerated package loses what Splat added, so each save puts it back.
                     // A note the campaign no longer selects keeps its route, and takes no writes.
                     if selected(&holder.package, found)
-                        && let Ok(Some(write)) =
-                            package_write(&found.path, Some(entry), std::slice::from_ref(&key))
+                        && let Ok(Some(write)) = package_write(
+                            &found.path,
+                            found.id,
+                            Some(entry),
+                            std::slice::from_ref(&key),
+                        )
                     {
                         shared.push(write);
                     }
@@ -623,6 +627,7 @@ pub(super) fn route(
 /// words stay. None means nothing to add.
 fn package_write(
     path: &Path,
+    expected: Uuid,
     note: Option<&Entry>,
     ids: &[String],
 ) -> Result<Option<SharedWrite>, String> {
@@ -631,6 +636,14 @@ fn package_write(
     }
     let previous = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let target = Entry::parse(&path.to_string_lossy(), &previous)?;
+    // The bytes the write starts from must still be the indexed note's: another note may have
+    // taken its path since the index was read.
+    if target.id != expected {
+        return Err(format!(
+            "{} is no longer the note Splat found there. Check again.",
+            path.display()
+        ));
+    }
     let mut merged = serde_json::to_value(&target.fields).map_err(|e| e.to_string())?;
     let mut changed = Vec::new();
     let mut listed = listed_ids(&target);
@@ -746,6 +759,21 @@ pub struct Proposal {
     pub kind: String,
     pub change: Move,
     pub blocked: Option<String>,
+    /// The entry the change starts from: the route's entry, or the unrouted note.
+    pub from: Option<Uuid>,
+    /// The package note a move to a package goes to.
+    pub target: Option<Uuid>,
+}
+
+/// What an Apply carried out. Only completed changes and archives count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// The changes carried out.
+    pub done: usize,
+    /// The old notes moved to their archives.
+    pub archived: usize,
+    /// The reviewed changes that no longer match the files, so they wait for review again.
+    pub stale: usize,
 }
 
 /// A D&D Beyond definition's words, and the species of a character who has it.
@@ -851,8 +879,10 @@ pub fn check(
             key: key.to_owned(),
             name: route.name.clone(),
             kind: route.kind.clone(),
+            target: None,
             change,
             blocked: reason.or_else(|| blocker(using, &cached)),
+            from: Some(route.id),
         };
         let local = (route.package.is_none())
             .then(|| entries.iter().find(|entry| entry.id == route.id))
@@ -876,13 +906,12 @@ pub fn check(
                     Found::None => {}
                     Found::One(shared, found) => {
                         let reason = kept_note(campaign, note).or_else(|| {
-                            package_write(&found.path, generated.as_ref(), std::slice::from_ref(source)).err()
+                            package_write(&found.path, found.id, generated.as_ref(), std::slice::from_ref(source)).err()
                         });
-                        proposals.push(proposal(
-                            source,
-                            Move::ToPackage(label(shared, found)),
-                            reason,
-                        ));
+                        proposals.push(Proposal {
+                            target: Some(found.id),
+                            ..proposal(source, Move::ToPackage(label(shared, found)), reason)
+                        });
                     }
                     Found::Several(names) => proposals.push(proposal(
                         source,
@@ -910,6 +939,8 @@ pub fn check(
             kind: note.kind.clone(),
             change: Move::Forget,
             blocked: kept_note(campaign, note).or_else(|| unreadable.clone()),
+            from: Some(note.id),
+            target: None,
         });
     }
     Ok(proposals)
@@ -947,26 +978,41 @@ fn generated_entry(campaign: &Path, note: &Entry) -> Option<Entry> {
     Entry::parse(&note.path, super::campaign::parts(&text).generated).ok()
 }
 
-/// Carries out the chosen proposals, then saves each sheet again so that it follows the new
-/// routes. Blocked proposals stay. A note that nothing uses any more goes to an archive. Nothing
-/// is forgotten until the saves succeed, so a failed apply can run again.
-/// Returns how many changes it made.
+/// Carries out the reviewed proposals the DM chose (`approved`), then saves each sheet again so
+/// that it follows the new routes. Each one must still be what the DM reviewed: the same change,
+/// from the same entry, to the same note. One that changed since the review is not applied and
+/// counts as stale, so the next check shows it for review again. Blocked proposals stay. A note
+/// that nothing uses any more goes to an archive. Nothing is forgotten until the saves succeed,
+/// so a failed apply can run again.
 pub fn apply(
     campaign: &Path,
     destinations: &Destinations,
     records: &[EntitySnapshot],
-    keys: &BTreeSet<String>,
-) -> Result<usize, String> {
-    let chosen: Vec<_> = check(campaign, destinations, records)?
-        .into_iter()
-        .filter(|proposal| proposal.blocked.is_none() && keys.contains(&proposal.key))
+    approved: &[Proposal],
+) -> Result<Applied, String> {
+    let fresh = check(campaign, destinations, records)?;
+    let mut result = Applied::default();
+    let chosen: Vec<Proposal> = approved
+        .iter()
+        .filter_map(|reviewed| {
+            let now = fresh.iter().find(|proposal| proposal.key == reviewed.key);
+            match now {
+                Some(now) if now == reviewed && now.blocked.is_none() => Some(now.clone()),
+                _ => {
+                    result.stale += 1;
+                    None
+                }
+            }
+        })
         .collect();
     if chosen.is_empty() {
-        return Ok(0);
+        return Ok(result);
     }
     let owner = destinations.owner(campaign)?;
     let words = source_words(records);
     let mut replaced = Vec::new();
+    let mut moved = BTreeSet::new();
+    let manifest_path = campaign.join(MANIFEST);
     {
         let _saving = saving();
         let mut manifest = Manifest::read(campaign)?;
@@ -987,13 +1033,16 @@ pub fn apply(
                     let Found::One(shared, found) =
                         destination(destinations, &proposal.key, &holder.kind, &words)
                     else {
-                        return Err(format!(
-                            "{} no longer has one matching note.",
-                            proposal.name
-                        ));
+                        result.stale += 1;
+                        continue;
                     };
+                    if Some(found.id) != proposal.target {
+                        result.stale += 1;
+                        continue;
+                    }
                     let ids = [proposal.key.clone()];
-                    if let Some(write) = package_write(&found.path, note.as_ref(), &ids)? {
+                    if let Some(write) = package_write(&found.path, found.id, note.as_ref(), &ids)?
+                    {
                         replace(&write.path, Some(&write.previous), &write.text)?;
                     }
                     if manifest.routes.contains_key(&proposal.key) {
@@ -1009,6 +1058,7 @@ pub fn apply(
                             ..holder
                         },
                     );
+                    moved.insert(proposal.key.clone());
                 }
                 // The route says so, so that a save cannot send it to another package instead.
                 Move::ToCampaign => {
@@ -1017,23 +1067,21 @@ pub fn apply(
                         route.package = None;
                         route.link = None;
                         route.sources = vec![proposal.key.clone()];
+                        moved.insert(proposal.key.clone());
                     }
                 }
                 Move::Forget => {}
             }
         }
         let text = manifest.text(owner)?;
-        replace(
-            &campaign.join(MANIFEST),
-            manifest.previous.as_deref(),
-            &text,
-        )?;
+        replace(&manifest_path, manifest.previous.as_deref(), &text)?;
     }
     for record in records {
         record
             .save_campaign_copy_to(campaign, destinations)
             .map_err(|e| e.to_string())?;
     }
+    result.done += moved.len();
     let _saving = saving();
     let mut manifest = Manifest::read(campaign)?;
     let (entries, errors) = crate::content::read_directory(campaign)?;
@@ -1045,20 +1093,22 @@ pub fn apply(
             }
         }
     }
-    // A note goes once a move leaves it unused. A note that cannot be read may use it.
-    let mut leaving = Vec::new();
+    // A note goes once a move leaves it unused. A note that cannot be read may use it. The
+    // last part names the chosen removal each one carries out, which counts once it is done.
+    let mut leaving: Vec<(Option<String>, Uuid, bool, Option<String>)> = Vec::new();
     for proposal in chosen.iter().filter(|p| p.change == Move::Forget) {
         let unrouted = proposal.key.strip_prefix(UNROUTED);
         leaving.extend(
             unrouted
                 .and_then(|id| Uuid::parse_str(id).ok())
-                .map(|id| (None, id, true)),
+                .map(|id| (None, id, true, Some(proposal.key.clone()))),
         );
         leaving.extend(manifest.routes.get(&proposal.key).map(|route| {
             (
                 Some(proposal.key.clone()),
                 route.id,
                 route.package.is_none(),
+                Some(proposal.key.clone()),
             )
         }));
     }
@@ -1069,27 +1119,31 @@ pub fn apply(
                 .iter()
                 .any(|source| source != key && manifest.routes.contains_key(source))
         {
-            leaving.push((Some(key.clone()), route.id, true));
+            leaving.push((Some(key.clone()), route.id, true, None));
         }
     }
-    leaving.extend(replaced.into_iter().map(|id| (None, id, true)));
+    leaving.extend(replaced.into_iter().map(|id| (None, id, true, None)));
     let mut changed = false;
-    for (key, id, has_note) in leaving {
+    let mut removed = BTreeSet::new();
+    for (key, id, has_note, counts) in leaving {
         if used.contains(&id) || !errors.is_empty() {
             continue;
         }
         let note = has_note
             .then(|| entries.iter().find(|entry| entry.id == id))
             .flatten();
-        if let Some(note) = note
-            && !retire(&campaign.join(&note.path))?
-        {
-            continue;
+        if let Some(note) = note {
+            if !retire(&campaign.join(&note.path))? {
+                continue;
+            }
+            result.archived += 1;
         }
         if let Some(key) = key {
             changed |= manifest.routes.remove(&key).is_some();
         }
+        removed.extend(counts);
     }
+    result.done += removed.len();
     if changed {
         let text = manifest.text(owner)?;
         replace(
@@ -1098,7 +1152,7 @@ pub fn apply(
             &text,
         )?;
     }
-    Ok(chosen.len())
+    Ok(result)
 }
 
 /// Moves a generated note with no edits or personal notes to its archive. False means that it has
@@ -1278,8 +1332,9 @@ mod tests {
             .map(|entry| campaign.join(&entry.path))
             .collect()
     }
-    fn all_keys(proposals: &[Proposal]) -> BTreeSet<String> {
-        proposals.iter().map(|p| p.key.clone()).collect()
+    /// Every proposal, as the DM approves it after the review.
+    fn all_keys(proposals: &[Proposal]) -> Vec<Proposal> {
+        proposals.to_vec()
     }
     fn to_rod() -> Move {
         Move::ToPackage("Rod (Test)".into())
@@ -1397,12 +1452,53 @@ mod tests {
         assert_eq!(proposals[0].change, to_rod());
         assert_eq!(proposals[0].blocked, None);
         assert!(note.exists());
+        assert_eq!(proposals[0].target, Some(WAND));
+
+        // Review finding 1: after the review, an outside edit gives the D&D Beyond ID to another
+        // eligible note. Apply of the reviewed move to Rod changes nothing and says it is stale.
+        let staff = folder.join("Items/Staff.md");
+        let unlisted = |id: Uuid, name: &str, listed: &str| {
+            crate::content::formats::fixture(
+                "Fixture.md",
+                &format!("splat_id: {id}\nsplat_kind: item\nsplat_name: {name}\nsplat_item:\n  category: gear\n{listed}"),
+                &format!("\n# {name}\n\n## Source text\n\n*Gear*\n\nA plain staff.\n"),
+            )
+            .unwrap()
+        };
+        let staff_id = Uuid::from_u128(33);
+        fs::write(&staff, unlisted(staff_id, "Staff", LISTED)).unwrap();
+        fs::write(folder.join("Items/Rod.md"), before.replace(LISTED, "")).unwrap();
+        let on_disk = |paths: &[&Path]| {
+            paths
+                .iter()
+                .map(|path| fs::read(path).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let sheet = records[0].campaign_path(campaign.path());
+        let routes = campaign.path().join(MANIFEST);
+        let rod = folder.join("Items/Rod.md");
+        let held = on_disk(&[&sheet, &routes, &rod, &staff]);
+        let moved = enabled(&folder);
+        assert_eq!(
+            check(campaign.path(), &moved, &records).unwrap()[0].target,
+            Some(staff_id),
+            "the fresh check would move it to Staff"
+        );
+        let stale = apply(campaign.path(), &moved, &records, &all_keys(&proposals)).unwrap();
+        assert_eq!((stale.done, stale.stale), (0, 1));
+        assert_eq!(
+            on_disk(&[&sheet, &routes, &rod, &staff]),
+            held,
+            "the sheet, the route and both notes keep their bytes"
+        );
+        assert!(note.exists());
+        // The ID back on Rod, the reviewed move applies.
+        fs::write(&rod, &before).unwrap();
+        fs::write(&staff, unlisted(staff_id, "Staff", "")).unwrap();
 
         let keys = all_keys(&proposals);
-        assert_eq!(
-            apply(campaign.path(), &destinations, &records, &keys).unwrap(),
-            1
-        );
+        let applied = apply(campaign.path(), &enabled(&folder), &records, &keys).unwrap();
+        assert_eq!((applied.done, applied.archived, applied.stale), (1, 1, 0));
         assert!(!note.exists());
         assert!(note.with_extension("md.splat-archive").exists());
         assert!(sheet_uses(&records[0], campaign.path(), WAND));
@@ -1576,10 +1672,10 @@ mod tests {
         let sheet = records[0].campaign_path(campaign.path());
         let saved = fs::read_to_string(&sheet).unwrap();
         let proposals = check(campaign.path(), &destinations, &records).unwrap();
-        let keys: BTreeSet<_> = proposals
+        let keys: Vec<_> = proposals
             .iter()
             .filter(|p| p.change == Move::Forget && p.kind == "item")
-            .map(|p| p.key.clone())
+            .cloned()
             .collect();
         assert_eq!(keys.len(), 1);
 
@@ -1590,12 +1686,14 @@ mod tests {
             check(campaign.path(), &destinations, &records)
                 .unwrap()
                 .iter()
-                .any(|p| keys.contains(&p.key))
+                .any(|p| keys.iter().any(|key| key.key == p.key))
         );
 
         fs::write(&sheet, saved).unwrap();
         assert_eq!(
-            apply(campaign.path(), &destinations, &records, &keys).unwrap(),
+            apply(campaign.path(), &destinations, &records, &keys)
+                .unwrap()
+                .done,
             1
         );
         assert!(!note.exists());
@@ -1787,7 +1885,9 @@ mod tests {
         assert!(proposals[0].key.starts_with(UNROUTED));
         let keys = all_keys(&proposals);
         assert_eq!(
-            apply(campaign.path(), &destinations, &records, &keys).unwrap(),
+            apply(campaign.path(), &destinations, &records, &keys)
+                .unwrap()
+                .done,
             1
         );
         assert!(!note.exists());
@@ -1889,7 +1989,9 @@ mod tests {
         );
         let keys = all_keys(&proposals);
         assert_eq!(
-            apply(campaign.path(), &destinations, &records, &keys).unwrap(),
+            apply(campaign.path(), &destinations, &records, &keys)
+                .unwrap()
+                .done,
             0
         );
         assert!(note.exists());
@@ -1966,6 +2068,7 @@ mod tests {
         assert!(
             package_write(
                 &folder.join("Items/Rod.md"),
+                WAND,
                 Some(&note),
                 &[IDENTITY.into()]
             )
@@ -1988,7 +2091,7 @@ mod tests {
             &crate::content::formats::fixture("Fixture.md", &format!("splat_id: {CAMPAIGN}\nsplat_kind: rule\nsplat_name: Fury\nsplat_rule:\n  mechanic: test:rules/fury\n  implementation: test:rules/fury\n"), "").expect("schema-2 fixture"),
         )
         .unwrap();
-        let write = package_write(&path, Some(&note), &["feature:1".into()])
+        let write = package_write(&path, WAND, Some(&note), &["feature:1".into()])
             .unwrap()
             .unwrap();
         assert!(write.text.contains("- feature:1"));
