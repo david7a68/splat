@@ -1382,6 +1382,19 @@ fn run_roster_conflict() {
         (LONG, SyncState::Conflict, "Sync conflict: ", false),
         (ONE_WORD, SyncState::Conflict, "Sync conflict: ", true),
         (ONE_WORD, SyncState::Error, "Sync error: ", true),
+        // Two long names with one final initial: each keeps its own first letters.
+        (
+            "Brannochvalewatchtowerkeeperofthenineashes A",
+            SyncState::Conflict,
+            "Sync conflict: ",
+            true,
+        ),
+        (
+            "Ostrowalewatchtowerkeeperofthenineashesmoor A",
+            SyncState::Conflict,
+            "Sync conflict: ",
+            true,
+        ),
     ] {
         let mut shell = small("run-roster-conflict", Seed::LargeRosters);
         open_saved(&mut shell, RUN_12);
@@ -1405,9 +1418,20 @@ fn run_roster_conflict() {
             .into_iter()
             .find(|words| words.starts_with(prefix))
             .unwrap_or_else(|| panic!("the sync notice: {:?}", kit::probe::names()));
-        assert!(shown.ends_with('…'), "{name} is cut: {shown}");
-        let cut = shown.trim_start_matches(prefix).trim_end_matches('…');
-        assert!(cut.chars().count() >= 3, "at least three letters: {shown}");
+        assert!(shown.contains('…'), "{name} is cut: {shown}");
+        // At least three letters of the name itself, then `…`, then its copy letter if any.
+        let cut = shown
+            .trim_start_matches(prefix)
+            .split('…')
+            .next()
+            .unwrap_or_default();
+        assert!(
+            cut.chars().count() >= 3 && name.starts_with(cut),
+            "at least three letters of the name: {shown}"
+        );
+        if let Some((_, initial)) = name.rsplit_once(' ').filter(|(_, last)| last.len() == 1) {
+            assert!(shown.ends_with(&format!("… {initial}")), "{shown}");
+        }
         let notice = shell.bounds(&shown).expect("the notice’s bounds");
         let undo = shell.bounds("id:run-undo").expect("Undo");
         let words = shell.update(|_, window, _| {

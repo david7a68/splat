@@ -45,6 +45,27 @@ fn cut_letters(fitted: &str, room: Pixels, small: impl Fn(&str) -> Pixels) -> St
     )
 }
 
+/// `name` cut to its first letters with its last word (a copy letter or number) kept:
+/// `Brannochv… A`, at least three letters.
+fn cut_with_suffix(name: &str, room: Pixels, small: impl Fn(&str) -> Pixels) -> String {
+    let (head, last) = name.rsplit_once(' ').unwrap_or((name, ""));
+    let suffix = if last.is_empty() {
+        String::new()
+    } else {
+        format!(" {last}")
+    };
+    let letters: Vec<char> = head.chars().collect();
+    let form = |keep: usize| {
+        let cut: String = letters[..keep].iter().collect();
+        format!("{}…{suffix}", cut.trim_end())
+    };
+    let mut keep = letters.len();
+    while keep > 3 && small(&form(keep)) > room {
+        keep -= 1;
+    }
+    form(keep.min(letters.len()))
+}
+
 /// The sync alert the notice line shows, if any, by its order of importance.
 fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let c = colors();
@@ -91,7 +112,14 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
         } else {
             let left = room - small(prefix);
             let fitted = measure::fit_name(window, Type::Small, name, left);
-            format!("{prefix}{}", cut_letters(&fitted, left, small))
+            // A form that kept only the copy letter or number (`… A`) lost the name: its
+            // letters come first, then `…` and that suffix, at least three of them.
+            let shown = if fitted.starts_with('…') {
+                cut_with_suffix(name, left, small)
+            } else {
+                cut_letters(&fitted, left, small)
+            };
+            format!("{prefix}{shown}")
         };
         Some(SyncAlert {
             icon,
