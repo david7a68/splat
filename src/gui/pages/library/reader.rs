@@ -571,12 +571,17 @@ fn follow_note(
     let link_index = index.clone();
     let from = view.entry.as_ref().map(|entry| entry.id);
     cx.listener(move |root, note: &str, _, cx| {
-        if let Some(index) = &link_index
-            && let crate::world::Go::Item(_, heading) = index.resolve_link(note, from)
+        let heading = match link_index
+            .as_ref()
+            .map(|index| index.resolve_link(note, from))
         {
+            Some(crate::world::Go::Item(_, heading)) => heading,
+            _ => None,
+        };
+        // The heading is the destination's: only a link that opened its entry jumps to it.
+        if root.app.library.follow_link(note, link_index.as_deref()) {
             crate::markdown_view::want_heading(&root.ctx, heading);
         }
-        root.app.library.follow_link(note, link_index.as_deref());
         cx.notify();
     })
 }

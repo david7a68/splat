@@ -2222,10 +2222,14 @@ impl Library {
     }
 
     /// A link in the reader's body: it opens its entry, offers its choices, or, beside a draft,
-    /// opens in Lookup.
-    pub fn follow_link(&mut self, target: &str, index: Option<&crate::lookup::ContentIndex>) {
+    /// opens in Lookup. True when an entry opened (in the Library or Lookup).
+    pub fn follow_link(
+        &mut self,
+        target: &str,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> bool {
         let Some(index) = index else {
-            return;
+            return false;
         };
         let from = self
             .open_note()
@@ -2243,8 +2247,9 @@ impl Library {
         {
             self.link_choices.clear();
             let entry = &index.items[at].entry;
-            self.open_link_to(entry.id, &entry.path, None);
+            return self.open_link_to(entry.id, &entry.path, None);
         }
+        false
     }
 
     /// The one way a link opens a Library entry (an entry link, a wiki link, a link's choice):
@@ -2252,10 +2257,10 @@ impl Library {
     /// two packages can hold one path and one id), found in the notes loaded now (a reload moves
     /// places). One such file opens (`open_link`). Two or more that nothing tells apart open
     /// nothing, and the current entry stays. An id no loaded file has is not the Library's: it
-    /// opens in Lookup (`peek`).
-    pub fn open_link_to(&mut self, id: uuid::Uuid, path: &str, owner: Option<&str>) {
+    /// opens in Lookup (`peek`). True when an entry opened.
+    pub fn open_link_to(&mut self, id: uuid::Uuid, path: &str, owner: Option<&str>) -> bool {
         let Some(loaded) = self.loaded.as_ref() else {
-            return;
+            return false;
         };
         let matching: Vec<usize> = loaded
             .notes
@@ -2275,13 +2280,17 @@ impl Library {
             .any(|note| note.entry.as_ref().is_some_and(|entry| entry.id == id));
         match matching.as_slice() {
             [at] => self.open_link(*at),
-            [] if !has_id => self.peek = Some(id),
-            _ => {}
+            [] if !has_id => {
+                self.peek = Some(id);
+                true
+            }
+            _ => false,
         }
     }
 
-    /// One of a link's choices, or a link that found one entry.
-    pub fn open_link(&mut self, index: usize) {
+    /// One of a link's choices, or a link that found one entry. True when it opened (beside a
+    /// draft, Lookup may refuse an id two files claim).
+    pub fn open_link(&mut self, index: usize) -> bool {
         self.link_choices.clear();
         if self.dirty() {
             // Keep the draft. The linked entry opens beside it, in Lookup, which finds it by its
@@ -2301,10 +2310,12 @@ impl Library {
                 })
             };
             self.peek = id.filter(|id| claims(*id) == 1);
+            self.peek.is_some()
         } else {
             self.open_entry(index);
             // Followed from the text, so the list may not show it yet.
             self.reveal_row = true;
+            true
         }
     }
 

@@ -1620,7 +1620,13 @@ fn library_navigation() {
     // and a wiki link to that id in the rule: nothing tells the two files apart, so the link
     // opens neither, and the rule stays open.
     let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
-    let spell_text = std::fs::read_to_string(&spell).unwrap();
+    // The spell has a `Recovery` heading far down, as the rule will.
+    let filler = "The watch keeps the road clear of ash.\n\n".repeat(40);
+    let spell_text = format!(
+        "{}\n\n{filler}## Recovery\n\nThe ash settles.\n",
+        std::fs::read_to_string(&spell).unwrap()
+    );
+    std::fs::write(&spell, &spell_text).unwrap();
     let spell_id = splat::content::Entry::parse("Spells/Ashfall.md", &spell_text)
         .unwrap()
         .id;
@@ -1633,7 +1639,15 @@ fn library_navigation() {
     std::fs::create_dir_all(copy_path.parent().unwrap()).unwrap();
     std::fs::write(&copy_path, copy).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, format!("{text}\n[[{spell_id}|Watch by id]]\n")).unwrap();
+    // Then the same link to a heading the rule also has, far enough down for a jump to scroll.
+    std::fs::write(
+        &path,
+        format!(
+            "{text}\n[[{spell_id}|Watch by id]]\n\n[[{spell_id}#Recovery|Watch to recovery]]\n\n\
+             {filler}## Recovery\n\nThe watch rests.\n"
+        ),
+    )
+    .unwrap();
     reload(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     // The link's own target (the paragraph's, of the same words, is wider).
@@ -1646,6 +1660,38 @@ fn library_navigation() {
         open_name(&mut shell).as_deref(),
         Some("Ash Exposure"),
         "an id two files claim opens neither"
+    );
+    // The heading link opens nothing either, so the rule does not jump to its own `Recovery`.
+    let (offset, room) = shell.read(|root| {
+        let scroll = &root.pages.library.reader_scroll;
+        (scroll.offset().y, scroll.max_offset().y)
+    });
+    assert!(room > gpui::px(0.0), "the rule scrolls");
+    let link = crate::gui::kit::probe::find_all("Watch to recovery")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the wiki link to a heading");
+    shell.click_at(link.center());
+    shell.settle();
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    assert_eq!(
+        shell.read(|root| root.pages.library.reader_scroll.offset().y),
+        offset,
+        "a link that opens nothing does not scroll the rule to its heading"
+    );
+    // Without the copy, the link opens the spell at its heading.
+    std::fs::remove_file(&copy_path).unwrap();
+    reload(&mut shell);
+    let link = crate::gui::kit::probe::find_all("Watch to recovery")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the wiki link to a heading");
+    shell.click_at(link.center());
+    shell.settle();
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    assert!(
+        shell.read(|root| root.pages.library.reader_scroll.offset().y) < gpui::px(0.0),
+        "a link that opens its entry jumps to the heading"
     );
 }
 
