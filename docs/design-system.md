@@ -812,8 +812,9 @@ The GPUI app does not yet meet these rules:
 - Two columns cannot be dragged and do not save their width yet: `timeline_detail_panel` and
   `session_note_frame` (`kit::EdgeColumn` fits both).
 - Reader text cannot be selected or copied, and links cannot be reached with Tab (GPUI's
-  `InteractiveText` has neither). A dice link or tile has no right-click mode menu (Shift and Ctrl still
-  choose advantage and disadvantage). A wide table's header does not stay at the top while its rows
+  `InteractiveText` has neither). A dice link has no right-click mode menu (Shift and Ctrl still
+  choose advantage and disadvantage). A d20 tile's mode menu opens on a right-click only, not by
+  Shift+F10, and a spell tile's menu has no `Read <spell>` yet. A wide table's header does not stay at the top while its rows
   scroll. Images do not open full size. A lone action tile keeps 208 px instead of the row's width.
 - Markdown source where a note is typed (`TextEditor::markdown_source`) has one size and face for each
   editor (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the
