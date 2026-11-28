@@ -1698,11 +1698,13 @@ fn result_row(
         }
         action.into_any_element()
     };
+    // Never wider than the row: a long name ends in `…` at the list's edge (egui's `one_line`).
     let facts = div()
         .flex()
         .flex_col()
         .flex_none()
         .w(columns.facts)
+        .max_w_full()
         .min_w_0()
         .child(div().flex().min_w_0().child(name_link(row, cx)))
         .child(detail);
@@ -1743,11 +1745,10 @@ fn name_link(row: &ResultRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             .cursor_pointer()
             .ty(Type::Body)
             .text_color(c.text)
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .text_ellipsis()
             .hover(|style| style.underline())
-            .child(row.name.clone())
+            // The words in a box of their own that may shrink, so a long name ends in `…`
+            // (egui's `one_line`) where a flex item's words would only be clipped.
+            .child(div().min_w_0().truncate().child(row.name.clone()))
             .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
                 root.app.encounters.peek = Some(peek);
                 cx.notify();
@@ -1789,12 +1790,20 @@ pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
             .find(|part| part.starts_with(prefix))
             .copied()
             .or(other.filter(|_| prefix == "CR "));
-        let cell = div().w(width).flex_none();
+        // At least its widest value and gap: a longer word (a party copy's) widens it, `S`
+        // before the next cell, as egui's cell grew to hold it.
+        let cell = div().min_w(width).flex_none();
         cells.push(match part {
             Some(part) if hp_missing && part.contains("HP not set") => cell.child(kit::status(
                 &kit::Status::new(icons::WARN, "HP not set", c.result.warning),
             )),
-            Some(part) => cell.child(part.to_owned()),
+            Some(part) => {
+                let words = div().pr(S).child(part.to_owned());
+                // Tests read each cell's words where they are laid out (`Shell::texts`).
+                #[cfg(test)]
+                let words = kit::shown_text(words, part);
+                cell.child(words)
+            }
             None => cell,
         });
     }

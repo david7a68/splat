@@ -583,6 +583,105 @@ fn the_editors_at_the_smallest_window() {
         field.top() >= view.top() && field.bottom() <= view.bottom(),
         "the opened form's first field {field:?} is whole in the roster's view {view:?}"
     );
+    // The Add column's results (egui's `creature_name_link`, `detail_columns`): a long name
+    // ends in `…` inside the list, so its ink stops short of its box's edge; a party copy's
+    // word widens its cell and never runs into the HP after it; a list longer than its room
+    // draws its bar in the lane at its right.
+    const LONG: &str =
+        "Barrow Guardian of the Cinder Vale and the Long Hollow Road beyond the Salt Gate";
+    shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: creature\nsplat_name: {LONG}\nsplat_creature: {{size: medium, type: undead}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n",
+            crate::hermetic::new_uuid()
+        );
+        let text = splat::content::formats::fixture("Notes/Barrow.md", &fields, "").unwrap();
+        crate::library::write_note(&campaign.path, "Notes/Barrow.md", None, &text).unwrap();
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+    });
+    ready(&mut shell);
+    shell.click("Find a creature or party member");
+    shell.press("ctrl-a");
+    shell.type_text("barrow");
+    let name = shell.bounds(LONG).expect("the long name's result");
+    let picture = shell.screenshot();
+    let window = shell.size().width;
+    let scale = picture.width() as f32 / f32::from(window);
+    let at = |x: gpui::Pixels| (f32::from(x) * scale) as u32;
+    let row = at(name.center().y);
+    let background = picture.get_pixel(at(name.right()) + 2, row).0;
+    let inked = |x: u32| {
+        (at(name.top())..at(name.bottom())).any(|y| {
+            let pixel = picture.get_pixel(x, y).0;
+            (0..3)
+                .map(|c| u32::from(pixel[c].abs_diff(background[c])))
+                .sum::<u32>()
+                > 96
+        })
+    };
+    let last = (at(name.left())..at(name.right()))
+        .rev()
+        .find(|&x| inked(x))
+        .expect("the name is drawn");
+    assert!(
+        last + at(px(3.0)) < at(name.right()),
+        "the long name's ink ends at {last}, at its box's edge {}: cut, not ended in …",
+        at(name.right())
+    );
+    // An empty lane here: one result.
+    let lane = |shell: &mut Shell| {
+        let picture = shell.screenshot();
+        let (from, to) = (
+            at(name.right()),
+            at(name.right() + crate::gui::theme::SCROLL_BAR_WIDTH),
+        );
+        let (top, bottom) = (at(name.top()), at(shell.size().height - px(24.0)));
+        (from..to)
+            .flat_map(|x| (top..bottom).map(move |y| (x, y)))
+            .map(|(x, y)| picture.get_pixel(x, y).0)
+            .collect::<Vec<_>>()
+    };
+    let empty = lane(&mut shell);
+    shell.press("ctrl-a");
+    shell.type_text("brannoch");
+    let shown = shell.texts();
+    let cell = |words: &str| {
+        shown
+            .iter()
+            .find(|(text, _)| text == words)
+            .map(|(_, seen)| *seen)
+    };
+    let (copy, hp) = (cell("Party copy"), cell("HP 62"));
+    let word = shell.update(|_, window, _| {
+        crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, "Party copy")
+    });
+    assert!(
+        copy.zip(hp).is_some_and(
+            |(copy, hp)| copy.left() + word + crate::gui::theme::S <= hp.left() + px(0.5)
+        ),
+        "Party copy ({word:?} wide at {copy:?}) runs into HP 62 at {hp:?}"
+    );
+    shell.press("ctrl-a");
+    shell.type_text("a");
+    let end = shell.read(|root| {
+        f32::from(
+            root.pages
+                .encounters
+                .results_scroll
+                .0
+                .borrow()
+                .base_handle
+                .max_offset()
+                .y,
+        )
+    });
+    assert!(end > 1.0, "the results run past the list's foot: {end}");
+    assert_ne!(
+        lane(&mut shell),
+        empty,
+        "the list draws its bar in its lane"
+    );
     let mut shell = small("encounter-groups", Seed::Groups);
     ready(&mut shell);
     open_group(&mut shell, "Rival Team");
