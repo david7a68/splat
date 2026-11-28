@@ -300,7 +300,23 @@ fn sheet_numbers_roll() {
         root.app.party.reader.sheets[&id].stat("strength_modifier")
     });
     let check = check.expect("a strength modifier");
-    shell.click(&format!("Strength {}", crate::design::signed(check)));
+    // A press that goes out 40 px and comes back rolls nothing (it is a drag, not a click).
+    let number = format!("Strength {}", crate::design::signed(check));
+    let at = shell.bounds(&number).expect("the Strength number").center();
+    let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
+    shell.hold_and_move(at, gpui::point(at.x + gpui::px(40.0), at.y));
+    shell.mouse(
+        crate::gui::harness::MouseInput::Move,
+        at,
+        Default::default(),
+    );
+    shell.release(at);
+    assert_eq!(
+        crate::rolls::ASKS.with(std::cell::Cell::get),
+        asks,
+        "a press out and back on the number rolls nothing"
+    );
+    shell.click(&number);
     let rolled = shell.read(|root| {
         crate::rolls::plain::preview_words(
             &root.ctx,
