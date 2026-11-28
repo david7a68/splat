@@ -21,6 +21,30 @@ struct SyncAlert {
     color: gpui::Hsla,
 }
 
+/// `fitted` (whole words then `…`) cut to its letters when even its first word does not fit
+/// in `room`: letters then `…`, at least three letters (the design system's cut name).
+fn cut_letters(fitted: &str, room: Pixels, small: impl Fn(&str) -> Pixels) -> String {
+    if small(fitted) <= room {
+        return fitted.to_owned();
+    }
+    let letters: Vec<char> = fitted.trim_end_matches('…').chars().collect();
+    let mut keep = letters.len();
+    while keep > 3 {
+        let cut: String = letters[..keep].iter().collect::<String>();
+        let cut = format!("{}…", cut.trim_end());
+        if small(&cut) <= room {
+            return cut;
+        }
+        keep -= 1;
+    }
+    format!(
+        "{}…",
+        letters[..keep.min(letters.len())]
+            .iter()
+            .collect::<String>()
+    )
+}
+
 /// The sync alert the notice line shows, if any, by its order of importance.
 fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let c = colors();
@@ -34,8 +58,24 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
     let small = |words: &str| measure::width(window, Type::Small, words);
+    // The Undo the line really draws at its shortest (with `Nothing to undo` beside it while
+    // the history is empty), and a recording notice before the alert.
+    let undo = if run.history.is_empty() {
+        // Its reason gives way down to the short words (`undo`'s rule).
+        undo_width(window, "Undo", false)
+            + theme::S
+            + small(run.empty_undo_words()).min(small("Nothing to undo"))
+    } else {
+        undo_width(window, "Undo", false)
+    };
+    let recording = if run.recording_notice.is_some() && strip.conflict.is_none() {
+        small("Recording silence") + theme::ICON_SLOT + theme::L
+    } else {
+        px(0.0)
+    };
     let room = width
-        - undo_width(window, "Undo", false)
+        - undo
+        - recording
         - theme::L
         - theme::S
         - theme::ICON_SLOT
@@ -50,10 +90,8 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
             full.clone()
         } else {
             let left = room - small(prefix);
-            format!(
-                "{prefix}{}",
-                measure::fit_name(window, Type::Small, name, left)
-            )
+            let fitted = measure::fit_name(window, Type::Small, name, left);
+            format!("{prefix}{}", cut_letters(&fitted, left, small))
         };
         Some(SyncAlert {
             icon,
@@ -416,13 +454,16 @@ fn notice_line(
         );
     } else if let Some(alert) = &alert {
         if strip.conflict.is_some() {
+            // Whole on its line, as the sync alert: its words are already fitted to the room.
             left = left.child(
-                kit::status_link(
-                    "run-review-conflict",
-                    kit::Status::new(alert.icon, alert.words.clone(), alert.color),
-                )
-                .hint(alert.full.clone())
-                .on_click(on_run(cx, |run| run.review_conflict())),
+                div().flex_none().whitespace_nowrap().child(
+                    kit::status_link(
+                        "run-review-conflict",
+                        kit::Status::new(alert.icon, alert.words.clone(), alert.color),
+                    )
+                    .hint(alert.full.clone())
+                    .on_click(on_run(cx, |run| run.review_conflict())),
+                ),
             );
         } else {
             // A state notice stays whole on its line (egui's rule): the reminders give way to
@@ -662,17 +703,20 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
         .flex_none();
     if run.history.is_empty() {
         let full = run.empty_undo_reason().to_owned();
+        // Its words give way to the line's notice (Undo shortens first): cut to the room
+        // beside the button, whole on hover.
+        let words = run.empty_undo_words().to_owned();
+        let room = (room - undo_width(window, "Undo", false) - theme::S).max(px(0.0));
         return row
-            .child(
+            .child(kit::target(
                 div()
                     .id("run-nothing-to-undo")
-                    .child(kit::text::one_line(
-                        Type::Small,
-                        c.muted,
-                        run.empty_undo_words().to_owned(),
-                    ))
+                    .min_w_0()
+                    .max_w(room)
+                    .child(kit::text::one_line(Type::Small, c.muted, words.clone()))
                     .with_tooltip_words(full),
-            )
+                format!("Nothing to undo: {words}"),
+            ))
             .child(super::undo_button(
                 run,
                 "run-undo",

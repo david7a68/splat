@@ -1370,42 +1370,73 @@ fn conflict_of_12(shell: &mut Shell) {
 /// conditions read from their summary, the loaded roster with a fault, and a full round of 20.
 #[test]
 fn run_roster_conflict() {
-    // At 960 a long conflicted name shortens beside Undo, as egui's did: one line, clear of
-    // Undo, the whole words its hover and name (`Sync conflict: …`).
+    // At 960 a long synced name shortens beside Undo, as egui's did: its whole words in its
+    // room, a first word too long for it cut to its letters (at least three, then `…`), and
+    // the room left by the Undo the line really draws (with `Nothing to undo` while the
+    // history is empty). The whole words are the hover and the name (`Sync conflict: …`).
+    use crate::combat_sync::SyncState;
     const LONG: &str = "Brannoch Vale of the Ninefold Ashen Watchtowers";
-    let mut shell = small("run-roster-conflict", Seed::LargeRosters);
-    open_saved(&mut shell, RUN_12);
-    let at = index(&mut shell, "Brannoch Vale");
-    on_run(&mut shell, |run| {
-        run.state.participants[at].name = LONG.into()
-    });
-    shell.update(|root, _, _| {
-        root.app
-            .settings
-            .simulate(crate::settings::Account::Connected);
-        root.app
-            .encounters
-            .simulate_sync_state(LONG, crate::combat_sync::SyncState::Conflict);
-    });
-    shell.settle();
-    let shown = kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Sync conflict: "))
-        .expect("the conflict’s link");
-    assert!(
-        shown.contains('…') && shown != format!("Sync conflict: {LONG}"),
-        "{shown}"
-    );
-    let link = shell.bounds(&shown).expect("the link’s bounds");
-    let undo = shell.bounds("id:run-undo").expect("Undo");
-    assert!(
-        link.size.height <= crate::gui::theme::Density::Read.control(),
-        "one line: {link:?}"
-    );
-    assert!(
-        link.right() <= undo.left(),
-        "{link:?} reaches Undo at {undo:?}"
-    );
+    const ONE_WORD: &str = "Brannochvalewatchtowerkeeperofthenineashes";
+    let mut any_empty = false;
+    for (name, state, prefix, empty_history) in [
+        (LONG, SyncState::Conflict, "Sync conflict: ", false),
+        (ONE_WORD, SyncState::Conflict, "Sync conflict: ", true),
+        (ONE_WORD, SyncState::Error, "Sync error: ", true),
+    ] {
+        let mut shell = small("run-roster-conflict", Seed::LargeRosters);
+        open_saved(&mut shell, RUN_12);
+        let at = index(&mut shell, "Brannoch Vale");
+        on_run(&mut shell, |run| {
+            run.state.participants[at].name = name.into();
+            if empty_history {
+                run.history.clear();
+            } else {
+                run.run_command(Command::Condition(at, "Prone".into()));
+            }
+        });
+        shell.update(|root, _, _| {
+            root.app
+                .settings
+                .simulate(crate::settings::Account::Connected);
+            root.app.encounters.simulate_sync_state(name, state);
+        });
+        shell.settle();
+        let shown = kit::probe::names()
+            .into_iter()
+            .find(|words| words.starts_with(prefix))
+            .unwrap_or_else(|| panic!("the sync notice: {:?}", kit::probe::names()));
+        assert!(shown.ends_with('…'), "{name} is cut: {shown}");
+        let cut = shown.trim_start_matches(prefix).trim_end_matches('…');
+        assert!(cut.chars().count() >= 3, "at least three letters: {shown}");
+        let notice = shell.bounds(&shown).expect("the notice’s bounds");
+        let undo = shell.bounds("id:run-undo").expect("Undo");
+        let words = shell.update(|_, window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, &shown)
+        });
+        // The Undo row starts at its reason while the history is empty, else at Undo.
+        let band = kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Nothing to undo: "))
+            .and_then(|name| shell.bounds(&name))
+            .map_or(undo.left(), |reason| reason.left());
+        let empty_now = with_run(&mut shell, |run| run.history.is_empty());
+        assert_eq!(
+            band != undo.left(),
+            empty_now,
+            "the reason shows with no history"
+        );
+        any_empty |= empty_now;
+        assert!(
+            notice.left() + crate::gui::theme::ICON_SLOT + words <= band,
+            "{shown}: {words:?} from {:?} reaches the Undo row at {band:?}",
+            notice.left()
+        );
+        assert!(
+            notice.size.height <= crate::gui::theme::Density::Read.control(),
+            "{shown} on one line: {notice:?}"
+        );
+    }
+    assert!(any_empty, "a case with an empty history and its reason");
 
     let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
     conflict_of_12(&mut shell);
