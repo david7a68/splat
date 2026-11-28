@@ -353,7 +353,7 @@ fn plan_scenes_and_their_fold() {
         // four rows under it.
         let (count, scene) = shell.update(|root, _, _| {
             let index = root.app.lookup.index();
-            super::with_plan(&mut root.app, |sessions, _, book, plan| {
+            super::with_plan(root, |sessions, _, book, plan| {
                 let view = sessions.gv_plan(book, plan, index.as_deref());
                 let scene = view.rows.iter().find_map(|row| match row {
                     crate::sessions::page::gpui_facade::PlanRow::Scene(scene)
@@ -376,7 +376,7 @@ fn plan_scenes_and_their_fold() {
         let folded = |shell: &mut Shell| {
             shell.update(|root, _, _| {
                 let index = root.app.lookup.index();
-                super::with_plan(&mut root.app, |sessions, _, book, plan| {
+                super::with_plan(root, |sessions, _, book, plan| {
                     sessions.gv_plan(book, plan, index.as_deref()).fold
                 })
                 .flatten()
@@ -921,6 +921,15 @@ fn plan_add_and_undo() {
         before,
         "the footer's Undo takes the added event back"
     );
+    // A quiet frame of the Session page copies no saved runs: the plan's inputs are made from
+    // what the last frame kept, however many parts read the plan.
+    super::SAVED_RUNS_COPIED.with(|copied| copied.set(0));
+    shell.update(|_, _, cx| cx.notify());
+    assert_eq!(
+        super::SAVED_RUNS_COPIED.with(std::cell::Cell::get),
+        0,
+        "a quiet frame copied the saved runs"
+    );
 }
 
 /// A scene typed in the Scene field becomes a plan row; ticking it marks it done in the note.
@@ -956,7 +965,7 @@ fn plan_scene_add_and_tick() {
         shell.update(|root, _, cx| {
             let ctx = root.ctx.clone();
             let index = root.app.lookup.index();
-            super::with_plan(&mut root.app, |sessions, _, book, plan| {
+            super::with_plan(root, |sessions, _, book, plan| {
                 let view = sessions.gv_plan(book, plan, index.as_deref());
                 let line = view.rows.iter().find_map(|row| match row {
                     crate::sessions::page::gpui_facade::PlanRow::Scene(scene)
@@ -1420,7 +1429,7 @@ fn travel_checks_in_the_plan() {
     // Its row says the day it is played on, from the journey's check (W5-D1).
     let day = shell.update(|root, _, _| {
         let index = root.app.lookup.index();
-        super::with_plan(&mut root.app, |sessions, _, book, plan| {
+        super::with_plan(root, |sessions, _, book, plan| {
             sessions
                 .gv_plan(book, plan, index.as_deref())
                 .rows

@@ -335,7 +335,7 @@ pub(super) fn editor(
 fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let index = root.app.lookup.index();
-    let Some(view) = with_plan(&mut root.app, |sessions, _, book, plan| {
+    let Some(view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_read(index.as_deref(), plan, beside, book)
     })
     .flatten() else {
