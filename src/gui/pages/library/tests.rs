@@ -1282,6 +1282,163 @@ fn package_delete_entry() {
         "the roster's difficulty names the deleted creature: {difficulty}"
     );
     shell.capture("package-delete-entry__02-deleted-package-entry-in-encounter__1200x800");
+    let footer = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let path = root.app.campaigns.active_campaign().unwrap().path;
+            root.app
+                .encounters
+                .editor_footer(&path)
+                .into_iter()
+                .map(|line| line.words)
+                .collect::<Vec<_>>()
+        })
+    };
+    // 03: a new fight is refused: the answer says no fight started, then the cause and the
+    // next step, once.
+    let runs = shell.read(|root| root.app.encounters.run().map(|run| run.id));
+    shell.click("More actions for Bridge Ambush");
+    shell.click("Start another fight");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().map(|run| run.id)),
+        runs,
+        "no fight started"
+    );
+    let words = footer(&mut shell);
+    let next_act = "No fight started from Bridge Ambush. The creature of the 2 Cinder Wolf rows was deleted. Choose replacements for the 2 Cinder Wolf rows first.";
+    assert_eq!(
+        words
+            .iter()
+            .filter(|words| words.contains("Choose replacement"))
+            .collect::<Vec<_>>(),
+        vec![next_act],
+        "{words:?}"
+    );
+    shell.capture("package-delete-entry__03-deleted-package-blocks-new-fight__1200x800");
+    // 04: the Library note that linked the creature keeps its words; the link is gone.
+    library(&mut shell);
+    search(&mut shell, "Ash Exposure");
+    open_row(&mut shell, "Ash Exposure · ");
+    assert!(
+        shell.read(|root| root
+            .app
+            .lookup
+            .index()
+            .expect("the index")
+            .reader_markdown("[[Cinder Wolf]]", None)
+            .contains("splat-missing:")),
+        "the deleted creature's link does not work"
+    );
+    shell.capture("package-delete-entry__04-deleted-package-entry-reader-link__1200x800");
+    // 05: a replacement for the deleted creature's rows.
+    shell.click("id:nav-Encounters");
+    shell.settle();
+    shell.click("id:roster-edit:actor_wolf_1");
+    shell.click("Replacement creature");
+    shell.type_text("Guard");
+    assert!(
+        shell.bounds("Use Guard").is_some(),
+        "the picker offers Guard"
+    );
+    shell.capture("package-delete-entry__05-deleted-package-entry-choose-replacement__1200x800");
+    // 06: Use replaces both rows in the draft, with an Undo; it does not save.
+    shell.click("Use Guard");
+    assert!(
+        shell.read(|root| root.app.encounters.draft_dirty()),
+        "the draft changed"
+    );
+    let words = footer(&mut shell);
+    assert!(
+        words
+            .iter()
+            .any(|words| words.contains("rows replaced with Guard")),
+        "{words:?}"
+    );
+    assert!(!names_starting("Undo replace").is_empty());
+    shell.capture("package-delete-entry__06-deleted-package-entry-replaced__1200x800");
+    // 08: Undo gives the file's rows back (a clean draft); replaced again, Start another fight
+    // saves the replacement and opens the new fight.
+    let undo = names_starting("Undo replace").remove(0);
+    shell.click(&undo);
+    assert!(
+        !shell.read(|root| root.app.encounters.draft_dirty()),
+        "Undo before Save is clean"
+    );
+    shell.click("id:roster-edit:actor_wolf_1");
+    shell.click("Replacement creature");
+    shell.type_text("Guard");
+    shell.click("Use Guard");
+    shell.click("More actions for Bridge Ambush");
+    shell.click("Start another fight");
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.encounters.run().map(|run| run.id)) != runs,
+        "the new fight opened"
+    );
+    assert!(
+        shell.bounds("Begin combat").is_some(),
+        "{:?}",
+        names_starting("B")
+    );
+    shell.capture("package-delete-entry__08-replacement-starts-another-fight__1200x800");
+    shell.click("Close run");
+    shell.settle();
+    // 09: a Library draft whose file is deleted outside Splat: the draft stays, with the two
+    // ways on.
+    let append = |shell: &mut Shell, words: &'static str| {
+        shell.update(move |root, _, _| {
+            let draft = format!("{}{words}", root.app.library.draft_text());
+            root.app.library.edit_draft(&draft);
+        });
+    };
+    library(&mut shell);
+    search(&mut shell, "Ash Exposure");
+    open_row(&mut shell, "Ash Exposure · ");
+    shell.click("Edit Markdown");
+    append(&mut shell, "The draft survives a deleted file.\n");
+    std::fs::remove_file(&rules).unwrap();
+    shell.focus_window_again();
+    loaded(&mut shell);
+    assert!(
+        shell.bounds("Save my draft again").is_some()
+            && shell.bounds("Remove entry and lose draft").is_some(),
+        "{:?}",
+        names_starting("Save")
+    );
+    shell.capture("package-delete-entry__09-draft-file-deleted-on-disk__1200x800");
+    // 10: Save my draft again writes the file back.
+    shell.click("Save my draft again");
+    loaded(&mut shell);
+    assert!(
+        std::fs::read_to_string(&rules)
+            .unwrap()
+            .contains("The draft survives a deleted file.")
+    );
+    assert!(!shell.read(|root| root.app.library.dirty()));
+    shell.capture("package-delete-entry__10-deleted-draft-file-saved__1200x800");
+    // 11: deleted again under a new draft, the DM lets the draft go: the entry leaves the list,
+    // with an Undo.
+    shell.click("Read");
+    shell.click("Edit Markdown");
+    append(&mut shell, "A draft to let go.\n");
+    std::fs::remove_file(&rules).unwrap();
+    shell.focus_window_again();
+    loaded(&mut shell);
+    shell.click("Remove entry and lose draft");
+    loaded(&mut shell);
+    assert_eq!(open_name(&mut shell), None, "no entry open");
+    assert!(names_starting("Ash Exposure · ").is_empty());
+    let undo = names_starting("Undo remove");
+    assert!(!undo.is_empty(), "{:?}", names_starting("Undo"));
+    shell.capture("package-delete-entry__11-deleted-draft-let-go__1200x800");
+    // 12: Undo brings the draft back, with the two ways on.
+    shell.click(&undo[0]);
+    loaded(&mut shell);
+    assert!(shell.bounds("Remove entry and lose draft").is_some());
+    assert!(
+        shell.read(|root| root.app.library.draft_text().contains("A draft to let go.")),
+        "Undo gives the draft back"
+    );
+    shell.capture("package-delete-entry__12-deleted-draft-restored__1200x800");
 }
 
 /// Scenario `package-duplicate-id`, steps 01 and 02: a copied creature file keeps its original's
