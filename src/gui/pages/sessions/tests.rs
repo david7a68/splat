@@ -852,6 +852,45 @@ fn session_carry_over_offered() {
         "Carry over follows the preview: at {:?}, the words end at {after:?}",
         carry.left()
     );
+    // The DM's own recap names a session that is not there, and the notes embed the last
+    // session's What happened by its link. Read draws the embed under `From <session>`, and
+    // offers nothing that rewrites the DM's own recap.
+    let last = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == "The Road to the Burning Shrine")
+                .map(crate::sessions::Note::link)
+        })
+        .expect("the last session");
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &words
+            .replace(
+                "## Recap of last time\n",
+                "## Recap of last time\n\n![[My missing session#What happened]]\n",
+            )
+            .replace(
+                "## What happened\n",
+                &format!("## What happened\n\n![[{last}#What happened]]\n"),
+            ),
+    );
+    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.click("id:session-read-toggle");
+    let names = crate::gui::kit::probe::names();
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("id:session-read-") && name.ends_with("-from")),
+        "Read draws the embed under its session's link: {names:?}"
+    );
+    assert!(
+        shell.bounds("Update the link").is_none(),
+        "nothing offers to rewrite the DM's own recap"
+    );
 }
 
 #[test]

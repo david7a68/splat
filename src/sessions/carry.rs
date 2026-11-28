@@ -1380,7 +1380,41 @@ mod tests {
                     .join("\n")
             })
         };
-        let shown = read(&mut page, &load());
+        let index = load();
+        let shown = read(&mut page, &index);
+        // Quiet reads prepare nothing: the same note, index and plan reach the kept words.
+        let counts = |page: &Sessions| {
+            (
+                page.carries.read_counts.reached,
+                page.carries.read_counts.work,
+            )
+        };
+        let (reached, work) = counts(&page);
+        for _ in 0..3 {
+            assert_eq!(
+                read(&mut page, &index),
+                shown,
+                "a quiet read shows the same"
+            );
+        }
+        assert_eq!(
+            counts(&page),
+            (reached + 3, work),
+            "three quiet reads reached the kept words and prepared nothing"
+        );
+        // A link names a file by its whole path, by whole folder names, as Obsidian reads it.
+        for (link, names) in [
+            ("Archive/SAME.MD", true),
+            ("/Sessions/Archive/Same", true),
+            ("chive/Same", false),
+            ("Archive\\Same", false),
+        ] {
+            assert_eq!(
+                names_file(&dir.join("Archive/Same.md"), link),
+                names,
+                "{link}"
+            );
+        }
         assert!(shown.contains("Session 1: The Road"), "{shown}");
         assert!(shown.contains("Wolves at the ford."));
         assert!(shown.contains("The correct first session."));
