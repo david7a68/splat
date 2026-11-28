@@ -321,10 +321,35 @@ fn notice_line(
         .flex_1()
         .min_w_0()
         .overflow_hidden();
+    // The turn's reminders take only the room the notice, a sheet's changes and Undo leave
+    // (egui's rule): their whole words, else their count, else none. `Next: …` gives way.
+    let sheet = sheet_in_header(run, width, window);
+    let sheet_room = sheet
+        .as_ref()
+        .map_or(px(0.0), |form| sheet_width(window, form));
+    let line = width - sheet_room;
+    let undo_room_now = undo_room(run, line, window);
+    let (notice, state) = notice_width(run, window);
+    // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
+    let notice = if state { notice } else { px(0.0) };
+    let room = line - notice - undo_shown_width(run, undo_room_now, window) - theme::L - theme::S;
+    let reminder = run.turn_reminders().and_then(|(whole, count, full)| {
+        [whole, count]
+            .into_iter()
+            .find(|words| {
+                measure::icon_width(window, Type::Small, icons::PIN)
+                    + theme::XS
+                    + measure::width(window, Type::Small, words)
+                    <= room
+            })
+            .map(|words| (words, full))
+    });
     if let Some(notice) = run.recording_notice.filter(|_| strip.conflict.is_none()) {
         left = left.child(
             div()
                 .id("run-recording-silence")
+                .flex_none()
+                .whitespace_nowrap()
                 .child(kit::status(&kit::Status::new(
                     icons::WARN,
                     "Recording silence",
@@ -361,17 +386,21 @@ fn notice_line(
                 .on_click(on_run(cx, |run| run.review_conflict())),
             );
         } else {
-            left = left.child(
+            // A state notice stays whole on its line (egui's rule): the reminders give way to
+            // it, and Undo shortens first (`undo_room`).
+            left = left.child(kit::target(
                 div()
                     .id("run-sync-alert")
-                    .min_w_0()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .child(kit::status(&kit::Status::new(
                         alert.icon,
                         alert.words.clone(),
                         alert.color,
                     )))
                     .with_tooltip_words(alert.words.clone()),
-            );
+                alert.words.clone(),
+            ));
         }
         if needs_connection {
             left = left.child(kit::gap(px(0.0)).w(theme::XS)).child(
@@ -382,6 +411,7 @@ fn notice_line(
             );
         }
     } else if run.recording_notice.is_none()
+        && reminder.is_none()
         && let Some(next) = &strip.next
     {
         next_shown = true;
@@ -394,17 +424,13 @@ fn notice_line(
     let _ = next_shown;
     // A sheet's changes: a warning with `Log` and its close, on this line in the first of its
     // forms that fits; with no room, under the roster (`live::live_notice`).
-    let sheet = sheet_in_header(run, width, window);
-    let sheet_room = sheet
-        .as_ref()
-        .map_or(px(0.0), |form| sheet_width(window, form));
     if let Some(form) = sheet {
         let detail = run.notice.clone().unwrap_or_else(|| form.clone());
         left = left
             .child(kit::gap(px(0.0)).w(theme::S))
             .child(sheet_notice(form, detail, cx));
     }
-    if let Some((words, _, full)) = run.turn_reminders() {
+    if let Some((words, full)) = reminder {
         left = left.child(kit::gap(px(0.0)).w(theme::S)).child(
             div()
                 .id("run-turn-reminders")
@@ -470,6 +496,24 @@ pub(super) fn sheet_in_header(run: &Run, width: Pixels, window: &Window) -> Opti
 /// words and `L`. A state notice stays whole; only `Next: …` gives way, down to Undo's shortest
 /// form with its target.
 fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
+    let (notice, state) = notice_width(run, window);
+    let room = width - notice - theme::L;
+    if state {
+        return room;
+    }
+    // `Next: …` gives way to Undo's shortest form that still names its target.
+    let label = run.undo_label();
+    let shortest = run
+        .undo_word_forms(&label)
+        .into_iter()
+        .rfind(|words| words.len() < label.len())
+        .unwrap_or(label);
+    room.max(undo_width(window, &shortest, false))
+}
+
+/// The notice's width on the line with its gap (`S`), and whether it is a state notice, which
+/// stays whole.
+fn notice_width(run: &Run, window: &Window) -> (Pixels, bool) {
     let strip = run.strip();
     let nobody_present = !run.state.participants.iter().any(|p| p.present);
     let alert = sync_alert(run);
@@ -499,19 +543,37 @@ fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
             .as_ref()
             .map_or(px(0.0), |next| small(&format!("Next: {next}")))
     };
-    let notice = notice + theme::S;
-    let room = width - notice - theme::L;
-    if state {
-        return room;
-    }
-    // `Next: …` gives way to Undo's shortest form that still names its target.
+    (notice + theme::S, state)
+}
+
+/// Undo's words for `room` and whether it shows its key letter (`undo`'s rule).
+fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
     let label = run.undo_label();
-    let shortest = run
-        .undo_word_forms(&label)
-        .into_iter()
-        .rfind(|words| words.len() < label.len())
-        .unwrap_or(label);
-    room.max(undo_width(window, &shortest, false))
+    let keys = !run.lookup_open;
+    if undo_width(window, &label, keys) <= room {
+        (label, keys)
+    } else if undo_width(window, &label, false) <= room {
+        (label, false)
+    } else {
+        (
+            run.undo_word_forms(&label)
+                .into_iter()
+                .find(|words| undo_width(window, words, false) <= room)
+                .unwrap_or_else(|| "Undo".to_owned()),
+            false,
+        )
+    }
+}
+
+/// The width Undo takes on the line in `room`: its button, or `Nothing to undo` beside it.
+fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
+    if run.history.is_empty() {
+        return undo_width(window, "Undo", false)
+            + theme::S
+            + measure::width(window, Type::Small, run.empty_undo_words());
+    }
+    let (words, key) = undo_words(run, room, window);
+    undo_width(window, &words, key)
 }
 
 /// The width of the header's Undo with these words (an icon, `U` while the keys work).
@@ -577,21 +639,7 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
                 Density::Read,
             ));
     }
-    let label = run.undo_label();
-    let keys = !run.lookup_open;
-    let (words, key) = if undo_width(window, &label, keys) <= room {
-        (label.clone(), keys)
-    } else if undo_width(window, &label, false) <= room {
-        (label.clone(), false)
-    } else {
-        (
-            run.undo_word_forms(&label)
-                .into_iter()
-                .find(|words| undo_width(window, words, false) <= room)
-                .unwrap_or_else(|| "Undo".to_owned()),
-            false,
-        )
-    };
+    let (words, key) = undo_words(run, room, window);
     let button = super::undo_button_keyed(run, "run-undo", words, Density::Read, key);
     row.child(button.on_click(on_run(cx, |run| {
         run.undo();

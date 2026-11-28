@@ -789,6 +789,16 @@ fn run_effects() {
 
     let mut shell = small("run-effects", Seed::Campaign);
     effects_on_its_turn(&mut shell);
+    // The sync state notice stays whole on its line, clear of the roster: beside the
+    // reminders it once gave way, wrapped and ran over the first row.
+    let alert = shell
+        .bounds("Sync off for the party")
+        .expect("the sync notice");
+    let roster_top = shell.read(|root| root.pages.run.roster_scroll.bounds().top());
+    assert!(
+        alert.bottom() <= roster_top,
+        "{alert:?} runs over the roster at {roster_top:?}"
+    );
     shell.capture("run-effects__01-effects-on-its-turn__960x640");
 }
 
