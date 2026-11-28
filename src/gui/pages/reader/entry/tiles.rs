@@ -196,7 +196,8 @@ fn tile(
                 .map(|facts| kit::text(Type::Small, c.muted, facts)),
         )
         .with_tooltip(tip)
-        .on_click(move |_, window, cx| match &press {
+        .on_click(move |event, window, cx| match &press {
+            _ if !kit::link::is_press(event) => {}
             Press::Roll { link, occurrence } => {
                 if let Some(ctx) = &ctx {
                     // Named at the press: the reader drawn last is not the one pressed.

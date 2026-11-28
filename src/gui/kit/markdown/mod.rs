@@ -855,7 +855,11 @@ impl Draw {
                     .when(ring, |element| {
                         element.border(FOCUS_WIDTH).border_color(c.focus)
                     })
-                    .on_click(move |_, window, cx| press(window, cx));
+                    .on_click(move |event, window, cx| {
+                        if super::link::is_press(event) {
+                            press(window, cx);
+                        }
+                    });
                 if let Some(tip) = &tip {
                     element = element.tooltip(super::tooltip::tip(tip.clone().into()));
                 }
@@ -895,7 +899,10 @@ impl Draw {
                 let open = {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone());
-                    move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        if !super::link::is_press(event) {
+                            return;
+                        }
                         let viewing = viewer::Viewing::new(viewing.0.clone(), viewing.1.clone());
                         kept.update(cx, |kept, _| kept.viewing = Some(viewing));
                         window.refresh();

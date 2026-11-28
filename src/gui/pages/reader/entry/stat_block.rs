@@ -250,7 +250,10 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
                 )),
         )
         .with_tooltip(crate::rolls::hint(link))
-        .on_click(move |_, window, _| {
+        .on_click(move |event, window, _| {
+            if !kit::link::is_press(event) {
+                return;
+            }
             if let Some(ctx) = &ctx {
                 // Named at the press: the reader drawn last is not the one pressed.
                 crate::rolls::set_entry(ctx, &entry);

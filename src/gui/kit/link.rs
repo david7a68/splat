@@ -29,6 +29,23 @@ pub struct Link {
     on_click: Option<OnClick>,
 }
 
+/// Whether a click on a link, a roll number or a tile acts: a key (Enter, Space) or a tap does;
+/// a mouse press does only when it is one click that stayed where it began. A press that moved
+/// (a drag that selects the words under it) or a double or triple click (which selects a word or
+/// a line) is a selection, and follows no link, rolls no dice and arms no tile. One rule for
+/// every reader target (`kit::markdown`, `RollNumber`, the entry view's tiles and cells).
+pub fn is_press(event: &ClickEvent) -> bool {
+    match event {
+        ClickEvent::Mouse(mouse) => {
+            // GPUI's own drag threshold (`elements/div.rs`).
+            let moved = mouse.up.position - mouse.down.position;
+            let distance = (f32::from(moved.x).powi(2) + f32::from(moved.y).powi(2)).sqrt();
+            mouse.up.click_count <= 1 && distance <= 2.0
+        }
+        ClickEvent::Keyboard(_) | ClickEvent::Touch(_) => true,
+    }
+}
+
 /// `link(id, "Show file").on_click(…)`: the same as `Link::new`.
 pub fn link(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Link {
     Link::new(id, words)
@@ -120,7 +137,11 @@ impl RenderOnce for Link {
             link = link.tooltip(tip(hint));
         }
         if let Some(on_click) = self.on_click {
-            link = link.on_click(move |event, window, cx| on_click(event, window, cx));
+            link = link.on_click(move |event, window, cx| {
+                if is_press(event) {
+                    on_click(event, window, cx);
+                }
+            });
         }
         let link = match self.name.filter(|name| *name != self.words) {
             Some(name) => target(link, name),

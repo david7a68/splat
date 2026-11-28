@@ -95,7 +95,10 @@ impl RenderOnce for RollNumber {
                     )),
             )
             .with_tooltip(hint)
-            .on_click(move |_, window, cx| {
+            .on_click(move |event, window, cx| {
+                if !super::link::is_press(event) {
+                    return;
+                }
                 let Some(ctx) = cx.try_global::<Host>().map(|host| host.0.clone()) else {
                     return;
                 };

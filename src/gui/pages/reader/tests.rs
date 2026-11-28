@@ -205,9 +205,15 @@ fn a_note_link_opens_its_note_in_lookup() {
         Some("The road north is long."),
         "a drag selects the words and Ctrl+C copies them"
     );
+    // A drag within the link selects its words; it opens nothing.
+    let y = link.top() + px(10.0);
+    shell.drag(
+        gpui::point(link.left() + px(4.0), y),
+        gpui::point(link.right() - px(4.0), y),
+    );
     assert!(
         !shell.read(|root| root.app.lookup.open),
-        "Lookup starts closed"
+        "a drag within the link follows no link"
     );
     // Tab reaches the link, which shows the ring; Enter opens its note.
     let ring = format!("{}The home country", kit::markdown::FOCUSED);
