@@ -11,7 +11,9 @@
 //! ```
 use super::markdown::Host;
 use super::{WithTooltip as _, target};
-use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, Type, TypeExt, colors};
+use crate::gui::theme::{
+    FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, colors,
+};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*,
@@ -72,7 +74,12 @@ impl RenderOnce for RollNumber {
             .justify_center()
             .min_w(MIN_TARGET)
             .min_h(MIN_TARGET)
+            .rounded(RADIUS_CONTROL)
             .cursor_pointer()
+            // Tab reaches it, with the ring; Enter or Space rolls it.
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .ty(self.ty)
             .text_color(c.accent)
             .hover(move |s| s.text_color(c.focus))

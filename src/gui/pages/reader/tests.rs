@@ -156,21 +156,73 @@ fn press_words(shell: &mut Shell, start: &str) {
     ));
 }
 
+/// A note link: its target is at least `MIN_TARGET` high; a press opens its note in Lookup, and
+/// so do Tab to it (with the focus ring) and Enter. The words around it select with a drag, and
+/// Ctrl+C copies them (egui's Reader let the DM select and copy).
 #[test]
 fn a_note_link_opens_its_note_in_lookup() {
     let mut shell = Shell::new("markdown-links", Seed::World);
     with_index(&mut shell);
     show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
-        kit::markdown("setting", "[[Verori|The home country]]").into_any_element()
+        kit::markdown(
+            "setting",
+            "[[Verori|The home country]] lies past the river.\n\nThe road north is long.",
+        )
+        // Compact prose has 22 px lines: the target is still 24 px high.
+        .compact()
+        .into_any_element()
     });
+    let link = shell.bounds("The home country").expect("the link's target");
+    assert!(
+        link.size.height >= crate::gui::theme::MIN_TARGET,
+        "the link's target is at least 24 px high: {link:?}"
+    );
+    // Select the second paragraph's words with a drag, and copy them.
+    let words = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("The road north"));
+    assert!(
+        words.is_none(),
+        "an unlinked paragraph has no target of its own"
+    );
+    let first = shell
+        .bounds("The home country lies past the river.")
+        .expect("the linked paragraph");
+    let line = first.size.height;
+    let from = gpui::point(first.left() + px(1.0), first.bottom() + line + px(4.0));
+    let to = gpui::point(first.left() + px(400.0), first.bottom() + line + px(4.0));
+    shell.drag(from, to);
+    shell.press("ctrl-c");
+    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("The road north is long."),
+        "a drag selects the words and Ctrl+C copies them"
+    );
     assert!(
         !shell.read(|root| root.app.lookup.open),
         "Lookup starts closed"
     );
+    // Tab reaches the link, which shows the ring; Enter opens its note.
+    let ring = format!("{}The home country", kit::markdown::FOCUSED);
+    for _ in 0..80 {
+        if shell.bounds(&ring).is_some() {
+            break;
+        }
+        shell.press("tab");
+    }
+    assert!(shell.bounds(&ring).is_some(), "Tab reaches the link");
+    shell.press("enter");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Enter on the link routes it to Lookup"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.lookup.open));
     press_words(&mut shell, "The home country");
     assert!(
         shell.read(|root| root.app.lookup.open),
-        "the frame logic routed the note link to Lookup"
+        "the frame logic routed the pressed note link to Lookup"
     );
 }
 

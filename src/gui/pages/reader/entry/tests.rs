@@ -210,7 +210,22 @@ fn creature_stat_block_and_its_dice() {
             rolled_for(&mut shell, "Aboleth", link).is_none(),
             "{link:?} is not kept under the entry built last"
         );
+        // The press gave it the keyboard: another roll of the entry replaces its result, and
+        // Enter rolls it again.
+        let other = RollLink::d20(D20::Save, 3, "Wisdom");
+        shell.update(|root, _, _| {
+            crate::rolls::set_entry(&root.ctx, "Adult Black Dragon");
+            crate::rolls::ask_pressed(&root.ctx, &other, false, false);
+        });
+        assert!(rolled_for(&mut shell, "Adult Black Dragon", link).is_none());
+        shell.press("enter");
+        assert!(
+            rolled_for(&mut shell, "Adult Black Dragon", link).is_some(),
+            "{link:?} takes the keyboard, and Enter rolls it"
+        );
     }
+    // The keyboard goes back to the window, as before the presses.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
     let scroll = show_entry(
         &mut shell,
         READER,

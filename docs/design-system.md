@@ -806,8 +806,9 @@ The GPUI app does not yet meet these rules:
   rail, Lookup, the session notes and the run's panels) move with Left, Right and Home. Some columns do
   not save their width yet (`timeline_detail_panel`, `session_note_frame`, the encounter editors' Add
   column).
-- Reader text cannot be selected or copied, and links cannot be reached with Tab (GPUI's
-  `InteractiveText` has neither). A dice link or tile has no right-click mode menu (Shift and Ctrl still
+- In a reader, only a Markdown paragraph's words (prose, list items, quotes) select with a drag and copy
+  with Ctrl+C; headings, tables, field rows and a stat block's own parts do not yet. A dice link or tile
+  has no right-click mode menu (Shift and Ctrl still
   choose advantage and disadvantage). A wide table's header does not stay at the top while its rows
   scroll. Images do not open full size. A lone action tile keeps 208 px instead of the row's width.
 - Markdown source where a note is typed (`TextEditor::markdown_source`) has one size and face for each
@@ -1002,6 +1003,9 @@ mark in its own column, nested levels, #949), task boxes, tables, roll tables (`
 figures (local art in place) and links. A note link (`[[Name]]`, resolved in the link index) goes to Lookup.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
+A paragraph's words join the window's text selection (gpui-base's, drawn and bound to Ctrl+C by the window
+root): a drag selects across paragraphs, list items and quotes, and Ctrl+C copies it. Each link has its own
+target over its words, placed where the last frame laid them out (`kit::markdown::select`).
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 

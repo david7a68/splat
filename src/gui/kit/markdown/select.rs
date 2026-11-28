@@ -1,0 +1,254 @@
+//! A paragraph's words that the DM can select with the mouse and copy with Ctrl+C, as egui's
+//! Reader let them. The words join the window's text selection (gpui-base's `TextSelection`,
+//! whose layer and Ctrl+C the window root draws and binds), so one drag selects across the
+//! paragraphs, list items and quotes of a note. It is gpui-base's `SelectableText` with the
+//! Reader's own text runs.
+//!
+//! The words also measure where each link's words are laid out (`LinkBoxes`), so the next frame
+//! can put a pressable, focusable target over each link (`Draw::link_targets`).
+use crate::gui::theme::colors;
+use gpui::{
+    App, BorderStyle, Bounds, Corners, Edges, Element, ElementId, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, LayoutId, PaintQuad, Pixels, Point, SharedString,
+    StyledText, Subscription, Window, point, px, transparent_black,
+};
+use gpui_base::{TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+/// Where each link's words were laid out, one box per line it takes, relative to the
+/// paragraph's top left; and the paragraph size they were measured at.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Laid {
+    pub size: Option<gpui::Size<Pixels>>,
+    pub boxes: Vec<Vec<Bounds<Pixels>>>,
+}
+
+/// A paragraph's link boxes, kept between frames by its document.
+pub(super) type LinkBoxes = Rc<RefCell<Laid>>;
+
+/// A paragraph's selectable words.
+pub(super) struct Selectable {
+    id: ElementId,
+    text: SharedString,
+    styled: StyledText,
+    /// Each link's byte range, and where to leave their boxes.
+    links: Option<(Vec<Range<usize>>, LinkBoxes)>,
+}
+
+impl Selectable {
+    pub fn new(id: ElementId, text: SharedString, styled: StyledText) -> Self {
+        Self {
+            id,
+            text,
+            styled,
+            links: None,
+        }
+    }
+
+    /// Measure the boxes of the links at `ranges` into `boxes`.
+    pub fn links(mut self, ranges: Vec<Range<usize>>, boxes: LinkBoxes) -> Self {
+        self.links = Some((ranges, boxes));
+        self
+    }
+}
+
+/// What a paragraph keeps between frames: its own selection, and the subscription that draws
+/// again when a drag changes it.
+struct Owned {
+    handle: TextSelectionHandle,
+    _refresh: Subscription,
+}
+
+impl Element for Selectable {
+    type RequestLayoutState = TextSelectionHandle;
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let handle = window.with_element_state(
+            global_id.expect("a paragraph's words have an element id"),
+            |kept: Option<Owned>, window| {
+                let kept = kept.unwrap_or_else(|| {
+                    let handle = TextSelectionHandle::new(self.text.clone(), cx);
+                    let refresh = handle.refresh_window_on_change(window, cx);
+                    Owned {
+                        handle,
+                        _refresh: refresh,
+                    }
+                });
+                (kept.handle.clone(), kept)
+            },
+        );
+        let (layout, ()) = self
+            .styled
+            .request_layout(global_id, inspector_id, window, cx);
+        (layout, handle)
+    }
+
+    fn prepaint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        handle: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.styled
+            .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
+            .with_text_bounds(vec![bounds])
+            .with_rendered_element(handle, window, cx);
+        handle.register(registration, window, cx);
+        if let Some((ranges, kept)) = &self.links {
+            // Measured again only when the paragraph's size changes: a quiet frame measures
+            // nothing.
+            if kept.borrow().size != Some(bounds.size) {
+                let layout = self.styled.layout();
+                let laid = Laid {
+                    size: Some(bounds.size),
+                    boxes: ranges
+                        .iter()
+                        .map(|range| line_boxes(layout, range.clone(), &self.text, bounds.origin))
+                        .collect(),
+                };
+                let changed = kept.borrow().boxes != laid.boxes;
+                *kept.borrow_mut() = laid;
+                if changed {
+                    // The link targets are placed from these boxes in the next frame.
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            }
+        }
+        hitbox
+    }
+
+    fn paint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        handle: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let layout = self.styled.layout().clone();
+        let projection = handle.update_runs(
+            &[TextSelectionRun::new(
+                self.text.clone(),
+                layout.clone(),
+                bounds,
+            )],
+            cx,
+        );
+        let color = colors().selection;
+        for range in projection.ranges().iter().flatten().cloned() {
+            paint_selection(&layout, range, color, window);
+        }
+        self.styled.paint(
+            global_id,
+            inspector_id,
+            bounds,
+            &mut (),
+            &mut (),
+            window,
+            cx,
+        );
+    }
+}
+
+/// The boxes, one per line, that the words at `range` take, relative to `origin`.
+fn line_boxes(
+    layout: &gpui::TextLayout,
+    range: Range<usize>,
+    text: &str,
+    origin: Point<Pixels>,
+) -> Vec<Bounds<Pixels>> {
+    let line = layout.line_height();
+    let mut boxes: Vec<Bounds<Pixels>> = Vec::new();
+    // Each character boundary's place: those on one line make that line's box.
+    let boundaries = text[range.clone()]
+        .char_indices()
+        .map(|(at, _)| range.start + at)
+        .chain(std::iter::once(range.end));
+    for at in boundaries {
+        let Some(place) = layout.position_for_index(at) else {
+            continue;
+        };
+        let place = point(place.x - origin.x, place.y - origin.y);
+        match boxes.last_mut() {
+            Some(last) if (last.origin.y - place.y).abs() < px(0.5) => {
+                let left = last.left().min(place.x);
+                let right = last.right().max(place.x);
+                last.origin.x = left;
+                last.size.width = right - left;
+            }
+            _ => boxes.push(Bounds::new(place, gpui::size(px(0.0), line))),
+        }
+    }
+    boxes.retain(|bounds| bounds.size.width > px(0.0));
+    boxes
+}
+
+/// The selection's highlight behind the words at `range`.
+fn paint_selection(
+    layout: &gpui::TextLayout,
+    range: Range<usize>,
+    color: gpui::Hsla,
+    window: &mut Window,
+) {
+    let (Some(start), Some(end)) = (
+        layout.position_for_index(range.start),
+        layout.position_for_index(range.end),
+    ) else {
+        return;
+    };
+    let bounds = layout.bounds();
+    let line = layout.line_height();
+    let mut quads = Vec::new();
+    if start.y == end.y {
+        quads.push(Bounds::from_corners(start, point(end.x, end.y + line)));
+    } else {
+        quads.push(Bounds::from_corners(
+            start,
+            point(bounds.right(), start.y + line),
+        ));
+        if end.y > start.y + line {
+            quads.push(Bounds::from_corners(
+                point(bounds.left(), start.y + line),
+                point(bounds.right(), end.y),
+            ));
+        }
+        quads.push(Bounds::from_corners(
+            point(bounds.left(), end.y),
+            point(end.x, end.y + line),
+        ));
+    }
+    for bounds in quads {
+        window.paint_quad(PaintQuad {
+            bounds,
+            background: color.into(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+            border_color: transparent_black(),
+            border_style: BorderStyle::default(),
+        });
+    }
+}
