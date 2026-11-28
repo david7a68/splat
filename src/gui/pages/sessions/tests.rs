@@ -161,6 +161,19 @@ fn session_notes_main_states() {
         "the party strip keeps the planned rest"
     );
     capture(&mut shell, "session-notes__24-note-conflict__1200x800");
+    // The title line ends at the note: the title wraps and keeps clear of the note's state.
+    let state = shell.bounds("Note state").expect("the note's state");
+    let title = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, at)| text == "Session 1: Ash on the Road" && at.top() < state.bottom())
+        .map(|(_, at)| at)
+        .max_by(|a, b| a.left().partial_cmp(&b.left()).expect("a place"))
+        .expect("the session's title");
+    assert!(
+        title.right() <= state.left(),
+        "the title {title:?} runs into the note's state {state:?}"
+    );
     assert!(shell.bounds("Overwrite with my draft").is_some());
     shell.click("Overwrite with my draft");
     let state = shell.read(|root| root.app.sessions.gv_draft_state().cloned());
@@ -525,7 +538,50 @@ fn session_recording_states() {
         &mut shell,
         "session-recording__04-recording-listed__1200x800",
     );
+    // As egui's DM (steps 05 and 06): the input goes silent; on the run, 7 damage to a cultist
+    // and its Undo; the run is closed. The paused fight is played in this session, so the
+    // Timeline has it before anything the recording adds.
+    shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Silent));
+    shell.click("id:nav-Encounters");
+    shell.click("Resume");
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Run);
+    shell.click("Ember Cultist");
+    shell.type_text("7");
+    shell.press("enter");
+    let undo = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Undo: 7 damage"))
+        .unwrap_or_else(|| panic!("the damage's Undo: {:?}", crate::gui::kit::probe::names()));
+    shell.click(&undo);
+    shell.click("Close run");
+    if shell.bounds("Close now").is_some() {
+        shell.click("Close now");
+    }
+    assert!(
+        !shell.read(|root| root.app.encounters.has_run()),
+        "the run is closed"
+    );
+    shell.click("Recording silence");
+    shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Hearing));
     shell.click("Stop recording");
+    // Step 11: the stopped recording is kept in the session, not processed, and no key is
+    // saved yet.
+    let shown = |shell: &mut Shell, words: &str| {
+        shell.settle();
+        shell.texts().iter().any(|(text, _)| text.contains(words))
+    };
+    assert!(
+        shell.bounds("Save an OpenAI key in Settings").is_some(),
+        "with no key saved, Process says where to save one"
+    );
+    assert!(
+        shell.bounds("Last fight").is_some(),
+        "the party strip’s state is the last fight’s"
+    );
+    capture(
+        &mut shell,
+        "session-recording__11-recording-saved-no-key__1200x800",
+    );
     // As in egui's scenario, both keys are saved by this step, so Process is ready.
     shell.update(|root, _, cx| {
         root.app.processing.simulate_keys();
@@ -580,6 +636,13 @@ fn session_recording_states() {
     );
     shell.click("Add to timeline: Rest at the mill (1)");
     assert!(shell.bounds("Undo add Rest at the mill").is_some());
+    // Step 24: the marker's rest is on the Timeline, after the fight played in this session.
+    assert!(
+        shown(&mut shell, "After Bridge Ambush"),
+        "the added rest comes after the session’s fight: {:?}",
+        shell.texts()
+    );
+    capture(&mut shell, "session-recording__24-marker-added__1200x800");
     // As egui's DM: the marker's event opens on the Timeline, and back to the recording.
     // Leaving the tab ends the marker's result (its owner event).
     shell.click("On the timeline");
@@ -638,6 +701,11 @@ fn session_recording_states() {
         &mut shell,
         "session-recording__35-recording-delete__1200x800",
     );
+    // egui's state at step 35: the party strip follows the last fight, and the rest on the
+    // Timeline comes after it. (Words under the dialog are not `shown`: read the probe.)
+    for name in ["Last fight", "On the timeline"] {
+        assert!(shell.bounds(name).is_some(), "step 35 shows {name:?}");
+    }
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_some()));
     shell.click("Keep the recording");
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_none()));
@@ -1152,32 +1220,13 @@ fn plan_scene_add_and_tick() {
     );
     assert_ne!(outside, read(), "the outside edit changes the file");
     std::fs::write(&path, &outside).expect("the outside edit");
+    // The scene's box, as the DM presses it: found by its name at the press, open or done.
     let tick = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
-            let ctx = root.ctx.clone();
-            let index = root.app.lookup.index();
-            super::with_plan(root, |sessions, _, book, plan| {
-                let view = sessions.gv_plan(book, plan, index.as_deref());
-                let line = view.rows.iter().find_map(|row| match row {
-                    crate::sessions::page::gpui_facade::PlanRow::Scene(scene)
-                        if scene.words.contains("ferryman") =>
-                    {
-                        Some(scene.line)
-                    }
-                    _ => None,
-                });
-                if let Some(line) = line {
-                    sessions.gv_plan_act(
-                        crate::sessions::page::gpui_facade::PlanAct::SceneTick(line),
-                        book,
-                        plan,
-                        index.as_deref(),
-                        &ctx,
-                    );
-                }
-            });
-            cx.notify();
-        });
+        let name = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name == "Open: Meet the ferryman" || name == "Done: Meet the ferryman")
+            .expect("the scene's box");
+        shell.click(&name);
     };
     tick(&mut shell);
     assert!(note_words(&mut shell).contains("- [x] Meet the ferryman"));
@@ -1231,6 +1280,82 @@ fn plan_scene_add_and_tick() {
         shell.read(|root| root.app.timeline.events.len()),
         events + 2,
         "B's events stayed"
+    );
+    // Words shown on one line of the page: a scene's words are laid out one by one, so the
+    // texts at one height are read left to right.
+    let shown = |shell: &mut Shell, words: &str| {
+        shell.settle();
+        let mut texts = shell.texts();
+        texts.sort_by(|(_, a), (_, b)| {
+            (f32::from(a.top()).round(), f32::from(a.left()))
+                .partial_cmp(&(f32::from(b.top()).round(), f32::from(b.left())))
+                .expect("a place")
+        });
+        let mut lines: Vec<(f32, String)> = Vec::new();
+        for (text, at) in texts {
+            let top = f32::from(at.top()).round();
+            match lines.last_mut() {
+                Some((y, line)) if *y == top => {
+                    line.push(' ');
+                    line.push_str(&text);
+                }
+                _ => lines.push((top, text)),
+            }
+        }
+        lines.iter().any(|(_, line)| line.contains(words))
+    };
+    // Scenes follow the disk: an outside edit of the note, and the next look at the disk, change
+    // the plan's scenes with no act.
+    assert!(!shown(&mut shell, "Cross at dawn"));
+    let with_scene = read().replace(
+        "- [ ] Meet the ferryman\n",
+        "- [ ] Meet the ferryman\n- [ ] Cross at dawn\n",
+    );
+    std::fs::write(&path, &with_scene).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    assert!(
+        shown(&mut shell, "Cross at dawn"),
+        "the outside edit's scene is in the plan: {:?}",
+        shell.texts()
+    );
+    // A failed save of a scene act says so, and the tick waits in the draft; the file keeps its
+    // words until a save holds.
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    tick(&mut shell);
+    assert_eq!(read(), with_scene, "the failed write changed nothing");
+    assert!(
+        note_words(&mut shell).contains("- [x] Meet the ferryman"),
+        "the tick waits in the draft"
+    );
+    assert!(
+        shown(
+            &mut shell,
+            "The note of Session 1: Ash on the Road was not saved. Disk is full. Free some space on the disk, then try again."
+        ),
+        "the failed save says so: {:?}",
+        shell.texts()
+    );
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    shell.click("Try to save again");
+    let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
+    assert_eq!(read(), ticked, "the save holds the tick");
+    // Unsaved typed words and a changed file: the act changes nothing and says why.
+    let typed = format!("{}Words being typed.\n", note_words(&mut shell));
+    set_note(&mut shell, &typed);
+    let changed = read().replace("## What happened", "## What happened\n\nObsidian");
+    std::fs::write(&path, &changed).expect("the outside edit");
+    tick(&mut shell);
+    assert_eq!(read(), changed, "the refused act wrote nothing");
+    let refusal = "The scene “Meet the ferryman” was not unticked in Session 1: Ash on the Road. \
+                   The session note has unsaved words, and its file changed on disk. Choose \
+                   which words to keep in the session note first.";
+    assert!(
+        shown(&mut shell, refusal),
+        "the refusal says why: {:?}",
+        shell.texts()
     );
 }
 
@@ -1335,6 +1460,69 @@ fn notes_panel_beside_another_page() {
     assert_ne!(
         after, before,
         "the panel's Undo history stays under the own write"
+    );
+    // egui's `n0-panel-reload`: typed and saved, Notes hidden; an outside edit of the note's
+    // end, which the disk check reloads; the app's summary before Notes draws again. The reload
+    // ends the panel's Undo: Ctrl+Z there takes out neither the outside words nor the app's.
+    let panel = |shell: &mut Shell| {
+        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default())
+    };
+    shell.type_text(" Before the reload.");
+    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.press("ctrl-j");
+    assert!(
+        !shell.read(|root| root.app.sessions.notes_open),
+        "Notes is hidden"
+    );
+    let path = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .map(|note| note.path.clone())
+        })
+        .expect("the open note");
+    let file = || std::fs::read_to_string(&path).expect("the note's file");
+    std::fs::write(&path, format!("{}Outside words.\n", file())).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        note_words(&mut shell).ends_with("Outside words.\n"),
+        "the disk check reloaded the outside edit"
+    );
+    assert!(shell.update(|root, _, _| root.app.sessions.simulate_add_to_note("A second summary.")));
+    shell.press("ctrl-j");
+    assert!(
+        shell.read(|root| root.app.sessions.notes_open),
+        "Notes is back"
+    );
+    shell.click("Note text");
+    let reloaded = panel(&mut shell);
+    assert!(
+        reloaded.contains("Outside words.") && reloaded.contains("A second summary."),
+        "the panel shows the reload and the summary: {reloaded:?}"
+    );
+    let mut undone = Vec::new();
+    for _ in 0..4 {
+        shell.press("ctrl-z");
+        undone.push(panel(&mut shell));
+    }
+    shell.update(|root, _, _| root.app.sessions.flush());
+    // Opening Notes puts the caret on a fresh line (the panel's own edit, which Ctrl+Z may take
+    // back); no Ctrl+Z reaches past the reload.
+    let kept = |words: &str| {
+        words.contains(" Before the reload.")
+            && words.contains("Outside words.")
+            && words.contains("A second summary.")
+    };
+    assert!(
+        undone.iter().all(|words| kept(words)) && kept(&file()),
+        "n0-panel-reload: Ctrl+Z in Notes takes out neither the outside words, the summary, nor \
+         what was typed before the reload: {reloaded:?} then {undone:?}, saved {:?}",
+        file()
     );
     // The DM selects "bell" in the panel. Lookup covers the notes, and the program writes
     // rewards under `Loot and rewards`, after the selection. Lookup closes, the notes come back
@@ -1706,23 +1894,25 @@ fn travel_checks_in_the_plan() {
         "2",
         "How long takes the keyboard"
     );
-    // egui's scenario restarts here, which ends the page's results (`Travel added`, the checks'
-    // start): the DM leaves the page and comes back, and the row is open on its checks.
-    shell.click("id:nav-Timeline");
-    shell.click("id:nav-Session");
+    // As egui's scenario: the app restarts here, which ends the page's results (`Travel
+    // added`, the checks' start). The event holds the block through the restart, with no table
+    // chosen yet.
+    let mut shell = shell.reopen("travel-checks-plan");
+    shell.click("Session");
     assert!(
         !crate::gui::kit::probe::names()
             .iter()
             .any(|name| name.starts_with("Undo add")),
-        "the Add's result ended when the DM left the page"
+        "the Add's result ended with the restart"
     );
-    if shell.bounds("How long").is_none() {
-        shell.click("Travel");
-    }
-    if event(&mut shell).checks_table.as_deref() == Some("") {
-        shell.click(&format!("id:plan-checks-{journey}-table-button"));
-        shell.click("On the road");
-    }
+    shell.click("Travel");
+    assert_eq!(
+        event(&mut shell).checks_table.as_deref(),
+        Some(""),
+        "the journey's checks wait for a table after a restart"
+    );
+    shell.click(&format!("id:plan-checks-{journey}-table-button"));
+    shell.click("On the road");
     assert_eq!(event(&mut shell).checks_table.as_deref(), Some("road"));
     // The journey takes its length on Enter, and the block has a line a day.
     shell.click("How long");
@@ -2199,4 +2389,209 @@ fn prep_to_table() {
         Some(crate::encounter_run::Phase::Running)
     );
     capture(&mut shell, "prep-to-table__09-first-turn__1200x800");
+}
+
+/// M0495: the template editor's field is its template's. Words typed and erased in template A
+/// do not come back with Ctrl+Z in template B, even when both hold the same words.
+#[test]
+fn a_template_field_keeps_its_own_text_history() {
+    let mut shell = Shell::new("session-template-history", Seed::Campaign);
+    shell.click("Session");
+    shell.click("Templates");
+    for name in ["Downtime", "Travel"] {
+        shell.click("New template");
+        shell.type_text(name);
+        shell.click("Create template");
+    }
+    let words = |shell: &mut Shell| {
+        shell
+            .update(|root, _, _| root.app.sessions.gv_template())
+            .and_then(|view| view.file.map(|(_, words, ..)| words))
+            .expect("a template of the campaign")
+    };
+    shell.click("id:template-row-Downtime");
+    let downtime = words(&mut shell);
+    shell.click("Template text");
+    shell.press("ctrl-end");
+    shell.type_text("Dusk!");
+    assert!(words(&mut shell).ends_with("Dusk!"), "the words are typed");
+    for _ in 0.."Dusk!".len() {
+        shell.press("backspace");
+    }
+    assert_eq!(words(&mut shell), downtime, "and erased");
+    // The control: Ctrl+Z in Downtime brings back what was erased there. Then it is erased
+    // again, so both templates hold the same words.
+    shell.press("ctrl-z");
+    let back = words(&mut shell);
+    assert_ne!(
+        back, downtime,
+        "Ctrl+Z in Downtime brings back its own erased words"
+    );
+    for _ in 0..back.len() - downtime.len() {
+        shell.press("backspace");
+    }
+    assert_eq!(words(&mut shell), downtime);
+    shell.click("id:template-row-Travel");
+    let travel = words(&mut shell);
+    assert_eq!(travel, downtime, "both templates hold the same words");
+    shell.click("Template text");
+    shell.press("ctrl-z");
+    assert_eq!(
+        words(&mut shell),
+        travel,
+        "n0-template-owner: Ctrl+Z in Travel gave it the words typed in Downtime"
+    );
+}
+
+/// The note's column beside the plan (`session_note_frame`): a drag of its edge moves it, the
+/// width is kept for the next start, and Home on its splitter gives the frame's natural width
+/// back.
+#[test]
+fn note_frame_keeps_its_dragged_width() {
+    let wide = size(px(1600.0), px(900.0));
+    let mut shell = Shell::with_size("session-note-frame", Seed::Campaign, wide);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let splitter = "Resize note column";
+    let kept = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.remembered
+                .as_ref()
+                .and_then(|state| state.column_widths.get("session_note_frame").copied())
+        })
+    };
+    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    let natural = edge.center().x;
+    let editor = shell.bounds("Note text").expect("the note’s editor");
+    shell.drag(
+        edge.center(),
+        gpui::point(natural - px(80.0), edge.center().y),
+    );
+    let dragged = kept(&mut shell).expect("the dragged width is kept");
+    let narrower = shell.bounds("Note text").expect("the note’s editor");
+    assert!(
+        // A focus ring can add a pixel on each side of one of the two.
+        (f32::from(editor.size.width - narrower.size.width) - 80.0).abs() <= 2.0,
+        "the editor follows the drag: {editor:?}, then {narrower:?}"
+    );
+    // The title line's controls end where the note does (egui: the session's content edge).
+    let record_ends_at_note = |shell: &mut Shell| {
+        let record = shell.bounds("Record this session").expect("Record");
+        let note = shell.bounds("Note text").expect("the note’s editor");
+        (record.right() - note.right()).abs() <= px(2.0)
+    };
+    assert!(
+        record_ends_at_note(&mut shell),
+        "Record follows the dragged note"
+    );
+    // The Notes panel beside another page keeps its own width: the page's drag is not its.
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    let panel = shell.bounds("Note text").expect("the panel’s editor");
+    assert!(
+        panel.size.width > narrower.size.width + px(40.0),
+        "the panel’s editor {panel:?} is not held to the page note’s {narrower:?}"
+    );
+    shell.press("ctrl-j");
+    shell.click("Session");
+    let mut shell = shell.reopen("session-note-frame");
+    assert_eq!(
+        kept(&mut shell),
+        Some(dragged),
+        "a new start reads the kept width"
+    );
+    shell.click("Session");
+    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    assert!(
+        (f32::from(natural - edge.center().x) - 80.0).abs() <= 1.0,
+        "after a new start the note has the dragged width: its edge at {:?}, natural {natural:?}",
+        edge.center().x
+    );
+    shell.click_at(edge.center());
+    shell.press("home");
+    assert_eq!(kept(&mut shell), None, "Home forgets the kept width");
+    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    assert_eq!(
+        edge.center().x,
+        natural,
+        "Home gives the natural width back"
+    );
+    assert!(record_ends_at_note(&mut shell), "Record follows Home");
+    // Wider than the reader's measure: the editor, the title line and Read follow.
+    let at_home = shell.bounds("Note text").expect("the note’s editor");
+    shell.drag(
+        edge.center(),
+        gpui::point(natural + px(120.0), edge.center().y),
+    );
+    let widened = kept(&mut shell).expect("the widened width is kept");
+    let wider = shell.bounds("Note text").expect("the note’s editor");
+    assert!(
+        (f32::from(wider.size.width - at_home.size.width) - 120.0).abs() <= 2.0
+            && wider.size.width > crate::gui::theme::READER_MEASURE + px(100.0),
+        "the editor widens past the reader's measure: {at_home:?}, then {wider:?}"
+    );
+    assert!(
+        record_ends_at_note(&mut shell),
+        "Record follows the widened note"
+    );
+    let long = "The ferryman spoke of ash on the water and of lanterns under the bridge at night.";
+    let words = note_words(&mut shell);
+    let lines: String = (0..60).map(|at| format!("Line {at}.\n\n")).collect();
+    set_note(&mut shell, &format!("{words}{long}\n\n{lines}"));
+    shell.click("Read");
+    assert!(
+        shell.read(|root| root.app.sessions.gv_reading_note()),
+        "Read is shown"
+    );
+    let paragraph = |shell: &mut Shell| {
+        shell.settle();
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text.starts_with("The ferryman spoke"))
+            .map(|(_, at)| at)
+    };
+    let read = paragraph(&mut shell).expect("the long paragraph in Read");
+    assert!(
+        read.size.width > crate::gui::theme::READER_MEASURE + px(40.0),
+        "Read fills the widened frame: {read:?}"
+    );
+    // The reader's scroll bar lies clear of the splitter: a drag at its centre scrolls the
+    // note and leaves the kept width as it was.
+    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    let bar = gpui::point(
+        edge.center().x
+            - crate::gui::theme::SPLITTER_WIDTH / 2.0
+            - crate::gui::theme::SCROLL_BAR_WIDTH / 2.0,
+        edge.center().y,
+    );
+    shell.drag(bar, gpui::point(bar.x, bar.y + px(200.0)));
+    assert_eq!(
+        kept(&mut shell),
+        Some(widened),
+        "the drag did not resize the note"
+    );
+    assert!(
+        paragraph(&mut shell).is_none_or(|now| now.top() < read.top()),
+        "the drag at the scroll bar scrolled the note"
+    );
+}
+
+/// At 960, the note on its own tab: Record ends where the note does.
+#[test]
+fn note_tab_title_line_ends_at_the_note() {
+    let mut shell = Shell::with_size(
+        "session-note-tab",
+        Seed::Campaign,
+        size(px(960.0), px(640.0)),
+    );
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    shell.click("id:session-tabs-Note");
+    let record = shell.bounds("Record this session").expect("Record");
+    let note = shell.bounds("Note text").expect("the note’s editor");
+    assert!(
+        (record.right() - note.right()).abs() <= px(2.0),
+        "Record {record:?} ends where the note {note:?} does"
+    );
 }

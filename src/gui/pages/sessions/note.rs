@@ -202,9 +202,44 @@ pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     super::form::init(cx);
 }
 
-/// The note frame's width: the reader's measure and the frame's edges.
-pub(super) fn frame_width() -> gpui::Pixels {
-    READER_MEASURE + (S + HAIRLINE_WIDTH) * 2.0
+/// The note's column beside the plan, whose edge the DM drags (egui's `NOTE_COLUMN`).
+const NOTE_COLUMN: &str = "session_note_frame";
+/// The note frame's padding and hairline, on both sides.
+fn frame_edges() -> gpui::Pixels {
+    (S + HAIRLINE_WIDTH) * 2.0
+}
+
+/// The note frame's natural width: the reader's measure and the frame's edges.
+fn natural_frame_width() -> gpui::Pixels {
+    READER_MEASURE + frame_edges()
+}
+
+/// The note frame's width (egui's `note_frame_width`): the width the DM dragged the note's
+/// column to, else the reader's measure and the frame's edges. Write and Read share it, in
+/// every layout, so a switch moves no line end.
+pub(super) fn frame_width(cx: &gpui::App) -> gpui::Pixels {
+    kit::edge::column_width(NOTE_COLUMN, cx).map_or_else(natural_frame_width, gpui::px)
+}
+
+/// Room kept free at the note column's right edge for its splitter's inner half, so the note's
+/// scroll bar and frame never lie under the splitter.
+pub(super) fn splitter_gutter() -> gpui::Pixels {
+    theme::SPLITTER_WIDTH / 2.0
+}
+
+/// The note's column beside the plan (egui's `note_column`): until the DM drags its edge it has
+/// the frame's natural width, and the room beside it stays empty. A drag keeps it at least
+/// `PANEL_MIN_WIDTH`, and it may take the whole room (`page_keeps(0)`). Home on its splitter
+/// gives the natural width back.
+pub(super) fn column() -> kit::EdgeColumn {
+    kit::EdgeColumn::new(
+        NOTE_COLUMN,
+        kit::edge::Side::Left,
+        natural_frame_width(),
+        theme::PANEL_MIN_WIDTH..=gpui::px(f32::MAX),
+    )
+    .page_keeps(gpui::px(0.0))
+    .name(kit::edge::column_words(NOTE_COLUMN))
 }
 
 /// The note: its editor, or its Read view.
@@ -358,7 +393,13 @@ pub(super) fn editor(
         .key_context("SessionNote")
         .relative()
         .size_full()
-        .max_w(frame_width())
+        // The page's note frame has the DM's width; the Notes panel's is its own (egui: the
+        // natural measure in the side panel).
+        .max_w(if in_panel {
+            natural_frame_width()
+        } else {
+            frame_width(cx)
+        })
         .child(editor)
         .children(menu)
         .into_any_element()
@@ -420,7 +461,8 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
     .flatten() else {
         return div().into_any_element();
     };
-    let mut column = div().flex().flex_col().gap(S).max_w(READER_MEASURE);
+    let measure = frame_width(cx) - frame_edges();
+    let mut column = div().flex().flex_col().gap(S).max_w(measure);
     if !view.written {
         column = column.child(
             div()
@@ -476,8 +518,10 @@ fn parts(
                 cx.notify();
             });
             match part {
+                // The frame sets the measure (`frame_width`): the words fill it.
                 ReadPart::Words(words) => {
                     kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
+                        .full_width()
                         .on_link(link)
                         .into_any_element()
                 }
@@ -504,6 +548,7 @@ fn parts(
                     )
                     .child(
                         kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
+                            .full_width()
                             .on_link(link),
                     )
                     .into_any_element(),

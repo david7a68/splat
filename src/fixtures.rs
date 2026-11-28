@@ -118,6 +118,13 @@ impl World {
         Ok(Self { settings })
     }
 
+    /// The world a `build` of `root` made before, read again as it is now (a restart).
+    pub fn existing(root: &Path) -> Self {
+        Self {
+            settings: root.join("settings").join("settings.json"),
+        }
+    }
+
     pub fn app(&self) -> Splat {
         Splat {
             campaigns: Campaigns::open_at(self.settings.clone()),

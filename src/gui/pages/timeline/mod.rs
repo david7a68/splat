@@ -115,6 +115,20 @@ fn detail_width(page: Pixels) -> Pixels {
     (page * 0.36).clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH)
 }
 
+/// The open event's column (`Column::panel("timeline_detail_panel", …)`): its natural width the
+/// page's share, at least `PANEL_MIN_WIDTH` and at most `PANEL_DRAG_MAX_WIDTH`. The DM drags its
+/// edge; the width is kept with the other columns' (`kit::edge`), here and after a restart, and
+/// Home on its splitter gives the natural width back.
+fn detail_column(page: Pixels) -> kit::EdgeColumn {
+    kit::EdgeColumn::new(
+        "timeline_detail_panel",
+        kit::edge::Side::Right,
+        detail_width(page),
+        PANEL_MIN_WIDTH..=crate::gui::theme::PANEL_DRAG_MAX_WIDTH,
+    )
+    .name(kit::edge::column_words("timeline_detail_panel"))
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -276,11 +290,20 @@ pub(crate) fn render(
             )))
             .into_any_element();
     };
-    let width = detail_width(page_width);
-    let content = page_width.min(LIST_MEASURE + width);
+    // The room the two columns share is the list's measure and the column's natural width; a
+    // drag wider takes it from the list (egui: `width_within` the content's rect).
+    let column = detail_column(page_width);
+    let content = page_width.min(LIST_MEASURE + detail_width(page_width));
+    let width = column.width(content, cx);
     let list = list::render(root, window, cx);
     let footer = list_footer(root, Some(&id), cx);
     let form = detail::render(root, &id, width - S, window, cx);
+    let detail = div()
+        .size_full()
+        .pl(S)
+        .border_l(HAIRLINE_WIDTH)
+        .border_color(colors().hairline)
+        .child(form);
     page.child(
         div()
             .flex()
@@ -293,16 +316,7 @@ pub(crate) fn render(
                 list,
                 footer,
             )))
-            .child(
-                div()
-                    .w(width)
-                    .flex_none()
-                    .h_full()
-                    .pl(S)
-                    .border_l(HAIRLINE_WIDTH)
-                    .border_color(colors().hairline)
-                    .child(form),
-            ),
+            .child(column.render(content, detail, window, cx)),
     )
     .into_any_element()
 }
