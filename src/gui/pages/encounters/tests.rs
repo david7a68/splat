@@ -747,6 +747,49 @@ fn the_editors_at_the_smallest_window() {
         Some(false)
     );
     shell.capture("encounter-groups__02-group-editor__960x640");
+
+    // In a wide editor a result's cells as drawn fit beside its Add: a large HP widens its
+    // cell, and the AC and the package after it stay inside the facts, before Add.
+    let mut shell = Shell::new("encounter-build", Seed::Campaign);
+    shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: creature\nsplat_name: Zorp\nsplat_creature: {{size: huge, type: giant}}\nsplat_stats:\n  max_hp: {{value: 999999}}\n  armor_class: {{value: 12}}\n",
+            crate::hermetic::new_uuid()
+        );
+        let text = splat::content::formats::fixture("Notes/Zorp.md", &fields, "").unwrap();
+        crate::library::write_note(&campaign.path, "Notes/Zorp.md", None, &text).unwrap();
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+    });
+    ready(&mut shell);
+    open_encounter(&mut shell, "");
+    shell.click("Find a creature or party member");
+    shell.type_text("zorp");
+    let add = shell.bounds("Add Zorp").expect("Zorp's Add");
+    let shown = shell.texts();
+    let cell = |words: &str| {
+        shown
+            .iter()
+            .find(|(text, _)| text == words)
+            .map(|(_, seen)| *seen)
+            .unwrap_or_else(|| panic!("{words} is laid out: {shown:?}"))
+    };
+    let (hp, ac) = (cell("HP 999999"), cell("AC 12"));
+    let facts_end = add.left() - crate::gui::theme::L + px(0.5);
+    assert!(
+        hp.right() <= ac.left() + px(0.5) && ac.right() <= facts_end,
+        "HP {hp:?} and AC {ac:?} end inside the facts, before Add at {add:?}"
+    );
+    // The package's name stands on the AC's line (the rail's Campaign is elsewhere).
+    let source = crate::gui::kit::probe::find_all("Campaign")
+        .into_iter()
+        .find(|source| (source.center().y - ac.center().y).abs() < px(4.0))
+        .expect("the package is shown, as the wide row has room for it");
+    assert!(
+        source.left() >= ac.right() - px(0.5) && source.right() <= facts_end,
+        "the package {source:?} ends before Add at {add:?}"
+    );
 }
 
 /// Open the saved encounter `name` (`Encounters/<name>.md`) as its list's Edit does; with no

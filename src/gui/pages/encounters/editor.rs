@@ -1448,12 +1448,27 @@ fn npc_words(detail: &str) -> Option<String> {
 }
 
 /// The width of a result's stats line without its package: the cells and an NPC's words.
-fn stats_width(window: &Window, detail: &str) -> Pixels {
-    let cells = STAT_CELLS
-        .iter()
-        .map(|(_, width)| *width)
+fn stats_width(window: &Window, detail: &str, hp_missing: bool) -> Pixels {
+    let small = |words: &str| kit::measure::width(window, Type::Small, words);
+    // Each cell as `stat_cells` draws it: its widest value and gap, or its words and `S` when
+    // they are longer; a status its mark, `XS` and its word.
+    let status =
+        kit::measure::icon_width(window, Type::Small, icons::WARN) + XS + small(HP_NOT_SET);
+    let cells = stat_parts(detail, hp_missing)
+        .into_iter()
+        .map(|(cell, least)| match cell {
+            StatCell::Empty => least,
+            StatCell::Words(words) => least.max(small(words) + S),
+            StatCell::HpNotSet => least.max(status),
+        })
         .fold(px(0.0), |sum, width| sum + width);
+    let extra = if hp_missing && !detail.contains(HP_NOT_SET) {
+        status
+    } else {
+        px(0.0)
+    };
     cells
+        + extra
         + npc_words(detail).map_or(px(0.0), |npc| {
             XS + kit::measure::width(window, Type::Small, &npc)
         })
@@ -1482,7 +1497,7 @@ pub(super) fn results_columns(
                             kit::measure::width(window, Type::Small, why) + Type::Small.size() + XS
                         }
                         None => {
-                            stats_width(window, &row.detail)
+                            stats_width(window, &row.detail, row.hp_missing)
                                 + row.source.as_deref().map_or(px(0.0), |source| {
                                     XS + kit::measure::width(window, Type::Small, source)
                                 })
@@ -1648,7 +1663,7 @@ fn result_row(
             // The package only whole: a cut name says nothing, and Read always shows it.
             let source = row.source.clone().filter(|source| {
                 !columns.wrapped
-                    || stats_width(window, &row.detail)
+                    || stats_width(window, &row.detail, row.hp_missing)
                         + XS
                         + kit::measure::width(window, Type::Small, source)
                         <= columns.facts
@@ -1772,9 +1787,18 @@ fn result_height(status: bool, wrapped: bool) -> Pixels {
     height
 }
 
-/// A result's stats, each in its own cell (`detail_columns`): CR, HP and AC.
-pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
-    let c = colors();
+const HP_NOT_SET: &str = "HP not set";
+
+/// What one stat cell shows.
+enum StatCell<'a> {
+    Empty,
+    Words(&'a str),
+    HpNotSet,
+}
+
+/// A result's stat cells (`detail_columns`): CR (or a party copy's word), HP and AC, each with
+/// the least width it keeps. Drawing (`stat_cells`) and fitting (`stats_width`) read them.
+fn stat_parts(detail: &str, hp_missing: bool) -> Vec<(StatCell<'_>, Pixels)> {
     let parts: Vec<&str> = detail.split(" · ").collect();
     let other = parts
         .iter()
@@ -1784,34 +1808,52 @@ pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
                 .any(|prefix| part.starts_with(prefix))
         })
         .copied();
+    STAT_CELLS
+        .iter()
+        .map(|(prefix, width)| {
+            let part = parts
+                .iter()
+                .find(|part| part.starts_with(prefix))
+                .copied()
+                .or(other.filter(|_| *prefix == "CR "));
+            let cell = match part {
+                Some(part) if hp_missing && part.contains(HP_NOT_SET) => StatCell::HpNotSet,
+                Some(part) => StatCell::Words(part),
+                None => StatCell::Empty,
+            };
+            (cell, *width)
+        })
+        .collect()
+}
+
+/// A result's stats, each in its own cell (`detail_columns`): CR, HP and AC.
+pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
+    let c = colors();
     let mut cells = Vec::new();
-    for (prefix, width) in STAT_CELLS {
-        let part = parts
-            .iter()
-            .find(|part| part.starts_with(prefix))
-            .copied()
-            .or(other.filter(|_| prefix == "CR "));
+    for (part, least) in stat_parts(detail, hp_missing) {
         // At least its widest value and gap: a longer word (a party copy's) widens it, `S`
-        // before the next cell, as egui's cell grew to hold it.
-        let cell = div().min_w(width).flex_none();
+        // before the next cell, as egui's cell grew to hold it (`stats_width` fits the same).
+        let cell = div().min_w(least).flex_none();
         cells.push(match part {
-            Some(part) if hp_missing && part.contains("HP not set") => cell.child(kit::status(
-                &kit::Status::new(icons::WARN, "HP not set", c.result.warning),
-            )),
-            Some(part) => {
+            StatCell::HpNotSet => cell.child(kit::status(&kit::Status::new(
+                icons::WARN,
+                HP_NOT_SET,
+                c.result.warning,
+            ))),
+            StatCell::Words(part) => {
                 let words = div().pr(S).child(part.to_owned());
                 // Tests read each cell's words where they are laid out (`Shell::texts`).
                 #[cfg(test)]
                 let words = kit::shown_text(words, part);
                 cell.child(words)
             }
-            None => cell,
+            StatCell::Empty => cell,
         });
     }
-    if hp_missing && !detail.contains("HP not set") {
+    if hp_missing && !detail.contains(HP_NOT_SET) {
         cells.push(div().child(kit::status(&kit::Status::new(
             icons::WARN,
-            "HP not set",
+            HP_NOT_SET,
             c.result.warning,
         ))));
     }
