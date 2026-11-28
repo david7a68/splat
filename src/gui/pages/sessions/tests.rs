@@ -896,7 +896,29 @@ fn session_recording_states() {
         &after[..after.len().min(40)]
     );
     assert!(body.contains('\u{E000}'), "the literal character stays");
+    // Draws of the open reader, and then of the unchanged rows, make no marker key: the keys
+    // are made once as the list is read. Reading the list again makes them again, once each.
+    let made = || crate::sessions::MARKER_KEYS_MADE.with(std::cell::Cell::get);
+    let before = made();
+    for _ in 0..3 {
+        shell.update(|_, _, cx| cx.notify());
+    }
+    assert_eq!(made(), before, "draws of the open reader made marker keys");
     shell.update(|root, _, _| root.app.sessions.gv_close_reading());
+    for _ in 0..3 {
+        shell.update(|_, _, cx| cx.notify());
+    }
+    assert_eq!(
+        made(),
+        before,
+        "draws of the unchanged rows made marker keys"
+    );
+    let count = keys(&mut shell).len();
+    assert_eq!(
+        made(),
+        before + count,
+        "reading the list makes each key once"
+    );
     read_at(
         &mut shell,
         crate::sessions::page::gpui_facade::RecordingAct::Read(1),
