@@ -82,6 +82,12 @@ pub fn link_art(ctx: &StateContext, url: &str) -> Option<PathBuf> {
     index(ctx)?.link(url).map(Path::to_path_buf)
 }
 
+/// Tests only: use `index` as the art index, as a finished load would.
+#[cfg(any(test, feature = "test-support"))]
+pub fn use_index(ctx: &StateContext, index: Arc<ArtIndex>) {
+    ctx.set(INDEX, index);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

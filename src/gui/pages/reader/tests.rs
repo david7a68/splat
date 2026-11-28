@@ -232,6 +232,48 @@ fn a_note_link_opens_its_note_in_lookup() {
     );
 }
 
+/// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close
+/// closes it (egui's `a_note_shows_a_linked_image_with_a_local_copy_and_it_opens_full_size`).
+#[test]
+fn a_figure_opens_full_size() {
+    let mut shell = Shell::new("markdown-figures", Seed::Empty);
+    // A package with one image for a link, and its art index.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(40, 20)
+        .save(root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), |_| {
+        kit::markdown("keep", "*The keep* ([image](https://a/map.png))").into_any_element()
+    });
+    let full = kit::markdown::FULL_SIZE;
+    assert!(shell.bounds(full).is_none(), "the figure shows in place");
+    shell.click("The keep");
+    let shown = shell
+        .bounds(full)
+        .expect("a press opens the figure full size");
+    assert_eq!(
+        (shown.size.width, shown.size.height),
+        (px(40.0), px(20.0)),
+        "a small picture keeps its own size"
+    );
+    shell.capture("markdown-figures__01-figure-full-size__1200x800");
+    shell.press("escape");
+    assert!(shell.bounds(full).is_none(), "Escape closes it");
+    // The press gave the figure the keyboard: Enter opens it, Close closes it.
+    shell.press("enter");
+    assert!(shell.bounds(full).is_some(), "Enter opens it");
+    shell.click("Close");
+    assert!(shell.bounds(full).is_none(), "Close closes it");
+}
+
 #[test]
 fn a_dice_link_and_a_roll_table_roll() {
     let mut shell = Shell::new("markdown-links", Seed::World);

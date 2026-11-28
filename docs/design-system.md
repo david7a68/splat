@@ -810,7 +810,7 @@ The GPUI app does not yet meet these rules:
   with Ctrl+C; headings, tables, field rows and a stat block's own parts do not yet. A dice link or tile
   has no right-click mode menu (Shift and Ctrl still
   choose advantage and disadvantage). A wide table's header does not stay at the top while its rows
-  scroll. Images do not open full size. A lone action tile keeps 208 px instead of the row's width.
+  scroll. A lone action tile keeps 208 px instead of the row's width.
 - Markdown source where a note is typed (`TextEditor::markdown_source`) has one size and face for each
   editor: headings keep the prose size (bold), code keeps the prose face, and a `splat:` mark stays whole
   (faint) and does not fold to `⋯` off the caret's line.
@@ -1000,7 +1000,9 @@ views. Pressed links, rolls and roll tables go through the app's state context (
 **Markdown** (`kit::Markdown`) draws headings, paragraphs, emphasis, code, block quotes, rules, lists (each
 mark in its own column, nested levels, #949), task boxes, tables, roll tables (`<!-- splat:rolls … -->`:
 **Roll** and a typed roll under the table, the rolled row marked), inventory and `Field`/`Value` tables,
-figures (local art in place) and links. A note link (`[[Name]]`, resolved in the link index) goes to Lookup.
+figures (local art in place; a press, or Enter with the keyboard on it, opens one full size over a
+rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
+image, `Close` or Escape closes it) and links. A note link (`[[Name]]`, resolved in the link index) goes to Lookup.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
 A paragraph's words join the window's text selection (gpui-base's, drawn and bound to Ctrl+C by the window

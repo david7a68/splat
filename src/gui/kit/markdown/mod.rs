@@ -23,6 +23,9 @@ mod parse;
 pub(crate) use parse::PREPARES;
 mod select;
 mod table;
+mod viewer;
+#[cfg(test)]
+pub(crate) use viewer::FULL_SIZE;
 
 use crate::gui::icons;
 use crate::gui::theme::{
@@ -215,6 +218,8 @@ struct Prepared {
     typed: HashMap<usize, String>,
     /// Where each linked paragraph's links were laid out, for their targets.
     links: HashMap<usize, select::LinkBoxes>,
+    /// The figure the DM opened full size, if any.
+    viewing: Option<viewer::Viewing>,
 }
 
 impl RenderOnce for Markdown {
@@ -367,7 +372,7 @@ impl RenderOnce for Markdown {
                             .into_any_element(),
                     )
                 }
-                Block::Figures(paths, caption) => Some(figures(paths, caption)),
+                Block::Figures(paths, caption) => Some(draw.figures(at, paths, caption)),
                 Block::Table(table) => Some(match table_width {
                     Some(width) => {
                         let laid = draw.laid_table(at, table, width, window, cx);
@@ -423,6 +428,15 @@ impl RenderOnce for Markdown {
             && let Some(measure) = self.measure
         {
             document = document.max_w(measure);
+        }
+        if let Some(viewing) = kept.read(cx).viewing.clone() {
+            let kept = kept.clone();
+            let close: super::OnAct = Rc::new(move |window: &mut Window, cx: &mut App| {
+                kept.update(cx, |kept, _| kept.viewing = None);
+                window.refresh();
+            });
+            let id = draw.child_id("viewer".to_owned());
+            document = document.child(viewer::viewer(id, &viewing, close, window, cx));
         }
         document
     }
@@ -863,6 +877,53 @@ impl Draw {
             .collect()
     }
 
+    /// Images in the flow of a note, as wide as the text and at most 520 px tall. A press, or
+    /// Enter with the keyboard on it, opens one full size (`viewer`).
+    fn figures(&self, at: usize, paths: &[std::path::PathBuf], caption: &str) -> AnyElement {
+        let c = colors();
+        let name = match caption.trim() {
+            "" => "Image".to_owned(),
+            caption => caption.to_owned(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(XS)
+            .pb(XS)
+            .children(paths.iter().enumerate().map(|(n, path)| {
+                let open = {
+                    let kept = self.kept.clone();
+                    let viewing = (path.clone(), name.clone());
+                    move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        let viewing = viewer::Viewing::new(viewing.0.clone(), viewing.1.clone());
+                        kept.update(cx, |kept, _| kept.viewing = Some(viewing));
+                        window.refresh();
+                    }
+                };
+                super::target(
+                    div()
+                        .id(self.child_id(format!("figure-{at}-{n}")))
+                        .max_w_full()
+                        .rounded(RADIUS_CONTROL)
+                        .cursor_pointer()
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
+                        .role(gpui::Role::Button)
+                        .aria_label(SharedString::from(format!("{name}, open full size")))
+                        .on_click(open)
+                        .child(
+                            img(path.clone())
+                                .max_w_full()
+                                .max_h(px(520.0))
+                                .object_fit(ObjectFit::Contain),
+                        ),
+                    name.clone(),
+                )
+            }))
+            .into_any_element()
+    }
+
     /// A table's columns and rows, kept for the width they were laid out at.
     fn laid_table(
         &self,
@@ -1157,31 +1218,6 @@ fn accessible_name(
         Some(name) if name != words => format!("{words} (opens {name})"),
         _ => words.to_owned(),
     }
-}
-
-/// Images in the flow of a note, as wide as the text and at most 520 px tall.
-fn figures(paths: &[std::path::PathBuf], caption: &str) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(XS)
-        .pb(XS)
-        .children(paths.iter().map(|path| {
-            let name = match caption.trim() {
-                "" => "Image".to_owned(),
-                caption => caption.to_owned(),
-            };
-            super::target(
-                div().max_w_full().child(
-                    img(path.clone())
-                        .max_w_full()
-                        .max_h(px(520.0))
-                        .object_fit(ObjectFit::Contain),
-                ),
-                name,
-            )
-        }))
-        .into_any_element()
 }
 
 /// A compact reader's `Field`/`Value` rows: the field's name in `StatLabel`, its value in `Stat`.

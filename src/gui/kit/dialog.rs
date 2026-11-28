@@ -49,6 +49,12 @@ pub fn escape_open_dialog(window: &mut Window, cx: &mut App) -> bool {
     }
 }
 
+/// A full-window layer that is not a `Dialog` (a figure full size, `kit::markdown`) takes the
+/// root's Escape with `escape`, and blocks what a dialog blocks, in the frame it is drawn in.
+pub fn open_layer(cx: &mut App, escape: super::OnAct) {
+    cx.set_global(OpenDialog(Some(escape)));
+}
+
 /// Whether a kit dialog was drawn in the last frame.
 pub fn any_open(cx: &App) -> bool {
     cx.try_global::<OpenDialog>()
