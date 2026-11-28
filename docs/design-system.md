@@ -252,7 +252,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Field block | `field(caption, Option<help>, Option<error>, control) -> Div`, `help(words) -> Div` | Caption, control, help, error, then `L`. See [Fields and help](#fields-and-help) |
 | Value block (`value_block`) | `ValueBlock::new(HeadingRow::new(title).note(HeadingNote::..).action(Button), first).field(..).save_row(..).messages(Vec<Message>)` or `.end()` | One settings value: heading row, field, save row, its messages. Its stages are typed: a field comes before its save row |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, link)` | `Label: a · b` on its own line (no line ends at a dot). A stat tile whose value rolls. A label that holds its own number says `Str: 8` |
-| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().grouped().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink).entry(name).roller(Option<row>)` | A number that rolls (a sheet's modifier, save, skill). It asks through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap |
@@ -267,7 +267,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().detail(element).action(element).destructive(element)` | A message that no footer owns. Safe action first, `L` before the destructive one |
+| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(element).destructive(element)` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one |
 | Footer messages (`messages`) | `kit::messages::lines(id, lines, cx.listener(\|root, pressed: &kit::messages::Pressed<A>, window, cx\| { if let Some(press) = pressed.take() { … } }))`, `kit::messages::message(id, line, on_press, small)`, `kit::messages::tone(design::Tone)` | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
@@ -445,7 +445,13 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   typed: `3−5` stays as typed and reads as nothing, so no other number is applied.
 - A count that can reach the thousands (`Stepper::grouped`) shows its digits grouped (`1,000`, as
   `design::count` writes them) and reads back what the DM types with or without the commas.
-  `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0.
+  `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0; `Stepper::signed` a modifier
+  (`+0`, `−1`).
+- The well keeps the DM's words while they type: an empty well, a lone sign or a number out of range
+  stays as typed and never jumps back to the old number between keys. Each whole number is the value at
+  once, or with `Stepper::on_enter_or_leave` only on Enter or when the well loses the keyboard, so a
+  running fight's typed number is one command, one Log line and one Undo step (Run's Correct tab).
+  Escape, − and + drop the typed words.
 - At a limit, − or + is disabled. When the caller gives the limit's reason, that button says it on hover
   and in its accessible description. An enclosing lock's reason comes first.
 - The D&D Beyond sheet panel uses steppers for every value that Splat can send. In each of its blocks the
