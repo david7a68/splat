@@ -1407,6 +1407,97 @@ fn package_rename() {
         names_starting("U")
     );
     shell.capture("package-rename__06-renamed-creature-links-updated__1200x800");
+    // egui's 07: another entry B (Ash Wraith) links Veilglass Lantern, renamed and its link
+    // updated; each offer and result shows only in its own entry's reader, and Undo of A's
+    // update gives A its old link and offer back while B keeps its update.
+    let (entries, _) = splat::content::read_directory(&package).unwrap();
+    let file_of = |name: &str| {
+        package.join(
+            &entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("the fixture's {name}"))
+                .path,
+        )
+    };
+    let wraith = file_of("Ash Wraith");
+    let lantern_path = file_of("Veilglass Lantern");
+    let wraith_before = std::fs::read_to_string(&wraith).unwrap();
+    let lantern_before = std::fs::read_to_string(&lantern_path).unwrap();
+    std::fs::write(
+        &wraith,
+        format!("{wraith_before}\nSee [[Veilglass Lantern]].\n"),
+    )
+    .unwrap();
+    reload(&mut shell);
+    search(&mut shell, "Veilglass Lantern");
+    open_row(&mut shell, "Veilglass Lantern · ");
+    assert!(
+        !reader_shows(&mut shell, "Links now say") && shell.bounds("Undo link update").is_none(),
+        "A's result is not in B's reader"
+    );
+    shell.click("Edit Markdown");
+    const LAMP: &str = "Veilglass Lamp";
+    let lantern = shell.read(|root| root.app.library.draft_text().to_owned());
+    let lamp =
+        crate::content_workspace::patch_fields(&lantern, &[("splat_name", Some(LAMP.into()))])
+            .unwrap()
+            .replace("# Veilglass Lantern", &format!("# {LAMP}"));
+    edit(&mut shell, &lamp);
+    shell.click("id:library-save");
+    loaded(&mut shell);
+    assert!(
+        reader_shows(
+            &mut shell,
+            &format!("Change links from “Veilglass Lantern” to “{LAMP}”.")
+        ) && !reader_shows(&mut shell, "Links now say “Ash Wolf”"),
+        "B's offer shows alone"
+    );
+    shell.click("Update 1 link");
+    loaded(&mut shell);
+    assert!(
+        reader_shows(&mut shell, &format!("Links now say “{LAMP}”."))
+            && !reader_shows(&mut shell, "Links now say “Ash Wolf”"),
+        "B's result shows alone"
+    );
+    assert!(
+        std::fs::read_to_string(&wraith)
+            .unwrap()
+            .contains(&format!("[[{LAMP}]]"))
+    );
+    search(&mut shell, "Ash Wolf");
+    open_row(&mut shell, "Ash Wolf · ");
+    assert!(
+        reader_shows(&mut shell, "Links now say “Ash Wolf”.")
+            && !reader_shows(&mut shell, "Veilglass"),
+        "A's result is back in A's reader"
+    );
+    shell.click("Undo link update");
+    loaded(&mut shell);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("[[Cinder Wolf]]"),
+        "Undo of A's update gives A its old link"
+    );
+    assert!(
+        std::fs::read_to_string(&wraith)
+            .unwrap()
+            .contains(&format!("[[{LAMP}]]")),
+        "and B keeps its update"
+    );
+    assert!(
+        !reader_shows(&mut shell, "Links now say") && shell.bounds("Undo link update").is_none(),
+        "A's result and its Undo went"
+    );
+    assert!(
+        reader_shows(&mut shell, offer) && shell.bounds("Update 1 link").is_some(),
+        "A's offer comes back"
+    );
+    // B's files back, as egui's scenario left them before the folder moved.
+    std::fs::write(&wraith, &wraith_before).unwrap();
+    std::fs::write(&lantern_path, &lantern_before).unwrap();
+    reload(&mut shell);
     // 08: the package's folder moved outside Splat: Campaign → Packages names both folders and
     // offers the new one.
     let moved = package.with_file_name("watch-package");
@@ -1473,10 +1564,20 @@ fn package_rename() {
     shell.click("Use this folder");
     content_loaded(&mut shell);
     assert!(shell.bounds(undo).is_some());
-    // 12: a Library draft whose file moved outside Splat keeps the draft, with the two ways on.
+    // egui's 11: after the recovery, the reading's link still opens the renamed spell.
     let package = moved;
     library(&mut shell);
     reload(&mut shell);
+    search(&mut shell, "Ash Exposure");
+    open_row(&mut shell, "Ash Exposure · ");
+    shell.click("Read the watch spell");
+    loaded(&mut shell);
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Watch Ashfall"),
+        "the link follows into the recovered folder"
+    );
+    // 12: a Library draft whose file moved outside Splat keeps the draft, with the two ways on.
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
     shell.click("Edit Markdown");
@@ -3091,20 +3192,34 @@ fn package_folder_copied() {
     shell.update(move |root, _, _| root.app.campaigns.register_module(module).unwrap());
     shell.settle();
     loaded(&mut shell);
-    search(&mut shell, "Cinder Wolf");
+    // The reader keeps the original open by itself: its duplicate warning names both folders.
     let single = "Make Cinder Wolf.md in ashen-marches-copy/ a separate entry";
-    let original_row = names_starting("Cinder Wolf")
-        .into_iter()
-        .find(|row| row.contains("· ashen-marches/"))
-        .unwrap_or_else(|| panic!("the original's row: {:?}", names_starting("Cinder")));
-    shell.click(&original_row);
-    loaded(&mut shell);
+    let original_file = original.join("Creatures/Cinder Wolf.md");
+    assert_eq!(
+        shell.read(|root| root.app.library.open_file()),
+        Some(original_file.clone()),
+        "the original stays open"
+    );
     assert!(
         reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY) && shell.bounds(single).is_some(),
         "{:?}",
         names_starting("Make")
     );
     shell.capture("package-folder-copied__12-manifest-only-hand-repair-keeps-both-files__1200x800");
+    // egui's 13: choosing the original's row again changes nothing.
+    search(&mut shell, "Cinder Wolf");
+    let original_row = names_starting("Cinder Wolf")
+        .into_iter()
+        .find(|row| row.contains("· ashen-marches/"))
+        .unwrap_or_else(|| panic!("the original's row: {:?}", names_starting("Cinder")));
+    shell.click(&original_row);
+    loaded(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.library.open_file()),
+        Some(original_file),
+        "the original is still the open entry"
+    );
+    assert!(shell.bounds(single).is_some(), "with the same choices");
 
     // 14: every file of the copied folder made separate at once, with one Undo.
     let count = entries
