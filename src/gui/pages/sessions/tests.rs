@@ -1871,23 +1871,25 @@ fn travel_checks_in_the_plan() {
         "2",
         "How long takes the keyboard"
     );
-    // egui's scenario restarts here, which ends the page's results (`Travel added`, the checks'
-    // start): the DM leaves the page and comes back, and the row is open on its checks.
-    shell.click("id:nav-Timeline");
-    shell.click("id:nav-Session");
+    // As egui's scenario: the app restarts here, which ends the page's results (`Travel
+    // added`, the checks' start). The event holds the block through the restart, with no table
+    // chosen yet.
+    let mut shell = shell.reopen("travel-checks-plan");
+    shell.click("Session");
     assert!(
         !crate::gui::kit::probe::names()
             .iter()
             .any(|name| name.starts_with("Undo add")),
-        "the Add's result ended when the DM left the page"
+        "the Add's result ended with the restart"
     );
-    if shell.bounds("How long").is_none() {
-        shell.click("Travel");
-    }
-    if event(&mut shell).checks_table.as_deref() == Some("") {
-        shell.click(&format!("id:plan-checks-{journey}-table-button"));
-        shell.click("On the road");
-    }
+    shell.click("Travel");
+    assert_eq!(
+        event(&mut shell).checks_table.as_deref(),
+        Some(""),
+        "the journey's checks wait for a table after a restart"
+    );
+    shell.click(&format!("id:plan-checks-{journey}-table-button"));
+    shell.click("On the road");
     assert_eq!(event(&mut shell).checks_table.as_deref(), Some("road"));
     // The journey takes its length on Enter, and the block has a line a day.
     shell.click("How long");

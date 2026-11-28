@@ -123,8 +123,13 @@ impl Shell {
 
     /// Close this app and start it again over the same folder (`name` is the scenario's name it
     /// was built with), at the same window size: what this computer remembers (`ui_state`) and
-    /// the campaigns are read again, as at a restart.
+    /// the campaigns are read again, as at a restart. The close is the window's close button's
+    /// (`should_close`: an edit in its pause is saved), and nothing may be left to lose.
     pub(crate) fn reopen(mut self, name: &str) -> Self {
+        assert!(
+            self.update(|root, window, cx| root.should_close(window, cx)),
+            "the app closes with nothing to lose"
+        );
         let window = self.size();
         let home = std::mem::replace(&mut self._home, tempfile::tempdir().expect("a test folder"));
         drop(self);
