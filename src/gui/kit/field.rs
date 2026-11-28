@@ -500,10 +500,25 @@ impl EditorHandle {
         self.1.read(cx).selected_range()
     }
 
-    /// The selected bytes (empty at the caret): a page that replaces the words keeps them with
-    /// it (`select` after `show_words`).
-    pub fn selected(&self, cx: &App) -> std::ops::Range<usize> {
-        self.1.read(cx).selected_range()
+    /// The selected bytes (empty at the caret), and whether the caret is at the range's start:
+    /// a page that replaces the words keeps them with it (`select_with_direction` after
+    /// `show_words`).
+    pub fn selected(&self, cx: &App) -> (std::ops::Range<usize>, bool) {
+        let input = self.1.read(cx);
+        (input.selected_range(), input.is_selection_reversed())
+    }
+
+    /// Select the bytes `range`, the caret at its start when `reversed` (clipped to character
+    /// boundaries).
+    pub fn select_with_direction(
+        &self,
+        range: std::ops::Range<usize>,
+        reversed: bool,
+        cx: &mut App,
+    ) {
+        self.1.update(cx, |input, cx| {
+            input.set_selected_range_with_direction(range, reversed, cx);
+        });
     }
 
     /// The words the field shows now, as it last took or sent them.

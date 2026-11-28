@@ -925,6 +925,49 @@ fn note_typing_saves_at_ctrl_s() {
         file.contains("Wolves at the ford.") && file.contains("Last words before the save."),
         "Ctrl+S right after the last letters saved them: {file:?}"
     );
+    // The DM selects from inside "tower" through "noon"; outside Splat, "red tower" becomes
+    // "mill". The clean note follows the file, and the selection, which the change touched,
+    // becomes a caret at the change's end: the next key erases nothing above it.
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &words.replace(
+            "## What happened\n",
+            "## What happened\n\nThe café was shut.\n\nThe scout reached the red tower at noon.\n",
+        ),
+    );
+    shell.press("ctrl-s");
+    let body = note_words(&mut shell);
+    let from = body.find("ower at noon").expect("the sentence");
+    let to = body.find(" at noon.").expect("the sentence") + " at noon".len();
+    shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, false))
+            .cloned();
+        let handle = handle.expect("the note's editor");
+        handle.select(from..to, cx);
+    });
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    std::fs::write(&path, file.replace("red tower", "mill")).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.type_text("X");
+    shell.press("ctrl-s");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(
+        file.contains("# Session 1: Ash on the Road\n")
+            && file
+                .contains("## What happened\n\nThe café was shut.\n\nThe scout reached the mill")
+            && file.contains("Wolves at the ford."),
+        "the next key erased nothing above the change: {file:?}"
+    );
 }
 
 /// Ctrl+\ hides and shows the session list; the header's toggle does too.
@@ -1240,20 +1283,24 @@ fn notes_panel_beside_another_page() {
         after, before,
         "the panel's Undo history stays under the own write"
     );
-    // The DM's caret is after a sentence in the panel. Lookup covers the notes, and the program
-    // writes the note twice: rewards under `Loot and rewards` (after the caret) and a line under
-    // `What happened` (before it). Lookup closes, the notes come back, and the DM types on with
-    // no click: the words go after the sentence, the heading and the rewards stay whole.
+    // The DM selects "bell" in the panel. Lookup covers the notes, and the program writes
+    // rewards under `Loot and rewards`, after the selection. Lookup closes, the notes come back
+    // with "bell" still selected, and the DM types over it with no click: the word is gone, its
+    // neighbours, the heading and the rewards stay.
     shell.click("Note text");
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
         &words.replace("## What happened\n", "## What happened\n\nThe bell rang.\n"),
     );
+    let bell = |root: &mut crate::gui::SplatRoot| {
+        let panel = root.app.sessions.gv_note_words(true).unwrap_or_default();
+        let at = panel.find("bell rang.").expect("the sentence");
+        at..at + "bell".len()
+    };
     shell.update(|root, window, cx| {
         let session = root.app.sessions.gv_selected();
-        let panel = root.app.sessions.gv_note_words(true).unwrap_or_default();
-        let at = panel.find("The bell rang.").expect("the sentence") + "The bell rang.".len();
+        let range = bell(root);
         let handle = root
             .pages
             .sessions
@@ -1263,7 +1310,7 @@ fn notes_panel_beside_another_page() {
             .cloned();
         let handle = handle.expect("the panel's editor");
         handle.focus(window, cx);
-        handle.set_caret(at, cx);
+        handle.select(range, cx);
     });
     shell.press("ctrl-k");
     assert!(
@@ -1272,28 +1319,39 @@ fn notes_panel_beside_another_page() {
     );
     let words = note_words(&mut shell);
     let rewards = "## Loot and rewards\n\n- [[Timeline#^t-test|Bridge]]\n  - 30 gp\n";
-    set_note(
-        &mut shell,
-        &words
-            .replace("## Loot and rewards\n", rewards)
-            .replace("## What happened\n", "## What happened\n\nA line before.\n"),
-    );
+    set_note(&mut shell, &words.replace("## Loot and rewards\n", rewards));
     shell.press("escape");
     assert!(
         shell.read(|root| !root.app.lookup.open && root.app.sessions.notes_open),
         "the notes come back"
     );
-    shell.type_text(" It rang twice.");
+    let (selected, wanted) = shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        let handle = root
+            .pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, true))
+            .cloned();
+        let selected = handle.expect("the panel's editor").selected(cx).0;
+        (selected, bell(root))
+    });
+    assert_eq!(
+        selected, wanted,
+        "the selection is kept: the write did not touch it"
+    );
+    shell.type_text("gong");
     shell.press("ctrl-s");
     let path = shell
         .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the note");
     let file = std::fs::read_to_string(&path).expect("the note's file");
     assert!(
-        file.contains("## What happened\n\nA line before.\n")
-            && file.contains("The bell rang. It rang twice.")
+        file.contains("## What happened\n\nThe gong rang.\n")
+            && !file.contains("bell")
             && file.contains(rewards),
-        "the words go after the sentence; the heading and the rewards stay: {file:?}"
+        "the typed word replaced the selection; the rest stays: {file:?}"
     );
     // The file changes under the draft: the panel shows the comparison, not an editor.
     shell.update(|root, _, cx| {

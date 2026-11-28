@@ -4684,6 +4684,11 @@ impl Sessions {
         draft.save();
     }
 
+    /// The next poll looks at the disk, as when its interval has passed.
+    pub fn check_disk_now(&mut self) {
+        self.last_check = None;
+    }
+
     /// The open note changes outside Splat, as when Obsidian edits the same file.
     pub fn simulate_disk_change(&mut self) {
         let draft = self.draft.as_ref().expect("an open note");
