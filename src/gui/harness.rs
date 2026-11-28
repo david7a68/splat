@@ -590,10 +590,17 @@ impl Shell {
         self.settle();
     }
 
-    /// Type words into the focused field and press `keystrokes` with no draw between, as a fast
-    /// DM's last letters and Ctrl+S arrive in one frame; then settle. A field whose words reach
-    /// its owner only at the next draw loses them here (issue 513).
-    pub(crate) fn type_and_press(&mut self, words: &str, keystrokes: &str) {
+    /// Type words into the focused field, then press `keystrokes`, with no settle and no task
+    /// run between: each letter and each key is its own platform event (down, then up), whose
+    /// effects end with it, and the next follows at once; then settle. A field that hands its
+    /// words to their owner later than its own change event (in a task) loses the last ones
+    /// here.
+    ///
+    /// It does not hold the draw back: GPUI's test mode draws a dirty window when an event's
+    /// effects end, so a frame can come between the last letter and the key. A field that waits
+    /// for the next draw cannot be caught through this input (egui's one-frame case of issue 513
+    /// has no GPUI test).
+    pub(crate) fn type_then_press_unsettled(&mut self, words: &str, keystrokes: &str) {
         let os = self.cx.update(|cx| cx.platform_info().os);
         let mut strokes: Vec<Keystroke> = words
             .chars()
