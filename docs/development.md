@@ -269,11 +269,12 @@ fn library_browse() {
   `Link`), and `id:<element id>`: `shell.click("Undo remove Ash")` or `shell.click("id:…")`. Use
   `kit::target(element, name)` to name a pressable element that is not a kit part. GPUI's
   `debug_selector` bounds cannot be read from a headless window, so the harness needs these targets.
-- `words()` reads the page: the words each text part laid out in the last frame (`kit::text`,
-  Markdown paragraphs, table and stat block cells, links, roll numbers), in layout order, with their
-  bounds. A part that draws its own words marks them with `kit::words::record(element, words)`. They are
-  laid out, not checked against a pane's clip or a layer over them: a check of what the DM sees keeps the
-  words inside the window and the pane, with no layer open, and finds a part's words inside its bounds.
+- `texts()` reads the page: the words each text part painted in the last frame (`kit::text`, messages,
+  Markdown paragraphs, table and stat block cells, links, roll numbers, tile titles), in paint order, with
+  the part of their bounds inside their clip, and none under a dialog or the full-size image. A part that
+  draws its own words marks them with `kit::shown_text(element, &words)` under `#[cfg(test)]`; a layer
+  that covers the page marks itself with `kit::covered`. It proves layout in view, not ink: a check that
+  the DM can see words also reads the capture. A label's tracking (hair spaces) stays in its words.
 - Put an area's tests in its folder (`pages/<area>/tests.rs`, `#[cfg(test)] mod tests;`). Run them with
   `devenv shell -- gui-test gui::pages::<area>`.
 

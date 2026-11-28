@@ -3,6 +3,7 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use gpui::{IntoElement, Styled, px};
 
 fn party(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
@@ -24,6 +25,32 @@ fn party(name: &str) -> Shell {
 #[test]
 fn list_and_sheet() {
     let mut shell = party("party");
+    // egui's `tiles`: the six ability scores break evenly, three across where three tiles fit
+    // (not four, which would leave two on a line of their own).
+    let ability = |shell: &mut Shell, name: &str| {
+        let target = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|target| {
+                target.starts_with(&format!("{name} "))
+                    && target[name.len() + 1..].starts_with(['+', '\u{2212}', '-'])
+            })
+            .unwrap_or_else(|| panic!("{name}'s score rolls"));
+        // The save of the same name comes later; the score's tile is the first.
+        let _ = shell;
+        crate::gui::kit::probe::find_all(&target)[0].origin
+    };
+    shell.settle();
+    let (strength, constitution, intelligence) = (
+        ability(&mut shell, "Strength"),
+        ability(&mut shell, "Constitution"),
+        ability(&mut shell, "Intelligence"),
+    );
+    assert!(
+        constitution.y == strength.y
+            && intelligence.y > strength.y
+            && (intelligence.x - strength.x).abs() < px(1.0),
+        "three across: Str {strength:?}, Con {constitution:?}, Int {intelligence:?}"
+    );
     shell.capture("party__01-list-and-sheet__1200x800");
     let members = shell.read(|root| {
         root.app
@@ -54,6 +81,32 @@ fn list_and_sheet() {
     }
     shell.click("Overview");
     assert_eq!(shell.read(|root| root.pages.party.page), 0);
+    // Review finding 8 (egui's `wrapped_sheet_cells_keep_the_next_pair_on_one_row`): a value
+    // that wraps in the first column pushes its whole line down, so the next pair stays level.
+    let preview: crate::gui::pages::reader::Preview = std::rc::Rc::new(|_, _, _| {
+        let cell = |at: usize, lines: f32| {
+            crate::gui::kit::target(
+                gpui::div().h(crate::gui::theme::L * lines),
+                format!("cell {at}"),
+            )
+            .into_any_element()
+        };
+        super::sheet::columns(vec![cell(0, 3.0), cell(1, 1.0), cell(2, 1.0), cell(3, 1.0)])
+    });
+    shell.update(|root, _, cx| {
+        root.pages.reader.preview = Some(preview);
+        cx.notify();
+    });
+    shell.settle();
+    let cell =
+        |shell: &mut Shell, at: usize| shell.bounds(&format!("cell {at}")).expect("the cell");
+    let cells = [0, 1, 2, 3].map(|at| cell(&mut shell, at));
+    assert_eq!(
+        cells[1].top(),
+        cells[3].top(),
+        "the next pair on one line: {cells:?}"
+    );
+    assert!(cells[1].top() >= cells[0].bottom() && cells[1].top() >= cells[2].bottom());
 }
 
 /// A campaign with no link asks to link it, and the press opens Campaign → Link and folder.

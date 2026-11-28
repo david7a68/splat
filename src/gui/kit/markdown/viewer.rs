@@ -149,14 +149,18 @@ pub(super) fn viewer(
         .id(child("frame"))
         .track_focus(&frame_focus)
         .focus_trap(child("trap"), &frame_focus);
+    let backdrop = div()
+        .id(child("backdrop"))
+        .w(viewport.width)
+        .h(viewport.height)
+        .bg(c.rail)
+        .occlude();
+    // Tests: text painted before the backdrop is covered (`kit::covered`).
+    #[cfg(test)]
+    let backdrop = super::super::covered(backdrop);
     deferred(
         anchored().position(point(px(0.0), px(0.0))).child(
-            div()
-                .id(child("backdrop"))
-                .w(viewport.width)
-                .h(viewport.height)
-                .bg(c.rail)
-                .occlude()
+            backdrop
                 .flex()
                 .flex_col()
                 .items_center()

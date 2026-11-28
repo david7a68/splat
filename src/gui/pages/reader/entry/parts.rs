@@ -106,10 +106,12 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
             .ty(Type::StatLabel)
             .line_height(line)
             .text_color(c.text)
-            .child(kit::words::record(
-                div().child(label.clone()),
-                label.clone(),
-            ))
+            .child({
+                let shown = div().child(label.clone());
+                #[cfg(test)]
+                let shown = kit::shown_text(shown, &label);
+                shown
+            })
     };
     if width(&label, Type::StatLabel, window) > LABEL_WIDTH - XS {
         return div()
@@ -135,13 +137,15 @@ pub fn detail(label: &str, value: impl Into<SharedString>, window: &Window) -> D
     detail_row(
         label,
         line,
-        kit::words::record(
-            div()
+        {
+            let shown = div()
                 .ty(Type::Stat)
                 .text_color(colors().text)
-                .child(value.clone()),
-            value,
-        ),
+                .child(value.clone());
+            #[cfg(test)]
+            let shown = kit::shown_text(shown, &value);
+            shown
+        },
         window,
     )
 }
@@ -158,14 +162,16 @@ pub fn stat_detail(
     detail_row(
         label,
         XL,
-        kit::words::record(
-            div()
+        {
+            let shown = div()
                 .ty(Type::Stat)
                 .line_height(XL)
                 .text_color(color)
-                .child(value.clone()),
-            value,
-        ),
+                .child(value.clone());
+            #[cfg(test)]
+            let shown = kit::shown_text(shown, &value);
+            shown
+        },
         window,
     )
 }

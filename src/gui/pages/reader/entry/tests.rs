@@ -370,13 +370,13 @@ fn the_end_sections_open_on_a_press() {
     );
 }
 
-/// The words the entry column shows, one part a line (`Shell::words`), left of `right`.
+/// The words the entry column shows, one part a line (`Shell::texts`), left of `right`.
 fn shown(shell: &mut Shell, right: Pixels) -> Vec<String> {
     shell
-        .words()
+        .texts()
         .into_iter()
         .filter(|(_, bounds)| bounds.left() < right)
-        .map(|(words, _)| words)
+        .map(|(words, _)| words.replace('\u{200A}', ""))
         .collect()
 }
 

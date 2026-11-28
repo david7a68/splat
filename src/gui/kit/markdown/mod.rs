@@ -765,7 +765,9 @@ impl Draw {
             .w_full()
             .text_size(paragraph.size)
             .line_height(words.line);
-        let block = super::words::record(block, text.clone());
+        // The words where they are seen (main's text probe), linked or not.
+        #[cfg(test)]
+        let block = super::shown_text(block, &words.text);
         if paragraph.links.is_empty() {
             return block.child(selectable).into_any_element();
         }

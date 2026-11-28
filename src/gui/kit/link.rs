@@ -132,7 +132,12 @@ impl RenderOnce for Link {
                 .whitespace_nowrap()
                 .child(self.words.clone())
         };
-        let mut link = super::words::record(link, self.words.clone());
+        let mut link = {
+            let shown = link;
+            #[cfg(test)]
+            let shown = super::shown_text(shown, &self.words);
+            shown
+        };
         if let Some(hint) = self.hint {
             link = link.tooltip(tip(hint));
         }

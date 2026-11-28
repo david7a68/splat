@@ -102,6 +102,19 @@ fn account_states() {
     shell.click("Sign-in details");
     assert!(shell.read(|root| root.pages.settings.sign_in_details_open));
     assert!(shell.bounds("Disconnect").is_some());
+    // The header has the keyboard after the press: Enter closes it and opens it again (egui's
+    // `sign_in_details_is_a_caret_section_that_opens_by_keyboard`).
+    shell.press("enter");
+    assert!(
+        !shell.read(|root| root.pages.settings.sign_in_details_open),
+        "Enter closes the section"
+    );
+    shell.press("enter");
+    assert!(
+        shell.read(|root| root.pages.settings.sign_in_details_open),
+        "Enter opens the section"
+    );
+    assert!(shell.bounds("Disconnect").is_some());
 }
 
 /// The campaign list: Edit details opens the form under its row; an edit says Unsaved; Discard
@@ -249,6 +262,22 @@ fn recording_tab() {
     assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Recording));
     assert!(shell.bounds("Speech API key").is_some());
     shell.capture("settings-recording__01-tab__1200x800");
+    // `Choose input` on a session's recording opens this tab with the keyboard on the input
+    // drop-down: a key opens its list.
+    shell.click("Account and campaigns");
+    shell.update(|root, _, _| root.app.sessions.wants_recording_input = true);
+    shell.settle();
+    assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Recording));
+    assert!(
+        shell.bounds("Table microphone").is_none(),
+        "the list is closed"
+    );
+    shell.press("enter");
+    assert!(
+        shell.bounds("Table microphone").is_some(),
+        "the input drop-down has the keyboard: {:?}",
+        crate::gui::kit::probe::names()
+    );
 }
 
 /// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an

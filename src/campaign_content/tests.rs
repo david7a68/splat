@@ -304,6 +304,7 @@ fn closure_follows_a_selection_change() {
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             catalogue,
             issues: None,
+            entry_ids: None,
         }),
         ..Default::default()
     };

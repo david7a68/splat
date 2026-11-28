@@ -45,7 +45,6 @@ pub mod title;
 pub mod tooltip;
 pub mod value_block;
 pub mod virtual_list;
-pub mod words;
 
 pub use button::{Button, IconButton};
 pub use checkbox::{Checkbox, Switch};
@@ -103,6 +102,29 @@ pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E 
     element
 }
 
+/// Tests only: note that `element` lays out `words`, so a test can check that they are laid out
+/// in view (`harness::Shell::texts`): recorded in the paint pass, only the part inside the clip
+/// of every scroll view and pane around it, and not under a later dialog's backdrop
+/// (`covered`). It proves layout in view, not ink: a check that the DM can see the words also
+/// reads the pixels (`Shell::screenshot`). Each caller adds the text child itself and calls this
+/// under `#[cfg(test)]`, so a normal build has no probe child and no copy.
+#[cfg(test)]
+pub(crate) fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
+    let mut element = element;
+    let words = SharedString::from(words.to_owned());
+    element.extend(std::iter::once(probe::text(words).into_any_element()));
+    element
+}
+
+/// Tests only: mark `element` (a dialog's backdrop) as a layer that covers what was painted
+/// before it, for `shown_text`'s records. Its caller calls it under `#[cfg(test)]`.
+#[cfg(test)]
+pub(crate) fn covered<E: ParentElement>(element: E) -> E {
+    let mut element = element;
+    element.extend(std::iter::once(probe::cover().into_any_element()));
+    element
+}
+
 /// The harness's record of named targets and where they were last laid out.
 #[cfg(test)]
 pub(crate) mod probe {
@@ -113,6 +135,73 @@ pub(crate) mod probe {
         /// The targets of the last frame, in paint order. One thread per test (each test's app
         /// runs on its own thread), so no test sees another's targets.
         static TARGETS: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
+        /// What the last frame painted, in paint order: text where it is seen, and covers.
+        static PAINTED: RefCell<Vec<Painted>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// One painted record: text and the part of it inside its clip, or a covering layer.
+    enum Painted {
+        Text(SharedString, Bounds<Pixels>),
+        Cover(Bounds<Pixels>),
+    }
+
+    /// An invisible child as large as its parent, which notes the parent's words where they
+    /// are painted: the part of its bounds inside the clip that paints it (scroll views, panes).
+    /// Nothing is noted when none of it is inside.
+    pub(super) fn text(words: SharedString) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let seen = bounds.intersect(&window.content_mask().bounds);
+                if seen.size.width > gpui::px(0.0) && seen.size.height > gpui::px(0.0) {
+                    PAINTED.with(|painted| {
+                        painted
+                            .borrow_mut()
+                            .push(Painted::Text(words.clone(), seen));
+                    });
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// An invisible child as large as its parent, which notes the parent as a cover: text
+    /// painted before it, where it overlaps, is not seen.
+    pub(super) fn cover() -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            |bounds, _, _, _| {
+                PAINTED.with(|painted| painted.borrow_mut().push(Painted::Cover(bounds)));
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// The text the last frame painted where it is seen: inside its clip and under no later
+    /// cover. In paint order, with the seen part of its bounds.
+    pub(crate) fn texts() -> Vec<(String, Bounds<Pixels>)> {
+        PAINTED.with(|painted| {
+            let painted = painted.borrow();
+            painted
+                .iter()
+                .enumerate()
+                .filter_map(|(at, record)| match record {
+                    Painted::Text(words, seen) => {
+                        let covered = painted[at + 1..].iter().any(|later| {
+                            matches!(later, Painted::Cover(cover) if cover.intersects(seen))
+                        });
+                        (!covered).then(|| (words.to_string(), *seen))
+                    }
+                    Painted::Cover(_) => None,
+                })
+                .collect()
+        })
     }
 
     /// A target of the last frame: its name, where it was laid out, and the part of the window
@@ -148,7 +237,7 @@ pub(crate) mod probe {
     /// Forget the last frame's targets (the root does this as each frame starts).
     pub(crate) fn clear() {
         TARGETS.with(|targets| targets.borrow_mut().clear());
-        super::words::drawn::clear();
+        PAINTED.with(|painted| painted.borrow_mut().clear());
     }
 
     /// The last target laid out under `name`.

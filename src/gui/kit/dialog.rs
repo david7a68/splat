@@ -212,17 +212,21 @@ impl RenderOnce for Dialog {
                 ),
                 &focus,
             );
+        let backdrop = div()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(self.id),
+                SharedString::new_static("backdrop"),
+            ))
+            .w(viewport.width)
+            .h(viewport.height)
+            .bg(c.backdrop)
+            .occlude();
+        // Tests: text painted before the backdrop is covered (`kit::covered`).
+        #[cfg(test)]
+        let backdrop = super::covered(backdrop);
         deferred(
             anchored().position(point(px(0.0), px(0.0))).child(
-                div()
-                    .id(ElementId::NamedChild(
-                        std::sync::Arc::new(self.id),
-                        SharedString::new_static("backdrop"),
-                    ))
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .bg(c.backdrop)
-                    .occlude()
+                backdrop
                     .flex()
                     .flex_col()
                     .items_center()

@@ -243,7 +243,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     });
     let place = |shell: &mut Shell, words: &str| {
         shell
-            .words()
+            .texts()
             .into_iter()
             .find(|(drawn, _)| drawn == words)
             .map(|(_, bounds)| bounds)
@@ -319,7 +319,7 @@ fn a_note_link_opens_its_note_in_lookup() {
             .into_any_element()
     });
     let words = shell
-        .words()
+        .texts()
         .into_iter()
         .find(|(words, _)| words.starts_with("Go"))
         .map(|(_, bounds)| bounds)
@@ -384,8 +384,17 @@ fn a_figure_opens_full_size() {
         "a small picture keeps its own size"
     );
     shell.capture("markdown-figures__01-figure-full-size__1200x800");
+    // The picture covers the note: its words are not seen while it is open.
+    let seen = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("to lift the gate"))
+    };
+    assert!(!seen(&mut shell), "the viewer covers the note's words");
     shell.press("escape");
     assert!(shell.bounds(full).is_none(), "Escape closes it");
+    assert!(seen(&mut shell), "the note's words are seen again");
     // The press gave the figure the keyboard: Enter opens it, Close closes it.
     shell.press("enter");
     assert!(shell.bounds(full).is_some(), "Enter opens it");

@@ -38,7 +38,7 @@ fn search_open_and_back() {
     shell.capture("run-lookup__02-reading-spell-beside-run__1200x800");
     // A scroll over the entry closes the list: the DM is reading it (egui did so).
     let entry = shell
-        .words()
+        .texts()
         .into_iter()
         .rev()
         .find(|(_, bounds)| bounds.bottom() < shell.size().height - gpui::px(60.0))

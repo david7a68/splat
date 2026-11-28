@@ -154,6 +154,25 @@ impl Shell {
         self.cx.run_until_parked();
     }
 
+    /// Let `time` pass on the app's clock and run what is due (the poll timer), with no frame
+    /// drawn by the test; whether the window has closed.
+    pub(crate) fn idle_until_closed(&mut self, time: Duration) -> bool {
+        self.cx.advance_clock(time);
+        self.cx.run_until_parked();
+        self.cx.update_window(self.window, |_, _, _| ()).is_err()
+    }
+
+    /// Run a frame; whether the window has closed (a frame's logic can remove it).
+    pub(crate) fn closed_after_a_frame(&mut self) -> bool {
+        self.cx.run_until_parked();
+        let drawn = self.cx.update_window(self.window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        self.cx.run_until_parked();
+        drawn.is_err() || self.cx.update_window(self.window, |_, _, _| ()).is_err()
+    }
+
     /// Let `time` pass (timers, the background poll), then settle.
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);
@@ -207,14 +226,12 @@ impl Shell {
         result
     }
 
-    /// The words the kit's text parts drew in the last frame, in layout order, with where
-    /// (`kit::words`): a page read as the DM sees it, as egui's tests read its painted text.
-    pub(crate) fn words(&mut self) -> Vec<(String, Bounds<Pixels>)> {
-        kit::words::drawn::all()
-            .into_iter()
-            // A label's tracking (hair spaces between its letters) is spacing, not words.
-            .map(|(words, bounds)| (words.replace('\u{200A}', ""), bounds))
-            .collect()
+    /// The kit's text the last frame laid out in view (kit text, Markdown words, message
+    /// words), in paint order, with the part of its bounds inside its clip and under no dialog.
+    /// It proves layout in view, not ink: a check that the DM can see words also reads the
+    /// pixels (`screenshot`).
+    pub(crate) fn texts(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        kit::probe::texts()
     }
 
     /// Where the target `name` was last laid out (see the module's doc for names).

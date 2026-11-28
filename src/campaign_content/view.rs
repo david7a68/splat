@@ -10,6 +10,7 @@ use crate::content_workspace::{EntryRef, PackageSelection, Selection};
 use crate::design::outcome::plain::PlainLine;
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
+use splat::character::campaign_package::Move;
 use uuid::Uuid;
 
 /// What the page can show now.
@@ -95,6 +96,56 @@ pub struct NeededRow {
     pub id: Uuid,
     pub name: String,
     pub detail: String,
+}
+
+/// `Campaign package: changes to review` (`reconcile_section`): what the last check found. Nothing
+/// moves until the DM applies it.
+pub enum Review {
+    /// An Apply runs: its writes are under way.
+    Applying,
+    /// The changes, and `Apply N changes` with its refusal.
+    List {
+        rows: std::sync::Arc<ReviewRows>,
+        /// `Apply 1 change`, `Apply 2 changes`.
+        apply: String,
+        /// Why Apply cannot run now.
+        refusal: Option<&'static str>,
+    },
+}
+
+/// The review's rows, worded once for the proposals and ticks they were made from, and how many
+/// are ticked.
+pub struct ReviewRows {
+    pub rows: Vec<ReviewRow>,
+    /// The keys of the ticked changes that can apply: what Apply sends, and what its label
+    /// counts (two rows can share a key, as egui's set did).
+    pub chosen: std::collections::BTreeSet<String>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How often the review's rows were worded (tests).
+    pub static REVIEW_WORDINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One change the check found.
+pub struct ReviewRow {
+    pub key: String,
+    /// `Witch Bolt (spell): move to Player's Handbook`.
+    pub words: String,
+    /// What the DM must decide first: the row has no box.
+    pub blocked: Option<String>,
+    /// Ticked: Apply carries it out.
+    pub chosen: bool,
+}
+
+/// What Apply says about itself (`reconcile_section`'s hint).
+pub const APPLY_HINT: &str = "Sheets follow the change. Package notes get the D&D Beyond ID and keep their words. Old notes go to archives.";
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How often `entry_ids` filtered and sorted a package's entries (tests).
+    pub static ENTRY_SORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The issues above the package list.
@@ -614,54 +665,70 @@ impl CampaignContent {
         Some(view)
     }
 
-    /// The entry rows of the package on the right, filtered by the search.
-    pub fn entry_rows(&mut self) -> Vec<EntryRow> {
+    /// The entries of the package on the right that match the search, sorted by name: worked
+    /// out once per package, search words and read, so the list builds only the rows it shows
+    /// (`entry_row`), as egui's `show_rows` did.
+    pub fn entry_ids(&mut self) -> std::sync::Arc<Vec<Uuid>> {
         let Some(module) = self.module else {
-            return Vec::new();
+            return std::sync::Arc::default();
         };
-        let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return std::sync::Arc::default();
         };
+        let key = (module, self.search.to_lowercase());
+        if let Some((kept, ids)) = &snapshot.entry_ids
+            && *kept == key
+        {
+            return ids.clone();
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        ENTRY_SORTS.with(|sorts| sorts.set(sorts.get() + 1));
         let catalogue = &snapshot.catalogue;
-        let closure = &snapshot.closure.1;
-        let query = self.search.to_lowercase();
-        let Some(package) = catalogue.modules.iter().find(|m| m.id == module) else {
-            return Vec::new();
+        let ids = match catalogue.modules.iter().find(|m| m.id == module) {
+            Some(package) => {
+                let mut ids: Vec<Uuid> = package
+                    .entries
+                    .iter()
+                    .copied()
+                    .filter(|id| catalogue.selectable(*id))
+                    .filter(|id| {
+                        catalogue.entries[id]
+                            .entry
+                            .name
+                            .to_lowercase()
+                            .contains(&key.1)
+                    })
+                    .collect();
+                ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
+                ids
+            }
+            None => Vec::new(),
         };
-        let mut ids: Vec<Uuid> = package
-            .entries
-            .iter()
-            .copied()
-            .filter(|id| catalogue.selectable(*id))
-            .filter(|id| {
-                catalogue.entries[id]
-                    .entry
-                    .name
-                    .to_lowercase()
-                    .contains(&query)
-            })
-            .collect();
-        ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
-        ids.into_iter()
-            .map(|id| {
-                let entry = &catalogue.entries[&id].entry;
-                let required = closure.required.get(&id);
-                EntryRow {
-                    id,
-                    name: entry.name.clone(),
-                    subtitle: snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
-                    needed: required.map(|reasons| needed_by(reasons.iter().cloned())),
-                    checked: closure.direct.contains(&id) || required.is_some(),
-                    locked: required.map(|reasons| {
-                        format!(
-                            "{} is needed by {}, so it stays selected.",
-                            entry.name,
-                            reasons.iter().cloned().collect::<Vec<_>>().join(", ")
-                        )
-                    }),
-                }
-            })
-            .collect()
+        let ids = std::sync::Arc::new(ids);
+        snapshot.entry_ids = Some((key, ids.clone()));
+        ids
+    }
+
+    /// One entry row of the package on the right, as the choices stand now.
+    pub fn entry_row(&self, id: Uuid) -> Option<EntryRow> {
+        let snapshot = self.snapshot.as_ref()?;
+        let entry = &snapshot.catalogue.entries.get(&id)?.entry;
+        let closure = &snapshot.closure.1;
+        let required = closure.required.get(&id);
+        Some(EntryRow {
+            id,
+            name: entry.name.clone(),
+            subtitle: snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
+            needed: required.map(|reasons| needed_by(reasons.iter().cloned())),
+            checked: closure.direct.contains(&id) || required.is_some(),
+            locked: required.map(|reasons| {
+                format!(
+                    "{} is needed by {}, so it stays selected.",
+                    entry.name,
+                    reasons.iter().cloned().collect::<Vec<_>>().join(", ")
+                )
+            }),
+        })
     }
 
     /// `Choose all` (or `Include future additions`): the whole package.
@@ -962,6 +1029,121 @@ impl CampaignContent {
                 },
                 failure,
             );
+        }
+    }
+
+    /// The changes to review, while there are any or an Apply runs.
+    pub fn review(&mut self) -> Option<Review> {
+        if self.reconcile.applying {
+            return Some(Review::Applying);
+        }
+        if self.reconcile.proposals.is_empty() {
+            return None;
+        }
+        let reconcile = &mut self.reconcile;
+        let rows = reconcile
+            .rows
+            .get_or_insert_with(|| {
+                #[cfg(any(test, feature = "test-support"))]
+                REVIEW_WORDINGS.with(|count| count.set(count.get() + 1));
+                let rows = reconcile
+                    .proposals
+                    .iter()
+                    .map(|proposal| ReviewRow {
+                        key: proposal.key.clone(),
+                        words: format!(
+                            "{} ({}): {}",
+                            proposal.name,
+                            proposal.kind,
+                            match &proposal.change {
+                                Move::ToPackage(package) => format!("move to {package}"),
+                                Move::ToCampaign =>
+                                    "move back to the campaign package; its package is no longer enabled"
+                                        .to_owned(),
+                                Move::Forget => "remove; no current entry uses it".to_owned(),
+                            }
+                        ),
+                        blocked: proposal.blocked.clone(),
+                        chosen: proposal.blocked.is_none()
+                            && !reconcile.declined.contains(&proposal.key),
+                    })
+                    .collect::<Vec<_>>();
+                let chosen = rows
+                    .iter()
+                    .filter(|row| row.chosen)
+                    .map(|row| row.key.clone())
+                    .collect();
+                std::sync::Arc::new(ReviewRows { rows, chosen })
+            })
+            .clone();
+        let count = rows.chosen.len();
+        let refusal = if self.selections_unsaved() {
+            Some("Save or discard your selection changes first.")
+        } else if count == 0 {
+            Some("Tick a change to apply it.")
+        } else {
+            None
+        };
+        Some(Review::List {
+            rows,
+            // egui said `Apply ` with no count when nothing was ticked.
+            apply: if count == 0 {
+                "Apply changes".to_owned()
+            } else {
+                format!("Apply {}", crate::design::count(count, "change", "changes"))
+            },
+            refusal,
+        })
+    }
+
+    /// The DM ticks or unticks a change to review.
+    pub fn choose_change(&mut self, key: &str, chosen: bool) {
+        self.reconcile.rows = None;
+        if chosen {
+            self.reconcile.declined.remove(key);
+        } else {
+            self.reconcile.declined.insert(key.to_owned());
+        }
+    }
+
+    /// `Apply N changes`: carries out the ticked changes, then checks again. It does nothing while
+    /// its refusal stands or a check runs.
+    pub fn apply_changes(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
+        if !matches!(self.review(), Some(Review::List { refusal: None, .. }))
+            || self.reconcile.pending.is_some()
+        {
+            return;
+        }
+        // The same set the label counts.
+        let Some(keys) = self.reconcile.rows.as_ref().map(|rows| rows.chosen.clone()) else {
+            return;
+        };
+        self.end_plain(PageResult::Applied);
+        // A new act: an older failure no longer answers the last act.
+        self.answer = None;
+        self.start_check(ctx, campaigns, active.clone(), Some(keys));
+    }
+
+    /// The package choices differ from Campaign.md's.
+    fn selections_unsaved(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|s| s.document.selections != self.saved_selections)
+    }
+
+    /// The words of the newest failed answer, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn failure_words(&self) -> Option<&str> {
+        self.answer.as_ref().map(|answer| answer.words.as_str())
+    }
+
+    /// Runs the campaign package check now, as `tick` does when one is due (tests do not tick it).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn check_now(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+        if let Some(active) = campaigns.active_campaign()
+            && self.reconcile.pending.is_none()
+        {
+            self.start_check(ctx, campaigns, active, None);
         }
     }
 }

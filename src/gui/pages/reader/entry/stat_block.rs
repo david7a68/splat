@@ -207,10 +207,12 @@ fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
         .ty(role)
         .text_color(color)
         .whitespace_nowrap()
-        .child(kit::words::record(
-            div().child(text.to_owned()),
-            text.to_owned(),
-        ))
+        .child({
+            let shown = div().child(text.to_owned());
+            #[cfg(test)]
+            let shown = kit::shown_text(shown, text);
+            shown
+        })
         .into_any_element()
 }
 
@@ -244,10 +246,12 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
             div()
                 .border_b(HAIRLINE_WIDTH)
                 .border_color(c.accent.opacity(0.6))
-                .child(kit::words::record(
-                    div().child(text.to_owned()),
-                    text.to_owned(),
-                )),
+                .child({
+                    let shown = div().child(text.to_owned());
+                    #[cfg(test)]
+                    let shown = kit::shown_text(shown, text);
+                    shown
+                }),
         )
         .with_tooltip(crate::rolls::hint(link))
         .on_click(move |event, window, _| {

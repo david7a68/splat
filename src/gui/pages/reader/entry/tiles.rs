@@ -183,10 +183,12 @@ fn tile(
                         .ty(Type::Strong)
                         .text_color(c.text)
                         .truncate()
-                        .child(kit::words::record(
-                            div().child(view.name.clone()),
-                            view.name.clone(),
-                        )),
+                        .child({
+                            let shown = div().child(view.name.clone());
+                            #[cfg(test)]
+                            let shown = kit::shown_text(shown, &view.name);
+                            shown
+                        }),
                 )
                 .children(
                     view.keys
