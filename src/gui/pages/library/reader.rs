@@ -509,8 +509,8 @@ fn read_body(
     for (at, item) in view.notices.iter().enumerate() {
         head = head.child(notice(at, item, cx));
     }
-    let open = cx.listener(|root, at: &usize, _, cx| {
-        root.app.library.open_link(*at);
+    let open = cx.listener(|root, id: &uuid::Uuid, _, cx| {
+        root.app.library.open_link_to(*id);
         cx.notify();
     });
     let follow = follow_note(index, view, cx);
@@ -531,7 +531,7 @@ fn read_body(
     .wide_tables()
     // The Library draws no value block above the entry.
     .empty_value_block(false)
-    .on_open(move |at, window, cx| open(&at, window, cx))
+    .on_open(move |id, window, cx| open(&id, window, cx))
     .on_note(follow)
     .jump_in(&root.pages.library.reader_scroll);
     let reader = match root.app.library.links() {

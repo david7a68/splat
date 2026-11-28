@@ -581,11 +581,12 @@ impl SpellLinks<'_> {
         for (at, target) in targets.into_iter().enumerate() {
             if let Some((index, name)) = target {
                 let on_open = out.on_open.clone();
+                let id = out.entry_id(index);
                 line = line.child(
                     kit::Link::new(parts::child(&out.id, format!("spell-link-{at}")), name)
                         .on_click(move |_, window, cx| {
-                            if let Some(on_open) = &on_open {
-                                on_open(index, window, cx);
+                            if let (Some(on_open), Some(id)) = (&on_open, id) {
+                                on_open(id, window, cx);
                             }
                         }),
                 );
@@ -631,7 +632,7 @@ impl SpellLinks<'_> {
                 }
                 None => tiles.push((
                     plain::open_tile(&spell.name, &spell.facts, &spell.text),
-                    Press::Open(spell.open),
+                    Press::Open(out.entry_id(spell.open)),
                 )),
             }
         }

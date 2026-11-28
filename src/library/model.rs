@@ -2250,6 +2250,20 @@ impl Library {
         }
     }
 
+    /// A followed link to the entry `id`, found in the notes loaded now (a reload moves places):
+    /// as `open_link`, or nothing when the entry is gone.
+    pub fn open_link_to(&mut self, id: uuid::Uuid) {
+        let at = self.loaded.as_ref().and_then(|loaded| {
+            loaded
+                .notes
+                .iter()
+                .position(|note| note.entry.as_ref().is_some_and(|entry| entry.id == id))
+        });
+        if let Some(at) = at {
+            self.open_link(at);
+        }
+    }
+
     /// One of a link's choices, or a link that found one entry.
     pub fn open_link(&mut self, index: usize) {
         self.link_choices.clear();

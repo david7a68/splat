@@ -361,8 +361,7 @@ pub(crate) fn render_reader(
             .children(history)
             .child(related(host, item, index, cx));
         let entry = host.reader(root).read_entry(item).clone();
-        let drawn = root.app.lookup.index();
-        let links = match drawn.clone() {
+        let links = match root.app.lookup.index() {
             Some(index) => crate::gui::pages::reader::entry::index_links(index),
             None => std::rc::Rc::new(crate::library::view::NoLinks),
         };
@@ -370,7 +369,7 @@ pub(crate) fn render_reader(
             host,
             item,
             &entry,
-            (links, drawn),
+            links,
             empty_value_block,
             related,
             &scroll,
@@ -389,23 +388,17 @@ fn entry_text(
     host: Host,
     item: &Item,
     entry: &splat::content::Entry,
-    (links, drawn): (
-        std::rc::Rc<dyn crate::library::view::Links>,
-        Option<std::sync::Arc<ContentIndex>>,
-    ),
+    links: std::rc::Rc<dyn crate::library::view::Links>,
     empty_value_block: bool,
     related: impl IntoElement,
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    // The view gives a place in the notes it was drawn with (`drawn`, its links'); the press
-    // opens that note by its identity in the notes now, as every other press of the reader does.
-    let go = cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
+    // The entry by its id, at its place in the notes at the press.
+    let go = cx.listener(move |root: &mut SplatRoot, to: &Uuid, _, cx| {
         if let Some((_, index)) = super::world(root)
-            && let Some(to) = drawn
-                .as_deref()
-                .and_then(|drawn| place_now(drawn, *at, &index))
+            && let Some(to) = index.position(*to)
         {
             let reader = host.reader(root);
             if let Some(nav) = reader.go_to(to) {
@@ -439,16 +432,10 @@ fn entry_text(
     )
     .empty_value_block(empty_value_block)
     .related(related)
-    .on_open(move |at, window, cx| go(&at, window, cx))
+    .on_open(move |id, window, cx| go(&id, window, cx))
     .on_note(follow)
     .jump_in(scroll)
     .into_any_element()
-}
-
-/// Where the note at place `at` of the notes a view was drawn with (`drawn`) is in the notes
-/// `now`: a reload between the draw and the press moves places, and the note may be gone.
-fn place_now(drawn: &ContentIndex, at: usize, now: &ContentIndex) -> Option<usize> {
-    now.position(drawn.items.get(at)?.entry.id)
 }
 
 /// The title, its kind line, and its actions on its line (Edit, Start fight or Add to fight,
@@ -1716,50 +1703,6 @@ fn value_color(value: &ValueShown) -> Hsla {
         }
         ValueShown::NotSet => c.muted,
         _ => c.text,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::lookup::ContentIndex;
-    use crate::persistence::Campaign;
-
-    /// An entry link's press opens the note it was drawn for, by its identity: a reload that
-    /// removes a note before it moves its place (finding 5 of the PR 950 review).
-    #[test]
-    fn an_entry_link_opens_its_note_after_a_reload() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: uuid::Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
-        for name in ["Amber Gate", "Birch Hall", "Cinder Well"] {
-            crate::world::create_entry(&campaign, name, "location").unwrap();
-        }
-        let drawn = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let named = |index: &ContentIndex, at: usize| index.items[at].entry.name.clone();
-        let target = (0..drawn.items.len())
-            .find(|&at| named(&drawn, at) == "Cinder Well")
-            .expect("the note");
-        // Every other note of the campaign that comes before it is deleted outside Splat.
-        let before: Vec<_> = (0..target)
-            .filter(|&at| ["Amber Gate", "Birch Hall"].contains(&named(&drawn, at).as_str()))
-            .collect();
-        assert!(!before.is_empty(), "a note comes before it");
-        for at in before {
-            std::fs::remove_file(dir.path().join(&drawn.items[at].entry.path)).unwrap();
-        }
-        let now = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let opened = super::place_now(&drawn, target, &now).expect("the note is still there");
-        assert_eq!(
-            named(&now, opened),
-            "Cinder Well",
-            "the press opens the note it was drawn for"
-        );
-        assert_ne!(opened, target, "the reload moved the note's place");
     }
 }
 

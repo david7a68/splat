@@ -2753,6 +2753,53 @@ mod tests {
         }
     }
 
+    /// A followed link names its entry by id, found in the notes loaded at the press: after a
+    /// reload that deleted a note before it, the same entry opens, and a link to the deleted
+    /// note opens nothing (PR 950 follow-up review, finding 5).
+    #[test]
+    fn a_followed_link_opens_its_entry_by_id_after_a_reload() {
+        let notes = |names: &[&str]| -> Vec<Note> {
+            names
+                .iter()
+                .map(|name| {
+                    let text = note_text(name, "rule", None);
+                    let path = format!("{name}.md");
+                    Note {
+                        entry: Some(Entry::parse(&path, &text).unwrap()),
+                        path: path.into(),
+                        text: crate::design::memo::Revised::new(text),
+                        error: None,
+                        fault: None,
+                        manifest_gone: false,
+                        owner: Owner::Builtin,
+                    }
+                })
+                .collect()
+        };
+        let mut drawn = notes(&["Alpha", "Beta", "Gamma"]);
+        let id = |note: &Note| note.entry.as_ref().unwrap().id;
+        let (alpha, gamma) = (id(&drawn[0]), id(&drawn[2]));
+        assert_ne!(alpha, gamma);
+        // The reload: Alpha was deleted, so Gamma moves up one place.
+        drawn.remove(0);
+        let mut library = Library {
+            loaded: Some(Loaded::fixture(drawn)),
+            ..Default::default()
+        };
+        library.open_link_to(gamma);
+        assert_eq!(
+            library.open_name(),
+            Some("Gamma"),
+            "the entry the link named"
+        );
+        library.open_link_to(alpha);
+        assert_eq!(
+            library.open_name(),
+            Some("Gamma"),
+            "a gone entry opens nothing"
+        );
+    }
+
     #[test]
     fn iter2_d_copied_folder_blocks_add_until_the_path_changes() {
         let folder = tempfile::tempdir().unwrap();

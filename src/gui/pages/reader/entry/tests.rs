@@ -30,13 +30,13 @@ fn builtin(path: &str) -> Entry {
 const READER: f32 = 500.0;
 
 /// Show `entry` as the Library's reader does, in a column `width` wide. Its links are the app's
-/// content index when one has loaded; a followed link's place goes to `opened`.
+/// content index when one has loaded; a followed link's entry (its id) goes to `opened`.
 fn show_entry(
     shell: &mut Shell,
     width: f32,
     entry: Entry,
     subtitle: &'static str,
-    opened: Rc<Cell<Option<usize>>>,
+    opened: Rc<Cell<Option<uuid::Uuid>>>,
 ) -> ScrollHandle {
     show_entries(shell, width, (entry, None), subtitle, opened)
 }
@@ -48,7 +48,7 @@ fn show_entries(
     width: f32,
     (entry, also): (Entry, Option<Entry>),
     subtitle: &'static str,
-    opened: Rc<Cell<Option<usize>>>,
+    opened: Rc<Cell<Option<uuid::Uuid>>>,
 ) -> ScrollHandle {
     let scroll = ScrollHandle::new();
     let column = scroll.clone();
@@ -87,7 +87,7 @@ fn show_entries(
                             source,
                             links,
                         )
-                        .on_open(move |index, _, _| opened.set(Some(index))),
+                        .on_open(move |id, _, _| opened.set(Some(id))),
                     )
                     .children(also.as_ref().map(|also| {
                         EntryView::new(
@@ -339,7 +339,13 @@ fn class_traits_and_features_open_their_entries() {
     let name = first.1.clone();
     scroll_to(&mut shell, &scroll, &name);
     shell.click(&name);
-    assert_eq!(opened.get(), Some(first.0), "the feature's entry opens");
+    // The press gives the feature's entry by its id, which every host finds in its own entries
+    // at the press (a reload between the draw and the press moves places).
+    assert_eq!(
+        opened.get(),
+        Some(index.items[first.0].entry.id),
+        "the feature's entry opens"
+    );
 }
 
 #[test]

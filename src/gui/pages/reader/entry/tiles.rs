@@ -25,8 +25,8 @@ pub enum Press {
         link: RollLink,
         occurrence: Option<SpellOccurrence>,
     },
-    /// Open the entry at this place in the reader's links.
-    Open(usize),
+    /// Open this entry (its id, from the reader's links as the view was built).
+    Open(Option<uuid::Uuid>),
 }
 
 /// A row of tiles and what is under them, then `S`. `chips` are the rolled tiles' actions, which
@@ -216,9 +216,9 @@ fn tile(
                     window.refresh();
                 }
             }
-            Press::Open(place) => {
-                if let Some(on_open) = &on_open {
-                    on_open(*place, window, cx);
+            Press::Open(id) => {
+                if let (Some(on_open), Some(id)) = (&on_open, id) {
+                    on_open(*id, window, cx);
                 }
             }
         });
