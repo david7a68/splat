@@ -8,17 +8,59 @@
 //!
 //! What GPUI's editor cannot do, and what it does in its place: one editor lays out one font size
 //! and one family, so a title or section heading keeps the prose size and is bold, and code
-//! keeps the prose face. A `splat:` mark stays in full, faint, as all markup is, even while the
-//! caret is off its line: a folded run would change what the caret steps over.
+//! keeps the prose face. A `splat:` mark stays in full, faint, as all markup is: folding it needs
+//! an editor that can hide text, which gpui-component's cannot do safely (its inline tokens
+//! change what the caret, the input method and extra carets step over).
 use crate::gui::theme::{Type, colors};
+use crate::markdown_view::LinkTarget;
 use gpui::{HighlightStyle, StrikethroughStyle, px};
 use gpui_component::input::TextDecoration;
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use splat_content_ui::markdown_source::{Role, source_looks};
+use std::ops::Range;
 
 /// A source's decorations and the byte where each section heading ends.
 pub(crate) struct SourceStyle {
     pub(crate) decorations: Vec<TextDecoration>,
     pub(crate) rules: Vec<usize>,
+}
+
+const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_WIKILINKS);
+
+/// Where each link that can be followed is in a text, markup included, and where it goes
+/// (egui's `markdown_source::links`).
+pub(crate) fn links(text: &str) -> Vec<(Range<usize>, LinkTarget)> {
+    Parser::new_ext(text, OPTIONS)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            let Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) = event
+            else {
+                return None;
+            };
+            let target = if matches!(link_type, LinkType::WikiLink { .. }) {
+                // What the link names, read as the Reader reads it.
+                let (_, _, note, _) = crate::world::each_link(&text[range.clone()]).pop()?;
+                LinkTarget::Note(note)
+            } else {
+                LinkTarget::from_destination(&dest_url)?
+            };
+            Some((range, target))
+        })
+        .collect()
+}
+
+/// The link whose characters hold byte `at` of `text`.
+pub(crate) fn link_at(text: &str, at: usize) -> Option<LinkTarget> {
+    links(text)
+        .into_iter()
+        .find(|(range, _)| range.contains(&at))
+        .map(|(_, target)| target)
 }
 
 /// The decorations of `text`: one for each stretch with a look of its own.
@@ -109,6 +151,12 @@ mod tests {
             "a link's words"
         );
         assert_eq!(look_at(&style, text, " words,"), HighlightStyle::default());
+        // A `splat:` mark that Splat wrote shows raw, faint as markup is (no fold).
+        let marked = "Road.\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n";
+        assert_eq!(
+            look_at(&super::style(marked), marked, "journey").color,
+            Some(c.faint)
+        );
         // One rule, under `## Tonight` (a title has none, as in the Reader).
         assert_eq!(style.rules, vec![text.find("\n\nThe").unwrap()]);
     }
