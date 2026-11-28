@@ -2778,7 +2778,9 @@ mod tests {
         };
         let mut drawn = notes(&["Alpha", "Beta", "Gamma"]);
         let id = |note: &Note| note.entry.as_ref().unwrap().id;
+        let path = |note: &Note| note.entry.as_ref().unwrap().path.clone();
         let (alpha, gamma) = (id(&drawn[0]), id(&drawn[2]));
+        let (alpha_path, gamma_path) = (path(&drawn[0]), path(&drawn[2]));
         assert_ne!(alpha, gamma);
         // The reload: Alpha was deleted, so Gamma moves up one place.
         drawn.remove(0);
@@ -2786,17 +2788,46 @@ mod tests {
             loaded: Some(Loaded::fixture(drawn)),
             ..Default::default()
         };
-        library.open_link_to(gamma);
+        library.open_link_to(gamma, &gamma_path);
         assert_eq!(
             library.open_name(),
             Some("Gamma"),
             "the entry the link named"
         );
-        library.open_link_to(alpha);
+        library.open_link_to(alpha, &alpha_path);
         assert_eq!(
             library.open_name(),
             Some("Gamma"),
             "a gone entry opens nothing"
+        );
+        // Two files claim Gamma's id (a copy): the link opens the file it was drawn for, and a
+        // link to a file that is no longer that entry's opens nothing.
+        let mut copy = notes(&["Gamma copy"]).remove(0);
+        if let Some(entry) = copy.entry.as_mut() {
+            entry.id = gamma;
+        }
+        let copy_path = path(&copy);
+        let mut loaded = library.loaded.take().unwrap();
+        loaded.notes.insert(0, copy);
+        library.loaded = Some(loaded);
+        library.selected = None;
+        library.open_link_to(gamma, &gamma_path);
+        assert_eq!(
+            library.open_name(),
+            Some("Gamma"),
+            "the file the link was drawn for"
+        );
+        library.open_link_to(gamma, &copy_path);
+        assert_eq!(
+            library.open_name(),
+            Some("Gamma copy"),
+            "the copy by its own file"
+        );
+        library.open_link_to(gamma, "Renamed.md");
+        assert_eq!(
+            library.open_name(),
+            Some("Gamma copy"),
+            "a file that is no longer the entry's opens nothing"
         );
     }
 

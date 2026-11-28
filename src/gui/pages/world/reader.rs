@@ -396,17 +396,19 @@ fn entry_text(
 ) -> AnyElement {
     let id = item.entry.id;
     // The entry by its id, at its place in the notes at the press.
-    let go = cx.listener(move |root: &mut SplatRoot, to: &Uuid, _, cx| {
-        if let Some((_, index)) = super::world(root)
-            && let Some(to) = index.position(*to)
-        {
-            let reader = host.reader(root);
-            if let Some(nav) = reader.go_to(to) {
-                host.take_nav(root, nav, &index);
+    let go = cx.listener(
+        move |root: &mut SplatRoot, to: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+            if let Some((_, index)) = super::world(root)
+                && let Some(to) = to.place_in(&index)
+            {
+                let reader = host.reader(root);
+                if let Some(nav) = reader.go_to(to) {
+                    host.take_nav(root, nav, &index);
+                }
             }
-        }
-        cx.notify();
-    });
+            cx.notify();
+        },
+    );
     let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
         if let Some((_, index)) = super::world(root)
             && let Some(position) = index.position(id)
@@ -432,7 +434,7 @@ fn entry_text(
     )
     .empty_value_block(empty_value_block)
     .related(related)
-    .on_open(move |id, window, cx| go(&id, window, cx))
+    .on_open(move |link, window, cx| go(link, window, cx))
     .on_note(follow)
     .jump_in(scroll)
     .into_any_element()

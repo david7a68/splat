@@ -592,7 +592,7 @@ impl SpellLinks<'_> {
                 line = line.child(
                     kit::Link::new(parts::child(&out.id, format!("spell-link-{at}")), name)
                         .on_click(move |_, window, cx| {
-                            if let (Some(on_open), Some(id)) = (&on_open, id) {
+                            if let (Some(on_open), Some(id)) = (&on_open, &id) {
                                 on_open(id, window, cx);
                             }
                         }),

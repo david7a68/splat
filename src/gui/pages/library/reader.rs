@@ -449,13 +449,22 @@ fn entry(
         let mut line = div().flex().flex_row().flex_wrap().gap(S);
         for (at, words) in &view.link_choices {
             let at = *at;
+            // The choice's entry by its id and file, found at the press.
+            let chosen = root
+                .app
+                .library
+                .links()
+                .and_then(|links| links.entry(at))
+                .map(|entry| (entry.id, entry.path.clone()));
             line = line.child(
                 kit::link(
                     ElementId::Name(format!("library-link-choice-{at}").into()),
                     words.clone(),
                 )
                 .on_click(cx.listener(move |root, _, _, cx| {
-                    root.app.library.open_link(at);
+                    if let Some((id, path)) = &chosen {
+                        root.app.library.open_link_to(*id, path);
+                    }
                     cx.notify();
                 })),
             );
@@ -509,10 +518,12 @@ fn read_body(
     for (at, item) in view.notices.iter().enumerate() {
         head = head.child(notice(at, item, cx));
     }
-    let open = cx.listener(|root, id: &uuid::Uuid, _, cx| {
-        root.app.library.open_link_to(*id);
-        cx.notify();
-    });
+    let open = cx.listener(
+        |root, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+            root.app.library.open_link_to(link.id, &link.path);
+            cx.notify();
+        },
+    );
     let follow = follow_note(index, view, cx);
     let reader = EntryView::new(
         ElementId::Name(format!("library-body-{}", view.note).into()),
@@ -531,7 +542,7 @@ fn read_body(
     .wide_tables()
     // The Library draws no value block above the entry.
     .empty_value_block(false)
-    .on_open(move |id, window, cx| open(&id, window, cx))
+    .on_open(move |link, window, cx| open(link, window, cx))
     .on_note(follow)
     .jump_in(&root.pages.library.reader_scroll);
     let reader = match root.app.library.links() {

@@ -42,7 +42,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// A followed link's entry, by its id (`EntryView::on_open`).
-pub type OnOpen = Rc<dyn Fn(uuid::Uuid, &mut Window, &mut App)>;
+pub type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
+
+/// The entry a followed link names, as the view was built: its id and its file. A host opens
+/// the entry with that id only while it is still that file (a reload moves places, and two files
+/// can claim one id), and opens nothing when it is gone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntryLink {
+    pub id: uuid::Uuid,
+    pub path: String,
+}
+
+impl EntryLink {
+    /// The entry's place in `index` now, when it is still the same file.
+    pub fn place_in(&self, index: &crate::lookup::ContentIndex) -> Option<usize> {
+        let at = index.position(self.id)?;
+        (index.items[at].entry.path == self.path).then_some(at)
+    }
+}
 
 /// A pressed note link in the entry's words, with the note it names.
 pub type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -174,7 +191,7 @@ impl EntryView {
     /// (and a gone entry opens nothing).
     pub fn on_open(
         mut self,
-        handler: impl Fn(uuid::Uuid, &mut Window, &mut App) + 'static,
+        handler: impl Fn(&EntryLink, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_open = Some(Rc::new(handler));
         self
@@ -318,8 +335,11 @@ impl Out<'_> {
     }
 
     /// The id of the entry at `place` in the links.
-    pub fn entry_id(&self, place: usize) -> Option<uuid::Uuid> {
-        self.links.entry(place).map(|entry| entry.id)
+    pub fn entry_id(&self, place: usize) -> Option<EntryLink> {
+        self.links.entry(place).map(|entry| EntryLink {
+            id: entry.id,
+            path: entry.path.clone(),
+        })
     }
 
     /// A link that opens the entry at `target` in the links (by its id, at the press).
@@ -327,7 +347,7 @@ impl Out<'_> {
         let on_open = self.on_open.clone();
         let id = self.entry_id(target);
         kit::Link::new(parts::child(&self.id, name), words).on_click(move |_, window, cx| {
-            if let (Some(on_open), Some(id)) = (&on_open, id) {
+            if let (Some(on_open), Some(id)) = (&on_open, &id) {
                 on_open(id, window, cx);
             }
         })

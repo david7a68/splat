@@ -92,17 +92,19 @@ fn without_campaign(
     let item = &index.items[position];
     let id = item.entry.id;
     // The entry by its id, in the index at the press.
-    let open = cx.listener(|root: &mut SplatRoot, id: &uuid::Uuid, _, cx| {
-        let at = root
-            .app
-            .lookup
-            .index()
-            .and_then(|index| index.position(*id));
-        if let Some(nav) = at.and_then(|at| root.app.lookup.reader.go_to(at)) {
-            root.app.lookup.follow_nav(nav);
-        }
-        cx.notify();
-    });
+    let open = cx.listener(
+        |root: &mut SplatRoot, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+            let at = root
+                .app
+                .lookup
+                .index()
+                .and_then(|index| link.place_in(&index));
+            if let Some(nav) = at.and_then(|at| root.app.lookup.reader.go_to(at)) {
+                root.app.lookup.follow_nav(nav);
+            }
+            cx.notify();
+        },
+    );
     let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
         let SplatRoot { app, ctx, .. } = root;
         app.lookup.open_note_link(note, Some(id), ctx);
@@ -120,7 +122,7 @@ fn without_campaign(
         },
         crate::gui::pages::reader::entry::index_links(index.clone()),
     )
-    .on_open(move |id, window, cx| open(&id, window, cx))
+    .on_open(move |link, window, cx| open(link, window, cx))
     .on_note(follow)
     .jump_in(&root.pages.lookup.jump.scroll(id));
     kit::Pane::new(("lookup-entry", id.as_u128() as u64))

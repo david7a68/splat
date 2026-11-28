@@ -87,7 +87,7 @@ fn show_entries(
                             source,
                             links,
                         )
-                        .on_open(move |id, _, _| opened.set(Some(id))),
+                        .on_open(move |link, _, _| opened.set(Some(link.id))),
                     )
                     .children(also.as_ref().map(|also| {
                         EntryView::new(
@@ -520,4 +520,46 @@ fn the_reader_hides_storage_and_machine_lines() {
             }
         }
     }
+}
+
+/// A followed entry link opens its entry by id and file in the index at the press (World,
+/// Lookup and the Run use `EntryLink::place_in`): after a reload that deleted a note before it,
+/// the same note; a note whose file is no longer the link's, nothing.
+#[test]
+fn an_entry_link_finds_its_entry_by_id_and_file() {
+    use crate::lookup::ContentIndex;
+    let dir = tempfile::tempdir().unwrap();
+    let campaign = crate::persistence::Campaign {
+        id: uuid::Uuid::new_v4(),
+        name: "Sample".into(),
+        path: dir.path().into(),
+        dndbeyond_campaign_id: None,
+        dndbeyond_campaign_name: None,
+    };
+    for name in ["Amber Gate", "Cinder Well"] {
+        crate::world::create_entry(&campaign, name, "location").unwrap();
+    }
+    let drawn = ContentIndex::load(&[], Some(&campaign)).unwrap();
+    let named = |index: &ContentIndex, name: &str| {
+        index
+            .items
+            .iter()
+            .position(|item| item.entry.name == name)
+            .expect(name)
+    };
+    let cinder = &drawn.items[named(&drawn, "Cinder Well")].entry;
+    let link = super::EntryLink {
+        id: cinder.id,
+        path: cinder.path.clone(),
+    };
+    let amber = &drawn.items[named(&drawn, "Amber Gate")].entry;
+    std::fs::remove_file(dir.path().join(&amber.path)).unwrap();
+    let now = ContentIndex::load(&[], Some(&campaign)).unwrap();
+    let at = link.place_in(&now).expect("the same note");
+    assert_eq!(now.items[at].entry.name, "Cinder Well");
+    let moved = super::EntryLink {
+        path: "Locations/Elsewhere.md".into(),
+        ..link
+    };
+    assert_eq!(moved.place_in(&now), None, "another file opens nothing");
 }

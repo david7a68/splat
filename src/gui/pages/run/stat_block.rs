@@ -69,20 +69,24 @@ pub(super) fn render(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> An
     )
     .run(values)
     .on_open({
-        let open = cx.listener(|root: &mut SplatRoot, id: &uuid::Uuid, _, cx| {
-            // A followed related, feature or spell link opens in Lookup beside the run: the
-            // entry by its id, at its place in Lookup's index now.
-            let at = root
-                .app
-                .lookup
-                .index()
-                .and_then(|index| index.position(*id));
-            if let (Some(at), Some(run)) = (at, root.app.encounters.run_mut()) {
-                run.lookup_request = Some(at);
-            }
-            cx.notify();
-        });
-        move |id, window, cx| open(&id, window, cx)
+        let open = cx.listener(
+            |root: &mut SplatRoot, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+                // A followed related, feature or spell link opens in Lookup beside the run, at
+                // the press: the entry by its id and file, at its place in Lookup's index now (a
+                // queued place could meet a newer index).
+                let at = root
+                    .app
+                    .lookup
+                    .index()
+                    .and_then(|index| link.place_in(&index));
+                if let Some(at) = at {
+                    root.app.notes_give_way();
+                    root.app.lookup.open_position(at);
+                }
+                cx.notify();
+            },
+        );
+        move |link, window, cx| open(link, window, cx)
     });
     column
         .child(RunReader {

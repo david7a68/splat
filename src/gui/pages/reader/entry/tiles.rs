@@ -27,7 +27,7 @@ pub enum Press {
         occurrence: Option<SpellOccurrence>,
     },
     /// Open this entry (its id, from the reader's links as the view was built).
-    Open(Option<uuid::Uuid>),
+    Open(Option<super::EntryLink>),
 }
 
 /// A row of tiles and what is under them, then `S`. `chips` are the rolled tiles' actions, which
@@ -222,7 +222,7 @@ fn tile(
             }
             Press::Open(id) => {
                 if let (Some(on_open), Some(id)) = (&on_open, id) {
-                    on_open(*id, window, cx);
+                    on_open(id, window, cx);
                 }
             }
         });
