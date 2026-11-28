@@ -6,14 +6,11 @@
 //! markup (`##`, `**`, a link's target, comments) faint, link words in the accent, and a rule under
 //! each section heading.
 //!
-//! A `splat:` mark that Splat wrote (a travel check) folds to a faint `⋯` while the caret and the
-//! selection are off its line, as egui's did (closure FE9): the mark is one inline token of the
-//! editor, so the caret steps over it as one unit and its letters stay in the text. On the
-//! caret's line it shows in full, faint, as all markup is.
-//!
 //! What GPUI's editor cannot do, and what it does in its place: one editor lays out one font size
-//! and one family (a decoration sets only colour, weight, slant, fill and lines), so a title or
-//! section heading keeps the prose size and is bold, and code keeps the prose face.
+//! and one family, so a title or section heading keeps the prose size and is bold, and code
+//! keeps the prose face. A `splat:` mark stays in full, faint, as all markup is: folding it needs
+//! an editor that can hide text, which gpui-component's cannot do safely (its inline tokens
+//! change what the caret, the input method and extra carets step over).
 use crate::gui::theme::{Type, colors};
 use crate::markdown_view::LinkTarget;
 use gpui::{HighlightStyle, StrikethroughStyle, px};
@@ -22,44 +19,10 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use splat_content_ui::markdown_source::{Role, source_looks};
 use std::ops::Range;
 
-/// A source's decorations, the byte where each section heading ends, and the `splat:` marks
-/// that fold.
+/// A source's decorations and the byte where each section heading ends.
 pub(crate) struct SourceStyle {
     pub(crate) decorations: Vec<TextDecoration>,
     pub(crate) rules: Vec<usize>,
-    pub(crate) folds: Vec<Range<usize>>,
-}
-
-/// The glyph a folded `splat:` mark shows, in the icon face (egui's `FOLD_MARK`).
-pub(crate) const FOLD_MARK: &str = crate::gui::icons::EXPAND;
-
-/// The id of a folded mark's inline token.
-pub(crate) const FOLD_TOKEN: &str = "splat-mark";
-
-/// The bytes of the lines that hold `selection` in `text`: from the start of the first line to
-/// the end of the last, its line break left out. A mark there stays open (egui's `caret_lines`).
-pub(crate) fn caret_lines(text: &str, selection: Range<usize>) -> Range<usize> {
-    let (first, last) = (
-        selection.start.min(text.len()),
-        selection.end.min(text.len()),
-    );
-    let start = text
-        .get(..first)
-        .and_then(|before| before.rfind('\n'))
-        .map_or(0, |at| at + 1);
-    let end = text
-        .get(last..)
-        .and_then(|after| after.find('\n'))
-        .map_or(text.len(), |at| last + at);
-    start..end
-}
-
-/// The indices of the marks of `folds` (in order) on the bytes `lines`: those that stay open on
-/// the caret's lines. Two binary searches.
-pub(crate) fn open_marks(folds: &[Range<usize>], lines: &Range<usize>) -> Range<usize> {
-    let first = folds.partition_point(|fold| fold.end < lines.start);
-    let last = folds.partition_point(|fold| fold.start <= lines.end);
-    first..last.max(first)
 }
 
 const OPTIONS: Options = Options::ENABLE_TABLES
@@ -104,17 +67,6 @@ pub(crate) fn link_at(text: &str, at: usize) -> Option<LinkTarget> {
 pub(crate) fn style(text: &str) -> SourceStyle {
     let c = colors();
     let (runs, rules) = source_looks(text);
-    // A mark's folded runs, joined: one token each.
-    let mut folds: Vec<Range<usize>> = Vec::new();
-    for (range, _) in runs
-        .iter()
-        .filter(|(range, look)| look.folded && !range.is_empty())
-    {
-        match folds.last_mut() {
-            Some(last) if last.end == range.start => last.end = range.end,
-            _ => folds.push(range.clone()),
-        }
-    }
     let decorations = runs
         .iter()
         .filter(|(range, _)| !range.is_empty())
@@ -151,11 +103,7 @@ pub(crate) fn style(text: &str) -> SourceStyle {
             (style != HighlightStyle::default()).then(|| TextDecoration::new(range.clone(), style))
         })
         .collect();
-    SourceStyle {
-        decorations,
-        rules,
-        folds,
-    }
+    SourceStyle { decorations, rules }
 }
 
 #[cfg(test)]
@@ -203,6 +151,12 @@ mod tests {
             "a link's words"
         );
         assert_eq!(look_at(&style, text, " words,"), HighlightStyle::default());
+        // A `splat:` mark that Splat wrote shows raw, faint as markup is (no fold).
+        let marked = "Road.\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n";
+        assert_eq!(
+            look_at(&super::style(marked), marked, "journey").color,
+            Some(c.faint)
+        );
         // One rule, under `## Tonight` (a title has none, as in the Reader).
         assert_eq!(style.rules, vec![text.find("\n\nThe").unwrap()]);
     }
