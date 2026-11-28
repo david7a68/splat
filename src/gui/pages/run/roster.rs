@@ -225,7 +225,7 @@ pub(super) struct PlanCache(Option<(u64, Plan)>);
 
 #[cfg(test)]
 thread_local! {
-    /// How many plans were fitted (a test of the cache).
+    /// How many plans were fitted, counted in `plan` itself (a test of the cache).
     pub(super) static PLANS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -245,8 +245,6 @@ pub(super) fn plan_cached(
     {
         return plan.clone();
     }
-    #[cfg(test)]
-    PLANS_MADE.with(|made| made.set(made.get() + 1));
     let plan = plan(run, order, width, room, spare, window);
     cache.0 = Some((key, plan.clone()));
     plan
@@ -296,6 +294,9 @@ pub(super) fn plan(
     spare: Spare,
     window: &Window,
 ) -> Plan {
+    // Counted where the fit runs, so a caller that fits without the cache is seen too.
+    #[cfg(test)]
+    PLANS_MADE.with(|made| made.set(made.get() + 1));
     let count = order.len();
     let mut scale = RunScale::fit(room, width, count);
     let total = |rows: &[RowPlan]| -> f32 { rows.iter().map(|row| row.height).sum() };
