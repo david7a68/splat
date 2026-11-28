@@ -614,6 +614,14 @@ impl Reader {
             .is_some_and(|draft| draft.campaign == campaign.id)
     }
 
+    /// This campaign's form of the note has changes to save: what its `Save changes` and
+    /// Ctrl+S both need (a clean form's Save says `No changes to save.`).
+    pub fn form_dirty(&self, id: Uuid, campaign: &Campaign) -> bool {
+        self.edits
+            .get(&id)
+            .is_some_and(|draft| draft.campaign == campaign.id && draft.dirty())
+    }
+
     /// An edit form with changes, or a Log line with typed words, that is not saved.
     pub fn has_unsaved_edits(&self) -> bool {
         self.edits.values().any(EditDraft::dirty) || self.typed_log_lines().next().is_some()

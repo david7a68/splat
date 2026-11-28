@@ -506,6 +506,9 @@ fn world_edit_round_trip() {
         shell.read(|root| root.app.world_page.reader.editing(faction, &campaign))
     };
     assert!(editing(&mut shell));
+    // Ctrl+S on a clean form saves nothing and keeps it open, as its disabled Save does.
+    shell.press("ctrl-s");
+    assert!(editing(&mut shell), "Ctrl+S keeps a clean form open");
     shell.click("Status");
     shell.type_text("ready");
     shell.capture("world-edit-round-trip__04-world-edit-without-run__1200x800");
