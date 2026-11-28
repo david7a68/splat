@@ -879,6 +879,10 @@ fn session_carry_over_offered() {
             ),
     );
     shell.update(|root, _, _| root.app.sessions.flush());
+    // Read finds the embedded notes through Lookup's index, a background read: wait on its
+    // result, not a clock.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
     shell.click("id:session-read-toggle");
     let names = crate::gui::kit::probe::names();
     assert!(
