@@ -3081,4 +3081,400 @@ mod tests {
         assert!(holds_words(&package, &normalized("A 'slim' wand")));
         assert!(!holds_words(&package, &normalized("A 'slim' wan")));
     }
+
+    /// The fault sweep: Apply stopped at every write in turn, by an I/O error or by death.
+    mod sweep {
+        use super::super::super::disk::faults::{self, Kind};
+        use super::*;
+
+
+        /// A sheet that carries these items: (definition id, name, words).
+        fn character(id: u64, name: &str, items: &[(u64, &str, &str)]) -> EntitySnapshot {
+            let abilities: Vec<_> = ["str", "dex", "con", "int", "wis", "cha"]
+                .iter()
+                .map(|name| json!({"name": name, "score": 14, "modifier": 2, "save": 4}))
+                .collect();
+            let skills: Vec<_> = [
+                "Athletics", "Acrobatics", "Sleight of Hand", "Stealth", "Arcana", "History",
+                "Investigation", "Nature", "Religion", "Animal Handling", "Insight", "Medicine",
+                "Perception", "Survival", "Deception", "Intimidation", "Performance", "Persuasion",
+            ]
+                .iter()
+                .map(|name| json!({"name": name, "modifier": 2, "isProficient": false, "isExpert": false, "isHalfProficient": false, "isAdvantage": false, "isDisadvantage": false}))
+                .collect();
+            let inventory: Vec<_> = items
+                .iter()
+                .enumerate()
+                .map(|(at, (item, name, _))| json!({"id": 100 + at, "quantity": 1, "equipped": false, "definition": {"id": item, "entityTypeId": 9, "name": name}}))
+                .collect();
+            let mut record = EntitySnapshot::from_beyond(
+                json!({"id": id, "name": name, "campaign": {"id": 456}, "race": {"sizeId": 3, "creatureTypeId": 11}, "classes": [], "inventory": inventory}),
+                json!({"characterId": id, "name": name, "campaign": {"id": 456}, "level": 1, "armorClass": 12, "proficiencyBonus": 2, "initiativeBonus": 1, "passivePerception": 10, "passiveInsight": 10, "passiveInvestigation": 10, "abilities": abilities, "skills": skills, "hitPointInfo": {"maximum": 8, "current": 8, "temp": 0}, "deathSaveInfo": {"successCount": 0, "failCount": 0}, "speeds": [{"name": "Walking", "distance": 30}], "race": {"name": "Goblin"}, "classes": [], "attacks": [], "castingInfo": {"saveDcs": []}, "inspiration": false}),
+                "456",
+                &id.to_string(),
+                10,
+                11,
+            )
+            .unwrap();
+            for item in &mut record.inventory {
+                let (id, _, words) = items
+                    .iter()
+                    .find(|(id, ..)| item.definition["id"] == json!(id))
+                    .unwrap();
+                item.definition["description"] = json!(format!("<p>{words}</p>"));
+                item.definition["definitionKey"] = json!(format!("1:{id}"));
+            }
+            record
+        }
+        const WAND_ITEM: (u64, &str, &str) = (8, "Wand", WORDS);
+        const STAFF_ITEM: (u64, &str, &str) =
+            (9, "Staff", "A tall staff of pale ash, carved with runes along its length.");
+        const ORB_ITEM: (u64, &str, &str) =
+            (5, "Orb", "A glass orb that holds a slow swirl of grey smoke inside it.");
+        const LAMP_ITEM: (u64, &str, &str) =
+            (6, "Lamp", "A small brass lamp whose flame burns blue and gives no heat.");
+
+        /// One folder: `campaign`, the package `package` (enabled at Apply) and `package-20`
+        /// (enabled only before). Sheets A and B, and every kind of choice in one review.
+        fn fixture(root: &Path) -> [EntitySnapshot; 2] {
+            let campaign = root.join("campaign");
+            fs::create_dir_all(&campaign).unwrap();
+            package(root);
+            let (other, other_folder) =
+                second_package(root, 20, "splat_dndbeyond_ids:\n- item:1:9\n");
+            let before = Destinations::new(
+                CAMPAIGN,
+                vec![EnabledPackage {
+                    id: other,
+                    name: "Other".into(),
+                    path: other_folder,
+                    only: None,
+                }],
+            );
+            // A carries the wand (to a package note), the staff (back to the campaign) and the
+            // lamp (left unticked); B carries the wand and the orb (removed with its route).
+            let a = character(201, "Ash", &[WAND_ITEM, STAFF_ITEM, LAMP_ITEM]);
+            let b = character(202, "Birch", &[WAND_ITEM, ORB_ITEM]);
+            a.save_campaign_copy_to(&campaign, &before).unwrap();
+            b.save_campaign_copy_to(&campaign, &before).unwrap();
+            let a = character(201, "Ash", &[WAND_ITEM, STAFF_ITEM]);
+            let b = character(202, "Birch", &[WAND_ITEM]);
+            a.save_campaign_copy_to(&campaign, &before).unwrap();
+            b.save_campaign_copy_to(&campaign, &before).unwrap();
+            // A note that no route knows.
+            let generated = crate::content::formats::fixture(
+                "Fixture.md",
+                &format!("splat_id: {}\nsplat_kind: item\nsplat_name: Stray\nsplat_item:\n  category: gear\n", Uuid::from_u128(300)),
+                "\n# Stray\n",
+            )
+            .unwrap();
+            fs::write(
+                campaign.join(FOLDER).join("Items/Stray.md"),
+                super::super::super::campaign::stamped(
+                    &generated,
+                    super::super::super::campaign::PERSONAL_NOTES,
+                ),
+            )
+            .unwrap();
+            [a, b]
+        }
+        fn destinations(root: &Path) -> Destinations {
+            enabled(&root.join("package"))
+        }
+        fn copy(from: &Path, to: &Path) {
+            for (relative, bytes) in tree(from) {
+                let path = to.join(relative);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, bytes).unwrap();
+            }
+        }
+        /// The choices of the review: all but the lamp's removal.
+        fn ticked(proposals: &[Proposal]) -> Vec<Proposal> {
+            proposals
+                .iter()
+                .filter(|p| p.blocked.is_none() && !is_lamp(p))
+                .cloned()
+                .collect()
+        }
+        fn is_lamp(proposal: &Proposal) -> bool {
+            proposal.name == "Lamp"
+        }
+        /// The archived bytes, by the note path they came from.
+        fn archives(files: &BTreeMap<String, Vec<u8>>) -> BTreeSet<(String, Vec<u8>)> {
+            files
+                .iter()
+                .filter_map(|(path, bytes)| {
+                    let (note, _) = path.split_once(".md.splat-archive")?;
+                    Some((format!("{note}.md"), bytes.clone()))
+                })
+                .collect()
+        }
+        fn notes(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+            files
+                .iter()
+                .filter(|(path, _)| path.ends_with(".md"))
+                .map(|(path, bytes)| (path.clone(), bytes.clone()))
+                .collect()
+        }
+
+        /// S1: every sheet parses, and every id it requires is a note that exists.
+        fn s1(root: &Path, at: &str) {
+            let mut ids = BTreeSet::new();
+            for folder in ["campaign", "package", "package-20"] {
+                let (entries, _) = crate::content::read_directory(&root.join(folder)).unwrap();
+                ids.extend(entries.iter().map(|entry| entry.id));
+            }
+            let (entries, errors) =
+                crate::content::read_directory(&root.join("campaign")).unwrap();
+            assert!(errors.is_empty(), "{at}: S1 {errors:?}");
+            for sheet in entries.iter().filter(|entry| entry.kind == "creature") {
+                for reference in crate::content::required_references(sheet).unwrap() {
+                    if let Reference::Id(id) = reference {
+                        assert!(ids.contains(&id), "{at}: S1 {} needs {id}", sheet.name);
+                    }
+                }
+            }
+        }
+        /// S2: the check works; nothing but a Finish row for what a record names; the unticked
+        /// row is still there.
+        fn s2(root: &Path, records: &[EntitySnapshot], lamp: &Proposal, at: &str) {
+            let campaign = root.join("campaign");
+            let proposals = check(&campaign, &destinations(root), records)
+                .unwrap_or_else(|e| panic!("{at}: S2 {e}"));
+            let manifest = Manifest::read(&campaign).unwrap();
+            for (key, moving) in &manifest.moves {
+                assert!(
+                    proposals
+                        .iter()
+                        .any(|p| &p.key == key && matches!(p.change, Move::Finish { .. })),
+                    "{at}: S2 no Finish row for {key}"
+                );
+                let new_id = manifest.routes.get(key).map(|route| route.id);
+                for proposal in proposals.iter().filter(|p| p.op != Op::Finish) {
+                    let (keys, ids, paths): (Vec<&str>, Vec<Uuid>, Vec<&str>) = match &proposal.op {
+                        Op::ToPackage { from, note, .. } => (
+                            vec![proposal.key.as_str(), from.key.as_str()],
+                            vec![from.id],
+                            note.iter().map(|n| n.path.as_str()).collect(),
+                        ),
+                        Op::ToCampaign { from, .. } => {
+                            (vec![from.key.as_str()], vec![from.id], vec![])
+                        }
+                        Op::Forget { route, note } => (
+                            route.iter().map(|r| r.key.as_str()).collect(),
+                            route
+                                .iter()
+                                .map(|r| r.id)
+                                .chain(note.iter().map(|n| n.id))
+                                .collect(),
+                            note.iter()
+                                .map(|n| n.path.trim_end_matches(HOLDING_SUFFIX))
+                                .collect(),
+                        ),
+                        Op::Finish => unreachable!(),
+                    };
+                    let named = keys.iter().any(|k| *k == key || *k == moving.from_key)
+                        || ids.iter().any(|id| *id == moving.from_id || Some(*id) == new_id)
+                        || paths.iter().any(|p| Some(*p) == moving.note.as_deref());
+                    assert!(!named, "{at}: S2 {proposal:?} works against the record {key}");
+                }
+            }
+            assert!(
+                proposals.contains(lamp),
+                "{at}: S2 the unticked row changed: {proposals:?}"
+            );
+        }
+        /// S3: no bytes are lost. A file that left its path has its bytes in an archive: a
+        /// holding file alone does not count (I5).
+        fn s3(
+            before: &BTreeMap<String, Vec<u8>>,
+            goal: &BTreeMap<String, Vec<u8>>,
+            now: &BTreeMap<String, Vec<u8>>,
+            at: &str,
+        ) {
+            let kept = archives(now);
+            for (path, bytes) in before {
+                if path.ends_with("Campaign Package/Package.md") {
+                    continue; // S5 and S2 hold the manifest to account.
+                }
+                match now.get(path) {
+                    Some(now) => assert!(
+                        now == bytes || goal.get(path) == Some(now),
+                        "{at}: S3 {path} holds bytes that are neither old nor the goal's"
+                    ),
+                    None => assert!(
+                        kept.contains(&(path.clone(), bytes.clone())),
+                        "{at}: S3 {path} is gone and its bytes are in no archive"
+                    ),
+                }
+            }
+        }
+        /// S4: every line agrees with the disk.
+        fn s4(
+            root: &Path,
+            applied: &Applied,
+            before: &BTreeMap<String, Vec<u8>>,
+            routes_before: &BTreeMap<String, Route>,
+            at: &str,
+        ) {
+            let campaign = root.join("campaign");
+            let manifest = Manifest::read(&campaign).unwrap();
+            for line in &applied.lines {
+                let key = &line.proposal.key;
+                match &line.outcome {
+                    Outcome::Moved { .. } => assert!(
+                        !manifest.moves.contains_key(key),
+                        "{at}: S4 {key} moved and still has its record"
+                    ),
+                    Outcome::Unfinished { .. } => assert!(
+                        manifest.moves.contains_key(key),
+                        "{at}: S4 {key} is unfinished with no record"
+                    ),
+                    Outcome::Removed { archived } => {
+                        let Op::Forget { route, note } = &line.proposal.op else {
+                            panic!("{at}: S4 a removal of a move");
+                        };
+                        if let Some(route) = route {
+                            assert!(!manifest.routes.contains_key(&route.key), "{at}: S4 {key}");
+                        }
+                        if let Some(note) = note {
+                            let path = note.path.trim_end_matches(HOLDING_SUFFIX).to_owned();
+                            assert!(!campaign.join(&path).exists(), "{at}: S4 {path} stays");
+                            let archive = archived.as_ref().unwrap();
+                            let bytes = &before[&format!("campaign/{}", note.path)];
+                            assert_eq!(&fs::read(archive).unwrap(), bytes, "{at}: S4 {key}");
+                        }
+                    }
+                    Outcome::Stale | Outcome::NotDone { .. } => {
+                        let keys: Vec<&String> = match &line.proposal.op {
+                            Op::ToPackage { from, .. } => vec![key, &from.key],
+                            Op::ToCampaign { from, .. } => vec![&from.key],
+                            Op::Forget { route, .. } => route.iter().map(|r| &r.key).collect(),
+                            Op::Finish => vec![],
+                        };
+                        for key in keys {
+                            assert_eq!(
+                                manifest.routes.get(key),
+                                routes_before.get(key),
+                                "{at}: S4 {key} changed its route and says it did not"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn apply_stopped_at_any_write_keeps_the_invariants_and_finishes() {
+            let fixture_root = tempfile::tempdir().unwrap();
+            let records = fixture(fixture_root.path());
+            let before = tree(fixture_root.path());
+            let run = |root: &Path| {
+                copy(fixture_root.path(), root);
+                let campaign = root.join("campaign");
+                let proposals = check(&campaign, &destinations(root), &records).unwrap();
+                let lamp = proposals.iter().find(|p| is_lamp(p)).unwrap().clone();
+                (ticked(&proposals), lamp)
+            };
+            // The goal: one Apply with no fault.
+            let goal_root = tempfile::tempdir().unwrap();
+            let (reviewed, _) = run(goal_root.path());
+            let kinds: BTreeSet<_> = reviewed
+                .iter()
+                .map(|p| match &p.op {
+                    Op::ToPackage { .. } => "to package",
+                    Op::ToCampaign { .. } => "to campaign",
+                    Op::Forget { route: Some(_), .. } => "routed removal",
+                    Op::Forget { route: None, .. } => "unrouted removal",
+                    Op::Finish => "finish",
+                })
+                .collect();
+            assert_eq!(
+                kinds.into_iter().collect::<Vec<_>>(),
+                ["routed removal", "to campaign", "to package", "unrouted removal"]
+            );
+            let applied = apply(
+                &goal_root.path().join("campaign"),
+                &destinations(goal_root.path()),
+                &records,
+                &reviewed,
+            );
+            assert_eq!(applied.done(), 4, "{applied:?}");
+            let goal = tree(goal_root.path());
+            let routes_before = Manifest::read(&fixture_root.path().join("campaign"))
+                .unwrap()
+                .routes;
+            let mut visited = BTreeMap::new();
+            // What the faulted runs left, so that no check above passes on nothing.
+            let (mut with_records, mut unfinished, mut not_done) = (0, 0, 0);
+            for kind in [Kind::Error, Kind::Panic] {
+                for n in 0.. {
+                    let root = tempfile::tempdir().unwrap();
+                    let (reviewed, lamp) = run(root.path());
+                    let campaign = root.path().join("campaign");
+                    faults::arm(n, kind);
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        apply(&campaign, &destinations(root.path()), &records, &reviewed)
+                    }));
+                    let seen = faults::disarm();
+                    let at = format!("{kind:?} at fault point {n}");
+                    match (&result, kind) {
+                        (Err(payload), Kind::Panic) => {
+                            assert!(payload.is::<faults::Died>(), "{at}: a real panic")
+                        }
+                        (Err(_), Kind::Error) => panic!("{at}: Apply panicked"),
+                        _ => {}
+                    }
+                    let now = tree(root.path());
+                    with_records +=
+                        usize::from(!Manifest::read(&campaign).unwrap().moves.is_empty());
+                    if let Ok(applied) = &result {
+                        for line in &applied.lines {
+                            unfinished += usize::from(matches!(line.outcome, Outcome::Unfinished { .. }));
+                            not_done += usize::from(matches!(line.outcome, Outcome::NotDone { .. }));
+                        }
+                    }
+                    s1(root.path(), &at);
+                    s2(root.path(), &records, &lamp, &at);
+                    s3(&before, &goal, &now, &at);
+                    if let Ok(applied) = &result
+                        && kind == Kind::Error
+                    {
+                        s4(root.path(), applied, &before, &routes_before, &at);
+                    }
+                    // S5: check and Apply again, with no fault, until nothing is left.
+                    for _ in 0..3 {
+                        let proposals =
+                            check(&campaign, &destinations(root.path()), &records).unwrap();
+                        let again = ticked(&proposals);
+                        if again.is_empty() {
+                            break;
+                        }
+                        apply(&campaign, &destinations(root.path()), &records, &again);
+                    }
+                    let end = tree(root.path());
+                    assert_eq!(notes(&end), notes(&goal), "{at}: S5 the notes differ");
+                    assert!(
+                        !end.keys().any(|path| path.ends_with(HOLDING_SUFFIX)),
+                        "{at}: S5 a holding file is left"
+                    );
+                    assert_eq!(archives(&end), archives(&goal), "{at}: S5 the archives differ");
+                    assert!(
+                        Manifest::read(&campaign).unwrap().moves.is_empty(),
+                        "{at}: S5 a record is left"
+                    );
+                    if seen <= n {
+                        visited.insert(kind, n);
+                        break;
+                    }
+                }
+            }
+            eprintln!(
+                "fault points visited: {visited:?}; runs left with a record: {with_records}; \
+                 unfinished lines: {unfinished}; lines not done: {not_done}"
+            );
+            assert!(with_records > 0 && unfinished > 0 && not_done > 0);
+            assert!(visited[&Kind::Error] > 10 && visited[&Kind::Panic] > 10, "{visited:?}");
+        }
+    }
 }

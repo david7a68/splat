@@ -55,7 +55,7 @@ fn point() -> io::Result<()> {
 pub(super) mod faults {
     use std::cell::Cell;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub enum Kind {
         /// The write returns an I/O error.
         Error,
