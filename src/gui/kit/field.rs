@@ -43,7 +43,8 @@ pub struct FieldState<S: 'static> {
     /// Where each section heading of the source ends (its rule goes under that line).
     rules: Rc<Vec<usize>>,
     /// A link that Ctrl+press found under the pointer, followed if the release is a click there.
-    /// The words changing, focus leaving and the pointer moving past `CLICK_SLOP` drop it.
+    /// The words changing, focus leaving, and the pointer moving past `CLICK_SLOP` or out of the
+    /// editor drop it (`press_watch`).
     pressed: Option<(gpui::Point<gpui::Pixels>, super::markdown::LinkTarget)>,
     /// The field has taken the caller's words once (`follow`).
     shown: bool,
@@ -742,49 +743,30 @@ impl RenderOnce for TextEditor {
         }
         if let Some(links) = self.links.clone() {
             // egui's `pressed_note_link`: a completed click with Ctrl (Cmd) held. The press finds
-            // the link before the caret's move can open a mark and move the words; the release
-            // follows it only where it was pressed, with no selection made (not the end of a drag).
+            // the link; the release follows it only if the pointer never went past `CLICK_SLOP` from
+            // the press nor left the editor (`press_watch` sees every move in the window). The
+            // click limit is a distance, not a change of character: a press that moves 1 px over a
+            // letter's edge is still a click.
             let (down, up) = (state.clone(), state.clone());
-            let (down_input, up_input) = (input.clone(), input.clone());
+            let down_input = input.clone();
             frame = frame
+                .relative()
+                .child(press_watch(state.clone()))
                 .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-                    let link = event
-                        .modifiers
-                        .secondary(cx)
+                    let link = (event.modifiers.secondary(cx) && !event.modifiers.shift)
                         .then(|| link_at_point(&down_input, event.position, window, cx))
                         .flatten();
                     down.update(cx, |state, _| {
                         state.pressed = link.map(|target| (event.position, target));
                     });
                 })
-                .on_mouse_move({
-                    let state = state.clone();
-                    move |event, _, cx| {
-                        let far = state.read(cx).pressed.as_ref().is_some_and(|(at, _)| {
-                            (event.position.x - at.x)
-                                .abs()
-                                .max((event.position.y - at.y).abs())
-                                > CLICK_SLOP
-                        });
-                        if far {
-                            state.update(cx, |state, _| state.pressed = None);
-                        }
-                    }
-                })
                 .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
                     let Some((at, target)) = up.update(cx, |state, _| state.pressed.take()) else {
                         return;
                     };
-                    let moved = (event.position.x - at.x)
-                        .abs()
-                        .max((event.position.y - at.y).abs());
-                    if !event.modifiers.secondary(cx)
-                        || moved > CLICK_SLOP
-                        || !up_input.read(cx).selected_range().is_empty()
-                    {
-                        return;
+                    if event.modifiers.secondary(cx) && !past_slop(at, event.position) {
+                        follow_link(target, &links, window, cx);
                     }
-                    follow_link(target, &links, window, cx);
                 });
         }
         if self.markdown {
@@ -799,6 +781,45 @@ impl RenderOnce for TextEditor {
 
 /// How far a press may move and still be a click on a link.
 const CLICK_SLOP: gpui::Pixels = gpui::px(3.0);
+
+/// Whether the pointer at `now` is past `CLICK_SLOP` from the press at `at`.
+fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> bool {
+    (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
+}
+
+/// Watches the whole window while a Ctrl+press on a link is held (an element's own move and
+/// release handlers see only the pointer over it): a move past `CLICK_SLOP`, a move out of the
+/// editor and a release outside it each drop the press, so a drag out and back opens nothing.
+fn press_watch(state: Entity<FieldState<TextareaState>>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let moves = state.clone();
+            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                let gone = phase.capture()
+                    && moves.read(cx).pressed.as_ref().is_some_and(|(at, _)| {
+                        !bounds.contains(&event.position) || past_slop(*at, event.position)
+                    });
+                if gone {
+                    moves.update(cx, |state, _| state.pressed = None);
+                }
+            });
+            let ups = state.clone();
+            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                if phase.capture()
+                    && !bounds.contains(&event.position)
+                    && ups.read(cx).pressed.is_some()
+                {
+                    ups.update(cx, |state, _| state.pressed = None);
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
 
 /// The link whose characters are under the pointer at `position`, if any.
 fn link_at_point(
@@ -1235,6 +1256,21 @@ mod tests {
         shell.mouse(Move, home, key);
         shell.mouse(Up, home, key);
         assert!(!open(&mut shell), "the pointer went away and came back");
+        // A drag out of the editor and straight back to the press point: the input's selection
+        // collapses again, and still nothing opens.
+        let frame = shell.bounds("Source editor").expect("the editor");
+        shell.mouse(Down, home, key);
+        shell.mouse(Move, point(home.x, frame.bottom() + px(60.0)), key);
+        shell.mouse(Move, home, key);
+        shell.mouse(Up, home, key);
+        assert!(
+            editor.read(&mut shell).2.is_empty(),
+            "no selection at the release"
+        );
+        assert!(
+            !open(&mut shell),
+            "the pointer left the editor and came back"
+        );
         // A dice link: no roll, so another reader's result stays its own.
         shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Mechanics"));
         let lift = place(&mut shell, "+6");
@@ -1242,7 +1278,24 @@ mod tests {
         let rolled = shell
             .read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Mechanics", &[&dice]));
         assert!(rolled.is_none(), "the editor rolled nothing: {rolled:?}");
-        shell.click_at_with(home, key);
+        // A click that moves 1 px over a letter's edge inside the link, with a redraw between
+        // press and release, is still a click: it opens the note once.
+        let letter = |shell: &mut Shell, at: usize| {
+            let handle = editor.handle.clone();
+            shell
+                .update(move |_, _, cx| handle.bounds_at(at, cx))
+                .expect("the letter is drawn")
+        };
+        let o = text.find("home").unwrap() + 1;
+        let (left, right) = (
+            letter(&mut shell, o).left(),
+            letter(&mut shell, o + 1).left(),
+        );
+        let middle = point((left + right) / 2.0, letter(&mut shell, o).center().y);
+        shell.mouse(Down, point(middle.x - px(0.6), middle.y), key);
+        shell.mouse(Move, point(middle.x + px(0.6), middle.y), key);
+        shell.update(|_, _, cx| cx.notify());
+        shell.mouse(Up, point(middle.x + px(0.6), middle.y), key);
         assert!(open(&mut shell), "Ctrl+click opened the note in Lookup");
         assert_eq!(
             *editor.model.borrow(),
