@@ -176,11 +176,13 @@ pub fn prompt(
                 }),
             ),
         );
-    } else if items.len() == 1 && app.library.can_save_and_close() {
+    } else if items.len() == 1
+        && (app.library.can_save_and_close() || app.sessions.can_save_and_close())
+    {
         dialog = dialog.action(
             kit::Button::primary("close-save", "Save and close").on_click(cx.listener(
                 |root, _, window, cx| {
-                    if root.app.library.save_for_close() {
+                    if save_for_close(&mut root.app) {
                         root.app.confirm_close = false;
                         root.close_window(window, cx);
                     }
@@ -219,6 +221,16 @@ fn keep_editing(root: &mut SplatRoot, background: usize, cx: &mut Context<SplatR
         _ => {}
     }
     cx.notify();
+}
+
+/// `Save and close`: save the one thing closing would lose (a Library draft, or a session note or
+/// template whose write failed); whether it saved.
+fn save_for_close(app: &mut crate::Splat) -> bool {
+    if app.library.can_save_and_close() {
+        app.library.save_for_close()
+    } else {
+        app.sessions.save_for_close()
+    }
 }
 
 /// Close and lose what is unsaved.

@@ -2200,3 +2200,88 @@ fn prep_to_table() {
     );
     capture(&mut shell, "prep-to-table__09-first-turn__1200x800");
 }
+
+/// A template whose write failed is what closing would lose: the close prompt names it. Keep
+/// editing goes back to it; Save and close writes it again and closes only when the write held;
+/// Discard and close closes and leaves the file as it was.
+#[test]
+fn template_close_prompt_choices() {
+    // A template on its own, its writes failing (28: the disk is full), and its words changed.
+    fn failed_template(name: &str) -> (Shell, std::path::PathBuf, String) {
+        let mut shell = Shell::new(name, Seed::Campaign);
+        shell.click("Session");
+        shell.click("Templates");
+        shell.click("New template");
+        shell.type_text("Downtime");
+        shell.click("Create template");
+        let path = shell
+            .update(|root, _, _| root.app.sessions.gv_template())
+            .and_then(|view| view.file.map(|(path, ..)| path))
+            .expect("the template’s file");
+        let before = std::fs::read_to_string(&path).expect("the template’s file");
+        shell.update(|root, _, _| root.app.sessions.gv_fail_template_writes(Some(28)));
+        shell.click("Template text");
+        shell.press("ctrl-end");
+        shell.type_text("Rest days.");
+        let closes = shell.update(|root, window, cx| root.should_close(window, cx));
+        assert!(!closes, "the failed template keeps the window open");
+        shell.settle();
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(text, _)| text == "Template “Downtime” is not saved."),
+            "the close prompt names the template: {:?}",
+            shell.texts()
+        );
+        (shell, path, before)
+    }
+    let (mut shell, path, before) = failed_template("session-template-close-save");
+    let file = || std::fs::read_to_string(&path).expect("the template’s file");
+    shell.click("Keep editing");
+    assert!(
+        !shell.read(|root| root.app.confirm_close),
+        "Keep editing ends the prompt"
+    );
+    assert!(
+        shell.read(|root| root.app.sessions.gv_templates_shown()),
+        "Keep editing shows the template"
+    );
+    // The write fails again: the window stays, with the prompt.
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    shell.settle();
+    assert!(
+        !shell.click_to_close("Save and close"),
+        "a write that fails again keeps the window open"
+    );
+    assert_eq!(file(), before, "nothing was written");
+    shell.settle();
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Template “Downtime” is not saved."),
+        "the prompt still names the template"
+    );
+    shell.update(|root, _, _| root.app.sessions.gv_fail_template_writes(None));
+    assert!(
+        shell.click_to_close("Save and close"),
+        "Save and close closes the window once the write holds"
+    );
+    assert!(
+        file().contains("Rest days."),
+        "Save and close wrote the template: {:?}",
+        file()
+    );
+    let (mut shell, path, before) = failed_template("session-template-close-discard");
+    shell.update(|root, _, _| root.app.sessions.gv_fail_template_writes(None));
+    assert!(
+        shell.click_to_close("Discard and close"),
+        "Discard and close closes the window"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("the template’s file"),
+        before,
+        "Discard and close left the file as it was"
+    );
+}

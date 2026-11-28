@@ -3010,6 +3010,28 @@ impl Sessions {
         items
     }
 
+    /// The close prompt's `Save and close` (`close::save_for_close`): the one thing closing
+    /// would lose is a note or template whose write failed, so trying the write again can keep
+    /// it. A conflict or a missing file needs the DM's choice first.
+    pub fn can_save_and_close(&self) -> bool {
+        let failed = [&self.draft, &self.template_draft]
+            .into_iter()
+            .flatten()
+            .filter(|draft| draft.needs_attention())
+            .map(|draft| matches!(draft.state, DraftState::Failed(_)))
+            .collect::<Vec<_>>();
+        failed == [true]
+    }
+
+    /// Write the failed draft again; whether nothing is left that closing would lose.
+    pub fn save_for_close(&mut self) -> bool {
+        if !self.can_save_and_close() {
+            return false;
+        }
+        self.flush();
+        self.not_saved().is_empty()
+    }
+
     pub fn notes_changed_on_disk(&self) -> bool {
         self.draft
             .as_ref()
