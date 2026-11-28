@@ -2345,6 +2345,20 @@ fn package_file_changed() {
         "no line fault; the owner line still says the file cannot be read"
     );
     assert!(shell.read(|root| root.app.library.dirty()), "Unsaved");
+    // The save row lays out Unsaved, not Invalid: its state word on Save's line.
+    let save = shell
+        .bounds("id:library-save")
+        .expect("the save row's Save");
+    let row: Vec<String> = shell
+        .texts()
+        .into_iter()
+        .filter(|(_, seen)| (seen.center().y - save.center().y).abs() < px(16.0))
+        .map(|(text, _)| text)
+        .collect();
+    assert!(
+        row.iter().any(|text| text == "Unsaved") && !row.iter().any(|text| text == "Invalid"),
+        "the save row says Unsaved: {row:?}"
+    );
     shell.capture("package-file-changed__16-repair-draft-parses__1200x800");
 }
 
@@ -2895,7 +2909,10 @@ fn package_folder_copied() {
     // Every path and every byte, both ways: no file changed, lost or added.
     let back = notes();
     let paths = |notes: &[(std::path::PathBuf, Vec<u8>)]| {
-        notes.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>()
+        notes
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         paths(&back),
