@@ -85,13 +85,29 @@ fn packages_choose_and_discard() {
     shell.drag(at, gpui::point(natural + gpui::px(60.0), at.y));
     let dragged = saved(&mut shell).expect("the dragged width is saved");
     assert_eq!(dragged, 236.0 + 60.0, "the edge followed the drag");
-    let widths = shell.read(|root| root.remembered.as_ref().unwrap().column_widths.clone());
     {
-        let mut restarted = campaign("campaign-content");
-        restarted.update(move |_, _, cx| {
-            crate::gui::kit::edge::restore_column_widths(widths, cx);
-            cx.refresh_windows();
-        });
+        // A new start of the app on the same files: its settings and the ui state the first
+        // window wrote to disk, read as the app's start reads them (`World::app`).
+        let settings = shell
+            .home()
+            .join("campaign-content")
+            .join("settings")
+            .join("settings.json");
+        assert!(
+            settings.with_file_name("ui-state.json").exists(),
+            "the first window wrote its ui state"
+        );
+        let app = crate::Splat {
+            campaigns: crate::campaigns::Campaigns::open_at(settings.clone()),
+            ui_store: crate::ui_state::Store::at(settings.with_file_name("ui-state.json")),
+            ..Default::default()
+        };
+        let mut restarted = Shell::over(
+            app,
+            tempfile::tempdir().expect("a test folder"),
+            gpui::size(gpui::px(1200.0), gpui::px(800.0)),
+        );
+        restarted.click("Campaign");
         content_loaded(&mut restarted);
         let edge = restarted
             .bounds(splitter)
@@ -99,7 +115,7 @@ fn packages_choose_and_discard() {
         assert_eq!(
             edge.center().x,
             natural + gpui::px(60.0),
-            "a new start draws the saved width"
+            "a new start draws the width saved on disk"
         );
     }
     let edge = shell.bounds(splitter).expect("the package list's splitter");

@@ -1873,6 +1873,8 @@ fn package_duplicate_id() {
         "the copy's reader lays out the duplicate warning and both choices: {:?}",
         names_starting("Make")
     );
+    // The file line's place with no campaign choice on the toolbar.
+    let file_line = shell.bounds("Show file").expect("the file line").top();
     shell.capture("package-duplicate-id__04-duplicate-copy-reader__1200x800");
     // 05: the copy made a separate entry: a new identity, the original's kept, with an Undo.
     shell.click(separate_copy);
@@ -1891,6 +1893,17 @@ fn package_duplicate_id() {
     };
     assert_eq!(note_id(&original), original_id);
     assert_ne!(note_id(&copy), original_id);
+    // egui's FF3: `Choose for this campaign` is a toolbar action that never takes a second
+    // line; where the actions do not fit they go into More, so the file line keeps its place.
+    assert!(
+        shell.read(|root| root.app.library.open_name().is_some()),
+        "an entry is open"
+    );
+    assert_eq!(
+        shell.bounds("Show file").expect("the file line").top(),
+        file_line,
+        "the toolbar keeps one line with the copy not chosen"
+    );
     shell.capture("package-duplicate-id__05-duplicate-copy-new-identity__1200x800");
     // Undo gives the copy the original's identity back, and both warnings.
     shell.click("Undo separate entry");
@@ -2757,7 +2770,16 @@ fn package_folder_copied() {
     outside.extend_from_slice(b"\nAn outside note.\n");
     std::fs::write(&file, &outside).unwrap();
     reload(&mut shell);
-    // A blocked Undo is drawn and does nothing when pressed.
+    // The Undo is drawn blocked: its hover says why (a blocked control's hover words are its
+    // reason), and a press does nothing.
+    assert!(
+        hover_shows(
+            &mut shell,
+            "Undo package registration",
+            crate::content_workspace::UNDO_ENDED
+        ),
+        "the blocked Undo says why on hover"
+    );
     shell.click("Undo package registration");
     loaded(&mut shell);
     assert_eq!(
@@ -3197,4 +3219,34 @@ fn package_to_table() {
         "the Strength modifier is drawn: {cell:?}"
     );
     shell.capture("package-to-table__08-authored-creature-beside-run__1200x800");
+}
+
+/// Whether the pointer over `target` shows `words` in its hover (a tooltip, laid out in view):
+/// waits for the hover's own words, a bounded number of frames, then moves the pointer away.
+fn hover_shows(shell: &mut Shell, target: &str, words: &str) -> bool {
+    let at = shell.bounds(target).expect("the hovered control").center();
+    let to = |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| {
+        shell.update(move |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
+        });
+    };
+    to(shell, at);
+    let mut shown = false;
+    for _ in 0..60 {
+        shown = shell.texts().iter().any(|(text, _)| text == words);
+        if shown {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+    }
+    to(shell, gpui::point(px(1.0), px(1.0)));
+    shell.settle();
+    shown
 }

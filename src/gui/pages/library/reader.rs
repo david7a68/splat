@@ -81,9 +81,42 @@ fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
 }
 
 /// The toolbar: the mode switch, Back, the extras, and the draft's reason on its line.
-fn toolbar(view: &ReaderView, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// A quiet `Read`-density action's width: its words (`Strong`, the widest a button draws) and
+/// its sides.
+fn action_width(window: &mut Window, words: &str) -> gpui::Pixels {
+    kit::text::width(window, Type::Strong, words) + S * 2.0
+}
+
+/// Whether the toolbar's actions fit on its one line in `width` after Read, the wider source
+/// label and Back (egui's `ReaderToolbar::show`); else they all go into `More`, at the line's
+/// end, so the file line and the title never move down for an action.
+fn actions_fit(view: &ReaderView, width: f32, window: &mut Window) -> bool {
+    let bar = &view.toolbar;
+    let mode =
+        ["Read", "Edit Markdown", "Markdown source"].map(|words| action_width(window, words));
+    let mut used = mode[0] + mode[1].max(mode[2]);
+    if bar.back {
+        used += S
+            + action_width(window, "Back")
+            + kit::text::width(window, Type::Body, icons::HISTORY_BACK)
+            + S
+            + kit::text::width(window, Type::Small, "Alt+Left");
+    }
+    for (label, _, _) in &bar.actions {
+        used += S + action_width(window, label);
+    }
+    used <= px(width)
+}
+
+fn toolbar(
+    view: &ReaderView,
+    width: f32,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let bar = &view.toolbar;
+    let fit = actions_fit(view, width, window);
     let mode = kit::Segmented::new(
         "library-mode",
         ["Read", bar.source_label],
@@ -123,7 +156,26 @@ fn toolbar(view: &ReaderView, cx: &mut Context<SplatRoot>) -> AnyElement {
                 })),
         );
     }
-    for (at, (label, act, blocked)) in bar.actions.iter().enumerate() {
+    if !fit && !bar.actions.is_empty() {
+        let mut more = kit::MenuButton::new(
+            "library-more",
+            kit::Button::quiet("library-more-button", "More").density(Density::Read),
+        );
+        for (label, act, blocked) in &bar.actions {
+            let act = *act;
+            more = more.item(
+                kit::MenuItem::new(*label)
+                    .blocked(blocked.clone())
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        let app = &mut root.app;
+                        app.library.reader_act(act, &app.campaigns);
+                        cx.notify();
+                    })),
+            );
+        }
+        line = line.child(div().ml_auto().child(more));
+    }
+    for (at, (label, act, blocked)) in bar.actions.iter().enumerate().filter(|_| fit) {
         let act = *act;
         line = line.child(
             kit::Button::quiet(ElementId::Name(format!("library-act-{at}").into()), *label)
@@ -387,7 +439,7 @@ fn entry(
         .flex_col()
         .w_full()
         .flex_none()
-        .child(toolbar(&view, cx))
+        .child(toolbar(&view, width, window, cx))
         .child(file_line(&view));
     if let Some(row) = save_row(&view, width, window, cx) {
         head = head.child(row);
