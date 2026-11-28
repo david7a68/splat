@@ -607,13 +607,10 @@ fn issues(
         return None;
     }
     let flagged = !issues.flags.is_empty();
-    let open = match root.pages.campaigns.issues_open {
-        Some((kept, open)) if kept == flagged => open,
-        _ => flagged,
-    };
+    let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
     let mut section = Section::new("content-issues", issues.heading.clone(), open).on_toggle(
         cx.listener(move |root, open: &bool, _, cx| {
-            root.pages.campaigns.issues_open = Some((flagged, *open));
+            root.pages.campaigns.issues_open[usize::from(flagged)] = Some(*open);
             cx.notify();
         }),
     );

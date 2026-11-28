@@ -14,10 +14,10 @@ use gpui::{AnyElement, Context, Window};
 pub struct State {
     /// Link and folder's `Technical details` is open.
     pub(crate) details_open: bool,
-    /// Packages' issue list as the DM left it, with whether Campaign.md had flags then. When
-    /// flags come or go, it starts again open with flags, else closed; a change of count keeps
-    /// the DM's choice (egui's `default_open`, its state keyed by the flags' presence).
-    pub(crate) issues_open: Option<(bool, bool)>,
+    /// Packages' issue list as the DM left it, one setting for each value of flag presence
+    /// (`[without flags, with flags]`), as egui gave the two its own section ids. A list not
+    /// yet toggled starts open with flags, else closed; a change of count keeps the setting.
+    pub(crate) issues_open: [Option<bool>; 2],
     /// The long review's list, with the rows it was made for (`packages::review`).
     pub(crate) review_list: Option<(
         std::sync::Arc<crate::campaign_content::view::ReviewRows>,

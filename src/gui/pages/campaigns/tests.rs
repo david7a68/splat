@@ -199,6 +199,77 @@ fn packages_choose_and_discard() {
         shell.bounds("Choose in Rules and runs").is_none(),
         "the list stays closed"
     );
+    // Re-check 3, finding 2: each value of flag presence keeps its own setting. Two files of
+    // the package claim one entry: an error that stays throughout.
+    let package = shell.read(|root| {
+        root.app
+            .campaigns
+            .modules()
+            .iter()
+            .find(|module| module.name == "Ashen Marches")
+            .map(|module| module.path.clone())
+            .expect("the package")
+    });
+    std::fs::copy(
+        package.join("Rules/Ash Exposure.md"),
+        package.join("Rules/Ash Exposure copy.md"),
+    )
+    .unwrap();
+    let flagless: String = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.contains("Imaginary"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let issues = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let active = root.app.campaigns.active_campaign().expect("a campaign");
+            root.app
+                .campaign_content
+                .issues(&active)
+                .map(|issues| (issues.heading, issues.errors, issues.flags.len()))
+                .expect("the issues")
+        })
+    };
+    let error_seen =
+        |shell: &mut Shell, error: &str| shell.texts().iter().any(|(text, _)| text == error);
+    std::fs::write(&manifest, &flagless).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    let (heading, errors, flags) = issues(&mut shell);
+    assert!(
+        flags == 0 && !errors.is_empty(),
+        "an error, no flag: {errors:?}"
+    );
+    let error = errors[0].clone();
+    if !error_seen(&mut shell, &error) {
+        shell.click(&heading);
+    }
+    assert!(
+        error_seen(&mut shell, &error),
+        "the error-only list is open"
+    );
+    // A flag comes; the DM closes the flagged list.
+    std::fs::write(&manifest, flagged_manifest(&flagless)).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    let (heading, _, flags) = issues(&mut shell);
+    assert_eq!(flags, 1);
+    if shell.bounds("Choose in Rules and runs").is_some() {
+        shell.click(&heading);
+    }
+    assert!(
+        shell.bounds("Choose in Rules and runs").is_none(),
+        "the flagged list is closed"
+    );
+    // The flag repaired: the error-only list is open as the DM left it, with no press.
+    std::fs::write(&manifest, &flagless).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    assert!(
+        error_seen(&mut shell, &error),
+        "the error-only list keeps its own setting (open)"
+    );
     // Review finding 4: Discard and close during an Apply waits for its writes too.
     let row = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns)[0].id);
     shell.click(&format!("id:content-use-{row}"));
@@ -251,6 +322,15 @@ fn rules_and_runs_discard_and_undo() {
         shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
         format!("{saved} 2")
     );
+}
+
+/// `manifest` with one rule choice that is not a rule (a Campaign.md flag).
+fn flagged_manifest(manifest: &str) -> String {
+    manifest.replacen(
+        "| --- | --- |\n",
+        "| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n",
+        1,
+    )
 }
 
 /// Wait for the Packages tab's load (it reads on a thread).
