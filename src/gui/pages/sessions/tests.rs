@@ -1117,7 +1117,20 @@ fn note_typing_saves_at_ctrl_s() {
         before,
         "the capture wrote nothing"
     );
+    // The DM's Ctrl+S is the retry: it alone writes the words, before anything else is typed.
     shell.press("ctrl-s");
+    assert!(
+        shell.read(|root| matches!(
+            root.app.sessions.gv_draft_state(),
+            Some(crate::sessions::DraftState::Saved | crate::sessions::DraftState::Clean)
+        )),
+        "the retry saved the note"
+    );
+    let retried = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(
+        retried != before && retried.contains("Ogre arrives.!"),
+        "the retry wrote the words: {retried:?}"
+    );
     // The last letters and Ctrl+S in one frame: the file has those letters (issue 513).
     shell.type_and_press(" Last words before the save.", "ctrl-s");
     let file = std::fs::read_to_string(&path).expect("the note's file");
