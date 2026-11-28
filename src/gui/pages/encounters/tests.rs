@@ -778,11 +778,13 @@ fn a_members_changes_and_its_replacement() {
     );
     shell.click("Done with changes");
     assert!(shell.bounds("Maximum HP: how it changes").is_none());
-    shell.click("Save group");
     // The save reads the campaign again. A press while that read is in flight acts on the group
     // it names (Edit opens by the group's path), and the read landing after it keeps that
-    // group open: held here, so the press always comes first.
+    // group open. Held before Save and finished while held, so the press always comes first,
+    // however fast the read is.
     shell.update(|root, _, _| root.app.encounters.hold_reads = true);
+    shell.click("Save group");
+    shell.update(|root, _, _| root.app.encounters.wait_for_load());
     shell.click("id:group-back");
     open_group(&mut shell, "Lost");
     let lost = shell.read(|root| root.app.encounters.group_members().unwrap_or_default());
