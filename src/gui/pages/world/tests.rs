@@ -529,16 +529,47 @@ fn world_edit_round_trip() {
     shell.click("Edit Ashfall Faction");
     shell.click("Status");
     shell.type_text(" now");
-    // Ctrl+S does what the form's Save does: the open Log line does not hold it.
-    shell.press("ctrl-s");
+    // The form's own view says its Log line waits (the save row's sentence).
+    let log_waits = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let index = root.app.lookup.index()?;
+            let at = index.position(faction)?;
+            let campaign = root.app.campaigns.active_campaign()?.clone();
+            root.app
+                .world_page
+                .reader
+                .draft_view(&index.items[at], &index, &campaign)
+                .map(|view| view.log_waits)
+        })
+    };
+    assert_eq!(log_waits(&mut shell), Some(true), "the Log line waits");
+    // Save writes while the Log line waits, and closes the form.
+    shell.click("Save changes");
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()
             .contains("ready now"),
+        "Save writes while the Log line waits"
+    );
+    reload(&mut shell, None);
+    assert!(!editing(&mut shell), "Save closes the form");
+    // Ctrl+S does what the form's Save does: the open Log line does not hold it either.
+    if shell.bounds("Add to Log").is_some() {
+        shell.click("Add to Log");
+    }
+    shell.click("Edit Ashfall Faction");
+    shell.click("Status");
+    shell.type_text(" too");
+    assert_eq!(log_waits(&mut shell), Some(true), "the Log line waits");
+    shell.press("ctrl-s");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("ready now too"),
         "Ctrl+S writes while the Log line waits"
     );
     reload(&mut shell, None);
-    assert!(!editing(&mut shell));
+    assert!(!editing(&mut shell), "Ctrl+S closes the form");
     // A disk edit under a changed draft.
     shell.click("Edit Ashfall Faction");
     shell.click("Status");
