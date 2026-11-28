@@ -1340,6 +1340,15 @@ fn run_roster_conflict() {
         words.size.height < crate::gui::theme::Type::Small.line() * 1.5,
         "the notice is on one line: {words:?}"
     );
+    // Its `Log` stands `L` after the words on their line (`kit::Message`), not at the line's end.
+    let log = shell
+        .bounds("id:run-live-notice-log")
+        .expect("the notice’s Log");
+    let gap = f32::from(log.left() - words.right());
+    assert!(
+        (gap - f32::from(crate::gui::theme::L)).abs() < 1.5,
+        "Log stands L after the words: {gap}"
+    );
     shell.capture("run-roster-conflict__02-message-on-one-line__1200x800");
 
     select(&mut shell, LOADED_ROW);

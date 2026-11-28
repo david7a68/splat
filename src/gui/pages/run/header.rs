@@ -519,39 +519,31 @@ fn undo_width(window: &Window, words: &str, key: bool) -> Pixels {
     measure::button_width(window, words, true, key.then_some("U"))
 }
 
-/// The header's sheet notice: its words, `Log`, and its close (`header_notice`).
+/// The header's sheet notice: its words, then `Log` and its close `L` after them when they fit
+/// on the words' line (`kit::Message`, `header_notice`).
 fn sheet_notice(summary: String, detail: String, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let c = colors();
-    div()
-        .id("run-sheet-notice")
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(theme::XS)
-        .min_w_0()
-        .pl(theme::S)
-        .border_l(theme::MARK_WIDTH)
-        .border_color(c.result.warning)
-        .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
-        .child(kit::text::one_line(Type::Small, c.text, summary))
-        .child(
-            kit::Button::quiet("run-sheet-notice-log", "Log")
-                .plain()
-                .density(Density::Read)
-                .on_click(on_run(cx, |run| {
-                    run.panel = Panel::Log;
-                    run.close_lookup = true;
-                })),
-        )
-        .child(
-            kit::IconButton::new("run-sheet-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
-                on_run(cx, |run| {
-                    run.notice = None;
-                    run.notice_summary = None;
-                }),
+    div().flex().min_w_0().child(
+        kit::Message::new(kit::Tone::Warning, summary)
+            .small()
+            .whole("run-sheet-notice", detail)
+            .action(
+                kit::Button::quiet("run-sheet-notice-log", "Log")
+                    .plain()
+                    .density(Density::Read)
+                    .on_click(on_run(cx, |run| {
+                        run.panel = Panel::Log;
+                        run.close_lookup = true;
+                    })),
+            )
+            .action(
+                kit::IconButton::new("run-sheet-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
+                    on_run(cx, |run| {
+                        run.notice = None;
+                        run.notice_summary = None;
+                    }),
+                ),
             ),
-        )
-        .with_tooltip_words(detail)
+    )
 }
 
 /// Undo with the newest step's words, or `Nothing to undo` beside the blocked Undo. Words too
