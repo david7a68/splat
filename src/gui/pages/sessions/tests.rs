@@ -525,7 +525,50 @@ fn session_recording_states() {
         &mut shell,
         "session-recording__04-recording-listed__1200x800",
     );
+    // As egui's DM (steps 05 and 06): the input goes silent; on the run, 7 damage to a cultist
+    // and its Undo; the run is closed. The paused fight is played in this session, so the
+    // Timeline has it before anything the recording adds.
+    shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Silent));
+    shell.click("id:nav-Encounters");
+    shell.click("Resume");
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Run);
+    shell.click("Ember Cultist");
+    shell.type_text("7");
+    shell.press("enter");
+    let undo = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Undo: 7 damage"))
+        .unwrap_or_else(|| panic!("the damage's Undo: {:?}", crate::gui::kit::probe::names()));
+    shell.click(&undo);
+    shell.click("Close run");
+    if shell.bounds("Close now").is_some() {
+        shell.click("Close now");
+    }
+    assert!(
+        !shell.read(|root| root.app.encounters.has_run()),
+        "the run is closed"
+    );
+    shell.click("Recording silence");
+    shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Hearing));
     shell.click("Stop recording");
+    // Step 11: the stopped recording is kept in the session, not processed, and no key is
+    // saved yet.
+    let shown = |shell: &mut Shell, words: &str| {
+        shell.settle();
+        shell.texts().iter().any(|(text, _)| text.contains(words))
+    };
+    assert!(
+        shell.bounds("Save an OpenAI key in Settings").is_some(),
+        "with no key saved, Process says where to save one"
+    );
+    assert!(
+        shell.bounds("Last fight").is_some(),
+        "the party strip’s state is the last fight’s"
+    );
+    capture(
+        &mut shell,
+        "session-recording__11-recording-saved-no-key__1200x800",
+    );
     // As in egui's scenario, both keys are saved by this step, so Process is ready.
     shell.update(|root, _, cx| {
         root.app.processing.simulate_keys();
@@ -580,6 +623,13 @@ fn session_recording_states() {
     );
     shell.click("Add to timeline: Rest at the mill (1)");
     assert!(shell.bounds("Undo add Rest at the mill").is_some());
+    // Step 24: the marker's rest is on the Timeline, after the fight played in this session.
+    assert!(
+        shown(&mut shell, "After Bridge Ambush"),
+        "the added rest comes after the session’s fight: {:?}",
+        shell.texts()
+    );
+    capture(&mut shell, "session-recording__24-marker-added__1200x800");
     // As egui's DM: the marker's event opens on the Timeline, and back to the recording.
     // Leaving the tab ends the marker's result (its owner event).
     shell.click("On the timeline");
@@ -638,6 +688,11 @@ fn session_recording_states() {
         &mut shell,
         "session-recording__35-recording-delete__1200x800",
     );
+    // egui's state at step 35: the party strip follows the last fight, and the rest on the
+    // Timeline comes after it. (Words under the dialog are not `shown`: read the probe.)
+    for name in ["Last fight", "On the timeline"] {
+        assert!(shell.bounds(name).is_some(), "step 35 shows {name:?}");
+    }
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_some()));
     shell.click("Keep the recording");
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_none()));
