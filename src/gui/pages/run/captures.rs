@@ -217,6 +217,18 @@ fn run_rolls() {
 
     click_starting(&mut shell, "Bite");
     assert!(with_run(&mut shell, |run| run.armed.is_some()), "Bite arms");
+    // Enter on the tile (the press gave it the keyboard) does what its click does: it arms
+    // Bite for the attacker, not a preview.
+    shell.press("escape");
+    assert!(
+        with_run(&mut shell, |run| run.armed.is_none()),
+        "Escape stops it"
+    );
+    shell.press("enter");
+    assert!(
+        with_run(&mut shell, |run| run.armed.is_some()),
+        "Enter on the tile arms Bite again"
+    );
     shell.capture("run-rolls__02-attack-armed__1200x800");
 
     let lines = with_run(&mut shell, Run::log_len);

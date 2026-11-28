@@ -213,6 +213,15 @@ impl RenderOnce for RunReader {
                     rolls::set_roller(&ctx, Some(row));
                 }
             })
+            // Enter or Space on a tile, an ability number or a dice link does what its click
+            // does: its keyboard click comes with the key's release, after this.
+            .capture_key_up(move |event, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    && let Some(ctx) = host(cx)
+                {
+                    rolls::set_roller(&ctx, Some(row));
+                }
+            })
             .child(view)
     }
 }
