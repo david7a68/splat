@@ -122,6 +122,32 @@ pub struct ReviewRows {
     pub chosen: std::collections::BTreeSet<String>,
 }
 
+/// One change to review, in words: what it is, and what Apply does with it. A move that an
+/// earlier Apply did not finish, and a removal that stopped half way, each say so.
+fn review_words(proposal: &splat::character::campaign_package::Proposal) -> String {
+    if proposal.is_holding() {
+        return format!(
+            "{}: finish its removal; a removal stopped half way",
+            proposal.name
+        );
+    }
+    let change = match &proposal.change {
+        Move::ToPackage(package) => format!("move to {package}"),
+        Move::ToCampaign => {
+            "move back to the campaign package; its package is no longer enabled".to_owned()
+        }
+        Move::Forget => "remove; no current entry uses it".to_owned(),
+        Move::Finish { waiting } if waiting.is_empty() => {
+            "finish its move; the old note goes to an archive".to_owned()
+        }
+        Move::Finish { waiting } => format!(
+            "finish its move; {} must be saved again",
+            super::and_list(waiting.iter().map(String::as_str))
+        ),
+    };
+    format!("{} ({}): {change}", proposal.name, proposal.kind)
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How often the review's rows were worded (tests).
@@ -1051,18 +1077,7 @@ impl CampaignContent {
                     .iter()
                     .map(|proposal| ReviewRow {
                         key: proposal.key.clone(),
-                        words: format!(
-                            "{} ({}): {}",
-                            proposal.name,
-                            proposal.kind,
-                            match &proposal.change {
-                                Move::ToPackage(package) => format!("move to {package}"),
-                                Move::ToCampaign =>
-                                    "move back to the campaign package; its package is no longer enabled"
-                                        .to_owned(),
-                                Move::Forget => "remove; no current entry uses it".to_owned(),
-                            }
-                        ),
+                        words: review_words(proposal),
                         blocked: proposal.blocked.clone(),
                         chosen: proposal.blocked.is_none()
                             && !reconcile.declined.contains(&proposal.key),
@@ -1114,14 +1129,22 @@ impl CampaignContent {
         {
             return;
         }
-        // The same set the label counts.
+        // The same set the label counts, as the proposals the DM reviewed: Apply runs each only
+        // if a fresh check gives an equal one.
         let Some(keys) = self.reconcile.rows.as_ref().map(|rows| rows.chosen.clone()) else {
             return;
         };
+        let reviewed: Vec<_> = self
+            .reconcile
+            .proposals
+            .iter()
+            .filter(|proposal| keys.contains(&proposal.key))
+            .cloned()
+            .collect();
         self.end_plain(PageResult::Applied);
         // A new act: an older failure no longer answers the last act.
         self.answer = None;
-        self.start_check(ctx, campaigns, active.clone(), Some(keys));
+        self.start_check(ctx, campaigns, active.clone(), Some(reviewed));
     }
 
     /// The package choices differ from Campaign.md's.

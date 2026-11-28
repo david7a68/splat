@@ -15,7 +15,8 @@ serde_yaml_ng = "0.10"
 tempfile = "3"
 
 [features]
-test-support = ["splat-content-ui/test-support"]
+test-support = ["splat-content-ui/test-support", "splat-character/test-support"]
 
 [dev-dependencies]
+splat-character = { path = "../../crates/character", features = ["test-support"] }
 splat-content-ui = { path = "../content_ui", features = ["test-support"] }

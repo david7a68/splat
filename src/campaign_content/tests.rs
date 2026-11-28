@@ -262,12 +262,14 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     let campaigns = Campaigns::at(temp.path().join("settings.json"));
     let mut content = CampaignContent::default();
     assert_eq!(content.review_detail(), None);
-    let proposal = |key: &str, blocked: Option<&str>| Proposal {
-        key: key.into(),
-        name: "Witch Bolt".into(),
-        kind: "spell".into(),
-        change: Move::ToPackage("Player's Handbook".into()),
-        blocked: blocked.map(str::to_owned),
+    let proposal = |key: &str, blocked: Option<&str>| {
+        Proposal::for_tests(
+            key,
+            "Witch Bolt",
+            "spell",
+            Move::ToPackage("Player's Handbook".into()),
+            blocked,
+        )
     };
     finished(
         &mut content,
@@ -924,21 +926,91 @@ fn finding_a_package_rejects_another_packages_folder() {
 pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     observe_switch: impl FnOnce(CampaignContent) -> CampaignContent,
 ) {
+    use splat::character::campaign_package::Line;
     let mut content = CampaignContent::default();
+    let line = |name: &str, outcome: Outcome| Line {
+        proposal: Proposal::for_tests("key", name, "item", Move::Forget, None),
+        outcome,
+    };
+    let archive = std::path::PathBuf::from("/c/Campaign Package/Items/Rod.md.splat-archive");
+    let report = Applied {
+        lines: vec![
+            line(
+                "Rod",
+                Outcome::Moved {
+                    archived: Some(archive.clone()),
+                    kept: None,
+                },
+            ),
+            line("Orb", Outcome::Removed { archived: None }),
+            line(
+                "Lamp",
+                Outcome::Moved {
+                    archived: None,
+                    kept: Some("Ash still uses it.".into()),
+                },
+            ),
+            line(
+                "Staff",
+                Outcome::Unfinished {
+                    waiting: vec!["Ash".into(), "Birch".into()],
+                    error: "Birch: Could not save campaign copy.".into(),
+                },
+            ),
+            line(
+                "Bell",
+                Outcome::Unfinished {
+                    waiting: Vec::new(),
+                    error: "Bell 1234.md changed during the save".into(),
+                },
+            ),
+            line("Stray", Outcome::Stale),
+            line("Cup", Outcome::Stale),
+            line(
+                "Wand",
+                Outcome::NotDone {
+                    reason: "Another note is at Rod.md.".into(),
+                    added: Some("/p/Items/Staff.md".into()),
+                    archived: Some(archive),
+                },
+            ),
+        ],
+    };
     finished(
         &mut content,
         Checked {
-            applied: Some(Ok(2)),
+            applied: Some(Ok(report.clone())),
             proposals: Ok(Vec::new()),
         },
     );
     assert!(content.refresh_pending);
     assert_eq!(content.review_detail(), None);
     let applied = kinds_and(&content, Uuid::nil(), |payload| match payload {
-        Payload::Applied(count) => Some(*count),
+        Payload::Applied(applied) => Some(applied.clone()),
         _ => None,
     });
-    assert!(applied_words(applied[0]).as_str().starts_with("2 changes"));
+    assert_eq!(applied, [report.clone()]);
+    // Each outcome in its words, in one order; only a move or a removal counts as applied.
+    assert_eq!(
+        applied_words(&report).as_str(),
+        "3 changes applied. The old note is archived beside its path. \
+         Lamp moved. Its old note stays: Ash still uses it. \
+         Staff moved, but Ash and Birch did not follow: Birch: Could not save campaign copy. \
+         The changes list keeps it until it is finished. \
+         Bell moved, but its old note is not archived yet: Bell 1234.md changed during the save. \
+         The changes list keeps it until it is finished. \
+         2 changes changed after the review and were not applied. \
+         Wand was not changed: Another note is at Rod.md. \
+         Staff.md took its D&D Beyond data. \
+         Its note is archived at Rod.md.splat-archive."
+    );
+    let stale = Applied {
+        lines: vec![line("Cup", Outcome::Stale)],
+    };
+    assert_eq!(
+        applied_words(&stale).as_str(),
+        "1 change changed after the review and was not applied."
+    );
     finished(
         &mut content,
         Checked {
@@ -1019,12 +1091,14 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     // B's check completes while the page holds A; the DM returns to A, whose own check then
     // fails: A never shows B's proposals (the check's stored data ends with its campaign).
-    let witch = || Proposal {
-        key: "witch-bolt".into(),
-        name: "Witch Bolt".into(),
-        kind: "spell".into(),
-        change: Move::ToPackage("Player's Handbook".into()),
-        blocked: None,
+    let witch = || {
+        Proposal::for_tests(
+            "witch-bolt",
+            "Witch Bolt",
+            "spell",
+            Move::ToPackage("Player's Handbook".into()),
+            None,
+        )
     };
     finished_in(
         &mut content,

@@ -11,7 +11,7 @@ use crate::{
     library::{note_path, write_note},
     persistence::{Campaign, Module},
 };
-use splat::character::campaign_package::{self, Proposal};
+use splat::character::campaign_package::{self, Applied, Outcome, Proposal};
 use std::{
     collections::BTreeSet,
     fs,
@@ -146,7 +146,9 @@ impl Repair {
 }
 type Loaded = (Vec<Repair>, Result<Snapshot, String>);
 struct Checked {
-    applied: Option<Result<usize, String>>,
+    /// What the DM's Apply did, choice by choice. `Err` only when the cached sheets cannot be
+    /// loaded, so that nothing could start.
+    applied: Option<Result<Applied, String>>,
     proposals: Result<Vec<Proposal>, String>,
 }
 /// What the last check of the campaign package found. Nothing moves until the DM applies it.
@@ -231,8 +233,8 @@ enum Payload {
         text: String,
     },
     Saved,
-    /// How many changes the apply made.
-    Applied(usize),
+    /// What the Apply did, choice by choice: its words come from these outcomes.
+    Applied(Applied),
 }
 
 impl Payload {
@@ -688,16 +690,135 @@ fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
-/// An apply's result: how many changes it made, and where the old notes are.
-fn applied_words(count: usize) -> design::outcome::Sentence {
-    if count == 1 {
-        crate::sentence!("1 change applied. The old note is archived beside its path.")
+/// Words from outside the app (a writer's reason, a file name) end with an end mark.
+fn ended(words: &str) -> String {
+    let words = words.trim();
+    if words.ends_with(['.', '?', '!']) {
+        words.to_owned()
     } else {
-        crate::sentence!(
-            "{} applied. The old notes are archived beside their paths.",
-            design::count(count, "change", "changes")
-        )
+        format!("{words}.")
     }
+}
+
+/// An Apply's result, from its outcomes: one sentence per kind of outcome that occurred, in one
+/// order. Only a move or a removal counts as applied, and an archive is named only when one
+/// was made.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "an Apply's result quotes the writer's reasons and the names of the DM's files"
+)]
+fn applied_words(applied: &Applied) -> design::outcome::Sentence {
+    use design::outcome::Sentence;
+    let file = |path: &std::path::Path| {
+        path.file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    };
+    let mut said: Vec<Sentence> = Vec::new();
+    let done = applied.done();
+    let archives = applied
+        .lines
+        .iter()
+        .filter(|line| {
+            matches!(
+                &line.outcome,
+                Outcome::Moved {
+                    archived: Some(_),
+                    ..
+                } | Outcome::Removed { archived: Some(_) }
+            )
+        })
+        .count();
+    if done > 0 {
+        said.push(crate::sentence!(
+            "{} applied.",
+            design::count(done, "change", "changes")
+        ));
+        match archives {
+            0 => {}
+            1 => said.push(crate::sentence!(
+                "The old note is archived beside its path."
+            )),
+            _ => said.push(crate::sentence!(
+                "The old notes are archived beside their paths."
+            )),
+        }
+    }
+    let name = |line: &campaign_package::Line| line.proposal.name.clone();
+    for line in &applied.lines {
+        if let Outcome::Moved {
+            kept: Some(reason), ..
+        } = &line.outcome
+        {
+            said.extend(Sentence::outside(format!(
+                "{} moved. Its old note stays: {}",
+                name(line),
+                ended(reason)
+            )));
+        }
+    }
+    for line in &applied.lines {
+        if let Outcome::Unfinished { waiting, error } = &line.outcome {
+            let words = if waiting.is_empty() {
+                format!(
+                    "{} moved, but its old note is not archived yet: {} The changes list keeps it until it is finished.",
+                    name(line),
+                    ended(error)
+                )
+            } else {
+                format!(
+                    "{} moved, but {} did not follow: {} The changes list keeps it until it is finished.",
+                    name(line),
+                    and_list(waiting.iter().map(String::as_str)),
+                    ended(error)
+                )
+            };
+            said.extend(Sentence::outside(words));
+        }
+    }
+    let stale = applied
+        .lines
+        .iter()
+        .filter(|line| line.outcome == Outcome::Stale)
+        .count();
+    match stale {
+        0 => {}
+        1 => said.push(crate::sentence!(
+            "1 change changed after the review and was not applied."
+        )),
+        _ => said.push(crate::sentence!(
+            "{} changed after the review and were not applied.",
+            design::count(stale, "change", "changes")
+        )),
+    }
+    for line in &applied.lines {
+        if let Outcome::NotDone {
+            reason,
+            added,
+            archived,
+        } = &line.outcome
+        {
+            said.extend(Sentence::outside(format!(
+                "{} was not changed: {}",
+                name(line),
+                ended(reason)
+            )));
+            if let Some(added) = added {
+                said.extend(Sentence::outside(format!(
+                    "{} took its D&D Beyond data.",
+                    file(added)
+                )));
+            }
+            if let Some(archived) = archived {
+                said.extend(Sentence::outside(format!(
+                    "Its note is archived at {}.",
+                    file(archived)
+                )));
+            }
+        }
+    }
+    said.into_iter()
+        .reduce(Sentence::then)
+        .unwrap_or(crate::sentence!("Nothing was applied."))
 }
 
 /// A faulty manifest's warning, in the page's footer.
@@ -821,7 +942,7 @@ fn outcome_of(payload: &Payload, locked: bool) -> design::outcome::KeptOutcome<C
             .undo(undo(Verb::Remove, &removed.name))
             .into(),
         Payload::Saved => Said::new(crate::sentence!("Campaign selections saved.")).into(),
-        Payload::Applied(count) => Said::new(applied_words(*count)).into(),
+        Payload::Applied(applied) => Said::new(applied_words(applied)).into(),
     }
 }
 
@@ -1030,8 +1151,9 @@ impl CampaignContent {
             Err(error) => self.reconcile.error = Some(error),
         }
         match checked.applied {
-            Some(Ok(count)) => {
-                new_result!(self, Payload::Applied(count));
+            // The report stays through the reload it asks for: a kept page result.
+            Some(Ok(applied)) => {
+                new_result!(self, Payload::Applied(applied));
                 self.refresh_pending = !self.dirty();
             }
             // The DM's Apply failed: the newest answer (ruling Q-x), in the campaign that
@@ -1046,18 +1168,19 @@ impl CampaignContent {
             None => {}
         }
     }
-    /// With `keys`, carries out those proposals first. The check itself changes nothing.
+    /// With `reviewed`, carries out those proposals first: the ones the DM reviewed, which
+    /// Apply runs only if a fresh check gives equal ones. The check itself changes nothing.
     fn start_check(
         &mut self,
         ctx: &StateContext,
         campaigns: &Campaigns,
         campaign: Campaign,
-        keys: Option<BTreeSet<String>>,
+        reviewed: Option<Vec<Proposal>>,
     ) {
         let (tx, rx) = mpsc::channel();
         self.set_check_owner(Some(campaign.id));
         self.reconcile.pending = Some(rx);
-        self.reconcile.applying = keys.is_some();
+        self.reconcile.applying = reviewed.is_some();
         let modules = campaigns.modules().to_vec();
         let ctx = ctx.waker();
         std::thread::spawn(move || {
@@ -1078,9 +1201,9 @@ impl CampaignContent {
                         .and_then(|cache| cache.load_all(campaign.id, remote))
                 },
             );
-            let applied = keys.map(|keys| {
-                records.as_ref().map_err(Clone::clone).and_then(|records| {
-                    campaign_package::apply(&campaign.path, &destinations, records, &keys)
+            let applied = reviewed.map(|reviewed| {
+                records.as_ref().map_err(Clone::clone).map(|records| {
+                    campaign_package::apply(&campaign.path, &destinations, records, &reviewed)
                 })
             });
             let proposals = records.and_then(|records| {
@@ -1992,10 +2115,18 @@ impl HeldApply {
     /// The worker ends without a result (an unwind), and wakes nothing.
     pub fn vanish(self) {}
 
+    /// The Apply's result comes in: this report, nothing to review.
+    pub fn finish_with(self, applied: Applied) {
+        let _ = self.0.send(Checked {
+            applied: Some(Ok(applied)),
+            proposals: Ok(Vec::new()),
+        });
+    }
+
     /// The Apply's result comes in: nothing changed, nothing to review.
     pub fn finish(self) {
         let _ = self.0.send(Checked {
-            applied: Some(Ok(0)),
+            applied: Some(Ok(Applied { lines: Vec::new() })),
             proposals: Ok(Vec::new()),
         });
     }
