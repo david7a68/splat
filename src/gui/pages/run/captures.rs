@@ -1263,6 +1263,30 @@ fn column_resize() {
 // ---------------------------------------------------------------------------------------------
 // npc-in-encounter
 
+/// The first pixel column, from `from` rightwards inside `band`'s rows, whose colour differs
+/// clearly from the column at `from` (the background): where the band's first ink starts.
+fn first_ink(
+    picture: &image::RgbaImage,
+    width: gpui::Pixels,
+    from: gpui::Pixels,
+    band: gpui::Bounds<gpui::Pixels>,
+) -> Option<u32> {
+    let scale = picture.width() as f32 / f32::from(width);
+    let at = |x: gpui::Pixels| (f32::from(x) * scale).round().max(0.0) as u32;
+    let (left, right) = (at(from), at(band.right()).min(picture.width() - 1));
+    let (top, bottom) = (at(band.top()), at(band.bottom()).min(picture.height() - 1));
+    let background = picture.get_pixel(left, (top + bottom) / 2).0;
+    (left..=right).find(|&x| {
+        (top..=bottom).any(|y| {
+            let pixel = picture.get_pixel(x, y).0;
+            (0..3)
+                .map(|channel| pixel[channel].abs_diff(background[channel]) as u32)
+                .sum::<u32>()
+                > 96
+        })
+    })
+}
+
 /// Wait while the Encounters page reads its campaign (on a thread of its own).
 fn encounters_read(shell: &mut Shell) {
     for _ in 0..400 {
@@ -1335,6 +1359,73 @@ fn npc_in_encounter() {
     assert_eq!(phase(&mut shell), Phase::Setup);
     index(&mut shell, "Rook Ambry");
     shell.capture("npc-in-encounter__03-npc-in-setup__1200x800");
+
+    // 04: Prep has no notes yet, and its Edit encounter (at its title's words, right of the
+    // panel's splitter) opens the encounter, with the way back to the run.
+    on_run(&mut shell, |run| run.panel = Panel::Encounter);
+    shell.settle();
+    let title = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == "No prep notes yet")
+        .map(|(_, seen)| seen)
+        .expect("Prep says it has no notes");
+    let action = shell.bounds("Edit encounter").expect("Edit encounter");
+    let splitter = shell
+        .bounds("Resize fight panel column")
+        .expect("the panel's splitter");
+    assert!(
+        action.left() >= splitter.right(),
+        "Edit encounter {action:?} starts right of the splitter {splitter:?}"
+    );
+    // The action's words start at the title's (its padding hangs in the gutter): the first
+    // inked column of each line, read from the pixels.
+    let picture = shell.screenshot();
+    let width = shell.size().width;
+    let from = (title.left() - crate::gui::theme::M).min(action.left());
+    let (title_ink, action_ink) = (
+        first_ink(&picture, width, from, title),
+        first_ink(&picture, width, from, action),
+    );
+    assert!(
+        title_ink
+            .zip(action_ink)
+            .is_some_and(|(title, action)| title.abs_diff(action) <= 1),
+        "Edit encounter’s words start at its title’s: ink at {action_ink:?} and {title_ink:?}"
+    );
+    shell.click("Edit encounter");
+    encounters_read(&mut shell);
+    assert_eq!(shell.read(|root| root.app.page), Page::Encounters);
+    assert!(shell.read(|root| root.app.encounters.editor_open()));
+    assert!(
+        has_target(&mut shell, "Back to run"),
+        "the editor leads back to the run"
+    );
+    shell.capture("npc-in-encounter__04-edit-encounter-from-prep__1200x800");
+
+    // 05: notes saved in the encounter reach the open fight's Prep, and the fight keeps its
+    // setup.
+    const NOTES: &str = "Rook waits under the bridge.";
+    shell.click("Read-aloud and notes");
+    shell.type_text(NOTES);
+    shell.click("Save encounter");
+    assert!(!shell.read(|root| root.app.encounters.encounter_dirty()));
+    shell.click("Back to run");
+    assert_eq!(shell.read(|root| root.app.page), Page::Run);
+    on_run(&mut shell, |run| run.panel = Panel::Encounter);
+    shell.settle();
+    let shown = shell.texts();
+    assert!(
+        shown.iter().any(|(words, _)| words.contains(NOTES))
+            && !shown.iter().any(|(words, _)| words == "No prep notes yet"),
+        "Prep shows the saved notes: {:?}",
+        shown.iter().map(|(words, _)| words).collect::<Vec<_>>()
+    );
+    assert!(
+        has_target(&mut shell, "Initiative for Rook Ambry"),
+        "the fight keeps its setup"
+    );
+    shell.capture("npc-in-encounter__05-prep-after-encounter-save__1200x800");
 }
 
 // ---------------------------------------------------------------------------------------------
