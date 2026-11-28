@@ -159,6 +159,46 @@ fn packages_choose_and_discard() {
         "the issue list opened with the flag: {:?}",
         crate::gui::kit::probe::names()
     );
+    // Review finding 6: the DM closes the flagged list; a second flag (a new count) keeps it
+    // closed, as egui kept the choice while Campaign.md had flags.
+    let heading = shell.update(|root, _, _| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        root.app
+            .campaign_content
+            .issues(&active)
+            .expect("the issues")
+            .heading
+    });
+    shell.click(&heading);
+    assert!(shell.bounds("Choose in Rules and runs").is_none(), "closed");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replacen(
+            "| Combat initiative |",
+            "| Flanking | Imaginary flanking %% splat rule=dnd2024:rules/flanking id=00000000-0000-0000-0000-000000000003 %% |\n| Combat initiative |",
+            1,
+        ),
+    )
+    .unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    let now = shell.update(|root, _, _| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        root.app
+            .campaign_content
+            .issues(&active)
+            .map(|issues| (issues.heading, issues.flags.len()))
+    });
+    assert!(
+        now.as_ref()
+            .is_some_and(|(words, flags)| *words != heading && *flags == 2),
+        "a second flag changes the heading: {now:?}"
+    );
+    assert!(
+        shell.bounds("Choose in Rules and runs").is_none(),
+        "the list stays closed"
+    );
     // Review finding 4: Discard and close during an Apply waits for its writes too.
     let row = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns)[0].id);
     shell.click(&format!("id:content-use-{row}"));
