@@ -242,6 +242,62 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert!(shell.read(|root| root.app.encounters.editor_open()));
     let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
     assert!(names.len() >= 2, "the saved roster has rows: {names:?}");
+    // Edit and ⋯ stand `L` after the widest row's facts, all at one x (egui's measured
+    // column), with the spare width after them, not at the column's far edge.
+    shell.settle();
+    let edits: Vec<_> = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:roster-edit:"))
+        .filter_map(|name| shell.bounds(&name))
+        .collect();
+    assert!(edits.len() >= 2, "each row has its Edit");
+    assert!(
+        edits.iter().all(|edit| edit.left() == edits[0].left()),
+        "one column: {edits:?}"
+    );
+    let facts: Vec<_> = (1..=names.len())
+        .filter_map(|at| shell.bounds(&format!("Facts of row {at}")))
+        .collect();
+    let widest = facts
+        .iter()
+        .map(|facts| facts.size.width)
+        .fold(px(0.0), gpui::Pixels::max);
+    let measured = shell.update(|root, window, _| {
+        let ctx = root.ctx.clone();
+        let linked = root
+            .app
+            .campaigns
+            .active_campaign()
+            .is_some_and(|active| active.dndbeyond_campaign_id.is_some());
+        root.app
+            .encounters
+            .roster_view(&ctx, &root.app.party, linked)
+            .map(|roster| {
+                roster
+                    .rows
+                    .iter()
+                    .map(|row| super::editor::facts_width(window, row))
+                    .fold(px(0.0), gpui::Pixels::max)
+            })
+            .unwrap_or_default()
+    });
+    assert!(
+        (f32::from(widest) - f32::from(measured)).abs() < 1.5,
+        "the facts take the widest row's measure: {widest:?} for {measured:?}"
+    );
+    assert!(
+        facts
+            .iter()
+            .all(|row| row.size.height == facts[0].size.height),
+        "no row's facts wrap: {facts:?}"
+    );
+    for (facts, edit) in facts.iter().zip(&edits) {
+        let gap = f32::from(edit.left() - facts.left() - widest);
+        assert!(
+            (gap - f32::from(crate::gui::theme::L)).abs() < 1.5,
+            "Edit stands L after the widest facts: {gap}"
+        );
+    }
     // Move the first row down.
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
