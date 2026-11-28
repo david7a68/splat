@@ -700,12 +700,12 @@ fn ended(words: &str) -> String {
     }
 }
 
-/// An Apply's result, from its outcomes: one sentence per kind of outcome that occurred, in one
+/// The result of an Apply, from its outcomes: one sentence per kind of outcome that occurred, in one
 /// order. Only a move or a removal counts as applied, and an archive is named only when one
 /// was made.
 #[allow(
     clippy::disallowed_methods,
-    reason = "an Apply's result quotes the writer's reasons and the names of the DM's files"
+    reason = "an Apply result quotes the writer’s reasons and the names of the DM’s files"
 )]
 fn applied_words(applied: &Applied) -> design::outcome::Sentence {
     use design::outcome::Sentence;

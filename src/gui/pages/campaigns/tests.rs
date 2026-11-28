@@ -835,6 +835,7 @@ fn packages_review_and_apply() {
             ),
         "the blocked Finish row shows its reason and has no box"
     );
+    shell.capture("campaign-content__21-package-finish-rows__1200x800");
     // Apply on the Finish row finishes it: the old note goes to its archive and the record goes.
     shell.click("Apply 1 change");
     checked(&mut shell);
@@ -866,8 +867,7 @@ fn packages_review_and_apply() {
             proposal: Proposal::for_tests("key", name, "item", Move::Forget, None),
             outcome,
         };
-        let held =
-            shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+        let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
         held.finish_with(Applied {
             lines: vec![
                 line("Orb", Outcome::Removed { archived: None }),
@@ -900,6 +900,7 @@ fn packages_review_and_apply() {
         let words = footer(&mut shell);
         assert!(words.iter().any(|words| words == mixed), "{words:?}");
         assert!(shown(&mut shell, mixed), "the mixed report is drawn");
+        shell.capture("campaign-content__22-package-apply-report__1200x800");
     }
     // The journal goes, so the review below holds the Spare Rods and Kept Rod only.
     std::fs::write(&manifest, &kept_manifest).unwrap();

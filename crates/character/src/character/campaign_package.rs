@@ -665,8 +665,12 @@ pub(super) fn route(
                     // A regenerated package loses what Splat added, so each save puts it back.
                     // A note the campaign no longer selects keeps its route, and takes no writes.
                     if selected(&holder.package, found)
-                        && let Ok(Some(write)) =
-                            package_write(&found.path, Some(entry), std::slice::from_ref(&key), None)
+                        && let Ok(Some(write)) = package_write(
+                            &found.path,
+                            Some(entry),
+                            std::slice::from_ref(&key),
+                            None,
+                        )
                     {
                         shared.push(write);
                     }
@@ -1063,7 +1067,10 @@ fn check_with(
             })
             .collect();
         let blocked = sheets.iter().find_map(|(id, name)| {
-            match records.iter().find(|record| record.definition.splat_id == *id) {
+            match records
+                .iter()
+                .find(|record| record.definition.splat_id == *id)
+            {
                 None => Some(no_saved_data(name)),
                 Some(record) => record
                     .can_follow(campaign, destinations, manifest)
@@ -1272,7 +1279,9 @@ fn holding_files(campaign: &Path) -> Vec<String> {
             if path.is_dir() {
                 walk(campaign, &path, found);
             } else if let Ok(relative) = path.strip_prefix(campaign)
-                && relative.to_string_lossy().ends_with(&format!(".md{HOLDING_SUFFIX}"))
+                && relative
+                    .to_string_lossy()
+                    .ends_with(&format!(".md{HOLDING_SUFFIX}"))
             {
                 let parts: Vec<_> = relative
                     .components()
@@ -1804,10 +1813,7 @@ fn finish(
                 .iter()
                 .find_map(|id| failed.get(id).cloned())
                 .unwrap_or_else(|| {
-                    format!(
-                        "Splat could not record the save of {}.",
-                        waiting.join(", ")
-                    )
+                    format!("Splat could not record the save of {}.", waiting.join(", "))
                 });
             outcomes.insert(key.clone(), Outcome::Unfinished { waiting, error });
             continue;
@@ -1864,8 +1870,8 @@ fn finish(
     outcomes
 }
 
-/// 7. The removals, from one directory read under the lock. Each route key goes on its own;
-/// one file is archived once.
+/// Step 7 of Apply: the removals, from one directory read under the lock. Each route key goes
+/// on its own; one file is archived once.
 fn remove(
     campaign: &Path,
     reviewed: &[Proposal],
@@ -1874,7 +1880,8 @@ fn remove(
 ) {
     let _saving = saving();
     let read = Manifest::read(campaign).and_then(|manifest| {
-        crate::content::read_directory(campaign).map(|(entries, errors)| (manifest, entries, errors))
+        crate::content::read_directory(campaign)
+            .map(|(entries, errors)| (manifest, entries, errors))
     });
     let (mut manifest, entries, errors) = match read {
         Ok(read) => read,
@@ -1954,9 +1961,10 @@ fn remove(
         }
         match route {
             Some(held)
-                if manifest.routes.get(&held.key).is_some_and(|now| {
-                    now.id == held.id && now.package == held.package
-                }) =>
+                if manifest
+                    .routes
+                    .get(&held.key)
+                    .is_some_and(|now| now.id == held.id && now.package == held.package) =>
             {
                 manifest.routes.remove(&held.key);
                 routes_gone.push((at, archived));
@@ -2293,11 +2301,16 @@ mod tests {
         other.source.character_id = "999".into();
         other.definition.splat_id = Uuid::from_u128(9);
         let path_of = |record: &EntitySnapshot| {
-            route(campaign.path(), &none(), record.content_notes().unwrap(), None)
-                .unwrap()
-                .notes
-                .remove(0)
-                .0
+            route(
+                campaign.path(),
+                &none(),
+                record.content_notes().unwrap(),
+                None,
+            )
+            .unwrap()
+            .notes
+            .remove(0)
+            .0
         };
         assert_eq!(path_of(&record), path_of(&other));
         assert!(path_of(&record).starts_with(campaign.path().join(FOLDER)));
@@ -2352,7 +2365,8 @@ mod tests {
             fs::read_to_string(&rod).unwrap(),
             fs::read_to_string(&manifest).unwrap(),
         );
-        let changes: [(&str, Box<dyn Fn()>, Uuid); 3] = [
+        type Change<'a> = (&'a str, Box<dyn Fn() + 'a>, Uuid);
+        let changes: [Change; 3] = [
             (
                 "another note",
                 Box::new(|| {
@@ -2372,7 +2386,8 @@ mod tests {
                 Box::new(|| {
                     fs::write(
                         &manifest,
-                        manifest_text.replace(&PACKAGE.to_string(), &Uuid::from_u128(12).to_string()),
+                        manifest_text
+                            .replace(&PACKAGE.to_string(), &Uuid::from_u128(12).to_string()),
                     )
                     .unwrap();
                 }),
@@ -2404,14 +2419,25 @@ mod tests {
             let (campaign_files, package_files) = (tree(campaign.path()), tree(shared.path()));
             let applied = apply(campaign.path(), &now, &records, &proposals);
             assert_eq!(applied.lines[0].outcome, Outcome::Stale, "{change}");
-            assert_eq!(tree(campaign.path()), campaign_files, "{change}: nothing written");
-            assert_eq!(tree(shared.path()), package_files, "{change}: nothing written");
+            assert_eq!(
+                tree(campaign.path()),
+                campaign_files,
+                "{change}: nothing written"
+            );
+            assert_eq!(
+                tree(shared.path()),
+                package_files,
+                "{change}: nothing written"
+            );
             let _ = fs::remove_file(folder.join("Items/Copy.md"));
             let _ = fs::remove_file(folder.join("Items/Rod again.md"));
             fs::write(&rod, &rod_text).unwrap();
             fs::write(&manifest, &manifest_text).unwrap();
         }
-        assert_eq!(check(campaign.path(), &destinations, &records).unwrap(), proposals);
+        assert_eq!(
+            check(campaign.path(), &destinations, &records).unwrap(),
+            proposals
+        );
 
         let keys = proposals.clone();
         assert_eq!(
@@ -2474,13 +2500,7 @@ mod tests {
         };
         let proposals = check(campaign.path(), &only_other(), &records).unwrap();
         assert_eq!(proposals[0].change, Move::ToCampaign);
-        apply(
-            campaign.path(),
-            &only_other(),
-            &records,
-            &proposals,
-        )
-        .done();
+        apply(campaign.path(), &only_other(), &records, &proposals).done();
         assert!(!sheet_uses(
             &records[0],
             campaign.path(),
@@ -2492,13 +2512,7 @@ mod tests {
         let proposals = check(campaign.path(), &only_other(), &records).unwrap();
         assert_eq!(proposals.len(), 1);
         assert!(matches!(&proposals[0].change, Move::ToPackage(name) if name.contains("Other")));
-        apply(
-            campaign.path(),
-            &only_other(),
-            &records,
-            &proposals,
-        )
-        .done();
+        apply(campaign.path(), &only_other(), &records, &proposals).done();
         assert!(sheet_uses(
             &records[0],
             campaign.path(),
@@ -2580,7 +2594,11 @@ mod tests {
                 if path.is_dir() {
                     walk(root, &path, found);
                 } else {
-                    let relative = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                    let relative = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
                     found.insert(relative, fs::read(&path).unwrap());
                 }
             }
@@ -2674,12 +2692,20 @@ mod tests {
             character(
                 301,
                 "Cedar",
-                &[(40, "Bell", "A small bronze bell that rings without a sound at all.")],
+                &[(
+                    40,
+                    "Bell",
+                    "A small bronze bell that rings without a sound at all.",
+                )],
             )
             .save_campaign_copy_to(campaign.path(), &none())
             .unwrap();
             let after = Manifest::read(campaign.path()).unwrap();
-            assert_eq!(after.routes.len(), routes + 1, "the other sheet added a route");
+            assert_eq!(
+                after.routes.len(),
+                routes + 1,
+                "the other sheet added a route"
+            );
             assert_eq!(after.moves, moves, "and kept the record");
 
             if sheet_goes {
@@ -2690,9 +2716,11 @@ mod tests {
                 records[0]
                     .save_campaign_copy_to(campaign.path(), &none())
                     .unwrap();
-                assert!(Manifest::read(campaign.path()).unwrap().moves[IDENTITY]
-                    .owed
-                    .is_empty());
+                assert!(
+                    Manifest::read(campaign.path()).unwrap().moves[IDENTITY]
+                        .owed
+                        .is_empty()
+                );
             }
             let rows = finish(&[]);
             let applied = apply(campaign.path(), &none(), &records, &rows);
@@ -2770,8 +2798,15 @@ mod tests {
             "{applied:?}"
         );
         assert_eq!(tree(campaign.path()), before, "the campaign is as it was");
-        assert_eq!(tree(shared.path()), shared_before, "the package is as it was");
-        assert_eq!(check(campaign.path(), &none(), &records).unwrap(), proposals);
+        assert_eq!(
+            tree(shared.path()),
+            shared_before,
+            "the package is as it was"
+        );
+        assert_eq!(
+            check(campaign.path(), &none(), &records).unwrap(),
+            proposals
+        );
 
         fs::write(&sheet, &saved).unwrap();
         let applied = apply(campaign.path(), &none(), &records, &proposals);
@@ -2993,11 +3028,9 @@ mod tests {
         let blocked = check(campaign.path(), &destinations, &records).unwrap();
         assert_eq!(blocked.len(), 1);
         assert!(
-            blocked[0]
-                .blocked
-                .as_deref()
-                .is_some_and(|why| why.starts_with("2 notes have this identity: A-backup/Kept.md, ")
-                    && why.ends_with(". Keep one.")),
+            blocked[0].blocked.as_deref().is_some_and(|why| why
+                .starts_with("2 notes have this identity: A-backup/Kept.md, ")
+                && why.ends_with(". Keep one.")),
             "{blocked:?}"
         );
         let applied = apply(campaign.path(), &destinations, &records, &keys);
@@ -3307,14 +3340,22 @@ mod tests {
         use super::super::super::disk::faults::{self, Kind};
         use super::*;
 
-
         const WAND_ITEM: (u64, &str, &str) = (8, "Wand", WORDS);
-        const STAFF_ITEM: (u64, &str, &str) =
-            (9, "Staff", "A tall staff of pale ash, carved with runes along its length.");
-        const ORB_ITEM: (u64, &str, &str) =
-            (5, "Orb", "A glass orb that holds a slow swirl of grey smoke inside it.");
-        const LAMP_ITEM: (u64, &str, &str) =
-            (6, "Lamp", "A small brass lamp whose flame burns blue and gives no heat.");
+        const STAFF_ITEM: (u64, &str, &str) = (
+            9,
+            "Staff",
+            "A tall staff of pale ash, carved with runes along its length.",
+        );
+        const ORB_ITEM: (u64, &str, &str) = (
+            5,
+            "Orb",
+            "A glass orb that holds a slow swirl of grey smoke inside it.",
+        );
+        const LAMP_ITEM: (u64, &str, &str) = (
+            6,
+            "Lamp",
+            "A small brass lamp whose flame burns blue and gives no heat.",
+        );
 
         /// One folder: `campaign`, the package `package` (enabled at Apply) and `package-20`
         /// (enabled only before). Sheets A and B, and every kind of choice in one review.
@@ -3406,8 +3447,7 @@ mod tests {
                 let (entries, _) = crate::content::read_directory(&root.join(folder)).unwrap();
                 ids.extend(entries.iter().map(|entry| entry.id));
             }
-            let (entries, errors) =
-                crate::content::read_directory(&root.join("campaign")).unwrap();
+            let (entries, errors) = crate::content::read_directory(&root.join("campaign")).unwrap();
             assert!(errors.is_empty(), "{at}: S1 {errors:?}");
             for sheet in entries.iter().filter(|entry| entry.kind == "creature") {
                 for reference in crate::content::required_references(sheet).unwrap() {
@@ -3456,9 +3496,14 @@ mod tests {
                         Op::Finish => unreachable!(),
                     };
                     let named = keys.iter().any(|k| *k == key || *k == moving.from_key)
-                        || ids.iter().any(|id| *id == moving.from_id || Some(*id) == new_id)
+                        || ids
+                            .iter()
+                            .any(|id| *id == moving.from_id || Some(*id) == new_id)
                         || paths.iter().any(|p| Some(*p) == moving.note.as_deref());
-                    assert!(!named, "{at}: S2 {proposal:?} works against the record {key}");
+                    assert!(
+                        !named,
+                        "{at}: S2 {proposal:?} works against the record {key}"
+                    );
                 }
             }
             assert!(
@@ -3573,7 +3618,12 @@ mod tests {
                 .collect();
             assert_eq!(
                 kinds.into_iter().collect::<Vec<_>>(),
-                ["routed removal", "to campaign", "to package", "unrouted removal"]
+                [
+                    "routed removal",
+                    "to campaign",
+                    "to package",
+                    "unrouted removal"
+                ]
             );
             let applied = apply(
                 &goal_root.path().join("campaign"),
@@ -3612,8 +3662,10 @@ mod tests {
                         usize::from(!Manifest::read(&campaign).unwrap().moves.is_empty());
                     if let Ok(applied) = &result {
                         for line in &applied.lines {
-                            unfinished += usize::from(matches!(line.outcome, Outcome::Unfinished { .. }));
-                            not_done += usize::from(matches!(line.outcome, Outcome::NotDone { .. }));
+                            unfinished +=
+                                usize::from(matches!(line.outcome, Outcome::Unfinished { .. }));
+                            not_done +=
+                                usize::from(matches!(line.outcome, Outcome::NotDone { .. }));
                         }
                     }
                     s1(root.path(), &at);
@@ -3647,14 +3699,21 @@ mod tests {
                         "{at}: S5 a holding file is left"
                     );
                     let named = |archives: BTreeSet<(String, Vec<u8>)>| -> Vec<(String, usize)> {
-                        archives.into_iter().map(|(path, bytes)| (path, bytes.len())).collect()
+                        archives
+                            .into_iter()
+                            .map(|(path, bytes)| (path, bytes.len()))
+                            .collect()
                     };
                     assert_eq!(
                         named(archives(&end)),
                         named(archives(&goal)),
                         "{at}: S5 the archives differ"
                     );
-                    assert_eq!(archives(&end), archives(&goal), "{at}: S5 the archived bytes differ");
+                    assert_eq!(
+                        archives(&end),
+                        archives(&goal),
+                        "{at}: S5 the archived bytes differ"
+                    );
                     assert!(
                         Manifest::read(&campaign).unwrap().moves.is_empty(),
                         "{at}: S5 a record is left"
@@ -3670,7 +3729,10 @@ mod tests {
                  unfinished lines: {unfinished}; lines not done: {not_done}"
             );
             assert!(with_records > 0 && unfinished > 0 && not_done > 0);
-            assert!(visited[&Kind::Error] > 10 && visited[&Kind::Panic] > 10, "{visited:?}");
+            assert!(
+                visited[&Kind::Error] > 10 && visited[&Kind::Panic] > 10,
+                "{visited:?}"
+            );
         }
     }
 }

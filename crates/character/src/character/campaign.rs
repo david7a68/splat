@@ -212,8 +212,13 @@ impl EntitySnapshot {
         destinations: &Destinations,
         shared: &BTreeSet<PathBuf>,
     ) -> Result<(), CampaignCopyError> {
-        self.publish_in(campaign, destinations, OnEdits::Stop, Scope::Apply { shared })
-            .map(drop)
+        self.publish_in(
+            campaign,
+            destinations,
+            OnEdits::Stop,
+            Scope::Apply { shared },
+        )
+        .map(drop)
     }
     /// Whether this sheet can be saved against `manifest`, a manifest that is not on disk yet:
     /// every read and refusal of a save, and no write. The caller holds the save lock.

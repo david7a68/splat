@@ -989,7 +989,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         Payload::Applied(applied) => Some(applied.clone()),
         _ => None,
     });
-    assert_eq!(applied, [report.clone()]);
+    assert_eq!(applied, std::slice::from_ref(&report));
     // Each outcome in its words, in one order; only a move or a removal counts as applied.
     assert_eq!(
         applied_words(&report).as_str(),
