@@ -615,7 +615,7 @@ impl Shell {
                 .unwrap_or_else(|_| panic!("{text:?} is not a keystroke"))
         }));
         // Each key is its own platform event, as the OS sends it (its effects end with it), and
-        // no frame is drawn and no task runs between them.
+        // no task runs between them. A dirty window can still be drawn as an event ends.
         for keystroke in strokes {
             let up = PlatformInput::KeyUp(gpui::KeyUpEvent {
                 keystroke: keystroke.clone(),
