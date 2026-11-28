@@ -182,7 +182,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         crate::world::page::Pane::Note(at) => {
             let item = &index.items[at];
             // As egui's and the form's own Save: a clean form has nothing to save, and stays.
-            if page.reader.form_dirty(item.entry.id, &campaign)
+            if page.reader.draft_can_save(item, &index, &campaign)
                 && let Some(nav) = page.reader.save_draft(item, &index, &campaign)
             {
                 page.take_nav(nav, &index);

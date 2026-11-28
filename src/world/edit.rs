@@ -614,14 +614,6 @@ impl Reader {
             .is_some_and(|draft| draft.campaign == campaign.id)
     }
 
-    /// This campaign's form of the note has changes to save: what its `Save changes` and
-    /// Ctrl+S both need (a clean form's Save says `No changes to save.`).
-    pub fn form_dirty(&self, id: Uuid, campaign: &Campaign) -> bool {
-        self.edits
-            .get(&id)
-            .is_some_and(|draft| draft.campaign == campaign.id && draft.dirty())
-    }
-
     /// Whether the open form of `item` would save now, as its Save would: it has changes, and
     /// no open Log line of the note holds it (`LOG_WAITS_FOR_SAVE`). Ctrl+S follows it.
     pub fn draft_can_save(&self, item: &Item, index: &ContentIndex, campaign: &Campaign) -> bool {
