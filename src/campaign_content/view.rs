@@ -117,7 +117,9 @@ pub enum Review {
 /// are ticked.
 pub struct ReviewRows {
     pub rows: Vec<ReviewRow>,
-    pub chosen: usize,
+    /// The keys of the ticked changes that can apply: what Apply sends, and what its label
+    /// counts (two rows can share a key, as egui's set did).
+    pub chosen: std::collections::BTreeSet<String>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1066,11 +1068,15 @@ impl CampaignContent {
                             && !reconcile.declined.contains(&proposal.key),
                     })
                     .collect::<Vec<_>>();
-                let chosen = rows.iter().filter(|row| row.chosen).count();
+                let chosen = rows
+                    .iter()
+                    .filter(|row| row.chosen)
+                    .map(|row| row.key.clone())
+                    .collect();
                 std::sync::Arc::new(ReviewRows { rows, chosen })
             })
             .clone();
-        let count = rows.chosen;
+        let count = rows.chosen.len();
         let refusal = if self.selections_unsaved() {
             Some("Save or discard your selection changes first.")
         } else if count == 0 {
@@ -1108,13 +1114,10 @@ impl CampaignContent {
         {
             return;
         }
-        let keys: std::collections::BTreeSet<String> = self
-            .reconcile
-            .proposals
-            .iter()
-            .filter(|p| p.blocked.is_none() && !self.reconcile.declined.contains(&p.key))
-            .map(|p| p.key.clone())
-            .collect();
+        // The same set the label counts.
+        let Some(keys) = self.reconcile.rows.as_ref().map(|rows| rows.chosen.clone()) else {
+            return;
+        };
         self.end_plain(PageResult::Applied);
         // A new act: an older failure no longer answers the last act.
         self.answer = None;

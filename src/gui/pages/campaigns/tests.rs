@@ -489,6 +489,39 @@ fn packages_review_and_apply() {
         "a refused Apply changes nothing"
     );
     shell.click("Old Rod (item): remove; no current entry uses it");
+    // Re-check 3: a copy of Old Rod (the same UUID) gives a second row with the same key. The
+    // label counts the keys Apply sends, as egui's set did: one change; unticking either row
+    // unticks the key, and ticking it again gives one change again.
+    let copy = active.path.join("Campaign Package/Items/Old Rod copy.md");
+    std::fs::copy(active.path.join(OLD), &copy).unwrap();
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    let (rows, apply, refusal) = review(&mut shell);
+    assert_eq!(
+        rows.iter()
+            .filter(|(words, blocked, _)| words.starts_with("Old Rod") && blocked.is_none())
+            .count(),
+        2,
+        "two rows for one key"
+    );
+    assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
+    shell.click("Old Rod (item): remove; no current entry uses it");
+    let (_, apply, refusal) = review(&mut shell);
+    assert_eq!(
+        (apply.as_str(), refusal),
+        ("Apply changes", Some("Tick a change to apply it."))
+    );
+    shell.click("Old Rod (item): remove; no current entry uses it");
+    assert_eq!(review(&mut shell).1, "Apply 1 change");
+    std::fs::remove_file(&copy).unwrap();
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
     // Unsaved package choices refuse Apply until they are saved or discarded.
     let package = shell.read(|root| {
         root.app
