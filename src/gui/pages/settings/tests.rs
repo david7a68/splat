@@ -102,6 +102,19 @@ fn account_states() {
     shell.click("Sign-in details");
     assert!(shell.read(|root| root.pages.settings.sign_in_details_open));
     assert!(shell.bounds("Disconnect").is_some());
+    // The header has the keyboard after the press: Enter closes it and opens it again (egui's
+    // `sign_in_details_is_a_caret_section_that_opens_by_keyboard`).
+    shell.press("enter");
+    assert!(
+        !shell.read(|root| root.pages.settings.sign_in_details_open),
+        "Enter closes the section"
+    );
+    shell.press("enter");
+    assert!(
+        shell.read(|root| root.pages.settings.sign_in_details_open),
+        "Enter opens the section"
+    );
+    assert!(shell.bounds("Disconnect").is_some());
 }
 
 /// The campaign list: Edit details opens the form under its row; an edit says Unsaved; Discard
