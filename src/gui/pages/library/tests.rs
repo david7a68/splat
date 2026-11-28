@@ -2819,8 +2819,8 @@ fn package_folder_copied() {
     // 09: Use the copy in encounters, with its own Undo; the registration result keeps its.
     library(&mut shell);
     fn notes_in(folder: &std::path::Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
-        for item in std::fs::read_dir(folder).unwrap().flatten() {
-            let path = item.path();
+        for item in std::fs::read_dir(folder).expect("the campaign folder reads") {
+            let path = item.expect("a folder entry reads").path();
             if path.is_dir() {
                 notes_in(&path, out);
             } else {
@@ -2838,6 +2838,19 @@ fn package_folder_copied() {
     let notes_before = notes();
     shell.click(crate::library::USE_COPY);
     loaded(&mut shell);
+    // Use the copy rewrote an encounter of the campaign (its references now name the copy).
+    let used = notes();
+    let rewritten: Vec<_> = used
+        .iter()
+        .filter(|now| !notes_before.contains(now))
+        .map(|(path, _)| path.clone())
+        .collect();
+    assert!(
+        rewritten
+            .iter()
+            .any(|path| path.to_string_lossy().contains("Encounters/")),
+        "Use the copy in encounters rewrote an encounter: {rewritten:?}"
+    );
     assert!(
         shown(&mut shell, crate::library::USE_COPY_RESULT.as_str())
             && shell.bounds("Undo source change").is_some()
@@ -2879,15 +2892,19 @@ fn package_folder_copied() {
     assert_eq!(modules(&mut shell), 1);
     assert_eq!(std::fs::read(copied.join("Module.md")).unwrap(), before);
     assert!(shell.bounds("Undo package registration").is_none());
-    let changed: Vec<_> = notes()
-        .into_iter()
-        .zip(&notes_before)
-        .filter(|(now, before)| now != *before)
-        .map(|(now, _)| now.0)
-        .collect();
+    // Every path and every byte, both ways: no file changed, lost or added.
+    let back = notes();
+    let paths = |notes: &[(std::path::PathBuf, Vec<u8>)]| {
+        notes.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths(&back),
+        paths(&notes_before),
+        "Undo source change keeps the campaign's set of files"
+    );
     assert!(
-        changed.is_empty(),
-        "Undo source change gives the campaign's files back: {changed:?}"
+        back == notes_before,
+        "Undo source change gives the campaign's files back byte for byte"
     );
     shell.capture("package-folder-copied__11-copied-package-registration-undone__1200x800");
 
