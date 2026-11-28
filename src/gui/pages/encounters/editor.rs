@@ -114,9 +114,11 @@ pub(super) fn render(
     let head = head(&view, (roster_width, content, narrow), focus_name, cx);
     let body: AnyElement = match (roster, add, view.reading) {
         (Some(roster), Some(add), false) => {
+            let roster_scroll = root.pages.encounters.roster_scroll.clone();
             let roster_column = roster_column(root, &view, &roster, owned, !narrow, window, cx);
             let roster_pane = kit::Pane::new(("encounter-roster", view.draft.as_u128() as u64))
                 .flush()
+                .scroll(&roster_scroll)
                 .child(roster_column);
             let side: AnyElement = match &creature {
                 Some(creature) => super::creature::pane(creature, cx),
@@ -598,6 +600,7 @@ fn roster_column(
     if let Some(owned) = owned {
         column = column.child(owned_groups(root, owned, cx));
     }
+    super::common::reveal_drawn(root);
     kit::scroll_column(
         ElementId::Name(format!("encounter-roster-scroll:{}", view.draft).into()),
         column.max_w(LIST_MEASURE),
@@ -950,7 +953,7 @@ fn roster_row(
                 )
                 .small()
                 .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                    root.app.encounters.toggle_row(&open);
+                    super::common::toggle_row(root, &open);
                     cx.notify();
                 })),
             );
@@ -972,7 +975,7 @@ fn roster_row(
         kit::MenuItem::new("Edit").on_click({
             let key = key.clone();
             cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                root.app.encounters.toggle_row(&key);
+                super::common::toggle_row(root, &key);
                 cx.notify();
             })
         }),
@@ -1026,7 +1029,7 @@ fn roster_row(
             .density(Density::Read)
             .selected(row.open)
             .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                root.app.encounters.toggle_row(&toggle);
+                super::common::toggle_row(root, &toggle);
                 cx.notify();
             }))
             .into_any_element()
@@ -1066,24 +1069,20 @@ fn roster_row(
                     )),
             ),
     );
+    let this = ChangesOf::Row(key.clone());
     if let Some(form) = &row.form {
-        block = block.child(row_form(root, view, row, form, cx));
-        if let Some(changes) = root
-            .app
-            .encounters
-            .changes_form(&ChangesOf::Row(key.clone()))
-        {
-            block = block.child(changes::form(
-                root,
-                ChangesOf::Row(key.clone()),
-                changes,
-                cx,
-            ));
+        let mut fields = div()
+            .flex()
+            .flex_col()
+            .child(row_form(root, view, row, form, cx));
+        if let Some(changes) = root.app.encounters.changes_form(&this) {
+            fields = fields.child(changes::form(root, this.clone(), changes, cx));
         }
+        block = block.child(super::common::revealed_form(root, &this, fields));
     } else if row.open && row.missing.is_some() && row.repair.is_none() {
         let count = root.app.encounters.missing_rows(&key);
         let replaced = key.clone();
-        block = block.child(changes::replacement(
+        let picker = changes::replacement(
             root,
             &key,
             count,
@@ -1093,7 +1092,8 @@ fn roster_row(
                 root.pages.encounters.replacing.remove(&replaced);
             },
             cx,
-        ));
+        );
+        block = block.child(super::common::revealed_form(root, &this, picker));
     }
     block.child(kit::rule())
 }

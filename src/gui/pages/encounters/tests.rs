@@ -551,6 +551,38 @@ fn the_editors_at_the_smallest_window() {
         "Add at {add:?} is under the facts of the name at {name:?}"
     );
     shell.capture("encounter-build__09-saved-roster__960x640");
+    // A form opened low in a long roster comes into view (egui's M0237): the last row's Edit,
+    // pressed where the roster's scroll shows it at its foot, brings its first field whole
+    // into the roster's view.
+    for _ in 0..6 {
+        shell.update(|root, _, cx| {
+            let last = root
+                .app
+                .encounters
+                .roster_names()
+                .map_or(0, |names| names.len())
+                - 1;
+            root.app
+                .encounters
+                .roster_act(splat_encounters_ui::encounters::model::RosterAct::Duplicate(last));
+            cx.notify();
+        });
+    }
+    shell.settle();
+    let edit = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:roster-edit:"))
+        .last()
+        .expect("the last row's Edit");
+    let key = edit.trim_start_matches("id:roster-edit:").to_owned();
+    shell.click(&edit);
+    let side = format!("id:roster-side:{key}");
+    let (field, view) =
+        crate::gui::kit::probe::find_in_view(&side).expect("the opened form's first field");
+    assert!(
+        field.top() >= view.top() && field.bottom() <= view.bottom(),
+        "the opened form's first field {field:?} is whole in the roster's view {view:?}"
+    );
     let mut shell = small("encounter-groups", Seed::Groups);
     ready(&mut shell);
     open_group(&mut shell, "Rival Team");

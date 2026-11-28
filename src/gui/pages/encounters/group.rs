@@ -79,10 +79,12 @@ pub(super) fn render(
             Some(add) if !view.reading => {
                 let members = kit::Pane::new(("group-members", view.id.as_u128() as u64))
                     .flush()
+                    .scroll(&root.pages.encounters.roster_scroll.clone())
                     .child(kit::scroll_column(
                         ("group-members-scroll", view.id.as_u128() as u64),
                         fields(root, GroupAt::Open, &view.fields, cx).max_w(LIST_MEASURE),
                     ));
+                super::common::reveal_drawn(root);
                 let room = if narrow { content } else { add_width - M };
                 let columns = super::editor::results_columns(root, &add, room, window);
                 if narrow {
@@ -437,7 +439,7 @@ fn member_row(
                 kit::Link::new(member_id(at, "member-change", index), word.clone())
                     .small()
                     .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                        root.app.encounters.toggle_member(at, index);
+                        super::common::toggle_member(root, at, index);
                         cx.notify();
                     })),
             );
@@ -487,7 +489,7 @@ fn member_row(
         .density(Density::Read)
         .selected(member.open)
         .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-            root.app.encounters.toggle_member(at, index);
+            super::common::toggle_member(root, at, index);
             cx.notify();
         }));
     let mut block = div()
@@ -546,7 +548,7 @@ fn member_row(
         if member.open {
             let key = member.key.clone();
             let gone = key.clone();
-            block = block.child(changes::replacement(
+            let picker = changes::replacement(
                 root,
                 &key,
                 1,
@@ -556,6 +558,11 @@ fn member_row(
                     root.pages.encounters.replacing.remove(&gone);
                 },
                 cx,
+            );
+            block = block.child(super::common::revealed_form(
+                root,
+                &ChangesOf::Member(at, index),
+                picker,
             ));
         }
     }
@@ -570,7 +577,12 @@ fn member_row(
             .encounters
             .changes_form(&ChangesOf::Member(at, index))
     {
-        block = block.child(changes::form(root, ChangesOf::Member(at, index), form, cx));
+        let form = changes::form(root, ChangesOf::Member(at, index), form, cx);
+        block = block.child(super::common::revealed_form(
+            root,
+            &ChangesOf::Member(at, index),
+            form,
+        ));
     }
     block.child(kit::rule())
 }

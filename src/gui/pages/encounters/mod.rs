@@ -54,6 +54,12 @@ pub struct State {
     pub roster_columns: Option<(u64, gpui::Pixels, gpui::Pixels)>,
     /// Each open replacement picker's words and its `Replace all`, by its row's key.
     pub replacing: std::collections::HashMap<String, (String, bool)>,
+    /// The roster pane's scroll in the encounter editor, and the members pane's in the group
+    /// editor (one shows at a time), so an opened form can be brought into view.
+    pub roster_scroll: gpui::ScrollHandle,
+    /// The form a press just opened, to bring into view in the next frame (egui's M0237
+    /// `roster_reveal`): owned by the editor that drew the press, it ends with that frame.
+    pub reveal: Option<splat_encounters_ui::encounters::model::ChangesOf>,
     /// The page's own keyboard focus, so its keys (Ctrl+S) reach it when the control that had
     /// the keyboard went away (a footer's Undo).
     pub focus: Option<gpui::FocusHandle>,

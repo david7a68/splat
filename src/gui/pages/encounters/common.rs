@@ -6,12 +6,12 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, ParentElement, Pixels,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::Encounters;
 use splat_encounters_ui::encounters::FooterPress;
-use splat_encounters_ui::encounters::model::Line;
+use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line};
 
 /// Run `act` on the page's state with the active campaign and the state context, in a pass of its
 /// own (`StateContext::begin_pass`), for the state methods that start a read in the background.
@@ -252,4 +252,36 @@ pub(super) fn room_probe(
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// Open or close a roster row's form (its fields and Changes, or a missing creature's
+/// replacement): the one act behind its Edit, its menu's Edit and its change link. A form it
+/// opens comes into view in the next frame (`take_reveal`).
+pub(super) fn toggle_row(root: &mut SplatRoot, key: &str) {
+    root.app.encounters.toggle_row(key);
+    root.pages.encounters.reveal = Some(ChangesOf::Row(key.to_owned()));
+}
+
+/// Open or close a group member's Changes or replacement, as `toggle_row` does for a row.
+pub(super) fn toggle_member(root: &mut SplatRoot, at: GroupAt, index: usize) {
+    root.app.encounters.toggle_member(at, index);
+    root.pages.encounters.reveal = Some(ChangesOf::Member(at, index));
+}
+
+/// The open form `form` with the reveal a press asked for: drawn in the roster pane's scroll,
+/// the least scroll that shows it whole, or its top when it is taller than the view. The editor
+/// ends the reveal once its rows are built (`reveal_drawn`), so it acts in one frame.
+pub(super) fn revealed_form(
+    root: &SplatRoot,
+    form: &ChangesOf,
+    element: impl IntoElement,
+) -> gpui::AnyElement {
+    let align =
+        (root.pages.encounters.reveal.as_ref() == Some(form)).then_some(kit::reveal::Align::Least);
+    kit::reveal::revealed(element, &root.pages.encounters.roster_scroll, align)
+}
+
+/// After the editor's rows are built: the reveal a press asked for has acted.
+pub(super) fn reveal_drawn(root: &mut SplatRoot) {
+    root.pages.encounters.reveal = None;
 }
