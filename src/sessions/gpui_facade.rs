@@ -1313,6 +1313,22 @@ impl Sessions {
 
     /// The note asked for the keyboard (a new session, `Write`, the Notes panel): a fresh line at
     /// the end of `What happened`, and the caret there, as a byte offset of the editor's words.
+    /// A place another act wrote to (the plan's rewards), for the note's editor to bring into
+    /// view, focus or not, once: a byte offset in the editor's words (in the panel, past its
+    /// slice's start). `None` when nothing waits, or the place is before the panel's slice.
+    pub fn gv_take_caret_to_show(&mut self, in_panel: bool) -> Option<usize> {
+        let chars = self.caret_to_show.take()?;
+        let text = self.draft.as_ref()?.body.as_str();
+        let byte = text
+            .char_indices()
+            .nth(chars)
+            .map_or(text.len(), |(byte, _)| byte);
+        if in_panel {
+            return byte.checked_sub(super::PanelSlice::start(text));
+        }
+        Some(byte)
+    }
+
     pub fn gv_take_focus(&mut self, in_panel: bool) -> Option<usize> {
         if !std::mem::take(&mut self.focus_notes) {
             return None;

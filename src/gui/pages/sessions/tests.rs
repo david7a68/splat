@@ -304,6 +304,35 @@ fn plain_evening_states() {
         &mut shell,
         "plain-evening__04-session-last: played fight log__1200x800",
     );
+    // `Add rewards` writes the block under `Loot and rewards`, and the note beside the plan
+    // shows it: its caret goes to the block's last line (review 2, finding 4).
+    if shell.read(|root| root.app.sessions.gv_reading_note()) {
+        shell.click("id:session-read-toggle");
+    }
+    let rewards = first_target(&mut shell, "Add rewards: ");
+    shell.click(&rewards);
+    let words = note_words(&mut shell);
+    let heading = words
+        .find("## Loot and rewards")
+        .expect("the rewards heading");
+    let caret = shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        root.pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, false))
+            .map(|handle| handle.selection(cx))
+    });
+    let caret = caret.expect("the note's editor").end;
+    let block = &words[heading..caret];
+    let fight = rewards.trim_start_matches("Add rewards: ");
+    assert!(
+        caret > heading
+            && block.contains(&format!("|{fight}]]"))
+            && words[caret..].starts_with('\n'),
+        "the caret {caret} ends the block's last line under the heading at {heading}: {block:?}"
+    );
     new_session(&mut shell, "The Shrine");
     assert!(
         selected_label(&mut shell).is_some_and(|label| label.ends_with("The Shrine")),

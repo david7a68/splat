@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// The note editors' GPUI state, by session and place (`true`: the Notes panel).
 #[derive(Default)]
 pub(crate) struct State {
-    editors: HashMap<(Option<Uuid>, bool), kit::EditorHandle>,
+    pub(super) editors: HashMap<(Option<Uuid>, bool), kit::EditorHandle>,
     /// The `/` menu, while it is open (`slash`).
     pub(super) slash: Option<super::slash::Open>,
     /// The `/` menu's keys (`slash::init`).
@@ -269,6 +269,12 @@ pub(super) fn editor(
             handle.show_words(words.clone(), window, cx);
             handle.set_caret(caret, cx);
         }
+    }
+    // A place the plan wrote to (rewards under `Loot and rewards`) comes into view, focus or
+    // not, as egui's note jumped to it: the editor brings its caret into view.
+    if let Some(caret) = root.app.sessions.gv_take_caret_to_show(in_panel) {
+        handle.show_words(words.clone(), window, cx);
+        handle.set_caret(caret, cx);
     }
     let focused = handle.focused(window, cx);
     // Elsewhere is a plan control: not the note's own `/` search field, the tabs or a control
