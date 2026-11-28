@@ -130,14 +130,20 @@ fn show_scrolled(
     scroll
 }
 
-/// Wait for the campaign's content index, which loads in the background.
+/// Wait for the campaign's content index, and for Lookup's check of the files, which run on
+/// threads. A check that finds the files changed loads the index again, and a new index
+/// prepares a note again (its links may resolve differently), so a count of prepares taken while
+/// a check is in flight can count that load. Waits on each one's result, not on a clock.
 fn with_index(shell: &mut Shell) {
-    for _ in 0..300 {
-        if shell.read(|root| root.app.lookup.index().is_some()) {
+    for _ in 0..600 {
+        if shell.read(|root| root.app.lookup.index().is_some() && !root.app.lookup.busy()) {
+            shell.settle();
             return;
         }
-        shell.wait(std::time::Duration::from_millis(100));
-        // The index loads on a real thread: give it real time too, as a loaded machine needs.
+        // An index read in flight: block on its result (`Lookup::wait_for_load`).
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        // The files' check has no result to block on: give its thread real time.
+        shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     panic!("the content index never loaded");
