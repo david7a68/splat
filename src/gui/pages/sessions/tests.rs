@@ -1341,6 +1341,44 @@ fn slash_menu_in_the_note() {
         words.ends_with("]] joined") && words.contains("Culture]] [["),
         "the NPC's link takes the / place: {words:?}"
     );
+    // Shift+Enter never chooses a command: the line ends and the menu goes.
+    shell.type_text(" /se");
+    shell.press("shift-enter");
+    assert!(
+        shell.read(|root| root.pages.sessions.note.slash.is_none()),
+        "Shift+Enter closes the menu"
+    );
+    let words = note_words(&mut shell);
+    assert!(
+        words.ends_with("joined /se\n"),
+        "Shift+Enter ends the line and chooses nothing: {words:?}"
+    );
+    // Words typed and taken out before a command come back with Ctrl+Z after it: the
+    // command's own change keeps the note's Undo history.
+    shell.type_text("lost");
+    shell.press("backspace backspace backspace backspace");
+    shell.type_text("/gen");
+    shell.press("enter");
+    assert!(shell.bounds("Save to World").is_some(), "the NPC card");
+    shell.press("escape");
+    let words = note_words(&mut shell);
+    assert!(
+        words.ends_with("joined /se\n"),
+        "Escape leaves no command words: {words:?}"
+    );
+    let mut undone = Vec::new();
+    while undone.len() < 8 && !note_words(&mut shell).ends_with("/se\nlost") {
+        shell.press("ctrl-z");
+        undone.push(note_words(&mut shell));
+    }
+    assert!(
+        note_words(&mut shell).ends_with("/se\nlost"),
+        "Ctrl+Z after a command brings back the words typed before it: {:?}",
+        undone
+            .iter()
+            .map(|words| &words[words.len().saturating_sub(20)..])
+            .collect::<Vec<_>>()
+    );
 }
 
 /// The event `id` as the Timeline holds it.
