@@ -1078,6 +1078,40 @@ fn plan_add_and_undo() {
         before,
         "the footer's Undo takes the added event back"
     );
+    // A run list read again at once (a plan's Delete or its Undo reads it before the next
+    // poll) reaches the plan in the same frame: its kept copy is not the old list.
+    shell.update(|root, _, _| {
+        let campaign = root
+            .app
+            .campaigns
+            .active_campaign()
+            .expect("a campaign")
+            .clone();
+        let paths = |root: &mut crate::gui::SplatRoot| {
+            super::with_plan(root, |_, _, _, plan| {
+                plan.saved_runs
+                    .iter()
+                    .map(|run| run.path.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+        };
+        let before = paths(root);
+        let run = before.first().expect("the campaign's saved run").clone();
+        let aside = campaign.path.join("Run kept aside.json");
+        std::fs::rename(&run, &aside).expect("the run moved aside");
+        root.app.encounters.read_runs_again(&campaign);
+        assert!(
+            !paths(root).contains(&run),
+            "the first plan after the list was read again has no deleted run"
+        );
+        std::fs::rename(&aside, &run).expect("the run back");
+        root.app.encounters.read_runs_again(&campaign);
+        assert!(
+            paths(root).contains(&run),
+            "the first plan after the list was read again has the restored run"
+        );
+    });
     // A quiet frame of the Session page copies no saved runs: the plan's inputs are made from
     // what the last frame kept, however many parts read the plan.
     super::SAVED_RUNS_COPIED.with(|copied| copied.set(0));
