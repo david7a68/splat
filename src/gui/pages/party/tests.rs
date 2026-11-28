@@ -329,31 +329,6 @@ fn sheet_numbers_roll() {
         )
     });
     assert!(rolled.is_some(), "the press made a preview roll for {name}");
-    // The press gave the number the keyboard: another roll replaces its result, and Enter
-    // rolls it again.
-    let strength = splat::content::dice_text::RollLink::d20(
-        splat::content::dice_text::D20::Check,
-        check,
-        "Strength",
-    );
-    let other = splat::content::dice_text::RollLink::d20(
-        splat::content::dice_text::D20::Save,
-        check + 40,
-        "Charisma",
-    );
-    shell.update(|root, _, _| {
-        crate::rolls::set_entry(&root.ctx, &name);
-        crate::rolls::ask_pressed(&root.ctx, &other, false, false);
-    });
-    let rolled = |shell: &mut Shell| {
-        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&strength]))
-    };
-    assert!(rolled(&mut shell).is_none());
-    shell.press("enter");
-    assert!(
-        rolled(&mut shell).is_some(),
-        "Enter rolls the number with the keyboard"
-    );
 }
 
 /// Technical details: the character check, the optional rules and the campaign content counts.

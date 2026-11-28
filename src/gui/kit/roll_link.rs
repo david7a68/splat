@@ -77,10 +77,8 @@ impl RenderOnce for RollNumber {
             .min_h(MIN_TARGET)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
-            // Tab reaches it, with the ring; Enter or Space rolls it.
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
+            // Not a tab stop: a sheet has no reader column that could bring it into view on Tab
+            // (a focus the DM cannot see is worse than none).
             .ty(self.ty)
             .text_color(c.accent)
             .hover(move |s| s.text_color(c.focus))

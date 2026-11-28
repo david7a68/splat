@@ -401,11 +401,18 @@ impl Out<'_> {
     pub fn link(&self, name: String, words: String, target: usize) -> kit::Link {
         let on_open = self.on_open.clone();
         let id = self.entry_id(target);
-        kit::Link::new(parts::child(&self.id, name), words).on_click(move |_, window, cx| {
-            if let (Some(on_open), Some(id)) = (&on_open, &id) {
-                on_open(id, window, cx);
-            }
-        })
+        // Its keyboard is the view's: on Tab it comes into the reader's view.
+        let keys = self.keyboard(&format!("link-{name}"));
+        let ring = keys
+            .ring
+            .then(|| SharedString::from(format!("{}{words}", kit::markdown::FOCUSED)));
+        kit::Link::new(parts::child(&self.id, name), words)
+            .keyboard(keys.focus, keys.reveal, ring)
+            .on_click(move |_, window, cx| {
+                if let (Some(on_open), Some(id)) = (&on_open, &id) {
+                    on_open(id, window, cx);
+                }
+            })
     }
 }
 

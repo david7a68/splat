@@ -402,6 +402,36 @@ fn class_traits_and_features_open_their_entries() {
         Some(index.items[first.0].entry.id),
         "the feature's entry opens"
     );
+    // Tab from the top: each feature link that takes the keyboard comes into the column's view,
+    // the first feature (below the window at first) too.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    scroll.set_offset(point(px(0.0), px(0.0)));
+    shell.settle();
+    assert!(
+        shell
+            .bounds(&name)
+            .is_none_or(|place| place.top() >= shell.size().height),
+        "the feature starts out of view"
+    );
+    let column = scroll.bounds();
+    let ring = format!("{}{name}", crate::gui::kit::markdown::FOCUSED);
+    for _ in 0..120 {
+        shell.press("tab");
+        let focused = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|focused| focused.starts_with(crate::gui::kit::markdown::FOCUSED));
+        if let Some(focused) = focused {
+            let place = shell.bounds(&focused).expect("the focused control");
+            assert!(
+                place.top() >= column.top() && place.bottom() <= column.bottom(),
+                "{focused} is in view: {place:?} in {column:?}"
+            );
+            if focused == ring {
+                return;
+            }
+        }
+    }
+    panic!("Tab never reached {name}");
 }
 
 #[test]

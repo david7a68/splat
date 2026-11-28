@@ -27,6 +27,13 @@ pub struct Link {
     hint: Option<SharedString>,
     name: Option<SharedString>,
     on_click: Option<OnClick>,
+    /// The caller's focus handle, the reveal it carries while it takes the keyboard, and its
+    /// harness name while it shows the ring (`keyboard`).
+    keyboard: Option<(
+        gpui::FocusHandle,
+        Option<gpui::AnyElement>,
+        Option<SharedString>,
+    )>,
 }
 
 /// The press under way on a reader target: where it went down, and whether it can still be a
@@ -137,6 +144,7 @@ impl Link {
             hint: None,
             name: None,
             on_click: None,
+            keyboard: None,
         }
     }
 
@@ -166,6 +174,19 @@ impl Link {
         self
     }
 
+    /// A link whose keyboard its reader keeps: `focus` is its tab stop (in place of the
+    /// link's own), `reveal` brings it into the reader's view in the frame it takes the keyboard,
+    /// and `ring` names it for the harness while it shows the ring.
+    pub fn keyboard(
+        mut self,
+        focus: gpui::FocusHandle,
+        reveal: Option<gpui::AnyElement>,
+        ring: Option<SharedString>,
+    ) -> Self {
+        self.keyboard = Some((focus, reveal, ring));
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -191,11 +212,17 @@ impl RenderOnce for Link {
             .underline()
             .cursor_pointer()
             .hover(|s| s.text_color(c.focus))
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Link)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(name.clone());
+        let mut ring = None;
+        link = match self.keyboard {
+            Some((focus, reveal, named)) => {
+                ring = named;
+                link.track_focus(&focus).children(reveal)
+            }
+            None => link.focusable().tab_stop(true),
+        };
         link = if self.wrap {
             // GPUI measures a text's smallest width as its whole line, so in a row a wrapped
             // link's words would never give way: the link and its words may shrink to the room
@@ -229,6 +256,10 @@ impl RenderOnce for Link {
             None => link,
         };
         let link = target(link, self.words);
+        let link = match ring {
+            Some(ring) => target(link, ring),
+            None => link,
+        };
         target(link, element_name(&self.id))
     }
 }

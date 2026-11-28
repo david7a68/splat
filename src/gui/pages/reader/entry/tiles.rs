@@ -252,11 +252,11 @@ fn tile(
                 }
             }
         });
-    // A tile of an entry view has its own focus handle (its reveal on Tab); one elsewhere (a
-    // party sheet) GPUI's.
+    // A tile of an entry view has its own focus handle (its reveal on Tab). One elsewhere (a
+    // party or Run sheet) is no tab stop: no reader column there brings it into view on Tab.
     let element = match keys {
         Some(keys) => keys.on(element, &name),
-        None => element.focusable().tab_stop(true),
+        None => element,
     };
     kit::target(element, name).into_any_element()
 }

@@ -810,7 +810,9 @@ The GPUI app does not yet meet these rules:
 
 - Two columns cannot be dragged and do not save their width yet: `timeline_detail_panel` and
   `session_note_frame` (`kit::EdgeColumn` fits both).
-- Reader text cannot be selected or copied yet (egui's Reader let the DM select and copy it). A dice link or tile
+- Reader text cannot be selected or copied yet (egui's Reader let the DM select and copy it). A sheet's roll
+  numbers and attack tiles (Party, the Run's linked sheet) are not Tab stops: no reader column there brings
+  them into view. A dice link or tile
   has no right-click mode menu (Shift and Ctrl still
   choose advantage and disadvantage). A wide table's header does not stay at the top while its rows
   scroll.
