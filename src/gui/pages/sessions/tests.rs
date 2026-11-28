@@ -636,6 +636,7 @@ fn session_recording_states() {
     let marked = shell.update(|root, _, _| root.app.sessions.gv_reading_path());
     let marked = crate::processing::marked_path(&marked.expect("the recording being read"));
     let text = std::fs::read_to_string(&marked).expect("the marked text");
+    let original = text.clone();
     let long = (1..=60).fold(String::new(), |words, n| {
         words + &format!("The party walked on through the ash, hour {n}.\n\n")
     });
@@ -666,6 +667,97 @@ fn session_recording_states() {
         "the text stays where the DM scrolled it"
     );
     shell.click("Back to recordings");
+    // Two rests with the same words, at 00:10:00 and at 00:12:00. The second's time opens the
+    // text at its own line, not the first one with its words.
+    let marker = |kind: &str, at: &str, title: &str| {
+        format!("<!-- splat:event kind=\"{kind}\" at=\"{at}\" title=\"{title}\" -->\n")
+    };
+    let head = original
+        .split("## 00:10:00")
+        .next()
+        .expect("the text before the second part")
+        .to_owned();
+    let write_marked = |middle: &str| {
+        let words = format!(
+            "{head}## 00:10:00\n\n{}We rest at the mill.\n\n{long}{middle}{}We rest again.\n\n{long}",
+            marker("long_rest", "00:10:00", "Rest at the mill"),
+            marker("long_rest", "00:12:00", "Rest at the mill"),
+        );
+        std::fs::write(&marked, words).expect("the marked text");
+    };
+    write_marked("");
+    let keys = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            root.app.sessions.simulate_recordings_read();
+            cx.notify();
+            let app = &mut root.app;
+            app.sessions
+                .gv_recording_rows(&app.processing, &app.timeline)
+                .first()
+                .map(|row| {
+                    row.markers
+                        .iter()
+                        .map(|marker| (marker.at.clone(), marker.title.clone(), marker.key.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    };
+    let listed = keys(&mut shell);
+    let second = listed
+        .iter()
+        .find(|(at, ..)| at.as_deref() == Some("00:12:00"))
+        .map(|(.., key)| key.clone())
+        .expect("the second rest");
+    shell.click("00:12:00");
+    let (line, first) = shell.update(|root, _, _| {
+        let app = &mut root.app;
+        let view = app
+            .sessions
+            .gv_reading_view(&app.timeline)
+            .expect("the text");
+        let first = view.body.find("**Long rest: Rest at the mill**");
+        (view.marker.map(|line| (line.at, line.key)), first)
+    });
+    assert!(
+        line.as_ref()
+            .is_some_and(|(at, key)| Some(*at) > first && *key == second),
+        "the second rest's own line: {line:?}, the first at {first:?}"
+    );
+    assert!(
+        shell.bounds("id:reading-marker-add").is_some(),
+        "the second rest is not on the timeline yet"
+    );
+    // The list is read again with a new marker before it, while the text stays open: its Add
+    // still adds the second rest, not the marker that took its place in the list.
+    write_marked(&marker("short_rest", "00:11:00", "Camp by the ford"));
+    let listed = keys(&mut shell);
+    let camp = listed
+        .iter()
+        .find(|(_, title, _)| title == "Camp by the ford")
+        .map(|(.., key)| key.clone())
+        .expect("the new marker");
+    shell.click("id:reading-marker-add");
+    let (rest_added, camp_added) = shell.read(|root| {
+        let book = &root.app.timeline;
+        (
+            book.event_of_marker(&second).is_some_and(|event| {
+                event.title == "Rest at the mill" && event.kind == crate::timeline::Kind::LongRest
+            }),
+            book.event_of_marker(&camp).is_some()
+                || book
+                    .events
+                    .iter()
+                    .any(|event| event.title == "Camp by the ford"),
+        )
+    });
+    assert!(
+        rest_added && !camp_added,
+        "Add adds its own marker (rest {rest_added}, camp {camp_added})"
+    );
+    shell.click("Back to recordings");
+    std::fs::write(&marked, &original).expect("the marked text");
+    keys(&mut shell);
     // The recording is processed again, with a warning, before the DM deletes it.
     shell.update(|root, _, cx| {
         root.app

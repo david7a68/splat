@@ -2371,6 +2371,8 @@ pub struct RecordingChoice {
 
 pub struct MarkerRow {
     pub index: usize,
+    /// Its key (`Marker::key`), which its presses carry.
+    pub key: String,
     pub icon: &'static str,
     pub title: String,
     /// Its time, a link into the clean transcript (when there is one).
@@ -2396,8 +2398,11 @@ pub enum RecordingAct {
     AgainNotNow,
     AgainReplace,
     Cancel,
-    AddMarker(usize),
-    ReadMarker(usize),
+    /// A marker's Add or `Read the transcript here`, by the marker's key (`Marker::key`): the
+    /// press finds that marker in the list as it is then, so a list read again since the draw
+    /// never gives its place to another marker.
+    AddMarker(String),
+    ReadMarker(String),
     OpenEvent(String),
 }
 
@@ -2423,8 +2428,10 @@ pub struct MarkerLine {
     /// Where the line starts in `body`, and where it ends.
     pub at: usize,
     pub end: usize,
-    /// The marker's place in the recording's list (`RecordingAct::AddMarker`).
-    pub index: usize,
+    /// The marker's key (`RecordingAct::AddMarker`).
+    pub key: String,
+    /// The marker is still in the recording's list: else its line has no act.
+    pub listed: bool,
     /// Its event, once it is on the timeline.
     pub added: Option<String>,
     /// The text still scrolls the line to its top (until `gv_reading_marked`).
@@ -2800,6 +2807,7 @@ impl Sessions {
                         });
                         MarkerRow {
                             index,
+                            key: key.clone(),
                             icon: crate::timeline::kind_icon(marker.kind),
                             title,
                             at: (!marker.at.is_empty() && recording.marked)
@@ -2889,12 +2897,15 @@ impl Sessions {
                     job.cancel();
                 }
             }
-            RecordingAct::AddMarker(index) => {
+            RecordingAct::AddMarker(key) => {
                 if book.unreadable.is_some() {
                     return;
                 }
-                if let Some(marker) = recording.markers.get(index) {
-                    let key = marker.key(&recording.name);
+                if let Some(marker) = recording
+                    .markers
+                    .iter()
+                    .find(|marker| marker.key(&recording.name) == key)
+                {
                     let id = book.add_marker(marker, &key, session);
                     book.save();
                     let title = if marker.title.is_empty() {
@@ -2912,10 +2923,14 @@ impl Sessions {
                     });
                 }
             }
-            RecordingAct::ReadMarker(index) => {
-                if let Some(marker) = recording.markers.get(index) {
+            RecordingAct::ReadMarker(key) => {
+                if let Some(marker) = recording
+                    .markers
+                    .iter()
+                    .find(|marker| marker.key(&recording.name) == key)
+                {
                     let at = marker.at.clone();
-                    self.open_reading(&recording, super::Made::Marked, Some(&at), Some(index));
+                    self.open_reading(&recording, super::Made::Marked, Some(&at), Some(&key));
                 }
             }
             RecordingAct::OpenEvent(id) => self.wants_event = Some(id),
@@ -2980,17 +2995,21 @@ impl Sessions {
                 .marker
                 .as_ref()
                 .zip(reading.shown.as_ref().and_then(|shown| shown.marker_at))
-                .map(|((index, _), (at, end))| MarkerLine {
+                .map(|(marker, (at, end))| MarkerLine {
                     at,
                     end,
-                    index: *index,
-                    added: recordings
+                    key: marker.key.clone(),
+                    listed: recordings
                         .iter()
                         .find(|recording| recording.path == path)
-                        .and_then(|recording| recording.markers.get(*index).map(|m| (recording, m)))
-                        .and_then(|(recording, marker)| {
-                            book.event_of_marker(&marker.key(&recording.name))
-                        })
+                        .is_some_and(|recording| {
+                            recording
+                                .markers
+                                .iter()
+                                .any(|one| one.key(&recording.name) == marker.key)
+                        }),
+                    added: book
+                        .event_of_marker(&marker.key)
                         .map(|event| event.id.clone()),
                     reveal: reading.mark,
                 }),

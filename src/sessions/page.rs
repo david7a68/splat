@@ -366,11 +366,20 @@ struct Reading {
     short_of: Option<(u64, u64)>,
     /// The shown part as the reader draws it, made once per part (`ShownPart`).
     shown: Option<ShownPart>,
-    /// Opened at a marker (`Read the transcript here`): the marker's place in the recording's
-    /// list and its line's words. Its line carries its own Add or `On the timeline`, as egui's did.
-    marker: Option<(usize, String)>,
+    /// Opened at a marker (`Read the transcript here`): the marker itself, by its key. Its line
+    /// carries its own Add or `On the timeline`, as egui's did.
+    marker: Option<ReadingMarker>,
     /// The text scrolls its marker's line to the top until that scroll has landed (M0481).
     mark: bool,
+}
+
+/// The marker a reading was opened at: its key (`Marker::key`, which every press resolves
+/// against the recording's list as it is then), its line's words, and which of the lines with
+/// those words in the whole text it is (the markers are in the text's order).
+struct ReadingMarker {
+    key: String,
+    words: String,
+    nth: usize,
 }
 
 /// The shown part's words as the reader draws them (the draft's warning line out; with several
@@ -408,8 +417,17 @@ impl ShownPart {
         } else {
             cleaned
         };
-        let marker_at = reading.marker.as_ref().and_then(|(_, words)| {
-            let at = body.find(words.as_str())?;
+        let marker_at = reading.marker.as_ref().and_then(|marker| {
+            let words = marker.words.as_str();
+            // Its own line, not the first with the same words: lines in earlier parts count.
+            let before: usize = reading.parts[..reading.part]
+                .iter()
+                .map(|(_, text)| text.matches(words).count())
+                .sum();
+            let at = body
+                .match_indices(words)
+                .nth(marker.nth.checked_sub(before)?)?
+                .0;
             let end = body[at..].find('\n').map_or(body.len(), |end| at + end);
             Some((at, end))
         });
@@ -3962,13 +3980,23 @@ impl Sessions {
         recording: &Recording,
         made: Made,
         at: Option<&str>,
-        marker: Option<usize>,
+        marker: Option<&str>,
     ) {
-        let marker = marker.and_then(|index| {
-            recording
+        let marker = marker.and_then(|key| {
+            let at = recording
                 .markers
-                .get(index)
-                .map(|marker| (index, marker.reading_words()))
+                .iter()
+                .position(|marker| marker.key(&recording.name) == key)?;
+            let words = recording.markers[at].reading_words();
+            let nth = recording.markers[..at]
+                .iter()
+                .filter(|marker| marker.reading_words() == words)
+                .count();
+            Some(ReadingMarker {
+                key: key.to_owned(),
+                words,
+                nth,
+            })
         });
         let text = fs::read_to_string(made.path(&recording.path)).unwrap_or_default();
         let body = timeline::markers_for_reading(body_of(&text));
@@ -4690,6 +4718,11 @@ impl Sessions {
         draft.body.push_str("\nTyped before the outside edit.\n");
         draft.edited();
         draft.save();
+    }
+
+    /// The recordings are read again, as a finished job reads them.
+    pub fn simulate_recordings_read(&mut self) {
+        self.refresh_recordings();
     }
 
     /// The open note changes outside Splat, as when Obsidian edits the same file.

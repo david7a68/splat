@@ -287,7 +287,11 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                 facts = facts.child(
                     kit::Link::new(id(format!("marker-at-{key}-{index}")), at)
                         .hint("Read the transcript here")
-                        .on_click(on(cx, path.clone(), RecordingAct::ReadMarker(index))),
+                        .on_click(on(
+                            cx,
+                            path.clone(),
+                            RecordingAct::ReadMarker(marker.key.clone()),
+                        )),
                 );
             }
             facts = facts.child(kit::text(Type::Small, c.muted, marker.facts.clone()));
@@ -301,7 +305,11 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                 None => kit::Button::secondary(id(format!("marker-add-{key}-{index}")), "Add")
                     .name(format!("Add to timeline: {} ({index})", marker.title))
                     .density(Density::Read)
-                    .on_click(on(cx, path.clone(), RecordingAct::AddMarker(index)))
+                    .on_click(on(
+                        cx,
+                        path.clone(),
+                        RecordingAct::AddMarker(marker.key.clone()),
+                    ))
                     .into_any_element(),
             };
             column = column.child(
@@ -537,20 +545,30 @@ fn reading_text(
             .into_any_element();
     };
     let c = colors();
-    let index = marker.index;
+    // The marker's own act, by its key. A marker gone from the recording's list since the text
+    // opened has none.
     let action = match marker.added {
-        Some(event) => kit::status_link(
-            "reading-marker-on-timeline",
-            kit::Status::new(icons::OK, "On the timeline", c.result.success),
-        )
-        .on_click(on(cx, path.to_owned(), RecordingAct::OpenEvent(event)))
-        .into_any_element(),
-        None => kit::Button::secondary("reading-marker-add", "Add")
-            .name("Add this event to the timeline")
-            .density(Density::Read)
-            .blocked(blocked.then_some("The timeline file must be repaired first."))
-            .on_click(on(cx, path.to_owned(), RecordingAct::AddMarker(index)))
+        Some(event) => Some(
+            kit::status_link(
+                "reading-marker-on-timeline",
+                kit::Status::new(icons::OK, "On the timeline", c.result.success),
+            )
+            .on_click(on(cx, path.to_owned(), RecordingAct::OpenEvent(event)))
             .into_any_element(),
+        ),
+        None if marker.listed => Some(
+            kit::Button::secondary("reading-marker-add", "Add")
+                .name("Add this event to the timeline")
+                .density(Density::Read)
+                .blocked(blocked.then_some("The timeline file must be repaired first."))
+                .on_click(on(
+                    cx,
+                    path.to_owned(),
+                    RecordingAct::AddMarker(marker.key.clone()),
+                ))
+                .into_any_element(),
+        ),
+        None => None,
     };
     let line = div()
         .id("reading-marker-line")
@@ -570,7 +588,7 @@ fn reading_text(
                 .trim_matches('*')
                 .to_owned(),
         ))
-        .child(action)
+        .children(action)
         .when(marker.reveal, |line| {
             line.child(reveal_top(scroll.clone(), landed))
         });
