@@ -145,125 +145,16 @@ impl<'a> Edit<'a> {
     }
 }
 
-const NOTE: &str = crate::markdown_view::NOTE_LINK;
-const MISSING: &str = "splat-missing:";
-
-/// Copy an untouched span of the Reader's rewrite, including any destination prefix
-/// the index changed to mark a missing note.
-fn copy_plain(edit: &mut Edit<'_>, markdown: &str, linked: &str, end: usize) {
-    let rest = edit.copied;
-    for (at, _) in markdown[rest..end].match_indices(NOTE) {
-        let start = rest + at;
-        let out = edit.to.len + start - edit.copied;
-        if linked
-            .get(out..)
-            .is_some_and(|after| after.starts_with(MISSING))
-        {
-            edit.replace(start..start + NOTE.len(), MISSING.len());
-        }
-    }
-    edit.copy_to(end);
-}
-
-/// A wiki link becomes a Markdown link. Read the label from the output, since the
-/// index can supply a session title for a link that has no alias.
-fn wiki_label<'a>(after: &'a str, target: &str) -> Option<(&'a str, usize)> {
-    let after = after.strip_prefix('[')?;
-    if after.starts_with('[') {
-        return None; // A literal link, for example inside code.
-    }
-    let destination = target.replace(['<', '>'], "");
-    let target = format!("{destination}>)");
-    after.match_indices("](<").find_map(|(end, _)| {
-        let url = &after[end + 3..];
-        let prefix = if url.starts_with(NOTE) { NOTE } else { MISSING };
-        url.strip_prefix(prefix)?
-            .starts_with(&target)
-            .then_some((&after[..end], 1 + end + 3 + prefix.len() + target.len()))
-    })
-}
-
-fn copy_wiki_label(
-    edit: &mut Edit<'_>,
-    raw: &str,
-    label: &str,
-    start: usize,
-    end: usize,
-    output: usize,
-) {
-    let written = raw.split_once('|').map_or_else(
-        || {
-            raw.trim_end_matches('\\')
-                .trim()
-                .rsplit('#')
-                .next()
-                .unwrap_or("")
-                .trim_start_matches('^')
-        },
-        |(_, alias)| alias.trim(),
-    );
-    let escaped = written.replace('[', "\\[").replace(']', "\\]");
-    let missing = escaped.replacen(NOTE, MISSING, 1);
-    if label != escaped && label != missing {
-        edit.replace(start..end, output);
-        return;
-    }
-    let label_start = end - 2 - raw.len() + written.as_ptr().addr() - raw.as_ptr().addr();
-    edit.replace(start..label_start, 1);
-    let changed_prefix = (label != escaped).then(|| written.find(NOTE)).flatten();
-    for (at, glyph) in written.char_indices() {
-        let position = label_start + at;
-        if Some(at) == changed_prefix {
-            edit.replace(position..position + NOTE.len(), MISSING.len());
-        } else if matches!(glyph, '[' | ']') {
-            edit.replace(position..position, 1);
-        }
-    }
-    edit.replace(label_start + written.len()..end, output - label.len() - 1);
-}
-
-pub(super) fn linked_map(markdown: &str, linked: &str) -> Map {
+/// The map from a rewritten text back to its source of `len` bytes, from the rewrite's own
+/// records (`ContentIndex::reader_markdown_recorded`): each replacement, in source order, is its
+/// source bytes and the length of what took their place. Every other byte was copied as it is.
+pub(super) fn replaced_map(len: usize, replaced: &[(Range<usize>, usize)]) -> Map {
     let mut identity = Map::default();
-    identity.push(
-        markdown.len(),
-        SourceByte(0)..SourceByte(markdown.len()),
-        true,
-    );
-    if markdown == linked {
-        return identity;
-    }
+    identity.push(len, SourceByte(0)..SourceByte(len), true);
     let mut edit = Edit::new(&identity);
-    let mut part_start = 0;
-    // The link scanner works on one line and one span between backticks at a time.
-    // Whether it actually made the link is apparent in the Reader's output.
-    for part in markdown.split_inclusive(['\n', '`']) {
-        let plain = part.trim_end_matches(['\n', '`']);
-        for (range, embed, target, _) in crate::world::each_link(plain) {
-            let start = part_start + range.start;
-            let end = part_start + range.end;
-            copy_plain(&mut edit, markdown, linked, start);
-            let after = linked.get(edit.to.len..).unwrap_or_default();
-            if let Some((label, len)) = wiki_label(after, &target) {
-                let raw = &markdown[start + if embed { 3 } else { 2 }..end - 2];
-                copy_wiki_label(&mut edit, raw, label, start, end, len);
-            } else if embed
-                && let message = format!("(Image not found: {target})")
-                && (after.starts_with(&message)
-                    || after.starts_with(&message.replacen(NOTE, MISSING, 1)))
-            {
-                let len = if after.starts_with(&message) {
-                    message.len()
-                } else {
-                    message.len() + MISSING.len() - NOTE.len()
-                };
-                edit.replace(start..end, len);
-            } else {
-                copy_plain(&mut edit, markdown, linked, end);
-            }
-        }
-        part_start += part.len();
+    for (source, bytes) in replaced {
+        edit.replace(source.clone(), *bytes);
     }
-    copy_plain(&mut edit, markdown, linked, markdown.len());
     edit.finish()
 }
 

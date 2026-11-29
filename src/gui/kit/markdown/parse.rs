@@ -503,9 +503,15 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut in_figure = false;
     // The size of the words of the paragraph being read: a heading's own, else the prose's.
     let mut size = prose.size();
-    let linked: Cow<'_, str> = inputs.index.map_or(Cow::Borrowed(markdown), |index| {
-        Cow::Owned(index.reader_markdown(markdown, inputs.from))
-    });
+    // The rewrite of wiki links, with each replacement it made: the map from the parsed text
+    // back to the source is built from those records, never by matching the two texts.
+    let (linked, replaced): (Cow<'_, str>, Vec<(Range<usize>, usize)>) =
+        inputs
+            .index
+            .map_or((Cow::Borrowed(markdown), Vec::new()), |index| {
+                let (text, replaced) = index.reader_markdown_recorded(markdown, inputs.from);
+                (Cow::Owned(text), replaced)
+            });
     let mut deleted = Vec::new();
     let parsed = local_figure_links(
         &linked,
@@ -517,7 +523,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         },
     );
     let offsets = inputs.track_source.then(|| {
-        let map = source::linked_map(markdown, &linked);
+        let map = source::replaced_map(markdown.len(), &replaced);
         if deleted.is_empty() {
             map
         } else {

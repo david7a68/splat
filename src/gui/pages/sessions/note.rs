@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// The note editors' GPUI state, by session and place (`true`: the Notes panel).
 #[derive(Default)]
 pub(crate) struct State {
-    pub(super) editors: HashMap<(Option<Uuid>, bool), kit::EditorHandle>,
+    pub(super) editors: HashMap<(Option<Uuid>, bool), kit::NoteHandle>,
     /// The `/` menu, while it is open (`slash`).
     pub(super) slash: Option<super::slash::Open>,
     /// The `/` menu's keys (`slash::init`).
@@ -28,7 +28,7 @@ pub(crate) struct State {
 }
 
 /// The editor of the open note at this place, if it was drawn.
-fn handle(root: &SplatRoot, in_panel: bool) -> Option<kit::EditorHandle> {
+fn handle(root: &SplatRoot, in_panel: bool) -> Option<kit::NoteHandle> {
     let session = root.app.sessions.gv_selected();
     root.pages
         .sessions
@@ -278,7 +278,7 @@ pub(super) fn editor(
     let handle = state
         .editors
         .entry((session, in_panel))
-        .or_insert_with(|| kit::EditorHandle::new("", window, cx))
+        .or_insert_with(|| kit::NoteHandle::new("", window, cx))
         .clone();
     // A program write changed the words the editor shows (rewards, a scene, the page's words
     // in the panel, a reload after an outside edit): take them in now and keep the DM's
@@ -349,17 +349,13 @@ pub(super) fn editor(
         "session-note-{}-{in_panel}",
         session.map_or_else(String::new, |id| id.to_string())
     )));
-    let editor = kit::TextEditor::new(id, words)
+    let editor = kit::NoteEditor::new(id, words)
         .handle(&handle)
         .name("Note text")
-        .text_type(Type::Prose)
-        .markdown_source()
         .fill()
         .own_write(own_write)
-        .on_note_link(cx.listener(|root, target: &str, _, cx| {
-            root.app.sessions.gv_open_link(target);
-            cx.notify();
-        }))
+        .on_link(follow_link(cx))
+        .on_note_link(follow_link(cx))
         .on_change(cx.listener(move |root, words: &str, window, cx| {
             let before = root
                 .app
@@ -449,6 +445,15 @@ pub(super) fn kept_selection(
     }
 }
 
+/// A pressed link in the note: the one routing for Read and for the editor's drawn blocks and
+/// source, so they cannot differ.
+fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut App) + 'static {
+    cx.listener(|root, target: &str, _, cx| {
+        root.app.sessions.gv_open_link(target);
+        cx.notify();
+    })
+}
+
 /// The note's Read view: its words as prose, `Nothing written yet.` with `Write` when empty.
 fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
@@ -511,10 +516,7 @@ fn parts(
         .enumerate()
         .map(|(at, part)| {
             let id = format!("session-read-{place}-{at}");
-            let link = cx.listener(|root, target: &str, _, cx| {
-                root.app.sessions.gv_open_link(target);
-                cx.notify();
-            });
+            let link = follow_link(cx);
             match part {
                 // The frame sets the measure (`frame_width`): the words fill it.
                 ReadPart::Words(words) => {

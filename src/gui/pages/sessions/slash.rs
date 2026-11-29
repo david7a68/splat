@@ -577,6 +577,8 @@ pub(super) fn render(
     let focus = note::menu_focus(root, cx);
     let layer = div()
         .track_focus(&focus)
+        // The note under the menu takes no press meant for the menu.
+        .occlude()
         // A press outside closes the menu; what was typed stays as it is.
         .on_mouse_down_out(cx.listener(|root, _, _, cx| {
             root.pages.sessions.note.slash = None;

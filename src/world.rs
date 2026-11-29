@@ -262,10 +262,18 @@ pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
 }
 
 fn outside_code(body: &str, mut plain: impl FnMut(&str, &mut String)) -> String {
+    outside_code_at(body, |part, _, output| plain(part, output))
+}
+
+/// `outside_code`, with each plain part's first byte in `body`.
+fn outside_code_at(body: &str, mut plain: impl FnMut(&str, usize, &mut String)) -> String {
     let mut output = String::with_capacity(body.len());
     let mut fence = false;
+    let mut at = 0;
     for line in body.split_inclusive('\n') {
         let trimmed = line.trim_start();
+        let start = at;
+        at += line.len();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             fence = !fence;
             output.push_str(line);
@@ -275,15 +283,18 @@ fn outside_code(body: &str, mut plain: impl FnMut(&str, &mut String)) -> String 
             output.push_str(line);
             continue;
         }
+        let mut part_start = start;
         for (index, part) in line.split('`').enumerate() {
             if index > 0 {
                 output.push('`');
+                part_start += 1;
             }
             if index % 2 == 0 {
-                plain(part, &mut output);
+                plain(part, part_start, &mut output);
             } else {
                 output.push_str(part);
             }
+            part_start += part.len();
         }
     }
     output
@@ -428,11 +439,57 @@ pub fn with_named_links(
     images: &HashMap<String, PathBuf>,
     names: &HashMap<String, String>,
 ) -> String {
-    outside_code(body, |part, output| {
+    with_named_links_recorded(body, images, names, |_| NOTE_LINK).0
+}
+
+/// Tests: outside the recorded replacements, every byte of `text` is `source`'s, in order, and
+/// the replacements are in order and do not overlap.
+#[cfg(test)]
+pub(crate) fn assert_records_line_up(
+    source: &str,
+    text: &str,
+    replaced: &[(std::ops::Range<usize>, usize)],
+) {
+    let (mut from, mut made) = (0, 0);
+    for (range, len) in replaced {
+        assert!(
+            range.start >= from,
+            "the replacements are in order: {replaced:?}"
+        );
+        let same = range.start - from;
+        assert_eq!(
+            &source[from..range.start],
+            &text[made..made + same],
+            "the bytes before {range:?} are copied as they are"
+        );
+        made += same + len;
+        from = range.end;
+    }
+    assert_eq!(
+        &source[from..],
+        &text[made..],
+        "the bytes after the last replacement"
+    );
+}
+
+/// `with_named_links`, with each replacement it made, in order: the source bytes of the
+/// `[[link]]` and the length of what took their place. `prefix` gives a note link's prefix by its
+/// target (the Reader marks a link to nothing). Every byte outside a replacement is copied as it
+/// is, so the two texts' bytes line up through the replacements alone.
+pub fn with_named_links_recorded(
+    body: &str,
+    images: &HashMap<String, PathBuf>,
+    names: &HashMap<String, String>,
+    prefix: impl Fn(&str) -> &'static str,
+) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
+    let mut replaced = Vec::new();
+    let text = outside_code_at(body, |part, at, output| {
         let mut copied = 0;
         for (range, embed, target, words) in each_link(part) {
             output.push_str(&part[copied..range.start]);
             copied = range.end;
+            let made = output.len();
+            let source = at + range.start..at + range.end;
             let file = target.rsplit('/').next().unwrap_or(&target).to_lowercase();
             let image = FORMATS
                 .iter()
@@ -444,15 +501,37 @@ pub fn with_named_links(
                     }
                     None => output.push_str(&format!("(Image not found: {target})")),
                 }
+                replaced.push((source, output.len() - made));
                 continue;
             }
-            let shown = words.unwrap_or_else(|| link_words(&target, names));
-            let shown = shown.replace('[', "\\[").replace(']', "\\]");
+            let words = words.unwrap_or_else(|| link_words(&target, names));
+            let shown = words.replace('[', "\\[").replace(']', "\\]");
             let target = target.replace(['<', '>'], "");
-            output.push_str(&format!("[{shown}](<{NOTE_LINK}{target}>)"));
+            let tail = format!("](<{}{target}>)", prefix(&target));
+            output.push_str(&format!("[{shown}{tail}"));
+            // The link's words, when written in it, are copied as they are: only its syntax is
+            // replaced, and each escaped bracket is one byte put in.
+            match part[range.clone()]
+                .rfind(words.as_str())
+                .filter(|_| !words.is_empty())
+            {
+                Some(at) => {
+                    let label = source.start + at..source.start + at + words.len();
+                    replaced.push((source.start..label.start, 1));
+                    for (at, letter) in words.char_indices() {
+                        if matches!(letter, '[' | ']') {
+                            let at = label.start + at;
+                            replaced.push((at..at, 1));
+                        }
+                    }
+                    replaced.push((label.end..source.end, tail.len()));
+                }
+                None => replaced.push((source, output.len() - made)),
+            }
         }
         output.push_str(&part[copied..]);
-    })
+    });
+    (text, replaced)
 }
 
 /// Each heading's words, as the reader shows them.
@@ -3770,6 +3849,14 @@ mod tests {
         let body = "See [[Verori]], [[Gate Mechanics#Reliability]] and [[Kaun|the East]].\n\
                     ![[Map.png]]\n![[Gone.png]]\n`[[code]]`\n```\n[[fence]]\n```\n";
         let text = with_links(body, &images);
+        // The rewrite records each change it makes: every other byte is the source's.
+        let escaped = format!("{body}[[Ash|edge[é]]] and ![[Note#Part]] Ünï\n");
+        for body in [body, escaped.as_str()] {
+            let (text, replaced) =
+                with_named_links_recorded(body, &images, &HashMap::new(), |_| NOTE_LINK);
+            assert_eq!(text, with_named_links(body, &images, &HashMap::new()));
+            assert_records_line_up(body, &text, &replaced);
+        }
         assert!(text.contains("[Verori](<splat-note:Verori>)"));
         assert!(text.contains("[Reliability](<splat-note:Gate Mechanics#Reliability>)"));
         assert!(text.contains("[the East](<splat-note:Kaun>)"));

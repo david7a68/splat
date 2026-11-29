@@ -229,11 +229,19 @@ impl NoteState {
     /// text area's own Undo history, so that history never spans two seats. Nothing is written
     /// while the input method has marked text.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_with(Marked::Wait, window, cx);
+    }
+
+    /// `sync`, choosing what happens to marked text: the DM's own moves wait for the end of the
+    /// composition; a program write (a reload, words put in, a placed caret) goes in at once and
+    /// the input method's marked text goes, as in any text field, so the letters it commits
+    /// land at the caret the program placed.
+    fn sync_with(&mut self, marked: Marked, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.model.view() else {
             self.behind = false;
             return;
         };
-        if self.composing(window, cx) {
+        if marked == Marked::Wait && self.composing(window, cx) {
             self.behind = true;
             return;
         }
@@ -322,7 +330,7 @@ impl NoteState {
         self.model.set_selection(selection);
         self.reveal = true;
         match window {
-            Some(window) => self.sync(window, cx),
+            Some(window) => self.sync_with(Marked::Write, window, cx),
             None => {
                 self.behind = true;
                 cx.notify();
@@ -343,7 +351,7 @@ impl NoteState {
         self.last = words;
         self.shown = true;
         self.press.update(cx, LinkPress::drop);
-        self.sync(window, cx);
+        self.sync_with(Marked::Write, window, cx);
         cx.notify();
     }
 
@@ -663,6 +671,15 @@ fn on_edge_row(map: &library::DisplayMap, text: &str, at: usize, toward: Toward)
     }
 }
 
+/// What `NoteState::sync_with` does while the input method has marked text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Marked {
+    /// Write nothing: the end of the composition writes it.
+    Wait,
+    /// Write now: a program write.
+    Write,
+}
+
 /// A key that acts on the whole note.
 #[derive(Clone, Copy)]
 enum Whole {
@@ -978,6 +995,7 @@ pub struct NoteEditor {
     fill: bool,
     own_write: bool,
     links: Links,
+    on_link: Option<OnChange>,
     on_change: Option<OnChange>,
     document: Option<uuid::Uuid>,
 }
@@ -992,6 +1010,7 @@ impl NoteEditor {
             fill: false,
             own_write: false,
             links: Links::default(),
+            on_link: None,
             on_change: None,
             document: None,
         }
@@ -1026,6 +1045,13 @@ impl NoteEditor {
     /// caller, with the note it names. Other links keep the Reader's own routing.
     pub fn on_note_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.links.on_note = Some(Rc::new(handler));
+        self
+    }
+
+    /// A press on a link in a drawn block, with its target, as `Markdown::on_link` gives it: it
+    /// replaces the Reader's own routing (a caller that routes its Read view's links the same way).
+    pub fn on_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.on_link = Some(Rc::new(handler));
         self
     }
 
@@ -1139,7 +1165,7 @@ impl RenderOnce for NoteEditor {
                 words,
                 seat,
                 area,
-                &self.links,
+                (&self.links, self.on_link.clone()),
                 self.document,
                 &state,
             )
@@ -1267,7 +1293,7 @@ fn document(
     words: SharedString,
     seat: Option<Range<usize>>,
     area: Option<Div>,
-    links: &Links,
+    (links, on_link): (&Links, Option<OnChange>),
     from: Option<uuid::Uuid>,
     state: &Entity<NoteState>,
 ) -> AnyElement {
@@ -1283,7 +1309,9 @@ fn document(
         .on_task_press(move |at, window, cx| {
             ticked.update(cx, |state, cx| state.task(at, window, cx));
         });
-    if let Some(on_note) = links.on_note.clone() {
+    if let Some(on_link) = on_link {
+        reader = reader.on_link(move |target, window, cx| on_link(target, window, cx));
+    } else if let Some(on_note) = links.on_note.clone() {
         reader = reader.on_note(move |note, window, cx| on_note(note, window, cx));
     }
     match (seat, area) {
