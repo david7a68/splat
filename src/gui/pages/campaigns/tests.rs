@@ -981,6 +981,10 @@ fn packages_review_and_apply() {
                         archived: None,
                     },
                 })
+                .chain([Line {
+                    proposal: Proposal::for_tests("key", "Orb", "item", Move::Forget, None),
+                    outcome: Outcome::Removed { archived: None },
+                }])
                 .collect(),
         };
         let reports = || crate::campaign_content::APPLIED_WORDINGS.with(std::cell::Cell::get);
