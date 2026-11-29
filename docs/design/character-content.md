@@ -172,14 +172,19 @@ stopped half way leaves a `.md.splat-retiring` file, which the check also offers
 One move takes every campaign note that holds its ID, and each old note's route goes only when
 that note went to its archive. A move whose package note is not available when it finishes (its
 package is not enabled, the note is gone from it, or two files there have its ID) ends, but keeps
-its old notes; the next check offers the move back and the removal. While a note cannot be read,
-moves and finishes that may touch it are blocked. Recovery touches no file outside the campaign
+its old notes; the next check offers the move back and the removal. A note that Splat cannot
+parse is an ordinary state: it can use a definition, or be a note or sheet, only when its text
+holds that ID (with or without hyphens, in any case). So it blocks only the rows whose IDs its
+text holds (the route's ID, an old ID, a sheet's ID), and those rows name it; every other row
+works. A route whose own note is not found while such a file holds its ID is one row, "cannot be
+checked". A note that parses but whose references cannot be read still stops every clean-up and
+removal. Recovery touches no file outside the campaign
 package, and none through a linked folder. Apply saves the sheets that carry a moved definition
 or still use its old place. Those saves write only the package notes of its moves and leave
 former copies for the next refresh. The result says, for each choice, what happened: moved,
 removed, stale, unfinished or not done.
 
-A note that Splat cannot read blocks removals, because it may use anything. A package whose
+A package whose
 manifest is not the one registered takes no routes or writes, and a route's note takes no writes
 while the campaign does not select it. A save does not overwrite a note of another ID at a new
 note's path: it stops with a conflict, and Replace archives that note first. A partial selection counts the entries that its chosen entries require. One save
