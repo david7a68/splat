@@ -598,12 +598,15 @@ impl NoteState {
     }
 
     /// PageUp or PageDown: the column scrolls by its height less one line. The caret stays.
-    fn page(&mut self, up: bool, cx: &mut Context<Self>) {
+    fn page(&mut self, toward: Toward, cx: &mut Context<Self>) {
         let line = Type::Prose.line();
         let step = (self.scroll.bounds().size.height - line).max(line);
         let offset = self.scroll.offset();
         let lowest = -self.scroll.max_offset().y;
-        let y = if up { offset.y + step } else { offset.y - step };
+        let y = match toward {
+            Toward::Start => offset.y + step,
+            Toward::End => offset.y - step,
+        };
         self.scroll
             .set_offset(point(offset.x, y.min(px(0.0)).max(lowest)));
         cx.notify();
@@ -654,19 +657,21 @@ impl NoteState {
     /// A character or word key widens the seat by the next segment and lets the text area act
     /// natively; Up and Down cross to the block beside at once (`cross_row`).
     fn edge(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if edge.test != Test::Row {
+        let row = matches!(edge.test, Test::Row | Test::ShiftRow);
+        if !row {
             self.goal = None;
         }
         if self.model.view().is_none() || !self.at_edge(edge, cx) {
             return false;
         }
-        if edge.test == Test::Row {
+        if row {
             return self.cross_row(edge, window, cx);
         }
-        let widened = if edge.words {
-            self.model.widen_to_words(edge.toward)
-        } else {
-            self.model.widen(edge.toward)
+        let widened = match edge.test {
+            Test::Caret(Reach::Words) | Test::Head(Reach::Words) => {
+                self.model.widen_to_words(edge.toward)
+            }
+            _ => self.model.widen(edge.toward),
         };
         if widened {
             self.sync(window, cx);
@@ -729,7 +734,7 @@ impl NoteState {
             _ => near_end,
         };
         let anchor = selection.anchor.get();
-        let next = if edge.select {
+        let next = if edge.test == Test::ShiftRow {
             self.model
                 .select(anchor.min(target)..anchor.max(target), target < anchor)
         } else {
@@ -752,15 +757,15 @@ impl NoteState {
             Toward::End => text.len(),
         };
         match edge.test {
-            Test::Caret => range.is_empty() && range.start == end,
-            Test::Head => head == end,
-            Test::Row => {
+            Test::Caret(_) => range.is_empty() && range.start == end,
+            Test::Head(_) => head == end,
+            Test::Row | Test::ShiftRow => {
                 // Up from a selection starts at its start, Down at its end; a Shift form moves
                 // the head.
-                let at = match (edge.select, edge.toward) {
-                    (true, _) => head,
-                    (false, Toward::Start) => range.start,
-                    (false, Toward::End) => range.end,
+                let at = match (edge.test, edge.toward) {
+                    (Test::ShiftRow, _) => head,
+                    (_, Toward::Start) => range.start,
+                    (_, Toward::End) => range.end,
                 };
                 on_edge_row(input.display_map(), &text, at, edge.toward)
             }
@@ -842,30 +847,32 @@ enum Whole {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Test {
     /// Nothing selected, the caret at the edge (a move or a delete by one character or word).
-    Caret,
-    /// The selection's head at the edge (a Shift form).
-    Head,
+    Caret(Reach),
+    /// The selection's head at the edge (a Shift form, or a word move).
+    Head(Reach),
     /// On the first or last display row (Up, Down).
     Row,
+    /// On the first or last display row, the head moving (Shift+Up, Shift+Down).
+    ShiftRow,
+}
+
+/// What a character or word key at the seat's edge reaches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// The next segment.
+    Segment,
+    /// Past blank runs to the next words (a word move or delete).
+    Words,
 }
 
 #[derive(Clone, Copy)]
 struct Edge {
     toward: Toward,
     test: Test,
-    /// A word move or delete: past blank runs to the next words.
-    words: bool,
-    /// A Shift form.
-    select: bool,
 }
 
-const fn edge(toward: Toward, test: Test, words: bool, select: bool) -> Edge {
-    Edge {
-        toward,
-        test,
-        words,
-        select,
-    }
+const fn edge(toward: Toward, test: Test) -> Edge {
+    Edge { toward, test }
 }
 
 /// A note key: it acts only while the note's own input has the keyboard (`owns_keys`), as the
@@ -897,45 +904,32 @@ fn take_edge<A: Action>(frame: Div, state: &Entity<NoteState>, edge: Edge) -> Di
 /// The edge keys: the library's actions whose result at the seat's edge must reach the next
 /// segment.
 fn edges(frame: Div, state: &Entity<NoteState>) -> Div {
-    use Test::{Caret, Head, Row};
+    use Reach::{Segment, Words};
+    use Test::{Caret, Head, Row, ShiftRow};
     use Toward::{End, Start};
-    let frame = take_edge::<library::MoveLeft>(frame, state, edge(Start, Caret, false, false));
-    let frame = take_edge::<library::MoveRight>(frame, state, edge(End, Caret, false, false));
+    let frame = take_edge::<library::MoveLeft>(frame, state, edge(Start, Caret(Segment)));
+    let frame = take_edge::<library::MoveRight>(frame, state, edge(End, Caret(Segment)));
     let frame =
-        take_edge::<gpui_base::actions::SelectLeft>(frame, state, edge(Start, Head, false, true));
+        take_edge::<gpui_base::actions::SelectLeft>(frame, state, edge(Start, Head(Segment)));
     let frame =
-        take_edge::<gpui_base::actions::SelectRight>(frame, state, edge(End, Head, false, true));
-    let frame = take_edge::<library::Backspace>(frame, state, edge(Start, Caret, false, false));
-    let frame = take_edge::<library::Delete>(frame, state, edge(End, Caret, false, false));
-    let frame = take_edge::<library::DeleteToBeginningOfLine>(
-        frame,
-        state,
-        edge(Start, Caret, false, false),
-    );
+        take_edge::<gpui_base::actions::SelectRight>(frame, state, edge(End, Head(Segment)));
+    let frame = take_edge::<library::Backspace>(frame, state, edge(Start, Caret(Segment)));
+    let frame = take_edge::<library::Delete>(frame, state, edge(End, Caret(Segment)));
     let frame =
-        take_edge::<library::DeleteToEndOfLine>(frame, state, edge(End, Caret, false, false));
+        take_edge::<library::DeleteToBeginningOfLine>(frame, state, edge(Start, Caret(Segment)));
+    let frame = take_edge::<library::DeleteToEndOfLine>(frame, state, edge(End, Caret(Segment)));
+    let frame = take_edge::<library::MoveToPreviousWord>(frame, state, edge(Start, Head(Words)));
+    let frame = take_edge::<library::MoveToNextWord>(frame, state, edge(End, Head(Words)));
     let frame =
-        take_edge::<library::MoveToPreviousWord>(frame, state, edge(Start, Head, true, false));
-    let frame = take_edge::<library::MoveToNextWord>(frame, state, edge(End, Head, true, false));
-    let frame = take_edge::<library::SelectToPreviousWordStart>(
-        frame,
-        state,
-        edge(Start, Head, true, true),
-    );
+        take_edge::<library::SelectToPreviousWordStart>(frame, state, edge(Start, Head(Words)));
+    let frame = take_edge::<library::SelectToNextWordEnd>(frame, state, edge(End, Head(Words)));
     let frame =
-        take_edge::<library::SelectToNextWordEnd>(frame, state, edge(End, Head, true, true));
-    let frame = take_edge::<library::DeleteToPreviousWordStart>(
-        frame,
-        state,
-        edge(Start, Caret, true, false),
-    );
-    let frame =
-        take_edge::<library::DeleteToNextWordEnd>(frame, state, edge(End, Caret, true, false));
-    let frame = take_edge::<library::MoveUp>(frame, state, edge(Start, Row, false, false));
-    let frame = take_edge::<library::MoveDown>(frame, state, edge(End, Row, false, false));
-    let frame =
-        take_edge::<gpui_base::actions::SelectUp>(frame, state, edge(Start, Row, false, true));
-    take_edge::<gpui_base::actions::SelectDown>(frame, state, edge(End, Row, false, true))
+        take_edge::<library::DeleteToPreviousWordStart>(frame, state, edge(Start, Caret(Words)));
+    let frame = take_edge::<library::DeleteToNextWordEnd>(frame, state, edge(End, Caret(Words)));
+    let frame = take_edge::<library::MoveUp>(frame, state, edge(Start, Row));
+    let frame = take_edge::<library::MoveDown>(frame, state, edge(End, Row));
+    let frame = take_edge::<gpui_base::actions::SelectUp>(frame, state, edge(Start, ShiftRow));
+    take_edge::<gpui_base::actions::SelectDown>(frame, state, edge(End, ShiftRow))
 }
 
 /// The keys the model answers: Undo, Redo, and the keys that act on the whole note.
@@ -971,11 +965,11 @@ fn note_keys(frame: Div, state: &Entity<NoteState>) -> Div {
     .into_iter()
     .fold(frame, whole);
     let frame = note_key::<library::MovePageUp>(frame, state, |state, _, cx| {
-        state.page(true, cx);
+        state.page(Toward::Start, cx);
         true
     });
     let frame = note_key::<library::MovePageDown>(frame, state, |state, _, cx| {
-        state.page(false, cx);
+        state.page(Toward::End, cx);
         true
     });
     // More carets than one: the note has one selection.
