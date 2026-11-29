@@ -47,7 +47,7 @@ pub(super) fn add_width(content: Pixels, window: &Window, cx: &gpui::App) -> Pix
 
 /// Add participants' (and Add creatures') own width: the window's side panel share, or all
 /// that the roster's measure leaves, at most `ADD_PANE_MAX_WIDTH`. The share is of the window,
-/// as egui's `content_rect`, so the column is as wide beside a narrower page.
+/// so the column is as wide beside a narrower page.
 pub(super) fn natural_add_width(content: Pixels, window: &Window) -> Pixels {
     px(crate::design::side_panel_width(f32::from(
         window.viewport_size().width,
@@ -511,10 +511,10 @@ fn roster_column(
             "No participants yet. Add the party and creatures from Add participants.",
         ));
     }
-    // The actions stand `L` after the widest row's facts (egui's measured column); spare
-    // width lies after them. Where they do not fit, the facts give way.
-    // Measured again only when the words they are measured from change (a row's name,
-    // facts, mark, change or action), not on every frame (`roster_columns`).
+    // The actions stand `L` after the widest row's facts (a measured column); spare width lies
+    // after them. Where they do not fit, the facts give way. Measured again only when the words
+    // they are measured from change (a row's name, facts, mark, change or action), not on every
+    // frame (`roster_columns`).
     let key = roster_columns_key(&roster.rows);
     let (widest, action) = match root.pages.encounters.roster_columns {
         Some((kept, widest, action)) if kept == key => (widest, action),
@@ -821,7 +821,7 @@ fn measure_roster_columns(window: &Window, rows: &[RosterRow]) -> (Pixels, Pixel
         .map(|row| facts_width(window, row))
         .fold(px(0.0), Pixels::max);
     // Every row reserves the widest action's slot, its action at the slot's end, so each ⋯
-    // stands at one x (egui's reserved slots): `Edit` and `Replace…` end together.
+    // stands at one x: `Edit` and `Replace…` end together.
     let action = rows
         .iter()
         .map(|row| {
@@ -1168,8 +1168,7 @@ fn row_form(
         );
         if let Some(value) = value {
             let value_key = key.clone();
-            // The shared stepper, as egui's (`design::stepper`, 0 and up): the well keeps the
-            // DM's words while they type.
+            // The shared stepper (0 and up): the well keeps the DM's words while they type.
             values = values.child(
                 kit::Stepper::new(
                     ElementId::Name(format!("roster-number:{field}:{key}").into()),
@@ -1713,7 +1712,7 @@ fn result_row(
         }
         action.into_any_element()
     };
-    // Never wider than the row: a long name ends in `…` at the list's edge (egui's `one_line`).
+    // Never wider than the row: a long name ends in `…` at the list's edge.
     let facts = div()
         .flex()
         .flex_col()
@@ -1762,7 +1761,7 @@ fn name_link(row: &ResultRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             .text_color(c.text)
             .hover(|style| style.underline())
             // The words in a box of their own that may shrink, so a long name ends in `…`
-            // (egui's `one_line`) where a flex item's words would only be clipped.
+            // where a flex item's words would only be clipped.
             .child(div().min_w_0().truncate().child(row.name.clone()))
             .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
                 root.app.encounters.peek = Some(peek);
@@ -1831,7 +1830,7 @@ pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
     let mut cells = Vec::new();
     for (part, least) in stat_parts(detail, hp_missing) {
         // At least its widest value and gap: a longer word (a party copy's) widens it, `S`
-        // before the next cell, as egui's cell grew to hold it (`stats_width` fits the same).
+        // before the next cell (`stats_width` fits the same).
         let cell = div().min_w(least).flex_none();
         cells.push(match part {
             StatCell::HpNotSet => cell.child(kit::status(&kit::Status::new(

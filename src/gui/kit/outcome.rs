@@ -1,6 +1,6 @@
 //! A message line (`design::outcome`'s look): a bar and an icon in the tone's colour, the words in
 //! the text colour, and the message's actions `L` after the words when they fit on the words'
-//! line, else under the words, at their edge (egui's FK3).
+//! line, else under the words, at their edge (FK3).
 //!
 //! Where a message goes is the page's rule: a pane's results, reasons and notices sit
 //! in its footer (`kit::Pane::footer`); a notice that came by itself sits at the top of the pane's
@@ -116,9 +116,8 @@ impl Message {
         self
     }
 
-    /// The message's Dismiss (a `kit::IconButton` `×`), at the right end of its first line, as
-    /// egui drew it: the message then takes its parent's width, its words still at most
-    /// `LIST_MEASURE` wide.
+    /// The message's Dismiss (a `kit::IconButton` `×`), at the right end of its first line: the
+    /// message then takes its parent's width, its words still at most `LIST_MEASURE` wide.
     pub fn dismiss(mut self, control: impl IntoElement) -> Self {
         self.dismiss = Some(control.into_any_element());
         self
@@ -152,10 +151,10 @@ impl RenderOnce for Message {
         let band = actions_band(self.actions, self.destructive);
         let words: Div = div().flex().flex_col().flex_1().min_w_0();
         let words = if self.details.is_empty() && !self.actions_under {
-            // egui's rule (FK3): the actions start `L` after the words' last letter when they
-            // fit on the words' line, else on a line under the words, at their edge. A column
-            // gap lies only between parts on one line, so a wrapped band starts at the edge.
-            // The band reaches as far above the words' line as its controls are taller than it.
+            // FK3: the actions start `L` after the words' last letter when they fit on the words'
+            // line, else on a line under the words, at their edge. A column gap lies only between
+            // parts on one line, so a wrapped band starts at the edge. The band reaches as far
+            // above the words' line as its controls are taller than it.
             let overhang = (Density::Read.control() - ty.line()) / 2.0;
             words.child(
                 div()

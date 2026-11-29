@@ -40,7 +40,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     }
     header_cells.push((AC_WIDTH, label("AC")));
     // The header keeps a row's columns: the names and the compare columns, then HP against them
-    // (`-S` takes back the row's gap, as egui's columns met).
+    // (`-S` takes back the row's gap, so the columns meet).
     let header = div()
         .flex()
         .flex_row()
@@ -165,9 +165,8 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             AC_WIDTH,
             kit::text(Type::Numeral, c.text, known(ac)).into_any_element(),
         ));
-        // As egui's row: the compare columns and AC on the name's line, and the detail line
-        // under them, as wide as the row less HP and `M` before it, so a long detail ("Bloodied ·
-        // Poisoned") is whole.
+        // The compare columns and AC on the name's line, and the detail line under them, as wide as
+        // the row less HP and `M` before it, so a long detail ("Bloodied · Poisoned") is whole.
         let detail_name = format!("{} detail", member.name);
         let detail = kit::target(
             div()

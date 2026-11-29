@@ -63,7 +63,7 @@ pub fn set_column_width(key: &str, width: Option<f32>, cx: &mut App) {
 }
 
 /// A column's words in its splitter's accessible name (`Resize Library entries column`), by
-/// the column's id, as egui named them.
+/// the column's id.
 pub fn column_words(key: &str) -> &'static str {
     match key {
         "navigation" => "navigation",

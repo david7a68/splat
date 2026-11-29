@@ -65,8 +65,8 @@ pub(crate) fn render_strip(
         }
     }
     line = line.child(div().flex_1());
-    // egui's strip ran from its right edge: Next turn, Back to run, Not saved, Sync stopped, a
-    // sync error, a conflict. Left to right that is the reverse.
+    // The strip reads from its right edge: Next turn, Back to run, Not saved, Sync stopped, a sync
+    // error, a conflict. Left to right that is the reverse.
     if let Some(name) = &strip.conflict {
         let full = format!("Sync conflict: {name}");
         line = line.child(

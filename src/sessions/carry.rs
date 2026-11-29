@@ -1303,12 +1303,11 @@ mod tests {
         with_runs(fights, &[], add)
     }
 
-    /// Read draws a session embed by its target (ported from egui's
-    /// `read_draws_a_session_embed_by_its_target`, on `gv_read`'s parts): a target with its
-    /// folder shows that note and never another note of the same file name; a part of a path
-    /// and a name two notes share stay links, not gone; a path no note has, a missing heading
-    /// and the DM's own recap that names nothing are gone, and say how to mend it; a renamed
-    /// source is then gone, and the note's file never changes.
+    /// Read draws a session embed by its target (on `gv_read`'s parts): a target with its folder
+    /// shows that note and never another note of the same file name; a part of a path and a name
+    /// two notes share stay links, not gone; a path no note has, a missing heading and the DM's own
+    /// recap that names nothing are gone, and say how to mend it; a renamed source is then gone,
+    /// and the note's file never changes.
     #[test]
     fn read_draws_a_session_embed_by_its_target() {
         use super::super::gpui_facade::ReadPart;

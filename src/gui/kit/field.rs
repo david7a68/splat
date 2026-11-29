@@ -215,21 +215,20 @@ impl TextField {
         }
     }
 
-    /// A search field (egui's `search_box`): the magnifier in muted at its left, then the words.
+    /// A search field: the magnifier in muted at its left, then the words.
     pub fn search(mut self) -> Self {
         self.search = true;
         self
     }
 
-    /// Only the frame's own padding round the words, as egui's number fields had: a narrow
-    /// field (an amount, dice, an initiative total) shows its whole placeholder and number.
+    /// Only the frame's own padding round the words: a narrow field (an amount, dice, an initiative
+    /// total) shows its whole placeholder and number.
     pub fn tight(mut self) -> Self {
         self.tight = true;
         self
     }
 
-    /// A control inside the field's frame, after the words: an editable combo's chevron
-    /// (egui's `Dropdown::editable_value` with its `combo_icon`).
+    /// A control inside the field's frame, after the words: an editable combo's chevron.
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
         self.trailing = Some(trailing.into_any_element());
         self
@@ -363,7 +362,7 @@ impl RenderOnce for TextField {
             _ => (Type::Body, Density::Read.control()),
         };
         // gpui-component sets a smaller size of its own; the field's words and placeholder are
-        // the field's type, as egui's were.
+        // the field's type.
         let mut element = Input::new(&input)
             .appearance(false)
             .aria_label(name.clone())
@@ -622,10 +621,10 @@ impl TextEditor {
         }
     }
 
-    /// With Ctrl held (Cmd on a Mac), a click on a link in the words follows it (egui's
-    /// `pressed_note_link`): a note link opens in Lookup, a web link in the browser. A link that
-    /// names nothing in the campaign and a dice link do nothing (rolls are made in a reader). A
-    /// plain press only places the caret. `from` is the note being edited.
+    /// With Ctrl held (Cmd on a Mac), a click on a link in the words follows it: a note link opens
+    /// in Lookup, a web link in the browser. A link that names nothing in the campaign and a dice
+    /// link do nothing (rolls are made in a reader). A plain press only places the caret. `from` is
+    /// the note being edited.
     pub fn follow_links(mut self, from: Option<uuid::Uuid>) -> Self {
         let on_note = self.links.take().and_then(|links| links.on_note);
         self.links = Some(Links { from, on_note });
@@ -778,7 +777,7 @@ impl RenderOnce for TextEditor {
                         area.min_h(ty.line() * self.rows as f32 - FOCUS_WIDTH * 2.0)
                     });
                 // gpui-component sets its own small size and line; the editor's type replaces
-                // them always, as egui's editors drew in their type.
+                // them always.
                 area.text_size(ty.size())
                     .line_height(ty.line())
                     .font_family(ty.family())
@@ -787,11 +786,11 @@ impl RenderOnce for TextEditor {
             frame = frame.h_full();
         }
         if let Some(links) = self.links.clone() {
-            // egui's `pressed_note_link`: a completed click with Ctrl (Cmd) held. The press finds
-            // the link; the release follows it only if the pointer never went past `CLICK_SLOP` from
-            // the press nor left the editor (`press_watch` sees every move in the window). The
-            // click limit is a distance, not a change of character: a press that moves 1 px over a
-            // letter's edge is still a click.
+            // A completed click with Ctrl (Cmd) held follows a link. The press finds the link; the
+            // release follows it only if the pointer never went past `CLICK_SLOP` from the press
+            // nor left the editor (`press_watch` sees every move in the window). The click limit is
+            // a distance, not a change of character: a press that moves 1 px over a letter's edge
+            // is still a click.
             let (down, up) = (state.clone(), state.clone());
             let down_input = input.clone();
             frame = frame
@@ -900,10 +899,9 @@ fn link_at_point(
     super::markdown_source::link_at(&words, byte)
 }
 
-/// Follow a link clicked in the words, as egui's editor did: a note link opens (the caller's
-/// way, else in Lookup), a web link opens the browser. A link that names nothing, a dice link and
-/// anything else do nothing: the source is not where rolls are made, and a roll there would land
-/// in another reader's result.
+/// Follow a link clicked in the words: a note link opens (the caller's way, else in Lookup), a web
+/// link opens the browser. A link that names nothing, a dice link and anything else do nothing: the
+/// source is not where rolls are made, and a roll there would land in another reader's result.
 fn follow_link(
     target: super::markdown::LinkTarget,
     links: &Links,
@@ -1243,10 +1241,10 @@ mod tests {
         );
     }
 
-    /// A click with Ctrl (Cmd on a Mac) on a link in the words follows it, as egui's editor did; a
-    /// plain click only places the caret; a link that names nothing does nothing; a drag that
-    /// ends on a link selects and follows nothing; a dice link does not roll (the source is not
-    /// where rolls are made, and its roll would land in another reader's result).
+    /// A click with Ctrl (Cmd on a Mac) on a link in the words follows it; a plain click only
+    /// places the caret; a link that names nothing does nothing; a drag that ends on a link selects
+    /// and follows nothing; a dice link does not roll (the source is not where rolls are made, and
+    /// its roll would land in another reader's result).
     #[test]
     fn ctrl_click_on_a_link_in_the_editor_follows_it() {
         let mut shell = Shell::new("gpui-source-links", Seed::World);

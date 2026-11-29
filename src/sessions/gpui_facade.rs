@@ -1443,7 +1443,7 @@ impl Sessions {
     }
 
     /// Words typed while no control had the keyboard, beside the Notes panel: they belong in
-    /// the note (egui `note_editor`: "A stray click leaves the keyboard on nothing").
+    /// the note (a stray click leaves the keyboard on nothing).
     pub fn gv_stray_words(&mut self, words: &str) {
         self.words_for_note.push_str(words);
         self.words_new_line = self.break_before_words;

@@ -359,9 +359,8 @@ fn row(
             .collect::<Vec<_>>()
             .join(" · ")
     );
-    // As egui's setup row: the name shares its line with the controls, and the detail line
-    // runs under the whole row, so a narrow roster gives the name the room and nothing
-    // overlaps (`setup_row`).
+    // The name shares its line with the controls, and the detail line runs under the whole row, so
+    // a narrow roster gives the name the room and nothing overlaps (`setup_row`).
     let label = div()
         .id(ElementId::Name(format!("run-setup-row-{}", p.key).into()))
         .flex()
@@ -389,7 +388,7 @@ fn row(
         .px(theme::S)
         .pb(theme::XS)
         .cursor_pointer()
-        // The parts with egui's ` · ` between them (`Absent · Party · HP …`).
+        // The parts with ` · ` between them (`Absent · Party · HP …`).
         .children(
             detail
                 .into_iter()
@@ -406,7 +405,7 @@ fn row(
         }));
     let label = kit::target(kit::target(label, row_name), name.clone());
     let detail = kit::target(detail, format!("Detail of {name}"));
-    // Party rows give up their Roll slot to the name (egui's `setup_slots`).
+    // Party rows give up their Roll slot to the name (`setup_slots`).
     let roll = p.npc.then(|| {
         div().w(px(64.0)).flex_none().child(
             kit::Button::quiet(

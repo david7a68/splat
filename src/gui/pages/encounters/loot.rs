@@ -29,8 +29,8 @@ pub struct LootState {
     reason: Option<String>,
     /// A creature's lines as typed (spaces and empty rows kept until they change the loot).
     cell: Option<Vec<String>>,
-    /// The suggestion the arrow keys chose, by the line it adds: Enter adds it (egui's
-    /// `suggestion_rows`). Typing lets go of it.
+    /// The suggestion the arrow keys chose, by the line it adds: Enter adds it. Typing lets go of
+    /// it.
     highlight: Option<String>,
 }
 

@@ -319,7 +319,7 @@ impl Rolled {
     }
 
     /// Each piece's dice as they fell, then the flat part: `2d20kh1 6, 13 + 4`. A die that did
-    /// not count is in brackets (egui struck it through; a GPUI hover is plain text).
+    /// not count is in brackets (a GPUI hover is plain text, so it cannot be struck through).
     pub fn parts_words(&self) -> String {
         let mut words = String::new();
         for (at, piece) in self.pieces.iter().enumerate() {
@@ -1265,8 +1265,8 @@ mod tests {
         assert_eq!(rolled.total, 25);
         assert_eq!(rolled.changed_words().unwrap(), "+5 (changed from +4)");
         assert_eq!(rolled.natural_words(), Some("Natural 20"));
-        // The result line's total says its dice and the change in its hover (egui's
-        // `outcome_line`), its name is the Log's words, and the natural words follow it.
+        // The result line's total says its dice and the change in its hover, its name is the Log's
+        // words, and the natural words follow it.
         let parts = plain::outcome_parts(&Outcome {
             link: attack(),
             first: Some(rolled.clone()),
@@ -1681,8 +1681,8 @@ pub mod plain {
         pub hover: Option<String>,
     }
 
-    /// Outside a run, the last preview's result line under the tiles that rolled it, as
-    /// egui's `outcome_line`: each total with its dice in hover, then its natural words.
+    /// Outside a run, the last preview's result line under the tiles that rolled it: each total
+    /// with its dice in hover, then its natural words.
     pub fn preview_parts(
         ctx: &StateContext,
         entry: &str,

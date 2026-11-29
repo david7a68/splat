@@ -4,11 +4,11 @@
 //! the stepper does. `.change()` shows a change (`+3`, `−1`) whose steps skip 0; `.signed()` a
 //! modifier (`+0`, `−1`); `.grouped()` a count with its digits grouped (`1,000`).
 //!
-//! The well keeps the DM's words while they type (egui's `DragValue`): an empty well, a lone
-//! sign or a number out of range stays as typed, and never jumps back to the old number between
-//! keys. Each whole number typed is the value at once, or with `.on_enter_or_leave()` only on
-//! Enter or when the well loses the keyboard (one command for a running fight). Escape, − and +
-//! drop the typed words; so does leaving the well.
+//! The well keeps the DM's words while they type: an empty well, a lone sign or a number out of
+//! range stays as typed, and never jumps back to the old number between keys. Each whole number
+//! typed is the value at once, or with `.on_enter_or_leave()` only on Enter or when the well loses
+//! the keyboard (one command for a running fight). Escape, − and + drop the typed words; so does
+//! leaving the well.
 //!
 //! ```ignore
 //! kit::Stepper::new(("hp", id), "Current HP", hp, 0..=max)

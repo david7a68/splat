@@ -991,7 +991,7 @@ pub(super) fn edit_form(
             choose(cx, DiskConflictChoice::Overwrite),
             choose(cx, DiskConflictChoice::Reload),
         ));
-        // What Overwrite does to each value, `L` under the choices, one line apart (as egui).
+        // What Overwrite does to each value, `L` under the choices, one line apart.
         if !conflict.effects.is_empty() {
             form = form.child(div().flex().flex_col().pt(theme::L).gap(theme::S).children(
                 conflict.effects.iter().map(|(label, words)| {
@@ -1114,7 +1114,7 @@ pub(super) fn edit_form(
                     view.text.clone(),
                 )
                 .name("Text")
-                // The note's words in the reader's prose type, as egui's editor drew them.
+                // The note's words in the reader's prose type.
                 .text_type(theme::Type::Prose)
                 .rows(8)
                 .fill()

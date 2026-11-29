@@ -15,8 +15,8 @@ pub struct State {
     /// Link and folder's `Technical details` is open.
     pub(crate) details_open: bool,
     /// Packages' issue list as the DM left it, one setting for each value of flag presence
-    /// (`[without flags, with flags]`), as egui gave the two its own section ids. A list not
-    /// yet toggled starts open with flags, else closed; a change of count keeps the setting.
+    /// (`[without flags, with flags]`). A list not yet toggled starts open with flags, else closed;
+    /// a change of count keeps the setting.
     pub(crate) issues_open: [Option<bool>; 2],
     /// The long review's list, with the rows it was made for (`packages::review`).
     pub(crate) review_list: Option<(

@@ -78,7 +78,7 @@ impl Button {
     /// Keep its keyboard focus in `handle`, so the caller can give it the keyboard (a dialog's
     /// safe action when the dialog opens). While it has the keyboard it shows the focus ring,
     /// however the keyboard came to it (a press opened the dialog), so the DM sees what Enter
-    /// does, as egui showed it.
+    /// does.
     pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
         self.focus = Some(handle.clone());
         self

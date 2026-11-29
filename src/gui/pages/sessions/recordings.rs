@@ -189,8 +189,8 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
     }
     if !actions.is_empty() || reason_link.is_some() {
         let mut line = div().flex().flex_row().flex_wrap().items_center().gap(S);
-        // A blocked choice says why beside it, as egui's `blocked_reason` did (`Stop recording
-        // first.`), unless the reason is a link of its own.
+        // A blocked choice says why beside it (`Stop recording first.`), unless the reason is a
+        // link of its own.
         let why = actions
             .iter()
             .find_map(|choice| choice.blocked.clone())

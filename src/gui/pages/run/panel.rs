@@ -866,7 +866,7 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
     for (at, chip) in chips.into_iter().enumerate() {
         let marked = armed.as_ref().is_some_and(|view| view.link == chip.link);
         let (link, occurrence, entry) = (chip.link.clone(), chip.spell_occurrence, name.clone());
-        // Framed, as egui's attack chips were: a press rolls.
+        // Framed: a press rolls.
         line = line.child(
             kit::Button::secondary(
                 ElementId::Name(format!("run-compact-{at}").into()),
@@ -1108,7 +1108,7 @@ fn record(
     let p = &run.state.participants[index];
     let sheet_decides = run.syncs.get(&index).is_some_and(|sync| sync.ready());
     // One well for every value of the tab, from its longest value (three digits and a sign at
-    // least), so the values and their Clear start at one x (egui's FI5).
+    // least), so the values and their Clear start at one x (FI5).
     let setup = run.state.phase == Phase::Setup;
     let longest = [p.hp, p.max_hp, p.initiative_bonus.filter(|_| setup)]
         .into_iter()
@@ -2026,7 +2026,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                             })),
                     ),
                 )
-                // As egui's search: Clear empties the words and the matches with them.
+                // Clear empties the words and the matches with them.
                 .when(typed_any, |line| {
                     line.child(
                         kit::Button::quiet("run-creature-clear", "Clear")

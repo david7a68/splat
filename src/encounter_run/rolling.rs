@@ -854,8 +854,7 @@ impl Run {
         // A fresh attack takes the place of a result applied on this row before (a save's that
         // Undo brought back), as a new save's damage does (`show_save_damage`).
         self.state.roll_results.remove(&row);
-        // Each total's dice, and a run change with the bonus it replaced (egui's
-        // `outcome_line` hover), for the row's words.
+        // Each total's dice, and a run change with the bonus it replaced, for the row's words.
         let detail = rolls::plain::outcome_parts(outcome)
             .into_iter()
             .filter_map(|part| part.hover.map(|hover| format!("{}: {hover}", part.words)))

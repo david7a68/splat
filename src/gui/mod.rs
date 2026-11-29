@@ -191,12 +191,10 @@ impl SplatRoot {
     /// The window's keys reach the root wherever the keyboard was:
     /// - When the focused element leaves the window (a closed panel, a field a keyboard act
     ///   took away), GPUI sends keys to no view of Splat's. The root takes the keyboard back in
-    ///   that draw, so Escape, Ctrl+K and the page's keys still work (egui read the global keys
-    ///   whatever had focus).
+    ///   that draw, so Escape, Ctrl+K and the page's keys still work, whatever had focus.
     /// - Escape: the root's own order (an open menu, a dialog, the notes panel, Lookup) runs
-    ///   before any binding of a page or a part, as egui's root consumed Escape before the page
-    ///   drew. What the root does not take goes on to the page's binding, then to the focused
-    ///   field's `on_escape`.
+    ///   before any binding of a page or a part. What the root does not take goes on to the page's
+    ///   binding, then to the focused field's `on_escape`.
     fn watch_keys(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
             window.focus(&root.focus, cx);

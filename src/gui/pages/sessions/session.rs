@@ -67,10 +67,9 @@ pub(super) fn render(
     } else {
         tab
     };
-    // The session's content edge (egui `SessionLayout::edges`): the title line and the tabs end
-    // where the note does. Beside the plan, at the note column's right edge (inside its splitter
-    // gutter); the note alone (its tab, a conflict), at the note frame's. The plan alone and the
-    // recordings keep the whole pane.
+    // The session's content edge: the title line and the tabs end where the note does. Beside the
+    // plan, at the note column's right edge (inside its splitter gutter); the note alone (its tab,
+    // a conflict), at the note frame's. The plan alone and the recordings keep the whole pane.
     let plan_width = if editing_group_here {
         LIST_MEASURE
     } else {
@@ -208,7 +207,7 @@ pub(super) fn render(
                     .child(super::plan::render(root, false, window, cx));
                 let note = super::note::render(root, beside, window, cx);
                 // The plan has its own width; the DM drags the note's edge into the room beside
-                // it (egui: `fixed(plan_width)`, then `resizable(L, note_column())`).
+                // it.
                 div()
                     .flex()
                     .flex_row()
@@ -466,8 +465,8 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
         }))
     });
     // The link keeps its words; the preview gives way, cut at the line's end. It is as wide as
-    // its words, so `Carry over` follows them (egui), and shrinks only when the line is short.
-    // With nothing written last time there is no preview, so no dash (egui: the link alone).
+    // its words, so `Carry over` follows them, and shrinks only when the line is short. With
+    // nothing written last time there is no preview, so no dash: the link alone.
     let preview = (!last.preview.is_empty()).then(|| {
         kit::text::one_line(Type::Small, c.muted, format!("— {}", last.preview))
             .max_w(READER_MEASURE)

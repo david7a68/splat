@@ -38,8 +38,8 @@ pub struct State {
     /// The campaign column's scroll (wide: its pane; narrow: the tab's one pane), which a form
     /// that just opened brings into view (`reveal`).
     pub(crate) scroll: gpui::ScrollHandle,
-    /// The form that opened this frame and comes into view once: the import form (egui's R30
-    /// reveal of `start_import`) or the account's sign-in form (`Connect…`).
+    /// The form that opened this frame and comes into view once: the import form (R30) or the
+    /// account's sign-in form (`Connect…`).
     pub(crate) reveal: Option<Reveal>,
     /// Recording and processing's own state.
     pub(crate) recording: recording::State,

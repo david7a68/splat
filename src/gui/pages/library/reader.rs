@@ -425,8 +425,7 @@ fn entry(
         .name("Markdown editor")
         .mono()
         .fill()
-        // A built-in entry's source reads and copies, but takes no typing (egui's
-        // `interactive(editable)`).
+        // A built-in entry's source reads and copies, but takes no typing.
         .read_only(!editable)
         .follow_links(view.entry.as_ref().map(|entry| entry.id))
         .on_note_link(follow_note(index, &view, cx))

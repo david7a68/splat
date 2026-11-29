@@ -25,7 +25,7 @@ pub(crate) mod tests;
 /// This area's GPUI-only state, kept in `root.pages.encounters`.
 #[derive(Default)]
 pub struct State {
-    /// The list's Groups section is open (it starts closed, as egui's collapsing sections).
+    /// The list's Groups section is open (it starts closed).
     pub groups_open: bool,
     /// The list's content issues are open (they start closed).
     pub issues_open: bool,
@@ -61,8 +61,8 @@ pub struct State {
     /// id): another draft, or the same file opened again after it closed, starts it at the top
     /// (`common::scroll_owner`, `poll`).
     pub roster_owner: Option<(bool, u128)>,
-    /// The form a press just opened, to bring into view in the next frame (egui's M0237
-    /// `roster_reveal`): owned by the editor that drew the press, it ends with that frame.
+    /// The form a press just opened, to bring into view in the next frame (M0237): owned by the
+    /// editor that drew the press, it ends with that frame.
     pub reveal: Option<splat_encounters_ui::encounters::model::ChangesOf>,
     /// The page's own keyboard focus, so its keys (Ctrl+S) reach it when the control that had
     /// the keyboard went away (a footer's Undo).
