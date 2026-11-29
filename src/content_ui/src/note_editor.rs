@@ -1,0 +1,852 @@
+//! The note editor's model: one note's bytes, its mode (at rest, or open with a selection and a
+//! seat), and the note's own Undo history. No GPUI: the kit's `NoteEditor` draws it.
+//!
+//! The note's bytes are the model. At rest the whole note is drawn by the Reader. Once open,
+//! every block is drawn except the seat: the segments that the selection touches, which the
+//! editor shows as source. The seat is derived from the selection; only during one key action
+//! at the seat's edge is it wider (`widen`, then `settle`). An edit changes only the bytes the
+//! view changed: nothing writes Markdown from a tree.
+//!
+//! A segment is one leaf block's own lines (a paragraph, a heading, one list item's own lines,
+//! a table, a code block with its fences, an HTML block or comment, a rule), or a run of blank
+//! lines that lies in no table, code block or HTML block. Lines that start nothing join the
+//! segment before them.
+//!
+//! Two offset types keep the two texts apart: a [`NoteByte`] is a byte of the whole note, a
+//! [`SeatByte`] a byte of the seat's text (what the view holds). Only a [`Seat`] turns one into
+//! the other.
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+use std::ops::Range;
+
+/// The parser options of the Reader's parse, shared so a segment is a block as the Reader
+/// draws it.
+pub const READER_OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+
+/// A byte of the whole note.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NoteByte(usize);
+
+impl NoteByte {
+    pub const fn new(at: usize) -> Self {
+        Self(at)
+    }
+
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// A byte of the seat's text: what the view holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SeatByte(usize);
+
+impl SeatByte {
+    pub const fn new(at: usize) -> Self {
+        Self(at)
+    }
+
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// The selection in the note: where it was started and where the caret is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Selection {
+    pub anchor: NoteByte,
+    pub head: NoteByte,
+}
+
+impl Selection {
+    /// A caret at `at`, nothing selected.
+    pub const fn caret(at: usize) -> Self {
+        Self {
+            anchor: NoteByte(at),
+            head: NoteByte(at),
+        }
+    }
+
+    /// The bytes `range`, the caret at its start when `reversed`.
+    pub fn of(range: Range<usize>, reversed: bool) -> Self {
+        let (start, end) = (range.start.min(range.end), range.start.max(range.end));
+        let (anchor, head) = if reversed { (end, start) } else { (start, end) };
+        Self {
+            anchor: NoteByte(anchor),
+            head: NoteByte(head),
+        }
+    }
+
+    /// The selected bytes, start first.
+    pub fn range(self) -> Range<usize> {
+        self.anchor.0.min(self.head.0)..self.anchor.0.max(self.head.0)
+    }
+
+    /// Whether the caret is at the start of a selection that is not empty.
+    pub fn reversed(self) -> bool {
+        self.head < self.anchor
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.anchor == self.head
+    }
+
+    /// Clipped into `text`, each end on a character boundary (moved back).
+    fn clipped(self, text: &str) -> Self {
+        let clip = |at: NoteByte| NoteByte(floor_boundary(text, at.0));
+        Self {
+            anchor: clip(self.anchor),
+            head: clip(self.head),
+        }
+    }
+}
+
+/// The selection in the seat's text, as the view holds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ViewSelection {
+    pub anchor: SeatByte,
+    pub head: SeatByte,
+}
+
+impl ViewSelection {
+    /// The bytes `range` of the seat's text, the caret at its start when `reversed`.
+    pub fn of(range: Range<usize>, reversed: bool) -> Self {
+        let selection = Selection::of(range, reversed);
+        Self {
+            anchor: SeatByte(selection.anchor.0),
+            head: SeatByte(selection.head.0),
+        }
+    }
+
+    /// The selected bytes, start first.
+    pub fn range(self) -> Range<usize> {
+        self.anchor.0.min(self.head.0)..self.anchor.0.max(self.head.0)
+    }
+
+    pub fn reversed(self) -> bool {
+        self.head < self.anchor
+    }
+}
+
+/// The bytes of the note the editor shows as source. Only it turns a [`SeatByte`] into a
+/// [`NoteByte`] and back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Seat {
+    start: NoteByte,
+    end: NoteByte,
+}
+
+impl Seat {
+    pub fn start(self) -> NoteByte {
+        self.start
+    }
+
+    pub fn end(self) -> NoteByte {
+        self.end
+    }
+
+    pub fn range(self) -> Range<usize> {
+        self.start.0..self.end.0
+    }
+
+    /// The note's byte at the seat's byte `at`.
+    pub fn note(self, at: SeatByte) -> NoteByte {
+        NoteByte(self.start.0 + at.0)
+    }
+
+    /// The seat's byte at the note's byte `at`, when it is in the seat.
+    pub fn seat(self, at: NoteByte) -> Option<SeatByte> {
+        (self.start <= at && at <= self.end).then_some(SeatByte(at.0 - self.start.0))
+    }
+
+    fn view(self, selection: Selection) -> Option<ViewSelection> {
+        Some(ViewSelection {
+            anchor: self.seat(selection.anchor)?,
+            head: self.seat(selection.head)?,
+        })
+    }
+
+    fn selection(self, view: ViewSelection) -> Selection {
+        Selection {
+            anchor: self.note(view.anchor),
+            head: self.note(view.head),
+        }
+    }
+}
+
+/// What a segment is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlockKind {
+    /// A run of blank lines.
+    Blank,
+    Paragraph,
+    /// A heading, its level 1 to 6.
+    Heading(u8),
+    /// One list item's own lines.
+    Item,
+    Table,
+    /// A code block with its fences.
+    Code,
+    /// An HTML block or a comment.
+    Html,
+    Rule,
+}
+
+/// One segment: `text` is its bytes; the newline after them (when another segment follows)
+/// separates it from the next and is in no segment's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Segment {
+    pub text: Range<usize>,
+    pub kind: BlockKind,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SPLITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a source was split into segments on this thread (a test reads it: a quiet
+/// frame splits nothing).
+#[cfg(any(test, feature = "test-support"))]
+pub fn splits() -> usize {
+    SPLITS.with(std::cell::Cell::get)
+}
+
+/// A source's segments, and where each task box (`[ ]`, `[x]`) is.
+struct Split {
+    segments: Vec<Segment>,
+    tasks: Vec<usize>,
+}
+
+fn split(source: &str) -> Split {
+    #[cfg(any(test, feature = "test-support"))]
+    SPLITS.with(|splits| splits.set(splits.get() + 1));
+    // Each leaf block's first byte and kind, and the blocks whose blank lines are their own.
+    let mut leaves: Vec<(usize, BlockKind)> = Vec::new();
+    let mut whole: Vec<Range<usize>> = Vec::new();
+    let mut tasks = Vec::new();
+    for (event, range) in Parser::new_ext(source, READER_OPTIONS).into_offset_iter() {
+        let kind = match event {
+            Event::Start(Tag::Paragraph) => BlockKind::Paragraph,
+            Event::Start(Tag::Heading { level, .. }) => BlockKind::Heading(heading_level(level)),
+            Event::Start(Tag::Item) => BlockKind::Item,
+            Event::Start(Tag::Table(_)) => BlockKind::Table,
+            Event::Start(Tag::CodeBlock(_)) => BlockKind::Code,
+            Event::Start(Tag::HtmlBlock) => BlockKind::Html,
+            Event::Rule => BlockKind::Rule,
+            Event::TaskListMarker(_) => {
+                tasks.push(range.start);
+                continue;
+            }
+            _ => continue,
+        };
+        if matches!(kind, BlockKind::Table | BlockKind::Code | BlockKind::Html) {
+            whole.push(range.clone());
+        }
+        leaves.push((range.start, kind));
+    }
+    // Where each segment starts: 0, each leaf's line, each free blank run's first line, and
+    // the line after such a run.
+    let mut starts: Vec<(usize, BlockKind)> = Vec::new();
+    let add = |at: usize, kind: BlockKind, starts: &mut Vec<(usize, BlockKind)>| {
+        match starts.binary_search_by_key(&at, |(start, _)| *start) {
+            // A second leaf on one line (a loose item's paragraph, a heading in an item) is
+            // part of the first one's segment.
+            Ok(_) => {}
+            Err(place) => starts.insert(place, (at, kind)),
+        }
+    };
+    let line_start = |at: usize| source[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    for (at, kind) in leaves {
+        add(line_start(at), kind, &mut starts);
+    }
+    let mut in_whole = whole.iter().peekable();
+    let mut in_run = false;
+    let mut line = 0;
+    loop {
+        let end = source[line..].find('\n').map_or(source.len(), |n| line + n);
+        while in_whole.peek().is_some_and(|block| block.end <= line) {
+            in_whole.next();
+        }
+        let held = in_whole
+            .peek()
+            .is_some_and(|block| block.start < line && line < block.end);
+        let blank = source[line..end].trim_matches([' ', '\t', '\r']).is_empty() && !held;
+        if blank && !in_run {
+            add(line, BlockKind::Blank, &mut starts);
+        } else if !blank && in_run {
+            match starts.binary_search_by_key(&line, |(start, _)| *start) {
+                Ok(_) => {}
+                // A line after a blank run that starts no block: still not the run's.
+                Err(place) => starts.insert(place, (line, BlockKind::Paragraph)),
+            }
+        }
+        in_run = blank;
+        if end == source.len() {
+            break;
+        }
+        line = end + 1;
+    }
+    if starts.first().is_none_or(|(start, _)| *start != 0) {
+        starts.insert(0, (0, BlockKind::Paragraph));
+    }
+    let segments = starts
+        .iter()
+        .enumerate()
+        .map(|(n, (start, kind))| Segment {
+            // The next segment's start is a line start: the byte before it is the separator.
+            text: *start..starts.get(n + 1).map_or(source.len(), |next| next.0 - 1),
+            kind: *kind,
+        })
+        .collect();
+    Split { segments, tasks }
+}
+
+/// The source's segments, in order. Every caret position `0..=len` belongs to exactly one:
+/// the last segment that starts at or before it. Each starts at a line start; the segments'
+/// texts joined by `\n` give the source again. An empty source is one empty segment.
+pub fn segments(source: &str) -> Vec<Segment> {
+    split(source).segments
+}
+
+fn heading_level(level: HeadingLevel) -> u8 {
+    match level {
+        HeadingLevel::H1 => 1,
+        HeadingLevel::H2 => 2,
+        HeadingLevel::H3 => 3,
+        HeadingLevel::H4 => 4,
+        HeadingLevel::H5 => 5,
+        HeadingLevel::H6 => 6,
+    }
+}
+
+/// The index of the segment that holds caret position `at`.
+fn owner(segments: &[Segment], at: usize) -> usize {
+    segments
+        .partition_point(|segment| segment.text.start <= at)
+        .saturating_sub(1)
+}
+
+/// The seat of a selection: the bytes of the segments it touches.
+fn derived(segments: &[Segment], selection: Selection) -> Seat {
+    let range = selection.range();
+    Seat {
+        start: NoteByte(segments[owner(segments, range.start)].text.start),
+        end: NoteByte(segments[owner(segments, range.end)].text.end),
+    }
+}
+
+/// The seat of `selection` in `source`: the bytes of the segments it touches.
+pub fn seat(source: &str, selection: Selection) -> Seat {
+    derived(&segments(source), selection.clipped(source))
+}
+
+/// The seat with the next segment toward `toward`, if one lies there.
+fn widened(segments: &[Segment], seat: Seat, toward: Toward) -> Option<Seat> {
+    match toward {
+        Toward::Start => {
+            let first = owner(segments, seat.start.0);
+            (first > 0 && segments[first].text.start == seat.start.0).then(|| Seat {
+                start: NoteByte(segments[first - 1].text.start),
+                ..seat
+            })
+        }
+        Toward::End => {
+            let last = owner(segments, seat.end.0);
+            (last + 1 < segments.len() && segments[last].text.end == seat.end.0).then(|| Seat {
+                end: NoteByte(segments[last + 1].text.end),
+                ..seat
+            })
+        }
+    }
+}
+
+/// Which way the seat widens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Toward {
+    /// By the segment before it.
+    Start,
+    /// By the segment after it.
+    End,
+}
+
+/// The editor's mode. It starts at rest and, once open, never goes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// Nothing is open: the whole note is drawn and no text area is shown.
+    AtRest,
+    /// The seat is shown as source, the selection in it.
+    Open { selection: Selection, seat: Seat },
+}
+
+/// A move of the mode (`Mode::next`).
+#[derive(Clone, Copy, Debug)]
+enum ModeMove {
+    /// Open, or stay open, with this selection; the seat is derived from it.
+    Open(Selection),
+    /// When open, this selection, the seat derived from it; at rest, stay at rest.
+    Place(Selection),
+    /// An edit or a caret move inside the seat: this selection, the seat ending at `end`.
+    Track(Selection, NoteByte),
+    Widen(Toward),
+    /// The seat becomes the derived one.
+    Settle,
+}
+
+impl Mode {
+    /// The one function for the mode's moves.
+    fn next(self, to: ModeMove, segments: &[Segment]) -> Mode {
+        let open = |selection: Selection| Mode::Open {
+            selection,
+            seat: derived(segments, selection),
+        };
+        match (self, to) {
+            (_, ModeMove::Open(selection)) => open(selection),
+            (Mode::AtRest, _) => Mode::AtRest,
+            (Mode::Open { .. }, ModeMove::Place(selection)) => open(selection),
+            (Mode::Open { seat, .. }, ModeMove::Track(selection, end)) => Mode::Open {
+                selection,
+                seat: Seat { end, ..seat },
+            },
+            (Mode::Open { selection, seat }, ModeMove::Widen(toward)) => Mode::Open {
+                selection,
+                seat: widened(segments, seat, toward).unwrap_or(seat),
+            },
+            (Mode::Open { selection, .. }, ModeMove::Settle) => open(selection),
+        }
+    }
+}
+
+/// What the view must show: the seat's text and the selection in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View<'a> {
+    pub text: &'a str,
+    pub selection: ViewSelection,
+}
+
+/// What `take_view` found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// The view holds what the model holds (or nothing is open): nothing changed.
+    Same,
+    /// Only the selection changed.
+    Moved,
+    /// The words changed.
+    Edited,
+}
+
+/// One step of the note's history: bytes `at..at + old.len()` were `old` and became `new`.
+/// `before` and `after` are the selections around it; `None` where the step leaves the
+/// selection where it is (a task box pressed, a write while at rest).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Step {
+    at: usize,
+    old: String,
+    new: String,
+    before: Option<Selection>,
+    after: Option<Selection>,
+    /// What the next edit may join.
+    open: Open,
+}
+
+/// Which edit may still join a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    /// Typing that goes on at its end.
+    Typing,
+    /// A delete next to it: the next character back (Backspace) or forward (Delete).
+    Deleting,
+    /// Nothing: a newline, a write by the program, or a caret move after it.
+    Closed,
+}
+
+/// The note's history: Undo goes back through `done`, Redo forward through `undone`.
+#[derive(Clone, Debug, Default)]
+struct History {
+    done: Vec<Step>,
+    undone: Vec<Step>,
+}
+
+impl History {
+    /// Record an edit, joining the last step when the rule allows.
+    fn record(&mut self, step: Step) {
+        self.undone.clear();
+        if let Some(last) = self.done.last_mut()
+            && let Some(joined) = join(last, &step)
+        {
+            *last = joined;
+            return;
+        }
+        self.done.push(step);
+    }
+
+    /// No edit joins the last step any more (a caret move, a write by the program).
+    fn close(&mut self) {
+        if let Some(last) = self.done.last_mut() {
+            last.open = Open::Closed;
+        }
+    }
+}
+
+/// How an edit may be joined and joins: typing and deleting only, never a newline.
+fn open_of(old: &str, new: &str) -> Open {
+    if new.contains('\n') {
+        Open::Closed
+    } else if !new.is_empty() {
+        Open::Typing
+    } else if !old.contains('\n') {
+        Open::Deleting
+    } else {
+        Open::Closed
+    }
+}
+
+/// `last` and `next` as one step, when `next` goes on from `last`: typing at its end, or a
+/// delete of the bytes right before or after it.
+fn join(last: &Step, next: &Step) -> Option<Step> {
+    if last.after != next.before {
+        return None;
+    }
+    match (last.open, next.open) {
+        (Open::Typing, Open::Typing)
+            if next.old.is_empty() && next.at == last.at + last.new.len() =>
+        {
+            Some(Step {
+                new: format!("{}{}", last.new, next.new),
+                after: next.after,
+                ..last.clone()
+            })
+        }
+        (Open::Deleting, Open::Deleting) if next.at + next.old.len() == last.at => Some(Step {
+            at: next.at,
+            old: format!("{}{}", next.old, last.old),
+            after: next.after,
+            ..last.clone()
+        }),
+        (Open::Deleting, Open::Deleting) if next.at == last.at => Some(Step {
+            old: format!("{}{}", last.old, next.old),
+            after: next.after,
+            ..last.clone()
+        }),
+        _ => None,
+    }
+}
+
+/// The longest common prefix and suffix of `old` and `new` that do not overlap, each on a
+/// character boundary of both, the prefix no longer than `most`.
+fn common(old: &str, new: &str, most: usize) -> (usize, usize) {
+    let shortest = old.len().min(new.len());
+    let mut prefix = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(most);
+    while !(old.is_char_boundary(prefix) && new.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+    let mut suffix = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(shortest - prefix);
+    while !(old.is_char_boundary(old.len() - suffix) && new.is_char_boundary(new.len() - suffix)) {
+        suffix -= 1;
+    }
+    (prefix, suffix)
+}
+
+/// The largest character boundary of `text` at or before `at` (clipped to its length).
+fn floor_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// One note in the editor. Each move is one method; after each, `view` says what the view
+/// must show.
+#[derive(Clone, Debug)]
+pub struct NoteModel {
+    source: String,
+    segments: Vec<Segment>,
+    tasks: Vec<usize>,
+    mode: Mode,
+    history: History,
+}
+
+impl NoteModel {
+    /// `source`, at rest, no history.
+    pub fn new(source: impl Into<String>) -> Self {
+        let source = source.into();
+        let Split { segments, tasks } = split(&source);
+        Self {
+            source,
+            segments,
+            tasks,
+            mode: Mode::AtRest,
+            history: History::default(),
+        }
+    }
+
+    /// The note's bytes.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The selection, once open.
+    pub fn selection(&self) -> Option<Selection> {
+        match self.mode {
+            Mode::AtRest => None,
+            Mode::Open { selection, .. } => Some(selection),
+        }
+    }
+
+    /// The seat, once open.
+    pub fn seat(&self) -> Option<Seat> {
+        match self.mode {
+            Mode::AtRest => None,
+            Mode::Open { seat, .. } => Some(seat),
+        }
+    }
+
+    pub fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
+    /// The kind of block the seat is, when it is exactly one segment.
+    pub fn seat_kind(&self) -> Option<BlockKind> {
+        let seat = self.seat()?;
+        let segment = &self.segments[owner(&self.segments, seat.start.0)];
+        (segment.text == seat.range()).then_some(segment.kind)
+    }
+
+    /// What the view must show, once open.
+    pub fn view(&self) -> Option<View<'_>> {
+        let Mode::Open { selection, seat } = self.mode else {
+            return None;
+        };
+        Some(View {
+            text: &self.source[seat.range()],
+            selection: seat.view(selection).unwrap_or_default(),
+        })
+    }
+
+    /// How many steps Undo and Redo can take.
+    pub fn steps(&self) -> (usize, usize) {
+        (self.history.done.len(), self.history.undone.len())
+    }
+
+    fn resplit(&mut self) {
+        let Split { segments, tasks } = split(&self.source);
+        self.segments = segments;
+        self.tasks = tasks;
+    }
+
+    fn go(&mut self, to: ModeMove) {
+        self.mode = self.mode.next(to, &self.segments);
+    }
+
+    /// The view reports its text and selection. When they equal what the model holds, nothing
+    /// happens; a change of the text is an edit of the seat (one history step, or joined to the
+    /// last); a change of the selection alone is a caret move. At rest there is no view.
+    pub fn take_view(&mut self, text: &str, selection: ViewSelection) -> Taken {
+        let Mode::Open {
+            selection: before,
+            seat,
+        } = self.mode
+        else {
+            return Taken::Same;
+        };
+        let old = &self.source[seat.range()];
+        let clip = |at: SeatByte| SeatByte(floor_boundary(text, at.0));
+        let selection = ViewSelection {
+            anchor: clip(selection.anchor),
+            head: clip(selection.head),
+        };
+        if old == text {
+            let now = seat.selection(selection);
+            if now == before {
+                return Taken::Same;
+            }
+            self.history.close();
+            self.go(ModeMove::Track(now, seat.end));
+            return Taken::Moved;
+        }
+        // The change is found inside the seat; it starts no later than either selection.
+        let start = seat
+            .seat(before.anchor.min(before.head))
+            .map_or(0, SeatByte::get)
+            .min(selection.range().start);
+        let (prefix, suffix) = common(old, text, start);
+        let at = seat.start.0 + prefix;
+        let old_part = old[prefix..old.len() - suffix].to_owned();
+        let new_part = text[prefix..text.len() - suffix].to_owned();
+        self.source
+            .replace_range(at..at + old_part.len(), &new_part);
+        self.resplit();
+        let end = NoteByte(seat.start.0 + text.len());
+        let after = Seat { end, ..seat }.selection(selection);
+        self.go(ModeMove::Track(after, end));
+        let open = open_of(&old_part, &new_part);
+        self.history.record(Step {
+            at,
+            old: old_part,
+            new: new_part,
+            before: Some(before),
+            after: Some(after),
+            open,
+        });
+        Taken::Edited
+    }
+
+    /// The program sets the selection (clipped to character boundaries), and opens the note at
+    /// rest. The seat follows it.
+    pub fn set_selection(&mut self, selection: Selection) {
+        self.history.close();
+        self.go(ModeMove::Open(selection.clipped(&self.source)));
+    }
+
+    /// Open at byte 0 when at rest (the note took the keyboard); else nothing changes.
+    pub fn open(&mut self) {
+        if self.mode == Mode::AtRest {
+            self.go(ModeMove::Open(Selection::default()));
+        }
+    }
+
+    /// The program replaces the words. `own`: they are the note's own edit (one history step
+    /// that Undo takes back); else the history ends. The selection keeps its place against
+    /// the words around the change.
+    pub fn replace(&mut self, words: &str, own: bool) {
+        if words == self.source {
+            return;
+        }
+        let (prefix, suffix) = common(&self.source, words, usize::MAX);
+        let at = prefix;
+        let old_part = self.source[prefix..self.source.len() - suffix].to_owned();
+        let new_part = words[prefix..words.len() - suffix].to_owned();
+        let before = self.selection();
+        let moved = |byte: NoteByte| {
+            let byte = byte.0;
+            let end = at + old_part.len();
+            NoteByte(if byte <= at {
+                byte
+            } else if byte >= end {
+                byte - end + at + new_part.len()
+            } else {
+                at + new_part.len()
+            })
+        };
+        let after = before.map(|before| {
+            Selection {
+                anchor: moved(before.anchor),
+                head: moved(before.head),
+            }
+            .clipped(words)
+        });
+        self.source = words.to_owned();
+        self.resplit();
+        if own {
+            self.history.close();
+            self.history.record(Step {
+                at,
+                old: old_part,
+                new: new_part,
+                before,
+                after,
+                open: Open::Closed,
+            });
+        } else {
+            self.history = History::default();
+        }
+        self.go(ModeMove::Place(after.unwrap_or_default()));
+    }
+
+    /// Check or clear the task box whose `[` is at byte `at`: one byte changes, in one history
+    /// step, and the selection stays. False, and nothing changes, when no task box starts
+    /// there.
+    pub fn toggle_task(&mut self, at: usize) -> bool {
+        if !self.tasks.contains(&at) {
+            return false;
+        }
+        let (old, new) = match self.source.get(at..at + 3) {
+            Some("[ ]") => (" ", "x"),
+            Some("[x]") => ("x", " "),
+            Some("[X]") => ("X", " "),
+            _ => return false,
+        };
+        self.source.replace_range(at + 1..at + 2, new);
+        self.history.close();
+        self.history.record(Step {
+            at: at + 1,
+            old: old.to_owned(),
+            new: new.to_owned(),
+            before: None,
+            after: None,
+            open: Open::Closed,
+        });
+        true
+    }
+
+    /// The selection a step puts back: its own, or the one now, clipped into the words.
+    fn put_back(&mut self, selection: Option<Selection>) {
+        let selection = selection
+            .or(self.selection())
+            .unwrap_or_default()
+            .clipped(&self.source);
+        self.go(ModeMove::Place(selection));
+    }
+
+    /// Undo the last step: its exact bytes and the selection before it. False with none.
+    pub fn undo(&mut self) -> bool {
+        let Some(step) = self.history.done.pop() else {
+            return false;
+        };
+        self.source
+            .replace_range(step.at..step.at + step.new.len(), &step.old);
+        self.resplit();
+        self.put_back(step.before);
+        self.history.undone.push(Step {
+            open: Open::Closed,
+            ..step
+        });
+        true
+    }
+
+    /// Redo the step Undo took back last: its bytes and the selection after it.
+    pub fn redo(&mut self) -> bool {
+        let Some(step) = self.history.undone.pop() else {
+            return false;
+        };
+        self.source
+            .replace_range(step.at..step.at + step.old.len(), &step.new);
+        self.resplit();
+        self.put_back(step.after);
+        self.history.done.push(step);
+        true
+    }
+
+    /// Widen the seat by the next segment toward `toward`. False when none lies there (or
+    /// nothing is open).
+    pub fn widen(&mut self, toward: Toward) -> bool {
+        let before = self.seat();
+        self.go(ModeMove::Widen(toward));
+        self.seat() != before
+    }
+
+    /// The seat becomes the derived one: the segments the selection touches.
+    pub fn settle(&mut self) {
+        self.go(ModeMove::Settle);
+    }
+}
+
+#[cfg(test)]
+mod tests;

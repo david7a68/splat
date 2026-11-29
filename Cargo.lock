@@ -6730,6 +6730,7 @@ dependencies = [
  "directories",
  "image",
  "libc",
+ "proptest",
  "pulldown-cmark",
  "reqwest",
  "rfd",

@@ -4,7 +4,7 @@ use crate::gui::icons;
 use crate::gui::theme::{L, M, S, Type, XL, XS, colors};
 use crate::markdown_view::{FILE_LINK, LinkTarget};
 use gpui::{Hsla, Pixels};
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -344,11 +344,8 @@ pub(crate) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> Vec<Block> {
     });
     let source = local_figure_links(&linked, |url| (inputs.art)(url).is_some());
     let mark_look = Look::plain(prose, c.muted);
-    for (event, range) in Parser::new_ext(
-        &source,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
-    )
-    .into_offset_iter()
+    for (event, range) in
+        Parser::new_ext(&source, splat_content_ui::note_editor::READER_OPTIONS).into_offset_iter()
     {
         // A roll marker belongs to the table right after it, not to a later one.
         if matches!(
