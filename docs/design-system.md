@@ -1034,6 +1034,10 @@ under the element id, and made again only when the words, mode, document, link i
 | `.on_note(f)` | A note link goes to the caller with the note's words; web links, bold names and dice keep the reader's routing (World's and the Library's readers) |
 | `markdown::jump_here(handle)` | A heading drawn outside a document (a note's or an entry's section): put it before the heading when `markdown_view::wanted_heading` says so |
 | `.on_link(f)` / `.on_target(f)` | Replace the reader's routing (a note's `splat-note:…`, a URL, a bold name / any `LinkTarget`) |
+| `.on_press_source(f)` | In Reader prose, a left press outside a control gives the caller the nearest character boundary in the source |
+| `.hole(range, element)` | Replace blocks that start in the source range with an element at their left edge |
+| `.written()` | Keep source line breaks and blank lines for the note editor |
+| `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
 
 **Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
 run's side panel and campaign entries:
