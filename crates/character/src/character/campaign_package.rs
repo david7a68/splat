@@ -2701,7 +2701,7 @@ mod proof {
         pub(super) fn entries(&self) -> &[Entry] {
             &self.entries
         }
-        /// A note with this id that was read. None says nothing on its own: ask `about(id)`.
+        /// A note with this id that was read. None says nothing on its own: ask `complete()`.
         pub(super) fn here(&self, id: Uuid) -> Option<&Entry> {
             self.with_id(id).next()
         }
