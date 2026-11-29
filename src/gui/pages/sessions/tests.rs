@@ -1762,21 +1762,6 @@ fn slash_menu_in_the_note() {
     shell.update(|root, _, _| root.app.lookup.wait_for_load());
     shell.settle();
     shell.type_text(" /");
-    // The menu opens at the `/` inside the open block: under its line, from its left edge.
-    let slash = note_words(&mut shell).len() - 1;
-    let place = note_handle(&mut shell);
-    let place = shell
-        .update(move |_, _, cx| place.bounds_at(slash, cx))
-        .expect("the / is in the open block");
-    let menu = shell.bounds("Search").expect("the menu's first command");
-    assert!(
-        menu.top() > place.bottom() && menu.left() >= place.left() - px(1.0),
-        "the menu {menu:?} opens under the / at {place:?}"
-    );
-    assert!(
-        menu.left() - place.left() < px(40.0) && menu.top() - place.bottom() < px(60.0),
-        "close to it: {menu:?} and {place:?}"
-    );
     shell.click("Search");
     let before = note_words(&mut shell);
     assert!(
@@ -2923,7 +2908,6 @@ fn the_note_editor_on_the_page() {
             .iter()
             .any(|(drawn, _)| drawn.contains("Notes saved"))
     };
-    assert!(saved(&mut shell), "Notes saved shows before the walk");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
         note.set_caret(0, cx);

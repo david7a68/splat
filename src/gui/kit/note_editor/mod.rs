@@ -17,11 +17,13 @@
 //! when the text area holds what the model holds. So a re-seat is never taken as an edit, and a
 //! caret move never changes a word.
 //!
-//! A key at the seat's edge would stop there or do the wrong thing: the edge keys (`EDGES`)
-//! are taken before the text area sees them. When a segment lies beyond the edge, the seat
-//! widens by it, the text area takes the wider text, the key acts natively, and the seat
-//! settles back to the segments the selection touches. Up and Down need the wider text laid
-//! out first: they act once the next frame has laid it out. Undo and Redo are the model's.
+//! A key at the seat's edge would stop there or do the wrong thing: the edge keys (`edges`) are
+//! taken before the text area sees them, only while the note's own input has the keyboard. When
+//! a segment lies beyond the edge, a character or word key widens the seat by it, the text area
+//! takes the wider text, the key acts natively, and the seat settles back to the segments the
+//! selection touches. Up and Down cross at once: the drawn block beside answers where the goal x
+//! lies on its row (`Markdown::source_probe`). Undo and Redo are the model's. Every move of the
+//! DM's goes through one entry (`NoteState::dm`), which ends a composition first.
 //!
 //! A new note is at rest: the whole note is drawn and no text area is shown. A press, a placed
 //! caret, `focus` or Tab opens it; it never goes back to rest, so the seat stays open while

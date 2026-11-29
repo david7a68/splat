@@ -430,6 +430,22 @@ fn a_note_link_opens_its_note_in_lookup() {
         shell.read(|root| root.app.lookup.open),
         "the first glyph of a link's line is part of its target"
     );
+    // As before press handling: a reader with no press handler and no written spacing.
+    shell.update(|root, _, cx| {
+        root.app.lookup.open = false;
+        cx.notify();
+    });
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), |column| {
+        kit::markdown("setting-plain", SOURCE)
+            .compact()
+            .jump_in(column)
+            .into_any_element()
+    });
+    shell.click("The home country");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "a plain reader's note link opens Lookup"
+    );
 }
 
 #[test]
@@ -701,6 +717,7 @@ fn a_figure_opens_full_size() {
         dice.markdown("+6")
     )));
     let note = source.clone();
+    let first = source.borrow().clone();
     let pressed = Rc::new(std::cell::Cell::new(0));
     let observe = pressed.clone();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
@@ -817,6 +834,18 @@ fn a_figure_opens_full_size() {
     );
     shell.press("enter");
     assert!(shell.bounds(full).is_none(), "Enter opens no picture");
+    // As before press handling: a reader with no press handler and no written spacing.
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        kit::markdown("keep-plain", first.clone())
+            .entry("The keep")
+            .jump_in(column)
+            .into_any_element()
+    });
+    shell.click("The keep");
+    assert!(
+        shell.bounds(full).is_some(),
+        "a plain reader's figure opens full size"
+    );
 }
 
 #[test]
@@ -859,6 +888,19 @@ fn a_dice_link_and_a_roll_table_roll() {
     );
     assert_eq!(pressed.get(), 0, "a roll control reports no source byte");
     shell.capture("markdown-links__08-roll-table-rolled__1200x800");
+    // As before press handling: a reader with no press handler and no written spacing.
+    let plain = format!("{} to lift the gate.", link.markdown("+6"));
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        kit::markdown("gate-plain", plain.clone()).into_any_element()
+    });
+    shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Plain"));
+    press_words(&mut shell, "+6");
+    let rolled =
+        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Plain", &[&link]));
+    assert!(
+        rolled.is_some(),
+        "a plain reader's dice link asked for its roll"
+    );
 }
 
 /// The wide table's sideways scroll, at the Library reader's widths (the Library's captures of

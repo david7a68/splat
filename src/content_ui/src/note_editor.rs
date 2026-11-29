@@ -3,9 +3,13 @@
 //!
 //! The note's bytes are the model. At rest the whole note is drawn by the Reader. Once open,
 //! every block is drawn except the seat: the segments that the selection touches, which the
-//! editor shows as source. The seat is derived from the selection; only during one key action
-//! at the seat's edge is it wider (`widen`, then `settle`). An edit changes only the bytes the
-//! view changed: nothing writes Markdown from a tree.
+//! editor shows as source. The mode holds the seat together with the selection, and only the
+//! mode's one move function (`Mode::next`) writes it: the seat is the segments the selection
+//! touches, except during one key action at the seat's edge, when it is wider (`widen`, then
+//! `settle`). An edit changes only the bytes the view changed: nothing writes Markdown from a
+//! tree. The words carry a revision; a value kept from one event to a later one is `Stamped`
+//! and reads only while the words are the same, and a number from outside becomes a byte only
+//! through `NoteModel::byte`.
 //!
 //! A segment is one leaf block's own lines (a paragraph, a heading, one list item's own lines,
 //! a table, a code block with its fences, an HTML block or comment, a rule), or a run of blank

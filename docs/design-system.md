@@ -1162,7 +1162,9 @@ campaign can use. Duplicate names open a chooser. Missing names keep their words
 found in this campaign` on hover. Broken campaign and package links also have a warning icon before the dotted
 text and a list-row warning. The page header counts each file with a broken link once in its `N files need
 fixing` (Library) or `N notes need fixing` (World) link, and its menu opens that file. Reference keys still work. Markdown readers call `reader_markdown` through
-`ContentIndex::resolve_link`. Hidden SRD provenance does not count as broken links; SRD page targets count as
+`ContentIndex::resolve_link`; it records each replacement it makes, and the Reader maps a drawn word to its
+source byte from those records. In `[old](splat-note:Gone) and [[Lost]]` both links are marked missing (each
+wiki link is marked by its own target). Hidden SRD provenance does not count as broken links; SRD page targets count as
 found.
 
 Readers hide reserved Splat data and any heading or rule whose filtered body is empty. Hidden source headings
