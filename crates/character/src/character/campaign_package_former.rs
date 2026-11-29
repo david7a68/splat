@@ -163,6 +163,31 @@ mod tests {
         let _ = Manifest::read(&saving(), campaign.path()).unwrap();
         assert_eq!(tree(campaign.path()), after);
 
+        // A form field that is there, but not the number 2, is not the older form: it is an
+        // error that names the file and the value, and nothing is written.
+        let current = fs::read_to_string(campaign.path().join(MANIFEST)).unwrap();
+        assert!(
+            current.contains("path=splat_import_moves"),
+            "a record in place: {current}"
+        );
+        for form in ["'2'", "3", "two"] {
+            fs::write(
+                campaign.path().join(MANIFEST),
+                current.replace(
+                    "splat_import_form: 2",
+                    &format!("splat_import_form: {form}"),
+                ),
+            )
+            .unwrap();
+            let before = tree(campaign.path());
+            let error = Manifest::read(&saving(), campaign.path()).err().unwrap();
+            assert!(
+                error.contains(MANIFEST) && error.contains(&format!("splat_import_form: {form}")),
+                "{error}"
+            );
+            assert_eq!(tree(campaign.path()), before, "{form}: nothing written");
+        }
+
         // While a note cannot be read, the manifest stays in the older form, and the error
         // names the file.
         fs::write(campaign.path().join(MANIFEST), &older).unwrap();

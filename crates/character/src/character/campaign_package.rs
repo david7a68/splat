@@ -453,14 +453,21 @@ impl Manifest {
             Err(e) => return Err(e.to_string()),
         };
         let entry = Entry::parse(MANIFEST, &previous)?;
-        if entry
-            .fields
-            .get(FORM)
-            .and_then(serde_yaml_ng::Value::as_u64)
-            != Some(FORM_NOW)
-        {
-            former::convert(saving, campaign, &previous)?;
-            return Self::read(saving, campaign);
+        match entry.fields.get(FORM) {
+            // No form field: the older form, converted once.
+            None => {
+                former::convert(saving, campaign, &previous)?;
+                return Self::read(saving, campaign);
+            }
+            Some(form) if form.as_u64() == Some(FORM_NOW) => {}
+            // Any other value is a form Splat does not know: nothing is written.
+            Some(form) => {
+                let form = serde_yaml_ng::to_string(form).unwrap_or_default();
+                return Err(format!(
+                    "{MANIFEST} has {FORM}: {}, and Splat reads only {FORM}: {FORM_NOW}. Correct the field.",
+                    form.trim()
+                ));
+            }
         }
         let routes = match entry.fields.get(ROUTES) {
             Some(value) => serde_yaml_ng::from_value(value.clone())
