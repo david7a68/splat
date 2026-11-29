@@ -840,7 +840,6 @@ const fn edge(toward: Toward, test: Test, words: bool, select: bool) -> Edge {
     }
 }
 
-/// Take `A` before the text area at the seat's edge (`NoteState::edge`).
 /// A note key: it acts only while the note's own input has the keyboard (`owns_keys`), as the
 /// DM's move (`dm`), and stops there when `act` says so. Else it goes on to the control that
 /// has the keyboard (a typed roll field, a link in a drawn block).
