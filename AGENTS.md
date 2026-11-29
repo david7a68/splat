@@ -34,13 +34,21 @@ to them, and to no stricter bar.
 
 Use these to decide what a design must cover and what a review may ask for.
 
-- **Scale.** The reference is the campaign *Heralds of the End*: after four sessions it has about 200 notes
-  (110 world notes, 33 encounters and groups, 31 campaign package notes), 3 sheets of about 130 kB each and
-  800 kB of text. The Library has about 6,400 notes in 16 packages. A campaign of several years has about
-  150 sessions, 2,000 world notes, 1,000 encounters and groups, 3,000 timeline events, 8 sheets and 10,000
-  Library notes. Stay fast at ten times those numbers. A list that can reach hundreds of rows must cost
-  nothing that grows with it on a frame where nothing changed. A list that stays small (sheets, packages,
-  the rows of one review, the creatures in one fight) needs no such care, and no test for it.
+**Scale.** Design for a campaign of this size, and stay fast at it:
+
+| Kind | Count |
+| --- | ---: |
+| Sessions | 1,500 |
+| World notes | 20,000 |
+| Encounters and groups | 10,000 |
+| Timeline events | 30,000 |
+| Sheets | 80 |
+| Library notes | 100,000 |
+
+A list that can reach hundreds of rows must cost nothing that grows with it on a frame where nothing
+changed. A list that stays small (packages, the rows of one review, the creatures in one fight) needs no
+such care, and no test for it.
+
 - **Archives are spare copies, not data.** A `.splat-archive` file may be deleted at any time, by the DM or
   by a clean-up. Nothing depends on one being there, and no design has to scale with their number.
 - **Input.** English first. Text in other scripts through an input method comes second: composed text lands
