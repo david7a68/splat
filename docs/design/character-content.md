@@ -167,7 +167,11 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   again. The package note keeps its ID and data, because other campaigns can use them. Another
   package that lists the ID stays a choice, so the check offers it.
 - **Remove**: no entry refers to the definition. The note goes to an archive, then the route
-  goes. A removal names one file by its path and ID: two notes with the same ID block it.
+  goes. A removal names one file by its path and ID: two notes with the same ID block it. A campaign
+  route's note is the note at the route's path with the route's ID, and nothing else: a move whose
+  note is somewhere else, or whose path holds another note, is blocked and says where it is. A
+  removal whose note is not at its path removes only the route. A path in the manifest that is not
+  a note in the campaign package refuses the save and names `Package.md` and the route.
 
 Apply is one recoverable operation. **Plan**: a fresh check under the save lock, and a dry run of
 every sheet save against the new routes; a choice that changed since the review is stale, and a
