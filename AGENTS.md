@@ -46,8 +46,9 @@ Use these to decide what a design must cover and what a review may ask for.
 | Library notes | 100,000 |
 
 With n the count of a kind: a frame where nothing changed costs O(1) in n. A scroll, or a change to one
-row, costs O(rows on screen). A load, a search or a sort may cost O(n log n), once at the change and never
-on each frame. Nothing costs O(n²). A list that stays small (packages, the rows of one review, the
+row, costs O(rows on screen). A search costs less than O(n): it reads an index, not every note, and the
+index follows a change in O(changed notes). A load or a sort may cost O(n log n), once at the change and
+never on each frame. Nothing costs O(n²). A list that stays small (packages, the rows of one review, the
 creatures in one fight) is exempt, and needs no test for it.
 
 - **Archives are spare copies, not data.** A `.splat-archive` file may be deleted at any time, by the DM or
