@@ -536,6 +536,19 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         (f32::from(after.left()) - f32::from(before.left())).abs() < 12.0,
         "Up kept the caret's x: {before:?} then {after:?}"
     );
+    // The same where the text area's last layout has a line at the caret's new row: a second
+    // line of narrow letters under it must not give the column.
+    let words = "- WWWWWWWWWWWWWWWWWWWWWWWW item\nLine one with some words\niiiiiiiiiiiiiiiiiiiiiiiiiiiiii\n";
+    let at = words.find("with").unwrap() + 2;
+    pair.reset(&mut shell, Which::Note, words, at..at, false);
+    let before = caret(&mut shell);
+    shell.press("up");
+    let after = caret(&mut shell);
+    assert!(pair.state(&mut shell, Which::Note).1.end < words.find('\n').unwrap());
+    assert!(
+        (f32::from(after.left()) - f32::from(before.left())).abs() < 20.0,
+        "Up kept the caret's x over a stale line: {before:?} then {after:?}"
+    );
 }
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
