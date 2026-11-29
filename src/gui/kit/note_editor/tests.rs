@@ -1087,3 +1087,77 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
         }
     }
 }
+
+/// C: the cost of one typed key, from the key to the settled frame, for the fixture and an
+/// invented note of about 100 KB, with its parts timed on their own: the segment split, the
+/// Reader's prepare of the whole note, and the seat's source styles. Layout and drawing are the
+/// rest. A report, not a check.
+#[test]
+#[ignore = "a timing report, not a check: run by hand"]
+fn typing_cost_report() {
+    use std::time::{Duration, Instant};
+    let big: String = (0..1000)
+        .map(|n| {
+            format!(
+                "## Scene {n}\n\nThe party met **Mara {n}** at the [[Old Mill]] and spoke of the *river*.\n- [ ] Ask about toll {n}\n"
+            )
+        })
+        .collect();
+    let mut shell = Shell::new("gpui-note-editor-cost", Seed::Campaign);
+    for (name, note) in [("fixture", NOTE.to_owned()), ("100 KB", big)] {
+        let pair = show(&mut shell, &note);
+        let at = note.len() / 2;
+        let at = (at..note.len())
+            .find(|at| note.is_char_boundary(*at))
+            .unwrap();
+        pair.reset(&mut shell, Which::Note, &note, at..at, false);
+        let mut keys = Vec::new();
+        for _ in 0..10 {
+            let start = Instant::now();
+            shell.type_text("x");
+            keys.push(start.elapsed());
+        }
+        keys.sort();
+        let time = |work: &dyn Fn()| {
+            let start = Instant::now();
+            for _ in 0..10 {
+                work();
+            }
+            start.elapsed() / 10
+        };
+        let split = time(&|| {
+            let _ = segments(&note);
+        });
+        let prepare = {
+            let note = note.clone();
+            let mut best = Duration::MAX;
+            for _ in 0..5 {
+                let note = note.clone();
+                let took = shell.update(move |_, _, _| {
+                    let start = Instant::now();
+                    let _ = crate::gui::kit::markdown::written_starts(&note);
+                    start.elapsed()
+                });
+                best = best.min(took);
+            }
+            best
+        };
+        let seat = {
+            let note = pair.note.clone();
+            shell.update(move |_, _, cx| {
+                note.model(cx, |model| model.view().unwrap().text.to_owned())
+            })
+        };
+        let styles = time(&|| {
+            let _ = crate::gui::kit::markdown_source::style(&seat);
+        });
+        let quiet = shell.frame_cost(10);
+        println!(
+            "typing cost, {name} ({} bytes): key to settled frame median {:?} (min {:?}, max {:?}); segments {split:?}; Reader prepare {prepare:?}; seat styles {styles:?}; one quiet frame {quiet:?}",
+            note.len(),
+            keys[keys.len() / 2],
+            keys[0],
+            keys[keys.len() - 1]
+        );
+    }
+}
