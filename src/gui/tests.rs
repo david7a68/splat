@@ -213,7 +213,7 @@ fn the_kit_parts_work() {
         cx.notify();
     });
     shell.capture("gpui-kit__01-gallery__1200x800");
-    // A message's action stands `L` after its words when it fits on their line (egui's FK3).
+    // A message's action stands `L` after its words when it fits on their line (FK3).
     let words = shell
         .bounds("Saved “Bridge Ambush”.")
         .expect("the message's words");
@@ -295,7 +295,7 @@ fn the_kit_parts_work() {
         "the drop-down opened with the same press"
     );
     shell.press("escape");
-    // A pane that overflows shows its scroll bar all the time, as egui's did.
+    // A pane that overflows shows its scroll bar all the time.
     assert_eq!(
         shell.update(|_, _, cx| gpui_component::Theme::global(cx).scrollbar_mode),
         gpui_component::scroll::ScrollbarMode::Always
@@ -438,8 +438,8 @@ fn columns_keep_the_widths_the_dm_drags() {
         (width - wanted).abs() <= 2.0,
         "the list is {width} px wide, not {wanted}"
     );
-    // The page splitter has the keyboard after the press (egui's Column handle): it shows the
-    // focus colour, Right moves it by L, and Home gives the list back its default width.
+    // The page splitter has the keyboard after the press: it shows the focus colour, Right moves it
+    // by L, and Home gives the list back its default width.
     assert!(
         shell
             .bounds("Resize Library entries column (focused)")
@@ -545,8 +545,8 @@ fn a_menu_keeps_inside_its_pane() {
     }
 }
 
-/// A scroll bar paints only inside the lane its column keeps (`SCROLL_BAR_WIDTH`, egui's solid
-/// 8 px bar): the content's right edge beside it stays whole, and the thumb fills the lane.
+/// A scroll bar paints only inside the lane its column keeps (`SCROLL_BAR_WIDTH`, a solid 8 px
+/// bar): the content's right edge beside it stays whole, and the thumb fills the lane.
 #[test]
 fn a_scroll_bar_paints_inside_its_lane() {
     use super::kit::Pane;
@@ -721,7 +721,7 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
     assert!(undo(), "the keyboard's Add keeps its Undo");
 }
 
-/// A focused field shows its caret in a capture, steady (egui's caret; R43: no blink).
+/// A focused field shows its caret in a capture, steady (R43: no blink).
 #[test]
 fn a_focused_field_shows_its_caret() {
     use gpui::{IntoElement, ParentElement, Styled};
@@ -991,8 +991,7 @@ fn a_program_write_keeps_the_text_undo_when_it_is_the_fields_own() {
     shell.click("Undo editor");
     shell.type_text("Ash");
     assert_eq!(*words.borrow(), "Ash");
-    // An editor with no type of its own draws in `Body`, as egui's did, not in gpui-component's
-    // smaller size.
+    // An editor with no type of its own draws in `Body`, not in gpui-component's smaller size.
     let line = {
         let handle = handle();
         shell.update(move |_, _, cx| handle.caret_bounds(cx).map(|caret| caret.size.height))
@@ -1066,8 +1065,8 @@ fn a_wrapped_link_gives_way_in_a_row() {
     );
 }
 
-/// The rail's Run slot shortens a long state to the word that matters (egui's
-/// `run_nav_detail`), and keeps a state that fits whole.
+/// The rail's Run slot shortens a long state to the word that matters, and keeps a state that fits
+/// whole.
 #[test]
 fn the_run_slot_detail_fits_the_rail() {
     let mut shell = Shell::new("gpui-run-detail", Seed::Campaign);
@@ -1104,9 +1103,9 @@ fn first_named(prefix: &str) -> String {
         })
 }
 
-/// The app's dialogs (the egui `dialogs` scenario): the copy dialog and its destination menu,
-/// a renamed copy, its result and the copy's editor; then the close prompt over an unsaved
-/// Library draft, where Escape and Enter both keep editing.
+/// The app's dialogs (the `dialogs` captures): the copy dialog and its destination menu, a renamed
+/// copy, its result and the copy's editor; then the close prompt over an unsaved Library draft,
+/// where Escape and Enter both keep editing.
 #[test]
 fn dialogs() {
     let mut shell = Shell::new("dialogs", Seed::Campaign);
@@ -1144,8 +1143,8 @@ fn dialogs() {
     shell.press("right");
     assert_eq!(width(&mut shell), before, "Right moved no splitter");
     assert!(shell.read(|root| root.app.copy_dialog.is_some()));
-    // The copy's Folder is an editable combo (egui's `folder_field`): its chevron is inside the
-    // field, and its menu starts with `Main folder`, chosen while the field is empty.
+    // The copy's Folder is an editable combo: its chevron is inside the field, and its menu starts
+    // with `Main folder`, chosen while the field is empty.
     let field = shell.bounds("id:copy-folder").expect("the copy's Folder");
     let chevron = shell
         .bounds("Suggestions for Folder")
@@ -1187,7 +1186,7 @@ fn dialogs() {
     shell.click("id:copy-destination-choice-1");
     assert_eq!(destination(&mut shell), first);
     // Escape with the drop-down open closes only the drop-down; a second Escape is the
-    // dialog's safe action (egui's popup took the first Escape).
+    // dialog's safe action.
     let menu_open = |shell: &mut Shell| shell.update(|_, _, cx| super::kit::menu::any_open(cx));
     let dialog_open = |shell: &mut Shell| shell.read(|root| root.app.copy_dialog.is_some());
     shell.click("Destination");
@@ -1233,8 +1232,8 @@ fn dialogs() {
             .is_some_and(|dialog| dialog.completed().is_some())),
         "Create copy writes the copy"
     );
-    // The copy reloads the Library behind the dialog; egui's step waited until the page was
-    // still, so the full Library shows with the copy in it.
+    // The copy reloads the Library behind the dialog; the step waits until the page is still, so
+    // the full Library shows with the copy in it.
     wait_for(&mut shell, "the Library reloads", |root| {
         root.app.library.loaded() && !root.app.library.loading()
     });
@@ -1265,7 +1264,7 @@ fn dialogs() {
     assert!(shell.read(|root| root.app.confirm_close));
     let path = shell.capture("dialogs__06-unsaved-changes-on-close__1200x800");
     // The safe default that has the keyboard shows the focus ring, though a press opened the
-    // prompt (egui's ring on Keep editing), so the DM sees what Enter does.
+    // prompt, so the DM sees what Enter does.
     let keep = shell.bounds("Keep editing").expect("Keep editing");
     let picture = image::open(&path).expect("the capture").to_rgba8();
     let scale = picture.width() as f32 / f32::from(shell.size().width);
@@ -1369,9 +1368,9 @@ fn file_holding(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
     found.remove(0)
 }
 
-/// Each page keeps its state while the DM visits the others (the egui `nav-state` scenario):
-/// the Library's search and reader, Party's member and sheet page, the open encounter, and the
-/// Campaign page's last tab.
+/// Each page keeps its state while the DM visits the others (the `nav-state` captures): the
+/// Library's search and reader, Party's member and sheet page, the open encounter, and the Campaign
+/// page's last tab.
 #[test]
 fn nav_state() {
     use crate::CampaignTab;
@@ -1384,8 +1383,8 @@ fn nav_state() {
     shell.type_text("dragon");
     shell.click(&first_named("Adult Black Dragon ·"));
     let path = shell.capture("nav-state__01-library-set-up__1200x800");
-    // The search field shows its magnifier at its left, before the words (egui's search box):
-    // the strip from its edge to where the words start holds the icon's strokes.
+    // The search field shows its magnifier at its left, before the words: the strip from its edge
+    // to where the words start holds the icon's strokes.
     let field = shell
         .bounds("id:library-search")
         .expect("the Library's search");
@@ -1420,8 +1419,8 @@ fn nav_state() {
     };
     let party_set_up = shell.read(party);
     assert_eq!(party_set_up.1, 2, "the Spells page");
-    // Kestrel's detail line ("Rogue · Level 5 · Bloodied · Poisoned") is whole, as egui's was:
-    // it runs under the compare columns, up to HP.
+    // Kestrel's detail line ("Rogue · Level 5 · Bloodied · Poisoned") is whole: it runs under the
+    // compare columns, up to HP.
     let room = shell
         .bounds("Kestrel Dunmoor detail")
         .expect("Kestrel's detail line");
@@ -1437,8 +1436,8 @@ fn nav_state() {
     wait_for(&mut shell, "the encounters are read", |root| {
         !root.app.encounters.busy() && root.app.encounters.loaded()
     });
-    // The paused run's encounter, as egui's scenario opened it (Edit beside Bridge Ambush, its
-    // In progress row): its editor offers Resume.
+    // The paused run's encounter, opened by Edit beside Bridge Ambush (its In progress row): its
+    // editor offers Resume.
     let paused = shell
         .read(|root| root.app.encounters.paused_run().map(|run| run.path.clone()))
         .expect("the fixture's paused run");
@@ -1481,7 +1480,7 @@ fn nav_state() {
         shell.read(|root| root.app.campaign_tab == CampaignTab::RunSettings),
         "the Campaign page reopens its last tab"
     );
-    // A drop-down's value is in `Body`, as a text field's is (egui's `value_font`).
+    // A drop-down's value is in `Body`, as a text field's is.
     let value = shell
         .bounds("Roll NPC initiative value")
         .expect("the NPC initiative value");

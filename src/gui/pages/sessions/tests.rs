@@ -19,8 +19,7 @@ fn wait_for_fights(shell: &mut Shell) {
     );
 }
 
-/// A capture (`Shell::capture` saves the note, the template and the Timeline first, as egui's
-/// driver did).
+/// A capture (`Shell::capture` saves the note, the template and the Timeline first).
 pub(crate) fn capture(shell: &mut Shell, name: &str) -> std::path::PathBuf {
     shell.capture(name)
 }
@@ -83,12 +82,12 @@ fn session_notes_main_states() {
         &mut shell,
         &format!("{words}\nThe road was covered in ash, and the wolves followed us.\n"),
     );
-    // As egui's scenario: processing of the session finishes while the DM writes.
+    // Processing of the session finishes while the DM writes.
     shell.update(|root, _, cx| {
         root.app.sessions.simulate_job_finished();
         cx.notify();
     });
-    // As egui's DM: the `is processed.` notice is read and dismissed.
+    // The DM reads and dismisses the `is processed.` notice.
     assert!(
         shell.bounds("Dismiss this message").is_some(),
         "the notice shows"
@@ -101,8 +100,8 @@ fn session_notes_main_states() {
     capture(&mut shell, "session-notes__06-session-written__1200x800");
     shell.click("Read");
     capture(&mut shell, "session-notes__07-session-read__1200x800");
-    // The note stays in Read while the DM uses the plan's Add strip (egui: 09-11 in Read).
-    // The plan's Add strip: the fight picker and the rarer kinds.
+    // The note stays in Read while the DM uses the plan's Add strip (steps 09-11). The plan's Add
+    // strip: the fight picker and the rarer kinds.
     shell.click("id:plan-add-fight-button");
     capture(
         &mut shell,
@@ -120,8 +119,8 @@ fn session_notes_main_states() {
         &mut shell,
         "session-notes__11-session-event-added__1200x800",
     );
-    // As egui's scenario (step 24): back in Write, the DM's line, a line written in Obsidian,
-    // then a save. The note as last saved first.
+    // Step 24: back in Write, the DM's line, a line written in Obsidian, then a save. The note as
+    // last saved first.
     shell.click("Write");
     shell.update(|root, _, _| root.app.sessions.flush());
     let words = note_words(&mut shell);
@@ -138,8 +137,8 @@ fn session_notes_main_states() {
         shell.read(|root| root.app.sessions.gv_draft_state().cloned()),
         Some(crate::sessions::DraftState::Conflict)
     );
-    // The state egui showed: the line above the change in both columns, the session still
-    // processed, and the party strip after the planned rest.
+    // The line above the change in both columns, the session still processed, and the party strip
+    // after the planned rest.
     let draft = note_words(&mut shell);
     assert!(
         draft.ends_with(
@@ -353,7 +352,7 @@ fn plain_evening_states() {
 /// on the heading's line, which opens them in place and closes them again.
 #[test]
 fn plan_scenes_and_their_fold() {
-    // egui's scenario: an NPC at a place, linked by a scene, and a done scene in plain words.
+    // An NPC at a place, linked by a scene, and a done scene in plain words.
     let scenes = "## Plan for tonight\n\n- [[Bridge Ambush]]\n- [ ] [[Warden Ostrel]]\n- [x] The miller is the informer\n- [[Shrine of Cinders]]\n";
     for (size, name) in [((1200.0, 800.0), "1200x800"), (SMALL, "960x640")] {
         let mut shell = Shell::with_size(
@@ -426,7 +425,7 @@ fn plan_scenes_and_their_fold() {
         if name == "1200x800" {
             continue;
         }
-        // As in egui's scenario by its fold step, the plan has a third scene.
+        // By the fold step, the plan has a third scene.
         let words = note_words(&mut shell);
         set_note(
             &mut shell,
@@ -538,9 +537,9 @@ fn session_recording_states() {
         &mut shell,
         "session-recording__04-recording-listed__1200x800",
     );
-    // As egui's DM (steps 05 and 06): the input goes silent; on the run, 7 damage to a cultist
-    // and its Undo; the run is closed. The paused fight is played in this session, so the
-    // Timeline has it before anything the recording adds.
+    // Steps 05 and 06: the input goes silent; on the run, 7 damage to a cultist and its Undo; the
+    // run is closed. The paused fight is played in this session, so the Timeline has it before
+    // anything the recording adds.
     shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Silent));
     shell.click("id:nav-Encounters");
     shell.click("Resume");
@@ -582,7 +581,7 @@ fn session_recording_states() {
         &mut shell,
         "session-recording__11-recording-saved-no-key__1200x800",
     );
-    // As in egui's scenario, both keys are saved by this step, so Process is ready.
+    // Both keys are saved by this step, so Process is ready.
     shell.update(|root, _, cx| {
         root.app.processing.simulate_keys();
         cx.notify();
@@ -593,8 +592,8 @@ fn session_recording_states() {
             .any(|name| name.starts_with("Process")),
         "the recording offers Process"
     );
-    // The notice's Dismiss sits at the right end of its line, as egui's did, not on a line of
-    // its own under the words.
+    // The notice's Dismiss sits at the right end of its line, not on a line of its own under the
+    // words.
     let process = crate::gui::kit::probe::names()
         .into_iter()
         .find(|name| name.starts_with("Process"))
@@ -615,8 +614,8 @@ fn session_recording_states() {
         shell.read(|root| root.app.sessions.recording_saved_shown()),
         "the stop's result shows in the session's footer"
     );
-    // As in egui's scenario, the processing finishes (the test build's service writes the
-    // summary, the clean transcript and two marked events), and the DM moves between the tabs.
+    // The processing finishes (the test build's service writes the summary, the clean transcript
+    // and two marked events), and the DM moves between the tabs.
     let process = crate::gui::kit::probe::names()
         .into_iter()
         .find(|name| name.starts_with("Process:"))
@@ -643,8 +642,8 @@ fn session_recording_states() {
         shell.texts()
     );
     capture(&mut shell, "session-recording__24-marker-added__1200x800");
-    // As egui's DM: the marker's event opens on the Timeline, and back to the recording.
-    // Leaving the tab ends the marker's result (its owner event).
+    // The marker's event opens on the Timeline, and back to the recording. Leaving the tab ends the
+    // marker's result (its owner event).
     shell.click("On the timeline");
     assert_eq!(shell.read(|root| root.app.page), crate::Page::Timeline);
     shell.click("id:nav-Session");
@@ -680,8 +679,8 @@ fn session_recording_states() {
         path.expect("a recording")
     ));
     shell.click("Delete…");
-    // egui's state behind the dialog: the warned result keeps its texts and its marked events,
-    // one of them on the timeline, and the stop's result is gone.
+    // Behind the dialog, the warned result keeps its texts and its marked events, one of them on
+    // the timeline, and the stop's result is gone.
     for name in [
         "Summary",
         "Clean transcript",
@@ -701,8 +700,8 @@ fn session_recording_states() {
         &mut shell,
         "session-recording__35-recording-delete__1200x800",
     );
-    // egui's state at step 35: the party strip follows the last fight, and the rest on the
-    // Timeline comes after it. (Words under the dialog are not `shown`: read the probe.)
+    // At step 35, the party strip follows the last fight, and the rest on the Timeline comes after
+    // it. (Words under the dialog are not `shown`: read the probe.)
     for name in ["Last fight", "On the timeline"] {
         assert!(shell.bounds(name).is_some(), "step 35 shows {name:?}");
     }
@@ -740,8 +739,7 @@ fn session_carry_over_offered() {
         shell.bounds("Carry over").is_some(),
         "a prepared session offers Carry over"
     );
-    // `Carry over` follows the preview's words on the Last time line (egui), not the line's
-    // far end.
+    // `Carry over` follows the preview's words on the Last time line, not the line's far end.
     let preview = shell.update(|_, window, _| {
         crate::gui::pages::trackers::measure::width(
             window,
@@ -828,7 +826,7 @@ fn recording_banner_priority() {
     shell.click("Session");
     // The campaign's paused run shows in the rail once its encounters are read.
     wait_for_fights(&mut shell);
-    // As egui's scenario: the first session's processing fails while the DM is there...
+    // The first session's processing fails while the DM is there...
     new_session(&mut shell, "Failed processing");
     shell.update(|root, _, cx| {
         root.app.processing.simulate_keys();
@@ -1461,9 +1459,9 @@ fn notes_panel_beside_another_page() {
         after, before,
         "the panel's Undo history stays under the own write"
     );
-    // egui's `n0-panel-reload`: typed and saved, Notes hidden; an outside edit of the note's
-    // end, which the disk check reloads; the app's summary before Notes draws again. The reload
-    // ends the panel's Undo: Ctrl+Z there takes out neither the outside words nor the app's.
+    // Typed and saved, Notes hidden; an outside edit of the note's end, which the disk check
+    // reloads; the app's summary before Notes draws again. The reload ends the panel's Undo: Ctrl+Z
+    // there takes out neither the outside words nor the app's.
     let panel = |shell: &mut Shell| {
         shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default())
     };
@@ -1616,7 +1614,7 @@ fn notes_panel_beside_another_page() {
 #[test]
 fn slash_menu_in_the_note() {
     let mut shell = Shell::new("session-slash", Seed::Campaign);
-    // A plain note with a heading, which the `/` search can link (egui's `Verori`).
+    // A plain note with a heading, which the `/` search can link (`Verori`).
     shell.update(|root, _, _| {
         let dir = root.app.campaigns.active_campaign().unwrap().path.clone();
         std::fs::create_dir_all(dir.join("Powers")).unwrap();
@@ -1894,9 +1892,8 @@ fn travel_checks_in_the_plan() {
         "2",
         "How long takes the keyboard"
     );
-    // As egui's scenario: the app restarts here, which ends the page's results (`Travel
-    // added`, the checks' start). The event holds the block through the restart, with no table
-    // chosen yet.
+    // The app restarts here, which ends the page's results (`Travel added`, the checks' start). The
+    // event holds the block through the restart, with no table chosen yet.
     let mut shell = shell.reopen("travel-checks-plan");
     shell.click("Session");
     assert!(
@@ -1927,7 +1924,7 @@ fn travel_checks_in_the_plan() {
     // A roll, its result with Undo, and the Undo.
     shell.click(&format!("id:plan-checks-{journey}-roll-0"));
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
-    // Its short words show, its whole words are its name (egui: `Undo roll`).
+    // Its short words show, its whole words are its name (`Undo roll`).
     assert!(shell.bounds("Undo roll 1 travel check").is_some());
     assert!(shell.bounds("Undo roll").is_some(), "the short form shows");
     shell.click("Undo roll 1 travel check");
@@ -1935,15 +1932,15 @@ fn travel_checks_in_the_plan() {
         event(&mut shell).checks.is_empty(),
         "Undo takes the roll back"
     );
-    // As egui's scenario: Day 1 rolled, Day 2 a player's 16, which the plan can take.
+    // Day 1 rolled, Day 2 a player's 16, which the plan can take.
     shell.click(&format!("id:plan-checks-{journey}-roll-0"));
     shell.click("Enter a roll for Day 2");
     shell.type_text("16");
     shell.press("enter");
     assert_eq!(event(&mut shell).checks.len(), 2, "both days have a result");
     assert!(shell.bounds("Plan “Bridge Ambush”").is_some());
-    // The acts on the open row keep the plan where it was, as egui's reveal of the row's own
-    // line did: Tonight, the Add strip and Day 1 stay in view.
+    // The acts on the open row keep the plan where it was, as a reveal of the row's own line does:
+    // Tonight, the Add strip and Day 1 stay in view.
     assert_eq!(
         shell.read(|root| root.pages.sessions.plan.scroll.offset().y),
         px(0.0),
@@ -2109,10 +2106,10 @@ fn plan_group_assembly() {
     shell.click("Undo discard of Ash Pack");
     assert!(shell.read(|root| root.app.encounters.group_open_in_plan()));
 
-    // As in egui's scenario, the session list stays beside the plan.
+    // The session list stays beside the plan.
     shell.click("Find a creature");
     shell.type_text("wolf");
-    // Two wolves, as egui's scenario added them.
+    // Two wolves.
     shell.click("Add Wolf");
     shell.click("Add Wolf");
     assert_eq!(
@@ -2133,7 +2130,7 @@ fn plan_group_assembly() {
         "the saved group joins the plan"
     );
     // The plan's row comes with the campaign's next read of its groups (a background read after
-    // the save): wait on the read's own result, as egui's scenario waited for the row.
+    // the save): wait on the read's own result.
     shell.update(|root, _, _| root.app.encounters.wait_for_load());
     shell.settle();
     assert!(
@@ -2184,7 +2181,7 @@ fn plan_group_assembly() {
     assert_eq!(shell.read(|root| root.app.page), crate::Page::Sessions);
 }
 
-/// A World entry of the campaign, as egui's `log-from-play` wrote it.
+/// A World entry of the campaign, as `log-from-play` writes it.
 fn world_entry(
     dir: &std::path::Path,
     path: &str,
@@ -2207,9 +2204,9 @@ fn world_entry(
     id
 }
 
-/// egui's `log-from-play` (T18.2): a done scene that links one World entry has `Add to Log` on
-/// its row; it opens Lookup on the entry with its Log field, and Enter writes the line under the
-/// entry's Log heading, with its result in Lookup.
+/// `log-from-play` (T18.2): a done scene that links one World entry has `Add to Log` on its row; it
+/// opens Lookup on the entry with its Log field, and Enter writes the line under the entry's Log
+/// heading, with its result in Lookup.
 #[test]
 fn log_from_play() {
     const VARRA: &str = "Captain Varra Black";
@@ -2258,8 +2255,8 @@ fn log_from_play() {
         shell.bounds("Add to Log: Ashfall Keep").is_none(),
         "a scene still to come has none"
     );
-    // egui's fit rule: beside the longer scene's words the action would move them, so it is a
-    // line of that row's menu, and its words keep the row's width.
+    // The fit rule: beside the longer scene's words the action would move them, so it is a line of
+    // that row's menu, and its words keep the row's width.
     let long = format!("Add to Log: {VARRA}: {WORDS}");
     assert!(
         shell.bounds(&long).is_none(),
@@ -2301,9 +2298,9 @@ fn log_from_play() {
     );
 }
 
-/// egui's `prep-to-table` (T4.1-T4.3): a planned encounter's run from setup to its first turn:
-/// the setup, a row's menu, NPC initiative rolled, each player's total typed (Enter goes to the
-/// next player with none), and Begin combat.
+/// `prep-to-table` (T4.1-T4.3): a planned encounter's run from setup to its first turn: the setup,
+/// a row's menu, NPC initiative rolled, each player's total typed (Enter goes to the next player
+/// with none), and Begin combat.
 #[test]
 fn prep_to_table() {
     const PLAYERS: [(&str, &str); 5] = [
@@ -2313,8 +2310,8 @@ fn prep_to_table() {
         ("Oren Thistlewick", "11"),
         ("Sable Harrowgate", "13"),
     ];
-    // The shell's dice come from its name (`first_uuid`): this name rolls the cultists 11, as
-    // egui's run did, so Oren's typed 11 ties with them (egui's `⚠ 3 tied`).
+    // The shell's dice come from its name (`first_uuid`): this name rolls the cultists 11, so
+    // Oren's typed 11 ties with them (`⚠ 3 tied`).
     let mut shell = Shell::new("prep-to-table-6", Seed::Campaign);
     shell.update(|root, _, cx| {
         let campaign = root.app.campaigns.active_campaign().unwrap().clone();
@@ -2641,7 +2638,7 @@ fn note_frame_keeps_its_dragged_width() {
         (f32::from(editor.size.width - narrower.size.width) - 80.0).abs() <= 2.0,
         "the editor follows the drag: {editor:?}, then {narrower:?}"
     );
-    // The title line's controls end where the note does (egui: the session's content edge).
+    // The title line's controls end where the note does (the session's content edge).
     let record_ends_at_note = |shell: &mut Shell| {
         let record = shell.bounds("Record this session").expect("Record");
         let note = shell.bounds("Note text").expect("the note’s editor");

@@ -79,8 +79,7 @@ fn until(shell: &mut Shell, what: &str, ready: impl Fn(&crate::gui::SplatRoot) -
     panic!("{what}: it did not happen");
 }
 
-/// A World note in the flat form (`splat_type` and the other values at the top level), as the
-/// egui scenarios write one.
+/// A World note in the flat form (`splat_type` and the other values at the top level).
 fn flat_entry(shell: &mut Shell, path: &str, name: &str, fields: &str, body: &str) -> Uuid {
     let id = splat::character::stable_id(path);
     let file = root(shell).join(path);
@@ -120,8 +119,8 @@ fn lookup_shows(shell: &mut Shell) -> Option<String> {
     })
 }
 
-/// Open Lookup and search for `name`: it shows that note. The words go in as one input, as
-/// egui's scenarios typed them: Lookup opened again on the same words keeps its result list.
+/// Open Lookup and search for `name`: it shows that note. The words go in as one input: Lookup
+/// opened again on the same words keeps its result list.
 fn look_up(shell: &mut Shell, name: &str) {
     shell.click("Lookup");
     shell.insert_text(name);
@@ -280,8 +279,8 @@ fn world_places_change_and_undo() {
     );
 }
 
-/// Open questions, from the egui fixture: each question has its tick box, the box writes `[x]`
-/// to that line of its note, and `Undo tick` opens it again (scenario `world-facts`).
+/// Open questions: each question has its tick box, the box writes `[x]` to that line of its note,
+/// and `Undo tick` opens it again (scenario `world-facts`).
 #[test]
 fn world_facts_questions_tick_and_undo() {
     let mut shell = world("world-facts", default_size());
@@ -393,8 +392,8 @@ fn undo_words(verb: crate::design::outcome::Verb, object: &str) -> String {
 }
 
 /// Generate NPC holds a card; the checks view and another note keep its row above them; Discard
-/// has an Undo that brings the same NPC back (scenario `world-held-npc`, the egui fixture: three
-/// NPCs in `People/`, an open question and a note that cannot be read).
+/// has an Undo that brings the same NPC back (scenario `world-held-npc`, its fixture: three NPCs in
+/// `People/`, an open question and a note that cannot be read).
 #[test]
 fn world_held_npc_row_discard_and_undo() {
     let mut shell = world("world-held-npc", default_size());
@@ -447,10 +446,9 @@ fn world_held_npc_row_discard_and_undo() {
     );
 }
 
-/// The egui round trip: a note re-read after a disk edit, a new faction note, an edit with a
-/// typed status and Ctrl+S; an open Log line leaves the form's Save and Cancel open; a disk edit
-/// under a changed draft waits for the DM's choice, and Reload takes the file (scenario
-/// `world-edit-round-trip`).
+/// A round trip: a note re-read after a disk edit, a new faction note, an edit with a typed status
+/// and Ctrl+S; an open Log line leaves the form's Save and Cancel open; a disk edit under a changed
+/// draft waits for the DM's choice, and Reload takes the file (scenario `world-edit-round-trip`).
 #[test]
 fn world_edit_round_trip() {
     let mut shell = world("world-edit-round-trip", default_size());
@@ -710,8 +708,8 @@ fn world_note_renamed_takes_the_file_name() {
 }
 
 /// Two files with one identity: each has its repair, in World and in Lookup; the copy's repair
-/// keeps the stat block and has its Undo (scenario `world-note-duplicated`, over the egui
-/// fixture: the campaign with its Guard stat block).
+/// keeps the stat block and has its Undo (scenario `world-note-duplicated`, over its fixture: the
+/// campaign with its Guard stat block).
 #[test]
 fn world_note_duplicated_offers_each_repair() {
     let mut shell = world_over("world-note-duplicated", Seed::Campaign, default_size());
@@ -1163,7 +1161,7 @@ fn world_note_moved() {
     );
     reload(&mut shell, Some(npc));
     click_starting(&mut shell, "Rook Ambry · ");
-    // The place link's warning, icon and words, stays on one line (as in egui).
+    // The place link's warning, icon and words, stays on one line.
     let one_line = |shell: &mut Shell, step: &str| {
         let link = shell
             .bounds("Watch House · 2 matches")
@@ -1263,8 +1261,8 @@ fn world_note_moved() {
     }
     one_line(&mut shell, "04");
     shell.capture("world-note-moved__04-duplicate-place-chooser-in-lookup__1200x800");
-    // As in egui: the DM follows a file from Lookup's chooser (a step on Lookup's Back trail),
-    // then closes Lookup.
+    // The DM follows a file from Lookup's chooser (a step on Lookup's Back trail), then closes
+    // Lookup.
     shell.click("Locations/Watch House.md");
     assert_eq!(lookup_shows(&mut shell).as_deref(), Some("Watch House"));
     shell.update(|root, _, _| root.app.lookup.close());
@@ -1489,8 +1487,8 @@ fn world_part_of_safety() {
         other,
         "the note already held the change"
     );
-    // The save reads the note again: Part of shows the group the note holds (as egui waited
-    // for it), and the form is closed with nothing to undo.
+    // The save reads the note again: Part of shows the group the note holds, and the form is closed
+    // with nothing to undo.
     until(&mut shell, "Part of shows Added Guild", |_| {
         crate::gui::kit::probe::names()
             .iter()

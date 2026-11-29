@@ -14,9 +14,9 @@ fn settings(name: &str, seed: Seed) -> Shell {
     shell
 }
 
-/// The state the `settings` scenario's campaign steps start from (egui ran them after the
-/// account steps): the paused run read, the cookie typed, and the account connected and then
-/// lost, so the party's sync stopped and the rail says so.
+/// The state the `settings` scenario's campaign steps start from (after the account steps): the
+/// paused run read, the cookie typed, and the account connected and then lost, so the party's sync
+/// stopped and the rail says so.
 fn after_the_account_steps(shell: &mut Shell) {
     for _ in 0..10 {
         if !shell.read(|root| root.app.encounters.busy()) {
@@ -102,8 +102,7 @@ fn account_states() {
     shell.click("Sign-in details");
     assert!(shell.read(|root| root.pages.settings.sign_in_details_open));
     assert!(shell.bounds("Disconnect").is_some());
-    // The header has the keyboard after the press: Enter closes it and opens it again (egui's
-    // `sign_in_details_is_a_caret_section_that_opens_by_keyboard`).
+    // The header has the keyboard after the press: Enter closes it and opens it again.
     shell.press("enter");
     assert!(
         !shell.read(|root| root.pages.settings.sign_in_details_open),
@@ -315,7 +314,7 @@ fn signed_in_remote_list_and_link() {
             .bounds("Add The Emberfall Marches from D&D Beyond")
             .is_none()
     );
-    // Refresh stands at its words' width, as egui's action did, not the section's.
+    // Refresh stands at its words' width, not the section's.
     let refresh = shell.bounds("Refresh from D&D Beyond").expect("Refresh");
     let add = shell.bounds("Add Salt Road from D&D Beyond").expect("Add…");
     assert!(
@@ -367,7 +366,7 @@ fn signed_in_remote_list_and_link() {
         "a blocked choice changes nothing"
     );
     // In a short window the import form opens below the fold: Add… brings it into view whole,
-    // down to its Cancel, once (egui's R30 reveal of `start_import`).
+    // down to its Cancel, once (R30).
     let height = px(560.0);
     let mut shell = Shell::with_size("signed-in", Seed::Campaign, size(px(1200.0), height));
     shell.click("Settings");
@@ -454,8 +453,8 @@ fn campaign_copy_registered() {
         shell.read(|root| root.app.campaigns.all().iter().any(|c| c.name == NAME)),
         "the copy is registered"
     );
-    // The rail's status link wraps at the rail's edge, as egui's did ("Session folder not /
-    // found"), and is never cut there.
+    // The rail's status link wraps at the rail's edge ("Session folder not / found"), and is never
+    // cut there.
     let status = shell
         .bounds("Session folder not found")
         .expect("the rail's status link");

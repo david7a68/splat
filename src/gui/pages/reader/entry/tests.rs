@@ -405,15 +405,13 @@ fn shown(shell: &mut Shell, right: Pixels) -> Vec<String> {
 }
 
 /// The reader hides storage sections, empty sections and machine lines, and keeps what a DM
-/// reads, at two window sizes; a written spell's and item's facts show once (egui's
-/// `iter_two_reader_hides_reserved_and_empty_sections_but_keeps_readable_content` and
-/// `written_spell_and_item_readers_hide_tables_and_machine_lines`).
+/// reads, at two window sizes; a written spell's and item's facts show once.
 #[test]
 fn the_reader_hides_storage_and_machine_lines() {
     let body = "## Splat data\n\nStorage only.\n\n## Empty\n\n<!-- hidden -->\n\n## Words\n\nKeep these words.\n\n## Code\n\n`Keep this code`\n";
     for window in [(960.0, 640.0), (1920.0, 1080.0)] {
         let mut shell = shell("reader-hidden", Seed::Empty, at(window));
-        // A body with no entry (an unreadable file's words), as egui drew it.
+        // A body with no entry (an unreadable file's words).
         let preview: Preview = Rc::new(move |_, _, _| {
             div()
                 .size_full()

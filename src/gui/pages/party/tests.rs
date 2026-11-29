@@ -25,8 +25,8 @@ fn party(name: &str) -> Shell {
 #[test]
 fn list_and_sheet() {
     let mut shell = party("party");
-    // egui's `tiles`: the six ability scores break evenly, three across where three tiles fit
-    // (not four, which would leave two on a line of their own).
+    // The six ability scores break evenly, three across where three tiles fit (not four, which
+    // would leave two on a line of their own).
     let ability = |shell: &mut Shell, name: &str| {
         let target = crate::gui::kit::probe::names()
             .into_iter()
@@ -81,8 +81,8 @@ fn list_and_sheet() {
     }
     shell.click("Overview");
     assert_eq!(shell.read(|root| root.pages.party.page), 0);
-    // Review finding 8 (egui's `wrapped_sheet_cells_keep_the_next_pair_on_one_row`): a value
-    // that wraps in the first column pushes its whole line down, so the next pair stays level.
+    // Review finding 8: a value that wraps in the first column pushes its whole line down, so the
+    // next pair stays level.
     let preview: crate::gui::pages::reader::Preview = std::rc::Rc::new(|_, _, _| {
         let cell = |at: usize, lines: f32| {
             crate::gui::kit::target(
@@ -204,8 +204,8 @@ fn party_sync_editor() {
         assert!(shell.bounds("Take short rest").is_some());
         shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
     }
-    // At 960 the sheet's pages do not all fit beside the list (egui's `overflow_tabs`): the
-    // tabs that fit, then `More sheet pages` on the same line with the rest.
+    // At 960 the sheet's pages do not all fit beside the list: the tabs that fit, then `More sheet
+    // pages` on the same line with the rest.
     let mut shell = signed_in("signed-in", gpui::size(gpui::px(960.0), gpui::px(640.0)));
     let more = shell.bounds("More sheet pages").expect("the pages' menu");
     let overview = shell.bounds("Overview").expect("the first page's tab");
@@ -413,7 +413,7 @@ fn party_bar_holds_through_a_fight() {
     crowded_fight(&mut shell);
     shell.capture("party-bar-crowded__01-three-bloodied__1200x800");
     // The items are measured as they are drawn, so the room after them holds the source's
-    // full words, as in egui.
+    // full words.
     assert!(
         shell.bounds("From the open fight").is_some(),
         "the source shows in full"
@@ -458,7 +458,7 @@ fn party_bar_holds_through_a_fight() {
 /// then the Session page with the party bar shown and its fight's hold made.
 fn crowded_fight(shell: &mut Shell) {
     // A settled shell has the party's sheets: the harness waits for their read in flight
-    // (`Shell::settle`), as egui's driver waited while the party was busy.
+    // (`Shell::settle`).
     assert!(
         shell.read(|root| root.app.party.has_members() && !root.app.party.reader.loading()),
         "the party's sheets are read before the first step"
@@ -503,7 +503,7 @@ fn crowded_fight(shell: &mut Shell) {
 }
 
 /// When the window is too narrow for every player, `N more` names the rest. It is a keyboard
-/// stop, as each player is reached from the keyboard (egui: `Sense::focusable_noninteractive`).
+/// stop, as each player is reached from the keyboard.
 #[test]
 fn party_bar_more_takes_keyboard_focus() {
     let mut shell = Shell::with_size(

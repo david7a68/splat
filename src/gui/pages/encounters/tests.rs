@@ -119,7 +119,7 @@ fn roster_len(shell: &mut Shell) -> usize {
 /// New encounter: name it, find a creature, add it twice (Add, then Enter), type over the
 /// search for a second creature, save with the button, and go back. With the paused run
 /// resumed, the new encounter's Ready row menu removes it; a turn taken between the removal and
-/// its Undo stays, and the Undo brings the encounter back (the egui scenario's one flow).
+/// its Undo stays, and the Undo brings the encounter back, all in one flow.
 #[test]
 fn a_new_encounter_is_built_saved_and_removed() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
@@ -242,8 +242,8 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert!(shell.read(|root| root.app.encounters.editor_open()));
     let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
     assert!(names.len() >= 2, "the saved roster has rows: {names:?}");
-    // Edit and ⋯ stand `L` after the widest row's facts, all at one x (egui's measured
-    // column), with the spare width after them, not at the column's far edge.
+    // Edit and ⋯ stand `L` after the widest row's facts, all at one x (a measured column), with the
+    // spare width after them, not at the column's far edge.
     shell.settle();
     let edits: Vec<_> = crate::gui::kit::probe::names()
         .into_iter()
@@ -358,14 +358,14 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     );
 }
 
-/// A saved group (Rival Team, as the egui scenario) opens from the list with its member's
-/// changes in one summary; a member's count changes; a member's removal has an Undo in the
-/// footer; Save group writes it; Back returns to the list.
+/// A saved group (Rival Team) opens from the list with its member's changes in one summary; a
+/// member's count changes; a member's removal has an Undo in the footer; Save group writes it; Back
+/// returns to the list.
 #[test]
 fn a_group_is_edited_and_saved() {
     let mut shell = Shell::new("encounter-groups", Seed::Groups);
     ready(&mut shell);
-    // Groups starts closed, as egui's sections; its heading opens it.
+    // Groups starts closed; its heading opens it.
     shell.settle();
     assert!(
         crate::gui::kit::probe::names()
@@ -374,7 +374,7 @@ fn a_group_is_edited_and_saved() {
         "Groups starts closed"
     );
     shell.click("Groups section");
-    // The content issue is a closed warning disclosure, as egui's count.
+    // The content issue is a closed warning disclosure with its count.
     assert!(shell.bounds("1 content issue to repair").is_some());
     assert!(!shell.read(|root| root.pages.encounters.issues_open));
     shell.capture("encounter-groups__01-groups-in-the-list__1200x800");
@@ -551,9 +551,9 @@ fn the_editors_at_the_smallest_window() {
         "Add at {add:?} is under the facts of the name at {name:?}"
     );
     shell.capture("encounter-build__09-saved-roster__960x640");
-    // A form opened low in a long roster comes into view (egui's M0237): the last row's Edit,
-    // pressed where the roster's scroll shows it at its foot, brings its first field whole
-    // into the roster's view.
+    // A form opened low in a long roster comes into view (M0237): the last row's Edit, pressed
+    // where the roster's scroll shows it at its foot, brings its first field whole into the
+    // roster's view.
     for _ in 0..6 {
         shell.update(|root, _, cx| {
             let last = root
@@ -659,10 +659,9 @@ fn the_editors_at_the_smallest_window() {
         "B opened again starts at its top: {}",
         offset(&mut shell)
     );
-    // The Add column's results (egui's `creature_name_link`, `detail_columns`): a long name
-    // ends in `…` inside the list, so its ink stops short of its box's edge; a party copy's
-    // word widens its cell and never runs into the HP after it; a list longer than its room
-    // draws its bar in the lane at its right.
+    // The Add column's results: a long name ends in `…` inside the list, so its ink stops short of
+    // its box's edge; a party copy's word widens its cell and never runs into the HP after it; a
+    // list longer than its room draws its bar in the lane at its right.
     const LONG: &str =
         "Barrow Guardian of the Cinder Vale and the Long Hollow Road beyond the Salt Gate";
     shell.update(|root, _, _| {
@@ -1215,9 +1214,9 @@ fn the_encounters_loot_list() {
     );
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
-    // The arrow keys choose a suggestion (egui's `suggestion_rows`): Down from the field takes
-    // the first, Down the next, Up the one before; Enter adds the chosen one, not the words.
-    // The lines the suggestions add, top to bottom: a table's roll, an item's link.
+    // The arrow keys choose a suggestion: Down from the field takes the first, Down the next, Up
+    // the one before; Enter adds the chosen one, not the words. The lines the suggestions add, top
+    // to bottom: a table's roll, an item's link.
     let offered = |shell: &mut Shell| {
         shell.settle();
         let mut found: Vec<(gpui::Pixels, String)> = crate::gui::kit::probe::names()

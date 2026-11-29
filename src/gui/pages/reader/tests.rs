@@ -348,7 +348,7 @@ fn a_note_link_opens_its_note_in_lookup() {
 }
 
 /// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close
-/// closes it (egui's `a_note_shows_a_linked_image_with_a_local_copy_and_it_opens_full_size`).
+/// closes it.
 #[test]
 fn a_figure_opens_full_size() {
     let mut shell = Shell::new("markdown-figures", Seed::Empty);
