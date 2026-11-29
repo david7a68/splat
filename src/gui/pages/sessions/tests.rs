@@ -1523,7 +1523,10 @@ fn notes_panel_beside_another_page() {
     shell.press("ctrl-z");
     let after =
         shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
-    assert_ne!(after, before, "the panel's Undo history stays under the summary");
+    assert_ne!(
+        after, before,
+        "the panel's Undo history stays under the summary"
+    );
     // Typed and saved, Notes hidden; an outside edit of the note's end, which the disk check
     // reloads; the app's summary before Notes draws again. The reload ends the panel's Undo: Ctrl+Z
     // there takes out neither the outside words nor the app's.
@@ -2127,8 +2130,7 @@ fn travel_checks_in_the_plan() {
     // adds no line.
     new_session(&mut shell, "Evening at the pine gate");
     shell.update(|root, _, _| root.app.lookup.wait_for_load());
-    let words =
-        "First line.\n\nFollow [the moss trail][gate].\n\n[gate]: <splat-note:Verori>\n\nLast line.";
+    let words = "First line.\n\nFollow [the moss trail][gate].\n\n[gate]: <splat-note:Verori>\n\nLast line.";
     set_note(&mut shell, words);
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.set_caret(0, window, cx));
@@ -2139,7 +2141,10 @@ fn travel_checks_in_the_plan() {
         });
     };
     shell.click("the moss trail");
-    assert!(shell.read(|root| root.app.lookup.open), "the drawn reference link works");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the drawn reference link works"
+    );
     close(&mut shell);
     let at = words.find("moss trail").unwrap() + 2;
     let note = note_handle(&mut shell);
@@ -2148,7 +2153,9 @@ fn travel_checks_in_the_plan() {
         for_focus.set_caret(at, window, cx);
         for_focus.focus(window, cx);
     });
-    let spot = shell.update(move |_, _, cx| note.bounds_at(at, cx)).unwrap();
+    let spot = shell
+        .update(move |_, _, cx| note.bounds_at(at, cx))
+        .unwrap();
     shell.click_at_with(
         spot.center(),
         gpui::Modifiers {
@@ -2156,7 +2163,10 @@ fn travel_checks_in_the_plan() {
             ..Default::default()
         },
     );
-    assert!(shell.read(|root| root.app.lookup.open), "the same link works by Ctrl+click in source");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the same link works by Ctrl+click in source"
+    );
     close(&mut shell);
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
@@ -2164,7 +2174,10 @@ fn travel_checks_in_the_plan() {
         note.focus(window, cx);
     });
     shell.press("ctrl-enter");
-    assert!(shell.read(|root| root.app.lookup.open), "Ctrl+Enter in the link's source follows it");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Ctrl+Enter in the link's source follows it"
+    );
     close(&mut shell);
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
@@ -2172,7 +2185,10 @@ fn travel_checks_in_the_plan() {
         note.focus(window, cx);
     });
     shell.press("ctrl-enter");
-    assert!(!shell.read(|root| root.app.lookup.open), "Ctrl+Enter outside a link follows nothing");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+Enter outside a link follows nothing"
+    );
     assert_eq!(note_words(&mut shell), words, "Ctrl+Enter adds no line");
 }
 
@@ -3287,17 +3303,31 @@ fn the_note_editor_on_the_page() {
     shell.update(|root, _, cx| {
         let app = &mut root.app;
         let book = &mut app.timeline;
-        book.events.iter_mut().find(|e| e.id == event).unwrap().title = "Gate watch".into();
+        book.events
+            .iter_mut()
+            .find(|e| e.id == event)
+            .unwrap()
+            .title = "Gate watch".into();
         book.touch();
-        let offer = app.sessions.event_link_offer(book, &event).expect("rename offer");
+        let offer = app
+            .sessions
+            .event_link_offer(book, &event)
+            .expect("rename offer");
         app.sessions.accept_event_link_offer(offer, book);
         cx.notify();
     });
     assert!(note_words(&mut shell).contains("|Gate watch]]"));
     shell.press("ctrl-z");
-    assert_eq!(note_words(&mut shell), before, "the panel keeps Undo for its own link write");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "the panel keeps Undo for its own link write"
+    );
     shell.press("ctrl-z");
-    assert!(!note_words(&mut shell).contains("Moss"), "and its earlier typing history");
+    assert!(
+        !note_words(&mut shell).contains("Moss"),
+        "and its earlier typing history"
+    );
 }
 
 /// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a

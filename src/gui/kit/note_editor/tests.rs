@@ -316,7 +316,10 @@ impl Pair {
             shell.settle();
         }
         let (note, plain) = widths(shell);
-        assert!((note - plain).abs() < 0.001, "the plain editor wraps where the note does: {note} and {plain}");
+        assert!(
+            (note - plain).abs() < 0.001,
+            "the plain editor wraps where the note does: {note} and {plain}"
+        );
     }
 
     /// The words and the selection (bytes of the whole note, the caret's side) of `which`.
@@ -396,11 +399,15 @@ impl Pair {
             seen.push(states);
         }
         let carets = |states: &Vec<(String, Range<usize>, bool)>| {
-            states.iter().map(|state| state.1.clone()).collect::<Vec<_>>()
+            states
+                .iter()
+                .map(|state| state.1.clone())
+                .collect::<Vec<_>>()
         };
         for (n, (plain, note)) in seen[0].iter().zip(&seen[1]).enumerate() {
             assert_eq!(
-                note, plain,
+                note,
+                plain,
                 "after {:?} (step {n}) from {start:?}: the note editor and the plain editor agree (note {:?}, plain {:?})",
                 steps[n],
                 carets(&seen[1]),
@@ -508,8 +515,17 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     let (selection, text_area) = shell.update(move |_, window, cx| {
         let state = note.0.read(cx);
         (
-            state.note.read().selection().map(|selection| selection.range()),
-            state.note.input().read(cx).focus_handle(cx).is_focused(window),
+            state
+                .note
+                .read()
+                .selection()
+                .map(|selection| selection.range()),
+            state
+                .note
+                .input()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
         )
     });
     assert_eq!(selection, Some(0..0), "open at 0");
@@ -782,12 +798,17 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
             use gpui::EntityInputHandler as _;
             let focus = input.read(cx).focus_handle(cx);
             focus.dispatch_action(&gpui_component::input::MoveDown, window, cx);
-            input.update(cx, |input, cx| input.replace_text_in_range(None, "Q", window, cx));
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "Q", window, cx)
+            });
         });
         typed.push(pair.state(&mut shell, which).0);
     }
     assert_eq!(typed[0], "Raven rook\nQ\nLarks wren");
-    assert_eq!(typed[1], typed[0], "the letter after Down lands on the plain editor's byte");
+    assert_eq!(
+        typed[1], typed[0],
+        "the letter after Down lands on the plain editor's byte"
+    );
     // R1: Up then Down across a block whose markup is hidden when drawn comes back to the same
     // byte: the run keeps its goal column.
     let marked = "The **strong** words of it\n\nplain words of the line here";
@@ -861,15 +882,25 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     pair.same_keys(&mut shell, groves, 7..7, &there_and_back);
     pair.reset(&mut shell, Which::Note, groves, 7..7, false);
     shell.press("shift-down shift-down shift-down shift-down");
-    assert_eq!(pair.state(&mut shell, Which::Note).1, 7..groves.rfind("Birch").unwrap() + 7);
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        7..groves.rfind("Birch").unwrap() + 7
+    );
     shell.press("shift-up shift-up shift-up shift-up");
-    assert_eq!(pair.state(&mut shell, Which::Note).1, 7..7, "back at the anchor's column");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        7..7,
+        "back at the anchor's column"
+    );
     // The run's x is set at its first key: a one-letter row inside the open block does not
     // change it, and the heading below is reached at the first row's column.
     let short = "Maplewood paths\nx\n## Maplewood paths";
     pair.reset(&mut shell, Which::Note, short, 9..9, false);
     shell.press("down");
-    assert_eq!(pair.state(&mut shell, Which::Note).1.end, short.find("\n##").unwrap());
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1.end,
+        short.find("\n##").unwrap()
+    );
     shell.press("down");
     let at = pair.state(&mut shell, Which::Note).1.end;
     let heading = short.find("##").unwrap();
@@ -963,6 +994,9 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     );
 }
 
+/// An editor's words, selection and whether the caret is at its start (`Pair::state`).
+type State = (String, Range<usize>, bool);
+
 /// One step of the random walk (`random_walk`).
 #[derive(Clone, Copy, Debug)]
 enum Walk {
@@ -976,12 +1010,28 @@ enum Walk {
 }
 
 const WALK_MOVES: &[&str] = &[
-    "left", "right", "shift-left", "shift-right", "ctrl-left", "ctrl-right", "ctrl-shift-left",
-    "ctrl-shift-right", "home", "end", "ctrl-home", "ctrl-end",
+    "left",
+    "right",
+    "shift-left",
+    "shift-right",
+    "ctrl-left",
+    "ctrl-right",
+    "ctrl-shift-left",
+    "ctrl-shift-right",
+    "home",
+    "end",
+    "ctrl-home",
+    "ctrl-end",
 ];
 const WALK_VERTICAL: &[&str] = &["up", "down", "shift-up", "shift-down"];
 const WALK_EDITS: &[&str] = &[
-    "backspace", "delete", "ctrl-backspace", "ctrl-delete", "enter", "ctrl-a", "ctrl-x",
+    "backspace",
+    "delete",
+    "ctrl-backspace",
+    "ctrl-delete",
+    "enter",
+    "ctrl-a",
+    "ctrl-x",
 ];
 const WALK_LETTERS: &[&str] = &["a", " ", "é", "#", "*", "-", "["];
 /// The letters that make no markup: a walk with Up and Down keeps its words free of markup,
@@ -1007,7 +1057,11 @@ impl Seeded {
 /// `count` steps of a walk from `seed`; Up and Down only when `vertical` (then only letters
 /// that make no markup).
 fn walk_steps(seed: u64, count: usize, vertical: bool) -> Vec<Walk> {
-    let letters = if vertical { WALK_PLAIN_LETTERS } else { WALK_LETTERS };
+    let letters = if vertical {
+        WALK_PLAIN_LETTERS
+    } else {
+        WALK_LETTERS
+    };
     let mut rng = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut steps = Vec::new();
     while steps.len() < count {
@@ -1045,7 +1099,8 @@ fn random_walk(pair: &Pair, shell: &mut Shell, words: &str, seed: u64, steps: &[
         let at = (rng.next() % (words.len() as u64 + 1)) as usize;
         splat_content_ui::note_editor::floor_boundary(words, at)
     };
-    let mut seen: Vec<Vec<Option<(String, Range<usize>, bool)>>> = Vec::new();
+    // Per editor, the state after each step (`None` while letters are marked).
+    let mut seen: Vec<Vec<Option<State>>> = Vec::new();
     for which in [Which::Plain, Which::Note] {
         pair.reset(shell, which, words, start..start, false);
         let mut states = Vec::new();
@@ -1090,7 +1145,8 @@ fn random_walk(pair: &Pair, shell: &mut Shell, words: &str, seed: u64, steps: &[
             if which == Which::Note {
                 let what = format!("seed {seed}, step {n} ({step:?}) of {steps:?}");
                 assert!(
-                    state.0.is_char_boundary(state.1.start) && state.0.is_char_boundary(state.1.end),
+                    state.0.is_char_boundary(state.1.start)
+                        && state.0.is_char_boundary(state.1.end),
                     "{what}: the selection is on character boundaries"
                 );
                 pair.consistent(shell, &what);
@@ -1126,7 +1182,13 @@ fn a_random_walk_on_plain_words_agrees_with_the_plain_editor() {
     let forms = forms_of(PLAIN_NOTE);
     for seed in WALK_SEEDS.filter(|seed| *seed != HANGING_BLANKS_SEED) {
         let words = &forms[(seed % 3) as usize];
-        random_walk(&pair, &mut shell, words, seed, &walk_steps(seed, WALK_LENGTH, true));
+        random_walk(
+            &pair,
+            &mut shell,
+            words,
+            seed,
+            &walk_steps(seed, WALK_LENGTH, true),
+        );
     }
 }
 
@@ -1139,7 +1201,13 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
     let forms = forms();
     for seed in WALK_SEEDS {
         let words = &forms[(seed % 3) as usize];
-        random_walk(&pair, &mut shell, words, seed, &walk_steps(seed, WALK_LENGTH, false));
+        random_walk(
+            &pair,
+            &mut shell,
+            words,
+            seed,
+            &walk_steps(seed, WALK_LENGTH, false),
+        );
     }
 }
 
@@ -1287,7 +1355,11 @@ fn undo_goes_back_across_blocks() {
     shell.click("Open");
     assert!(pair.note_words.borrow().contains("[x]"));
     shell.press("ctrl-z");
-    assert_eq!(*pair.note_words.borrow(), words, "Undo after ticking the task");
+    assert_eq!(
+        *pair.note_words.borrow(),
+        words,
+        "Undo after ticking the task"
+    );
 }
 
 impl NoteHandle {
@@ -1380,7 +1452,11 @@ fn a_composition_ends_where_it_is_before_a_move() {
     let last = drawn(&mut shell, "Alder");
     shell.click_at(gpui::point(last.left() + px(8.0), last.bottom() + px(36.0)));
     shell.type_text("X");
-    assert_eq!(*pair.note_words.borrow(), "Biかrch\n\nAlderX", "the press below after a composition");
+    assert_eq!(
+        *pair.note_words.borrow(),
+        "Biかrch\n\nAlderX",
+        "the press below after a composition"
+    );
     // A composition, then Home: Home is one of the note's keys, so the letters land first.
     pair.reset(&mut shell, Which::Note, words, 2..2, false);
     let note = pair.note.clone();
@@ -1513,7 +1589,11 @@ fn a_quiet_frame_does_nothing() {
     assert!(!first.is_empty(), "the first item's markup has styles");
     shell.press("down");
     assert!(pair.state(&mut shell, Which::Note).1.end > words.find('\n').unwrap());
-    assert_eq!(styles(&mut shell), first, "the second item has the same styles");
+    assert_eq!(
+        styles(&mut shell),
+        first,
+        "the second item has the same styles"
+    );
 }
 
 /// K9 and K10: the text area keeps the keyboard through a re-seat, and `bounds_at` gives the

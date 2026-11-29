@@ -3614,7 +3614,9 @@ impl Sessions {
         let Some(draft) = &mut self.draft else {
             return false;
         };
-        draft.body.own(|body| body.edit(|body| insert_in_note(body, words)));
+        draft
+            .body
+            .own(|body| body.edit(|body| insert_in_note(body, words)));
         draft.edited();
         true
     }
@@ -4679,7 +4681,9 @@ impl Sessions {
     pub fn simulate_conflict(&mut self) {
         self.simulate_disk_change();
         let draft = self.draft.as_mut().expect("an open note");
-        draft.body.own(|body| body.push_str("\nTyped before the outside edit.\n"));
+        draft
+            .body
+            .own(|body| body.push_str("\nTyped before the outside edit.\n"));
         draft.edited();
         draft.save();
     }
@@ -6220,7 +6224,11 @@ mod tests {
         // An edit of the note ends a kept move.
         page.move_run_to_session(&mut book, run, new);
         assert!(!page.moves.is_empty());
-        page.draft.as_mut().unwrap().body.own(|body| body.push_str("A note."));
+        page.draft
+            .as_mut()
+            .unwrap()
+            .body
+            .own(|body| body.push_str("A note."));
         page.expire_move(&book);
         assert!(page.moves.is_empty());
         // So does a change to the Timeline.

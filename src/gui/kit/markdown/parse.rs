@@ -792,7 +792,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 target.span = inputs.source.tracked().then_some(range);
                 heading = Some(level);
                 let role = heading_type(level, dense);
-                target.heading = inputs.source.written().then(|| (role, section_rule(level, dense)));
+                target.heading = inputs
+                    .source
+                    .written()
+                    .then(|| (role, section_rule(level, dense)));
                 size = role.size();
             }
             Event::End(TagEnd::Heading(level)) => {
@@ -809,7 +812,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                if inputs.source.written() && matches!(kind, pulldown_cmark::CodeBlockKind::Fenced(_)) {
+                if inputs.source.written()
+                    && matches!(kind, pulldown_cmark::CodeBlockKind::Fenced(_))
+                {
                     let end = parsed[range.clone()]
                         .find('\n')
                         .map_or(range.end, |at| range.start + at + 1);
@@ -1000,7 +1005,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::SoftBreak if table.is_none() => {
                 words.append_event(
-                    if code || inputs.source.written() { "\n" } else { " " },
+                    if code || inputs.source.written() {
+                        "\n"
+                    } else {
+                        " "
+                    },
                     Look::plain(if code { Type::Mono } else { prose }, text_color),
                     if code { Type::Mono.line() } else { line },
                     &parsed,
@@ -1217,7 +1226,11 @@ mod tests {
                 index: None,
                 from: None,
                 art: &|_| None,
-                source: if written { Source::Written } else { Source::Tracked },
+                source: if written {
+                    Source::Written
+                } else {
+                    Source::Tracked
+                },
             },
         )
     }

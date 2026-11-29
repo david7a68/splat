@@ -1,12 +1,12 @@
 //! Session notes and templates, as plain Markdown in the campaign's own folder, so that
 //! Obsidian can read and edit them too. A note's frontmatter avoids the `splat_` prefix on
 //! purpose: the catalogue treats any such note as a Library entry.
+#[path = "sessions/note_body.rs"]
+pub mod note_body;
 #[path = "sessions/page.rs"]
 pub mod page;
 #[path = "sessions/slash.rs"]
 mod slash;
-#[path = "sessions/note_body.rs"]
-pub mod note_body;
 /// The `/` menu's rules, for the GPUI note.
 pub use slash::plain as slash_plain;
 
@@ -3406,7 +3406,9 @@ mod tests {
         assert!(!note.path.exists());
         // Discard, edit, Save: nothing is written at the old path.
         draft.discard();
-        draft.body.own(|body| body.push_str("Typed after discard\n"));
+        draft
+            .body
+            .own(|body| body.push_str("Typed after discard\n"));
         draft.edited();
         draft.save();
         assert_eq!(draft.state, DraftState::Missing);
@@ -3480,7 +3482,9 @@ mod tests {
         assert_eq!(fs::read_to_string(&renamed).unwrap(), edited_text);
         fs::write(&renamed, &moved_text).unwrap();
         let mut typed = discarded.clone();
-        typed.body.own(|body| body.push_str("Typed after discard\n"));
+        typed
+            .body
+            .own(|body| body.push_str("Typed after discard\n"));
         typed.edited();
         typed.save();
         assert_eq!(typed.state, DraftState::Saved);

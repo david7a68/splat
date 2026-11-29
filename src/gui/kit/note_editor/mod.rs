@@ -251,13 +251,23 @@ impl NoteState {
     /// Whether the note's own keys are the DM's now: the keyboard is on the text area itself,
     /// or on the frame's own handle. A control inside a drawn block keeps its own keys.
     fn owns_keys(&self, window: &Window, cx: &App) -> bool {
-        self.note.input().read(cx).focus_handle(cx).is_focused(window)
+        self.note
+            .input()
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
             || self.focus.is_focused(window)
     }
 
     /// The caller's value and its load (the draft's generation): words the program changed, or
     /// another load of them, are written (`NoteModel::write`).
-    fn follow(&mut self, value: &SharedString, load: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow(
+        &mut self,
+        value: &SharedString,
+        load: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shown && *value == self.last && load == self.note.read().load() {
             return;
         }
@@ -307,7 +317,9 @@ impl NoteState {
                 return Some(Pointer::Released { at: kept, origin });
             }
             if event.modifiers.shift {
-                let anchor = model.selection().map_or(0, |selection| selection.anchor.get());
+                let anchor = model
+                    .selection()
+                    .map_or(0, |selection| selection.anchor.get());
                 let at = at.get();
                 model.set_selection(model.select(anchor.min(at)..anchor.max(at), at < anchor));
                 return Some(Pointer::Idle);
@@ -454,24 +466,28 @@ impl NoteState {
             }
             Key::Vertical(toward, shift) => self.vertical(toward, shift, window, cx),
             Key::Step(back) => {
-                self.note.dm(window, cx, |model, _, _| {
-                    if back {
-                        model.undo()
-                    } else {
-                        model.redo()
-                    }
-                });
+                self.note.dm(
+                    window,
+                    cx,
+                    |model, _, _| {
+                        if back { model.undo() } else { model.redo() }
+                    },
+                );
                 true
             }
             Key::Whole(to) => {
                 self.note.dm(window, cx, |model, _, _| {
                     let len = model.source().len();
-                    let anchor = model.selection().map_or(0, |selection| selection.anchor.get());
+                    let anchor = model
+                        .selection()
+                        .map_or(0, |selection| selection.anchor.get());
                     let selection = match to {
                         // As the text area does: the selection's direction stays.
                         Whole::All => model.select(
                             0..len,
-                            model.selection().is_some_and(|selection| selection.reversed()),
+                            model
+                                .selection()
+                                .is_some_and(|selection| selection.reversed()),
                         ),
                         Whole::Start => model.caret(0),
                         Whole::End => model.caret(len),
@@ -508,7 +524,13 @@ impl NoteState {
     /// text area's row there; past its edge, the drawn block beside (`SourceProbe`), or a blank
     /// run's nearest line; past the note's edge, the same row (Shift: the note's start or end).
     /// The run keeps one x from its first key. True when the note is open (it stops here).
-    fn vertical(&mut self, toward: Toward, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn vertical(
+        &mut self,
+        toward: Toward,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let input = self.note.input().clone();
         let (probe, painted, goal) = (self.probe.clone(), self.painted, self.goal);
         let run = self.note.dm(window, cx, |model, window, cx| {
@@ -544,7 +566,9 @@ impl NoteState {
             };
             let landed_row = kept
                 .and_then(|run| run.landed)
-                .filter(|(head, at, _)| *at == seat && seat.seat(*head).map(SeatByte::get) == Some(from))
+                .filter(|(head, at, _)| {
+                    *at == seat && seat.seat(*head).map(SeatByte::get) == Some(from)
+                })
                 .map(|(_, _, row)| row);
             let map = input.display_map();
             let row = landed_row.unwrap_or_else(|| display_row(map, &text, from));
@@ -553,7 +577,11 @@ impl NoteState {
                 _ => byte_x(input, &text, from),
             }?;
             let rows = map.display_row_count();
-            let next = if up { row.checked_sub(1) } else { Some(row + 1).filter(|row| *row < rows) };
+            let next = if up {
+                row.checked_sub(1)
+            } else {
+                Some(row + 1).filter(|row| *row < rows)
+            };
             let (target, landed) = match next {
                 Some(next) => {
                     let (at, _) = closest_on_row(input, map, &text, next, x);
@@ -561,22 +589,32 @@ impl NoteState {
                 }
                 None => match model.neighbour(toward).cloned() {
                     Some(beside) => {
-                        let near_end = if up { beside.text.end } else { beside.text.start };
+                        let near_end = if up {
+                            beside.text.end
+                        } else {
+                            beside.text.start
+                        };
                         // Half a line past the open block's first or last row (an empty
                         // block has no row bounds: its text area's).
                         let half = Type::Prose.line() / 2.0;
                         let area = input.input_bounds();
                         let edge_y = Some(if up {
-                            input.range_to_bounds(&(0..0)).map_or(area.top(), |first| first.top()) - half
+                            input
+                                .range_to_bounds(&(0..0))
+                                .map_or(area.top(), |first| first.top())
+                                - half
                         } else {
                             input
                                 .range_to_bounds(&(text.len()..text.len()))
                                 .map_or(area.bottom(), |last| last.bottom())
                                 + half
                         });
-                        let laid = painted.as_ref().and_then(|painted| model.read(painted)) == Some(&Some(seat));
+                        let laid = painted.as_ref().and_then(|painted| model.read(painted))
+                            == Some(&Some(seat));
                         let at = match (beside.kind, edge_y) {
-                            (BlockKind::Blank, _) => blank_line_at(model.source(), near_end, x - area.left(), window),
+                            (BlockKind::Blank, _) => {
+                                blank_line_at(model.source(), near_end, x - area.left(), window)
+                            }
                             (_, Some(y)) if laid => probe
                                 .at(point(x, y))
                                 .filter(|at| beside.text.start <= *at && *at <= beside.text.end)
@@ -585,17 +623,34 @@ impl NoteState {
                                     // drawn line does not show come before its first letter.
                                     let source = model.source();
                                     let at = floor_boundary(source, at);
-                                    let line = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
-                                    let blanks = source[line..at].chars().all(|letter| letter == ' ' || letter == '\t');
-                                    let end = source[at..].find(['\r', '\n']).map_or(source.len(), |found| at + found);
-                                    let trailing = at < end && source[at..end].chars().all(|letter| letter == ' ' || letter == '\t');
+                                    let line =
+                                        source[..at].rfind('\n').map_or(0, |newline| newline + 1);
+                                    let blanks = source[line..at]
+                                        .chars()
+                                        .all(|letter| letter == ' ' || letter == '\t');
+                                    let end = source[at..]
+                                        .find(['\r', '\n'])
+                                        .map_or(source.len(), |found| at + found);
+                                    let trailing = at < end
+                                        && source[at..end]
+                                            .chars()
+                                            .all(|letter| letter == ' ' || letter == '\t');
                                     if blanks && x <= area.left() {
                                         line.max(beside.text.start)
                                     } else if trailing {
                                         // Past a row's last letter, the blanks after it are not
                                         // drawn: the row's words are measured with them.
-                                        let row = probe.at(point(area.left(), y)).filter(|row| *row <= at).unwrap_or(line);
-                                        row + blank_line_at_from(source, row, end, x - area.left(), window)
+                                        let row = probe
+                                            .at(point(area.left(), y))
+                                            .filter(|row| *row <= at)
+                                            .unwrap_or(line);
+                                        row + blank_line_at_from(
+                                            source,
+                                            row,
+                                            end,
+                                            x - area.left(),
+                                            window,
+                                        )
                                     } else {
                                         at
                                     }
@@ -619,7 +674,9 @@ impl NoteState {
                 model.caret(target.get())
             };
             model.set_selection(next);
-            let landed = landed.filter(|_| model.seat() == Some(seat)).map(|row| (target, seat, row));
+            let landed = landed
+                .filter(|_| model.seat() == Some(seat))
+                .map(|row| (target, seat, row));
             Some(Ok(model.stamp(Run { x, landed })))
         });
         let open = self.note.read().seat().is_some();
@@ -733,7 +790,7 @@ fn before_grapheme(text: &str, at: usize) -> usize {
     use unicode_segmentation::UnicodeSegmentation as _;
     slice(text, 0..at)
         .grapheme_indices(true)
-        .last()
+        .next_back()
         .map_or(0, |(start, _)| start)
 }
 
@@ -753,7 +810,9 @@ fn after_grapheme(text: &str, at: usize) -> usize {
 fn blank_line_at(source: &str, at: usize, x: Pixels, window: &Window) -> usize {
     let at = floor_boundary(source, at);
     let start = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
-    let end = source[start..].find(['\r', '\n']).map_or(source.len(), |found| start + found);
+    let end = source[start..]
+        .find(['\r', '\n'])
+        .map_or(source.len(), |found| start + found);
     start + blank_line_at_from(source, start, end, x, window)
 }
 
@@ -837,7 +896,9 @@ fn closest_on_row(
 ) -> (usize, bool) {
     let start_point = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row, 0));
     let start = point_byte(text, start_point.line, start_point.col);
-    let line_end = text[start..].find('\n').map_or(text.len(), |newline| start + newline);
+    let line_end = text[start..]
+        .find('\n')
+        .map_or(text.len(), |newline| start + newline);
     let line_end = if text[start..line_end].ends_with('\r') {
         line_end - 1
     } else {
@@ -871,13 +932,24 @@ fn closest_on_row(
     for (at, bounds) in &glyphs {
         let left = bounds.left() - origin;
         if left >= x {
-            return (if left - x < x - before.1 { *at } else { before.0 }, false);
+            return (
+                if left - x < x - before.1 {
+                    *at
+                } else {
+                    before.0
+                },
+                false,
+            );
         }
         before = (*at, left);
     }
     if end - start == 1 {
         let width = glyphs[0].1.right() - origin;
-        return if x > width / 2.0 { (end, wrapped) } else { (start, false) };
+        return if x > width / 2.0 {
+            (end, wrapped)
+        } else {
+            (start, false)
+        };
     }
     (end, wrapped)
 }
@@ -1012,7 +1084,9 @@ fn keys(frame: Div, state: &Entity<NoteState>, links: Links) -> Div {
             return;
         }
         if action.secondary {
-            state.update(cx, |state, cx| state.follow_link_at_caret(&links, window, cx));
+            state.update(cx, |state, cx| {
+                state.follow_link_at_caret(&links, window, cx)
+            });
             cx.stop_propagation();
         } else {
             state.update(cx, |state, cx| state.key(Key::Native, window, cx));
@@ -1065,7 +1139,13 @@ impl NoteHandle {
 
     /// The caller's words and their load (the draft's generation), now rather than at the next
     /// draw: the same write the editor makes when it is drawn with them (`NoteEditor::load`).
-    pub fn follow(&self, words: impl Into<SharedString>, load: u64, window: &mut Window, cx: &mut App) {
+    pub fn follow(
+        &self,
+        words: impl Into<SharedString>,
+        load: u64,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let words = words.into();
         self.0
             .update(cx, |state, cx| state.follow(&words, load, window, cx));

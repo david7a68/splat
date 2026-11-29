@@ -262,10 +262,8 @@ impl Note {
             }
         };
         let range = selection.range();
-        let selection = ViewSelection::of(
-            place(range.start)..place(range.end),
-            selection.reversed(),
-        );
+        let selection =
+            ViewSelection::of(place(range.start)..place(range.end), selection.reversed());
         self.take_text(&around, selection, window, cx);
     }
 

@@ -4920,7 +4920,12 @@ mod tests {
             "{}Typed, not saved.\n",
             sessions.draft.as_ref().unwrap().body
         );
-        let _ = sessions.draft.as_mut().unwrap().body.own(|body| body.replace(dirty.clone()));
+        let _ = sessions
+            .draft
+            .as_mut()
+            .unwrap()
+            .body
+            .own(|body| body.replace(dirty.clone()));
         sessions.draft.as_mut().unwrap().edited();
         let renamed = dir.path().join("Renamed road.md");
         fs::rename(&b_note.path, &renamed).unwrap();
