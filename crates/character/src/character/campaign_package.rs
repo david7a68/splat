@@ -1684,24 +1684,39 @@ fn plan_moves(
     }
     // The sheets that must follow a key: cached ones that carry it and have a file now. A
     // sheet with no file is not saved, which would make one.
-    let follow = |key: &str| -> Vec<&EntitySnapshot> {
+    // A sheet whose file uses an old place owes a save too, also when its newer cached record
+    // no longer carries the key: its save drops the reference or follows the route.
+    let follow = |proposal: &Proposal| -> Vec<&EntitySnapshot> {
+        let olds: Vec<Uuid> = match &proposal.op {
+            Op::ToPackage { from, .. } => from.iter().map(|held| held.id).collect(),
+            Op::ToCampaign { from, .. } => vec![from.id],
+            Op::Forget { .. } | Op::Finish => Vec::new(),
+        };
         records
             .iter()
             .filter(|record| {
-                entries
+                let Some(file) = entries
                     .iter()
-                    .any(|entry| entry.id == record.definition.splat_id)
-                    && record.content_notes().map_or(true, |notes| {
-                        notes
-                            .iter()
-                            .any(|note| note.sources.iter().any(|source| source == key))
-                    })
+                    .find(|entry| entry.id == record.definition.splat_id)
+                else {
+                    return false;
+                };
+                let carries = record.content_notes().map_or(true, |notes| {
+                    notes
+                        .iter()
+                        .any(|note| note.sources.contains(&proposal.key))
+                });
+                let uses_old = crate::content::required_references(file)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|reference| matches!(reference, Reference::Id(id) if olds.contains(id)));
+                carries || uses_old
             })
             .collect()
     };
     let all: BTreeMap<usize, Vec<&EntitySnapshot>> = moves
         .iter()
-        .map(|&at| (at, follow(&reviewed[at].key)))
+        .map(|&at| (at, follow(&reviewed[at])))
         .collect();
     let mut refused: BTreeMap<usize, String> = BTreeMap::new();
     loop {
@@ -2818,6 +2833,51 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+
+        // R14: the cache given to Apply has dropped the item, but the sheet's file still uses
+        // the package note. That sheet owes a save too, and its save drops the reference.
+        let campaign = tempfile::tempdir().unwrap();
+        let record = with_words();
+        record
+            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        let mut dropped = record.clone();
+        dropped.inventory.clear();
+        let records = [dropped];
+        let proposals = check(campaign.path(), &none(), &records).unwrap();
+        assert_eq!(proposals[0].change, Move::ToCampaign);
+        assert!(sheet_requires(&records[0], campaign.path(), WAND));
+        let blocked = block_path_record(campaign.path(), &records[0]);
+        let applied = apply(campaign.path(), &none(), &records, &proposals);
+        assert!(
+            matches!(
+                &outcomes(&applied, &proposals)[0],
+                Outcome::Unfinished {
+                    left: Left::Sheets(_),
+                    ..
+                }
+            ),
+            "{applied:?}"
+        );
+        assert_eq!(
+            Manifest::read(campaign.path()).unwrap().moves[IDENTITY].owed,
+            [records[0].definition.splat_id],
+            "the sheet that uses the old place owes a save"
+        );
+        assert!(
+            !sheet_requires(&records[0], campaign.path(), WAND),
+            "its save dropped the reference"
+        );
+        fs::remove_dir_all(&blocked).unwrap();
+    }
+
+    /// Whether the sheet's file requires this id, by its parsed references.
+    fn sheet_requires(record: &EntitySnapshot, campaign: &Path, id: Uuid) -> bool {
+        let text = fs::read_to_string(record.campaign_path(campaign)).unwrap();
+        let entry = Entry::parse("sheet.md", &text).unwrap();
+        crate::content::required_references(&entry)
+            .unwrap()
+            .contains(&Reference::Id(id))
     }
 
     #[test]
