@@ -152,17 +152,37 @@ note by its words: the source text of an item or spell must end with them, and a
 must be in the character's species note, or in exactly one other note. Words never move
 anything by themselves. `campaign_package::apply` carries out the ticked changes:
 
-- **To a package**: the note gets the ID, the route changes, and each sheet saves again. A
-  campaign package note goes to an archive once a move leaves no sheet using it.
-- **Back to the campaign package**: the route changes, and each sheet saves again. The package
-  note keeps its ID and data, because other campaigns can use them. Another package that lists
-  the ID stays a choice, so the check offers it.
-- **Remove**: no entry refers to the definition. The route goes, and any note goes to an archive.
+- **To a package**: the note gets the ID, the route changes, and each sheet that carries the
+  definition saves again. The campaign package note goes to an archive once no sheet uses it.
+- **Back to the campaign package**: the route changes, and each sheet that carries it saves
+  again. The package note keeps its ID and data, because other campaigns can use them. Another
+  package that lists the ID stays a choice, so the check offers it.
+- **Remove**: no entry refers to the definition. The note goes to an archive, then the route
+  goes. A removal names one file by its path and ID: two notes with the same ID block it.
 
-Nothing leaves until every sheet has saved, so a failed apply can run again. A note that Splat
-cannot read blocks removals, because it may use anything. A package whose manifest is not the one
-registered takes no routes or writes, and a route's note takes no writes while the campaign does
-not select it. A partial selection counts the entries that its chosen entries require. One save
+Apply is one recoverable operation. **Plan**: a fresh check under the save lock, and a dry run of
+every sheet save against the new routes; a choice that changed since the review is stale, and a
+sheet that cannot save refuses its moves, before any write. **Commit**: one guarded replace of
+`Package.md` writes the new routes and a record of each move (`splat_import_moves`: the old
+route, the old note, and the sheets that still owe a save). **Finish**: each sheet that owes a
+save saves (any later save of that sheet also pays), the old note goes to its archive, and the
+record goes. A failure or a crash after the commit leaves the record, and every later check
+shows one row, "finish its move", for it and nothing else for what it names. A removal that
+stopped half way leaves a `.md.splat-retiring` file, which the check also offers to finish.
+One move takes every campaign note that holds its ID, and each old note's route goes only when
+that note went to its archive. A move whose package note is not available when it finishes (its
+package is not enabled, the note is gone from it, or two files there have its ID) ends, but keeps
+its old notes; the next check offers the move back and the removal. While a note cannot be read,
+moves and finishes that may touch it are blocked. Recovery touches no file outside the campaign
+package, and none through a linked folder. Apply saves the sheets that carry a moved definition
+or still use its old place. Those saves write only the package notes of its moves and leave
+former copies for the next refresh. The result says, for each choice, what happened: moved,
+removed, stale, unfinished or not done.
+
+A note that Splat cannot read blocks removals, because it may use anything. A package whose
+manifest is not the one registered takes no routes or writes, and a route's note takes no writes
+while the campaign does not select it. A save does not overwrite a note of another ID at a new
+note's path: it stops with a conflict, and Replace archives that note first. A partial selection counts the entries that its chosen entries require. One save
 at a time reads and replaces the manifest, within the app.
 
 To map a definition that the check cannot suggest, add its ID to the right note by hand. An ID on

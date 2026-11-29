@@ -637,9 +637,8 @@ fn packages_review_and_apply() {
         "a refused Apply changes nothing"
     );
     shell.click("Old Rod (item): remove; no current entry uses it");
-    // Re-check 3: a copy of Old Rod (the same UUID) gives a second row with the same key. The
-    // label counts the keys Apply sends, as egui's set did: one change; unticking either row
-    // unticks the key, and ticking it again gives one change again.
+    // Issue 953: a copy of Old Rod (the same UUID) makes its removal name two files, so the one
+    // row is blocked until the DM keeps one, and Apply has nothing to do.
     let copy = active.path.join("Campaign Package/Items/Old Rod copy.md");
     std::fs::copy(active.path.join(OLD), &copy).unwrap();
     shell.update(|root, _, _| {
@@ -650,20 +649,23 @@ fn packages_review_and_apply() {
     let (rows, apply, refusal) = review(&mut shell);
     assert_eq!(
         rows.iter()
-            .filter(|(words, blocked, _)| words.starts_with("Old Rod") && blocked.is_none())
-            .count(),
-        2,
-        "two rows for one key"
+            .filter(|(words, _, _)| words.starts_with("Old Rod"))
+            .map(|(_, blocked, chosen)| (blocked.clone(), *chosen))
+            .collect::<Vec<_>>(),
+        [(
+            Some(
+                "2 notes have this identity: Campaign Package/Items/Old Rod copy.md, \
+                 Campaign Package/Items/Old Rod.md. Keep one."
+                    .to_owned()
+            ),
+            false
+        )],
+        "one row for one identity, blocked"
     );
-    assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
-    shell.click("Old Rod (item): remove; no current entry uses it");
-    let (_, apply, refusal) = review(&mut shell);
     assert_eq!(
         (apply.as_str(), refusal),
         ("Apply changes", Some("Tick a change to apply it."))
     );
-    shell.click("Old Rod (item): remove; no current entry uses it");
-    assert_eq!(review(&mut shell).1, "Apply 1 change");
     std::fs::remove_file(&copy).unwrap();
     shell.update(|root, _, _| {
         let crate::gui::SplatRoot { app, ctx, .. } = root;
@@ -690,47 +692,59 @@ fn packages_review_and_apply() {
     );
     shell.click("Discard");
     assert_eq!(review(&mut shell).2, None);
-    let footer = |shell: &mut Shell| {
+    let toned = |shell: &mut Shell| {
         shell.read(|root| {
             let active = root.app.campaigns.active_campaign().expect("a campaign");
             root.app
                 .campaign_content
                 .footer_lines(&root.app.campaigns, &active, &|_| false)
                 .into_iter()
-                .map(|line| line.words)
+                .map(|line| (line.tone, line.words))
                 .collect::<Vec<_>>()
         })
     };
-    // A failed Apply (egui-main campaign_content.rs:1108, 1129): the campaign package's
-    // manifest breaks after the review. The error is the newest answer, in the system's words,
-    // and stays on screen; the page is not read again, so the review is as it was and no file
-    // changed.
+    let footer = |shell: &mut Shell| {
+        toned(shell)
+            .into_iter()
+            .map(|(_, words)| words)
+            .collect::<Vec<_>>()
+    };
+    // A failed Apply: the campaign package's manifest breaks after the review. Apply reports
+    // the choice as not done, in the system's words; the report is a kept page result, so it
+    // stays through the reload the page asks for, and no file changed.
     let manifest = active.path.join("Campaign Package/Package.md");
     let kept_manifest = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
-    let before = review(&mut shell).0;
     shell.click("Apply 1 change");
     checked(&mut shell);
-    let answer = shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned));
-    let answer = answer.expect("the Apply's error is the newest answer");
+    content_loaded(&mut shell);
     shell.frame_cost(3);
+    let lines = toned(&mut shell);
+    let (tone, failed) = lines
+        .iter()
+        .find(|(_, words)| words.starts_with("Old Rod was not changed: "))
+        .cloned()
+        .expect("the footer says the choice was not done");
+    // R11: nothing was applied, so no success line stands over it: a warning alone.
+    assert_eq!(tone, crate::design::Tone::Warning, "{lines:?}");
     assert!(
-        footer(&mut shell)
-            .iter()
-            .any(|words| words.contains(answer.trim_end_matches('.'))),
-        "the error stays in the footer after the next frames: {:?}",
-        footer(&mut shell)
+        !lines.iter().any(|(_, words)| words.contains("applied.")),
+        "{lines:?}"
     );
     assert!(
-        !shell.read(|root| root.app.campaign_content.loading()),
-        "no reload"
+        shown(&mut shell, &failed),
+        "the report is drawn after the reload: {failed}"
     );
-    assert_eq!(review(&mut shell).0, before, "the review is unchanged");
     assert!(
         active.path.join(OLD).exists(),
         "the failed Apply changed no file"
     );
     std::fs::write(&manifest, &kept_manifest).unwrap();
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
     // Apply: the old note goes to its archive, the footer says so, and the blocked change stays.
     shell.click("Apply 1 change");
     checked(&mut shell);
@@ -760,12 +774,158 @@ fn packages_review_and_apply() {
         "{words:?}"
     );
     assert!(
-        !words
-            .iter()
-            .any(|words| words.contains(answer.trim_end_matches('.'))),
-        "a newer act ends the failed answer"
+        !words.iter().any(|words| words == &failed),
+        "a newer report ends the failed one"
     );
     shell.capture("campaign-content__20-package-change-applied__1200x800");
+    // Issue 953: a move that an Apply committed and did not finish is a row of its own, read
+    // from the record in the manifest. One waits only for its clean-up; one waits for a sheet
+    // that has no saved D&D Beyond data, so it is blocked.
+    const GONE: &str = "Campaign Package/Items/Gone Rod.md";
+    const ASH: &str = "Characters/Ash.md";
+    std::fs::write(
+        active.path.join(GONE),
+        generated_note(GONE, uuid::Uuid::from_u128(0x9a1), "Gone Rod", personal),
+    )
+    .unwrap();
+    std::fs::create_dir_all(active.path.join("Characters")).unwrap();
+    std::fs::write(
+        active.path.join(ASH),
+        generated_note(ASH, uuid::Uuid::from_u128(0xa5), "Ash", personal),
+    )
+    .unwrap();
+    let journal = format!(
+        "splat_import_routes:\n  moved:\n    name: Moved Rod\n    kind: item\n    id: {}\n  waiting:\n    name: Waiting Rod\n    kind: item\n    id: {}\nsplat_import_moves:\n  moved:\n    from:\n    - route: moved\n      entry: {}\n      note: {GONE}\n  waiting:\n    from:\n    - route: waiting\n      entry: {}\n    owed:\n    - {}\n",
+        uuid::Uuid::from_u128(0x9a2),
+        uuid::Uuid::from_u128(0x9b2),
+        uuid::Uuid::from_u128(0x9a1),
+        uuid::Uuid::from_u128(0x9b1),
+        uuid::Uuid::from_u128(0xa5),
+    );
+    std::fs::write(
+        &manifest,
+        splat::content::formats::fixture(
+            "Campaign Package/Package.md",
+            &format!(
+                "splat_id: {}\nsplat_kind: package\nsplat_name: Campaign package\nsplat_namespace: campaign\n{journal}",
+                uuid::Uuid::from_u128(0x5e1f)
+            ),
+            "",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    let (rows, apply, refusal) = review(&mut shell);
+    const FINISH: &str = "Moved Rod (item): finish its move";
+    const WAITING: &str = "Waiting Rod (item): finish its move; Ash must be saved again";
+    assert_eq!(
+        rows.iter()
+            .filter(|(words, ..)| words.contains("finish its move"))
+            .cloned()
+            .collect::<Vec<_>>(),
+        [
+            (FINISH.to_owned(), None, true),
+            (
+                WAITING.to_owned(),
+                Some("Ash has no saved D&D Beyond data. Read the sheet first.".to_owned()),
+                false
+            ),
+        ]
+    );
+    assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
+    assert!(shell.bounds(FINISH).is_some(), "the Finish row has its box");
+    assert!(
+        shell.bounds(WAITING).is_none()
+            && shown(
+                &mut shell,
+                &format!(
+                    "{WAITING}. Not available: Ash has no saved D&D Beyond data. Read the sheet first."
+                )
+            ),
+        "the blocked Finish row shows its reason and has no box"
+    );
+    shell.capture("campaign-content__21-package-finish-rows__1200x800");
+    // Apply on the Finish row finishes it: the old note goes to its archive and the record goes.
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    content_loaded(&mut shell);
+    assert!(!active.path.join(GONE).exists());
+    assert!(
+        active
+            .path
+            .join("Campaign Package/Items/Gone Rod.md.splat-archive")
+            .exists()
+    );
+    let (rows, ..) = review(&mut shell);
+    assert!(
+        rows.iter().any(|(words, ..)| words == WAITING)
+            && !rows.iter().any(|(words, ..)| words == FINISH),
+        "only the blocked Finish row stays: {rows:?}"
+    );
+    assert!(
+        footer(&mut shell)
+            .iter()
+            .any(|words| words == "1 change applied. The old note is archived beside its path."),
+        "{:?}",
+        footer(&mut shell)
+    );
+    // A mixed report: each kind of outcome in its words, drawn, and kept through the reload.
+    {
+        use splat::character::campaign_package::{Applied, Left, Line, Move, Outcome, Proposal};
+        let line = |name: &str, outcome: Outcome| Line {
+            proposal: Proposal::for_tests("key", name, "item", Move::Forget, None),
+            outcome,
+        };
+        let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+        held.finish_with(Applied {
+            lines: vec![
+                line("Orb", Outcome::Removed { archived: None }),
+                line("Cup", Outcome::Stale),
+                line(
+                    "Staff",
+                    Outcome::Unfinished {
+                        left: Left::Sheets(vec!["Ash".into()]),
+                        error: "Could not save campaign copy.".into(),
+                    },
+                ),
+                line(
+                    "Wand",
+                    Outcome::NotDone {
+                        reason: "Another note is at Rod.md.".into(),
+                        added: None,
+                        archived: None,
+                    },
+                ),
+            ],
+        });
+        checked(&mut shell);
+        content_loaded(&mut shell);
+        shell.frame_cost(3);
+        // R11: the kept line says what was applied; a warning under it says the rest.
+        let done = "1 change applied.";
+        let mixed = "Staff moved, but Ash must be saved again: Could not save campaign copy. \
+                     The changes list keeps it until it is finished. \
+                     1 change changed after the review and was not applied. \
+                     Wand was not changed: Another note is at Rod.md.";
+        let lines = toned(&mut shell);
+        let at = |words: &str| lines.iter().position(|(_, said)| said == words);
+        assert!(at(done).is_some() && at(mixed).is_some(), "{lines:?}");
+        assert_eq!(lines[at(done).unwrap()].0, crate::design::Tone::Success);
+        assert_eq!(lines[at(mixed).unwrap()].0, crate::design::Tone::Warning);
+        assert!(
+            shown(&mut shell, done) && shown(&mut shell, mixed),
+            "both are drawn"
+        );
+        shell.capture("campaign-content__22-package-apply-report__1200x800");
+    }
+    // The journal goes, so the review below holds the Spare Rods and Kept Rod only.
+    std::fs::write(&manifest, &kept_manifest).unwrap();
+    std::fs::remove_file(active.path.join(ASH)).unwrap();
     // Review finding 7: a long review is worded once, not on each redraw, and builds only the
     // rows in view; a tick words it again and changes the count.
     for at in 0..16 {
@@ -802,6 +962,42 @@ fn packages_review_and_apply() {
     shell.click("Spare Rod 00 (item): remove; no current entry uses it");
     assert_eq!(review(&mut shell).1, "Apply 15 changes");
     assert_eq!(wordings(), worded + 1, "the tick words the rows once");
+    // R12: a long report is worded once, when it comes in; redraws word nothing.
+    {
+        use splat::character::campaign_package::{Applied, Line, Move, Outcome, Proposal};
+        let report = Applied {
+            lines: (0..40)
+                .map(|at| Line {
+                    proposal: Proposal::for_tests(
+                        &format!("key {at}"),
+                        &format!("Spare Rod {at:02}"),
+                        "item",
+                        Move::Forget,
+                        None,
+                    ),
+                    outcome: Outcome::NotDone {
+                        reason: "It has personal notes.".into(),
+                        added: None,
+                        archived: None,
+                    },
+                })
+                .chain([Line {
+                    proposal: Proposal::for_tests("key", "Orb", "item", Move::Forget, None),
+                    outcome: Outcome::Removed { archived: None },
+                }])
+                .collect(),
+        };
+        let reports = || crate::campaign_content::APPLIED_WORDINGS.with(std::cell::Cell::get);
+        let before = reports();
+        shell.update(move |root, _, _| root.app.campaign_content.show_applied(report));
+        assert_eq!(
+            reports(),
+            before + 1,
+            "the report is worded when it comes in"
+        );
+        shell.frame_cost(5);
+        assert_eq!(reports(), before + 1, "quiet frames word no report");
+    }
     // Review finding 4: with nothing unsaved, a close during an Apply waits for its writes,
     // then the window closes.
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
@@ -816,6 +1012,11 @@ fn packages_review_and_apply() {
         shell.idle_until_closed(std::time::Duration::from_secs(1)),
         "the waiting close goes on after the worker ends"
     );
+}
+
+/// Whether the last frame laid out these words in view, whole.
+fn shown(shell: &mut Shell, words: &str) -> bool {
+    shell.texts().iter().any(|(text, _)| text == words)
 }
 
 fn active_id(root: &crate::gui::SplatRoot) -> uuid::Uuid {

@@ -262,12 +262,14 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     let campaigns = Campaigns::at(temp.path().join("settings.json"));
     let mut content = CampaignContent::default();
     assert_eq!(content.review_detail(), None);
-    let proposal = |key: &str, blocked: Option<&str>| Proposal {
-        key: key.into(),
-        name: "Witch Bolt".into(),
-        kind: "spell".into(),
-        change: Move::ToPackage("Player's Handbook".into()),
-        blocked: blocked.map(str::to_owned),
+    let proposal = |key: &str, blocked: Option<&str>| {
+        Proposal::for_tests(
+            key,
+            "Witch Bolt",
+            "spell",
+            Move::ToPackage("Player's Handbook".into()),
+            blocked,
+        )
     };
     finished(
         &mut content,
@@ -924,21 +926,113 @@ fn finding_a_package_rejects_another_packages_folder() {
 pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     observe_switch: impl FnOnce(CampaignContent) -> CampaignContent,
 ) {
+    use splat::character::campaign_package::Line;
     let mut content = CampaignContent::default();
+    let line = |name: &str, outcome: Outcome| Line {
+        proposal: Proposal::for_tests("key", name, "item", Move::Forget, None),
+        outcome,
+    };
+    let archive = std::path::PathBuf::from("/c/Campaign Package/Items/Rod.md.splat-archive");
+    let report = Applied {
+        lines: vec![
+            line(
+                "Rod",
+                Outcome::Moved {
+                    archived: vec![archive.clone()],
+                    kept: None,
+                },
+            ),
+            // Two removals of one file share its one archive: one archive in the words.
+            line(
+                "Orb",
+                Outcome::Removed {
+                    archived: Some(archive.clone()),
+                },
+            ),
+            line(
+                "Lamp",
+                Outcome::Moved {
+                    archived: Vec::new(),
+                    kept: Some("Ash still uses it.".into()),
+                },
+            ),
+            line(
+                "Staff",
+                Outcome::Unfinished {
+                    left: Left::Sheets(vec!["Ash".into(), "Birch".into()]),
+                    error: "Birch: Could not save campaign copy.".into(),
+                },
+            ),
+            line(
+                "Bell",
+                Outcome::Unfinished {
+                    left: Left::CleanUp,
+                    error: "Bell 1234.md changed during the save".into(),
+                },
+            ),
+            line("Stray", Outcome::Stale),
+            line("Cup", Outcome::Stale),
+            line(
+                "Wand",
+                Outcome::NotDone {
+                    reason: "Another note is at Rod.md.".into(),
+                    added: Some("/p/Items/Staff.md".into()),
+                    archived: Some(archive),
+                },
+            ),
+        ],
+    };
     finished(
         &mut content,
         Checked {
-            applied: Some(Ok(2)),
+            applied: Some(Ok(report.clone())),
             proposals: Ok(Vec::new()),
         },
     );
     assert!(content.refresh_pending);
     assert_eq!(content.review_detail(), None);
     let applied = kinds_and(&content, Uuid::nil(), |payload| match payload {
-        Payload::Applied(count) => Some(*count),
+        Payload::Applied(applied) => Some(applied.applied.clone()),
         _ => None,
     });
-    assert!(applied_words(applied[0]).as_str().starts_with("2 changes"));
+    assert_eq!(applied, std::slice::from_ref(&report));
+    let words = |applied: &Applied| {
+        let (done, left) = applied_words(applied);
+        (
+            done.map(|done| done.as_str().to_owned()),
+            left.map(|left| left.as_str().to_owned()),
+        )
+    };
+    // What was applied, and apart from it, each outcome that was not, in one order. Only a
+    // move or a removal counts, and the archives are counted by their paths.
+    assert_eq!(
+        words(&report),
+        (
+            Some("3 changes applied. The old note is archived beside its path.".to_owned()),
+            Some(
+                "Lamp moved. Its old note stays: Ash still uses it. \
+                 Staff moved, but Ash and Birch must be saved again: Birch: Could not save campaign copy. \
+                 The changes list keeps it until it is finished. \
+                 Bell moved, but its move is not finished: Bell 1234.md changed during the save. \
+                 The changes list keeps it until it is finished. \
+                 2 changes changed after the review and were not applied. \
+                 Wand was not changed: Another note is at Rod.md. \
+                 Staff.md took its D&D Beyond data. \
+                 Its note is archived at Rod.md.splat-archive."
+                    .to_owned()
+            )
+        )
+    );
+    let stale = Applied {
+        lines: vec![line("Cup", Outcome::Stale)],
+    };
+    assert_eq!(
+        words(&stale),
+        (
+            None,
+            Some("1 change changed after the review and was not applied.".to_owned())
+        )
+    );
     finished(
         &mut content,
         Checked {
@@ -1019,12 +1113,14 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     // B's check completes while the page holds A; the DM returns to A, whose own check then
     // fails: A never shows B's proposals (the check's stored data ends with its campaign).
-    let witch = || Proposal {
-        key: "witch-bolt".into(),
-        name: "Witch Bolt".into(),
-        kind: "spell".into(),
-        change: Move::ToPackage("Player's Handbook".into()),
-        blocked: None,
+    let witch = || {
+        Proposal::for_tests(
+            "witch-bolt",
+            "Witch Bolt",
+            "spell",
+            Move::ToPackage("Player's Handbook".into()),
+            None,
+        )
     };
     finished_in(
         &mut content,
@@ -1053,6 +1149,31 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     assert!(
         content.reconcile.proposals.is_empty() && content.review_detail().is_none(),
         "A shows B's proposals after its own check failed"
+    );
+    // R13: an Apply's report is its campaign's. It stays while A is open (its own reload keeps
+    // it, in the page tests), and leaving A ends it, also on a hidden page's ticks: back in A,
+    // the old report does not come back.
+    content.active = Some(first.clone());
+    content.set_check_owner(Some(first.id));
+    finished_in(
+        &mut content,
+        Checked {
+            applied: Some(Ok(report.clone())),
+            proposals: Ok(Vec::new()),
+        },
+        Some(first.id),
+    );
+    let has_report = |content: &CampaignContent| applied_of(&content.results, first.id).is_some();
+    assert!(has_report(&content));
+    content.forget_discards_of_other_campaigns(Some(&first));
+    assert!(has_report(&content), "A keeps its report while A is open");
+    for _ in 0..3 {
+        content.forget_discards_of_other_campaigns(Some(&second));
+    }
+    content.forget_discards_of_other_campaigns(Some(&first));
+    assert!(
+        !has_report(&content),
+        "A's report came back after A -> B -> A"
     );
     // An Apply runs in A: the campaign switch is refused with its reason, a campaign change
     // does not cancel it, and its failure answers in A when it completes.
