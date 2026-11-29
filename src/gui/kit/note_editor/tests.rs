@@ -514,6 +514,28 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         "A, B and C are open: {open:?}"
     );
     pair.same_keys(&mut shell, NOTE, a..c, &[Type("x")]);
+    // Up from inside a line into a wrapped paragraph above lands on its last row at the
+    // caret's x: the column is placed again from the wider seat's own layout.
+    let words = "A paragraph long enough to wrap over several rows of the note editor, so that its last row starts well after its first word and ends short.\n- an item below it\n";
+    let at = words.find("an item").unwrap() + 1;
+    pair.reset(&mut shell, Which::Note, words, at..at, false);
+    let caret = |shell: &mut Shell| {
+        let note = pair.note.clone();
+        shell
+            .update(move |_, _, cx| note.caret_bounds(cx))
+            .expect("the caret is drawn")
+    };
+    let before = caret(&mut shell);
+    shell.press("up");
+    let after = caret(&mut shell);
+    assert!(
+        pair.state(&mut shell, Which::Note).1.end <= words.find('\n').unwrap(),
+        "Up went into the paragraph"
+    );
+    assert!(
+        (f32::from(after.left()) - f32::from(before.left())).abs() < 12.0,
+        "Up kept the caret's x: {before:?} then {after:?}"
+    );
 }
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
