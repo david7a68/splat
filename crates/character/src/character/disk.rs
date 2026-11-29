@@ -115,6 +115,25 @@ mod tests {
         "fs::hard_link(",
     ];
 
+    /// The campaign package writer reads the campaign's notes in one place (`Notes::read`),
+    /// so a negative fact can come only from a complete read. Two other readers read other
+    /// facts (`Destinations::owner`, `indexed`). A new reader fails this test.
+    #[test]
+    fn one_reader_of_the_campaigns_notes() {
+        let source = include_str!("campaign_package.rs");
+        let code = source
+            .split("\n#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap_or(source);
+        for (call, allowed) in [("read_directory(", 3), ("required_references(", 1)] {
+            assert_eq!(
+                code.matches(call).count(),
+                allowed,
+                "campaign_package.rs calls `{call}` outside `Notes::read`: ask `Notes`"
+            );
+        }
+    }
+
     #[test]
     fn every_write_passes_a_fault_point() {
         for (name, source) in [

@@ -221,9 +221,10 @@ impl EntitySnapshot {
         .map(drop)
     }
     /// Whether this sheet can be saved against `manifest`, a manifest that is not on disk yet:
-    /// every read and refusal of a save, and no write. The caller holds the save lock.
+    /// every read and refusal of a save, and no write.
     pub(super) fn can_follow(
         &self,
+        saving: &campaign_package::Saving,
         campaign: &Path,
         destinations: &Destinations,
         manifest: &campaign_package::Manifest,
@@ -232,8 +233,14 @@ impl EntitySnapshot {
         if !campaign.is_absolute() || !campaign.is_dir() {
             return Err("Campaign folder is unavailable; character copy was not saved.".into());
         }
-        self.plan(campaign, destinations, OnEdits::Stop, Some(manifest))
-            .map(drop)
+        self.plan(
+            saving,
+            campaign,
+            destinations,
+            OnEdits::Stop,
+            Some(manifest),
+        )
+        .map(drop)
     }
     fn publish_in(
         &self,
@@ -248,9 +255,9 @@ impl EntitySnapshot {
         }
         let mut archived = Vec::new();
         for _ in 0..ATTEMPTS {
-            let _saving = campaign_package::saving();
-            let plan = self.plan(campaign, destinations, on_edits, None)?;
-            if self.write(campaign, plan, scope, &mut archived)? {
+            let saving = campaign_package::saving();
+            let plan = self.plan(&saving, campaign, destinations, on_edits, None)?;
+            if self.write(&saving, campaign, plan, scope, &mut archived)? {
                 return Ok(archived);
             }
         }
@@ -259,6 +266,7 @@ impl EntitySnapshot {
     /// Every read and every refusal of a save. `planned` stands for the manifest on disk.
     fn plan(
         &self,
+        saving: &campaign_package::Saving,
         campaign: &Path,
         destinations: &Destinations,
         on_edits: OnEdits,
@@ -266,8 +274,13 @@ impl EntitySnapshot {
     ) -> Result<Plan, CampaignCopyError> {
         let root = campaign.join("Characters").join("D&D Beyond");
         let mut staged = Vec::new();
-        let routed =
-            campaign_package::route(campaign, destinations, self.content_notes()?, planned)?;
+        let routed = campaign_package::route(
+            saving,
+            campaign,
+            destinations,
+            self.content_notes()?,
+            planned,
+        )?;
         let character_path = self.current_campaign_path(campaign)?;
         for (path, markdown) in &routed.notes {
             let mut path = path.clone();
@@ -325,6 +338,7 @@ impl EntitySnapshot {
     /// nothing the plan read still holds.
     fn write(
         &self,
+        saving: &campaign_package::Saving,
         campaign: &Path,
         plan: Plan,
         scope: Scope<'_>,
@@ -426,7 +440,7 @@ impl EntitySnapshot {
         // A save after an Apply's commit pays what this sheet owes its moves. A failure here
         // does not fail the save: the record stays, and the next save pays.
         if routed.owing.contains(&self.definition.splat_id) {
-            let _ = campaign_package::followed(campaign, self.definition.splat_id);
+            let _ = campaign_package::followed(saving, campaign, self.definition.splat_id);
         }
         Ok(true)
     }
@@ -713,9 +727,15 @@ mod tests {
     }
     fn routed_notes(record: &EntitySnapshot, campaign: &Path) -> Vec<(PathBuf, String)> {
         let notes = record.content_notes().unwrap();
-        campaign_package::route(campaign, &Destinations::default(), notes, None)
-            .unwrap()
-            .notes
+        campaign_package::route(
+            &campaign_package::saving(),
+            campaign,
+            &Destinations::default(),
+            notes,
+            None,
+        )
+        .unwrap()
+        .notes
     }
     fn dependency_path(record: &EntitySnapshot, campaign: &Path) -> PathBuf {
         routed_notes(record, campaign).remove(0).0

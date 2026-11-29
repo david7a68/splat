@@ -282,6 +282,46 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         },
     );
     assert_eq!(content.review_detail().as_deref(), Some("2 to review"));
+    // T2 (#968): a route that cannot be checked while a note cannot be read is its own row,
+    // with its reason and no box.
+    finished(
+        &mut content,
+        Checked {
+            applied: None,
+            proposals: Ok(vec![Proposal::for_tests(
+                "c",
+                "Wand",
+                "item",
+                Move::Unknown,
+                Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
+            )]),
+        },
+    );
+    let Some(view::Review::List { rows, .. }) = content.review() else {
+        panic!("the review lists the row");
+    };
+    assert_eq!(
+        (
+            rows.rows[0].words.as_str(),
+            rows.rows[0].blocked.as_deref(),
+            rows.rows[0].chosen
+        ),
+        (
+            "Wand (item): cannot be checked",
+            Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
+            false
+        )
+    );
+    finished(
+        &mut content,
+        Checked {
+            applied: None,
+            proposals: Ok(vec![
+                proposal("a", None),
+                proposal("b", Some("It has personal notes.")),
+            ]),
+        },
+    );
     assert!(content.reconcile.pending.is_none());
     assert!(!content.refresh_pending);
     // Reading the page starts nothing. Only the DM's click applies a change.
