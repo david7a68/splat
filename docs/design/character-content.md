@@ -117,8 +117,18 @@ bindings keep character-specific casting details.
 
 `Campaign Package/Package.md` is a package manifest in the campaign's folder. Its
 `splat_import_routes` records where each definition lives. Definitions with no package note
-live under `Campaign Package/{Items,Spells,Rules}/`. The catalogue lists this package, and its
-entries are private to the campaign.
+live under `Campaign Package/{Items,Spells,Rules}/`, and a campaign route stores its note's path
+(`path`), so one id has one file whatever name a sheet gives it. A route to a package stores the
+package and the note's link. The catalogue lists this package, and its entries are private to
+the campaign.
+
+Saved formats advance once (`AGENTS.md`). `splat_import_form: 2` is the current form. A
+manifest of the older form (no `splat_import_form`, no campaign route `path`, no record `keys`)
+is converted in place the first time it is read: each campaign route gets the path of the note
+with its id (the path its name gives when that note is there, else the first in path order, or
+the path its name gives when no note has the id), and each record its key. Nothing else in the
+file changes, and no other file. It needs every note to parse: until then the manifest stays as
+it is, and the error names the file.
 
 A package note says which D&D Beyond definitions it holds:
 
@@ -169,8 +179,11 @@ save saves (any later save of that sheet also pays), the old note goes to its ar
 record goes. A failure or a crash after the commit leaves the record, and every later check
 shows one row, "finish its move", for it and nothing else for what it names. A removal that
 stopped half way leaves a `.md.splat-retiring` file, which the check also offers to finish.
-One move takes every campaign note that holds its ID, and each old note's route goes only when
-that note went to its archive. A move whose package note is not available when it finishes (its
+A move takes a whole note: every campaign note joined to it through shared source IDs or one
+id, with all their IDs, goes to one package note as one row, one commit and one record (its
+`keys`). When the IDs are listed on more than one package note, the row is blocked and names
+them all. A package note that goes away is one row back for all its keys, which get one id and
+one path. Each old note's route goes only when that note went to its archive. A move whose package note is not available when it finishes (its
 package is not enabled, the note is gone from it, or two files there have its ID) ends, but keeps
 its old notes; the next check offers the move back and the removal. A note that Splat cannot
 parse is an ordinary state, but it may use anything, or be any note or sheet: while one does
