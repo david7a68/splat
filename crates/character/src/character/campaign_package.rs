@@ -1058,50 +1058,6 @@ struct Busy {
     paths: BTreeSet<PathBuf>,
 }
 
-/// Why the first of these subjects cannot be checked now, if one cannot.
-fn blocked_by(notes: &Notes, subjects: &[Subject]) -> Option<String> {
-    subjects.iter().find_map(|subject| {
-        notes
-            .about(subject)
-            .err()
-            .map(|unreadable| unreadable.words())
-    })
-}
-/// The subject of a route's note: the note itself when it was read, else what the route
-/// stores of it.
-fn note_subject(notes: &Notes, route: &Route, id: Uuid) -> Subject {
-    notes
-        .here(id)
-        .map_or_else(|| Subject::of_route(route, id), Subject::of_entry)
-}
-/// The subject of an old place of a record: its note when it was read, else its path and its
-/// route's name.
-fn old_subject(notes: &Notes, manifest: &Manifest, old: &Old) -> Subject {
-    notes.here(old.id).map_or_else(
-        || {
-            Subject::of_old(
-                old.id,
-                old.note.as_deref(),
-                manifest
-                    .routes
-                    .get(&old.key)
-                    .map(|route| route.name.as_str()),
-            )
-        },
-        Subject::of_entry,
-    )
-}
-/// The subject of the note a move back writes: the campaign package note of its new id.
-fn new_note_subject(route: &Route, id: Uuid) -> Subject {
-    Subject::of_route(
-        &Route {
-            package: None,
-            ..route.clone()
-        },
-        id,
-    )
-}
-
 /// `check` on a manifest already read.
 fn check_with(
     saving: &Saving,
@@ -1118,12 +1074,12 @@ fn check_with(
     if let Some(error) = notes.reference_error() {
         return Err(error.to_owned());
     }
-    // A note that cannot be parsed may use only the ids its text holds: each row asks of its
-    // own ids (`Notes::about`).
     let cached: BTreeSet<Uuid> = records
         .iter()
         .map(|record| record.definition.splat_id)
         .collect();
+    // A note that cannot be read may use anything: no negative fact is known while one does.
+    let unreadable = notes.complete().err().map(|unreadable| unreadable.words());
     let words = source_words(records);
     let mut proposals = Vec::new();
     // 1. Each record: one Finish row, and nothing else for what it names.
@@ -1160,11 +1116,7 @@ fn check_with(
                 }
                 // Unknown is not absent: an unreadable note may be this sheet.
                 None => {
-                    let record = records
-                        .iter()
-                        .find(|record| record.definition.splat_id == *id);
-                    if let Err(unreadable) = notes.about(&Subject::of_sheet(campaign, *id, record))
-                    {
+                    if let Err(unreadable) = notes.complete() {
                         let name = sheet_name(notes.entries(), records, *id);
                         blocked = blocked.or_else(|| Some(unreadable.sheet(&name)));
                         waiting.push(name);
@@ -1220,11 +1172,11 @@ fn check_with(
             None => notes.seen_one(route.id),
             Some(_) => (None, None),
         };
-        // Unused only when no unreadable file can hold its id. While one can, a route that no
-        // note read uses is offered for removal, blocked with that file.
-        let about = notes.about(&note_subject(&notes, route, route.id));
+        // Unused only by a complete read. While a file cannot be read, a route that no note read
+        // uses is offered for removal, blocked with that file.
+        let about = notes.complete();
         let unused = match &about {
-            Ok(about) => matches!(about.unused(), Ok(true)),
+            Ok(complete) => matches!(complete.unused(route.id), Ok(true)),
             Err(_) => using.is_empty(),
         };
         let unreadable = about.as_ref().err().map(Unreadable::words);
@@ -1319,15 +1271,7 @@ fn check_with(
         } else if route.package.is_some() && !destinations.holds(route) {
             // A note that cannot be read may be a sheet that uses it.
             let to_id = campaign_entry_id(owner, key);
-            let reason = blocker(using, &cached).or_else(|| {
-                blocked_by(
-                    &notes,
-                    &[
-                        note_subject(&notes, route, route.id),
-                        new_note_subject(route, to_id),
-                    ],
-                )
-            });
+            let reason = blocker(using, &cached).or_else(|| unreadable.clone());
             proposals.push(proposal(
                 key,
                 Move::ToCampaign,
@@ -1392,13 +1336,7 @@ fn check_with(
                         }
                         None
                     })
-                    .or_else(|| {
-                        let olds: Vec<Subject> = list
-                            .iter()
-                            .map(|holder| note_subject(&notes, holder.route, holder.held.id))
-                            .collect();
-                        blocked_by(&notes, &olds)
-                    });
+                    .or_else(|| unreadable.clone());
                 proposals.push(proposal(
                     Move::ToPackage(label(shared, found)),
                     reason,
@@ -1440,8 +1378,8 @@ fn check_with(
             && !routed.contains(&entry.id)
             && !busy.ids.contains(&entry.id)
             && !busy.notes.contains(&entry.path)
-            && match notes.about(&Subject::of_entry(entry)) {
-                Ok(about) => matches!(about.unused(), Ok(true)),
+            && match notes.complete() {
+                Ok(complete) => matches!(complete.unused(entry.id), Ok(true)),
                 Err(_) => notes.users_seen(entry.id).is_empty(),
             }
     }) {
@@ -1461,7 +1399,7 @@ fn check_with(
                         .map(|outside| outside.words())
                 })
                 .or_else(|| kept_note(campaign, note))
-                .or_else(|| blocked_by(&notes, &[Subject::of_entry(note)])),
+                .or_else(|| unreadable.clone()),
             op: Op::Forget {
                 route: None,
                 note: Some(NoteFile::of(note)),
@@ -1872,17 +1810,14 @@ fn plan_moves(
     mut moves: Vec<usize>,
 ) -> Result<Planned, String> {
     let notes = Notes::read(campaign)?;
-    // The fresh check blocks a move while a note that cannot be parsed holds one of its ids;
-    // this read must agree, move by move (below).
+    // The fresh check blocks a move while a note cannot be read; this read must agree.
+    let complete = notes.complete().map_err(|unreadable| unreadable.words())?;
     let entries = notes.entries();
     // The sheets that must follow a key: cached ones that carry it and have a file now. A
     // sheet with no file is not saved, which would make one.
     // A sheet whose file uses an old place owes a save too, also when its newer cached record
     // no longer carries the key: its save drops the reference or follows the route.
-    // Unknown is not absent: a cached sheet that carries the key, whose file is not read while
-    // an unreadable file may be it, refuses the move with that file's name.
-    let mut unknown: BTreeMap<usize, String> = BTreeMap::new();
-    let mut follow = |at: usize, proposal: &Proposal| -> Vec<&EntitySnapshot> {
+    let follow = |proposal: &Proposal| -> Vec<&EntitySnapshot> {
         let olds: Vec<Uuid> = match &proposal.op {
             Op::ToPackage { from, .. } => from.iter().map(|held| held.id).collect(),
             Op::ToCampaign { from, .. } => vec![from.id],
@@ -1897,15 +1832,9 @@ fn plan_moves(
                         .any(|note| note.sources.contains(&proposal.key))
                 });
                 let id = record.definition.splat_id;
+                // The read is complete: a sheet with no file read has none.
                 let Some(file) = notes.here(id) else {
-                    if carries
-                        && let Err(unreadable) =
-                            notes.about(&Subject::of_sheet(campaign, id, Some(record)))
-                    {
-                        unknown
-                            .entry(at)
-                            .or_insert_with(|| unreadable.sheet(&record.definition.splat_name));
-                    }
+                    debug_assert!(complete.absent(id));
                     return false;
                 };
                 let uses_old = notes.requires_any(file, &olds);
@@ -1915,7 +1844,7 @@ fn plan_moves(
     };
     let all: BTreeMap<usize, Vec<&EntitySnapshot>> = moves
         .iter()
-        .map(|&at| (at, follow(at, &reviewed[at])))
+        .map(|&at| (at, follow(&reviewed[at])))
         .collect();
     let mut refused: BTreeMap<usize, String> = BTreeMap::new();
     loop {
@@ -1926,29 +1855,6 @@ fn plan_moves(
         for &at in &moves {
             let proposal = &reviewed[at];
             let key = &proposal.key;
-            // Each old place, and the note a move back writes, asked by its subject.
-            let subjects: Vec<Subject> = match &proposal.op {
-                Op::ToPackage { from, .. } => from
-                    .iter()
-                    .map(|held| match manifest.routes.get(&held.key) {
-                        Some(route) => note_subject(&notes, route, held.id),
-                        None => Subject::of_old(held.id, None, Some(&proposal.name)),
-                    })
-                    .collect(),
-                Op::ToCampaign { from, to_id } => match manifest.routes.get(&from.key) {
-                    Some(route) => vec![
-                        note_subject(&notes, route, from.id),
-                        new_note_subject(route, *to_id),
-                    ],
-                    None => vec![Subject::of_old(from.id, None, Some(&proposal.name))],
-                },
-                Op::Forget { .. } | Op::Finish | Op::Unknown => Vec::new(),
-            };
-            if let Some(words) = blocked_by(&notes, &subjects).or_else(|| unknown.get(&at).cloned())
-            {
-                failed.insert(at, words);
-                continue;
-            }
             let owed: Vec<Uuid> = all[&at]
                 .iter()
                 .map(|record| record.definition.splat_id)
@@ -2161,16 +2067,13 @@ fn finish(
                     .map_err(|error| error.to_string()),
             }
         } else {
-            let record = records
-                .iter()
-                .find(|record| record.definition.splat_id == id);
-            match notes.about(&Subject::of_sheet(campaign, id, record)) {
+            match notes.complete() {
                 // Unknown is not absent: an unreadable note may be this sheet. It is neither
                 // saved, which could make a second file, nor paid.
                 Err(unreadable) => Err(unreadable.sheet(&name)),
                 // The sheet's file is gone: nothing is left to follow.
-                Ok(about) => {
-                    debug_assert!(about.absent());
+                Ok(complete) => {
+                    debug_assert!(complete.absent(id));
                     followed(&saving(), campaign, id)
                 }
             }
@@ -2211,8 +2114,8 @@ fn clean_up(
         Ok(notes) => notes,
         Err(error) => return all(&error),
     };
-    // Nothing goes while the references cannot all be read: a note may still need it. A file
-    // that cannot be parsed keeps each old note whose id its text holds, below.
+    // Nothing goes while the references cannot all be read: a note may still need it. While a
+    // file cannot be parsed, each old note stays, below.
     let mut cleaned = Vec::new();
     for key in keys {
         let Some(moving) = manifest.moves.get(key).cloned() else {
@@ -2302,42 +2205,43 @@ fn clean_up(
                             "Its record names a path outside the campaign package.".to_owned()
                         });
                     }
-                    Ok(note) => match notes
-                        .about(&old_subject(&notes, &manifest, old))
-                        .and_then(|about| about.users())
-                    {
-                        Err(unreadable) => {
-                            kept.get_or_insert_with(|| unreadable.words());
-                        }
-                        Ok(users) if !users.is_empty() => {
-                            kept.get_or_insert_with(|| format!("{} still uses it.", users[0].name));
-                        }
-                        Ok(_) => {
-                            match retire(&note, old.id) {
-                                Ok(Retired::Archived(archive)) => {
-                                    archived.push(archive);
-                                    left_its_path = true;
-                                }
-                                Ok(Retired::Kept(reason)) => {
-                                    kept.get_or_insert(reason);
-                                }
-                                // Archived before: an earlier finish got this far.
-                                Ok(Retired::Gone) => left_its_path = true,
-                                Err(error) => {
-                                    failure = Some(error);
-                                    break;
+                    Ok(note) => {
+                        match notes.complete().and_then(|complete| complete.users(old.id)) {
+                            Err(unreadable) => {
+                                kept.get_or_insert_with(|| unreadable.words());
+                            }
+                            Ok(users) if !users.is_empty() => {
+                                kept.get_or_insert_with(|| {
+                                    format!("{} still uses it.", users[0].name)
+                                });
+                            }
+                            Ok(_) => {
+                                match retire(&note, old.id) {
+                                    Ok(Retired::Archived(archive)) => {
+                                        archived.push(archive);
+                                        left_its_path = true;
+                                    }
+                                    Ok(Retired::Kept(reason)) => {
+                                        kept.get_or_insert(reason);
+                                    }
+                                    // Archived before: an earlier finish got this far.
+                                    Ok(Retired::Gone) => left_its_path = true,
+                                    Err(error) => {
+                                        failure = Some(error);
+                                        break;
+                                    }
                                 }
                             }
                         }
-                    },
+                    }
                 }
             }
             if left_its_path
                 && old.key != *key
                 && matches!(
                     notes
-                        .about(&old_subject(&notes, &manifest, old))
-                        .and_then(|about| about.unused()),
+                        .complete()
+                        .and_then(|complete| complete.unused(old.id)),
                     Ok(true)
                 )
                 && manifest
@@ -2424,25 +2328,15 @@ fn remove(
             });
             continue;
         }
-        // Each id of the row is asked on its own: an unreadable file stops only a row whose id
-        // its text holds.
-        let mut subjects: Vec<Subject> = route
+        // Nothing goes while a note cannot be read: it may use anything.
+        let ids: Vec<Uuid> = route
             .iter()
-            .map(|held| match manifest.routes.get(&held.key) {
-                Some(now) => note_subject(&notes, now, held.id),
-                None => Subject::of_old(held.id, None, Some(&proposal.name)),
-            })
+            .map(|held| held.id)
+            .chain(note.iter().map(|note| note.id))
             .collect();
-        subjects.extend(note.iter().map(|note| {
-            notes.here(note.id).map_or_else(
-                || Subject::of_old(note.id, Some(&note.path), Some(&proposal.name)),
-                Subject::of_entry,
-            )
-        }));
-        let unused: Result<Vec<bool>, Unreadable> = subjects
-            .iter()
-            .map(|subject| notes.about(subject).and_then(|about| about.unused()))
-            .collect();
+        let unused: Result<Vec<bool>, Unreadable> = notes
+            .complete()
+            .and_then(|complete| ids.iter().map(|id| complete.unused(*id)).collect());
         let unused = match unused {
             Ok(unused) => unused,
             Err(unreadable) => {
@@ -2727,12 +2621,10 @@ mod proof {
     /// either in this file's Apply (`Destinations` reads other facts of its own folders).
     ///
     /// A positive fact holds for any read: this note is here, this note requires that id. A
-    /// negative fact is about one id (nothing requires it, no note has it, exactly one note has
-    /// it), and only [`Notes::about`] gives it. A file that Splat cannot parse is an ordinary state:
-    /// it can require an id, or be the note with an id, only when its raw text holds that id. So
-    /// `about(id)` refuses only when an unreadable file's text holds the id, and names that file;
-    /// for every other id the read is as good as complete. A parsed note whose references cannot be
-    /// read stops every "nothing requires it" (R3).
+    /// negative fact (no note has this id, this sheet has no file, nothing requires this id)
+    /// holds only for a complete read, and only [`Notes::complete`] gives it: while any file of
+    /// the campaign cannot be parsed, it refuses and names the first one. A parsed note whose
+    /// references cannot be read stops every "nothing requires it" (R3).
     pub(super) struct Notes {
         entries: Vec<Entry>,
         /// What each entry requires, by its place in `entries`, as far as it could be read.
@@ -2742,16 +2634,15 @@ mod proof {
         /// The places of the entries that require each id (the reverse of `required`), made once
         /// by the read, so that no question walks every note.
         users: BTreeMap<Uuid, Vec<usize>>,
-        /// Each file that could not be parsed: its path, and its raw text in lower case (None when
-        /// even the text cannot be read: it may hold any id).
-        unreadable: Vec<(String, Option<String>)>,
+        /// The first file that could not be parsed.
+        unreadable: Option<String>,
         /// The first note whose references could not all be read.
         references: Option<String>,
     }
-    /// Why a negative fact about an id is not known.
+    /// Why a negative fact is not known.
     #[derive(Clone, Debug)]
     pub(super) enum Unreadable {
-        /// A file that cannot be parsed, whose text holds the id.
+        /// A file that cannot be parsed: it may be any note, and use anything.
         File(String),
         /// A note whose references cannot all be read.
         References(String),
@@ -2802,16 +2693,7 @@ mod proof {
                     }
                 })
                 .collect();
-            let mut unreadable: Vec<(String, Option<String>)> = Vec::new();
-            for error in errors {
-                if unreadable.iter().any(|(path, _)| *path == error.path) {
-                    continue;
-                }
-                let text = fs::read_to_string(campaign.join(&error.path))
-                    .ok()
-                    .map(|text| text.to_lowercase());
-                unreadable.push((error.path, text));
-            }
+            let unreadable = errors.into_iter().next().map(|error| error.path);
             let mut by_id: BTreeMap<Uuid, Vec<usize>> = BTreeMap::new();
             let mut users: BTreeMap<Uuid, Vec<usize>> = BTreeMap::new();
             walked(entries.len());
@@ -2870,145 +2752,37 @@ mod proof {
         pub(super) fn reference_error(&self) -> Option<&str> {
             self.references.as_deref()
         }
-        /// The negative facts about `id`, unless a file that cannot be parsed holds it in its text
-        /// (with hyphens or without, in any case): then that file is named.
-        pub(super) fn about(&self, subject: &Subject) -> Result<About<'_>, Unreadable> {
-            let holder = self.unreadable.iter().find(|(path, text)| {
-                subject.paths.contains(path)
-                    || text.as_ref().is_none_or(|text| {
-                        subject
-                            .words
-                            .iter()
-                            .any(|word| text.contains(word.as_str()))
-                    })
-            });
-            match holder {
-                Some((path, _)) => Err(Unreadable::File(path.clone())),
-                None => Ok(About {
-                    notes: self,
-                    id: subject.id,
-                }),
+        /// The negative facts, when every file was read. A failed reference scan of a parsed
+        /// note stops only "nothing requires it" (`Complete::users`).
+        pub(super) fn complete(&self) -> Result<Complete<'_>, Unreadable> {
+            match &self.unreadable {
+                Some(path) => Err(Unreadable::File(path.clone())),
+                None => Ok(Complete { notes: self }),
             }
         }
     }
-    /// A thing the writer asks about, and every way a file can point at it: its id (in both
-    /// written forms), the names the content reader resolves to it (its name, file stem, path,
-    /// key and aliases: `formats::resolve_readable`), and the paths its file can have. An
-    /// unreadable file holds the subject when its text holds one of the words or it is at one
-    /// of the paths. A short name can match by chance: that blocks one row too many, and names
-    /// the file, which is the safe side.
-    #[derive(Clone, Debug)]
-    pub(super) struct Subject {
-        id: Uuid,
-        /// Lower case, none empty.
-        words: Vec<String>,
-        /// Inside the campaign, with `/`.
-        paths: Vec<String>,
-    }
-    impl Subject {
-        fn new(id: Uuid, names: Vec<String>, paths: Vec<String>) -> Self {
-            let mut words = vec![id.hyphenated().to_string(), id.simple().to_string()];
-            words.extend(
-                names
-                    .into_iter()
-                    .map(|name| name.trim().to_lowercase())
-                    .filter(|name| !name.is_empty()),
-            );
-            words.sort();
-            words.dedup();
-            Self { id, words, paths }
-        }
-        /// A note that was read: everything the reader resolves to it.
-        pub(super) fn of_entry(entry: &Entry) -> Self {
-            let mut names = vec![
-                entry.name.clone(),
-                entry.path.trim_end_matches(".md").to_owned(),
-            ];
-            names.extend(
-                Path::new(&entry.path)
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned()),
-            );
-            names.extend(entry.key.clone());
-            names.extend(
-                crate::content::formats::aliases(entry)
-                    .into_iter()
-                    .map(str::to_owned),
-            );
-            Self::new(entry.id, names, vec![entry.path.clone()])
-        }
-        /// A note that was not read, known by what its route stores: its name, and for the
-        /// campaign package the path its note has.
-        pub(super) fn of_route(route: &Route, id: Uuid) -> Self {
-            let mut paths = Vec::new();
-            if route.package.is_none() {
-                paths.push(note_path_for(&route.kind, &route.name, id));
-            }
-            let mut names = vec![route.name.clone()];
-            names.extend(
-                paths
-                    .iter()
-                    .map(|path| path.trim_end_matches(".md").to_owned()),
-            );
-            names.extend(paths.iter().filter_map(|path| {
-                Path::new(path)
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-            }));
-            Self::new(id, names, paths)
-        }
-        /// A note known only by an old record: its path, and its route's name when it has one.
-        pub(super) fn of_old(id: Uuid, path: Option<&str>, name: Option<&str>) -> Self {
-            let mut names: Vec<String> = name.map(str::to_owned).into_iter().collect();
-            names.extend(path.map(|path| path.trim_end_matches(".md").to_owned()));
-            names.extend(path.and_then(|path| {
-                Path::new(path)
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-            }));
-            Self::new(id, names, path.map(str::to_owned).into_iter().collect())
-        }
-        /// A sheet: its id, its name when its record is cached, and every path its file can be
-        /// at (its path record, its legacy path, the path its save would use).
-        pub(super) fn of_sheet(campaign: &Path, id: Uuid, record: Option<&EntitySnapshot>) -> Self {
-            match record {
-                Some(record) => Self::new(
-                    id,
-                    vec![record.definition.splat_name.clone()],
-                    record.sheet_paths(campaign),
-                ),
-                None => Self::new(
-                    id,
-                    Vec::new(),
-                    super::super::campaign::sheet_paths_of(campaign, id),
-                ),
-            }
-        }
-    }
-    /// What is known about one id that no unreadable file holds.
+    /// A read of every file of the campaign: only it says what is not there.
     #[derive(Clone, Copy)]
-    pub(super) struct About<'a> {
+    pub(super) struct Complete<'a> {
         notes: &'a Notes,
-        id: Uuid,
     }
-    impl<'a> About<'a> {
+    impl<'a> Complete<'a> {
         /// No note has this id: a sheet with it has no file.
-        pub(super) fn absent(&self) -> bool {
-            self.notes.here(self.id).is_none()
+        pub(super) fn absent(&self, id: Uuid) -> bool {
+            self.notes.here(id).is_none()
         }
         /// Every note that requires this id, when every note's references were read.
-        pub(super) fn users(&self) -> Result<Vec<&'a Entry>, Unreadable> {
+        pub(super) fn users(&self, id: Uuid) -> Result<Vec<&'a Entry>, Unreadable> {
             match &self.notes.references {
                 Some(error) => Err(Unreadable::References(error.clone())),
-                None => Ok(self.notes.users_seen(self.id)),
+                None => Ok(self.notes.users_seen(id)),
             }
         }
         /// Nothing requires this id.
-        pub(super) fn unused(&self) -> Result<bool, Unreadable> {
-            self.users().map(|users| users.is_empty())
+        pub(super) fn unused(&self, id: Uuid) -> Result<bool, Unreadable> {
+            self.users(id).map(|users| users.is_empty())
         }
     }
-    /// Why the first of these ids cannot be checked now, if one cannot.
     /// A note of the campaign package that recovery and removal may touch: a relative path of
     /// normal parts inside the campaign package, of a Markdown note, with no link on the way to it
     /// (the campaign package itself and every folder under it). The content reader does not follow
@@ -3064,7 +2838,7 @@ mod proof {
     }
     pub(super) const OUTSIDE: &str = "It is outside the campaign package.";
 }
-use proof::{Away, Live, Notes, Outside, PackagePath, Subject, Unreadable};
+use proof::{Away, Live, Notes, Outside, PackagePath, Unreadable};
 pub(super) use proof::{Saving, saving};
 
 #[cfg(test)]
@@ -3665,28 +3439,9 @@ mod tests {
         let applied = apply(campaign.path(), &destinations, &[], &proposals);
         assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
         assert!(note.exists());
-        // Its text holds no id of the row any more: the removal runs, though the file still
-        // cannot be parsed (an ordinary state).
-        fs::write(&sheet, "---\nsplat_schema: [\n---\n").unwrap();
-        let proposals = check(campaign.path(), &destinations, &[]).unwrap();
-        assert_eq!(
-            (&proposals[0].change, &proposals[0].blocked),
-            (&Move::Forget, &None)
-        );
-        let applied = apply(campaign.path(), &destinations, &[], &proposals);
-        assert!(
-            matches!(
-                &outcomes(&applied, &proposals)[0],
-                Outcome::Removed { archived: Some(_) }
-            ),
-            "{applied:?}"
-        );
-        assert!(!note.exists());
-
-        // F1: a note that requires the definition by a link to its name, with no id, made
-        // unreadable. The removal of that definition is blocked and names the note; an
-        // unrelated removal runs; after the note is repaired its link still opens the
-        // definition.
+        // A note that requires the definition by a link to its name, with no id, made
+        // unreadable. While it cannot be read, no removal runs (it may use anything): each
+        // names the note. After the note is repaired its link still opens the definition.
         let campaign = tempfile::tempdir().unwrap();
         let orb = (
             5,
@@ -3722,12 +3477,16 @@ mod tests {
             by_name("Wand").blocked.as_deref(),
             Some(unreadable_words("Custom.md").as_str())
         );
-        assert_eq!(by_name("Orb").blocked, None);
+        assert_eq!(
+            by_name("Orb").blocked.as_deref(),
+            Some(unreadable_words("Custom.md").as_str())
+        );
         let reviewed = [by_name("Wand"), by_name("Orb")];
         let applied = apply(campaign.path(), &none(), &records, &reviewed);
-        let got = outcomes(&applied, &reviewed);
-        assert_eq!(got[0], Outcome::Stale);
-        assert!(matches!(got[1], Outcome::Removed { .. }), "{got:?}");
+        assert_eq!(
+            outcomes(&applied, &reviewed),
+            [Outcome::Stale, Outcome::Stale]
+        );
         assert!(campaign.path().join(&wand.path).exists(), "Wand stays");
         fs::write(
             &custom,
@@ -4015,23 +3774,9 @@ mod tests {
             let keys = [IDENTITY.to_owned()];
             if sheet_goes {
                 fs::remove_file(records[0].campaign_path(campaign.path())).unwrap();
-                // A note that cannot be parsed and does not hold the sheet's id is not the
-                // sheet: the row waits for nothing.
                 let broken = campaign.path().join("Broken.md");
-                fs::write(&broken, "---\nsplat_schema: [\n---\n").unwrap();
-                let now = check(campaign.path(), &none(), &records).unwrap();
-                assert_eq!(
-                    (now[0].change.clone(), now[0].blocked.as_deref()),
-                    (
-                        Move::Finish {
-                            waiting: Vec::new()
-                        },
-                        None
-                    )
-                );
-                // R5: unknown is not absent. A note that cannot be parsed and holds the sheet's
-                // id may be this sheet: the row is blocked, and a finish neither saves nor pays
-                // it.
+                // R5: unknown is not absent. While a note cannot be parsed it may be this sheet:
+                // the row is blocked, and a finish neither saves nor pays it.
                 fs::write(
                     &broken,
                     format!(
@@ -4239,17 +3984,9 @@ mod tests {
                 (IDENTITY, &to_rod(), &None)
             );
             if then == Then::Plain {
-                // A note that cannot be parsed, and whose text holds no id of the row, does
-                // not block the move.
+                // R5: a note that cannot be read blocks the move, and names the file; the
+                // planner refuses the whole plan on its own read.
                 let broken = campaign.path().join("Broken.md");
-                fs::write(&broken, "---\nsplat_schema: [\n---\n").unwrap();
-                let now = check(campaign.path(), &enabled(&folder), &records).unwrap();
-                assert_eq!(
-                    now.iter().find(|p| p.key == IDENTITY).unwrap().blocked,
-                    None
-                );
-                // One whose text requires an old holder blocks it, and names the file; the
-                // planner refuses the move on its own read.
                 let Op::ToPackage { from, .. } = &proposals[0].op else {
                     unreachable!()
                 };
@@ -4271,17 +4008,18 @@ mod tests {
                     Some(unreadable_words("Broken.md").as_str())
                 );
                 let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
-                let planned = plan_moves(
-                    &saving(),
-                    campaign.path(),
-                    &enabled(&folder),
-                    &records,
-                    &proposals,
-                    &manifest,
-                    vec![0],
-                )
-                .unwrap();
-                assert_eq!(planned.refused, [(0, unreadable_words("Broken.md"))]);
+                assert!(matches!(
+                    plan_moves(
+                        &saving(),
+                        campaign.path(),
+                        &enabled(&folder),
+                        &records,
+                        &proposals,
+                        &manifest,
+                        vec![0],
+                    ),
+                    Err(error) if error == unreadable_words("Broken.md")
+                ));
                 let applied = apply(campaign.path(), &enabled(&folder), &records, &proposals);
                 assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
                 fs::remove_file(&broken).unwrap();
