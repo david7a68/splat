@@ -140,8 +140,8 @@ fn editor(
                     },
                 ))),
             );
-            // The pane's width, styled as the note's source is (egui: the full pane, headings
-            // bold, `{{…}}` muted).
+            // The pane's width, styled as the note's source is (the full pane, headings bold,
+            // `{{…}}` muted).
             div()
                 .key_context("SessionTemplate")
                 .size_full()

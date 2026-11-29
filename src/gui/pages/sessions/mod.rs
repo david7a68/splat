@@ -116,7 +116,7 @@ pub(super) fn page_width(root: &SplatRoot, window: &Window) -> Pixels {
 /// Run `act` with the page's state and what the rest of the app tells it about fights
 /// (`sessions::page::Plan`). `None` without a campaign. A frame calls it from each part that
 /// reads the plan, so the inputs are cheap to make: the saved runs are copied only when their
-/// list or the open run changes (egui made the inputs once a frame).
+/// list or the open run changes.
 pub(super) fn with_plan<R>(
     root: &mut SplatRoot,
     act: impl FnOnce(&mut Sessions, &ProcessingSettings, &mut Book, &Plan<'_>) -> R,

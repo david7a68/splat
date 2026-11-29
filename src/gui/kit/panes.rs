@@ -7,9 +7,8 @@
 //!   has a default width and a range; the last column takes the rest. The widths live in
 //!   gpui-component's `ResizableState`, kept under the columns' id. A column `saved` under its
 //!   id keeps the DM's width after a restart (`kit::edge::ColumnWidths`, `ui_state`). Each
-//!   splitter is a tab stop too (egui's `Column` handle): with the keyboard on it, it shows the
-//!   focus colour, Left and Right move it by `L`, and Home gives the column back its default
-//!   width.
+//!   splitter is a tab stop too: with the keyboard on it, it shows the focus colour, Left and Right
+//!   move it by `L`, and Home gives the column back its default width.
 //!
 //! Keep targets clear of a splitter: a pane's content has `M` padding at its sides.
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, S, SPLITTER_WIDTH, colors};
@@ -487,5 +486,5 @@ impl Splitter {
     }
 }
 
-/// A splitter's key help (egui's description).
+/// A splitter's key help.
 pub const KEY_HELP: &str = "Left and Right move the edge. Home restores the natural width.";

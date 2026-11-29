@@ -5261,10 +5261,9 @@ mod tests {
         );
     }
 
-    /// `Add rewards` and its Undo are note acts (ported from egui's
-    /// `rewards_are_a_note_act_with_their_own_undo`): an edit on disk a moment before stays,
-    /// each add writes its block under `Loot and rewards` and asks the note to show it, and the
-    /// footer's Undo of A takes back A's block alone while B's stays.
+    /// `Add rewards` and its Undo are note acts: an edit on disk a moment before stays, each add
+    /// writes its block under `Loot and rewards` and asks the note to show it, and the footer's
+    /// Undo of A takes back A's block alone while B's stays.
     #[test]
     fn rewards_are_a_note_act_with_their_own_undo() {
         // The run writer is the app's (`src/encounter_run.rs`), reached here through Encounters.

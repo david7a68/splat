@@ -291,7 +291,7 @@ pub(crate) fn render(
             .into_any_element();
     };
     // The room the two columns share is the list's measure and the column's natural width; a
-    // drag wider takes it from the list (egui: `width_within` the content's rect).
+    // drag wider takes it from the list.
     let column = detail_column(page_width);
     let content = page_width.min(LIST_MEASURE + detail_width(page_width));
     let width = column.width(content, cx);

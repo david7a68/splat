@@ -261,7 +261,7 @@ fn library_author() {
     // The menu lists the folders whose names hold the field's words, so the field is emptied
     // first (it starts at the kind's folder).
     std::fs::create_dir_all(package_folder(&mut shell).join("Beasts/Ash")).unwrap();
-    // An editable combo (egui's `folder_field`): its chevron is inside the field's frame.
+    // An editable combo: its chevron is inside the field's frame.
     let field = shell
         .bounds("id:library-new-folder")
         .expect("the Folder field");
@@ -349,8 +349,8 @@ fn library_scope() {
     let mut shell = Shell::new("library-scope", Seed::Campaign);
     library(&mut shell);
     search(&mut shell, "fireball");
-    // The built-in Fireball, by its row's whole name (egui's `click`): the campaign's own
-    // Fireball's row starts with the same words.
+    // The built-in Fireball, by its row's whole name: the campaign's own Fireball's row starts with
+    // the same words.
     shell.click("Fireball · Spell · Level 3");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     assert!(
@@ -821,7 +821,7 @@ fn stat_formats() {
         crate::gui::kit::probe::names()
     );
     let bite = shell.bounds("Bite").expect("Bite is an action tile");
-    // Alone on its line, the tile takes the line (egui's `tile_lines`), not its own 208 px.
+    // Alone on its line, the tile takes the line, not its own 208 px.
     assert!(
         bite.size.width > px(crate::rolls::plain::TILE_WIDTH * 1.5),
         "a lone tile takes its line: {bite:?}"
@@ -917,7 +917,7 @@ fn creature_filter() {
     shell.click("Remove filter Habitat: Underdark");
     assert_eq!(list_heading(&mut shell), (None, 336));
 
-    // The facts open again as the DM left them (egui's menu kept them): Type is open.
+    // The facts open again as the DM left them: Type is open.
     shell.click("Filter creatures");
     assert!(
         shell.bounds("Filter Type: Aberration").is_some(),
@@ -1009,8 +1009,8 @@ fn creature_filter() {
 }
 
 /// Scenario `reader-tables`, step 01: a homebrewer makes a rule in the campaign with New entry,
-/// types a table wider than the reader under its template, saves it and reads it, at each size
-/// (egui's steps). Where it does not fit, the table scrolls sideways and says so.
+/// types a table wider than the reader under its template, saves it and reads it, at each size.
+/// Where it does not fit, the table scrolls sideways and says so.
 #[test]
 fn reader_tables_in_library() {
     const TABLE: &str = "| Level | Proficiency Bonus | Features | Cantrips | Prepared Spells | 1st | 2nd | 3rd | 4th | 5th | 6th | 7th | 8th | 9th |\n\
@@ -1472,9 +1472,9 @@ fn package_rename() {
         names_starting("U")
     );
     shell.capture("package-rename__06-renamed-creature-links-updated__1200x800");
-    // egui's 07: another entry B (Ash Wraith) links Veilglass Lantern, renamed and its link
-    // updated; each offer and result shows only in its own entry's reader, and Undo of A's
-    // update gives A its old link and offer back while B keeps its update.
+    // Step 07: another entry B (Ash Wraith) links Veilglass Lantern, renamed and its link updated;
+    // each offer and result shows only in its own entry's reader, and Undo of A's update gives A
+    // its old link and offer back while B keeps its update.
     let (entries, _) = splat::content::read_directory(&package).unwrap();
     let file_of = |name: &str| {
         package.join(
@@ -1559,7 +1559,7 @@ fn package_rename() {
         reader_shows(&mut shell, offer) && shell.bounds("Update 1 link").is_some(),
         "A's offer comes back"
     );
-    // B's files back, as egui's scenario left them before the folder moved.
+    // B's files back, as they were before the folder moved.
     std::fs::write(&wraith, &wraith_before).unwrap();
     std::fs::write(&lantern_path, &lantern_before).unwrap();
     reload(&mut shell);
@@ -1629,7 +1629,7 @@ fn package_rename() {
     shell.click("Use this folder");
     content_loaded(&mut shell);
     assert!(shell.bounds(undo).is_some());
-    // egui's 11: after the recovery, the reading's link still opens the renamed spell.
+    // Step 11: after the recovery, the reading's link still opens the renamed spell.
     let package = moved;
     library(&mut shell);
     reload(&mut shell);
@@ -1707,7 +1707,7 @@ fn package_delete_entry() {
     shell.capture("package-delete-entry__01-package-entry-before-delete__1200x800");
     std::fs::remove_file(package.join("Creatures/Cinder Wolf.md")).unwrap();
     // The DM deleted the file in a file manager and comes back: the window's focus starts the
-    // files' check (egui's `focus_window(false)`, `focus_window(true)`).
+    // files' check.
     shell.focus_window_again();
     shell.click("id:nav-Encounters");
     for _ in 0..100 {
@@ -1723,8 +1723,8 @@ fn package_delete_entry() {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    // Bridge Ambush is the paused run: its row's Edit (egui: the Edit beside "Bridge Ambush")
-    // opens the encounter in its editor, where the deleted creature's rows say so.
+    // Bridge Ambush is the paused run: its row's Edit (beside "Bridge Ambush") opens the encounter
+    // in its editor, where the deleted creature's rows say so.
     let edit = crate::gui::kit::probe::names()
         .into_iter()
         .find(|name| name.starts_with("id:edit:") && name.contains("Encounter Runs"))
@@ -2169,8 +2169,7 @@ fn open_paused_encounter(shell: &mut Shell) {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    // As egui's `open_saved_encounter`: back to the list, then the encounter's Edit, so the
-    // editor reads the file as it is now.
+    // Back to the list, then the encounter's Edit, so the editor reads the file as it is now.
     if shell.read(|root| root.app.encounters.editor_open()) {
         shell.click("id:encounter-back");
     }
@@ -2674,7 +2673,7 @@ fn share_to_package() {
     // 03: Copy both copies the dependency and points the new rule at the new copy.
     shell.click("Copy both");
     wait_for_copy(&mut shell);
-    // The copy reloads the Library behind the dialog; egui's step waited for a still page.
+    // The copy reloads the Library behind the dialog; the step waits for a still page.
     loaded(&mut shell);
     let package = package_folder(&mut shell);
     let (entries, errors) = splat::content::read_directory(&package).unwrap();
@@ -2804,7 +2803,7 @@ fn book_to_package() {
         "the printed record's HP is not checked"
     );
     // The printed record is near the end of the note: the caret goes to it, and the editor
-    // shows it with its changed HP (egui revealed the passage).
+    // shows it with its changed HP.
     shell.click("Markdown editor");
     let record = "> [!quote]- Printed stat block";
     let at = archived.find(record).expect("the printed record");
@@ -3047,7 +3046,7 @@ fn package_folder_copied() {
     assert!(shell.bounds("Undo package registration").is_some());
     assert!(shell.bounds(crate::library::USE_COPY).is_some());
     assert_eq!(std::fs::read(&file).unwrap(), outside);
-    // With the pointer away, the footer says why at the result's words, as egui's 07 did.
+    // With the pointer away, the footer says why at the result's words.
     assert!(
         reason_at_result(
             &mut shell,
@@ -3257,7 +3256,7 @@ fn package_folder_copied() {
         repairs_shown.1
     );
     shell.capture("package-folder-copied__12-manifest-only-hand-repair-keeps-both-files__1200x800");
-    // egui's 13: choosing the original's row again changes nothing.
+    // Step 13: choosing the original's row again changes nothing.
     search(&mut shell, "Cinder Wolf");
     let original_row = names_starting("Cinder Wolf")
         .into_iter()
@@ -3647,7 +3646,7 @@ fn hover_shows(shell: &mut Shell, target: &str, words: &str) -> bool {
 
 /// The words the Library's reader shows for the built-in entry `name`, one part a line, top to
 /// bottom (`Shell::texts`: seen inside their clip and under no cover; right of the list
-/// column), as egui's `reader_text` read them.
+/// column).
 fn reader_text(shell: &mut Shell, name: &str) -> String {
     reader_words(shell, name)
         .into_iter()
@@ -3679,12 +3678,8 @@ fn reader_words(shell: &mut Shell, name: &str) -> Vec<(String, gpui::Bounds<gpui
         .collect()
 }
 
-/// Built-in entries read as egui's Library reader read them: an item's one identity line before
-/// its rules, a class's and a subclass's features, a creature's one styled stat block, and no
-/// rule anchors (egui's `an_item_has_one_identity_line_with_its_attunement_before_the_rules`,
-/// `a_class_that_grants_its_features_links_to_them_and_its_spell_list`,
-/// `a_subclass_lists_its_features`, `class_reader_is_readable_and_opens_features`,
-/// `creature_read_view_shows_one_styled_stat_block`, `creature_read_view_hides_rule_anchors`).
+/// Built-in entries in the Library reader: an item's one identity line before its rules, a class's
+/// and a subclass's features, a creature's one styled stat block, and no rule anchors.
 #[test]
 fn builtin_reader_text() {
     let mut shell = Shell::with_size(
@@ -3731,7 +3726,7 @@ fn builtin_reader_text() {
     assert!(line(&text, "Rage") < line(&text, "Relentless Rage"));
     assert_eq!(text.matches("Barbarian Features").count(), 1, "{text}");
     assert!(!text.contains("Class table"), "{text}");
-    // The creature at two reader widths, as egui read it at two.
+    // The creature at two reader widths.
     for width in [1200.0, 960.0] {
         let mut shell = Shell::with_size(
             "library-reader-text",

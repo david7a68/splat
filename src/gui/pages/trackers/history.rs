@@ -187,11 +187,10 @@ pub(crate) fn render(
 }
 
 /// The list of `count` rows, each one line of one control's height: the whole list takes its
-/// height, and only `built`, the rows from `first` on, are made, at their places (egui's
-/// `rows_in_view`). As it is laid out, it finds the rows inside the reader's view and one
-/// view's height above and below it; when those change, it keeps them for the next frame and
-/// asks for one. So a long history costs a frame no more than a short one, and a scroll of
-/// less than a view shows rows already built.
+/// height, and only `built`, the rows from `first` on, are made, at their places. As it is laid
+/// out, it finds the rows inside the reader's view and one view's height above and below it; when
+/// those change, it keeps them for the next frame and asks for one. So a long history costs a frame
+/// no more than a short one, and a scroll of less than a view shows rows already built.
 fn rows_in_view(
     count: usize,
     (first, built): (usize, Vec<AnyElement>),

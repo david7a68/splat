@@ -229,7 +229,7 @@ pub(crate) fn render_in(
             div().py(XS).child(
                 kit::Message::new(kit::Tone::Success, done.words.to_string()).action(
                     // The short form shows (`Undo roll`), the whole form is its name (`Undo
-                    // roll 1 travel check`), as egui's result line had them.
+                    // roll 1 travel check`).
                     kit::Button::quiet(part(host, id, "undo"), done.undo.short())
                         .name(done.undo.label())
                         .icon(icons::UNDO)

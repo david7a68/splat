@@ -230,7 +230,7 @@ pub(super) fn entries_column(
                     line.child(
                         div().flex_1().min_w_0().child(
                             // While a search lists the whole scope or About is open, no section
-                            // is chosen: the control says `Section`, faint (egui's name).
+                            // is chosen: the control says `Section`, faint.
                             kit::Dropdown::new("library-section", "Section", labels, chosen)
                                 .placeholder("Section")
                                 .on_select(cx.listener(move |root, at: &usize, _, cx| {

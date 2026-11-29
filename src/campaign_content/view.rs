@@ -118,7 +118,7 @@ pub enum Review {
 pub struct ReviewRows {
     pub rows: Vec<ReviewRow>,
     /// The keys of the ticked changes that can apply: what Apply sends, and what its label
-    /// counts (two rows can share a key, as egui's set did).
+    /// counts (two rows can share a key).
     pub chosen: std::collections::BTreeSet<String>,
 }
 
@@ -692,7 +692,7 @@ impl CampaignContent {
 
     /// The entries of the package on the right that match the search, sorted by name: worked
     /// out once per package, search words and read, so the list builds only the rows it shows
-    /// (`entry_row`), as egui's `show_rows` did.
+    /// (`entry_row`).
     pub fn entry_ids(&mut self) -> std::sync::Arc<Vec<Uuid>> {
         let Some(module) = self.module else {
             return std::sync::Arc::default();
@@ -1100,7 +1100,7 @@ impl CampaignContent {
         };
         Some(Review::List {
             rows,
-            // egui said `Apply ` with no count when nothing was ticked.
+            // With nothing ticked, the button has no count.
             apply: if count == 0 {
                 "Apply changes".to_owned()
             } else {

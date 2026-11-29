@@ -29,8 +29,7 @@ const OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_STRIKETHROUGH)
     .union(Options::ENABLE_WIKILINKS);
 
-/// Where each link that can be followed is in a text, markup included, and where it goes
-/// (egui's `markdown_source::links`).
+/// Where each link that can be followed is in a text, markup included, and where it goes.
 pub(crate) fn links(text: &str) -> Vec<(Range<usize>, LinkTarget)> {
     Parser::new_ext(text, OPTIONS)
         .into_offset_iter()

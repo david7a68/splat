@@ -113,7 +113,7 @@ pub fn tile_row(
             let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
             if let Some(parts) = plain::preview_parts(ctx, entry, &links) {
                 // Each total in Strong with its dice (and a run change) in hover, its name the
-                // Log's words; the natural words in Body (egui's `outcome_line`).
+                // Log's words; the natural words in Body.
                 let mut line = div().flex().flex_row().flex_wrap().items_center().gap(S);
                 for (at, part) in parts.into_iter().enumerate() {
                     if at > 0 {
@@ -129,7 +129,7 @@ pub fn tile_row(
                         (Some(name), Some(hover)) => line.child(kit::target(
                             kit::WithTooltip::with_tooltip(
                                 // The Log's words are the total's accessible name in the
-                                // app, as egui named it.
+                                // app.
                                 div()
                                     .id(ElementId::Name(format!("roll-preview-part-{at}").into()))
                                     .role(gpui::Role::Label)
@@ -163,9 +163,9 @@ fn tile(
     let name = view.name.clone();
     let element = div()
         .id(id)
-        // As egui's `tile_lines`: as many tiles as fit at their width share a line, and a tile
-        // alone on its line takes the line (never wider than the reader measure), so a damage
-        // line does not wrap beside an empty half of the panel.
+        // As many tiles as fit at their width share a line, and a tile alone on its line takes the
+        // line (never wider than the reader measure), so a damage line does not wrap beside an
+        // empty half of the panel.
         .flex_grow(1.0)
         .flex_basis(px(plain::TILE_WIDTH))
         .min_w(px(48.0))

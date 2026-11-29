@@ -139,7 +139,7 @@ fn without_campaign(
 }
 
 /// The reader's words in Lookup: a scroll over them closes the result list, as the DM is reading
-/// the entry now (egui: a vertical scroll over the reader closed it).
+/// the entry now.
 fn scroll_closes_results(body: impl IntoElement, cx: &mut Context<SplatRoot>) -> gpui::Div {
     div()
         .on_scroll(

@@ -202,7 +202,7 @@ pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     super::form::init(cx);
 }
 
-/// The note's column beside the plan, whose edge the DM drags (egui's `NOTE_COLUMN`).
+/// The note's column beside the plan, whose edge the DM drags.
 const NOTE_COLUMN: &str = "session_note_frame";
 /// The note frame's padding and hairline, on both sides.
 fn frame_edges() -> gpui::Pixels {
@@ -214,9 +214,8 @@ fn natural_frame_width() -> gpui::Pixels {
     READER_MEASURE + frame_edges()
 }
 
-/// The note frame's width (egui's `note_frame_width`): the width the DM dragged the note's
-/// column to, else the reader's measure and the frame's edges. Write and Read share it, in
-/// every layout, so a switch moves no line end.
+/// The note frame's width: the width the DM dragged the note's column to, else the reader's measure
+/// and the frame's edges. Write and Read share it, in every layout, so a switch moves no line end.
 pub(super) fn frame_width(cx: &gpui::App) -> gpui::Pixels {
     kit::edge::column_width(NOTE_COLUMN, cx).map_or_else(natural_frame_width, gpui::px)
 }
@@ -227,10 +226,9 @@ pub(super) fn splitter_gutter() -> gpui::Pixels {
     theme::SPLITTER_WIDTH / 2.0
 }
 
-/// The note's column beside the plan (egui's `note_column`): until the DM drags its edge it has
-/// the frame's natural width, and the room beside it stays empty. A drag keeps it at least
-/// `PANEL_MIN_WIDTH`, and it may take the whole room (`page_keeps(0)`). Home on its splitter
-/// gives the natural width back.
+/// The note's column beside the plan: until the DM drags its edge it has the frame's natural width,
+/// and the room beside it stays empty. A drag keeps it at least `PANEL_MIN_WIDTH`, and it may take
+/// the whole room (`page_keeps(0)`). Home on its splitter gives the natural width back.
 pub(super) fn column() -> kit::EdgeColumn {
     kit::EdgeColumn::new(
         NOTE_COLUMN,
@@ -329,7 +327,7 @@ pub(super) fn editor(
         }
     }
     // A place the plan wrote to (rewards under `Loot and rewards`) comes into view, focus or
-    // not, as egui's note jumped to it: the editor brings its caret into view.
+    // not: the editor brings its caret into view.
     if let Some(caret) = root.app.sessions.gv_take_caret_to_show(in_panel) {
         handle.show_words(words.clone(), window, cx);
         handle.set_caret(caret, cx);
@@ -393,8 +391,8 @@ pub(super) fn editor(
         .key_context("SessionNote")
         .relative()
         .size_full()
-        // The page's note frame has the DM's width; the Notes panel's is its own (egui: the
-        // natural measure in the side panel).
+        // The page's note frame has the DM's width; the Notes panel's is its own (the natural
+        // measure in the side panel).
         .max_w(if in_panel {
             natural_frame_width()
         } else {

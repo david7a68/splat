@@ -50,8 +50,8 @@ type InnerEscape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 /// As each frame starts (the root calls it): a layer that stayed open but was not drawn in the
 /// last frame closes. Its trigger left the window (a row a reload removed, a form that closed)
-/// or was scrolled out of its room, and an egui popup closed when its button was not drawn. So
-/// no invisible menu keeps the global keys refused or eats the next press.
+/// or was scrolled out of its room. So no invisible menu keeps the global keys refused or eats the
+/// next press.
 pub fn begin_frame(window: &mut Window, cx: &mut App) {
     let popup = cx.default_global::<OpenPopup>();
     if popup.open.is_some() && !popup.fresh && !popup.drawn {
@@ -65,8 +65,8 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
 }
 
 /// While the open layer `id` draws: what Escape closes inside it first (a filter menu's open
-/// fact, egui's `menu_submenus`). `escape` returns true when it closed one level, and the layer
-/// stays open; false lets the Escape close the layer (`escape_open_popup`).
+/// fact). `escape` returns true when it closed one level, and the layer stays open; false lets the
+/// Escape close the layer (`escape_open_popup`).
 pub fn on_inner_escape(
     id: &ElementId,
     escape: impl Fn(&mut Window, &mut App) -> bool + 'static,
@@ -506,7 +506,7 @@ impl Dropdown {
     }
 
     /// Its words in `Small` (the rail's campaign switcher, two lines of a long name); by
-    /// default they are `Body`, as a text field's are (egui's `value_font`).
+    /// default they are `Body`, as a text field's are.
     pub fn small(mut self) -> Self {
         self.small = true;
         self

@@ -199,13 +199,13 @@ fn folder_field(root: &mut SplatRoot, value: &str, cx: &mut Context<SplatRoot>) 
     )
 }
 
-/// A folder field, egui's `library::folder_field`: an editable combo whose words are the
-/// folder (empty: `Main folder`, its placeholder), with its chevron inside the frame. The
-/// chevron's menu offers `Main folder`, then the folders already there whose names hold the
-/// words. `read` gives the folders (with the root and kind they were read for) unless the kept
-/// ones are for the same root and kind; they are read when the menu opens and kept only while
-/// it stays open, so a folder made meanwhile shows at the next open. One field's menu is open
-/// at a time, and the kept folders are that field's (`State::folders`).
+/// A folder field: an editable combo whose words are the folder (empty: `Main folder`, its
+/// placeholder), with its chevron inside the frame. The chevron's menu offers `Main folder`, then
+/// the folders already there whose names hold the words. `read` gives the folders (with the root
+/// and kind they were read for) unless the kept ones are for the same root and kind; they are read
+/// when the menu opens and kept only while it stays open, so a folder made meanwhile shows at the
+/// next open. One field's menu is open at a time, and the kept folders are that field's
+/// (`State::folders`).
 pub(super) fn folder_combo(
     root: &mut SplatRoot,
     id: &'static str,
@@ -454,7 +454,7 @@ pub(super) fn package_form(
         }
         form = form
             .child(kit::gap(S))
-            // The id is for a bug report, not the DM's choice: closed, as egui's disclosure.
+            // The id is for a bug report, not the DM's choice: it starts closed.
             .child(
                 kit::QuietSection::new("library-copy-technical", "Technical details")
                     .child(kit::text(Type::Small, c.faint, copy.id.clone())),

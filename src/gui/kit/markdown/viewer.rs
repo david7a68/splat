@@ -1,9 +1,8 @@
-//! A figure full size (egui's `art::show_viewer`, `design::popups::image_viewer`): the image over
-//! a rail-coloured backdrop that covers the window, at its own size or shrunk to fit, with
-//! `Close` (`Esc`) above it at the right and its name under it. A press on the image, `Close` or
-//! Escape closes it. Its size comes from the file's header, so the layer does not grow when the
-//! picture arrives. The document that drew the figure owns it (`Prepared::viewing`): the viewer
-//! goes when its reader goes.
+//! A figure full size: the image over a rail-coloured backdrop that covers the window, at its own
+//! size or shrunk to fit, with `Close` (`Esc`) above it at the right and its name under it. A press
+//! on the image, `Close` or Escape closes it. Its size comes from the file's header, so the layer
+//! does not grow when the picture arrives. The document that drew the figure owns it
+//! (`Prepared::viewing`): the viewer goes when its reader goes.
 use crate::gui::icons;
 use crate::gui::theme::{Density, S, Type, XXL, colors};
 use gpui::FocusHandle;

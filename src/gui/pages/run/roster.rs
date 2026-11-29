@@ -19,8 +19,8 @@ use gpui::{
 use splat_party::combat_sync::SyncState;
 use theme::{Density, RunScale, Type, TypeExt, colors};
 
-/// An initiative field's width, as egui's number slot (`L` × 3): a whole total of three
-/// characters (`-12`) with the caret, inside a tight field's padding (`kit::TextField::tight`).
+/// An initiative field's width (`L` × 3): a whole total of three characters (`-12`) with the caret,
+/// inside a tight field's padding (`kit::TextField::tight`).
 pub(super) const INITIATIVE_FIELD: Pixels = px(48.0);
 
 /// A row's place in the turn order.
@@ -130,7 +130,7 @@ enum Act {
     Effect(EffectAct, usize, String),
 }
 
-/// What a press on an effect's count does (`effect_links` in the egui run).
+/// What a press on an effect's count does.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum EffectAct {
     /// `Legendary actions 2 of 3`: one use (at 0, every use back).
@@ -210,7 +210,7 @@ impl Plan {
 }
 
 /// The room kept free under the live roster's rows for a message of up to two lines: its two
-/// Body lines, its margin (`XS`) and the `S` above it, and never less than egui's 44 px.
+/// Body lines, its margin (`XS`) and the `S` above it, and never less than 44 px.
 fn kept_for_message() -> f32 {
     f32::from(Type::Body.line() * 2.0 + theme::S + theme::XS).max(44.0)
 }
@@ -219,9 +219,9 @@ fn kept_for_message() -> f32 {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Spare {
     /// The live roster: spare room goes to the rows, so no gap opens under the list, less the
-    /// room a message of up to two lines under it needs (egui's R6, FK1). `lent` is what a
-    /// message under the list takes now: the rows are fitted as if it were free, so a message
-    /// that comes or goes moves no row while the rows fit.
+    /// room a message of up to two lines under it needs (R6, FK1). `lent` is what a message under
+    /// the list takes now: the rows are fitted as if it were free, so a message that comes or goes
+    /// moves no row while the rows fit.
     ToRows { lent: f32 },
     /// The ended view's final state: rows keep their scale's height, and the loot follows.
     Keep,
@@ -310,10 +310,10 @@ pub(super) fn plan(
     #[cfg(test)]
     PLANS_MADE.with(|made| made.set(made.get() + 1));
     let count = order.len();
-    // egui's R6 (FK1): room for a message of up to two lines (and its margins) stays free under
-    // the rows while every row keeps its scale's height, so such a message comes into kept room:
-    // no row moves and none hides. The scale comes from the room less that while the rows still
-    // fit there at their smallest scale, else from the whole room.
+    // R6 (FK1): room for a message of up to two lines (and its margins) stays free under the rows
+    // while every row keeps its scale's height, so such a message comes into kept room: no row
+    // moves and none hides. The scale comes from the room less that while the rows still fit there
+    // at their smallest scale, else from the whole room.
     let (lent, kept) = match spare {
         Spare::ToRows { lent } => (lent, kept_for_message()),
         Spare::Keep => (0.0, 0.0),
@@ -1214,8 +1214,7 @@ pub(super) fn row(
             cx.notify();
         };
         // The field keeps the column's place, so the name after it does not move; it stays
-        // inside the column, clear of the side's mark (egui: a 44 px field), and is tight, so a
-        // whole total shows.
+        // inside the column, clear of the side's mark, and is tight, so a whole total shows.
         div()
             .relative()
             .w(initiative_width)
@@ -1745,7 +1744,7 @@ fn row_menu(
                 .density(Density::Read)
                 .full_width()
                 .on_click({
-                    // A choice closes the menu, as egui's did.
+                    // A choice closes the menu.
                     let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
                     move |event, window, cx| {
                         kit::menu::close_open_popup(window, cx);

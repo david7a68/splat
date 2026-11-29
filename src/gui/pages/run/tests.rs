@@ -152,7 +152,7 @@ fn encounter_run_live() {
     shell.capture("encounter-run__09-next-turn-by-keyboard__1200x800");
 
     // Correct: the well keeps the DM's words while they type, so a cleared Current HP and a
-    // new number are one step, one Log line and one Undo step, on Enter (egui's stepper).
+    // new number are one step, one Log line and one Undo step, on Enter.
     shell.click("Ember Cultist");
     shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().panel = Panel::Record);
     shell.settle();
@@ -237,7 +237,7 @@ fn encounter_run_setup() {
         shell.click(&format!("Initiative for {name}"));
         shell.type_text(&format!("{}", 10 + at));
     }
-    // Correct: a negative initiative bonus is typed from its sign (egui's signed stepper).
+    // Correct: a negative initiative bonus is typed from its sign.
     let first = players[0].clone();
     shell.update(|root, _, _| {
         let run = root.app.encounters.run_mut().unwrap();
@@ -359,8 +359,8 @@ fn run_strip_on_another_page() {
     const LONG_NAME: &str = "Seraphina Thornwood-Ashgrave of the Ninth Bell";
     let mut shell = Shell::new("run-long-names", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    // As in the egui scenario: Iselle, next up, has a long name and an effect, and the
-    // Library is read before the strip is seen there.
+    // Iselle, next up, has a long name and an effect, and the Library is read before the strip is
+    // seen there.
     shell.update(|root, _, _| {
         root.app
             .encounters
@@ -441,8 +441,7 @@ fn shown(shell: &mut Shell, words: &str) -> bool {
     shell.texts().iter().any(|(text, _)| text == words)
 }
 
-/// The roster row's accessible name (`row_name`: its name, HP, state words and sync state), as
-/// egui's `row_words` read it.
+/// The roster row's accessible name (`row_name`: its name, HP, state words and sync state).
 fn row_words(shell: &mut Shell, name: &str) -> String {
     shell.settle();
     crate::gui::kit::probe::names()
@@ -451,7 +450,7 @@ fn row_words(shell: &mut Shell, name: &str) -> String {
         .unwrap_or_else(|| panic!("no row {name}"))
 }
 
-/// Three reminders on one turn that start with the same words (egui's T20.4, case D).
+/// Three reminders on one turn that start with the same words (T20.4, case D).
 const REMINDERS: [&str; 3] = [
     "Wis save DC 15 (Hold Person) on its turn",
     "Wis save DC 15 (Hold Person) ends 10 rounds",
@@ -548,8 +547,8 @@ fn run_sync_conflict() {
         "Review conflict selects the character"
     );
     shell.capture("run-sync-conflict__04-review-conflict-from-app-close__1200x800");
-    // As in the egui scenario: from another page the strip shows the conflict and its Next
-    // turn still acts, then the DM goes back to the run and opens the conflict on its row.
+    // From another page the strip shows the conflict and its Next turn still acts, then the DM goes
+    // back to the run and opens the conflict on its row.
     let before = current_name(&mut shell);
     shell.update(|root, _, cx| root.show_page(Page::Library, cx));
     // The strip's link (`kit::status_link`) names its words as its target; it stands in view.

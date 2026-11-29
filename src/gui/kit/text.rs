@@ -159,7 +159,7 @@ pub fn one_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
 }
 
 /// A file path on one line, cut at its start (`…/Spells/Fireball 46d7cb49.md`): its end is the
-/// part that tells two files apart, as egui's file line kept it.
+/// part that tells two files apart.
 pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {
     text(ty, color, path)
         .overflow_hidden()
