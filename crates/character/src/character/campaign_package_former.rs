@@ -3,10 +3,9 @@
 //! campaign of the older form is converted the first time its manifest is read. This module
 //! goes when the owner's campaigns are converted.
 //!
-//! The older form had no `splat_import_form`. Its campaign routes had no `path`, and a record of
-//! a move had no `keys`. The conversion gives each campaign route its note's path, gives each
-//! record its key, and writes `splat_import_form: 2`. It changes nothing else in the file, and
-//! no other file.
+//! The older form had no `splat_import_form`, and its campaign routes had no `path`. The
+//! conversion gives each campaign route its note's path and writes `splat_import_form: 2`. It
+//! changes no other field of the file, and no other file.
 use super::*;
 
 /// A route of the older form.
@@ -21,13 +20,6 @@ struct Before {
     sources: Vec<String>,
     #[serde(default)]
     link: Option<String>,
-}
-/// A record of the older form.
-#[derive(Deserialize)]
-struct MovingBefore {
-    from: Vec<Old>,
-    #[serde(default)]
-    owed: Vec<Uuid>,
 }
 
 /// Converts the manifest that holds `text` (the bytes read) in place, under the save lock,
@@ -86,34 +78,13 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
             )
         })
         .collect();
-    let mut changes = vec![
+    let changes = [
         (FORM, Some(serde_yaml_ng::Value::from(FORM_NOW))),
         (
             ROUTES,
             Some(serde_yaml_ng::to_value(&routes).map_err(|e| e.to_string())?),
         ),
     ];
-    if let Some(value) = entry.fields.get(MOVES) {
-        let before: BTreeMap<String, MovingBefore> = serde_yaml_ng::from_value(value.clone())
-            .map_err(|e| format!("Invalid campaign package moves: {e}"))?;
-        let moves: BTreeMap<String, Moving> = before
-            .into_iter()
-            .map(|(key, moving)| {
-                (
-                    key.clone(),
-                    Moving {
-                        keys: vec![key],
-                        from: moving.from,
-                        owed: moving.owed,
-                    },
-                )
-            })
-            .collect();
-        changes.push((
-            MOVES,
-            Some(serde_yaml_ng::to_value(&moves).map_err(|e| e.to_string())?),
-        ));
-    }
     let converted = crate::content::formats::patch_model(text, &changes)?;
     replace(saving, &campaign.join(MANIFEST), Some(text), &converted)
 }
@@ -178,7 +149,7 @@ mod tests {
             }
         );
         assert_eq!(manifest.routes["item:1:8"].sources, ["item:1:8"]);
-        assert_eq!(manifest.moves["item:1:8"].keys, ["item:1:8"]);
+        // The record is as it was.
         assert_eq!(manifest.moves["item:1:8"].owed, [Uuid::from_u128(8)]);
         let after = tree(campaign.path());
         let changed: Vec<&String> = after

@@ -399,8 +399,6 @@ impl Route {
 /// has saved since the commit and the old place is cleaned up (I3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Moving {
-    /// Every key the move took, in order; the record is under the first.
-    keys: Vec<String>,
     /// The old places: every route that held the definition. Two campaign notes (two hash
     /// routes) can hold one D&D Beyond ID, and one move takes both.
     from: Vec<Old>,
@@ -490,23 +488,6 @@ impl Manifest {
     /// field as it is.
     fn routes_text(&self, campaign: Uuid) -> Result<String, String> {
         self.patched(campaign, false)
-    }
-    /// Moves one unit: every key of it goes to the same place (one package note, or one
-    /// campaign note with one path), and one record under its first key names all of them.
-    /// It is the only way a move changes a route.
-    fn move_unit(&mut self, keys: &[String], route: Route, moving: Moving) {
-        for key in keys {
-            self.routes.insert(key.clone(), route.clone());
-        }
-        if let Some(first) = keys.first() {
-            self.moves.insert(
-                first.clone(),
-                Moving {
-                    keys: keys.to_vec(),
-                    ..moving
-                },
-            );
-        }
     }
     fn patched(&self, campaign: Uuid, with_moves: bool) -> Result<String, String> {
         let base = self.previous.clone().unwrap_or_else(|| {
@@ -688,30 +669,26 @@ pub(super) fn route(
             Some(key) => key,
             None if manifest.routes.contains_key(&hash) => hash.clone(),
             None => {
-                // A new route goes to a package note only when every source ID that has a
-                // destination names the same live note (`Destinations::target`); else to the
-                // campaign package, and the check offers or blocks the move.
-                let mut mapped: Vec<(&String, &Shared, &SharedEntry)> = Vec::new();
-                let mut several = false;
-                if !root.join(&note.relative_path).exists() {
-                    for source in &note.sources {
-                        match destinations.mapped(source) {
-                            Found::One(shared, found) => mapped.push((source, shared, found)),
-                            Found::Several(_) => several = true,
-                            Found::None => {}
-                        }
-                    }
-                }
-                let one = mapped.first().filter(|(_, shared, found)| {
-                    !several
-                        && mapped.iter().all(|(_, other, also)| {
-                            other.package.id == shared.package.id && also.id == found.id
-                        })
-                        && destinations.target(shared.package.id, found.id).is_ok()
-                });
-                match one {
-                    Some((_, shared, found)) => {
-                        let route = Route {
+                let mapped = (!root.join(&note.relative_path).exists())
+                    .then(|| {
+                        note.sources
+                            .iter()
+                            .find_map(|source| match destinations.mapped(source) {
+                                // A new route goes to a package note only when it is the one
+                                // (`Destinations::target`); else to the campaign package.
+                                Found::One(shared, found)
+                                    if destinations.target(shared.package.id, found.id).is_ok() =>
+                                {
+                                    Some((source, shared, found))
+                                }
+                                _ => None,
+                            })
+                    })
+                    .flatten();
+                let (key, route) = match mapped {
+                    Some((source, shared, found)) => (
+                        source.clone(),
+                        Route {
                             name: entry.name.clone(),
                             kind: entry.kind.clone(),
                             id: found.id,
@@ -720,16 +697,12 @@ pub(super) fn route(
                                 link: None,
                             },
                             sources: Vec::new(),
-                        };
-                        for (source, ..) in &mapped {
-                            manifest.routes.insert((*source).clone(), route.clone());
-                        }
-                        mapped[0].0.clone()
-                    }
+                        },
+                    ),
                     None => {
                         // The path is set once, from the route's own name.
                         let id = campaign_entry_id(owner, &hash);
-                        manifest.routes.insert(
+                        (
                             hash.clone(),
                             Route {
                                 name: entry.name.clone(),
@@ -740,10 +713,11 @@ pub(super) fn route(
                                 },
                                 sources: Vec::new(),
                             },
-                        );
-                        hash.clone()
+                        )
                     }
-                }
+                };
+                manifest.routes.insert(key.clone(), route);
+                key
             }
         };
         let route = manifest.routes.get_mut(&key).ok_or("Missing route")?;
@@ -1009,19 +983,15 @@ impl Proposal {
 /// What a proposal acts on, as the check found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Op {
-    /// A whole note to one package note: every key of the unit (in order), every campaign
-    /// route of it (in key order), and each one's note (the same order).
+    /// Every route that lists the key, in key order, and each one's note (the same order).
     ToPackage {
-        keys: Vec<String>,
         from: Vec<Held>,
         to: Target,
         notes: Vec<NoteFile>,
     },
-    /// Every key of a package note that does not hold now, back to one campaign note: its id
-    /// and its one path.
+    /// Back to the campaign package: its new id, and its note's path, set once here.
     ToCampaign {
-        keys: Vec<String>,
-        from: Vec<Held>,
+        from: Held,
         to_id: Uuid,
         path: String,
     },
@@ -1177,13 +1147,7 @@ fn check_with(
     let mut busy = Busy::default();
     for (key, moving) in &manifest.moves {
         let route = manifest.routes.get(key);
-        // Every key of the record, and each one's route.
         busy.keys.insert(key.clone());
-        for key in &moving.keys {
-            busy.keys.insert(key.clone());
-            busy.ids
-                .extend(manifest.routes.get(key).map(|route| route.id));
-        }
         busy.ids.extend(route.map(|route| route.id));
         busy.paths
             .extend(route.and_then(|route| live_path(destinations, route)));
@@ -1231,12 +1195,10 @@ fn check_with(
         });
     }
     let owner = destinations.owner(campaign)?;
-    // A move takes a whole note. The campaign routes fall into components: two are one when
-    // they share a source ID that has no route of its own yet, or are routes of one note (one
-    // id). A component's keys are those IDs of all its routes. It is one row: to the one
-    // package note its keys name, or blocked when they name more than one; and its routes have
-    // no rows of their own (one fact, one row). The component is built from the manifest
-    // before any row is decided: every route of it, read or not, used or not.
+    // The holders of each D&D Beyond ID a move can take, from the manifest, before any row is
+    // decided: every route of the campaign package that lists the key, read or not, used or
+    // not. A group that a package can take, and that a holder needs (one is used, or a note
+    // cannot be read), is one shared row, and its holders have no rows of their own.
     struct Holder<'a> {
         held: Held,
         /// Its note, when it was read at the route's path.
@@ -1249,103 +1211,50 @@ fn check_with(
         unused: bool,
     }
     let complete = notes.complete();
-    let locals: Vec<(&String, &Route)> = manifest
-        .routes
-        .iter()
-        .filter(|(key, route)| {
-            route.package().is_none() && !busy.keys.contains(*key) && !busy.ids.contains(&route.id)
-        })
-        .collect();
-    // The keys of a route that a move can take: not the key of a move already made.
-    let eligible = |key: &String, route: &Route| -> Vec<String> {
-        route
-            .sources
-            .iter()
-            .filter(|source| {
-                !((*source != key && manifest.routes.contains_key(*source))
-                    || busy.keys.contains(*source))
-            })
-            .cloned()
-            .collect()
-    };
-    let mut parent: Vec<usize> = (0..locals.len()).collect();
-    fn root(parent: &mut [usize], at: usize) -> usize {
-        let mut at = at;
-        while parent[at] != at {
-            parent[at] = parent[parent[at]];
-            at = parent[at];
+    let mut groups: BTreeMap<&String, Vec<Holder>> = BTreeMap::new();
+    for (key, route) in &manifest.routes {
+        let Some(path) = route.path() else {
+            continue;
+        };
+        if busy.keys.contains(key) || busy.ids.contains(&route.id) {
+            continue;
         }
-        at
-    }
-    {
-        let mut by_key: BTreeMap<String, usize> = BTreeMap::new();
-        let mut by_id: BTreeMap<Uuid, usize> = BTreeMap::new();
-        for (at, (key, route)) in locals.iter().enumerate() {
-            let links = eligible(key, route)
-                .into_iter()
-                .filter_map(|source| by_key.insert(source, at))
-                .chain(by_id.insert(route.id, at))
-                .collect::<Vec<_>>();
-            for other in links {
-                let (a, b) = (root(&mut parent, at), root(&mut parent, other));
-                parent[a] = b;
-            }
+        let using = notes.users_seen(route.id);
+        let (_, several) = notes.seen_one(route.id);
+        let local = notes.here_at(route.id, path);
+        let unused = match &complete {
+            Ok(complete) => matches!(complete.unused(route.id), Ok(true)),
+            Err(_) => using.is_empty(),
+        };
+        let reason = several
+            .or_else(|| local.and_then(|note| kept_note(campaign, note)))
+            .or_else(|| blocker(&using, &cached));
+        let file = NoteFile {
+            path: path.to_owned(),
+            id: route.id,
+        };
+        // The keys it holds that a move can take: not the key of a move already made.
+        for source in route.sources.iter().filter(|source| {
+            !((*source != key && manifest.routes.contains_key(*source))
+                || busy.keys.contains(*source))
+        }) {
+            groups.entry(source).or_default().push(Holder {
+                held: Held {
+                    key: key.clone(),
+                    id: route.id,
+                    package: None,
+                },
+                note: local,
+                file: file.clone(),
+                reason: reason.clone(),
+                route,
+                unused,
+            });
         }
     }
-    let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for at in 0..locals.len() {
-        let top = root(&mut parent, at);
-        components.entry(top).or_default().push(at);
-    }
-    // Each unit with its keys, in the order of its first key.
-    let mut units: Vec<(Vec<String>, &Vec<usize>)> = components
-        .values()
-        .map(|members| {
-            let mut keys: Vec<String> = members
-                .iter()
-                .flat_map(|at| eligible(locals[*at].0, locals[*at].1))
-                .collect();
-            keys.sort();
-            keys.dedup();
-            (keys, members)
-        })
-        .filter(|(keys, _)| !keys.is_empty())
-        .collect();
-    units.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut taken: BTreeSet<String> = BTreeSet::new();
-    for (keys, members) in &units {
-        let list: Vec<Holder> = members
-            .iter()
-            .map(|at| {
-                let (key, route) = locals[*at];
-                let path = route.path().unwrap_or_default();
-                let using = notes.users_seen(route.id);
-                let (_, several) = notes.seen_one(route.id);
-                let local = notes.here_at(route.id, path);
-                let unused = match &complete {
-                    Ok(complete) => matches!(complete.unused(route.id), Ok(true)),
-                    Err(_) => using.is_empty(),
-                };
-                Holder {
-                    held: Held {
-                        key: key.clone(),
-                        id: route.id,
-                        package: None,
-                    },
-                    note: local,
-                    file: NoteFile {
-                        path: path.to_owned(),
-                        id: route.id,
-                    },
-                    reason: several
-                        .or_else(|| local.and_then(|note| kept_note(campaign, note)))
-                        .or_else(|| blocker(&using, &cached)),
-                    route,
-                    unused,
-                }
-            })
-            .collect();
-        // A unit that nothing needs moves nowhere: its routes get their removal rows.
+    // The routes that a shared row takes in: they have no row of their own (one fact, one row).
+    let mut taken: BTreeSet<&String> = BTreeSet::new();
+    for (source, list) in &groups {
         if list.iter().all(|holder| holder.unused) && complete.is_ok() {
             continue;
         }
@@ -1357,81 +1266,45 @@ fn check_with(
             .clone()
             .or_else(|| list.iter().find_map(|holder| holder.reason.clone()));
         let proposal = |change: Move, blocked: Option<String>, to: Target| Proposal {
-            key: keys[0].clone(),
+            key: (*source).clone(),
             name: first.name.clone(),
             kind: first.kind.clone(),
             change,
             blocked,
             op: Op::ToPackage {
-                keys: keys.clone(),
                 from: from.clone(),
                 to,
                 notes: held_notes.clone(),
             },
         };
-        let nowhere = || Target {
-            package: Uuid::nil(),
-            entry: Uuid::nil(),
-            path: PathBuf::new(),
-        };
-        let found: Vec<(&String, Found)> = keys
-            .iter()
-            .map(|key| (key, destination(destinations, key, &first.kind, &words)))
-            .collect();
-        let mut targets: BTreeMap<(Uuid, Uuid), (&Shared, &SharedEntry)> = BTreeMap::new();
-        let mut several = None;
-        for (key, found) in &found {
-            match found {
-                Found::None => {}
-                Found::One(shared, entry) => {
-                    targets.insert((shared.package.id, entry.id), (shared, entry));
-                }
-                Found::Several(names) => {
-                    several.get_or_insert((*key, names.join(", ")));
-                }
-            }
-        }
-        if let Some((key, names)) = several {
-            taken.extend(list.iter().map(|holder| holder.held.key.clone()));
-            proposals.push(proposal(
-                Move::ToPackage(names),
-                held_reason.or_else(|| {
-                    Some(format!(
-                        "More than one note fits. List {key} in {DNDBEYOND_IDS} on the right note only."
-                    ))
-                }),
-                nowhere(),
-            ));
-            continue;
-        }
-        match targets.len() {
-            0 => {}
-            1 => {
-                let (shared, found) = *targets.values().next().unwrap();
+        match destination(destinations, source, &first.kind, &words) {
+            Found::None => {}
+            Found::One(shared, found) => {
                 // A record's move goes there: nothing else may change it until it ends (I4).
                 if busy.ids.contains(&found.id) || busy.paths.contains(&found.path) {
                     continue;
                 }
-                taken.extend(list.iter().map(|holder| holder.held.key.clone()));
+                taken.extend(list.iter().map(|holder| &holder.held.key));
                 let live = destinations.target(shared.package.id, found.id);
                 let reason = held_reason
                     .or_else(|| live.as_ref().err().map(|away| away.words(&found.name)))
                     .or_else(|| {
                         let live = live.as_ref().ok()?;
-                        // Every holder's definition goes into the one note, with every key.
+                        // Every holder's definition goes into the one note.
                         let mut write: Option<SharedWrite> = None;
-                        for holder in &list {
+                        for holder in list {
                             let generated =
                                 holder.note.and_then(|note| generated_entry(campaign, note));
+                            let ids = std::slice::from_ref(*source);
                             let change = match &write {
                                 Some(earlier) => package_change(
                                     live,
                                     &earlier.previous,
                                     &earlier.text,
                                     generated.as_ref(),
-                                    keys,
+                                    ids,
                                 ),
-                                None => package_write(live, generated.as_ref(), keys),
+                                None => package_write(live, generated.as_ref(), ids),
                             };
                             match change {
                                 Err(reason) => return Some(reason),
@@ -1451,72 +1324,25 @@ fn check_with(
                     },
                 ));
             }
-            _ => {
-                taken.extend(list.iter().map(|holder| holder.held.key.clone()));
-                let labels: Vec<String> = targets
-                    .values()
-                    .map(|(shared, found)| label(shared, found))
-                    .collect();
-                let labels = labels.join(", ");
+            Found::Several(names) => {
+                taken.extend(list.iter().map(|holder| &holder.held.key));
                 proposals.push(proposal(
-                    Move::ToPackage(labels.clone()),
+                    Move::ToPackage(names.join(", ")),
                     held_reason.or_else(|| {
                         Some(format!(
-                            "Its IDs are listed on more than one note: {labels}. List them on one note."
+                            "More than one note fits. List {source} in {DNDBEYOND_IDS} on the right note only."
                         ))
                     }),
-                    nowhere(),
+                    Target {
+                        package: Uuid::nil(),
+                        entry: Uuid::nil(),
+                        path: PathBuf::new(),
+                    },
                 ));
             }
         }
     }
-    // Back to the campaign package: one row per package note that does not hold now, for all
-    // the keys that point at it. Its new campaign id comes from the first key in order.
-    let mut away: BTreeMap<(Uuid, Uuid), Vec<(&String, &Route)>> = BTreeMap::new();
-    for (key, route) in &manifest.routes {
-        if let Some(package) = route.package()
-            && !busy.keys.contains(key)
-            && !busy.ids.contains(&route.id)
-            && !destinations.holds(route)
-            // A route that nothing uses gets its removal row.
-            && !match &complete {
-                Ok(complete) => matches!(complete.unused(route.id), Ok(true)),
-                Err(_) => notes.users_seen(route.id).is_empty(),
-            }
-        {
-            away.entry((package, route.id))
-                .or_default()
-                .push((key, route));
-        }
-    }
-    for list in away.values() {
-        let (first_key, first) = list[0];
-        let using = notes.users_seen(first.id);
-        let to_id = campaign_entry_id(owner, first_key);
-        taken.extend(list.iter().map(|(key, _)| (*key).clone()));
-        proposals.push(Proposal {
-            key: first_key.clone(),
-            name: first.name.clone(),
-            kind: first.kind.clone(),
-            change: Move::ToCampaign,
-            // A note that cannot be read may be a sheet that uses it.
-            blocked: unreadable.clone().or_else(|| blocker(&using, &cached)),
-            op: Op::ToCampaign {
-                keys: list.iter().map(|(key, _)| (*key).clone()).collect(),
-                from: list
-                    .iter()
-                    .map(|(key, route)| Held {
-                        key: (*key).clone(),
-                        id: route.id,
-                        package: route.package(),
-                    })
-                    .collect(),
-                to_id,
-                path: note_path_for(&first.kind, &first.name, to_id),
-            },
-        });
-    }
-    // Then each route's own row, unless a unit's row took it in.
+    // Then each route's own row, unless a shared row took it in.
     for (key, route) in &manifest.routes {
         if busy.keys.contains(key) || busy.ids.contains(&route.id) || taken.contains(key) {
             continue;
@@ -1573,6 +1399,21 @@ fn check_with(
                 Move::Unknown,
                 Some(partial.words()),
                 Op::Unknown,
+            ));
+        } else if route.package().is_some() && !destinations.holds(route) {
+            // A note that cannot be read may be a sheet that uses it. The new note's path is set
+            // once, here, from the route's name.
+            let to_id = campaign_entry_id(owner, key);
+            let reason = unreadable.clone().or_else(|| blocker(using, &cached));
+            proposals.push(proposal(
+                key,
+                Move::ToCampaign,
+                reason,
+                Op::ToCampaign {
+                    from: held,
+                    to_id,
+                    path: note_path_for(&route.kind, &route.name, to_id),
+                },
             ));
         }
     }
@@ -2028,20 +1869,16 @@ fn plan_moves(
     let follow = |proposal: &Proposal| -> Vec<&EntitySnapshot> {
         let olds: Vec<Uuid> = match &proposal.op {
             Op::ToPackage { from, .. } => from.iter().map(|held| held.id).collect(),
-            Op::ToCampaign { from, .. } => from.iter().map(|held| held.id).collect(),
+            Op::ToCampaign { from, .. } => vec![from.id],
             Op::Forget { .. } | Op::Finish | Op::Unknown => Vec::new(),
         };
         records
             .iter()
             .filter(|record| {
-                let keys = match &proposal.op {
-                    Op::ToPackage { keys, .. } | Op::ToCampaign { keys, .. } => keys.as_slice(),
-                    Op::Forget { .. } | Op::Finish | Op::Unknown => &[],
-                };
                 let carries = record.content_notes().map_or(true, |notes| {
                     notes
                         .iter()
-                        .any(|note| note.sources.iter().any(|source| keys.contains(source)))
+                        .any(|note| note.sources.contains(&proposal.key))
                 });
                 let id = record.definition.splat_id;
                 // The read is complete: a sheet with no file read has none.
@@ -2066,17 +1903,13 @@ fn plan_moves(
         let mut failed: BTreeMap<usize, String> = BTreeMap::new();
         for &at in &moves {
             let proposal = &reviewed[at];
+            let key = &proposal.key;
             let owed: Vec<Uuid> = all[&at]
                 .iter()
                 .map(|record| record.definition.splat_id)
                 .collect();
             match &proposal.op {
-                Op::ToPackage {
-                    keys,
-                    from,
-                    to,
-                    notes,
-                } => {
+                Op::ToPackage { from, to, notes } => {
                     let Some(holder) = from.first().and_then(|held| manifest.routes.get(&held.key))
                     else {
                         failed.insert(at, format!("Could not find {}.", proposal.name));
@@ -2097,16 +1930,16 @@ fn plan_moves(
                             .iter()
                             .find(|entry| entry.path == note.path)
                             .and_then(|entry| generated_entry(campaign, entry));
-                        // The note takes every key of the unit into its ID list.
+                        let ids = std::slice::from_ref(key);
                         let change = match writes.get(&to.path) {
                             Some(earlier) => package_change(
                                 &live,
                                 &earlier.previous,
                                 &earlier.text,
                                 generated.as_ref(),
-                                keys,
+                                ids,
                             ),
-                            None => package_write(&live, generated.as_ref(), keys),
+                            None => package_write(&live, generated.as_ref(), ids),
                         };
                         match change {
                             Err(reason) => {
@@ -2124,8 +1957,8 @@ fn plan_moves(
                         failed.insert(at, reason);
                         continue;
                     }
-                    planned.move_unit(
-                        keys,
+                    planned.routes.insert(
+                        key.clone(),
                         Route {
                             name: holder.name.clone(),
                             kind: holder.kind.clone(),
@@ -2140,8 +1973,10 @@ fn plan_moves(
                             },
                             sources: Vec::new(),
                         },
+                    );
+                    planned.moves.insert(
+                        key.clone(),
                         Moving {
-                            keys: Vec::new(),
                             from: from
                                 .iter()
                                 .zip(notes)
@@ -2156,38 +1991,24 @@ fn plan_moves(
                         },
                     );
                 }
-                // The routes say so, so that a save cannot send it to another package instead.
-                Op::ToCampaign {
-                    keys,
-                    from,
-                    to_id,
-                    path,
-                } => {
-                    let Some(holder) = from.first().and_then(|held| manifest.routes.get(&held.key))
-                    else {
+                // The route says so, so that a save cannot send it to another package instead.
+                Op::ToCampaign { from, to_id, path } => {
+                    let Some(route) = planned.routes.get_mut(key) else {
                         failed.insert(at, format!("Could not find {}.", proposal.name));
                         continue;
                     };
-                    planned.move_unit(
-                        keys,
-                        Route {
-                            name: holder.name.clone(),
-                            kind: holder.kind.clone(),
-                            id: *to_id,
-                            place: Place::Campaign { path: path.clone() },
-                            sources: keys.clone(),
-                        },
+                    route.id = *to_id;
+                    route.place = Place::Campaign { path: path.clone() };
+                    route.sources = vec![key.clone()];
+                    planned.moves.insert(
+                        key.clone(),
                         Moving {
-                            keys: Vec::new(),
-                            from: from
-                                .iter()
-                                .map(|held| Old {
-                                    key: held.key.clone(),
-                                    id: held.id,
-                                    package: held.package,
-                                    note: None,
-                                })
-                                .collect(),
+                            from: vec![Old {
+                                key: from.key.clone(),
+                                id: from.id,
+                                package: from.package,
+                                note: None,
+                            }],
                             owed,
                         },
                     );
@@ -2467,8 +2288,6 @@ fn clean_up(
                 }
             }
             if left_its_path
-                // The unit's own keys are its new routes; an old route of another key goes.
-                && !moving.keys.contains(&old.key)
                 && old.key != *key
                 && matches!(
                     notes
@@ -4846,129 +4665,6 @@ mod tests {
         );
     }
 
-    /// B: a move takes a whole note. The note holds the IDs of one rule's two source records
-    /// (`builtin/dndbeyond/conversions.json`: `feature:8429477` and `action:5119104`).
-    #[test]
-    fn a_note_with_two_ids_moves_as_one() {
-        const FEATURE: &str = "feature:8429477";
-        const ACTION: &str = "action:5119104";
-        let two_ids = |campaign: &Path| {
-            let records = [with_words()];
-            records[0].save_campaign_copy_to(campaign, &none()).unwrap();
-            let mut manifest = Manifest::read(&saving(), campaign).unwrap();
-            let route = manifest
-                .routes
-                .values_mut()
-                .find(|route| route.kind == "item")
-                .unwrap();
-            route.sources = vec![ACTION.into(), FEATURE.into(), IDENTITY.into()];
-            fs::write(campaign.join(MANIFEST), manifest.text(CAMPAIGN).unwrap()).unwrap();
-            records
-        };
-        let all_keys = vec![ACTION.to_owned(), FEATURE.to_owned(), IDENTITY.to_owned()];
-
-        // One package note lists both IDs: one row, keyed by the first key, with every key.
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package_with(
-            shared.path(),
-            &format!("splat_dndbeyond_ids:\n- {ACTION}\n- {FEATURE}\n"),
-            "Other words entirely, about a different rod.",
-        );
-        let records = two_ids(campaign.path());
-        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
-        assert_eq!(rows.len(), 1, "one row where it was two: {rows:?}");
-        assert_eq!((rows[0].key.as_str(), &rows[0].change), (ACTION, &to_rod()));
-        assert!(matches!(&rows[0].op, Op::ToPackage { keys, .. } if *keys == all_keys));
-        let blocked = block_path_record(campaign.path(), &records[0]);
-        let applied = apply(campaign.path(), &enabled(&folder), &records, &rows);
-        assert_eq!(applied.lines.len(), 1, "one line");
-        let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
-        for key in &all_keys {
-            assert_eq!(
-                (manifest.routes[key].id, manifest.routes[key].package()),
-                (WAND, Some(PACKAGE)),
-                "{key} goes to the one note"
-            );
-        }
-        assert_eq!(
-            manifest
-                .moves
-                .iter()
-                .map(|(key, moving)| (key.as_str(), moving.keys.clone()))
-                .collect::<Vec<_>>(),
-            [(ACTION, all_keys.clone())],
-            "one record with every key"
-        );
-        fs::remove_dir_all(&blocked).unwrap();
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
-        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
-        let applied = apply(campaign.path(), &enabled(&folder), &records, &rows);
-        assert_eq!(applied.done(), 1, "{applied:?}");
-        // The package note goes away: one row back for all its keys; they get one id and one
-        // path, and one file.
-        let rows = check(campaign.path(), &none(), &records).unwrap();
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert!(matches!(&rows[0].op, Op::ToCampaign { keys, .. } if *keys == all_keys));
-        let applied = apply(campaign.path(), &none(), &records, &rows);
-        assert_eq!(applied.done(), 1, "{applied:?}");
-        let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
-        let places: BTreeSet<(Uuid, Option<&str>)> = all_keys
-            .iter()
-            .map(|key| (manifest.routes[key].id, manifest.routes[key].path()))
-            .collect();
-        assert_eq!(places.len(), 1, "{places:?}");
-        assert_eq!(campaign_notes(campaign.path(), "item").len(), 1, "one file");
-
-        // Two package notes, each listing one of the IDs: one blocked row with both labels,
-        // and nothing is written.
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package_with(
-            shared.path(),
-            &format!("splat_dndbeyond_ids:\n- {ACTION}\n"),
-            "Other words entirely, about a different rod.",
-        );
-        let (other, other_folder) = second_package(
-            shared.path(),
-            20,
-            &format!("splat_dndbeyond_ids:\n- {FEATURE}\n"),
-        );
-        let both = || {
-            Destinations::new(
-                CAMPAIGN,
-                vec![
-                    EnabledPackage {
-                        id: PACKAGE,
-                        name: "Test".into(),
-                        path: folder.clone(),
-                        only: None,
-                    },
-                    EnabledPackage {
-                        id: other,
-                        name: "Other".into(),
-                        path: other_folder.clone(),
-                        only: None,
-                    },
-                ],
-            )
-        };
-        let records = two_ids(campaign.path());
-        let rows = check(campaign.path(), &both(), &records).unwrap();
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(
-            rows[0].blocked.as_deref(),
-            Some(
-                "Its IDs are listed on more than one note: Rod (Test), Rod (Other). List them on one note."
-            )
-        );
-        let (before, package_before) = (tree(campaign.path()), tree(shared.path()));
-        let applied = apply(campaign.path(), &both(), &records, &rows);
-        assert_eq!(outcomes(&applied, &rows), [Outcome::Stale]);
-        assert_eq!(tree(campaign.path()), before, "nothing written");
-        assert_eq!(tree(shared.path()), package_before, "nothing written");
-    }
-
     #[test]
     fn a_failed_apply_can_run_again() {
         let campaign = tempfile::tempdir().unwrap();
@@ -5701,8 +5397,6 @@ mod tests {
         use super::super::super::disk::faults::{self, Kind};
         use super::*;
 
-        /// The wand note's second ID.
-        const SECOND_ID: &str = "feature:8429477";
         const WAND_ITEM: (u64, &str, &str) = (8, "Wand", WORDS);
         /// Birch's wand has other words: a second campaign note for the same ID (R1).
         const BIRCH_WAND: (u64, &str, &str) = (
@@ -5731,12 +5425,7 @@ mod tests {
         fn fixture(root: &Path) -> [EntitySnapshot; 2] {
             let campaign = root.join("campaign");
             fs::create_dir_all(&campaign).unwrap();
-            // The package note lists both IDs of the wand's note (B).
-            package_with(
-                root,
-                &format!("{LISTED}- {SECOND_ID}\n"),
-                "Other words entirely, about a different rod.",
-            );
+            package(root);
             let (other, other_folder) =
                 second_package(root, 20, "splat_dndbeyond_ids:\n- item:1:9\n");
             let before = Destinations::new(
@@ -5773,17 +5462,6 @@ mod tests {
                 ),
             )
             .unwrap();
-            // The wand's note holds two IDs: one rule's two source records
-            // (`builtin/dndbeyond/conversions.json`).
-            let mut manifest = Manifest::read(&saving(), &campaign).unwrap();
-            manifest
-                .routes
-                .values_mut()
-                .find(|route| route.sources.iter().any(|source| source == IDENTITY))
-                .unwrap()
-                .sources
-                .push(SECOND_ID.into());
-            fs::write(campaign.join(MANIFEST), manifest.text(CAMPAIGN).unwrap()).unwrap();
             [a, b]
         }
         fn destinations(root: &Path) -> Destinations {
@@ -5886,26 +5564,17 @@ mod tests {
                         Vec<&str>,
                         Option<&Path>,
                     ) = match &proposal.op {
-                        Op::ToPackage {
-                            keys,
-                            from,
-                            notes,
-                            to,
-                        } => (
-                            keys.iter()
-                                .map(String::as_str)
+                        Op::ToPackage { from, notes, to } => (
+                            std::iter::once(proposal.key.as_str())
                                 .chain(from.iter().map(|held| held.key.as_str()))
                                 .collect(),
                             from.iter().map(|held| held.id).chain([to.entry]).collect(),
                             notes.iter().map(|n| n.path.as_str()).collect(),
                             Some(to.path.as_path()),
                         ),
-                        Op::ToCampaign { keys, from, .. } => (
-                            keys.iter().map(String::as_str).collect(),
-                            from.iter().map(|held| held.id).collect(),
-                            vec![],
-                            None,
-                        ),
+                        Op::ToCampaign { from, .. } => {
+                            (vec![from.key.as_str()], vec![from.id], vec![], None)
+                        }
                         Op::Forget { route, note } => (
                             route.iter().map(|r| r.key.as_str()).collect(),
                             route
@@ -5921,12 +5590,10 @@ mod tests {
                         Op::Finish => unreachable!(),
                         Op::Unknown => (vec![proposal.key.as_str()], vec![], vec![], None),
                     };
-                    // Both ends of the record, and every key it took.
-                    let named = keys.iter().any(|k| {
-                        k == key || old_keys.contains(k) || moving.keys.iter().any(|m| m == k)
-                    }) || ids
-                        .iter()
-                        .any(|id| old_ids.contains(id) || Some(*id) == new_id)
+                    let named = keys.iter().any(|k| k == key || old_keys.contains(k))
+                        || ids
+                            .iter()
+                            .any(|id| old_ids.contains(id) || Some(*id) == new_id)
                         || paths.iter().any(|p| old_notes.contains(p))
                         || target.is_some_and(|t| Some(t) == new_path.as_deref());
                     assert!(
@@ -6016,7 +5683,7 @@ mod tests {
                             Op::ToPackage { from, .. } => std::iter::once(key)
                                 .chain(from.iter().map(|held| &held.key))
                                 .collect(),
-                            Op::ToCampaign { keys, .. } => keys.iter().collect(),
+                            Op::ToCampaign { from, .. } => vec![&from.key],
                             Op::Forget { route, .. } => route.iter().map(|r| &r.key).collect(),
                             Op::Finish | Op::Unknown => vec![],
                         };
@@ -6047,11 +5714,6 @@ mod tests {
             // The goal: one Apply with no fault.
             let goal_root = tempfile::tempdir().unwrap();
             let (reviewed, _) = run(goal_root.path());
-            assert!(
-                reviewed.iter().any(|p| matches!(&p.op,
-                    Op::ToPackage { keys, .. } if keys.iter().any(|k| k == SECOND_ID))),
-                "the wand's row takes both its IDs: {reviewed:?}"
-            );
             let kinds: BTreeSet<_> = reviewed
                 .iter()
                 .map(|p| match &p.op {
