@@ -139,6 +139,10 @@ mod tests {
         for (name, source) in [
             ("campaign.rs", include_str!("campaign.rs")),
             ("campaign_package.rs", include_str!("campaign_package.rs")),
+            (
+                "campaign_package_former.rs",
+                include_str!("campaign_package_former.rs"),
+            ),
         ] {
             // The writers' own code: their tests write fixtures as they like.
             let code = source

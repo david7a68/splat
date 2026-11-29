@@ -1020,6 +1020,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
         "splat_hit_dice",
         "splat_dndbeyond_ids",
         "splat_id",
+        "splat_import_form",
         "splat_import_moves",
         "splat_import_routes",
         "splat_initial",
