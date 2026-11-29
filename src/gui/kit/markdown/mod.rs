@@ -428,10 +428,14 @@ impl RenderOnce for Markdown {
         };
         let prose_measure = if self.wide_tables { self.measure } else { None };
         let (hole, mut replacement) = self.hole.map_or((None, None), |hole| {
-            (
-                Some(hole.range),
-                Some(div().w_full().child(hole.element).into_any_element()),
-            )
+            let element =
+                div()
+                    .w_full()
+                    .child(hole.element)
+                    .when_some(presses.clone(), |hole, presses| {
+                        hole.capture_any_mouse_down(move |event, _, _| presses.control(event))
+                    });
+            (Some(hole.range), Some(element.into_any_element()))
         });
         for (at, block) in blocks.iter().enumerate() {
             let source = draw.source_of(at);
@@ -458,7 +462,11 @@ impl RenderOnce for Markdown {
                         Type::Prose.line() * source.map_or(1, |block| block.line_count) as f32;
                     let comment = matches!(block, Block::Hidden { comment: true });
                     let body = div().w_full().h(height).when(comment, |body| {
-                        body.child(super::text(Type::Small, colors().muted, "⋯"))
+                        body.child(super::text(
+                            Type::Small,
+                            colors().muted,
+                            parse::COMMENT_MARK,
+                        ))
                     });
                     Some(draw.source_block(at, body.into_any_element()))
                 }

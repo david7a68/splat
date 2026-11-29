@@ -446,8 +446,12 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
     let mut shell = Shell::new("markdown-hole", Seed::Empty);
     let range = Rc::new(RefCell::new(0..SOURCE.find('\n').unwrap()));
     let draw = range.clone();
+    let pressed = Rc::new(std::cell::Cell::new(false));
+    let observe = pressed.clone();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        let observe = observe.clone();
         kit::markdown("hole", SOURCE)
+            .on_press_source(move |_, _, _, _| observe.set(true))
             .hole(
                 draw.borrow().clone(),
                 kit::text(Type::Prose, colors().text, "The replacement"),
@@ -472,6 +476,9 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
     let left = text(&mut shell, "Last words.").unwrap().left();
     assert_eq!(text(&mut shell, "The replacement").unwrap().left(), left);
     assert!(text(&mut shell, "Some linked words").is_none());
+    let replacement = text(&mut shell, "The replacement").unwrap();
+    shell.click_at(replacement.center());
+    assert!(!pressed.get(), "a press in the hole belongs to its element");
     let quote = SOURCE.find('>').unwrap();
     let list = SOURCE.find('-').unwrap();
     let before = work();
@@ -533,16 +540,25 @@ fn written_markdown_keeps_the_source_line_positions() {
     let mut shell = Shell::new("markdown-written", Seed::Empty);
     let range = Rc::new(std::cell::Cell::new(None));
     let opened = range.clone();
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+    let column = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         let mut note = kit::markdown("written", SOURCE).written();
         if let Some(at) = opened.get() {
-            note = note.hole(at..at, kit::gap(Type::Prose.line()));
+            note = note.hole(
+                at..at,
+                div().h(Type::Prose.line() * 2.0).child("The editor"),
+            );
         }
         note.into_any_element()
     });
     let top = div_positions(&mut shell);
     let line = Type::Prose.line();
     let title = top("A title");
+    assert_eq!(
+        title,
+        column.bounds().top() + line,
+        "written Markdown keeps the source line position after a leading blank"
+    );
+
     let first = title + Type::Title.line() + line * 2.0;
     let section = first + line * 5.0;
     let comment = section + Type::Section.line() * 2.0 + line;
@@ -569,8 +585,8 @@ fn written_markdown_keeps_the_source_line_positions() {
     let after = div_positions(&mut shell);
     assert_eq!(
         after("One bird"),
-        top("One bird") - line,
-        "a blank run can take the hole"
+        top("One bird"),
+        "a blank run can take a hole of the same height without moving later text"
     );
 }
 
@@ -685,8 +701,12 @@ fn a_figure_opens_full_size() {
         dice.markdown("+6")
     )));
     let note = source.clone();
+    let pressed = Rc::new(std::cell::Cell::new(0));
+    let observe = pressed.clone();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        let observe = observe.clone();
         kit::markdown("keep", note.borrow().clone())
+            .on_press_source(move |_, _, _, _| observe.set(observe.get() + 1))
             .entry("The keep")
             .jump_in(column)
             .into_any_element()
@@ -694,6 +714,7 @@ fn a_figure_opens_full_size() {
     let full = kit::markdown::FULL_SIZE;
     assert!(shell.bounds(full).is_none(), "the figure shows in place");
     shell.click("The keep");
+    assert_eq!(pressed.get(), 0, "a figure press reports no source byte");
     let shown = shell
         .bounds(full)
         .expect("a press opens the figure full size");
@@ -811,8 +832,13 @@ fn a_dice_link_and_a_roll_table_roll() {
         "{} to lift the gate.\n\n<!-- splat:rolls key=forced_trip dice=1d20 -->\n\n| d20 | Result |\n| --- | --- |\n| 1-5 | No connection. |\n| 6-10 | Rough arrival. |\n| 11-20 | Clean arrival. |\n",
         link.markdown("+6")
     );
+    let pressed = Rc::new(std::cell::Cell::new(0));
+    let observe = pressed.clone();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
-        kit::markdown("gate", source.clone()).into_any_element()
+        let observe = observe.clone();
+        kit::markdown("gate", source.clone())
+            .on_press_source(move |_, _, _, _| observe.set(observe.get() + 1))
+            .into_any_element()
     });
     shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Mechanics"));
     press_words(&mut shell, "+6");
@@ -831,6 +857,7 @@ fn a_dice_link_and_a_roll_table_roll() {
             .is_some(),
         "the table's roll came back to this reader"
     );
+    assert_eq!(pressed.get(), 0, "a roll control reports no source byte");
     shell.capture("markdown-links__08-roll-table-rolled__1200x800");
 }
 

@@ -11,6 +11,9 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+/// The text shown in place of a folded comment.
+pub(super) const COMMENT_MARK: &str = "\u{22ef}";
+
 /// How a stretch of words looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Look {
@@ -560,6 +563,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     | Event::Code(_)
                     | Event::HardBreak
                     | Event::SoftBreak
+                    | Event::InlineHtml(_)
                     | Event::TaskListMarker(_)
                     | Event::End(
                         TagEnd::Link
@@ -581,6 +585,32 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 paragraph(&mut blocks, &mut words, &mut target, size);
                 let comment = parsed[range.clone()].trim_start().starts_with("<!--");
                 blocks.push_at(Block::Hidden { comment }, Some(range));
+            }
+            Event::InlineHtml(ref text)
+                if inputs.written && table.is_none() && text.starts_with("<!--") =>
+            {
+                let look = Look::plain(Type::Small, c.muted);
+                words.append_event(
+                    COMMENT_MARK,
+                    look,
+                    line,
+                    &parsed,
+                    range.start..range.start,
+                    blocks.offsets.as_ref(),
+                );
+                let mut start = range.start;
+                for (newline, _) in parsed[range.clone()].match_indices('\n') {
+                    let end = range.start + newline + 1;
+                    words.append_event(
+                        "\n",
+                        look,
+                        line,
+                        &parsed,
+                        start..end,
+                        blocks.offsets.as_ref(),
+                    );
+                    start = end;
+                }
             }
             Event::Html(ref text) if text.trim().starts_with("<!-- splat:inventory") => {
                 inventory_table = true;
@@ -652,7 +682,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         let at = offsets
                             .at(ShownByte(range.start), false)
                             .unwrap_or(source::SourceByte(0));
-                        row_starts.push(lines.from(at));
+                        row_starts.push(lines.start_at(at));
                     }
                 }
             }
@@ -738,7 +768,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 target.span = inputs.track_source.then_some(range);
                 heading = Some(level);
                 let role = heading_type(level, dense);
-                target.heading = Some((role, section_rule(level, dense)));
+                target.heading = inputs.written.then(|| (role, section_rule(level, dense)));
                 size = role.size();
             }
             Event::End(TagEnd::Heading(level)) => {
@@ -1208,7 +1238,20 @@ mod tests {
     #[test]
     fn blocks_keep_headings_lists_quotes_tables_and_links() {
         let source = "# Title\n\nSome **strong** and *soft* words with [a link](https://a.example).\n\n## Part\n\n- one\n- two\n  1. inner\n\n> quoted\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\ncode\n```\n";
-        let blocks = read(source, Mode::Reader);
+        let PreparedBlocks {
+            blocks,
+            source: origin,
+        } = prepare(
+            source,
+            &Inputs {
+                mode: Mode::Reader,
+                index: None,
+                from: None,
+                art: &|_| None,
+                track_source: true,
+                written: false,
+            },
+        );
         assert_eq!(
             kinds(&blocks),
             [
@@ -1251,6 +1294,22 @@ mod tests {
         };
         assert_eq!((two.depth, two.after), (1, XS));
         assert_eq!((inner.depth, inner.after), (2, M));
+        let origin = origin.unwrap();
+        for (at, original) in [
+            (9, "- one\n"),
+            (10, "- two\n"),
+            (11, "  1. inner\n"),
+            (13, "> quoted\n"),
+            (16, "```\ncode\n```\n"),
+        ] {
+            let leaf = origin[at].as_ref().unwrap();
+            assert_eq!(
+                &source[leaf.range.start.0..leaf.range.end.0],
+                original,
+                "a drawn leaf owns its whole source lines",
+            );
+            assert_eq!(leaf.line_count, original.lines().count());
+        }
     }
 
     #[test]
@@ -1362,23 +1421,6 @@ mod tests {
                 Some(source::SourceByte(start + word.len())),
                 "the end of {word:?} points at its original boundary",
             );
-        }
-        for (drawn, original) in [
-            ("listed", "- [x] listed\n"),
-            ("nested", "  - nested\n"),
-            ("quoted", "> quoted `first\n> second`\n"),
-            ("café", "```\ncafé [[literal]]\nsecond line\n```\n"),
-        ] {
-            let (_, source) = prepared.blocks.iter().zip(&sources)
-                .find(|(block, _)| matches!(block, Block::Paragraph(p) if p.words.text.contains(drawn)))
-                .unwrap();
-            let source = source.as_ref().unwrap();
-            assert_eq!(
-                &markdown[source.range.start.0..source.range.end.0],
-                original,
-                "a drawn leaf owns its whole source lines",
-            );
-            assert_eq!(source.line_count, original.lines().count());
         }
         let (table, source) = prepared
             .blocks

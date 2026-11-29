@@ -354,7 +354,7 @@ impl Lines {
         self.starts.partition_point(|&start| start <= at.0) - 1
     }
 
-    pub fn from(&self, at: SourceByte) -> SourceByte {
+    pub fn start_at(&self, at: SourceByte) -> SourceByte {
         SourceByte(self.starts[self.line(at)])
     }
 
