@@ -1134,9 +1134,10 @@ fn check_with(
         });
     }
     let owner = destinations.owner(campaign)?;
-    // The routes that hold each D&D Beyond ID a move can take, from the manifest: one row per
-    // ID, with them all, also those whose note was not read. A holder that an unreadable file
-    // may be blocks that one row; its own row (`fallback`) shows only when no shared row does.
+    // The holders of each D&D Beyond ID a move can take, from the manifest, before any row is
+    // decided: every route of the campaign package that lists the key, read or not, used or
+    // not. A group that a package can take, and that a holder needs (one is used, or a note
+    // cannot be read), is one shared row, and its holders have no rows of their own.
     struct Holder<'a> {
         held: Held,
         /// Its note, when it was read.
@@ -1145,11 +1146,143 @@ fn check_with(
         /// Why it blocks the move, when it does.
         reason: Option<String>,
         route: &'a Route,
+        /// Nothing uses it, as far as the read can tell.
+        unused: bool,
     }
-    let mut holders: BTreeMap<&String, Vec<Holder>> = BTreeMap::new();
-    let mut fallback: Vec<(&String, Proposal)> = Vec::new();
+    let complete = notes.complete();
+    let mut groups: BTreeMap<&String, Vec<Holder>> = BTreeMap::new();
     for (key, route) in &manifest.routes {
-        if busy.keys.contains(key) || busy.ids.contains(&route.id) {
+        if route.package.is_some() || busy.keys.contains(key) || busy.ids.contains(&route.id) {
+            continue;
+        }
+        let using = notes.users_seen(route.id);
+        let (local, several) = notes.seen_one(route.id);
+        let unused = match &complete {
+            Ok(complete) => matches!(complete.unused(route.id), Ok(true)),
+            Err(_) => using.is_empty(),
+        };
+        let reason = several
+            .or_else(|| local.and_then(|note| kept_note(campaign, note)))
+            .or_else(|| blocker(&using, &cached));
+        let file = local.map_or_else(
+            || NoteFile {
+                path: note_path_for(&route.kind, &route.name, route.id),
+                id: route.id,
+            },
+            NoteFile::of,
+        );
+        // The keys it holds that a move can take: not the key of a move already made.
+        for source in route.sources.iter().filter(|source| {
+            !((*source != key && manifest.routes.contains_key(*source))
+                || busy.keys.contains(*source))
+        }) {
+            groups.entry(source).or_default().push(Holder {
+                held: Held {
+                    key: key.clone(),
+                    id: route.id,
+                    package: None,
+                },
+                note: local,
+                file: file.clone(),
+                reason: reason.clone(),
+                route,
+                unused,
+            });
+        }
+    }
+    // The routes that a shared row takes in: they have no row of their own (one fact, one row).
+    let mut taken: BTreeSet<&String> = BTreeSet::new();
+    for (source, list) in &groups {
+        if list.iter().all(|holder| holder.unused) && complete.is_ok() {
+            continue;
+        }
+        let first = list[0].route;
+        let from: Vec<Held> = list.iter().map(|holder| holder.held.clone()).collect();
+        let held_notes: Vec<NoteFile> = list.iter().map(|holder| holder.file.clone()).collect();
+        // The unreadable file comes first: the DM always gets its name.
+        let held_reason = unreadable
+            .clone()
+            .or_else(|| list.iter().find_map(|holder| holder.reason.clone()));
+        let proposal = |change: Move, blocked: Option<String>, to: Target| Proposal {
+            key: (*source).clone(),
+            name: first.name.clone(),
+            kind: first.kind.clone(),
+            change,
+            blocked,
+            op: Op::ToPackage {
+                from: from.clone(),
+                to,
+                notes: held_notes.clone(),
+            },
+        };
+        match destination(destinations, source, &first.kind, &words) {
+            Found::None => {}
+            Found::One(shared, found) => {
+                // A record's move goes there: nothing else may change it until it ends (I4).
+                if busy.ids.contains(&found.id) || busy.paths.contains(&found.path) {
+                    continue;
+                }
+                taken.extend(list.iter().map(|holder| &holder.held.key));
+                let live = destinations.target(shared.package.id, found.id);
+                let reason = held_reason
+                    .or_else(|| live.as_ref().err().map(|away| away.words(&found.name)))
+                    .or_else(|| {
+                        let live = live.as_ref().ok()?;
+                        // Every holder's definition goes into the one note.
+                        let mut write: Option<SharedWrite> = None;
+                        for holder in list {
+                            let generated =
+                                holder.note.and_then(|note| generated_entry(campaign, note));
+                            let ids = std::slice::from_ref(*source);
+                            let change = match &write {
+                                Some(earlier) => package_change(
+                                    live,
+                                    &earlier.previous,
+                                    &earlier.text,
+                                    generated.as_ref(),
+                                    ids,
+                                ),
+                                None => package_write(live, generated.as_ref(), ids),
+                            };
+                            match change {
+                                Err(reason) => return Some(reason),
+                                Ok(Some(next)) => write = Some(next),
+                                Ok(None) => {}
+                            }
+                        }
+                        None
+                    });
+                proposals.push(proposal(
+                    Move::ToPackage(label(shared, found)),
+                    reason,
+                    Target {
+                        package: shared.package.id,
+                        entry: found.id,
+                        path: found.path.clone(),
+                    },
+                ));
+            }
+            Found::Several(names) => {
+                taken.extend(list.iter().map(|holder| &holder.held.key));
+                proposals.push(proposal(
+                    Move::ToPackage(names.join(", ")),
+                    held_reason.or_else(|| {
+                        Some(format!(
+                            "More than one note fits. List {source} in {DNDBEYOND_IDS} on the right note only."
+                        ))
+                    }),
+                    Target {
+                        package: Uuid::nil(),
+                        entry: Uuid::nil(),
+                        path: PathBuf::new(),
+                    },
+                ));
+            }
+        }
+    }
+    // Then each route's own row, unless a shared row took it in.
+    for (key, route) in &manifest.routes {
+        if busy.keys.contains(key) || busy.ids.contains(&route.id) || taken.contains(key) {
             continue;
         }
         let using = notes.users_seen(route.id);
@@ -1174,77 +1307,20 @@ fn check_with(
         };
         // Unused only by a complete read. While a file cannot be read, a route that no note read
         // uses is offered for removal, blocked with that file.
-        let about = notes.complete();
-        let unused = match &about {
+        let unused = match &complete {
             Ok(complete) => matches!(complete.unused(route.id), Ok(true)),
             Err(_) => using.is_empty(),
         };
-        let unreadable = about.as_ref().err().map(Unreadable::words);
-        // The keys this route holds that a move can take.
-        let sources: Vec<&String> = route
-            .sources
-            .iter()
-            .filter(|source| {
-                // The route under this key is the one being checked, not a move already made.
-                !((*source != key && manifest.routes.contains_key(*source))
-                    || busy.keys.contains(*source))
-            })
-            .collect();
-        if let (None, Err(partial)) = (route.package, &about) {
-            // An unreadable file may be its note or a user of it: it holds each key it lists,
-            // blocked with that file, and its own row is a fallback.
-            let file = local.map_or_else(
-                || NoteFile {
-                    path: note_path_for(&route.kind, &route.name, route.id),
-                    id: route.id,
-                },
-                NoteFile::of,
-            );
-            let own = if unused {
-                Some(proposal(
-                    key,
-                    Move::Forget,
-                    several.clone().or_else(|| unreadable.clone()),
-                    Op::Forget {
-                        route: Some(held.clone()),
-                        note: local.map(NoteFile::of),
-                    },
-                ))
-            } else if local.is_none() {
-                // Its own note was not found, and an unreadable file may be it (#968).
-                Some(proposal(
-                    key,
-                    Move::Unknown,
-                    Some(partial.words()),
-                    Op::Unknown,
-                ))
-            } else {
-                None
-            };
-            for source in &sources {
-                holders.entry(source).or_default().push(Holder {
-                    held: held.clone(),
-                    note: local,
-                    file: file.clone(),
-                    reason: Some(partial.words()),
-                    route,
-                });
-            }
-            match own {
-                Some(own) if sources.is_empty() => proposals.push(own),
-                Some(own) => fallback.push((key, own)),
-                None => {}
-            }
-        } else if unused {
+        if unused {
             // A removal acts on a note of the campaign package only (#968).
             let outside = local
                 .and_then(|entry| PackagePath::new(campaign, &entry.path).err())
                 .map(|outside| outside.words());
-            let reason = several
+            let reason = unreadable
                 .clone()
+                .or_else(|| several.clone())
                 .or(outside)
-                .or_else(|| local.and_then(|entry| kept_note(campaign, entry)))
-                .or_else(|| unreadable.clone());
+                .or_else(|| local.and_then(|entry| kept_note(campaign, entry)));
             proposals.push(proposal(
                 key,
                 Move::Forget,
@@ -1254,118 +1330,24 @@ fn check_with(
                     note: local.map(NoteFile::of),
                 },
             ));
-        } else if let Some(note) = local {
-            for source in &sources {
-                let reason = several
-                    .clone()
-                    .or_else(|| kept_note(campaign, note))
-                    .or_else(|| blocker(using, &cached));
-                holders.entry(source).or_default().push(Holder {
-                    held: held.clone(),
-                    note: Some(note),
-                    file: NoteFile::of(note),
-                    reason,
-                    route,
-                });
-            }
+        } else if let (None, None, Err(partial)) = (route.package, local, &complete) {
+            // Its own note was not found while a file cannot be read: it may be that file.
+            proposals.push(proposal(
+                key,
+                Move::Unknown,
+                Some(partial.words()),
+                Op::Unknown,
+            ));
         } else if route.package.is_some() && !destinations.holds(route) {
             // A note that cannot be read may be a sheet that uses it.
             let to_id = campaign_entry_id(owner, key);
-            let reason = blocker(using, &cached).or_else(|| unreadable.clone());
+            let reason = unreadable.clone().or_else(|| blocker(using, &cached));
             proposals.push(proposal(
                 key,
                 Move::ToCampaign,
                 reason,
                 Op::ToCampaign { from: held, to_id },
             ));
-        }
-    }
-    // The routes that a shared row takes in: their own rows do not show (one fact, one row).
-    let mut shown: BTreeSet<String> = BTreeSet::new();
-    for (source, list) in holders {
-        let first = list[0].route;
-        let from: Vec<Held> = list.iter().map(|holder| holder.held.clone()).collect();
-        let held_notes: Vec<NoteFile> = list.iter().map(|holder| holder.file.clone()).collect();
-        let held_reason = list.iter().find_map(|holder| holder.reason.clone());
-        let proposal = |change: Move, blocked: Option<String>, to: Target| Proposal {
-            key: source.clone(),
-            name: first.name.clone(),
-            kind: first.kind.clone(),
-            change,
-            blocked,
-            op: Op::ToPackage {
-                from: from.clone(),
-                to,
-                notes: held_notes.clone(),
-            },
-        };
-        match destination(destinations, source, &first.kind, &words) {
-            Found::None => {}
-            Found::One(shared, found) => {
-                // A record's move goes there: nothing else may change it until it ends (I4).
-                if busy.ids.contains(&found.id) || busy.paths.contains(&found.path) {
-                    continue;
-                }
-                shown.extend(list.iter().map(|holder| holder.held.key.clone()));
-                let live = destinations.target(shared.package.id, found.id);
-                let reason = held_reason
-                    .or_else(|| live.as_ref().err().map(|away| away.words(&found.name)))
-                    .or_else(|| {
-                        let live = live.as_ref().ok()?;
-                        // Every holder's definition goes into the one note.
-                        let mut write: Option<SharedWrite> = None;
-                        for holder in &list {
-                            let generated =
-                                holder.note.and_then(|note| generated_entry(campaign, note));
-                            let ids = std::slice::from_ref(source);
-                            let change = match &write {
-                                Some(earlier) => package_change(
-                                    live,
-                                    &earlier.previous,
-                                    &earlier.text,
-                                    generated.as_ref(),
-                                    ids,
-                                ),
-                                None => package_write(live, generated.as_ref(), ids),
-                            };
-                            match change {
-                                Err(reason) => return Some(reason),
-                                Ok(Some(next)) => write = Some(next),
-                                Ok(None) => {}
-                            }
-                        }
-                        None
-                    })
-                    .or_else(|| unreadable.clone());
-                proposals.push(proposal(
-                    Move::ToPackage(label(shared, found)),
-                    reason,
-                    Target {
-                        package: shared.package.id,
-                        entry: found.id,
-                        path: found.path.clone(),
-                    },
-                ));
-            }
-            Found::Several(names) => {
-                shown.extend(list.iter().map(|holder| holder.held.key.clone()));
-                proposals.push(proposal(
-                Move::ToPackage(names.join(", ")),
-                Some(format!(
-                    "More than one note fits. List {source} in {DNDBEYOND_IDS} on the right note only."
-                )),
-                Target {
-                    package: Uuid::nil(),
-                    entry: Uuid::nil(),
-                    path: PathBuf::new(),
-                },
-            ));
-            }
-        }
-    }
-    for (key, own) in fallback {
-        if !shown.contains(key) {
-            proposals.push(own);
         }
     }
     // A failed apply or an outside change can leave a note that no route knows.
@@ -4291,6 +4273,74 @@ mod tests {
                 }
             }
         }
+
+        // G2: the whole group of holders comes first. A third holder of the ID that nothing
+        // uses, readable, is in the one shared row and has no removal row of its own.
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = package(shared.path());
+        let elm_wand = (
+            8,
+            "Wand",
+            "A third wand of that make, worded in yet another way.",
+        );
+        let records = [
+            with_words(),
+            character(
+                301,
+                "Cedar",
+                &[(
+                    8,
+                    "Wand",
+                    "Another wand of the same make, in other words entirely.",
+                )],
+            ),
+            character(302, "Elm", &[elm_wand]),
+        ];
+        for record in &records {
+            record
+                .save_campaign_copy_to(campaign.path(), &none())
+                .unwrap();
+        }
+        let records = [
+            records[0].clone(),
+            records[1].clone(),
+            character(302, "Elm", &[]),
+        ];
+        records[2]
+            .save_campaign_copy_to(campaign.path(), &none())
+            .unwrap();
+        assert_eq!(campaign_notes(campaign.path(), "item").len(), 3);
+        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        assert_eq!(
+            rows.len(),
+            1,
+            "one row, no removal of the unused holder: {rows:?}"
+        );
+        assert!(
+            matches!(&rows[0].op, Op::ToPackage { from, .. } if from.len() == 3),
+            "{rows:?}"
+        );
+        // Two package notes list the key while a note cannot be read: the one row names the
+        // unreadable file first, before "more than one note fits".
+        fs::write(
+            folder.join("Items/Copy.md"),
+            package_note(LISTED, "Other words.")
+                .replace(&WAND.to_string(), &Uuid::from_u128(4).to_string())
+                .replace("test:items/wand", "test:items/copy"),
+        )
+        .unwrap();
+        fs::write(
+            campaign.path().join("Broken.md"),
+            "---\nsplat_schema: [\n---\n",
+        )
+        .unwrap();
+        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|p| (p.key.as_str(), p.blocked.as_deref()))
+                .collect::<Vec<_>>(),
+            [(IDENTITY, Some(unreadable_words("Broken.md").as_str()))]
+        );
     }
 
     /// R2: while a record's move goes to a package note, no other move goes there.
