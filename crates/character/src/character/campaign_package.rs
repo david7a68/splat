@@ -2037,7 +2037,12 @@ fn finish(
         let mut failure = None;
         for old in &moving.from {
             if away {
-                if old.note.is_some() {
+                // Only a note at its path now stays; one an earlier finish archived does not.
+                if old
+                    .note
+                    .as_deref()
+                    .is_some_and(|note| campaign.join(note).exists())
+                {
                     kept.get_or_insert_with(|| "Its package note is not available now.".to_owned());
                 }
                 continue;
@@ -3256,13 +3261,22 @@ mod tests {
         Away,
         /// The target note is gone from its enabled package before the first owed save (R15).
         Gone,
+        /// The clean-up's manifest replace fails after both notes were archived; the target is
+        /// away when the move finishes again (R16).
+        Retried,
     }
 
     /// R1: two campaign notes hold one D&D Beyond ID. One row moves them both, and each old
     /// place ends on its own.
     #[test]
     fn two_holders_of_one_id_move_as_one() {
-        for then in [Then::Plain, Then::Edited, Then::Away, Then::Gone] {
+        for then in [
+            Then::Plain,
+            Then::Edited,
+            Then::Away,
+            Then::Gone,
+            Then::Retried,
+        ] {
             let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let folder = package(shared.path());
             let records = [
@@ -3410,9 +3424,49 @@ mod tests {
                     waiting: Vec::new()
                 }
             );
+            let archive = |path: &PathBuf| path.with_extension("md.splat-archive");
+            let now = if then == Then::Retried {
+                // The last write of this finish is the clean-up's manifest replace: count the
+                // writes on a copy, then fail that one here.
+                use super::super::disk::faults::{self, Kind};
+                let copy = tempfile::tempdir().unwrap();
+                for (relative, bytes) in tree(campaign.path()) {
+                    let path = copy.path().join(relative);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(path, bytes).unwrap();
+                }
+                faults::arm(usize::MAX, Kind::Error);
+                apply(copy.path(), &now, &records, &rows);
+                let writes = faults::disarm();
+                faults::arm(writes - 1, Kind::Error);
+                let applied = apply(campaign.path(), &now, &records, &rows);
+                faults::disarm();
+                assert!(
+                    matches!(
+                        &outcomes(&applied, &rows)[0],
+                        Outcome::Unfinished {
+                            left: Left::CleanUp,
+                            ..
+                        }
+                    ),
+                    "{applied:?}"
+                );
+                assert!(
+                    olds.iter()
+                        .all(|old| !old.exists() && archive(old).exists())
+                );
+                assert!(
+                    Manifest::read(campaign.path())
+                        .unwrap()
+                        .moves
+                        .contains_key(IDENTITY)
+                );
+                none()
+            } else {
+                now
+            };
             let applied = apply(campaign.path(), &now, &records, &rows);
             let routes = Manifest::read(campaign.path()).unwrap().routes;
-            let archive = |path: &PathBuf| path.with_extension("md.splat-archive");
             match then {
                 Then::Plain => {
                     let mut archived = olds.iter().map(archive).collect::<Vec<_>>();
@@ -3463,6 +3517,17 @@ mod tests {
                         "its route stays"
                     );
                     assert_eq!(routes.len(), 2, "the moved route and the kept one");
+                }
+                Then::Retried => {
+                    assert_eq!(
+                        outcomes(&applied, &rows),
+                        [Outcome::Moved {
+                            archived: Vec::new(),
+                            kept: None
+                        }],
+                        "an archived note is not kept"
+                    );
+                    assert!(Manifest::read(campaign.path()).unwrap().moves.is_empty());
                 }
                 Then::Away | Then::Gone => {
                     assert_eq!(
