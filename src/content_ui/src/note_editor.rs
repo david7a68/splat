@@ -175,7 +175,8 @@ impl Seat {
         })
     }
 
-    fn selection(self, view: ViewSelection) -> Selection {
+    /// The note's selection at the seat's selection `view`.
+    pub fn selection(self, view: ViewSelection) -> Selection {
         Selection {
             anchor: self.note(view.anchor),
             head: self.note(view.head),

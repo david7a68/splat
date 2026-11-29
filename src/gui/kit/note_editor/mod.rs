@@ -192,9 +192,7 @@ impl NoteState {
             }),
             // Tab reached the note: open it and give the keyboard to the text area.
             cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
-                this.model.open();
-                this.sync(window, cx);
-                this.input.update(cx, |input, cx| input.focus(window, cx));
+                this.open_with_keyboard(window, cx);
             }),
         ];
         Self {
@@ -274,15 +272,15 @@ impl NoteState {
         let (text, selection) = self.view_of(cx);
         let key = self.model.seat().map(|seat| (seat, self.model.revision()));
         let reseat = text.as_ref() != view.text || self.seated != key;
+        let shown = SharedString::from(view.text.to_owned());
         if reseat {
-            let words = SharedString::from(view.text.to_owned());
+            let words = shown.clone();
             self.input
                 .update(cx, |input, cx| input.set_value(words, window, cx));
             self.seated = key;
             #[cfg(test)]
             SET_VALUES.with(|count| count.set(count.get() + 1));
         }
-        let shown = SharedString::from(view.text.to_owned());
         if reseat || selection != view.selection {
             let (range, reversed) = (view.selection.range(), view.selection.reversed());
             self.input.update(cx, |input, cx| {
@@ -361,6 +359,13 @@ impl NoteState {
         act(self, window, cx)
     }
 
+    /// Open at byte 0 when at rest, and give the text area the keyboard.
+    fn open_with_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.open();
+        self.sync(window, cx);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     /// Whether the note's own keys are the DM's now: the keyboard is on the text area itself,
     /// or on the frame's own handle. A control inside a drawn block keeps its own keys.
     fn owns_keys(&self, window: &Window, cx: &App) -> bool {
@@ -380,6 +385,29 @@ impl NoteState {
             let words = self.words.clone();
             window.defer(cx, move |window, cx| on_change(&words, window, cx));
         }
+    }
+
+    /// A DM's move at byte `at` of the drawn blocks (a press, a task box). The byte is the words
+    /// they were laid out for (`painted`), carried across a composition the move ends first.
+    fn drawn_byte(
+        &mut self,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Self, usize, &mut Window, &mut Context<Self>),
+    ) {
+        let Some(kept) = self
+            .painted
+            .as_ref()
+            .map(|painted| self.model.stamp_like(painted, at))
+        else {
+            return;
+        };
+        self.dm(window, cx, |state, window, cx| {
+            if let Some(at) = state.model.carry(&kept) {
+                act(state, at, window, cx);
+            }
+        });
     }
 
     /// The program set the selection; the text area follows now, or at the next draw.
@@ -967,13 +995,7 @@ impl NoteHandle {
     fn live(&self, cx: &App) -> Selection {
         let state = self.0.read(cx);
         match (state.model.seat(), state.behind) {
-            (Some(seat), false) => {
-                let (_, view) = state.view_of(cx);
-                Selection {
-                    anchor: seat.note(view.anchor),
-                    head: seat.note(view.head),
-                }
-            }
+            (Some(seat), false) => seat.selection(state.view_of(cx).1),
             _ => state.model.selection().unwrap_or_default(),
         }
     }
@@ -1091,17 +1113,13 @@ impl NoteHandle {
 
     /// Whether the note has the keyboard: its text area, or at rest its frame.
     pub fn focused(&self, window: &Window, cx: &App) -> bool {
-        let state = self.0.read(cx);
-        state.input.read(cx).focus_handle(cx).is_focused(window) || state.focus.is_focused(window)
+        self.0.read(cx).owns_keys(window, cx)
     }
 
     /// Give it the keyboard, opening it at byte 0 when at rest.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.0.update(cx, |state, cx| {
-            state.model.open();
-            state.sync(window, cx);
-            state.input.update(cx, |input, cx| input.focus(window, cx));
-        });
+        self.0
+            .update(cx, |state, cx| state.open_with_keyboard(window, cx));
     }
 
     /// Start or go on with an input method's composition at the caret (tests).
@@ -1244,8 +1262,7 @@ impl RenderOnce for NoteEditor {
         });
         let read = state.read(cx);
         let input = read.input.clone();
-        let focused =
-            input.read(cx).focus_handle(cx).is_focused(window) || read.focus.is_focused(window);
+        let focused = read.owns_keys(window, cx);
         let name = self.name.clone().unwrap_or_default();
         let ty = read.seat_type();
         let seat = read.model.seat().map(|seat| seat.range());
@@ -1412,7 +1429,7 @@ impl RenderOnce for NoteEditor {
                 |_, _, _| {},
                 move |_, _, window, cx| {
                     let moved = state.update(cx, |state, cx| {
-                        let moved = reveal && state.bring_caret_into_view(Type::Prose.line(), cx);
+                        let moved = state.bring_caret_into_view(Type::Prose.line(), cx);
                         state.reveal = false;
                         moved
                     });
@@ -1499,36 +1516,14 @@ fn document(
         .source_probe(probe)
         .on_press_source(move |at, event, window, cx| {
             pressed.update(cx, |state, cx| {
-                // The byte is the drawn words' (`painted`): carried across a composition the
-                // press ends first.
-                let Some(kept) = state
-                    .painted
-                    .as_ref()
-                    .map(|painted| state.model.stamp_like(painted, at))
-                else {
-                    return;
-                };
-                state.dm(window, cx, |state, window, cx| {
-                    if let Some(at) = state.model.carry(&kept) {
-                        state.pointer_down(at, event, window, cx);
-                    }
-                })
+                state.drawn_byte(at, window, cx, |state, at, window, cx| {
+                    state.pointer_down(at, event, window, cx);
+                });
             });
         })
         .on_task_press(move |at, window, cx| {
             ticked.update(cx, |state, cx| {
-                let Some(kept) = state
-                    .painted
-                    .as_ref()
-                    .map(|painted| state.model.stamp_like(painted, at))
-                else {
-                    return;
-                };
-                state.dm(window, cx, |state, window, cx| {
-                    if let Some(at) = state.model.carry(&kept) {
-                        state.task(at, window, cx);
-                    }
-                })
+                state.drawn_byte(at, window, cx, NoteState::task);
             });
         });
     // A note link goes to the caller by the note it names (the Reader's typed routing); every
