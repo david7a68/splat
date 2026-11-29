@@ -1180,8 +1180,11 @@ impl RenderOnce for NoteEditor {
                 },
             )
         };
+        // At least as tall as the column was last laid out, so the room below the last block
+        // takes a press.
+        let room = scroll.bounds().size.height;
         let column = div()
-            .min_h_full()
+            .min_h(room)
             .flex()
             .flex_col()
             .child(column)
@@ -1244,21 +1247,25 @@ impl RenderOnce for NoteEditor {
             .absolute()
             .size_0()
         });
-        let column = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(self.id.clone()),
-                "column".into(),
-            ))
+        let content = div()
             .relative()
             .w_full()
-            .when(self.fill, |column| {
-                column.h_full().min_h_0().overflow_y_scroll()
-            })
-            .track_scroll(&scroll)
             .cursor_text()
             .child(column)
             .children(after)
             .children(watch);
+        // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
+        // own, so no word runs under it.
+        let column = if self.fill {
+            super::scroll::scroll_column_with(
+                ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "column".into()),
+                &scroll,
+                content,
+            )
+            .into_any_element()
+        } else {
+            content.into_any_element()
+        };
         let mut frame = field::frame(focused, Type::Prose.line())
             .key_context("NoteEditor")
             .track_focus(&focus)

@@ -229,6 +229,10 @@ fn session_notes_small_window() {
     new_session(&mut shell, TITLE);
     capture(&mut shell, "session-notes__04-session-write__960x640");
     shell.click("Note");
+    // E: the note in Write at this size, a block of each kind open.
+    capture_note_blocks(&mut shell, "960x640");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, _, cx| note.set_caret(0, cx));
     capture(
         &mut shell,
         "session-notes__04-session-write-note-tab__960x640",
@@ -2969,6 +2973,8 @@ fn the_note_editor_on_the_page() {
         reloaded,
         "Ctrl+Z did nothing after Reload"
     );
+    // E: captures of the note in Write.
+    capture_note_blocks(&mut shell, "1200x800");
     // B8: with the campaign's link index the Reader rewrites wiki links before it parses; a
     // press after a link still lands on the pressed word's byte.
     shell.update(|root, _, _| root.app.lookup.wait_for_load());
@@ -3052,6 +3058,7 @@ fn the_note_editor_on_the_page() {
             .any(|(drawn, _)| drawn.contains("Rain all week.")),
         "fully drawn"
     );
+    capture(&mut shell, "session-note-write__01-at-rest__1200x800");
 }
 
 /// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a
@@ -3088,4 +3095,26 @@ fn drawn_width(window: &mut gpui::Window, words: &str) -> gpui::Pixels {
         .text_system()
         .shape_line(words.to_owned().into(), Type::Prose.size(), &runs, None)
         .width
+}
+
+/// Captures of the session note in Write at `size` (as `1200x800`) with a paragraph, a heading,
+/// a list item and a table open.
+fn capture_note_blocks(shell: &mut Shell, size: &str) {
+    let words = note_words(shell).replace(
+        "## What happened\n",
+        "## What happened\n\nThe party crossed the ford at dusk and met a ferryman who asked for **three silver** and a song.\n\n- [ ] Pay the toll\n- [x] Water the horses\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n",
+    );
+    set_note(shell, &words);
+    shell.press("ctrl-s");
+    let shell_at = |shell: &mut Shell, name: &str, at: Option<usize>| {
+        if let Some(at) = at {
+            let note = note_handle(shell);
+            shell.update(move |_, _, cx| note.set_caret(at, cx));
+        }
+        capture(shell, &format!("session-note-write__{name}__{size}"));
+    };
+    shell_at(shell, "02-paragraph-open", words.find("crossed the ford"));
+    shell_at(shell, "03-heading-open", words.find("What happened"));
+    shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
+    shell_at(shell, "05-table-open", words.find("| Wolf"));
 }
