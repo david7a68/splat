@@ -1429,9 +1429,9 @@ fn check_with(
                                     &earlier.previous,
                                     &earlier.text,
                                     generated.as_ref(),
-                                    &keys,
+                                    keys,
                                 ),
-                                None => package_write(live, generated.as_ref(), &keys),
+                                None => package_write(live, generated.as_ref(), keys),
                             };
                             match change {
                                 Err(reason) => return Some(reason),
@@ -4809,10 +4809,16 @@ mod tests {
         let ash = with_words();
         ash.save_campaign_copy_to(campaign.path(), &enabled(&folder))
             .unwrap();
-        let proposals = check(campaign.path(), &none(), &[ash.clone()]).unwrap();
+        let proposals = check(campaign.path(), &none(), std::slice::from_ref(&ash)).unwrap();
         assert_eq!(proposals[0].change, Move::ToCampaign);
         assert_eq!(
-            apply(campaign.path(), &none(), &[ash.clone()], &proposals).done(),
+            apply(
+                campaign.path(),
+                &none(),
+                std::slice::from_ref(&ash),
+                &proposals
+            )
+            .done(),
             1
         );
         let route = Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].clone();
