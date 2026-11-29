@@ -11,6 +11,23 @@ Splat is a Rust and GPUI desktop app for D&D DMs. These notes hold only what you
   (`src/gui/kit/`); `docs/design-system.md` (Widgets) says which part to use.
 - Domain words: `CONTEXT.md`. UI text is plain English in short, active sentences.
 
+## What the files must survive
+
+One DM uses Splat on a folder of Markdown notes. The DM also edits those notes by hand, and a sync tool
+(Obsidian Sync) can write them at any time. Design and review for that DM, and for no harder case.
+
+- **A file can change under Splat.** Replace a file only while it still holds the bytes Splat read; when it
+  holds other bytes, keep them and say so. A sync conflict can also leave two files with one id.
+- **A hand-written file can be wrong.** A note that does not parse, a second copy of a note and a mistyped
+  field are ordinary states. Name the file, block only what that file can affect, and keep the rest of the
+  campaign working.
+- **A crash may lose recent work, never saved work.** Text the DM types is saved without a press within
+  seconds, a minute at most. Each file is written whole (a temporary file, then a rename). That is all the
+  crash safety Splat needs: an operation over several files needs no journal and no recovery from a kill.
+- **Outside the bar:** two people in one campaign at the same time; a file made to mislead Splat; a kill
+  together with an outside change. A review finding needs a path that one DM, an editor and a sync tool can
+  take.
+
 ## Choose code checks
 
 1. Start with the diff that will merge. Code checks apply to changes that can affect a build, program,
