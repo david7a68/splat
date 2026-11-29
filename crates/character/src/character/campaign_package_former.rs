@@ -23,19 +23,16 @@ struct Before {
 }
 
 /// Converts the manifest that holds `text` (the bytes read) in place, under the save lock,
-/// guarded by those bytes. A campaign route's path is the note with its id inside the campaign
-/// package: the one at the path its name gives when it is there, else the first in path order;
-/// when no note has the id, the path its name gives. It needs a complete read: while a note
-/// cannot be read, the manifest stays as it is, and the error names the file.
+/// guarded by those bytes. A campaign route's path comes from the notes that were read: the
+/// note with its id at the path its name gives, else the first note with its id inside the
+/// campaign package in path order, else the path its name gives. A file that cannot be read
+/// counts as not being the note: if it was, the DM gets a second file at the named path after
+/// the next save, and the rule for two notes with one id names both once it is repaired.
 pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<(), String> {
     let entry = Entry::parse(MANIFEST, text)?;
+    // What was read is enough: an unreadable file counts as not being the note, so one wrong
+    // file does not stop every sheet save of the campaign.
     let notes = Notes::read(campaign)?;
-    if let Err(unreadable) = notes.complete() {
-        return Err(format!(
-            "{MANIFEST} is in an older form, and Splat converts it once every note can be read. {}",
-            unreadable.words()
-        ));
-    }
     let before: BTreeMap<String, Before> = match entry.fields.get(ROUTES) {
         Some(value) => serde_yaml_ng::from_value(value.clone())
             .map_err(|e| format!("Invalid campaign package routes: {e}"))?,
@@ -234,19 +231,29 @@ mod tests {
             assert_eq!(tree(campaign.path()), before, "{form}: nothing written");
         }
 
-        // While a note cannot be read, the manifest stays in the older form, and the error
-        // names the file.
+        // A note that cannot be read does not stop the conversion: the paths come from the
+        // notes that were read, the broken file keeps its bytes, and a sheet save works.
         fs::write(campaign.path().join(MANIFEST), &older).unwrap();
-        fs::write(
-            campaign.path().join("Broken.md"),
-            "---\nsplat_schema: [\n---\n",
-        )
-        .unwrap();
-        let error = Manifest::read(&saving(), campaign.path()).err().unwrap();
-        assert!(error.contains("Broken.md"), "{error}");
+        let broken = "---\nsplat_schema: [\n---\n";
+        fs::write(campaign.path().join("Broken.md"), broken).unwrap();
+        // The first read of the older form is a sheet save's: it converts and saves.
+        super::super::tests::character(301, "Cedar", &[(30, "Lamp", "A small brass lamp.")])
+            .save_campaign_copy_to(campaign.path(), &Destinations::new(campaign_id, Vec::new()))
+            .unwrap();
+        let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
         assert_eq!(
-            fs::read_to_string(campaign.path().join(MANIFEST)).unwrap(),
-            older
+            manifest.routes["item:1:8"].path(),
+            Some("Campaign Package/Items/Old wand.md")
+        );
+        assert_eq!(
+            manifest.routes["gone"].path(),
+            Some(note_path_for("item", "Orb", gone).as_str())
+        );
+        let text = fs::read_to_string(campaign.path().join(MANIFEST)).unwrap();
+        assert!(text.contains("splat_import_form: 2"), "{text}");
+        assert_eq!(
+            fs::read_to_string(campaign.path().join("Broken.md")).unwrap(),
+            broken
         );
     }
 }

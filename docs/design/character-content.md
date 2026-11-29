@@ -128,8 +128,10 @@ place the first time it is read: each campaign route gets the path of the note w
 path its name gives when that note is there, else the first in path order, or the path its name
 gives when no note has the id). No other field changes, and no other file. Any other value of
 `splat_import_form` (the text `"2"`, 3, a word) is an error that names `Package.md` and the
-value, and nothing is written. It needs every note to parse: until then the manifest stays as
-it is, and the error names the file.
+value, and nothing is written. The conversion uses the notes that were read: a file that does
+not parse counts as not being a route's note, so it stops no sheet save. If that file was the
+route's note under another name, the next save writes a second file at the named path, and the
+rule for two notes with one ID names both once the first is repaired.
 
 A package note says which D&D Beyond definitions it holds:
 

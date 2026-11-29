@@ -3805,7 +3805,7 @@ mod tests {
     }
 
     /// A sheet that carries these items: (definition id, name, words).
-    fn character(id: u64, name: &str, items: &[(u64, &str, &str)]) -> EntitySnapshot {
+    pub(super) fn character(id: u64, name: &str, items: &[(u64, &str, &str)]) -> EntitySnapshot {
         let abilities: Vec<_> = ["str", "dex", "con", "int", "wis", "cha"]
             .iter()
             .map(|name| json!({"name": name, "score": 14, "modifier": 2, "save": 4}))
