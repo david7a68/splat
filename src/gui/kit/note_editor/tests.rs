@@ -6,7 +6,7 @@ use crate::gui::harness::Shell;
 use crate::gui::kit::{EditorHandle, TextEditor};
 use crate::gui::theme::Type;
 use gpui::{Focusable as _, IntoElement, ParentElement, Styled, div, px};
-use splat_content_ui::note_editor::{BlockKind, Segment, segments};
+use splat_content_ui::note_editor::{BlockKind, segments};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -291,6 +291,12 @@ impl Pair {
         );
     }
 
+    /// The open block's source, as the note editor's text area shows it.
+    fn open_text(&self, shell: &mut Shell) -> String {
+        let note = self.note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.view().unwrap().text.to_owned()))
+    }
+
     /// Run `keys` (with `typed` words between, as `type_text` gives them) on both editors from
     /// the same start, and compare the words and the selection after every step.
     fn same_keys(&self, shell: &mut Shell, words: &str, start: Range<usize>, steps: &[Step]) {
@@ -328,11 +334,6 @@ enum Step {
     Insert(&'static str),
 }
 
-/// The fixture's segments, by kind.
-fn fixture_segments(source: &str) -> Vec<Segment> {
-    segments(source)
-}
-
 /// K1: with the caret in a block, that block's source is in the text area and every other
 /// block is drawn by the Reader; at rest nothing is open.
 #[test]
@@ -347,12 +348,7 @@ fn the_block_with_the_caret_shows_its_source() {
     let words = |shell: &mut Shell| -> Vec<String> {
         shell.texts().into_iter().map(|(words, _)| words).collect()
     };
-    let drawn_left = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words.contains("The party left"))
-        .map(|(_, bounds)| bounds.left())
-        .expect("at rest the Reader draws the paragraph");
+    let drawn_left = drawn(&mut shell, "The party left").left();
     let at = NOTE.find("The party left").unwrap() + 4;
     pair.reset(&mut shell, Which::Note, NOTE, at..at, false);
     let note = pair.note.clone();
@@ -436,12 +432,7 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     assert_eq!(selection, Some(0..0), "open at 0");
     assert!(text_area, "the text area has the keyboard");
     // A press on a drawn word.
-    let word = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words.contains("The river is high"))
-        .map(|(_, bounds)| bounds)
-        .expect("the quote, drawn");
+    let word = drawn(&mut shell, "The river is high");
     shell.click_at(gpui::point(word.left() + px(30.0), word.center().y));
     let note = pair.note.clone();
     let (caret, open) = shell.update(move |_, _, cx| {
@@ -625,7 +616,7 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     // too): Left and Right, Backspace at a start and Delete at an end, the Shift and word forms.
     for form in forms() {
         let form = form.as_str();
-        let segments = fixture_segments(form);
+        let segments = segments(form);
         for pair_of in segments.windows(2) {
             let (end, start) = (pair_of[0].text.end, pair_of[1].text.start);
             pair.same_keys(
@@ -781,9 +772,7 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         NOTE.find("Pay").unwrap() + 2,
     );
     pair.reset(&mut shell, Which::Note, NOTE, a..c, false);
-    let note = pair.note.clone();
-    let open =
-        shell.update(move |_, _, cx| note.model(cx, |model| model.view().unwrap().text.to_owned()));
+    let open = pair.open_text(&mut shell);
     assert!(
         open.starts_with("## Tonight")
             && open.contains("The party left")
@@ -842,7 +831,7 @@ fn walking_the_note_changes_no_byte() {
         for (forward, backward, limit) in [("down", "up", 80), ("right", "left", form.len() + 4)] {
             let mut last = caret(&mut shell);
             let mut steps = 0;
-            let segments = fixture_segments(&form);
+            let segments = segments(&form);
             let mut visited = vec![0];
             while last < form.len() {
                 shell.press(forward);
@@ -918,9 +907,7 @@ fn undo_goes_back_across_blocks() {
     let (words, selection, _) = pair.state(&mut shell, Which::Note);
     assert_eq!(words, NOTE, "both blocks are back");
     assert_eq!(selection, a..a, "the caret is back in A");
-    let note = pair.note.clone();
-    let open =
-        shell.update(move |_, _, cx| note.model(cx, |model| model.view().unwrap().text.to_owned()));
+    let open = pair.open_text(&mut shell);
     assert_eq!(open, "## Tonight", "A is open");
     pair.consistent(&mut shell, "after Undo");
     assert_eq!(*pair.note_words.borrow(), NOTE, "Undo told the caller");
@@ -1078,9 +1065,7 @@ fn the_caret_comes_into_view() {
         in_view(&mut shell),
         "set_caret far below brought the caret into view"
     );
-    let note = pair.note.clone();
-    let open =
-        shell.update(move |_, _, cx| note.model(cx, |model| model.view().unwrap().text.to_owned()));
+    let open = pair.open_text(&mut shell);
     assert_eq!(open, "Line 50 of the long note.");
     for _ in 0..12 {
         shell.press("down");
@@ -1381,7 +1366,7 @@ fn opening_a_block_moves_nothing_else() {
             rest.iter().all(|(_, y)| y.is_some()),
             "every mark was measured at rest: {rest:?}"
         );
-        for segment in fixture_segments(NOTE) {
+        for segment in segments(NOTE) {
             if !matches!(
                 segment.kind,
                 BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item | BlockKind::Blank
@@ -1465,7 +1450,7 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
     for form in forms() {
         let form2 = form.clone();
         let starts = shell.update(move |_, _, _| crate::gui::kit::markdown::written_starts(&form2));
-        let segments = fixture_segments(&form);
+        let segments = segments(&form);
         let segment_at = |at: usize| {
             segments
                 .iter()

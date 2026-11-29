@@ -1190,6 +1190,21 @@ mod tests {
         .blocks
     }
 
+    /// The blocks of `source` in the Reader, with their source ranges kept.
+    fn tracked(source: &str, written: bool) -> PreparedBlocks {
+        prepare(
+            source,
+            &Inputs {
+                mode: Mode::Reader,
+                index: None,
+                from: None,
+                art: &|_| None,
+                track_source: true,
+                written,
+            },
+        )
+    }
+
     fn paragraphs(blocks: &[Block]) -> impl Iterator<Item = &Paragraph> {
         blocks.iter().filter_map(|block| match block {
             Block::Paragraph(paragraph) => Some(&**paragraph),
@@ -1258,17 +1273,7 @@ mod tests {
         let PreparedBlocks {
             blocks,
             source: origin,
-        } = prepare(
-            source,
-            &Inputs {
-                mode: Mode::Reader,
-                index: None,
-                from: None,
-                art: &|_| None,
-                track_source: true,
-                written: false,
-            },
-        );
+        } = tracked(source, false);
         assert_eq!(
             kinds(&blocks),
             [
@@ -1396,17 +1401,7 @@ mod tests {
         );
         // A code span over a `\r\n`, in written mode: its words keep their source bytes.
         let text = "On `long\r\nriverwalk`.";
-        let result = prepare(
-            text,
-            &Inputs {
-                mode: Mode::Reader,
-                index: None,
-                from: None,
-                art: &|_| None,
-                track_source: true,
-                written: true,
-            },
-        );
+        let result = tracked(text, true);
         let para = result
             .blocks
             .iter()
@@ -1494,17 +1489,7 @@ mod tests {
     #[test]
     fn written_blank_runs_own_their_whole_source_lines() {
         let markdown = "\n\t\n# Title\n\nParagraph.\n\n> Quoted.\n\n- Item\n\n";
-        let prepared = prepare(
-            markdown,
-            &Inputs {
-                mode: Mode::Reader,
-                index: None,
-                from: None,
-                art: &|_| None,
-                track_source: true,
-                written: true,
-            },
-        );
+        let prepared = tracked(markdown, true);
         let blank: Vec<_> = prepared
             .blocks
             .iter()

@@ -621,7 +621,6 @@ fn div_positions(shell: &mut Shell) -> impl Fn(&str) -> gpui::Pixels + use<> {
 #[test]
 fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
     use crate::gui::theme::MIN_TARGET;
-    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
     use std::cell::RefCell;
 
     const SOURCE: &str = "-   [ ] Count the rook.\n- [x] Keep the map.";
@@ -659,28 +658,7 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         .find(|(words, _)| words == "Count the rook.")
         .unwrap()
         .1;
-    let position = gpui::point(drawn.left() + px(1.0), drawn.center().y);
-    shell.update(|_, window, cx| {
-        window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
-                position,
-                modifiers: Modifiers::default(),
-                click_count: 2,
-                first_mouse: false,
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
-                position,
-                modifiers: Modifiers::default(),
-                click_count: 2,
-            }),
-            cx,
-        );
-    });
+    shell.click_at_count(gpui::point(drawn.left() + px(1.0), drawn.center().y), 2);
     assert_eq!(
         words.borrow().as_slice(),
         &[(SOURCE.find("Count").unwrap(), 2)],
