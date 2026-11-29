@@ -29,7 +29,9 @@ pub const READER_OPTIONS: Options = Options::ENABLE_TABLES
 pub struct NoteByte(usize);
 
 impl NoteByte {
-    pub const fn new(at: usize) -> Self {
+    /// Only the model makes a byte of the note, clipped to its words (`NoteModel::byte`).
+    #[cfg(test)]
+    const fn new(at: usize) -> Self {
         Self(at)
     }
 
@@ -60,16 +62,18 @@ pub struct Selection {
 }
 
 impl Selection {
-    /// A caret at `at`, nothing selected.
-    pub const fn caret(at: usize) -> Self {
+    /// A caret at `at`, nothing selected (unclipped: outside the model, `NoteModel::caret`).
+    #[cfg(test)]
+    const fn caret(at: usize) -> Self {
         Self {
             anchor: NoteByte(at),
             head: NoteByte(at),
         }
     }
 
-    /// The bytes `range`, the caret at its start when `reversed`.
-    pub fn of(range: Range<usize>, reversed: bool) -> Self {
+    /// The bytes `range`, the caret at its start when `reversed` (unclipped: outside the
+    /// model, `NoteModel::select`).
+    fn of(range: Range<usize>, reversed: bool) -> Self {
         let (start, end) = (range.start.min(range.end), range.start.max(range.end));
         let (anchor, head) = if reversed { (end, start) } else { (start, end) };
         Self {
@@ -152,7 +156,7 @@ impl Seat {
 
     /// The note's byte at the seat's byte `at`.
     pub fn note(self, at: SeatByte) -> NoteByte {
-        NoteByte(self.start.0 + at.0)
+        NoteByte(self.start.0 + at.0.min(self.end.0 - self.start.0))
     }
 
     /// The seat's byte at the note's byte `at`, when it is in the seat.
@@ -213,6 +217,17 @@ pub fn splits() -> usize {
     SPLITS.with(std::cell::Cell::get)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SPLIT_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The steps the splits on this thread took (a test reads it: a split is linear in its source).
+#[cfg(any(test, feature = "test-support"))]
+pub fn split_work() -> usize {
+    SPLIT_WORK.with(std::cell::Cell::get)
+}
+
 /// A source's segments, and where each task box (`[ ]`, `[x]`) is.
 struct Split {
     segments: Vec<Segment>,
@@ -247,56 +262,98 @@ fn split(source: &str) -> Split {
         leaves.push((range.start, kind));
     }
     // Where each segment starts: 0, each leaf's line, each free blank run's first line, and
-    // the line after such a run.
-    let mut starts: Vec<(usize, BlockKind)> = Vec::new();
-    let add = |at: usize, kind: BlockKind, starts: &mut Vec<(usize, BlockKind)>| {
-        match starts.binary_search_by_key(&at, |(start, _)| *start) {
-            // A second leaf on one line (a loose item's paragraph, a heading in an item) is
-            // part of the first one's segment.
-            Ok(_) => {}
-            Err(place) => starts.insert(place, (at, kind)),
-        }
-    };
-    let line_start = |at: usize| source[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    // the line after such a run. Two ordered streams, merged in one pass.
+    let mut work = 0_usize;
+    let mut lines = vec![0];
+    lines.extend(source.match_indices('\n').map(|(at, _)| at + 1));
+    // Each leaf's line start, in order (the parser gives the leaves in source order). A second
+    // leaf on one line (a loose item's paragraph, a heading in an item) is part of the first
+    // one's segment.
+    let mut leaf_starts: Vec<(usize, BlockKind)> = Vec::with_capacity(leaves.len());
+    let mut line = 0;
     for (at, kind) in leaves {
-        add(line_start(at), kind, &mut starts);
+        if at < lines[line] {
+            line = lines.partition_point(|start| *start <= at) - 1;
+        }
+        while line + 1 < lines.len() && lines[line + 1] <= at {
+            line += 1;
+            work += 1;
+        }
+        if leaf_starts
+            .last()
+            .is_none_or(|(last, _)| *last != lines[line])
+        {
+            leaf_starts.push((lines[line], kind));
+        }
+        work += 1;
     }
+    let mut runs: Vec<(usize, BlockKind)> = Vec::new();
     let mut in_whole = whole.iter().peekable();
     let mut in_run = false;
-    let mut line = 0;
-    loop {
-        let end = source[line..].find('\n').map_or(source.len(), |n| line + n);
-        while in_whole.peek().is_some_and(|block| block.end <= line) {
+    for (n, &start) in lines.iter().enumerate() {
+        let end = lines.get(n + 1).map_or(source.len(), |next| next - 1);
+        while in_whole.peek().is_some_and(|block| block.end <= start) {
             in_whole.next();
         }
         let held = in_whole
             .peek()
-            .is_some_and(|block| block.start < line && line < block.end);
-        let blank = source[line..end].trim_matches([' ', '\t', '\r']).is_empty() && !held;
+            .is_some_and(|block| block.start < start && start < block.end);
+        let blank = source[start..end]
+            .trim_matches([' ', '\t', '\r'])
+            .is_empty()
+            && !held;
         if blank && !in_run {
-            add(line, BlockKind::Blank, &mut starts);
+            runs.push((start, BlockKind::Blank));
         } else if !blank && in_run {
-            match starts.binary_search_by_key(&line, |(start, _)| *start) {
-                Ok(_) => {}
-                // A line after a blank run that starts no block: still not the run's.
-                Err(place) => starts.insert(place, (line, BlockKind::Paragraph)),
-            }
+            // A line after a blank run that starts no block: still not the run's.
+            runs.push((start, BlockKind::Paragraph));
         }
         in_run = blank;
-        if end == source.len() {
-            break;
-        }
-        line = end + 1;
+        work += 1;
+    }
+    let mut starts: Vec<(usize, BlockKind)> =
+        Vec::with_capacity(leaf_starts.len() + runs.len() + 1);
+    let (mut leaves, mut runs) = (
+        leaf_starts.into_iter().peekable(),
+        runs.into_iter().peekable(),
+    );
+    loop {
+        let next = match (leaves.peek(), runs.peek()) {
+            (Some(leaf), Some(run)) if leaf.0 < run.0 => leaves.next(),
+            (Some(leaf), Some(run)) if leaf.0 > run.0 => runs.next(),
+            // A leaf on the line after a run: the leaf's kind.
+            (Some(_), Some(_)) => {
+                runs.next();
+                leaves.next()
+            }
+            (Some(_), None) => leaves.next(),
+            (None, Some(_)) => runs.next(),
+            (None, None) => break,
+        };
+        starts.extend(next);
+        work += 1;
     }
     if starts.first().is_none_or(|(start, _)| *start != 0) {
         starts.insert(0, (0, BlockKind::Paragraph));
     }
+    #[cfg(any(test, feature = "test-support"))]
+    SPLIT_WORK.with(|counted| counted.set(counted.get() + work));
+    let _ = work;
+    let bytes = source.as_bytes();
     let segments = starts
         .iter()
         .enumerate()
         .map(|(n, (start, kind))| Segment {
-            // The next segment's start is a line start: the byte before it is the separator.
-            text: *start..starts.get(n + 1).map_or(source.len(), |next| next.0 - 1),
+            // The next segment starts after a line ending (`\n` or `\r\n`): the separator, in
+            // no segment's text.
+            text: *start..starts.get(n + 1).map_or(source.len(), |next| {
+                let end = next.0 - 1;
+                if end > *start && bytes[end - 1] == b'\r' {
+                    end - 1
+                } else {
+                    end
+                }
+            }),
             kind: *kind,
         })
         .collect();
@@ -568,6 +625,19 @@ fn floor_boundary(text: &str, at: usize) -> usize {
     at
 }
 
+/// How many times the note's words changed, and in which load of them: anything kept from one
+/// event to a later one carries it (`Stamped`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Revision(u64);
+
+/// A value kept across events (a press's byte, a column), good only for the words it was taken
+/// from: `NoteModel::read` gives it while the revision is the same, and `None` after any change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamped<T> {
+    value: T,
+    revision: Revision,
+}
+
 /// One note in the editor. Each move is one method; after each, `view` says what the view
 /// must show.
 #[derive(Clone, Debug)]
@@ -577,6 +647,12 @@ pub struct NoteModel {
     tasks: Vec<usize>,
     mode: Mode,
     history: History,
+    revision: Revision,
+    /// The load of the words this history belongs to (`load`).
+    load: u64,
+    /// The last change of the words: the revision it made, and the bytes `at..at + old` that
+    /// became `new` bytes (`carry`).
+    last_change: Option<(Revision, usize, usize, usize)>,
 }
 
 impl NoteModel {
@@ -590,6 +666,9 @@ impl NoteModel {
             tasks,
             mode: Mode::AtRest,
             history: History::default(),
+            revision: Revision::default(),
+            load: 0,
+            last_change: None,
         }
     }
 
@@ -645,10 +724,112 @@ impl NoteModel {
         (self.history.done.len(), self.history.undone.len())
     }
 
+    /// The words changed: the segments follow, and the revision moves, so nothing kept from
+    /// before reads any more.
     fn resplit(&mut self) {
         let Split { segments, tasks } = split(&self.source);
         self.segments = segments;
         self.tasks = tasks;
+        self.revision.0 += 1;
+    }
+
+    pub fn revision(&self) -> Revision {
+        self.revision
+    }
+
+    /// Keep `value` for a later event, stamped with the words it was taken from.
+    pub fn stamp<T>(&self, value: T) -> Stamped<T> {
+        Stamped {
+            value,
+            revision: self.revision,
+        }
+    }
+
+    /// A kept value, while the words are the ones it was taken from.
+    pub fn read<'a, T>(&self, kept: &'a Stamped<T>) -> Option<&'a T> {
+        (kept.revision == self.revision).then_some(&kept.value)
+    }
+
+    /// `value`, stamped with the words `like` was taken from (a byte the drawn blocks give, from
+    /// the words they were laid out for).
+    pub fn stamp_like<T, U>(&self, like: &Stamped<U>, value: T) -> Stamped<T> {
+        Stamped {
+            value,
+            revision: like.revision,
+        }
+    }
+
+    /// A kept byte carried into the words now: as it is while they are the same; across the one
+    /// change made since (a composition that ended), moved with the words around it; else
+    /// `None`.
+    pub fn carry(&self, kept: &Stamped<usize>) -> Option<usize> {
+        if kept.revision == self.revision {
+            return Some(self.byte(kept.value).0);
+        }
+        let (made, at, old, new) = self.last_change?;
+        if made != self.revision || kept.revision.0 + 1 != made.0 {
+            return None;
+        }
+        let byte = kept.value;
+        let moved = if byte <= at {
+            byte
+        } else if byte >= at + old {
+            byte - old + new
+        } else {
+            at + new
+        };
+        Some(self.byte(moved).0)
+    }
+
+    /// Note the change just made (`carry`).
+    fn changed(&mut self, at: usize, old: usize, new: usize) {
+        self.last_change = Some((self.revision, at, old, new));
+    }
+
+    /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
+    /// words, to a character boundary, and out of a line ending's middle. The one way a plain
+    /// number becomes a `NoteByte`.
+    pub fn byte(&self, at: usize) -> NoteByte {
+        let at = floor_boundary(&self.source, at);
+        let segment = &self.segments[owner(&self.segments, at)];
+        NoteByte(at.min(segment.text.end))
+    }
+
+    /// A caret at byte `at` (clipped, `byte`).
+    pub fn caret(&self, at: usize) -> Selection {
+        let at = self.byte(at);
+        Selection {
+            anchor: at,
+            head: at,
+        }
+    }
+
+    /// The bytes `range` (clipped, `byte`), the caret at its start when `reversed`.
+    pub fn select(&self, range: Range<usize>, reversed: bool) -> Selection {
+        let (start, end) = (self.byte(range.start), self.byte(range.end));
+        let (start, end) = (start.min(end), start.max(end));
+        let (anchor, head) = if reversed { (end, start) } else { (start, end) };
+        Selection { anchor, head }
+    }
+
+    /// A selection from before a change of the words, clipped into them.
+    fn clip(&self, selection: Selection) -> Selection {
+        Selection {
+            anchor: self.byte(selection.anchor.0),
+            head: self.byte(selection.head.0),
+        }
+    }
+
+    /// The load of the words this model holds (a draft's identity): a new load ends the
+    /// history and every kept value, whether or not the words differ. True when it was new.
+    pub fn load(&mut self, load: u64) -> bool {
+        if load == self.load {
+            return false;
+        }
+        self.load = load;
+        self.history = History::default();
+        self.revision.0 += 1;
+        true
     }
 
     fn go(&mut self, to: ModeMove) {
@@ -673,7 +854,9 @@ impl NoteModel {
             head: clip(selection.head),
         };
         if old == text {
-            let now = seat.selection(selection);
+            // A caret in a line ending's middle between two segments of a wide seat goes to the
+            // end of the line.
+            let now = self.clip(seat.selection(selection));
             if now == before {
                 return Taken::Same;
             }
@@ -693,8 +876,9 @@ impl NoteModel {
         self.source
             .replace_range(at..at + old_part.len(), &new_part);
         self.resplit();
+        self.changed(at, old_part.len(), new_part.len());
         let end = NoteByte(seat.start.0 + text.len());
-        let after = Seat { end, ..seat }.selection(selection);
+        let after = self.clip(Seat { end, ..seat }.selection(selection));
         self.go(ModeMove::Track(after, end));
         let open = open_of(&old_part, &new_part);
         self.history.record(Step {
@@ -712,7 +896,7 @@ impl NoteModel {
     /// rest. The seat follows it.
     pub fn set_selection(&mut self, selection: Selection) {
         self.history.close();
-        self.go(ModeMove::Open(selection.clipped(&self.source)));
+        self.go(ModeMove::Open(self.clip(selection)));
     }
 
     /// Open at byte 0 when at rest (the note took the keyboard); else nothing changes.
@@ -723,10 +907,15 @@ impl NoteModel {
     }
 
     /// The program replaces the words. `own`: they are the note's own edit (one history step
-    /// that Undo takes back); else the history ends. The selection keeps its place against
-    /// the words around the change.
-    pub fn replace(&mut self, words: &str, own: bool) {
+    /// that Undo takes back, `after` with it); else the history ends. `after` is the selection
+    /// the write leaves (clipped); without one, the selection keeps its place against the words
+    /// around the change.
+    pub fn replace(&mut self, words: &str, own: bool, after: Option<(Range<usize>, bool)>) {
         if words == self.source {
+            // No write: only the selection it states, as a caret move.
+            if let Some((range, reversed)) = after {
+                self.set_selection(self.select(range, reversed));
+            }
             return;
         }
         let (prefix, suffix) = common(&self.source, words, usize::MAX);
@@ -745,15 +934,17 @@ impl NoteModel {
                 at + new_part.len()
             })
         };
-        let after = before.map(|before| {
-            Selection {
-                anchor: moved(before.anchor),
-                head: moved(before.head),
-            }
-            .clipped(words)
-        });
         self.source = words.to_owned();
         self.resplit();
+        let after = match after {
+            Some((range, reversed)) => Some(self.select(range, reversed)),
+            None => before.map(|before| {
+                self.clip(Selection {
+                    anchor: moved(before.anchor),
+                    head: moved(before.head),
+                })
+            }),
+        };
         if own {
             self.history.close();
             self.history.record(Step {
@@ -784,6 +975,7 @@ impl NoteModel {
             _ => return false,
         };
         self.source.replace_range(at + 1..at + 2, new);
+        self.resplit();
         self.history.close();
         self.history.record(Step {
             at: at + 1,
@@ -798,10 +990,7 @@ impl NoteModel {
 
     /// The selection a step puts back: its own, or the one now, clipped into the words.
     fn put_back(&mut self, selection: Option<Selection>) {
-        let selection = selection
-            .or(self.selection())
-            .unwrap_or_default()
-            .clipped(&self.source);
+        let selection = self.clip(selection.or(self.selection()).unwrap_or_default());
         self.go(ModeMove::Place(selection));
     }
 
@@ -861,6 +1050,18 @@ impl NoteModel {
             Toward::End => seat.end.0,
         };
         Some(self.segments[owner(&self.segments, at)].kind)
+    }
+
+    /// The segment just before the seat (`Start`) or just after it (`End`), if any.
+    pub fn neighbour(&self, toward: Toward) -> Option<&Segment> {
+        let seat = self.seat()?;
+        match toward {
+            Toward::Start => {
+                let first = owner(&self.segments, seat.start.0);
+                first.checked_sub(1).map(|at| &self.segments[at])
+            }
+            Toward::End => self.segments.get(owner(&self.segments, seat.end.0) + 1),
+        }
     }
 
     /// The seat becomes the derived one: the segments the selection touches.

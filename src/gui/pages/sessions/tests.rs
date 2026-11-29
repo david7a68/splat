@@ -2076,6 +2076,41 @@ fn travel_checks_in_the_plan() {
         &mut shell,
         "travel-checks-plan__04-plan-answer-in-session-plan__1200x800",
     );
+    // R7: a drawn note link, aliased or not, opens its note in Lookup by mouse, in Write and in
+    // Read; a web link does not go to Lookup. (The keyboard does not reach the note column's
+    // links on this page yet: a known gap.)
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    set_note(
+        &mut shell,
+        "First line.\n\nVisit [[Verori|the rookery]], then [[Verori]] or [the site](https://example.com).\n\nLast line.",
+    );
+    // The caret in the last line, so the links are drawn before the open block.
+    let note = note_handle(&mut shell);
+    shell.update(move |_, _, cx| note.set_caret(usize::MAX, cx));
+    let open = |shell: &mut Shell| shell.read(|root| root.app.lookup.open);
+    let close = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            root.app.lookup.open = false;
+            cx.notify();
+        });
+    };
+    for words in ["the rookery", "Verori"] {
+        shell.click(words);
+        assert!(
+            open(&mut shell),
+            "Write: a press on {words:?} opens its note"
+        );
+        close(&mut shell);
+    }
+    shell.click("the site");
+    assert!(!open(&mut shell), "a web link does not go to Lookup");
+    shell.click("id:session-read-toggle");
+    shell.click("the rookery");
+    assert!(open(&mut shell), "Read: a press on the link opens its note");
+    close(&mut shell);
+    shell.click("the site");
+    assert!(!open(&mut shell), "Read: a web link does not go to Lookup");
+    shell.click("id:session-read-toggle");
 }
 
 /// The first target whose name starts with `prefix`.
@@ -3096,6 +3131,77 @@ fn the_note_editor_on_the_page() {
         "fully drawn"
     );
     capture(&mut shell, "session-note-write__01-at-rest__1200x800");
+    // R4: the history belongs to one load of the draft. In the Notes panel, an outside edit above
+    // its slice (the slice's words unchanged) is a new load: Ctrl+Z reaches nothing before it.
+    let path = shell
+        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .expect("the note's file");
+    let outside_above = |shell: &mut Shell, line: &str| {
+        let source = std::fs::read_to_string(&path).expect("the note's file");
+        let outside = source.replace("## What happened", &format!("{line}\n\n## What happened"));
+        assert_ne!(outside, source);
+        std::fs::write(&path, &outside).expect("the outside edit");
+        shell.update(|root, _, cx| {
+            root.app.sessions.check_disk_now();
+            cx.notify();
+        });
+        assert!(
+            note_words(shell).contains(line),
+            "the note followed the file"
+        );
+    };
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.type_text("Bird tracks");
+    shell.press("ctrl-s");
+    shell.press("ctrl-j");
+    outside_above(&mut shell, "Before the panel.");
+    shell.press("ctrl-j");
+    for _ in 0..4 {
+        shell.press("ctrl-z");
+    }
+    assert!(
+        note_words(&mut shell).contains("Bird tracks"),
+        "panel Undo stopped at the outside reload"
+    );
+    shell.press("ctrl-j");
+    // The same on the page.
+    shell.click("Session");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.type_text("Owl");
+    shell.press("ctrl-s");
+    outside_above(&mut shell, "Before the page.");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    for _ in 0..4 {
+        shell.press("ctrl-z");
+    }
+    assert!(
+        note_words(&mut shell).contains("Owl"),
+        "page Undo stopped at the outside reload"
+    );
+    // A, an unrelated B, Undo of A: B stays (each session's note has its own history).
+    shell.type_text("A1");
+    shell.press("ctrl-s");
+    new_session(&mut shell, "Second");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.type_text("B2");
+    shell.press("ctrl-s");
+    let second = note_words(&mut shell);
+    let row = |words: &str| {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.contains(words) && !name.starts_with("id:"))
+            .unwrap_or_else(|| panic!("a row for {words:?}"))
+    };
+    shell.click(&row("Ash on the Road"));
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    shell.click(&row("Second"));
+    assert_eq!(note_words(&mut shell), second, "B's words stayed");
 }
 
 /// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a

@@ -92,6 +92,7 @@ pub struct Markdown {
     on_task_press: Option<OnTaskPress>,
     hole: Option<Hole>,
     written: bool,
+    probe: Option<SourceProbe>,
     jump: Option<ScrollHandle>,
     entry: Option<SharedString>,
 }
@@ -103,6 +104,20 @@ struct Hole {
 
 fn in_hole(range: &Range<usize>, at: usize) -> bool {
     range.contains(&at) || (range.is_empty() && at == range.start)
+}
+
+/// What a drawn document answers outside a mouse event: the source byte at a point, as a press
+/// there would give it (`Markdown::source_probe`). The document fills it each time it is laid out
+/// with press handling; nothing more is done per frame than a press handler already costs.
+#[derive(Clone, Default)]
+pub struct SourceProbe(Rc<std::cell::RefCell<Option<Rc<source::Presses>>>>);
+
+impl SourceProbe {
+    /// The source byte at `position` in window coordinates, from the last layout.
+    pub fn at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
+        let presses = self.0.borrow().clone()?;
+        presses.source_at_point(position, true).map(|at| at.0)
+    }
 }
 
 /// `markdown(id, source)`: a Markdown document (see [`Markdown`]).
@@ -130,6 +145,7 @@ impl Markdown {
             on_task_press: None,
             hole: None,
             written: false,
+            probe: None,
             jump: None,
             entry: None,
         }
@@ -221,6 +237,13 @@ impl Markdown {
             range,
             element: element.into_any_element(),
         });
+        self
+    }
+
+    /// Fill `probe` at each layout, so the source byte at a point can be asked outside a mouse
+    /// event (a note's vertical move). Needs `on_press_source`.
+    pub fn source_probe(mut self, probe: &SourceProbe) -> Self {
+        self.probe = Some(probe.clone());
         self
     }
 
@@ -378,6 +401,9 @@ impl RenderOnce for Markdown {
         let presses = on_press_source
             .as_ref()
             .map(|_| Rc::new(source::Presses::default()));
+        if let Some(probe) = &self.probe {
+            *probe.0.borrow_mut() = presses.clone();
+        }
         let draw = Draw {
             id: self.id.clone(),
             mode,

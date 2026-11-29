@@ -3871,6 +3871,13 @@ mod tests {
         let (text, replaced) = index.reader_markdown_recorded(body, None);
         assert!(text.contains("[x](<splat-missing:Gone>)"), "{text}");
         crate::world::assert_records_line_up(body, &text, &replaced);
+        // A destination written in the note without angle brackets: the rewrite marks the wiki
+        // link after it by its own target (`[[Lost]]` names nothing), a change from the scan that
+        // took everything to the next `>` as one target.
+        assert_eq!(
+            index.reader_markdown("[old](splat-note:Gone) and [[Lost]]", None),
+            "[old](splat-missing:Gone) and [Lost](<splat-missing:Lost>)"
+        );
         assert!(rendered.contains("[the door](<splat-note:Place#Door>)"));
         assert!(rendered.contains("`[[Code]]`"));
     }

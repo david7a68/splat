@@ -1268,6 +1268,12 @@ impl Sessions {
     /// Whether the note's change since the Notes panel last held it was only its own writes (an
     /// act, an insert, the DM's typing on the page): the panel's editor keeps its Undo history.
     /// Ask before `gv_note_words`, which marks the panel's hold.
+    /// Which load of the note's draft the editor shows: a reload, a discard or another session
+    /// is a new one, and the editor's history ends there.
+    pub fn gv_note_load(&self) -> Option<crate::design::text_draft::DraftId> {
+        self.draft.as_ref().map(|draft| draft.body.key().draft())
+    }
+
     pub fn gv_note_own_write(&self) -> bool {
         self.draft
             .as_ref()

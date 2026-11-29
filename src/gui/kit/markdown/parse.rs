@@ -1394,6 +1394,36 @@ mod tests {
             changed >= 6,
             "the fixture draws inserted spaces and changed words"
         );
+        // A code span over a `\r\n`, in written mode: its words keep their source bytes.
+        let text = "On `long\r\nriverwalk`.";
+        let result = prepare(
+            text,
+            &Inputs {
+                mode: Mode::Reader,
+                index: None,
+                from: None,
+                art: &|_| None,
+                track_source: true,
+                written: true,
+            },
+        );
+        let para = result
+            .blocks
+            .iter()
+            .find_map(|b| {
+                if let Block::Paragraph(p) = b {
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let at = para.words.text.find("riverwalk").unwrap() + 3;
+        let byte = para.words.source.as_ref().unwrap().at(ShownByte(at), false);
+        assert_eq!(
+            byte,
+            Some(source::SourceByte(text.find("riverwalk").unwrap() + 3))
+        );
         for word in [
             "Héading",
             "Plain",

@@ -68,6 +68,24 @@ fn boundary(text: &str, pick: usize) -> usize {
     bounds[pick % bounds.len()]
 }
 
+/// Whether byte `at` is in the middle of a separator (`\r|\n` between two segments).
+fn in_separator(segments: &[Segment], at: usize) -> bool {
+    segments
+        .windows(2)
+        .any(|pair| pair[0].text.end < at && at < pair[1].text.start)
+}
+
+/// A caret position of `source`, from a number: a character boundary not in a separator.
+fn caret_position(source: &str, pick: usize) -> usize {
+    let segments = segments(source);
+    let at = boundary(source, pick);
+    if in_separator(&segments, at) {
+        at - 1
+    } else {
+        at
+    }
+}
+
 /// The segments of `source` cover it (M1).
 fn check_cover(source: &str) {
     let segments = segments(source);
@@ -79,12 +97,11 @@ fn check_cover(source: &str) {
         "the last ends at the end"
     );
     for pair in segments.windows(2) {
-        assert_eq!(
-            pair[1].text.start,
-            pair[0].text.end + 1,
-            "one separator between {pair:?} in {source:?}"
+        let separator = &source[pair[0].text.end..pair[1].text.start];
+        assert!(
+            separator == "\n" || separator == "\r\n",
+            "one line ending between {pair:?} in {source:?}: {separator:?}"
         );
-        assert_eq!(&source[pair[0].text.end..pair[1].text.start], "\n");
         assert!(
             !(pair[0].kind == BlockKind::Blank && pair[1].kind == BlockKind::Blank),
             "two blank runs in a row in {source:?}"
@@ -92,6 +109,11 @@ fn check_cover(source: &str) {
     }
     for segment in &segments {
         let start = segment.text.start;
+        assert!(
+            !(source[..segment.text.end].ends_with('\r')
+                && source[segment.text.end..].starts_with('\n')),
+            "no text ends in the \\r of a \\r\\n: {segment:?} in {source:?}"
+        );
         assert!(
             start == 0 || source.as_bytes()[start - 1] == b'\n',
             "{segment:?} starts at a line start in {source:?}"
@@ -105,14 +127,22 @@ fn check_cover(source: &str) {
             );
         }
     }
-    let joined = segments
-        .iter()
-        .map(|segment| &source[segment.text.clone()])
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert_eq!(joined, source, "the texts joined give the source");
-    // Every caret position is in exactly one segment's caret range.
+    let mut joined = String::new();
+    for (n, segment) in segments.iter().enumerate() {
+        joined.push_str(&source[segment.text.clone()]);
+        if let Some(next) = segments.get(n + 1) {
+            joined.push_str(&source[segment.text.end..next.text.start]);
+        }
+    }
+    assert_eq!(
+        joined, source,
+        "the texts joined by their separators give the source"
+    );
+    // Every caret position outside a line ending's middle is in exactly one segment.
     for at in 0..=source.len() {
+        if !source.is_char_boundary(at) || in_separator(&segments, at) {
+            continue;
+        }
         let holders = segments
             .iter()
             .filter(|segment| segment.text.start <= at && at <= segment.text.end)
@@ -219,7 +249,7 @@ proptest! {
     /// M2: the seat is the union of the segments that hold any position of the selection.
     #[test]
     fn seat_matches_the_touched_segments(source in note(), a in any::<usize>(), b in any::<usize>()) {
-        let (a, b) = (boundary(&source, a), boundary(&source, b));
+        let (a, b) = (caret_position(&source, a), caret_position(&source, b));
         let got = seat(&source, Selection { anchor: NoteByte(a), head: NoteByte(b) });
         let segments = segments(&source);
         let (low, high) = (a.min(b), a.max(b));
@@ -421,11 +451,11 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert!(!model.redo());
     // A program's own replace is one step that Undo takes back, the selection with it.
     let before = (model.source().to_owned(), model.selection());
-    model.replace(&format!("{}Ash.\n", model.source()), true);
+    model.replace(&format!("{}Ash.\n", model.source()), true, None);
     assert!(model.undo());
     assert_eq!((model.source().to_owned(), model.selection()), before);
     // A replace that is not the note's own ends the history.
-    model.replace("From disk.\n", false);
+    model.replace("From disk.\n", false, None);
     assert_eq!(model.steps(), (0, 0));
     assert!(!model.undo());
     assert_eq!(model.source(), "From disk.\n");
@@ -465,7 +495,7 @@ fn a_new_note_is_at_rest_until_it_opens() {
     assert_eq!(model.mode(), Mode::AtRest);
     assert_eq!(model.view(), None);
     assert_eq!(model.take_view("x", ViewSelection::default()), Taken::Same);
-    model.replace("# Road\n\nWolves at dusk.\n", true);
+    model.replace("# Road\n\nWolves at dusk.\n", true, None);
     assert_eq!(model.mode(), Mode::AtRest, "a write keeps it at rest");
     assert!(model.undo());
     assert_eq!(model.mode(), Mode::AtRest, "and so does its Undo");
@@ -523,4 +553,89 @@ fn a_task_box_changes_one_byte() {
         selection,
         "Undo leaves the selection too"
     );
+}
+
+/// R10: the split is linear: its work at most doubles when the note doubles, on paragraphs and
+/// blank lines that alternate.
+#[test]
+fn the_split_is_linear() {
+    let work = |count: usize| {
+        let note = "A short paragraph.\n\n".repeat(count);
+        let before = split_work();
+        let _ = segments(&note);
+        split_work() - before
+    };
+    for count in [500, 1_000, 2_000] {
+        let (once, twice) = (work(count), work(count * 2));
+        assert!(
+            twice <= once * 2 + 8,
+            "the split of {count} paragraphs took {once} steps, of twice as many {twice}"
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 300,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// R2: every public move, with any number from outside, on any words, neither panics nor
+    /// leaves the selection off a character boundary, out of the words or in a line ending's
+    /// middle; a value kept across a change of the words no longer reads.
+    #[test]
+    fn no_move_panics_on_any_number(
+        source in note(),
+        steps in prop::collection::vec((0..9usize, any::<usize>(), any::<usize>(), any::<bool>()), 1..30),
+    ) {
+        let mut model = NoteModel::new(source);
+        for (kind, a, b, flag) in steps {
+            let kept = model.stamp(a);
+            let words = model.source().to_owned();
+            match kind {
+                0 => model.set_selection(model.caret(a)),
+                1 => model.set_selection(model.select(a..b, flag)),
+                2 => {
+                    model.toggle_task(a);
+                }
+                3 => {
+                    if let Some(view) = model.view() {
+                        let text = view.text.to_owned();
+                        let cut = boundary(&text, a);
+                        let edited = format!("{}x{}", &text[..cut], &text[cut..]);
+                        model.take_view(&edited, ViewSelection::of(b % (edited.len() + 2)..a % (edited.len() + 2), flag));
+                    }
+                }
+                4 => {
+                    model.undo();
+                }
+                5 => {
+                    model.redo();
+                }
+                6 => {
+                    model.widen(if flag { Toward::Start } else { Toward::End });
+                    model.settle();
+                }
+                7 => {
+                    let cut = boundary(&words, a);
+                    model.replace(&words[..cut], flag, None);
+                }
+                _ => {
+                    model.load(a as u64);
+                }
+            }
+            let text = model.source();
+            if let Some(selection) = model.selection() {
+                for at in [selection.anchor.get(), selection.head.get()] {
+                    prop_assert!(at <= text.len() && text.is_char_boundary(at));
+                    prop_assert!(!in_separator(model.segments(), at), "{} in a separator", at);
+                }
+                prop_assert!(model.view().is_some());
+            }
+            if model.source() != words {
+                prop_assert_eq!(model.read(&kept), None, "a kept value outlives no change");
+            }
+        }
+    }
 }

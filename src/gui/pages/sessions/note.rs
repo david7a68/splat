@@ -25,6 +25,8 @@ pub(crate) struct State {
     slash_focus: Option<gpui::FocusHandle>,
     /// The plan column's place in the focus tree: a plan control has the keyboard inside it.
     plan_focus: Option<gpui::FocusHandle>,
+    /// The Read view's column: its links are Tab stops that come into its view.
+    read_scroll: gpui::ScrollHandle,
 }
 
 /// The editor of the open note at this place, if it was drawn.
@@ -171,12 +173,11 @@ pub(super) fn show(
     cx: &mut Context<SplatRoot>,
 ) {
     if let Some(handle) = handle(root, in_panel) {
-        handle.show_words(words.to_owned(), window, cx);
         let byte = words
             .char_indices()
             .nth(at)
             .map_or(words.len(), |(byte, _)| byte);
-        handle.set_caret(byte, cx);
+        handle.show_words(words.to_owned(), byte..byte, false, window, cx);
         handle.focus(window, cx);
     }
 }
@@ -293,24 +294,21 @@ pub(super) fn editor(
         let (selected, reversed) = handle.selected(cx);
         let (kept, reversed) = kept_selection(&live, &words, selected, reversed);
         if own_write {
-            handle.show_words(words.clone(), window, cx);
+            handle.show_words(words.clone(), kept, reversed, window, cx);
         } else {
-            handle.show_other_words(words.clone(), window, cx);
+            handle.show_other_words(words.clone(), kept, reversed, window, cx);
         }
-        handle.select_with_direction(kept, reversed, cx);
     }
     // A request for the keyboard: a fresh line under What happened, or words typed elsewhere
     // put in at the caret.
     let mut words = words;
     if root.app.sessions.gv_wants_focus() {
-        handle.show_words(words.clone(), window, cx);
         handle.focus(window, cx);
         if let Some(caret) = root.app.sessions.gv_take_focus(in_panel) {
             if let Some(now) = root.app.sessions.gv_note_words(in_panel) {
                 words = now;
             }
-            handle.show_words(words.clone(), window, cx);
-            handle.set_caret(caret, cx);
+            handle.show_words(words.clone(), caret..caret, false, window, cx);
         }
         let caret = handle.caret(cx);
         if let Some((now, moved)) = root.app.sessions.gv_take_words(&words, caret) {
@@ -321,16 +319,14 @@ pub(super) fn editor(
                     root.app.sessions.gv_note_edited(in_panel, &now);
                     words = now;
                 }
-                handle.show_words(words.clone(), window, cx);
-                handle.set_caret(moved, cx);
+                handle.show_words(words.clone(), moved..moved, false, window, cx);
             }
         }
     }
     // A place the plan wrote to (rewards under `Loot and rewards`) comes into view, focus or
     // not: the editor brings its caret into view.
     if let Some(caret) = root.app.sessions.gv_take_caret_to_show(in_panel) {
-        handle.show_words(words.clone(), window, cx);
-        handle.set_caret(caret, cx);
+        handle.show_words(words.clone(), caret..caret, false, window, cx);
     }
     let focused = handle.focused(window, cx);
     // Elsewhere is a plan control: not the note's own `/` search field, the tabs or a control
@@ -354,7 +350,8 @@ pub(super) fn editor(
         .name("Note text")
         .fill()
         .own_write(own_write)
-        .on_link(follow_link(cx))
+        // One load of the draft (a reload or a discard is a new one): its history ends there.
+        .load(root.app.sessions.gv_note_load())
         .on_note_link(follow_link(cx))
         .on_change(cx.listener(move |root, words: &str, window, cx| {
             let before = root
@@ -370,8 +367,7 @@ pub(super) fn editor(
                 // The editor is inside its own change event: show the words after it.
                 cx.defer_in(window, move |root, window, cx| {
                     if let Some(handle) = self::handle(root, in_panel) {
-                        handle.show_words(now, window, cx);
-                        handle.set_caret(caret, cx);
+                        handle.show_words(now, caret..caret, false, window, cx);
                     }
                     cx.notify();
                 });
@@ -445,8 +441,9 @@ pub(super) fn kept_selection(
     }
 }
 
-/// A pressed link in the note: the one routing for Read and for the editor's drawn blocks and
-/// source, so they cannot differ.
+/// A pressed note link, by the note it names (the Reader's typed routing, `on_note`): the one
+/// routing for Read and for the editor's drawn blocks and source, so they cannot differ. Every
+/// other link keeps the Reader's own (a web link opens the browser).
 fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut App) + 'static {
     cx.listener(|root, target: &str, _, cx| {
         root.app.sessions.gv_open_link(target);
@@ -484,14 +481,15 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
                 ),
         );
     } else {
-        column = column.children(parts(view.before, "before", cx));
+        let scroll = root.pages.sessions.note.read_scroll.clone();
+        column = column.children(parts(view.before, "before", &scroll, cx));
         if let Some(summary) = view.summary {
             column = column
                 .child(kit::text(Type::Small, c.muted, summary))
-                .children(parts(view.after, "after", cx));
+                .children(parts(view.after, "after", &scroll, cx));
         }
     }
-    kit::scroll_column(
+    kit::scroll::scroll_column_with(
         ElementId::Name(SharedString::from(format!(
             "session-reader-{}",
             root.app
@@ -499,6 +497,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
                 .gv_selected()
                 .map_or_else(String::new, |id| id.to_string())
         ))),
+        &root.pages.sessions.note.read_scroll,
         column,
     )
     .into_any_element()
@@ -507,6 +506,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
 fn parts(
     parts: Vec<crate::sessions::page::gpui_facade::ReadPart>,
     place: &str,
+    scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     use crate::sessions::page::gpui_facade::ReadPart;
@@ -522,7 +522,8 @@ fn parts(
                 ReadPart::Words(words) => {
                     kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
                         .full_width()
-                        .on_link(link)
+                        .jump_in(scroll)
+                        .on_note(link)
                         .into_any_element()
                 }
                 ReadPart::Embed { from, label, words } => div()
@@ -549,7 +550,8 @@ fn parts(
                     .child(
                         kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
                             .full_width()
-                            .on_link(link),
+                            .jump_in(scroll)
+                            .on_note(link),
                     )
                     .into_any_element(),
                 ReadPart::Gone(words) => kit::Message::new(kit::Tone::Warning, words)

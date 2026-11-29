@@ -346,6 +346,13 @@ impl Presses {
         {
             return None;
         }
+        self.source_at_point(position, false)
+    }
+
+    /// The source byte the drawn words nearest `position` were made from, outside a mouse event
+    /// (a control under the point does not stop it): what a vertical move asks. With `line`, a
+    /// point left of a block's words (a list item's mark) gives that line's start.
+    pub fn source_at_point(&self, position: Point<Pixels>, line: bool) -> Option<SourceByte> {
         let hits = self.hits.borrow();
         let mut above = None;
         let mut first = None;
@@ -356,6 +363,10 @@ impl Presses {
             }
             if position.y < hit.bounds.bottom() {
                 match &hit.kind {
+                    // Left of a block's words (a list item's mark): its line's start.
+                    HitKind::Words(layout, ..) if line && position.x < layout.bounds().left() => {
+                        return Some(hit.range.start);
+                    }
                     HitKind::Words(layout, text, map) => {
                         let (shown, left) = closest(layout, text, position);
                         return Some(

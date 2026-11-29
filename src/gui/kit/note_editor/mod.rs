@@ -27,7 +27,7 @@
 //! caret, `focus` or Tab opens it; it never goes back to rest, so the seat stays open while
 //! the keyboard is elsewhere.
 use super::field::{self, LinkPress, Links};
-use super::markdown::Markdown;
+use super::markdown::{Markdown, SourceProbe};
 use super::{button::element_name, target};
 use crate::gui::theme::{Type, TypeExt, colors};
 use gpui::{
@@ -39,7 +39,8 @@ use gpui::{
 use gpui_component::Sizable as _;
 use gpui_component::input::{self as library, InputEvent, Textarea, TextareaState};
 use splat_content_ui::note_editor::{
-    BlockKind, NoteModel, Selection, Taken, Toward, ViewSelection,
+    BlockKind, NoteModel, Revision, Seat, SeatByte, Selection, Stamped, Taken, Toward,
+    ViewSelection,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -56,15 +57,6 @@ thread_local! {
     pub(crate) static SET_VALUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// An Up or Down at the seat's edge, from the moment the seat widened until the key has acted.
-enum Crossing {
-    Idle,
-    /// The wider seat is in the text area; its layout comes with the next frame.
-    Laying(Box<dyn Action>),
-    /// The key is sent again; the next one the text area acts on is it.
-    Replaying,
-}
-
 /// The mouse on the note. A press records its byte, so a second and third press act on the
 /// pressed character even though opening the block moved the layout under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,13 +64,13 @@ enum Pointer {
     Idle,
     /// The button is held after a press at byte `at`, made at `origin`: a move selects from `at`.
     Held {
-        at: usize,
+        at: Stamped<usize>,
         origin: Point<Pixels>,
     },
     /// The button is up: a second press near `origin` acts on `at`. A key, an edit or a move
     /// past `CLICK_SLOP` ends it.
     Released {
-        at: usize,
+        at: Stamped<usize>,
         origin: Point<Pixels>,
     },
 }
@@ -155,9 +147,20 @@ pub struct NoteState {
     behind: bool,
     /// The selection changed: the next layout brings the caret's line into view.
     reveal: bool,
-    crossing: Crossing,
     /// The mouse on the note: a held press, or the record a second press acts on.
     pointer: Pointer,
+    /// The x a run of Up and Down keeps across block edges; any other key, an edit or a press
+    /// ends it.
+    goal: Option<Stamped<Pixels>>,
+    /// The seat when the drawn blocks were last laid out: the probe answers for it only.
+    painted: Option<Stamped<Option<Seat>>>,
+    /// The drawn blocks' source byte at a point (`Markdown::source_probe`).
+    probe: SourceProbe,
+    /// The seat and the words' revision the text area holds: a different one is written,
+    /// whether or not its text is equal (two equal list items keep no shared history).
+    seated: Option<(Seat, Revision)>,
+    /// The text the decorations and section rules were made from.
+    styled: SharedString,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -206,8 +209,12 @@ impl NoteState {
             on_change: None,
             behind: false,
             reveal: false,
-            crossing: Crossing::Idle,
             pointer: Pointer::Idle,
+            goal: None,
+            painted: None,
+            probe: SourceProbe::default(),
+            seated: None,
+            styled: SharedString::default(),
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -263,30 +270,45 @@ impl NoteState {
                 .update(cx, |input, cx| input.set_placeholder(words, window, cx));
         }
         let (text, selection) = self.view_of(cx);
-        if text.as_ref() != view.text {
+        let key = self.model.seat().map(|seat| (seat, self.model.revision()));
+        let reseat = text.as_ref() != view.text || self.seated != key;
+        if reseat {
             let words = SharedString::from(view.text.to_owned());
-            let style = super::markdown_source::style(view.text);
-            self.rules = Rc::new(style.rules);
-            self.input.update(cx, |input, cx| {
-                input.set_value(words, window, cx);
-                input.set_decorations(style.decorations, cx);
-            });
+            self.input
+                .update(cx, |input, cx| input.set_value(words, window, cx));
+            self.seated = key;
             #[cfg(test)]
             SET_VALUES.with(|count| count.set(count.get() + 1));
         }
-        if text.as_ref() != view.text || selection != view.selection {
+        let shown = SharedString::from(view.text.to_owned());
+        if reseat || selection != view.selection {
             let (range, reversed) = (view.selection.range(), view.selection.reversed());
             self.input.update(cx, |input, cx| {
                 input.set_selected_range_with_direction(range, reversed, cx);
             });
         }
+        self.restyle(&shown, cx);
+    }
+
+    /// The one place the decorations and section rules are made: from the text the text area
+    /// holds, whenever it differs from the text they were last made from, whichever side
+    /// changed it (the program's write, the DM's typing).
+    fn restyle(&mut self, text: &SharedString, cx: &mut Context<Self>) {
+        if *text == self.styled {
+            return;
+        }
+        self.styled = text.clone();
+        let style = super::markdown_source::style(text);
+        self.rules = Rc::new(style.rules);
+        self.input
+            .update(cx, |input, cx| input.set_decorations(style.decorations, cx));
     }
 
     /// The text area changed (an edit, a caret move): the model takes it, the seat settles and
     /// the text area follows. Nothing while an Up or Down waits for its frame, nor while the
     /// input method has marked text (the composition's end comes back here).
     fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.crossing, Crossing::Idle) || self.composing(window, cx) {
+        if self.composing(window, cx) {
             return;
         }
         self.take_view(window, cx);
@@ -314,13 +336,41 @@ impl NoteState {
                 self.edited(window, cx);
             }
         }
+        // The text area holds the model's words now.
+        self.seated = self.model.seat().map(|seat| (seat, self.model.revision()));
+        self.restyle(&text, cx);
+    }
+
+    /// The one entry of the DM's own moves (a press, an edge key, a task box, Undo, the keys on
+    /// the whole note): a composition ends first, its text plain at its place; the view is
+    /// taken; then the move acts. A program's writes have their own entries (`replace`,
+    /// `place`).
+    fn dm<R>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> R,
+    ) -> R {
+        if self.composing(window, cx) {
+            self.input
+                .update(cx, |input, cx| input.unmark_text(window, cx));
+        }
+        self.take(window, cx);
+        act(self, window, cx)
+    }
+
+    /// Whether the note's own keys are the DM's now: the keyboard is on the text area itself,
+    /// or on the frame's own handle. A control inside a drawn block keeps its own keys.
+    fn owns_keys(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window) || self.focus.is_focused(window)
     }
 
     /// The DM changed the words: the Reader's copy follows and the caller hears of it, after
     /// this update (its handler may read the handle).
     fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A second press acts on the words it was made on.
+        // A second press and a run of Up and Down act on the words they were made on.
         self.pointer = Pointer::Idle;
+        self.goal = None;
         self.words = SharedString::from(self.model.source().to_owned());
         self.last = self.words.clone();
         cx.notify();
@@ -348,10 +398,15 @@ impl NoteState {
         &mut self,
         words: SharedString,
         own: bool,
+        after: Option<(Range<usize>, bool)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.model.replace(&words, own && self.shown);
+        let placed = after.is_some();
+        self.model.replace(&words, own && self.shown, after);
+        if placed {
+            self.reveal = true;
+        }
         self.words = SharedString::from(self.model.source().to_owned());
         self.last = words;
         self.shown = true;
@@ -369,14 +424,15 @@ impl NoteState {
         cx: &mut Context<Self>,
     ) {
         if *value != self.last || !self.shown {
-            self.replace(value.clone(), own, window, cx);
+            self.replace(value.clone(), own, None, window, cx);
         }
     }
 
     /// A press at byte `at` of the note (a drawn word, the room below the note): the caret goes
     /// there and its block opens; held, a move selects from there. With Shift, the selection
     /// extends to `at`. A second press at the place of the first selects the word around the
-    /// first press's byte, a third that byte's line. The text area takes the keyboard.
+    /// first press's byte, a third that byte's line, while the words are those it was made on.
+    /// The text area takes the keyboard. Called inside `dm`.
     fn pointer_down(
         &mut self,
         at: usize,
@@ -384,39 +440,94 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.take(window, cx);
+        self.goal = None;
+        let at = self.model.byte(at).get();
         let again = match self.pointer {
             Pointer::Released { at, origin }
                 if event.click_count >= 2 && near(origin, event.position) =>
             {
-                Some((at, origin))
+                self.model.read(&at).map(|first| (*first, at, origin))
             }
             _ => None,
         };
-        if let Some((first, origin)) = again {
+        if let Some((first, kept, origin)) = again {
             let source = self.model.source();
             let range = if event.click_count == 2 {
                 word_at(source, first)
             } else {
                 line_at(source, first)
             };
-            self.place(Selection::of(range, false), Some(window), cx);
-            self.pointer = Pointer::Released { at: first, origin };
+            self.place(self.model.select(range, false), Some(window), cx);
+            self.pointer = Pointer::Released { at: kept, origin };
         } else if event.modifiers.shift {
             let anchor = self
                 .model
                 .selection()
                 .map_or(0, |selection| selection.anchor.get());
-            self.place(Selection::of(anchor..at, at < anchor), Some(window), cx);
+            self.place(
+                self.model
+                    .select(anchor.min(at)..anchor.max(at), at < anchor),
+                Some(window),
+                cx,
+            );
             self.pointer = Pointer::Idle;
         } else {
-            self.place(Selection::caret(at), Some(window), cx);
+            self.place(self.model.caret(at), Some(window), cx);
             self.pointer = Pointer::Held {
-                at,
+                at: self.model.stamp(at),
                 origin: event.position,
             };
         }
         self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// A press in the open block with the key that adds a caret, or starts a column selection:
+    /// one caret, at the pressed character. The note has one selection.
+    fn press_one_caret(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.view_byte_at(position, window, cx) else {
+            return;
+        };
+        self.pointer = Pointer::Idle;
+        self.goal = None;
+        self.place(self.model.caret(at), Some(window), cx);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// The note's byte under `position` in the open block, as the text area lays it out; off
+    /// its text, the seat's nearer edge.
+    fn view_byte_at(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let seat = self.model.seat()?;
+        let text = self.model.view()?.text.to_owned();
+        let bounds = self.input.read(cx).input_bounds();
+        let unit = self.input.update(cx, |input, cx| {
+            input.character_index_for_point(position, window, cx)
+        });
+        // The UTF-16 unit to a byte of the seat.
+        let byte = match unit {
+            Some(unit) => {
+                let mut units = 0;
+                text.char_indices()
+                    .find_map(|(byte, letter)| {
+                        let here = units >= unit;
+                        units += letter.len_utf16();
+                        here.then_some(byte)
+                    })
+                    .unwrap_or(text.len())
+            }
+            None if position.y < bounds.top() => 0,
+            None => text.len(),
+        };
+        Some(seat.note(SeatByte::new(byte)).get())
     }
 
     /// The pointer moved. Held: the selection runs from the pressed byte to the character under
@@ -430,37 +541,14 @@ impl NoteState {
     ) {
         match self.pointer {
             Pointer::Held { at, .. } => {
-                let Some(seat) = self.model.seat() else {
+                let Some(at) = self.model.read(&at).copied() else {
+                    self.pointer = Pointer::Idle;
                     return;
                 };
-                let text = self
-                    .model
-                    .view()
-                    .map(|view| view.text.to_owned())
-                    .unwrap_or_default();
-                let bounds = self.input.read(cx).input_bounds();
-                let unit = self.input.update(cx, |input, cx| {
-                    input.character_index_for_point(position, window, cx)
-                });
-                // The UTF-16 unit to a byte of the seat; off the text, the seat's nearer edge.
-                let byte = match unit {
-                    Some(unit) => {
-                        let mut units = 0;
-                        text.char_indices()
-                            .find_map(|(byte, letter)| {
-                                let here = units >= unit;
-                                units += letter.len_utf16();
-                                here.then_some(byte)
-                            })
-                            .unwrap_or(text.len())
-                    }
-                    None if position.y < bounds.top() => 0,
-                    None => text.len(),
+                let Some(head) = self.view_byte_at(position, window, cx) else {
+                    return;
                 };
-                let head = seat
-                    .note(splat_content_ui::note_editor::SeatByte::new(byte))
-                    .get();
-                let selection = Selection::of(at.min(head)..at.max(head), head < at);
+                let selection = self.model.select(at.min(head)..at.max(head), head < at);
                 if self.model.selection() != Some(selection) {
                     self.place(selection, Some(window), cx);
                 }
@@ -492,21 +580,16 @@ impl NoteState {
     }
 
     /// A press on a drawn task box whose `[` is at byte `at`: one byte changes, one Undo step,
-    /// and the selection stays.
+    /// and the selection stays. Called inside `dm`.
     fn task(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.take(window, cx);
         if self.model.toggle_task(at) {
             self.edited(window, cx);
             self.sync(window, cx);
         }
     }
 
-    /// Undo or Redo, the model's. The words changed: the caller hears of it.
+    /// Undo or Redo, the model's. The words changed: the caller hears of it. Called inside `dm`.
     fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composing(window, cx) {
-            return;
-        }
-        self.take(window, cx);
         let stepped = if back {
             self.model.undo()
         } else {
@@ -519,64 +602,112 @@ impl NoteState {
         }
     }
 
-    /// A key that acts on the whole note: select all, document start or end.
+    /// A key that acts on the whole note: select all, document start or end. Called inside `dm`.
     fn whole(&mut self, to: Whole, window: &mut Window, cx: &mut Context<Self>) {
-        self.take(window, cx);
+        self.goal = None;
         let len = self.model.source().len();
         let anchor = self
             .model
             .selection()
             .map_or(0, |selection| selection.anchor.get());
         let selection = match to {
-            Whole::All => Selection::of(0..len, false),
-            Whole::Start => Selection::caret(0),
-            Whole::End => Selection::caret(len),
-            Whole::SelectToStart => Selection::of(0..anchor, true),
-            Whole::SelectToEnd => Selection::of(anchor..len, false),
+            Whole::All => self.model.select(0..len, false),
+            Whole::Start => self.model.caret(0),
+            Whole::End => self.model.caret(len),
+            Whole::SelectToStart => self.model.select(0..anchor, true),
+            Whole::SelectToEnd => self.model.select(anchor..len, false),
         };
         self.place(selection, Some(window), cx);
     }
 
-    /// An edge key, before the text area sees it. True when it stops here.
-    fn edge(
-        &mut self,
-        edge: Edge,
-        action: &dyn Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        match std::mem::replace(&mut self.crossing, Crossing::Idle) {
-            // The key sent again after the wider seat was laid out: it acts natively now.
-            Crossing::Replaying => return false,
-            // A key while an Up or Down waits for its frame: dropped (the next one acts).
-            laying @ Crossing::Laying(_) => {
-                self.crossing = laying;
-                return true;
-            }
-            Crossing::Idle => {}
+    /// An edge key, before the text area sees it; called inside `dm`. True when it stops here.
+    /// A character or word key widens the seat by the next segment and lets the text area act
+    /// natively; Up and Down cross to the block beside at once (`cross_row`).
+    fn edge(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if edge.test != Test::Row {
+            self.goal = None;
         }
-        if self.composing(window, cx) || self.model.view().is_none() {
+        if self.model.view().is_none() || !self.at_edge(edge, cx) {
             return false;
         }
-        self.take(window, cx);
-        if !self.at_edge(edge, cx) {
-            return false;
+        if edge.test == Test::Row {
+            return self.cross_row(edge, window, cx);
         }
         let widened = if edge.words {
             self.model.widen_to_words(edge.toward)
         } else {
             self.model.widen(edge.toward)
         };
-        if !widened {
-            return false;
-        }
-        self.sync(window, cx);
-        if edge.test == Test::Row {
-            self.crossing = Crossing::Laying(action.boxed_clone());
-            cx.notify();
-            return true;
+        if widened {
+            self.sync(window, cx);
         }
         false
+    }
+
+    /// Up on the seat's first display row, Down on its last: the caret goes to the block beside,
+    /// in the same step. A blank run takes the caret on its nearest line. Else the drawn block
+    /// answers which source byte lies at the goal x on its row next to the seat
+    /// (`SourceProbe`), while its layout is the one of these words and this seat; otherwise the
+    /// block's nearest end. With Shift the head moves and the anchor stays.
+    fn cross_row(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (Some(selection), Some(seat)) = (self.model.selection(), self.model.seat()) else {
+            return false;
+        };
+        let Some(beside) = self.model.neighbour(edge.toward).cloned() else {
+            return false;
+        };
+        let up = edge.toward == Toward::Start;
+        let near_end = if up {
+            beside.text.end
+        } else {
+            beside.text.start
+        };
+        let input = self.input.read(cx);
+        let len = self.model.view().map_or(0, |view| view.text.len());
+        let head = self
+            .model
+            .view()
+            .map_or(0, |view| view.selection.head.get());
+        let caret = input.range_to_bounds(&(head..head));
+        let goal = self
+            .goal
+            .as_ref()
+            .and_then(|goal| self.model.read(goal))
+            .copied()
+            .or(caret.map(|caret| caret.left()));
+        let row = if up {
+            input
+                .range_to_bounds(&(0..0))
+                .map(|first| first.top() - Type::Prose.line() / 2.0)
+        } else {
+            input
+                .range_to_bounds(&(len..len))
+                .map(|last| last.bottom() + Type::Prose.line() / 2.0)
+        };
+        let laid = self
+            .painted
+            .as_ref()
+            .and_then(|painted| self.model.read(painted))
+            == Some(&Some(seat));
+        let target = match (beside.kind, goal, row) {
+            (BlockKind::Blank, _, _) => near_end,
+            (_, Some(x), Some(y)) if laid => self
+                .probe
+                .at(point(x, y))
+                .filter(|at| beside.text.start <= *at && *at <= beside.text.end)
+                .unwrap_or(near_end),
+            _ => near_end,
+        };
+        let anchor = selection.anchor.get();
+        let next = if edge.select {
+            self.model
+                .select(anchor.min(target)..anchor.max(target), target < anchor)
+        } else {
+            self.model.caret(target)
+        };
+        self.goal = goal.map(|x| self.model.stamp(x));
+        self.place(next, Some(window), cx);
+        true
     }
 
     /// Whether the selection is at the seat's edge for this key.
@@ -604,20 +735,6 @@ impl NoteState {
                 on_edge_row(input.display_map(), &text, at, edge.toward)
             }
         }
-    }
-
-    /// The Up or Down that waited: the wider seat is laid out, so the key goes to the text area
-    /// once more (`Crossing::Replaying`) and the library takes the caret's column from that
-    /// layout.
-    fn replay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Box<dyn Action>> {
-        let Crossing::Laying(action) = std::mem::replace(&mut self.crossing, Crossing::Replaying)
-        else {
-            return None;
-        };
-        // Words typed while it waited are the DM's; the seat stays wide for the key.
-        self.take_view(window, cx);
-        self.sync(window, cx);
-        Some(action)
     }
 
     /// Scroll the column so the caret's line, with a line above and below, is in view.
@@ -660,18 +777,14 @@ impl NoteState {
 }
 
 /// Whether byte `at` of `text` is on its first display row (`Start`) or its last (`End`). A
-/// caret on a soft wrap boundary counts for both rows: widening there is harmless.
+/// caret on a soft wrap boundary is on the row that starts there.
 fn on_edge_row(map: &library::DisplayMap, text: &str, at: usize, toward: Toward) -> bool {
     let line = text[..at].matches('\n').count();
     let column = at - text[..at].rfind('\n').map_or(0, |newline| newline + 1);
     let here = library::BufferPoint::new(line, column);
     let row = map.buffer_pos_to_display_pos(here).row;
     match toward {
-        Toward::Start => {
-            row == 0
-                || (row == 1
-                    && map.display_pos_to_buffer_pos(library::DisplayPoint::new(1, 0)) == here)
-        }
+        Toward::Start => row == 0,
         Toward::End => row + 1 >= map.display_row_count(),
     }
 }
@@ -726,12 +839,29 @@ const fn edge(toward: Toward, test: Test, words: bool, select: bool) -> Edge {
 }
 
 /// Take `A` before the text area at the seat's edge (`NoteState::edge`).
-fn take_edge<A: Action>(frame: Div, state: &Entity<NoteState>, edge: Edge) -> Div {
+/// A note key: it acts only while the note's own input has the keyboard (`owns_keys`), as the
+/// DM's move (`dm`), and stops there when `act` says so. Else it goes on to the control that
+/// has the keyboard (a typed roll field, a link in a drawn block).
+fn note_key<A: Action>(
+    frame: Div,
+    state: &Entity<NoteState>,
+    act: impl Fn(&mut NoteState, &mut Window, &mut Context<NoteState>) -> bool + 'static,
+) -> Div {
     let state = state.clone();
-    frame.capture_action(move |action: &A, window, cx| {
-        if state.update(cx, |state, cx| state.edge(edge, action, window, cx)) {
+    frame.capture_action(move |_: &A, window, cx| {
+        if !state.read(cx).owns_keys(window, cx) {
+            return;
+        }
+        if state.update(cx, |state, cx| state.dm(window, cx, &act)) {
             cx.stop_propagation();
         }
+    })
+}
+
+/// Take `A` before the text area at the seat's edge (`NoteState::edge`).
+fn take_edge<A: Action>(frame: Div, state: &Entity<NoteState>, edge: Edge) -> Div {
+    note_key::<A>(frame, state, move |state, window, cx| {
+        state.edge(edge, window, cx)
     })
 }
 
@@ -781,54 +911,47 @@ fn edges(frame: Div, state: &Entity<NoteState>) -> Div {
 
 /// The keys the model answers: Undo, Redo, and the keys that act on the whole note.
 fn note_keys(frame: Div, state: &Entity<NoteState>) -> Div {
-    let step = |back: bool| {
-        let state = state.clone();
-        move |window: &mut Window, cx: &mut App| {
-            state.update(cx, |state, cx| state.step(back, window, cx));
-            cx.stop_propagation();
+    let frame = note_key::<library::Undo>(frame, state, |state, window, cx| {
+        state.step(true, window, cx);
+        true
+    });
+    let frame = note_key::<library::Redo>(frame, state, |state, window, cx| {
+        state.step(false, window, cx);
+        true
+    });
+    let whole = |frame: Div, to: Whole| -> Div {
+        let act = move |state: &mut NoteState, window: &mut Window, cx: &mut Context<NoteState>| {
+            state.whole(to, window, cx);
+            true
+        };
+        match to {
+            Whole::All => note_key::<library::SelectAll>(frame, state, act),
+            Whole::Start => note_key::<library::MoveToStart>(frame, state, act),
+            Whole::End => note_key::<library::MoveToEnd>(frame, state, act),
+            Whole::SelectToStart => note_key::<library::SelectToStart>(frame, state, act),
+            Whole::SelectToEnd => note_key::<library::SelectToEnd>(frame, state, act),
         }
     };
-    let whole = |to: Whole| {
-        let state = state.clone();
-        move |window: &mut Window, cx: &mut App| {
-            state.update(cx, |state, cx| state.whole(to, window, cx));
-            cx.stop_propagation();
-        }
-    };
-    let page = |up: bool| {
-        let state = state.clone();
-        move |_: &library::MovePageUp, _: &mut Window, cx: &mut App| {
-            state.update(cx, |state, cx| state.page(up, cx));
-            cx.stop_propagation();
-        }
-    };
-    let (undo, redo) = (step(true), step(false));
-    let (all, start, end) = (whole(Whole::All), whole(Whole::Start), whole(Whole::End));
-    let (to_start, to_end) = (whole(Whole::SelectToStart), whole(Whole::SelectToEnd));
-    frame
-        .capture_action(move |_: &library::Undo, window, cx| undo(window, cx))
-        .capture_action(move |_: &library::Redo, window, cx| redo(window, cx))
-        .capture_action(move |_: &library::SelectAll, window, cx| all(window, cx))
-        .capture_action(move |_: &library::MoveToStart, window, cx| start(window, cx))
-        .capture_action(move |_: &library::MoveToEnd, window, cx| end(window, cx))
-        .capture_action(move |_: &library::SelectToStart, window, cx| to_start(window, cx))
-        .capture_action(move |_: &library::SelectToEnd, window, cx| to_end(window, cx))
-        .capture_action(page(true))
-        .capture_action(page_down(state))
-        // More carets than one: the note has one selection.
-        .capture_action(|_: &gpui_base::input::AddCursorAbove, _, cx| cx.stop_propagation())
-        .capture_action(|_: &gpui_base::input::AddCursorBelow, _, cx| cx.stop_propagation())
-}
-
-/// PageDown: the column scrolls down a view (`NoteState::page`).
-fn page_down(
-    state: &Entity<NoteState>,
-) -> impl Fn(&library::MovePageDown, &mut Window, &mut App) + use<> {
-    let state = state.clone();
-    move |_, _, cx| {
-        state.update(cx, |state, cx| state.page(false, cx));
-        cx.stop_propagation();
-    }
+    let frame = [
+        Whole::All,
+        Whole::Start,
+        Whole::End,
+        Whole::SelectToStart,
+        Whole::SelectToEnd,
+    ]
+    .into_iter()
+    .fold(frame, whole);
+    let frame = note_key::<library::MovePageUp>(frame, state, |state, _, cx| {
+        state.page(true, cx);
+        true
+    });
+    let frame = note_key::<library::MovePageDown>(frame, state, |state, _, cx| {
+        state.page(false, cx);
+        true
+    });
+    // More carets than one: the note has one selection.
+    let frame = note_key::<gpui_base::input::AddCursorAbove>(frame, state, |_, _, _| true);
+    note_key::<gpui_base::input::AddCursorBelow>(frame, state, |_, _, _| true)
 }
 
 impl NoteHandle {
@@ -862,8 +985,10 @@ impl NoteHandle {
 
     /// Put the caret at byte `at` of the note (clipped to a character boundary), opening it.
     pub fn set_caret(&self, at: usize, cx: &mut App) {
-        self.0
-            .update(cx, |state, cx| state.place(Selection::caret(at), None, cx));
+        self.0.update(cx, |state, cx| {
+            let caret = state.model.caret(at);
+            state.place(caret, None, cx);
+        });
     }
 
     /// Select the bytes `range` (clipped to character boundaries), opening the note.
@@ -887,7 +1012,8 @@ impl NoteHandle {
     /// Select the bytes `range`, the caret at its start when `reversed`, opening the note.
     pub fn select_with_direction(&self, range: Range<usize>, reversed: bool, cx: &mut App) {
         self.0.update(cx, |state, cx| {
-            state.place(Selection::of(range, reversed), None, cx);
+            let selection = state.model.select(range, reversed);
+            state.place(selection, None, cx);
         });
     }
 
@@ -915,12 +1041,21 @@ impl NoteHandle {
         }
     }
 
-    /// Show `words` now, as the note's own edit (a command's result, words put in at the caret):
-    /// one Undo step that Ctrl+Z takes back. For words from elsewhere, `show_other_words`.
-    pub fn show_words(&self, words: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+    /// Show `words` now as the note's own edit (a command's result, words put in at the caret),
+    /// with `selection` (the caret at its start when `reversed`) as the write leaves it: one Undo
+    /// step that Ctrl+Z takes back and Redo gives again, selection and all.
+    pub fn show_words(
+        &self,
+        words: impl Into<SharedString>,
+        selection: Range<usize>,
+        reversed: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let words = words.into();
-        self.0
-            .update(cx, |state, cx| state.replace(words, true, window, cx));
+        self.0.update(cx, |state, cx| {
+            state.replace(words, true, Some((selection, reversed)), window, cx);
+        });
     }
 
     /// Show words that did not come from the note's own edit (a reload, a discard): its Undo
@@ -928,12 +1063,15 @@ impl NoteHandle {
     pub fn show_other_words(
         &self,
         words: impl Into<SharedString>,
+        selection: Range<usize>,
+        reversed: bool,
         window: &mut Window,
         cx: &mut App,
     ) {
         let words = words.into();
-        self.0
-            .update(cx, |state, cx| state.replace(words, false, window, cx));
+        self.0.update(cx, |state, cx| {
+            state.replace(words, false, Some((selection, reversed)), window, cx);
+        });
     }
 
     /// Where the character at byte `at` of the note was last drawn in the text area, in window
@@ -941,7 +1079,7 @@ impl NoteHandle {
     pub fn bounds_at(&self, at: usize, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         let state = self.0.read(cx);
         let seat = state.model.seat()?;
-        let at = seat.seat(splat_content_ui::note_editor::NoteByte::new(at))?;
+        let at = seat.seat(state.model.byte(at))?;
         state.input.read(cx).range_to_bounds(&(at.get()..at.get()))
     }
 
@@ -1000,7 +1138,7 @@ pub struct NoteEditor {
     fill: bool,
     own_write: bool,
     links: Links,
-    on_link: Option<OnChange>,
+    load: u64,
     on_change: Option<OnChange>,
     document: Option<uuid::Uuid>,
 }
@@ -1015,7 +1153,7 @@ impl NoteEditor {
             fill: false,
             own_write: false,
             links: Links::default(),
-            on_link: None,
+            load: 0,
             on_change: None,
             document: None,
         }
@@ -1053,10 +1191,13 @@ impl NoteEditor {
         self
     }
 
-    /// A press on a link in a drawn block, with its target, as `Markdown::on_link` gives it: it
-    /// replaces the Reader's own routing (a caller that routes its Read view's links the same way).
-    pub fn on_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_link = Some(Rc::new(handler));
+    /// Which load of the words these are (a draft's identity): a new one ends the note's
+    /// history and everything kept from its words, whether or not the words differ.
+    pub fn load(mut self, key: impl std::hash::Hash) -> Self {
+        use std::hash::Hasher as _;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        self.load = hasher.finish();
         self
     }
 
@@ -1083,12 +1224,22 @@ impl RenderOnce for NoteEditor {
             }),
         };
         let (value, own, on_change) = (self.value.clone(), self.own_write, self.on_change.clone());
+        let load = self.load;
         state.update(cx, |state, cx| {
             state.on_change = on_change;
-            state.follow(&value, own, window, cx);
+            // Another load of the words: its history and everything kept are gone, and its
+            // words are not the note's own edit.
+            let fresh = state.model.load(load);
+            if fresh {
+                state.pointer = Pointer::Idle;
+                state.goal = None;
+            }
+            state.follow(&value, own && !fresh, window, cx);
             if state.behind {
                 state.sync(window, cx);
             }
+            // The drawn blocks this frame lays out are those of this seat and these words.
+            state.painted = Some(state.model.stamp(state.model.seat()));
         });
         let read = state.read(cx);
         let input = read.input.clone();
@@ -1104,8 +1255,10 @@ impl RenderOnce for NoteEditor {
             read.scroll.clone(),
             read.focus.clone(),
         );
-        let laying = matches!(read.crossing, Crossing::Laying(_));
+        let probe = read.probe.clone();
         let reveal = read.reveal;
+        let watching = read.pointer != Pointer::Idle;
+        let at_rest = seat.is_none();
         let area = seat.as_ref().map(|_| {
             // The smallest size has no padding above or below its lines; its padding at the
             // sides is taken back by the margins below, so the words start and wrap where
@@ -1131,27 +1284,44 @@ impl RenderOnce for NoteEditor {
                     rules,
                     super::markdown::SECTION_RULE_GAP + crate::gui::theme::HAIRLINE_WIDTH,
                 ));
+            // A press with the key that adds a caret or starts a column selection: one caret.
             // A second or third press at the place of a press on a drawn word: the first press's
             // byte, not the character the opened block moved under the pointer.
             let again = state.clone();
             let area = area.capture_any_mouse_down(move |event, window, cx| {
-                let taken = again.update(cx, |state, cx| match state.pointer {
-                    Pointer::Released { at, origin }
-                        if event.click_count >= 2 && near(origin, event.position) =>
-                    {
-                        state.pointer_down(at, event, window, cx);
-                        true
-                    }
-                    _ => {
-                        state.pointer = Pointer::Idle;
-                        false
-                    }
+                let taken = again.update(cx, |state, cx| {
+                    state.dm(window, cx, |state, window, cx| {
+                        if event.modifiers.alt {
+                            state.press_one_caret(event.position, window, cx);
+                            return true;
+                        }
+                        match state.pointer {
+                            Pointer::Released { at, origin }
+                                if event.click_count >= 2 && near(origin, event.position) =>
+                            {
+                                match state.model.read(&at).copied() {
+                                    Some(at) => {
+                                        state.pointer_down(at, event, window, cx);
+                                        true
+                                    }
+                                    None => {
+                                        state.pointer = Pointer::Idle;
+                                        false
+                                    }
+                                }
+                            }
+                            _ => {
+                                state.pointer = Pointer::Idle;
+                                false
+                            }
+                        }
+                    })
                 });
                 if taken {
                     cx.stop_propagation();
                 }
             });
-            field::follow_links_in(area, &input, &press, self.links.clone())
+            field::follow_links_in(area, &input, &press, self.links.clone()).into_any_element()
         });
         let empty = words.is_empty() && seat.is_none();
         let len = words.len();
@@ -1160,7 +1330,11 @@ impl RenderOnce for NoteEditor {
             let opener = state.clone();
             div()
                 .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-                    opener.update(cx, |state, cx| state.pointer_down(0, event, window, cx));
+                    opener.update(cx, |state, cx| {
+                        state.dm(window, cx, |state, window, cx| {
+                            state.pointer_down(0, event, window, cx)
+                        })
+                    });
                 })
                 .child(super::text(
                     Type::Small,
@@ -1174,9 +1348,9 @@ impl RenderOnce for NoteEditor {
                 words,
                 seat,
                 area,
-                (&self.links, self.on_link.clone()),
+                &self.links,
                 self.document,
-                &state,
+                (&state, &probe, &scroll),
             )
         };
         // The room below the last block: a press puts the caret at the note's end.
@@ -1185,7 +1359,11 @@ impl RenderOnce for NoteEditor {
             div().flex_1().min_h(Type::Prose.line()).on_mouse_down(
                 gpui::MouseButton::Left,
                 move |event, window, cx| {
-                    state.update(cx, |state, cx| state.pointer_down(len, event, window, cx));
+                    state.update(cx, |state, cx| {
+                        state.dm(window, cx, |state, window, cx| {
+                            state.pointer_down(len, event, window, cx)
+                        })
+                    });
                 },
             )
         };
@@ -1200,7 +1378,7 @@ impl RenderOnce for NoteEditor {
             .child(below);
         // While a press is held or recorded, the pointer's moves and the release anywhere in
         // the window.
-        let watch = (read.pointer != Pointer::Idle).then(|| {
+        let watch = watching.then(|| {
             let state = state.clone();
             gpui::canvas(
                 |_, _, _| {},
@@ -1226,9 +1404,8 @@ impl RenderOnce for NoteEditor {
             .absolute()
             .size_0()
         });
-        // After the selection changed, the caret's line comes into view once it is laid out;
-        // an Up or Down that crossed the seat's edge acts once the wider seat is laid out.
-        let after = (reveal || laying).then(|| {
+        // After the selection changed, the caret's line comes into view once it is laid out.
+        let after = reveal.then(|| {
             let state = state.clone();
             gpui::canvas(
                 |_, _, _| {},
@@ -1240,16 +1417,6 @@ impl RenderOnce for NoteEditor {
                     });
                     if moved {
                         window.on_next_frame(|window, _| window.refresh());
-                    }
-                    if laying {
-                        let state = state.clone();
-                        window.defer(cx, move |window, cx| {
-                            if let Some(action) =
-                                state.update(cx, |state, cx| state.replay(window, cx))
-                            {
-                                window.dispatch_action(action, cx);
-                            }
-                        });
                     }
                 },
             )
@@ -1275,9 +1442,11 @@ impl RenderOnce for NoteEditor {
         } else {
             content.into_any_element()
         };
+        // The frame is a Tab stop at rest; once open, Tab goes to the text area and the drawn
+        // links in their order, not back through the frame.
         let mut frame = field::frame(focused, Type::Prose.line())
             .key_context("NoteEditor")
-            .track_focus(&focus)
+            .track_focus(&focus.clone().tab_stop(at_rest))
             .items_start()
             .w_full()
             .ty(Type::Prose)
@@ -1286,12 +1455,17 @@ impl RenderOnce for NoteEditor {
         if self.fill {
             frame = frame.h_full();
         }
-        // A key ends the record a second press acts on.
+        // A key ends the record a second press acts on; a key other than Up and Down ends the
+        // column a run of them keeps.
         let keyed = state.clone();
-        frame = frame.capture_key_down(move |_, _, cx| {
+        frame = frame.capture_key_down(move |event, _, cx| {
+            let vertical = matches!(event.keystroke.key.as_str(), "up" | "down");
             keyed.update(cx, |state, _| {
                 if matches!(state.pointer, Pointer::Released { .. }) {
                     state.pointer = Pointer::Idle;
+                }
+                if !vertical {
+                    state.goal = None;
                 }
             });
         });
@@ -1302,16 +1476,16 @@ impl RenderOnce for NoteEditor {
 }
 
 /// The note drawn as one document: the Reader in written spacing, the seat's text area in the
-/// hole where its blocks would be. A press on a drawn word opens it there (`NoteState::pointer_down`);
-/// a press on a task box toggles it (`NoteState::task`).
+/// hole where its blocks would be. A press on a drawn word opens it there; a press on a task box
+/// toggles it; Up and Down ask it where a row's character lies (`SourceProbe`).
 fn document(
     id: &ElementId,
     words: SharedString,
     seat: Option<Range<usize>>,
-    area: Option<Div>,
-    (links, on_link): (&Links, Option<OnChange>),
+    area: Option<AnyElement>,
+    links: &Links,
     from: Option<uuid::Uuid>,
-    state: &Entity<NoteState>,
+    (state, probe, scroll): (&Entity<NoteState>, &SourceProbe, &ScrollHandle),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
     let (pressed, ticked) = (state.clone(), state.clone());
@@ -1319,15 +1493,46 @@ fn document(
         .written()
         .full_width()
         .document(from)
+        // Its links are Tab stops that come into the note's view.
+        .jump_in(scroll)
+        .source_probe(probe)
         .on_press_source(move |at, event, window, cx| {
-            pressed.update(cx, |state, cx| state.pointer_down(at, event, window, cx));
+            pressed.update(cx, |state, cx| {
+                // The byte is the drawn words' (`painted`): carried across a composition the
+                // press ends first.
+                let Some(kept) = state
+                    .painted
+                    .as_ref()
+                    .map(|painted| state.model.stamp_like(painted, at))
+                else {
+                    return;
+                };
+                state.dm(window, cx, |state, window, cx| {
+                    if let Some(at) = state.model.carry(&kept) {
+                        state.pointer_down(at, event, window, cx);
+                    }
+                })
+            });
         })
         .on_task_press(move |at, window, cx| {
-            ticked.update(cx, |state, cx| state.task(at, window, cx));
+            ticked.update(cx, |state, cx| {
+                let Some(kept) = state
+                    .painted
+                    .as_ref()
+                    .map(|painted| state.model.stamp_like(painted, at))
+                else {
+                    return;
+                };
+                state.dm(window, cx, |state, window, cx| {
+                    if let Some(at) = state.model.carry(&kept) {
+                        state.task(at, window, cx);
+                    }
+                })
+            });
         });
-    if let Some(on_link) = on_link {
-        reader = reader.on_link(move |target, window, cx| on_link(target, window, cx));
-    } else if let Some(on_note) = links.on_note.clone() {
+    // A note link goes to the caller by the note it names (the Reader's typed routing); every
+    // other link keeps the Reader's own.
+    if let Some(on_note) = links.on_note.clone() {
         reader = reader.on_note(move |note, window, cx| on_note(note, window, cx));
     }
     match (seat, area) {
