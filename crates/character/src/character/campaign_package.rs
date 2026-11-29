@@ -1455,6 +1455,7 @@ fn generated_entry(campaign: &Path, note: &Entry) -> Option<Entry> {
 
 /// What Apply did: one line per reviewed choice, in the order they came.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use = "an Apply’s lines say what was done; a caller that drops them tells the DM nothing"]
 pub struct Applied {
     pub lines: Vec<Line>,
 }
@@ -1505,6 +1506,7 @@ impl Outcome {
 }
 impl Applied {
     /// How many choices are done: moved or removed.
+    #[must_use = "the count of what was done is the only reason to ask for it"]
     pub fn done(&self) -> usize {
         self.lines
             .iter()
@@ -1524,6 +1526,21 @@ impl Applied {
 /// manifest holds the new routes and a record of each move. **Finish** (it can run again any
 /// number of times): each sheet that owes a save saves, the old place is cleaned up, and the
 /// record goes. Removals come last. Every reviewed proposal gets one line.
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// use splat_character::character::campaign_package::{apply, Destinations};
+/// // A dropped result does not compile: the DM would be told nothing.
+/// apply(std::path::Path::new("/c"), &Destinations::default(), &[], &[]);
+/// ```
+/// The same call that keeps its lines compiles:
+/// ```no_run
+/// #![deny(unused_must_use)]
+/// use splat_character::character::campaign_package::{apply, Destinations};
+/// let applied = apply(std::path::Path::new("/c"), &Destinations::default(), &[], &[]);
+/// assert!(applied.lines.is_empty());
+/// ```
+#[must_use = "an Apply’s lines say what was done; a caller that drops them tells the DM nothing"]
 pub fn apply(
     campaign: &Path,
     destinations: &Destinations,
@@ -3503,7 +3520,7 @@ mod tests {
                     fs::write(path, bytes).unwrap();
                 }
                 faults::arm(usize::MAX, Kind::Error);
-                apply(copy.path(), &now, &records, &rows);
+                let _ = apply(copy.path(), &now, &records, &rows);
                 let writes = faults::disarm();
                 faults::arm(writes - 1, Kind::Error);
                 let applied = apply(campaign.path(), &now, &records, &rows);
@@ -3679,7 +3696,7 @@ mod tests {
             .cloned()
             .collect();
         let blocked = block_path_record(campaign.path(), &records[0]);
-        apply(campaign.path(), &enabled(&folder), &records, &wand);
+        let _ = apply(campaign.path(), &enabled(&folder), &records, &wand);
         let now = check(campaign.path(), &enabled(&folder), &records).unwrap();
         assert_eq!(
             now.iter()
@@ -3732,7 +3749,7 @@ mod tests {
             .unwrap();
         let proposals = check(&campaign, &enabled(&folder), &records).unwrap();
         let blocked = block_path_record(&campaign, &records[0]);
-        apply(&campaign, &enabled(&folder), &records, &proposals);
+        let _ = apply(&campaign, &enabled(&folder), &records, &proposals);
         fs::remove_dir_all(&blocked).unwrap();
         // The record is edited to name a note in another folder, which a retire would take.
         let mut manifest = Manifest::read(&campaign).unwrap();
@@ -4802,7 +4819,7 @@ mod tests {
                         if again.is_empty() {
                             break;
                         }
-                        apply(&campaign, &destinations(root.path()), &records, &again);
+                        let _ = apply(&campaign, &destinations(root.path()), &records, &again);
                     }
                     let end = tree(root.path());
                     let (end_notes, goal_notes) = (notes(&end), notes(&goal));
