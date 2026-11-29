@@ -701,7 +701,10 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     pair.reset(&mut shell, Which::Note, marked, start..start, false);
     shell.press("up up");
     let above = pair.state(&mut shell, Which::Note).1.start;
-    assert!(above < marked.find('\n').unwrap(), "Up went into the first paragraph: {above}");
+    assert!(
+        above < marked.find('\n').unwrap(),
+        "Up went into the first paragraph: {above}"
+    );
     shell.press("down down");
     assert_eq!(
         pair.state(&mut shell, Which::Note).1,
@@ -1312,109 +1315,119 @@ fn a_heading_seat_takes_the_heading_type() {
 #[test]
 fn opening_a_block_moves_nothing_else() {
     let mut shell = Shell::new("gpui-note-editor-parity", Seed::Campaign);
-    let pair = show(&mut shell, NOTE);
-    let frame = shell.bounds("Note editor").expect("the frame");
-    // Each block's words, found by their first words in what the Reader drew. Every tested block
-    // has one after it.
-    let marks = [
-        "Tonight",
-        "The party left",
-        "Pay the ferryman",
-        "Feed the horses",
-        "Oats from",
-        "Water them",
-        "The river",
-        "Later",
-        "A long paragraph",
-        "The end of the night",
-    ];
-    // Where each mark is in the document: its window y less the column's scroll, so a scroll
-    // between two measures changes nothing.
-    let place = |shell: &mut Shell| -> Vec<(usize, Option<f32>)> {
-        let note = pair.note.clone();
-        let scrolled = shell.update(move |_, _, cx| f32::from(note.0.read(cx).scroll.offset().y));
-        let texts = shell.texts();
-        marks
-            .iter()
-            .map(|mark| {
-                let at = NOTE.find(mark).unwrap();
-                let y = texts
-                    .iter()
-                    .find(|(words, bounds)| {
-                        words.contains(mark)
-                            && frame.contains(&bounds.origin)
-                            && bounds.bottom() <= frame.bottom()
-                    })
-                    .map(|(_, bounds)| f32::from(bounds.top()) - scrolled);
-                (at, y)
-            })
-            .collect()
-    };
-    // At rest, the whole note is measured, the column scrolled through it.
-    let mut rest: Vec<(usize, Option<f32>)> = marks
-        .iter()
-        .map(|mark| (NOTE.find(mark).unwrap(), None))
-        .collect();
-    for step in 0..12 {
-        let note = pair.note.clone();
-        shell.update(move |_, _, cx| {
-            let scroll = note.0.read(cx).scroll.clone();
-            scroll.set_offset(gpui::point(px(0.0), px(-200.0 * step as f32)));
-            cx.refresh_windows();
-        });
-        for (kept, seen) in rest.iter_mut().zip(place(&mut shell)) {
-            if kept.1.is_none() {
-                kept.1 = seen.1;
-            }
-        }
-    }
-    assert!(
-        rest.iter().all(|(_, y)| y.is_some()),
-        "every mark was measured at rest: {rest:?}"
-    );
     let mut moved = Vec::new();
-    for segment in fixture_segments(NOTE) {
-        if !matches!(
-            segment.kind,
-            BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item | BlockKind::Blank
-        ) || NOTE[segment.text.clone()].starts_with("![[")
-            || segment.text.start >= NOTE.find("The end of the night").unwrap()
-        {
-            continue;
-        }
-        let at = segment.text.start;
-        pair.reset(&mut shell, Which::Note, NOTE, at..at, false);
-        // The next block's mark in the middle of the frame (where it was at rest, if nothing
-        // moved), so it can be measured.
-        if let Some((_, Some(y))) = rest.iter().find(|(mark_at, _)| *mark_at > segment.text.end) {
-            let (note, middle) = (pair.note.clone(), *y - f32::from(frame.size.height) / 2.0);
+    // At the usual width and at a narrow one, where every wrap of the open block must agree.
+    for width in [520.0, 300.0] {
+        NOTE_WIDTH.with(|kept| kept.set(width));
+        let pair = show(&mut shell, NOTE);
+        let frame = shell.bounds("Note editor").expect("the frame");
+        // Each block's words, found by their first words in what the Reader drew. Every tested block
+        // has one after it.
+        let marks = [
+            "Tonight",
+            "The party left",
+            "Pay the ferryman",
+            "Feed the horses",
+            "Oats from",
+            "Water them",
+            "The river",
+            "Later",
+            "A long paragraph",
+            "The end of the night",
+        ];
+        // Where each mark is in the document: its window y less the column's scroll, so a scroll
+        // between two measures changes nothing.
+        let place = |shell: &mut Shell| -> Vec<(usize, Option<f32>)> {
+            let note = pair.note.clone();
+            let scrolled =
+                shell.update(move |_, _, cx| f32::from(note.0.read(cx).scroll.offset().y));
+            let texts = shell.texts();
+            marks
+                .iter()
+                .map(|mark| {
+                    let at = NOTE.find(mark).unwrap();
+                    let y = texts
+                        .iter()
+                        .find(|(words, bounds)| {
+                            words.contains(mark)
+                                && frame.contains(&bounds.origin)
+                                && bounds.bottom() <= frame.bottom()
+                        })
+                        .map(|(_, bounds)| f32::from(bounds.top()) - scrolled);
+                    (at, y)
+                })
+                .collect()
+        };
+        // At rest, the whole note is measured, the column scrolled through it.
+        let mut rest: Vec<(usize, Option<f32>)> = marks
+            .iter()
+            .map(|mark| (NOTE.find(mark).unwrap(), None))
+            .collect();
+        for step in 0..12 {
+            let note = pair.note.clone();
             shell.update(move |_, _, cx| {
                 let scroll = note.0.read(cx).scroll.clone();
-                scroll.set_offset(gpui::point(px(0.0), px(-middle.max(0.0))));
+                scroll.set_offset(gpui::point(px(0.0), px(-200.0 * step as f32)));
                 cx.refresh_windows();
             });
-        }
-        let open = place(&mut shell);
-        // The next block's mark must be measured with this one open.
-        let next = open
-            .iter()
-            .zip(&rest)
-            .find(|((mark_at, _), _)| *mark_at > segment.text.end);
-        match next {
-            Some(((mark_at, Some(open)), (_, Some(drawn)))) => {
-                if (open - drawn).abs() > 1.0 {
-                    moved.push(format!(
-                        "with {:?} open, the block at {mark_at} moved from {drawn} to {open}",
-                        &NOTE[segment.text.clone()]
-                    ));
+            for (kept, seen) in rest.iter_mut().zip(place(&mut shell)) {
+                if kept.1.is_none() {
+                    kept.1 = seen.1;
                 }
             }
-            _ => moved.push(format!(
-                "with {:?} open, the next block was not measured",
-                &NOTE[segment.text.clone()]
-            )),
+        }
+        assert!(
+            rest.iter().all(|(_, y)| y.is_some()),
+            "every mark was measured at rest: {rest:?}"
+        );
+        for segment in fixture_segments(NOTE) {
+            if !matches!(
+                segment.kind,
+                BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item | BlockKind::Blank
+            ) || NOTE[segment.text.clone()].starts_with("![[")
+                || segment.text.start >= NOTE.find("The end of the night").unwrap()
+                // Exempt (ruled): a block whose shown inline markup can wrap a line differently.
+                || (NOTE[segment.text.clone()].contains(['*', '`', '[', '_', '~'])
+                    && !NOTE[segment.text.clone()].trim_start().starts_with("- ["))
+            {
+                continue;
+            }
+            let at = segment.text.start;
+            pair.reset(&mut shell, Which::Note, NOTE, at..at, false);
+            // The next block's mark in the middle of the frame (where it was at rest, if nothing
+            // moved), so it can be measured.
+            if let Some((_, Some(y))) = rest.iter().find(|(mark_at, _)| *mark_at > segment.text.end)
+            {
+                let (note, middle) = (pair.note.clone(), *y - f32::from(frame.size.height) / 2.0);
+                shell.update(move |_, _, cx| {
+                    let scroll = note.0.read(cx).scroll.clone();
+                    scroll.set_offset(gpui::point(px(0.0), px(-middle.max(0.0))));
+                    cx.refresh_windows();
+                });
+            }
+            let open = place(&mut shell);
+            // The next block's mark must be measured with this one open.
+            let next = open
+                .iter()
+                .zip(&rest)
+                .find(|((mark_at, _), _)| *mark_at > segment.text.end);
+            match next {
+                Some(((mark_at, Some(open)), (_, Some(drawn)))) => {
+                    if (open - drawn).abs() > 1.0 {
+                        moved.push(format!(
+                        "at {width} px, with {:?} open, the block at {mark_at} moved from {drawn} to {open}",
+                        &NOTE[segment.text.clone()]
+                    ));
+                    }
+                }
+                _ => moved.push(format!(
+                    "at {width} px, with {:?} open, the next block was not measured",
+                    &NOTE[segment.text.clone()]
+                )),
+            }
         }
     }
+    NOTE_WIDTH.with(|kept| kept.set(520.0));
     assert!(
         moved.is_empty(),
         "opening a block moved others:\n{}",

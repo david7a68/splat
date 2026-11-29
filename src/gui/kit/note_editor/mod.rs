@@ -338,9 +338,9 @@ impl NoteState {
                 self.edited(window, cx);
             }
         }
-        // The text area holds the model's words now.
+        // The text area holds the model's words now. (Its styles follow in `sync`, which comes
+        // after every take.)
         self.seated = self.model.seat().map(|seat| (seat, self.model.revision()));
-        self.restyle(&text, cx);
     }
 
     /// The one entry of the DM's own moves (a press, an edge key, a task box, Undo, the keys on
