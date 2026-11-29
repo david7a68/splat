@@ -4840,6 +4840,129 @@ mod tests {
         );
     }
 
+    /// B: a move takes a whole note. The note holds the IDs of one rule's two source records
+    /// (`builtin/dndbeyond/conversions.json`: `feature:8429477` and `action:5119104`).
+    #[test]
+    fn a_note_with_two_ids_moves_as_one() {
+        const FEATURE: &str = "feature:8429477";
+        const ACTION: &str = "action:5119104";
+        let two_ids = |campaign: &Path| {
+            let records = [with_words()];
+            records[0].save_campaign_copy_to(campaign, &none()).unwrap();
+            let mut manifest = Manifest::read(&saving(), campaign).unwrap();
+            let route = manifest
+                .routes
+                .values_mut()
+                .find(|route| route.kind == "item")
+                .unwrap();
+            route.sources = vec![ACTION.into(), FEATURE.into(), IDENTITY.into()];
+            fs::write(campaign.join(MANIFEST), manifest.text(CAMPAIGN).unwrap()).unwrap();
+            records
+        };
+        let all_keys = vec![ACTION.to_owned(), FEATURE.to_owned(), IDENTITY.to_owned()];
+
+        // One package note lists both IDs: one row, keyed by the first key, with every key.
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = package_with(
+            shared.path(),
+            &format!("splat_dndbeyond_ids:\n- {ACTION}\n- {FEATURE}\n"),
+            "Other words entirely, about a different rod.",
+        );
+        let records = two_ids(campaign.path());
+        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        assert_eq!(rows.len(), 1, "one row where it was two: {rows:?}");
+        assert_eq!((rows[0].key.as_str(), &rows[0].change), (ACTION, &to_rod()));
+        assert!(matches!(&rows[0].op, Op::ToPackage { keys, .. } if *keys == all_keys));
+        let blocked = block_path_record(campaign.path(), &records[0]);
+        let applied = apply(campaign.path(), &enabled(&folder), &records, &rows);
+        assert_eq!(applied.lines.len(), 1, "one line");
+        let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+        for key in &all_keys {
+            assert_eq!(
+                (manifest.routes[key].id, manifest.routes[key].package()),
+                (WAND, Some(PACKAGE)),
+                "{key} goes to the one note"
+            );
+        }
+        assert_eq!(
+            manifest
+                .moves
+                .iter()
+                .map(|(key, moving)| (key.as_str(), moving.keys.clone()))
+                .collect::<Vec<_>>(),
+            [(ACTION, all_keys.clone())],
+            "one record with every key"
+        );
+        fs::remove_dir_all(&blocked).unwrap();
+        records[0]
+            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let applied = apply(campaign.path(), &enabled(&folder), &records, &rows);
+        assert_eq!(applied.done(), 1, "{applied:?}");
+        // The package note goes away: one row back for all its keys; they get one id and one
+        // path, and one file.
+        let rows = check(campaign.path(), &none(), &records).unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(matches!(&rows[0].op, Op::ToCampaign { keys, .. } if *keys == all_keys));
+        let applied = apply(campaign.path(), &none(), &records, &rows);
+        assert_eq!(applied.done(), 1, "{applied:?}");
+        let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+        let places: BTreeSet<(Uuid, Option<&str>)> = all_keys
+            .iter()
+            .map(|key| (manifest.routes[key].id, manifest.routes[key].path()))
+            .collect();
+        assert_eq!(places.len(), 1, "{places:?}");
+        assert_eq!(campaign_notes(campaign.path(), "item").len(), 1, "one file");
+
+        // Two package notes, each listing one of the IDs: one blocked row with both labels,
+        // and nothing is written.
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = package_with(
+            shared.path(),
+            &format!("splat_dndbeyond_ids:\n- {ACTION}\n"),
+            "Other words entirely, about a different rod.",
+        );
+        let (other, other_folder) = second_package(
+            shared.path(),
+            20,
+            &format!("splat_dndbeyond_ids:\n- {FEATURE}\n"),
+        );
+        let both = || {
+            Destinations::new(
+                CAMPAIGN,
+                vec![
+                    EnabledPackage {
+                        id: PACKAGE,
+                        name: "Test".into(),
+                        path: folder.clone(),
+                        only: None,
+                    },
+                    EnabledPackage {
+                        id: other,
+                        name: "Other".into(),
+                        path: other_folder.clone(),
+                        only: None,
+                    },
+                ],
+            )
+        };
+        let records = two_ids(campaign.path());
+        let rows = check(campaign.path(), &both(), &records).unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            rows[0].blocked.as_deref(),
+            Some(
+                "Its IDs are listed on more than one note: Rod (Test), Rod (Other). List them on one note."
+            )
+        );
+        let (before, package_before) = (tree(campaign.path()), tree(shared.path()));
+        let applied = apply(campaign.path(), &both(), &records, &rows);
+        assert_eq!(outcomes(&applied, &rows), [Outcome::Stale]);
+        assert_eq!(tree(campaign.path()), before, "nothing written");
+        assert_eq!(tree(shared.path()), package_before, "nothing written");
+    }
+
     #[test]
     fn a_failed_apply_can_run_again() {
         let campaign = tempfile::tempdir().unwrap();
