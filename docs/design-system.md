@@ -247,6 +247,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor (one `Scan` control high). Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a menu at a character (the note's `/` menu) |
+| Note editor | `NoteEditor::new(id, value).handle(&NoteHandle).name(..).fill().own_write(bool).on_link(f).on_note_link(f).document(id).on_change(f)` | A note as one document (the session note): every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. Templates and other source keep `TextEditor::markdown_source`. See [Notes and templates](#notes-and-templates) |
+| Note handle | `NoteHandle::new(placeholder, window, cx)`, the calls of `EditorHandle` in bytes of the whole note: `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selected(cx)`, `.select_with_direction(range, reversed, cx)`, `.words(cx)`, `.shown_words(cx)`, `.show_words(words, window, cx)`, `.show_other_words(words, window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)`, `.focus(window, cx)`, `.focused(window, cx)` | A note editor's state that the page keeps, one per note. A new handle is at rest: nothing is open and the whole note is drawn |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().headings(draft, disk)` | A draft beside its changed file (`design::grouped_draft_comparison`): the count and heading, `Next difference`, aligned rows with the changed ones marked and a missing line hatched. See [Keeping a draft](#keeping-a-draft) |
 | Reveal (`reveal`) | `reveal::revealed(element, &ScrollHandle, Option<Align::{Least, Top}>)`, `reveal::reveal(&handle, align)` | Bring a row into view, for one frame, in a column that the page scrolls (`scroll_column_with`): a plan row after an add, a check's result after a roll. See [Motion and scrolling](#motion-and-scrolling) |
 | Field block | `field(caption, Option<help>, Option<error>, control) -> Div`, `help(words) -> Div` | Caption, control, help, error, then `L`. See [Fields and help](#fields-and-help) |
@@ -816,10 +818,14 @@ The GPUI app does not yet meet these rules:
   choose advantage and disadvantage), and its hover does not promise one. A wide table's header does not
   stay at the top while its rows
   scroll.
-- Markdown source where a note is typed (`TextEditor::markdown_source`) has one size and face for each
-  editor (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the
-  prose size (bold), and code keeps the prose face (inline code on its fill). A `splat:` mark stays whole
-  (faint) and does not fold to `⋯` off the caret's line: gpui-component's editor cannot hide text safely.
+- Markdown source in a template (`TextEditor::markdown_source`) has one size and face for each editor
+  (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the prose size
+  (bold), and code keeps the prose face (inline code on its fill). A `splat:` mark stays whole (faint) and
+  does not fold to `⋯` off the caret's line: gpui-component's editor cannot hide text safely.
+- The session note (`NoteEditor`): a drag selects only inside the block it started in; Up and Down lose the
+  remembered column when they cross from one block into the next; a table opens whole, in `Mono`; the note's
+  Read summary and expanded embeds are Read's only (Write draws the note as written). A long note (about
+  100 KB) costs well over a frame per key: every frame lays out every drawn block.
 
 ### General rules
 
@@ -2837,11 +2843,28 @@ failures are also in the rail and the bottom banner.
 
 ### Notes and templates
 
-Notes are Markdown in the campaign folder. Write styles source in Reader faces: large ruled headings, italic
-emphasis, and visible markup in the plain face and faint colour. A whole `<!-- splat:… -->` mark that Splat
-wrote (a travel check) folds to one faint `⋯` unless the caret or the selection is on its line; the DM's own
-comments and a mark still being typed stay in view. Store exactly what was typed so Obsidian
-reads the same text. Read uses the one Reader, anchored left, at no more than READER_MEASURE
+Notes are Markdown in the campaign folder. Store exactly what was typed so Obsidian reads the same text.
+
+The session note's Write is one document (`NoteEditor`). Every block is drawn as the Reader draws it, in
+written spacing: each source line keeps its line, a blank line is a line of space, a comment is one muted
+mark. The block the caret or the selection is in (a paragraph, a heading, one list item, a table, a code
+block, a blank run) shows as source in its place, in Reader faces: visible markup in the plain face and faint
+colour, headings in their own size. The open block has no box, fill or border: its words start at the drawn
+words' left edge and wrap at their width, and opening it moves no other block. The frame's focus colour is
+the only sign of the keyboard. A new note is at rest, fully drawn; an empty one says `Nothing written yet.`
+in Small muted words. Once open, a block stays open while the keyboard is elsewhere.
+
+- The keys move through the note as through one text: Left, Right, Up, Down, the word keys, Backspace and
+  Delete cross from one block into the next, and their Shift forms extend the selection across blocks. Home
+  and End act on the line, Ctrl+Home and Ctrl+End on the whole note, and Ctrl+A selects the whole note.
+  PageUp and PageDown scroll the note by its height less one line; the caret stays. Ctrl+Z and Ctrl+Y step
+  through the whole note's edits, across blocks.
+- A press on a drawn word puts the caret at that character and opens its block; a drag from there selects
+  inside that block. A second press at the same place selects the word, a third its line. Shift+press extends
+  the selection to the pressed word. A press below the last block puts the caret at the end. A press on a
+  link follows it, as in Read; a press on a task box ticks it (one Undo step). The pointer is the text pointer
+  over the words and the hand over links and task boxes.
+- The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
 (at most 75 characters per line).
 Write keeps the same left-aligned READER_MEASURE as Read (at most 75 characters per line), inside a
 frame READER_MEASURE plus its padding wide, anchored left. Spare width stays outside the frame until the DM

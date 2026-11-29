@@ -44,7 +44,13 @@ your full-HP ruling.
 
 Select **Read** or **Write** in the session note. At narrow widths the plan
 and note have separate tabs. Read view hides empty headings and plan links
-that already appear beside the note. Open **Templates** from the page header
+that already appear beside the note.
+
+In Write, the note looks as it does in Read, line for line. Click a word, or
+move to it with the arrow keys, and its paragraph, heading or list item shows
+its Markdown in place, ready to edit. The arrow keys move through the whole
+note, and **Ctrl+Z** undoes edits across it. Click a task box to tick it.
+**Page Up** and **Page Down** scroll the note. Open **Templates** from the page header
 and use **← Sessions** to return. Press **Ctrl+J** to open the current note
 beside any page.
 
