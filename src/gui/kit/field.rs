@@ -800,9 +800,11 @@ impl RenderOnce for TextEditor {
             frame = follow_links_in(frame, &input, &state.read(cx).press, links);
         }
         if self.markdown {
-            frame = frame
-                .relative()
-                .child(section_rules(input, state.read(cx).rules.clone()));
+            frame = frame.relative().child(section_rules(
+                input,
+                state.read(cx).rules.clone(),
+                gpui::px(0.0),
+            ));
         }
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
@@ -961,15 +963,22 @@ fn follow_link(
 /// The rule under each section heading of a Markdown source, as the Reader draws it: a hairline
 /// in the rule colour `RULE_GAP` under the heading's last line, across the text. Only headings in
 /// view have a place (`range_to_bounds`), so a frame paints only those.
+///
+/// `below` is the room under the field where a rule may still be drawn: a note's open heading is
+/// one line high, and its rule lies under that line, where the Reader draws it.
 pub(super) fn section_rules(
     input: Entity<TextareaState>,
     rules: Rc<Vec<usize>>,
+    below: gpui::Pixels,
 ) -> impl IntoElement {
-    /// The gap between a heading's line and its rule in Markdown source.
-    const RULE_GAP: gpui::Pixels = gpui::px(3.0);
+    const RULE_GAP: gpui::Pixels = super::markdown::SECTION_RULE_GAP;
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
+            let bounds = gpui::Bounds::new(
+                bounds.origin,
+                gpui::size(bounds.size.width, bounds.size.height + below),
+            );
             let input = input.read(cx);
             let Some(text) = input.text_bounds() else {
                 return;

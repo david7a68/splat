@@ -2973,6 +2973,43 @@ fn the_note_editor_on_the_page() {
         reloaded,
         "Ctrl+Z did nothing after Reload"
     );
+    // F1: on the page's frame, a paragraph with no markup breaks at the same words open and
+    // drawn at every width of the sweep.
+    let paragraph = "A long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standing stones and the inn where the cook keeps a ledger of every traveller who ever paid in silver.";
+    let swept = note_words(&mut shell).replace(
+        "## What happened\n",
+        &format!("## What happened\n\n{paragraph}\n"),
+    );
+    set_note(&mut shell, &swept);
+    let start = swept.find(paragraph).expect("the paragraph");
+    let note = note_handle(&mut shell);
+    let mut differ = Vec::new();
+    for width in crate::gui::kit::note_editor::tests::sweep_widths() {
+        shell.update(move |_, _, cx| {
+            crate::gui::kit::edge::set_column_width("session_note_frame", Some(width), cx);
+            cx.notify();
+        });
+        if let Err(error) = crate::gui::kit::note_editor::tests::wrap_breaks(
+            &mut shell,
+            &note,
+            &swept,
+            start..start + paragraph.len(),
+            "A long paragraph",
+        ) {
+            let drawn = shell.bounds("Note text").map(|frame| frame.size.width);
+            differ.push(format!("at {width} px (frame {drawn:?}): {error}"));
+        }
+    }
+    shell.update(|_, _, cx| {
+        crate::gui::kit::edge::set_column_width("session_note_frame", None, cx);
+        cx.notify();
+    });
+    assert!(
+        differ.is_empty(),
+        "on the page, the open paragraph breaks where the drawn one does:\n{}",
+        differ.join("\n")
+    );
+    set_note(&mut shell, &swept.replace(&format!("{paragraph}\n"), ""));
     // E: captures of the note in Write.
     capture_note_blocks(&mut shell, "1200x800");
     // B8: with the campaign's link index the Reader rewrites wiki links before it parses; a

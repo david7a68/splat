@@ -50,6 +50,76 @@ A long paragraph that keeps going so that it wraps over several rows in the edit
 Short line.
 ";
 
+thread_local! {
+    /// The note editor's width in `show` (the wrap sweep changes it).
+    static NOTE_WIDTH: Cell<f32> = const { Cell::new(520.0) };
+}
+
+/// F1: where the lines of the paragraph `segment` of `words` start, drawn by the Reader and open
+/// in the text area, at the note's present width. Drawn: a press on the first glyph of each drawn
+/// line gives that line's first byte. Open: a byte whose line top is below the byte before's
+/// starts a line. `mark` is the paragraph's first words, to find it drawn. An error names the
+/// two lists when they differ.
+pub(crate) fn wrap_breaks(
+    shell: &mut Shell,
+    note: &NoteHandle,
+    words: &str,
+    segment: Range<usize>,
+    mark: &str,
+) -> Result<(), String> {
+    let line = Type::Prose.line();
+    let away = if segment.start == 0 { words.len() } else { 0 };
+    let close = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.set_caret(away, cx));
+    };
+    close(shell);
+    let bounds = shell
+        .texts()
+        .into_iter()
+        .find(|(drawn, _)| drawn.starts_with(mark))
+        .map(|(_, bounds)| bounds)
+        .ok_or_else(|| format!("{mark:?} is not drawn"))?;
+    let lines = (f32::from(bounds.size.height) / f32::from(line)).round() as usize;
+    let mut drawn = Vec::new();
+    for row in 0..lines {
+        close(shell);
+        shell.click_at(gpui::point(
+            bounds.left() + px(1.0),
+            bounds.top() + line * (row as f32 + 0.5),
+        ));
+        let note = note.clone();
+        drawn.push(shell.update(move |_, _, cx| note.caret(cx)));
+    }
+    let (open_note, start) = (note.clone(), segment.start);
+    shell.update(move |_, _, cx| open_note.set_caret(start, cx));
+    let (open_note, text) = (note.clone(), words.to_owned());
+    let tops: Vec<(usize, f32)> = shell.update(move |_, _, cx| {
+        segment
+            .clone()
+            .filter(|at| text.is_char_boundary(*at))
+            .filter_map(|at| Some((at, f32::from(open_note.bounds_at(at, cx)?.top()))))
+            .collect()
+    });
+    let mut open = vec![start];
+    for pair in tops.windows(2) {
+        if pair[1].1 > pair[0].1 + 1.0 {
+            open.push(pair[1].0);
+        }
+    }
+    if drawn == open {
+        Ok(())
+    } else {
+        Err(format!("drawn lines start at {drawn:?}, open at {open:?}"))
+    }
+}
+
+/// The widths of a wrap sweep: 32 widths from 300 px in steps of 17.3 px (no glyph's multiple),
+/// across the page's note column and the Notes panel.
+pub(crate) fn sweep_widths() -> Vec<f32> {
+    (0..32).map(|step| 300.0 + 17.3 * step as f32).collect()
+}
+
 /// The three forms of the fixture: as written, with `\r\n`, and with no last newline.
 fn forms() -> [String; 3] {
     [
@@ -99,12 +169,13 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                 .clone();
             let (typed_note, typed_plain, counted) =
                 (note_words.clone(), plain_words.clone(), changes.clone());
+            // The plain editor under the note, so the note keeps the width it is given.
             div()
                 .flex()
-                .flex_row()
+                .flex_col()
                 .gap(px(16.0))
                 .child(
-                    div().w(px(520.0)).h(px(560.0)).child(
+                    div().w(px(NOTE_WIDTH.with(Cell::get))).h(px(560.0)).child(
                         NoteEditor::new("note-editor", note_words.borrow().clone())
                             .handle(&note)
                             .name("Note editor")
@@ -973,6 +1044,32 @@ fn a_heading_seat_takes_the_heading_type() {
             "{words}: the seat's type is {ty:?}"
         );
     }
+    // F2: an open section heading keeps its rule on the row where the drawn heading has it.
+    let heading = NOTE.find("## Tonight").unwrap();
+    let below = NOTE.find("The party").unwrap();
+    let note = pair.note.clone();
+    shell.update(move |_, _, cx| note.set_caret(below, cx));
+    // The heading's line, drawn (opening it moves no line: K12).
+    let top = drawn(&mut shell, "Tonight").top();
+    let rule_row = |shell: &mut Shell, at: usize| -> Option<u32> {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| note.set_caret(at, cx));
+        let frame = shell.bounds("Note editor").expect("the frame");
+        let image = shell.screenshot();
+        // Right of the heading's words: only the rule is drawn there.
+        let x = f32::from(frame.left() + px(300.0)) as u32;
+        let well = *image.get_pixel(x, f32::from(top + px(4.0)) as u32);
+        let line = f32::from(Type::Section.line());
+        (f32::from(top) as u32 + 4..(f32::from(top) + line) as u32 + 12)
+            .find(|y| *image.get_pixel(x, *y) != well)
+    };
+    let closed = rule_row(&mut shell, below).expect("the drawn heading's rule");
+    let open = rule_row(&mut shell, heading + 4);
+    assert_eq!(
+        open,
+        Some(closed),
+        "the open heading's rule is on the drawn rule's row"
+    );
 }
 
 /// K12: opening a block moves nothing else. For every paragraph, heading, list item and blank
@@ -1043,6 +1140,27 @@ fn opening_a_block_moves_nothing_else() {
         moved.is_empty(),
         "opening a block moved others:\n{}",
         moved.join("\n")
+    );
+    // F1: the fixture's paragraph with no markup breaks at the same words open and drawn, at
+    // every width of the sweep (a short note holds it, so it is in view at every width).
+    let start = NOTE.find("A long paragraph").expect("the paragraph");
+    let end = NOTE.find("Short line.").expect("its second line") + "Short line.".len();
+    let words = format!("# Wrap\n\n{}\n\nAfter.\n", &NOTE[start..end]);
+    let segment = "# Wrap\n\n".len()..words.find("\n\nAfter").expect("the end");
+    let pair = show(&mut shell, &words);
+    let mut differ = Vec::new();
+    for width in sweep_widths() {
+        NOTE_WIDTH.with(|kept| kept.set(width));
+        shell.update(|_, _, cx| cx.notify());
+        if let Err(error) = wrap_breaks(&mut shell, &pair.note, &words, segment.clone(), "A long") {
+            differ.push(format!("at {width} px: {error}"));
+        }
+    }
+    NOTE_WIDTH.with(|kept| kept.set(520.0));
+    assert!(
+        differ.is_empty(),
+        "the open paragraph breaks where the drawn one does:\n{}",
+        differ.join("\n")
     );
 }
 

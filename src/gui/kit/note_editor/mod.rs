@@ -45,7 +45,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 type OnChange = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
@@ -82,6 +82,11 @@ enum Pointer {
         origin: Point<Pixels>,
     },
 }
+
+/// The room gpui-base's text area keeps at the right of its text: it wraps at its text bounds less
+/// this (`RIGHT_MARGIN` in its `element.rs`, private). The open block's text area is that much
+/// wider, so it wraps at the Reader's width (`wrap_sweep` proves it).
+const LIBRARY_WRAP_MARGIN: Pixels = px(10.0);
 
 /// How far the pointer may move and still be at the place of the press before.
 const CLICK_SLOP: Pixels = px(3.0);
@@ -1117,11 +1122,15 @@ impl RenderOnce for NoteEditor {
             let area = div()
                 .relative()
                 .ml(-side)
-                .mr(-side)
+                .mr(-(side + LIBRARY_WRAP_MARGIN))
                 .ty(ty)
                 .text_color(colors().text)
                 .child(textarea)
-                .child(field::section_rules(input.clone(), rules));
+                .child(field::section_rules(
+                    input.clone(),
+                    rules,
+                    super::markdown::SECTION_RULE_GAP + crate::gui::theme::HAIRLINE_WIDTH,
+                ));
             // A second or third press at the place of a press on a drawn word: the first press's
             // byte, not the character the opened block moved under the pointer.
             let again = state.clone();

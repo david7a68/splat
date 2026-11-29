@@ -688,8 +688,16 @@ pub(crate) fn written_starts(source: &str) -> Vec<(usize, bool)> {
         .collect()
 }
 
+/// The gap between a section heading's last line and the rule under it, in the Reader and in
+/// Markdown source.
+pub(crate) const SECTION_RULE_GAP: Pixels = px(3.0);
+
 fn section_rule() -> impl IntoElement {
-    super::rule().absolute().top_full().left_0().mt(px(3.0))
+    super::rule()
+        .absolute()
+        .top_full()
+        .left_0()
+        .mt(SECTION_RULE_GAP)
 }
 
 /// An empty mark where a typed jump lands: as it is laid out, its column scrolls it to its top.
