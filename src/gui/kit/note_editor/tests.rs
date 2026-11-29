@@ -902,7 +902,8 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
             // The fixture has no list item that goes on after a nested one, the one case where
             // the Reader starts a second part of a block inside a segment.
             assert_eq!(
-                *at, segment.text.start,
+                *at,
+                segment.text.start,
                 "the Reader's block at {at} starts a segment, not inside {:?}",
                 &form[segment.text.clone()]
             );
