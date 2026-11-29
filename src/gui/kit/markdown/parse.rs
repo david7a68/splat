@@ -1134,7 +1134,7 @@ fn section_rule(level: HeadingLevel, dense: bool) -> bool {
 }
 
 /// A heading's type: in field rows `StatLabel`; else `Title`, `Section`, or `ProseStrong`.
-fn heading_type(level: HeadingLevel, dense: bool) -> Type {
+pub(crate) fn heading_type(level: HeadingLevel, dense: bool) -> Type {
     match level {
         _ if dense => Type::StatLabel,
         HeadingLevel::H1 => Type::Title,

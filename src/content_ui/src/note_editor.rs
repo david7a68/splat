@@ -157,7 +157,7 @@ impl Seat {
 
     /// The seat's byte at the note's byte `at`, when it is in the seat.
     pub fn seat(self, at: NoteByte) -> Option<SeatByte> {
-        (self.start <= at && at <= self.end).then_some(SeatByte(at.0 - self.start.0))
+        (self.start <= at && at <= self.end).then(|| SeatByte(at.0 - self.start.0))
     }
 
     fn view(self, selection: Selection) -> Option<ViewSelection> {

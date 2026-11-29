@@ -21,6 +21,7 @@
 mod parse;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
+pub(crate) use parse::heading_type;
 mod words;
 #[cfg(test)]
 pub(crate) use words::MEASURES;

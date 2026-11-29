@@ -189,6 +189,13 @@ fn the_seat_is_the_segments_the_selection_touches() {
     let span = seat(source, Selection::of(at("One")..at("Three") + 2, true));
     assert_eq!(&source[span.range()], "One.\n\nTwo.\n\nThree.");
     // The caret at a segment's text end is in it; one byte on is the next segment.
+    // A byte outside the seat has no place in it.
+    assert_eq!(one.seat(NoteByte::new(0)), None, "a byte before the seat");
+    assert_eq!(
+        one.seat(NoteByte::new(source.len())),
+        None,
+        "a byte after it"
+    );
     let end = at("One") + 4;
     assert_eq!(&source[seat(source, Selection::caret(end)).range()], "One.");
     assert_eq!(&source[seat(source, Selection::caret(end + 1)).range()], "");

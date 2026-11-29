@@ -69,6 +69,10 @@ enum Crossing {
 /// the column around it.
 pub struct NoteState {
     model: NoteModel,
+    /// Faint words in the text area while the whole note is empty (not in an empty blank run
+    /// of a note with words).
+    placeholder: SharedString,
+    placeholder_shown: bool,
     input: Entity<TextareaState>,
     /// The frame's own focus, so Tab reaches a note at rest.
     focus: FocusHandle,
@@ -100,11 +104,7 @@ pub struct NoteHandle(Entity<NoteState>);
 
 impl NoteState {
     fn new(placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(placeholder)
-                .auto_grow(1, usize::MAX)
-        });
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, usize::MAX));
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
             cx.subscribe_in(
@@ -123,12 +123,14 @@ impl NoteState {
             // Tab reached the note: open it and give the keyboard to the text area.
             cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
                 this.model.open();
-                this.sync(window, cx);
+                this.sync(Write::Changes, window, cx);
                 this.input.update(cx, |input, cx| input.focus(window, cx));
             }),
         ];
         Self {
             model: NoteModel::new(""),
+            placeholder,
+            placeholder_shown: false,
             input,
             focus,
             press: cx.new(|_| LinkPress::default()),
@@ -165,7 +167,7 @@ impl NoteState {
     /// where the text area differs. New words always go in with `set_value`, which ends the
     /// text area's own Undo history, so that history never spans two seats. Nothing is written
     /// while the input method has marked text.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync(&mut self, write: Write, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.model.view() else {
             self.behind = false;
             return;
@@ -175,6 +177,17 @@ impl NoteState {
             return;
         }
         self.behind = false;
+        let empty = self.model.source().is_empty();
+        if empty != self.placeholder_shown {
+            self.placeholder_shown = empty;
+            let words = if empty {
+                self.placeholder.clone()
+            } else {
+                SharedString::default()
+            };
+            self.input
+                .update(cx, |input, cx| input.set_placeholder(words, window, cx));
+        }
         let (text, selection) = self.view_of(cx);
         if text.as_ref() != view.text {
             let words = SharedString::from(view.text.to_owned());
@@ -187,7 +200,7 @@ impl NoteState {
             #[cfg(test)]
             SET_VALUES.with(|count| count.set(count.get() + 1));
         }
-        if text.as_ref() != view.text || selection != view.selection {
+        if text.as_ref() != view.text || selection != view.selection || write == Write::Selection {
             let (range, reversed) = (view.selection.range(), view.selection.reversed());
             self.input.update(cx, |input, cx| {
                 input.set_selected_range_with_direction(range, reversed, cx);
@@ -195,14 +208,27 @@ impl NoteState {
         }
     }
 
-    /// The one path that reads the text area: its words and selection go to the model, which
-    /// does nothing when they are what it holds. Then the seat settles and the text area follows.
+    /// The text area changed (an edit, a caret move): the model takes it, the seat settles and
+    /// the text area follows. Nothing while an Up or Down waits for its frame, nor while the
+    /// input method has marked text (the composition's end comes back here).
     fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composing(window, cx) || !matches!(self.crossing, Crossing::Idle) {
+        if !matches!(self.crossing, Crossing::Idle) || self.composing(window, cx) {
+            return;
+        }
+        self.take_view(window, cx);
+        self.model.settle();
+        self.sync(Write::Changes, window, cx);
+    }
+
+    /// The one path that reads the text area: its words and selection go to the model, which
+    /// does nothing when they are what it holds. Nothing is read while the input method has
+    /// marked text, nor while the text area is behind the model (it is written instead).
+    fn take_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composing(window, cx) {
             return;
         }
         if self.behind {
-            self.sync(window, cx);
+            self.sync(Write::Changes, window, cx);
             return;
         }
         let (text, selection) = self.view_of(cx);
@@ -214,8 +240,6 @@ impl NoteState {
                 self.edited(window, cx);
             }
         }
-        self.model.settle();
-        self.sync(window, cx);
     }
 
     /// The DM changed the words: the Reader's copy follows and the caller hears of it, after
@@ -235,7 +259,7 @@ impl NoteState {
         self.model.set_selection(selection);
         self.reveal = true;
         match window {
-            Some(window) => self.sync(window, cx),
+            Some(window) => self.sync(Write::Changes, window, cx),
             None => {
                 self.behind = true;
                 cx.notify();
@@ -256,7 +280,7 @@ impl NoteState {
         self.last = words;
         self.shown = true;
         self.press.update(cx, LinkPress::drop);
-        self.sync(window, cx);
+        self.sync(Write::Changes, window, cx);
         cx.notify();
     }
 
@@ -287,7 +311,7 @@ impl NoteState {
         self.take(window, cx);
         if self.model.toggle_task(at) {
             self.edited(window, cx);
-            self.sync(window, cx);
+            self.sync(Write::Changes, window, cx);
         }
     }
 
@@ -305,7 +329,7 @@ impl NoteState {
         if stepped {
             self.reveal = true;
             self.edited(window, cx);
-            self.sync(window, cx);
+            self.sync(Write::Changes, window, cx);
         }
     }
 
@@ -360,7 +384,7 @@ impl NoteState {
         if !widened {
             return false;
         }
-        self.sync(window, cx);
+        self.sync(Write::Changes, window, cx);
         if edge.test == Test::Row {
             self.crossing = Crossing::Laying(action.boxed_clone());
             cx.notify();
@@ -398,15 +422,14 @@ impl NoteState {
 
     /// The Up or Down that waited: the wider seat is laid out, so the caret's column is placed
     /// again from it and the key goes to the text area once more (`Crossing::Replaying`).
-    fn replay(&mut self, cx: &mut Context<Self>) -> Option<Box<dyn Action>> {
+    fn replay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Box<dyn Action>> {
         let Crossing::Laying(action) = std::mem::replace(&mut self.crossing, Crossing::Replaying)
         else {
             return None;
         };
-        let (_, selection) = self.view_of(cx);
-        self.input.update(cx, |input, cx| {
-            input.set_selected_range_with_direction(selection.range(), selection.reversed(), cx);
-        });
+        // Words typed while it waited are the DM's; the seat stays wide for the key.
+        self.take_view(window, cx);
+        self.sync(Write::Selection, window, cx);
         Some(action)
     }
 
@@ -437,9 +460,12 @@ impl NoteState {
     /// one table, else `Prose`, as the Reader sets them.
     fn seat_type(&self) -> Type {
         match self.model.seat_kind() {
-            Some(BlockKind::Heading(1)) => Type::Title,
-            Some(BlockKind::Heading(2 | 3)) => Type::Section,
-            Some(BlockKind::Heading(_)) => Type::ProseStrong,
+            Some(BlockKind::Heading(level)) => {
+                pulldown_cmark::HeadingLevel::try_from(level as usize)
+                    .map_or(Type::Prose, |level| {
+                        super::markdown::heading_type(level, false)
+                    })
+            }
             Some(BlockKind::Table) => Type::Mono,
             _ => Type::Prose,
         }
@@ -461,6 +487,16 @@ fn on_edge_row(map: &library::DisplayMap, text: &str, at: usize, toward: Toward)
         }
         Toward::End => row + 1 >= map.display_row_count(),
     }
+}
+
+/// What `NoteState::sync` writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Write {
+    /// Only what differs from what the model says the text area must show.
+    Changes,
+    /// The selection too when it is equal, so the text area places its remembered column again
+    /// from the caret (the wider seat of an Up or Down is laid out now).
+    Selection,
 }
 
 /// A key that acts on the whole note.
@@ -718,7 +754,7 @@ impl NoteHandle {
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.0.update(cx, |state, cx| {
             state.model.open();
-            state.sync(window, cx);
+            state.sync(Write::Changes, window, cx);
             state.input.update(cx, |input, cx| input.focus(window, cx));
         });
     }
@@ -836,7 +872,7 @@ impl RenderOnce for NoteEditor {
             state.on_change = on_change;
             state.follow(&value, own, window, cx);
             if state.behind {
-                state.sync(window, cx);
+                state.sync(Write::Changes, window, cx);
             }
         });
         let read = state.read(cx);
@@ -905,7 +941,9 @@ impl RenderOnce for NoteEditor {
                     if laying {
                         let state = state.clone();
                         window.defer(cx, move |window, cx| {
-                            if let Some(action) = state.update(cx, |state, cx| state.replay(cx)) {
+                            if let Some(action) =
+                                state.update(cx, |state, cx| state.replay(window, cx))
+                            {
                                 window.dispatch_action(action, cx);
                             }
                         });
