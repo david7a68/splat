@@ -350,12 +350,21 @@ impl Lines {
         }
     }
 
-    fn line(&self, at: SourceByte) -> usize {
+    pub fn line(&self, at: SourceByte) -> usize {
         self.starts.partition_point(|&start| start <= at.0) - 1
     }
 
     pub fn from(&self, at: SourceByte) -> SourceByte {
         SourceByte(self.starts[self.line(at)])
+    }
+
+    pub fn len(&self) -> usize {
+        self.starts.len()
+    }
+
+    pub fn bytes(&self, lines: Range<usize>) -> SourceRange {
+        let at = |line| SourceByte(self.starts.get(line).copied().unwrap_or(self.end));
+        at(lines.start)..at(lines.end)
     }
 
     pub fn whole(&self, range: SourceRange) -> (SourceRange, usize) {

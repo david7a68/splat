@@ -1036,6 +1036,7 @@ under the element id, and made again only when the words, mode, document, link i
 | `.on_link(f)` / `.on_target(f)` | Replace the reader's routing (a note's `splat-note:…`, a URL, a bold name / any `LinkTarget`) |
 | `.on_press_source(f)` | In Reader prose, a left press outside a control gives the caller the nearest character boundary in the source |
 | `.hole(range, element)` | Replace blocks that start in the source range with an element at their left edge |
+| `.written()` | Keep source line breaks and blank lines for the note editor |
 
 **Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
 run's side panel and campaign entries:

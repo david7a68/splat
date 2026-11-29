@@ -104,6 +104,18 @@ impl Words {
         }
     }
 
+    fn truncate(&mut self, len: usize) {
+        self.text.truncate(len);
+        self.looks
+            .truncate(self.looks.partition_point(|(range, _)| range.start < len));
+        if let Some((range, _)) = self.looks.last_mut() {
+            range.end = range.end.min(len);
+        }
+        if let Some(map) = &mut self.source {
+            *Rc::make_mut(map) = map.slice(0..len);
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.text.is_empty()
     }
@@ -148,6 +160,7 @@ pub(crate) struct Paragraph {
     pub after: Pixels,
     /// The type size of its words.
     pub size: Pixels,
+    pub section_rule: bool,
 }
 
 /// A table's cells, its shown columns, and its roll marker.
@@ -190,6 +203,11 @@ impl Table {
 #[derive(Clone, Debug)]
 pub(crate) enum Block {
     Gap(Pixels),
+    /// Source lines that have no ink in the Reader.
+    Blank,
+    Hidden {
+        comment: bool,
+    },
     Rule,
     /// A heading's words: a typed jump to it lands at the next block.
     Heading(String),
@@ -227,6 +245,7 @@ pub(crate) struct Inputs<'a> {
     pub from: Option<uuid::Uuid>,
     /// The local copy of an image a link names, which shows in place.
     pub track_source: bool,
+    pub written: bool,
     pub art: &'a dyn Fn(&str) -> Option<PathBuf>,
 }
 
@@ -240,12 +259,17 @@ struct Targets {
     lead: Option<usize>,
     depth: usize,
     span: Option<Range<usize>>,
+    heading: Option<(Type, bool)>,
 }
 
 /// The words waiting to be drawn become a paragraph block.
 fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size: Pixels) {
     let span = target.span.take();
-    if words.is_empty() {
+    let heading = target.heading.take();
+    let line = blocks
+        .written
+        .then(|| heading.map_or(Type::Prose, |(role, _)| role).line());
+    if words.is_empty() && !(blocks.written && span.is_some()) {
         return;
     }
     let mut links = std::mem::take(&mut target.links);
@@ -257,13 +281,17 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
             *range = range.start.saturating_sub(cut)..range.end.saturating_sub(cut);
         }
         words = rest;
-        if !links.is_empty() {
+        if let Some(line) = line {
+            mark.line = line;
+        } else if !links.is_empty() {
             // A link lifts its paragraph's lines to `XL`: the mark's line with them.
             mark.line = mark.line.max(XL);
         }
         mark
     });
-    if !links.is_empty() {
+    if let Some(line) = line {
+        words.line = line;
+    } else if !links.is_empty() {
         // A line with a link is a full target tall.
         words.line = words.line.max(XL);
     }
@@ -276,6 +304,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
             depth: target.depth,
             after: S,
             size,
+            section_rule: blocks.written && heading.is_some_and(|(_, rule)| rule),
         })),
         span,
     );
@@ -355,11 +384,32 @@ struct Blocks {
     prepared: PreparedBlocks,
     offsets: Option<Map>,
     lines: Option<Lines>,
+    written: bool,
 }
 
 impl Blocks {
-    fn push(&mut self, block: Block) {
-        self.push_at(block, None);
+    fn mapped_lines(&self, at: Range<usize>) -> Option<(source::SourceRange, usize)> {
+        Some(self.lines.as_ref()?.whole(self.offsets.as_ref()?.range(at)))
+    }
+
+    fn quote(&mut self, block: Block, at: Range<usize>) {
+        let opening = matches!(block, Block::QuoteStart);
+        let anchor = self
+            .written
+            .then(|| self.mapped_lines(at))
+            .flatten()
+            .map(|(lines, _)| {
+                let at = if opening { lines.start } else { lines.end };
+                BlockSource {
+                    range: at..at,
+                    line_count: 0,
+                    rows: Vec::new(),
+                }
+            });
+        self.prepared.blocks.push(block);
+        if let Some(source) = &mut self.prepared.source {
+            source.push(anchor);
+        }
     }
 
     fn push_at(&mut self, block: Block, at: Option<Range<usize>>) {
@@ -372,17 +422,16 @@ impl Blocks {
         at: Option<Range<usize>>,
         rows: Vec<source::SourceByte>,
     ) {
+        let mapped = at
+            .and_then(|at| self.mapped_lines(at))
+            .map(|(range, line_count)| BlockSource {
+                range,
+                line_count,
+                rows,
+            });
         self.prepared.blocks.push(block);
         if let Some(source) = &mut self.prepared.source {
-            source.push(at.and_then(|at| {
-                let mapped = self.offsets.as_ref()?.range(at);
-                let (range, line_count) = self.lines.as_ref()?.whole(mapped);
-                Some(BlockSource {
-                    range,
-                    line_count,
-                    rows,
-                })
-            }));
+            source.push(mapped);
         }
     }
 }
@@ -398,6 +447,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         _ => None,
     };
     let prose = match inputs.mode {
+        Mode::Compact if inputs.written => Type::Prose,
         Mode::Dense => Type::Stat,
         Mode::Row { .. } => Type::Body,
         Mode::Compact => Type::ProseCompact,
@@ -472,6 +522,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         },
         offsets,
         lines: inputs.track_source.then(|| Lines::new(markdown)),
+        written: inputs.written,
     };
     let mark_look = Look::plain(prose, c.muted);
     for (event, range) in Parser::new_ext(
@@ -521,6 +572,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::Paragraph) if inputs.track_source => {
                 let start = target.span.as_ref().map_or(range.start, |span| span.start);
                 target.span = Some(start..range.end);
+            }
+            Event::Start(Tag::HtmlBlock) if inputs.written => {
+                paragraph(&mut blocks, &mut words, &mut target, size);
+                let comment = parsed[range.clone()].trim_start().starts_with("<!--");
+                blocks.push_at(Block::Hidden { comment }, Some(range));
             }
             Event::Html(ref text) if text.trim().starts_with("<!-- splat:inventory") => {
                 inventory_table = true;
@@ -672,39 +728,68 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         _ => M,
                     }
                 };
-                blocks.push_at(Block::Gap(gap), Some(range.clone()));
+                if !inputs.written {
+                    blocks.push_at(Block::Gap(gap), Some(range.clone()));
+                }
                 target.span = inputs.track_source.then_some(range);
                 heading = Some(level);
-                size = heading_type(level, dense).size();
+                let role = heading_type(level, dense);
+                target.heading = Some((role, section_rule(level, dense)));
+                size = role.size();
             }
             Event::End(TagEnd::Heading(level)) => {
                 // A linked section opens with its heading at the column's top.
                 blocks.push_at(Block::Heading(words.text.clone()), Some(range.clone()));
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                if level == HeadingLevel::H2 || (!dense && level == HeadingLevel::H3) {
+                if !inputs.written && section_rule(level, dense) {
                     blocks.push_at(Block::Rule, Some(range.clone()));
                     blocks.push_at(Block::Gap(XS), Some(range));
                 }
                 heading = None;
                 size = prose.size();
             }
-            Event::Start(Tag::CodeBlock(_)) => {
+            Event::Start(Tag::CodeBlock(kind)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
+                if inputs.written && matches!(kind, pulldown_cmark::CodeBlockKind::Fenced(_)) {
+                    let end = parsed[range.clone()]
+                        .find('\n')
+                        .map_or(range.end, |at| range.start + at + 1);
+                    words.append_event(
+                        "\n",
+                        Look::plain(Type::Mono, text_color),
+                        line,
+                        &parsed,
+                        range.start..end,
+                        blocks.offsets.as_ref(),
+                    );
+                }
                 target.span = inputs.track_source.then_some(range);
                 code = true;
             }
             Event::End(TagEnd::CodeBlock) => {
-                // The block's last line break would draw an empty line under it.
-                while words.text.ends_with('\n') {
-                    words.text.pop();
-                    if let Some((range, _)) = words.looks.last_mut() {
-                        range.end = range.end.min(words.text.len());
+                if inputs.written {
+                    if let Some((_, lines)) = blocks.mapped_lines(range.clone()) {
+                        let breaks = words.text.matches('\n').count();
+                        if breaks + 1 < lines {
+                            let end = range.end;
+                            words.append_event(
+                                &"\n".repeat(lines - breaks - 1),
+                                Look::plain(Type::Mono, text_color),
+                                line,
+                                &parsed,
+                                end..end,
+                                blocks.offsets.as_ref(),
+                            );
+                        } else if breaks >= lines
+                            && let Some((at, _)) = words.text.match_indices('\n').nth(lines - 1)
+                        {
+                            words.truncate(at);
+                        }
                     }
-                    words.looks.retain(|(range, _)| !range.is_empty());
-                }
-                if let Some(map) = &mut words.source {
-                    *Rc::make_mut(map) = map.slice(0..words.text.len());
+                } else {
+                    // The block's last line break would draw an empty line under it.
+                    words.truncate(words.text.trim_end_matches('\n').len());
                 }
                 paragraph(&mut blocks, &mut words, &mut target, Type::Mono.size());
                 code = false;
@@ -751,13 +836,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::End(TagEnd::Strikethrough) => struck = false,
             Event::Start(Tag::BlockQuote(_)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                blocks.push(Block::QuoteStart);
+                blocks.quote(Block::QuoteStart, range);
                 quote_depth += 1;
             }
             Event::End(TagEnd::BlockQuote(_)) => {
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                blocks.push(Block::QuoteEnd);
+                blocks.quote(Block::QuoteEnd, range);
                 quote_depth = quote_depth.saturating_sub(1);
             }
             Event::Start(Tag::List(start)) => {
@@ -834,7 +919,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 target.task = Some(done);
             }
             Event::End(TagEnd::Paragraph | TagEnd::Item) => {
-                if let Some(span) = &mut target.span {
+                if matches!(event, Event::End(TagEnd::Paragraph))
+                    && let Some(span) = &mut target.span
+                {
                     span.end = range.end;
                 }
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
@@ -852,7 +939,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::SoftBreak if table.is_none() => {
                 words.append_event(
-                    if code { "\n" } else { " " },
+                    if code || inputs.written { "\n" } else { " " },
                     Look::plain(if code { Type::Mono } else { prose }, text_color),
                     if code { Type::Mono.line() } else { line },
                     &parsed,
@@ -925,7 +1012,64 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     }
     figures_block(&mut blocks, &mut figures, &words, target.span.clone());
     paragraph(&mut blocks, &mut words, &mut target, size);
+    if inputs.written
+        && let Some(lines) = blocks.lines
+    {
+        return fill_source_lines(blocks.prepared, markdown, &lines);
+    }
     blocks.prepared
+}
+
+/// Blank lines and source-only lines get the space their source takes. Quote markers delimit
+/// the runs on each side of the quote without claiming any source lines themselves.
+fn fill_source_lines(prepared: PreparedBlocks, text: &str, lines: &Lines) -> PreparedBlocks {
+    let mut blocks = Vec::new();
+    let mut sources = Vec::new();
+    let mut covered = 0;
+    let Some(original) = prepared.source else {
+        return prepared;
+    };
+    let fill = |end: usize,
+                covered: &mut usize,
+                blocks: &mut Vec<Block>,
+                sources: &mut Vec<Option<BlockSource>>| {
+        while *covered < end {
+            let start = *covered;
+            let blank = |line| {
+                let at = lines.bytes(line..line + 1);
+                text[at.start.0..at.end.0].trim().is_empty()
+            };
+            let empty = blank(start);
+            *covered += 1;
+            while *covered < end && blank(*covered) == empty {
+                *covered += 1;
+            }
+            blocks.push(if empty {
+                Block::Blank
+            } else {
+                Block::Hidden { comment: false }
+            });
+            sources.push(Some(BlockSource {
+                range: lines.bytes(start..*covered),
+                line_count: *covered - start,
+                rows: Vec::new(),
+            }));
+        }
+    };
+    for (block, source) in prepared.blocks.into_iter().zip(original) {
+        if let Some(source) = &source {
+            let first = lines.line(source.range.start);
+            fill(first, &mut covered, &mut blocks, &mut sources);
+            covered = covered.max(first + source.line_count);
+        }
+        blocks.push(block);
+        sources.push(source);
+    }
+    fill(lines.len(), &mut covered, &mut blocks, &mut sources);
+    PreparedBlocks {
+        blocks,
+        source: Some(sources),
+    }
 }
 
 fn borrowed_range(text: &CowStr<'_>, parsed: &str) -> Option<Range<usize>> {
@@ -935,6 +1079,10 @@ fn borrowed_range(text: &CowStr<'_>, parsed: &str) -> Option<Range<usize>> {
     let start = words.as_ptr().addr().checked_sub(parsed.as_ptr().addr())?;
     let end = start + words.len();
     (end <= parsed.len()).then_some(start..end)
+}
+
+fn section_rule(level: HeadingLevel, dense: bool) -> bool {
+    level == HeadingLevel::H2 || (!dense && level == HeadingLevel::H3)
 }
 
 /// A heading's type: in field rows `StatLabel`; else `Title`, `Section`, or `ProseStrong`.
@@ -982,6 +1130,7 @@ mod tests {
                 from: None,
                 art,
                 track_source: false,
+                written: false,
             },
         )
         .blocks
@@ -1028,6 +1177,8 @@ mod tests {
             .iter()
             .map(|block| match block {
                 Block::Gap(_) => "gap".to_owned(),
+                Block::Blank => "blank".to_owned(),
+                Block::Hidden { .. } => "hidden".to_owned(),
                 Block::Rule => "rule".to_owned(),
                 Block::Heading(words) => format!("heading {words}"),
                 Block::Figures(..) => "figures".to_owned(),
@@ -1119,6 +1270,7 @@ mod tests {
                 from: None,
                 art: &|url| (url == "map.png").then(|| PathBuf::from("map.png")),
                 track_source: true,
+                written: false,
             },
         );
         let sources = prepared.source.unwrap();
@@ -1240,6 +1392,45 @@ mod tests {
         assert_eq!(
             source.rows.iter().map(|row| row.0).collect::<Vec<_>>(),
             ["| Link", "| Paddle", "| Rope"].map(|row| markdown.find(row).unwrap()),
+        );
+    }
+
+    #[test]
+    fn written_blank_runs_own_their_whole_source_lines() {
+        let markdown = "\n\t\n# Title\n\nParagraph.\n\n> Quoted.\n\n- Item\n\n";
+        let prepared = prepare(
+            markdown,
+            &Inputs {
+                mode: Mode::Reader,
+                index: None,
+                from: None,
+                art: &|_| None,
+                track_source: true,
+                written: true,
+            },
+        );
+        let blank: Vec<_> = prepared
+            .blocks
+            .iter()
+            .zip(prepared.source.unwrap())
+            .filter_map(|(block, span)| {
+                if !matches!(block, Block::Blank) {
+                    return None;
+                }
+                let span = span.unwrap();
+                Some((span.range.start.0..span.range.end.0, span.line_count))
+            })
+            .collect();
+        assert_eq!(
+            blank,
+            [
+                (0..3, 2),
+                (11..12, 1),
+                (23..24, 1),
+                (34..35, 1),
+                (42..43, 2)
+            ],
+            "written blank runs own their source lines, including the last empty line",
         );
     }
 

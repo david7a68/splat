@@ -257,7 +257,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     let ravens = drawn(&mut shell, "Wide ravens fly.");
     let mut advance = px(0.0);
     shell.update(|_, window, _| {
-        use crate::gui::theme::{Type, TypeExt};
+        use crate::gui::theme::Type;
         let role = Type::ProseCompact;
         advance = window
             .text_system()
@@ -501,6 +501,89 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
         before,
         "moving the hole does no preparation or measurement"
     );
+}
+
+#[test]
+fn written_markdown_keeps_the_source_line_positions() {
+    use crate::gui::theme::Type;
+
+    const SOURCE: &str = concat!(
+        "\n",
+        "# A title\n",
+        "\n  \n",
+        "First line\n",
+        "second [linked words](https://example.test)\n",
+        "- One bird\n",
+        "- Two birds\n",
+        "\n",
+        "## A section\n",
+        "## \n",
+        "- \n",
+        "<!-- one\n",
+        "two -->\n",
+        "\n",
+        "```\n",
+        "call();\n",
+        "```\n",
+        "\n",
+        "---\n",
+        "The last line.\n",
+        "\n",
+    );
+    let mut shell = Shell::new("markdown-written", Seed::Empty);
+    let range = Rc::new(std::cell::Cell::new(None));
+    let opened = range.clone();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        let mut note = kit::markdown("written", SOURCE).written();
+        if let Some(at) = opened.get() {
+            note = note.hole(at..at, kit::gap(Type::Prose.line()));
+        }
+        note.into_any_element()
+    });
+    let top = div_positions(&mut shell);
+    let line = Type::Prose.line();
+    let title = top("A title");
+    let first = title + Type::Title.line() + line * 2.0;
+    let section = first + line * 5.0;
+    let comment = section + Type::Section.line() * 2.0 + line;
+    // The words in the code block follow its first fence line.
+    let code = comment + line * 4.0;
+    for (words, y) in [
+        ("First line\nsecond linked words", first),
+        ("One bird", first + line * 2.0),
+        ("Two birds", first + line * 3.0),
+        ("A section", section),
+        ("⋯", comment),
+        ("\ncall();\n", code - line),
+        ("The last line.", code + line * 4.0),
+    ] {
+        assert_eq!(
+            top(words),
+            y,
+            "written Markdown keeps the source line position of {words:?}"
+        );
+    }
+    let first_blank = SOURCE.find("\n  \n").unwrap();
+    range.set(Some(first_blank));
+    shell.update(|_, _, cx| cx.notify());
+    let after = div_positions(&mut shell);
+    assert_eq!(
+        after("One bird"),
+        top("One bird") - line,
+        "a blank run can take the hole"
+    );
+}
+
+fn div_positions(shell: &mut Shell) -> impl Fn(&str) -> gpui::Pixels + use<> {
+    let rectangles = shell.texts();
+    move |words| {
+        rectangles
+            .iter()
+            .find(|(drawn, _)| drawn == words)
+            .unwrap_or_else(|| panic!("no drawn text {words:?} in {rectangles:?}"))
+            .1
+            .top()
+    }
 }
 
 /// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close

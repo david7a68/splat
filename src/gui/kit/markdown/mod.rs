@@ -88,6 +88,7 @@ pub struct Markdown {
     on_note: Option<OnLink>,
     on_press_source: Option<OnPressSource>,
     hole: Option<Hole>,
+    written: bool,
     jump: Option<ScrollHandle>,
     entry: Option<SharedString>,
 }
@@ -124,6 +125,7 @@ impl Markdown {
             on_note: None,
             on_press_source: None,
             hole: None,
+            written: false,
             jump: None,
             entry: None,
         }
@@ -218,6 +220,12 @@ impl Markdown {
         self
     }
 
+    /// The note as it is written: every source line keeps its line. For the note editor.
+    pub fn written(mut self) -> Self {
+        self.written = true;
+        self
+    }
+
     /// A press on any link, with where it goes. It replaces the reader's own routing.
     pub fn on_target(
         mut self,
@@ -295,6 +303,7 @@ impl RenderOnce for Markdown {
         let mode = match self.mode {
             Mode::Reader
                 if !self.chosen
+                    && !self.written
                     && width.is_some_and(|width| {
                         width.min(self.measure.unwrap_or(width)) < READER_MEASURE - px(60.0)
                     }) =>
@@ -306,13 +315,13 @@ impl RenderOnce for Markdown {
         let on_press_source = self
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
-        let track_source = on_press_source.is_some() || self.hole.is_some();
+        let track_source = on_press_source.is_some() || self.hole.is_some() || self.written;
         let key = {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             self.source.hash(&mut hasher);
             mode.hash(&mut hasher);
             if track_source {
-                true.hash(&mut hasher);
+                self.written.hash(&mut hasher);
             }
             self.entries.hash(&mut hasher);
             self.document.hash(&mut hasher);
@@ -335,6 +344,7 @@ impl RenderOnce for Markdown {
                     from: self.document,
                     art: &art,
                     track_source,
+                    written: self.written,
                 },
             );
             short_links(&mut prepared.blocks, self.entries, window);
@@ -408,7 +418,10 @@ impl RenderOnce for Markdown {
             )
         });
         for (at, block) in blocks.iter().enumerate() {
-            let start = draw.source_of(at).map(|block| block.range.start.0);
+            let source = draw.source_of(at);
+            let start = source
+                .filter(|_| !matches!(block, Block::QuoteStart | Block::QuoteEnd))
+                .map(|block| block.range.start.0);
             let hidden = hole
                 .as_ref()
                 .zip(start)
@@ -424,6 +437,28 @@ impl RenderOnce for Markdown {
             }
             let element: Option<AnyElement> = match block {
                 Block::Gap(gap) if !hidden => Some(super::gap(*gap).into_any_element()),
+                Block::Blank | Block::Hidden { .. } if !hidden => {
+                    let height =
+                        Type::Prose.line() * source.map_or(1, |block| block.line_count) as f32;
+                    let comment = matches!(block, Block::Hidden { comment: true });
+                    let body = div().w_full().h(height).when(comment, |body| {
+                        body.child(super::text(Type::Small, colors().muted, "⋯"))
+                    });
+                    Some(draw.source_block(at, body.into_any_element()))
+                }
+                Block::Rule if self.written && !hidden => Some(
+                    draw.source_block(
+                        at,
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .h(Type::Prose.line())
+                            .when_some(prose_measure, |rule, measure| rule.max_w(measure))
+                            .child(super::rule())
+                            .into_any_element(),
+                    ),
+                ),
                 Block::Rule if !hidden => Some(
                     div()
                         .w_full()
@@ -458,8 +493,9 @@ impl RenderOnce for Markdown {
                 Block::Paragraph(paragraph) => {
                     // A plan row's words, and field rows' last line, end with no space: the row
                     // around them owns the space after them.
-                    let row = matches!(mode, Mode::Row { .. })
-                        || (mode == Mode::Dense && at + 1 == blocks.len());
+                    let own_spacing = !self.written
+                        && !matches!(mode, Mode::Row { .. })
+                        && (mode != Mode::Dense || at + 1 != blocks.len());
                     if hidden && paragraph.links.is_empty() {
                         continue;
                     }
@@ -468,8 +504,15 @@ impl RenderOnce for Markdown {
                         .flex_col()
                         .when_some(prose_measure, |block, measure| block.max_w(measure))
                         .child(draw.paragraph(at, paragraph, hidden, window, cx))
-                        .when(!row, |block| {
+                        .when(own_spacing, |block| {
                             block.pb(spacing).child(super::gap(paragraph.after))
+                        })
+                        .when(self.written, |block| {
+                            let lines = source.map_or(1, |block| block.line_count);
+                            block.min_h(paragraph.words.line * lines as f32)
+                        })
+                        .when(paragraph.section_rule, |block| {
+                            block.relative().child(section_rule())
                         });
                     Some(if hidden {
                         // Link boxes depend on width even when the hole hides their words.
@@ -593,6 +636,10 @@ impl RenderOnce for Markdown {
         }
         document
     }
+}
+
+fn section_rule() -> impl IntoElement {
+    super::rule().absolute().top_full().left_0().mt(px(3.0))
 }
 
 /// An empty mark where a typed jump lands: as it is laid out, its column scrolls it to its top.
