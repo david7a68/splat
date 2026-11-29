@@ -21,9 +21,11 @@ One DM uses Splat on a folder of Markdown notes. The DM also edits those notes b
 - **A hand-written file can be wrong.** A note that does not parse, a second copy of a note and a mistyped
   field are ordinary states. Name the file, block only what that file can affect, and keep the rest of the
   campaign working.
-- **A crash may lose recent work, never saved work.** Text the DM types is saved without a press within
-  seconds, a minute at most. Each file is written whole (a temporary file, then a rename). That is all the
-  crash safety Splat needs: an operation over several files needs no journal and no recovery from a kill.
+- **A crash may lose recent work, never saved work.** A note the DM writes is saved without a press within
+  seconds, a minute at most. A larger form keeps its work in progress as a draft. A small form, one the DM
+  can fill in again in a moment, may stay unsaved until its own save. Each file is written whole (a
+  temporary file, then a rename). That is all the crash safety Splat needs: an operation over several files
+  needs no journal and no recovery from a kill.
 - **Outside the bar:** two people in one campaign at the same time; a file made to mislead Splat; a kill
   together with an outside change. A review finding needs a path that one DM, an editor and a sync tool can
   take.
