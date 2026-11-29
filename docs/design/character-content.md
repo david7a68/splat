@@ -174,10 +174,13 @@ that note went to its archive. A move whose package note is not available when i
 package is not enabled, the note is gone from it, or two files there have its ID) ends, but keeps
 its old notes; the next check offers the move back and the removal. A note that Splat cannot
 parse is an ordinary state: it can use a definition, or be a note or sheet, only when its text
-holds that ID (with or without hyphens, in any case). So it blocks only the rows whose IDs its
-text holds (the route's ID, an old ID, a sheet's ID), and those rows name it; every other row
-works. A route whose own note is not found while such a file holds its ID is one row, "cannot be
-checked". A note that parses but whose references cannot be read still stops every clean-up and
+names it (its ID with or without hyphens, in any case, or a name the content reader resolves:
+its name, file stem, path, key or alias) or the file is at one of its paths (for a sheet, the
+path its path record names, its legacy path or the path its save would use). So it blocks only
+the rows it may touch, and those rows name it; every other row works. A move's holders come
+from the routes, so a holder that such a file may be blocks the one shared move. A route whose
+own note is not found while such a file may be it, and that no shared move takes in, is one
+row, "cannot be checked". A note that parses but whose references cannot be read still stops every clean-up and
 removal. Recovery touches no file outside the campaign
 package, and none through a linked folder. Apply saves the sheets that carry a moved definition
 or still use its old place. Those saves write only the package notes of its moves and leave
