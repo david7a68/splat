@@ -1,7 +1,7 @@
 # The session cycle
 
-> Paths under `src/visual_tests/` and `artifacts/dm-audit/` in this document name the egui visual suite and
-> its audit. Both were removed when the UI moved to GPUI. The paths stay as history; the GUI tests are in
+> Paths under `src/visual_tests/` and `artifacts/dm-audit/` in this document name a visual suite and its
+> audit that are no longer in the repository. The GUI tests are in
 > `src/gui/` (see [Development](../development.md#gui-tests)).
 
 Status: proposed, after design round 4 and its last corrections. Nothing here is built. F8 is being built in
