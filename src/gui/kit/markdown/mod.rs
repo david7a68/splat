@@ -455,13 +455,10 @@ impl RenderOnce for Markdown {
         };
         let prose_measure = if self.wide_tables { self.measure } else { None };
         let (hole, mut replacement) = self.hole.map_or((None, None), |hole| {
-            let element =
-                div()
-                    .w_full()
-                    .child(hole.element)
-                    .when_some(presses.clone(), |hole, presses| {
-                        hole.capture_any_mouse_down(move |event, _, _| presses.control(event))
-                    });
+            let element = div()
+                .w_full()
+                .child(hole.element)
+                .map(|hole| source::control(hole, presses.as_ref()));
             (Some(hole.range), Some(element.into_any_element()))
         });
         for (at, block) in blocks.iter().enumerate() {
@@ -1025,9 +1022,7 @@ impl Draw {
             .aria_label(name)
             .aria_toggled(gpui::accesskit::Toggled::from(done))
             .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
-            .when_some(self.presses.clone(), |control, presses| {
-                control.capture_any_mouse_down(move |event, _, _| presses.control(event))
-            })
+            .map(|control| source::control(control, self.presses.as_ref()))
             .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                 handler(source, window, cx)
             })
@@ -1292,9 +1287,7 @@ impl Draw {
                     .on_click(move |_, window, cx| {
                         press(window, cx);
                     })
-                    .when_some(self.presses.clone(), |element, presses| {
-                        element.capture_any_mouse_down(move |event, _, _| presses.control(event))
-                    });
+                    .map(|element| source::control(element, self.presses.as_ref()));
                 if let Some(tip) = &tip {
                     element = element.tooltip(super::tooltip::tip(tip.clone()));
                 }
@@ -1395,9 +1388,7 @@ impl Draw {
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
                         .on_click(open)
-                        .when_some(self.presses.clone(), |figure, presses| {
-                            figure.capture_any_mouse_down(move |event, _, _| presses.control(event))
-                        })
+                        .map(|figure| source::control(figure, self.presses.as_ref()))
                         .child(
                             img(path.clone())
                                 .max_w_full()

@@ -1,7 +1,7 @@
 //! Source positions for a Reader that reports presses.
 use gpui::{
-    Bounds, IntoElement, MouseDownEvent, Pixels, Point, SharedString, Styled, TextLayout, canvas,
-    point, px,
+    Bounds, InteractiveElement, IntoElement, MouseDownEvent, Pixels, Point, SharedString, Styled,
+    TextLayout, canvas, point, px,
 };
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -415,9 +415,9 @@ fn closest_on_line(
     position: Point<Pixels>,
     height: Pixels,
 ) -> (usize, bool) {
-    let Ok(raw) = line.index_for_position(position, height) else {
-        let edge = line.index_for_position(position, height).unwrap_err();
-        return (text.floor_char_boundary(edge), position.x >= px(0.0));
+    let raw = match line.index_for_position(position, height) {
+        Ok(raw) => raw,
+        Err(edge) => return (text.floor_char_boundary(edge), position.x >= px(0.0)),
     };
     let raw = text.floor_char_boundary(raw);
     let row = (position.y / height) as usize;
@@ -460,6 +460,14 @@ fn closest_on_line(
         .nth(step)
         .map_or(end, |(at, _)| raw + at);
     (nearest, nearest == end)
+}
+
+/// `element` as a control of the document: a left press on it gives no source byte.
+pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Presses>>) -> E {
+    match presses.cloned() {
+        Some(presses) => element.capture_any_mouse_down(move |event, _, _| presses.control(event)),
+        None => element,
+    }
 }
 
 /// Record an existing box without taking space or mouse input.
