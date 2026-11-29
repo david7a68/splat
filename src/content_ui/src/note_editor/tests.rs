@@ -440,6 +440,10 @@ fn widen_then_settle() {
     model.settle();
     assert_eq!(model.view().unwrap().text, "One.\nTwo.");
     assert_eq!(model.seat_kind(), Some(BlockKind::Paragraph));
+    // A word move reaches past the blank run to the next words.
+    assert!(model.widen_to_words(Toward::End));
+    assert_eq!(model.view().unwrap().text, "One.\nTwo.\n\nThree.");
+    assert!(!model.widen_to_words(Toward::End), "nothing after the last");
 }
 
 /// At rest: nothing is open and no view is shown; a write keeps it at rest; setting the

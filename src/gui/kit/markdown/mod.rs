@@ -662,6 +662,31 @@ impl RenderOnce for Markdown {
     }
 }
 
+/// Tests: where each block of a written document starts in its source, and whether it is a
+/// blank run (quote marks, which claim no lines, left out).
+#[cfg(test)]
+pub(crate) fn written_starts(source: &str) -> Vec<(usize, bool)> {
+    let art = |_: &str| None;
+    let prepared = parse::prepare(
+        source,
+        &parse::Inputs {
+            mode: Mode::Reader,
+            index: None,
+            from: None,
+            track_source: true,
+            written: true,
+            art: &art,
+        },
+    );
+    prepared
+        .blocks
+        .iter()
+        .zip(prepared.source.unwrap_or_default())
+        .filter(|(block, _)| !matches!(block, Block::QuoteStart | Block::QuoteEnd))
+        .filter_map(|(block, source)| Some((source?.range.start.0, matches!(block, Block::Blank))))
+        .collect()
+}
+
 fn section_rule() -> impl IntoElement {
     super::rule().absolute().top_full().left_0().mt(px(3.0))
 }

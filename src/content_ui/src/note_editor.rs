@@ -842,6 +842,27 @@ impl NoteModel {
         self.seat() != before
     }
 
+    /// Widen the seat toward `toward` by the next segment that is not a blank run, with the
+    /// blank runs before it: a word move or a word delete reaches the next words. False when
+    /// nothing lies there.
+    pub fn widen_to_words(&mut self, toward: Toward) -> bool {
+        if !self.widen(toward) {
+            return false;
+        }
+        while self.edge_kind(toward) == Some(BlockKind::Blank) && self.widen(toward) {}
+        true
+    }
+
+    /// The kind of the seat's first segment (`Start`) or last (`End`).
+    fn edge_kind(&self, toward: Toward) -> Option<BlockKind> {
+        let seat = self.seat()?;
+        let at = match toward {
+            Toward::Start => seat.start.0,
+            Toward::End => seat.end.0,
+        };
+        Some(self.segments[owner(&self.segments, at)].kind)
+    }
+
     /// The seat becomes the derived one: the segments the selection touches.
     pub fn settle(&mut self) {
         self.go(ModeMove::Settle);

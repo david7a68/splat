@@ -247,9 +247,11 @@ pub(crate) struct Inputs<'a> {
     pub index: Option<&'a crate::lookup::ContentIndex>,
     /// The document shown, for its links' resolution.
     pub from: Option<uuid::Uuid>,
-    /// The local copy of an image a link names, which shows in place.
+    /// Keep each block's source range (a press reports its byte, a hole hides blocks).
     pub track_source: bool,
+    /// Every source line keeps its line (`Markdown::written`).
     pub written: bool,
+    /// The local copy of an image a link names, which shows in place.
     pub art: &'a dyn Fn(&str) -> Option<PathBuf>,
 }
 
@@ -1056,26 +1058,38 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
 
 /// Blank lines and source-only lines get the space their source takes. Quote markers delimit
 /// the runs on each side of the quote without claiming any source lines themselves.
+///
+/// Which lines are a blank run, and where a run of uncovered lines ends, come from the note
+/// editor's segments (`note_editor::segments`): one rule for the editor's seat and the
+/// Reader's blocks, so a filler never spans two segments and a blank run is the editor's.
 fn fill_source_lines(prepared: PreparedBlocks, text: &str, lines: &Lines) -> PreparedBlocks {
+    use splat_content_ui::note_editor::{BlockKind, segments};
     let mut blocks = Vec::new();
     let mut sources = Vec::new();
     let mut covered = 0;
     let Some(original) = prepared.source else {
         return prepared;
     };
+    // Each line's segment, and whether that segment is a blank run.
+    let mut segment_of = Vec::with_capacity(lines.len());
+    let mut blank_segment = Vec::new();
+    for (n, segment) in segments(text).iter().enumerate() {
+        let last = lines.line(source::SourceByte(segment.text.end));
+        while segment_of.len() <= last {
+            segment_of.push(n);
+        }
+        blank_segment.push(segment.kind == BlockKind::Blank);
+    }
     let fill = |end: usize,
                 covered: &mut usize,
                 blocks: &mut Vec<Block>,
                 sources: &mut Vec<Option<BlockSource>>| {
         while *covered < end {
             let start = *covered;
-            let blank = |line| {
-                let at = lines.bytes(line..line + 1);
-                text[at.start.0..at.end.0].trim().is_empty()
-            };
-            let empty = blank(start);
+            let segment = segment_of[start];
+            let empty = blank_segment[segment];
             *covered += 1;
-            while *covered < end && blank(*covered) == empty {
+            while *covered < end && segment_of[*covered] == segment {
                 *covered += 1;
             }
             blocks.push(if empty {
