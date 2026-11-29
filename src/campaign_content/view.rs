@@ -137,6 +137,7 @@ fn review_words(proposal: &splat::character::campaign_package::Proposal) -> Stri
             "move back to the campaign package; its package is no longer enabled".to_owned()
         }
         Move::Forget => "remove; no current entry uses it".to_owned(),
+        Move::Unknown => "cannot be checked".to_owned(),
         Move::Finish { waiting } if waiting.is_empty() => "finish its move".to_owned(),
         Move::Finish { waiting } => format!(
             "finish its move; {} must be saved again",
