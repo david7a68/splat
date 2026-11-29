@@ -628,7 +628,13 @@ pub(super) fn route(
                     note.sources
                         .iter()
                         .find_map(|source| match destinations.mapped(source) {
-                            Found::One(shared, found) => Some((source, shared, found)),
+                            // A new route goes to a package note only when it is the one
+                            // (`Destinations::target`); else to the campaign package.
+                            Found::One(shared, found)
+                                if destinations.target(shared.package.id, found.id).is_ok() =>
+                            {
+                                Some((source, shared, found))
+                            }
                             _ => None,
                         })
                 })
@@ -4850,6 +4856,39 @@ mod tests {
             .unwrap();
         assert_eq!(tree(&folder), before_files, "no package file changes");
         assert_eq!(link(campaign.path()), before, "the stored link stands");
+
+        // F3: a first save, with the package note doubled and only one copy listing the ID.
+        // No new route goes to a note that is not the one: the definition goes to the
+        // campaign package, the sheet's link opens a note that exists, and both package files
+        // keep their bytes.
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = package(shared.path());
+        fs::write(
+            folder.join("Items/Copy.md"),
+            package_note("", "Other words entirely, about a different rod."),
+        )
+        .unwrap();
+        let before_files = tree(&folder);
+        record
+            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        assert_eq!(
+            tree(&folder),
+            before_files,
+            "both package files keep their bytes"
+        );
+        let route = Manifest::read(&saving(), campaign.path()).unwrap();
+        assert!(
+            route.routes.values().all(|route| route.package.is_none()),
+            "{:?}",
+            route.routes
+        );
+        let local = campaign_notes(campaign.path(), "item").remove(0);
+        let local_id = Entry::parse("note.md", &fs::read_to_string(&local).unwrap())
+            .unwrap()
+            .id;
+        assert!(sheet_requires(&record, campaign.path(), local_id));
+        assert!(!sheet_requires(&record, campaign.path(), WAND));
     }
 
     #[test]
