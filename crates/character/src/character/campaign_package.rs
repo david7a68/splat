@@ -68,60 +68,11 @@ const MIN_TRAIT_WORDS: usize = 5;
 const RULE_FIELDS: [&str; 3] = ["splat_rule", "splat_requires_mechanics", "splat_contracts"];
 const FACT_FIELDS: [&str; 2] = ["splat_item", "splat_spell"];
 
-/// One save at a time reads and replaces the manifest and shared notes. Characters refresh on
-/// separate threads, and two saves that each add a route must not drop the other's.
-pub(super) fn saving() -> Saving {
-    static SAVING: Mutex<()> = Mutex::new(());
-    Saving {
-        _guard: SAVING.lock().unwrap_or_else(PoisonError::into_inner),
-    }
-}
-/// The save lock, held. A function that reads or replaces the manifest (and the notes it
-/// decides) takes `&Saving`, so it cannot run without the lock; only `saving()` makes one, and
-/// the lock is not re-entrant, so a function that takes it never calls `saving()`.
-pub(super) struct Saving {
-    _guard: MutexGuard<'static, ()>,
-}
-
 pub fn is_manifest(entry: &Entry) -> bool {
     entry.kind == "package" && entry.path == MANIFEST
 }
 pub fn in_folder(path: &str) -> bool {
     Path::new(path).starts_with(FOLDER)
-}
-
-/// A package note proved to be the one (`Destinations::target`).
-struct Live<'a> {
-    path: &'a Path,
-    id: Uuid,
-}
-impl Live<'_> {
-    fn path(&self) -> &Path {
-        self.path
-    }
-}
-/// Why a route's package note is not the one now.
-#[derive(Debug)]
-enum Away<'a> {
-    /// The package is not enabled.
-    NotEnabled,
-    /// No file of the package has the id.
-    Missing,
-    /// More than one file has it: the words name them.
-    Several(String),
-    /// The campaign does not select it: its one file.
-    NotSelected(&'a Path),
-}
-impl Away<'_> {
-    /// Why `name`'s package note cannot take a move now.
-    fn words(&self, name: &str) -> String {
-        match self {
-            Self::NotEnabled => format!("The package of {name} is not enabled."),
-            Self::Missing => format!("{name} is no longer in its package."),
-            Self::Several(words) => words.clone(),
-            Self::NotSelected(_) => format!("The campaign does not select {name}."),
-        }
-    }
 }
 
 /// A package that the campaign enables, and any limit on the entries it selects.
@@ -216,19 +167,7 @@ impl Destinations {
     /// exactly one file there has the id, and the campaign selects it. Every write to a package
     /// note goes through the `Live` this gives.
     fn target(&self, package: Uuid, entry: Uuid) -> Result<Live<'_>, Away<'_>> {
-        let shared = self.package(package).ok_or(Away::NotEnabled)?;
-        let found = shared.entries.iter().find(|found| found.id == entry);
-        let found = found.ok_or(Away::Missing)?;
-        if let Some(words) = several_in_package(shared, found) {
-            return Err(Away::Several(words));
-        }
-        if !selected(&shared.package, found) {
-            return Err(Away::NotSelected(&found.path));
-        }
-        Ok(Live {
-            path: &found.path,
-            id: found.id,
-        })
+        Live::of(self, package, entry)
     }
     fn holds(&self, route: &Route) -> bool {
         route
@@ -750,7 +689,7 @@ pub(super) fn route(
                         {
                             shared.push(write);
                         }
-                        Some(live.path)
+                        Some(live.path())
                     }
                     Err(Away::NotSelected(path)) => Some(path),
                     Err(_) => None,
@@ -821,7 +760,7 @@ fn package_change(
 ) -> Result<Option<SharedWrite>, String> {
     let path = live.path();
     let target = Entry::parse(&path.to_string_lossy(), current)?;
-    if live.id != target.id {
+    if live.id() != target.id {
         return Err(format!("Another note is at {}.", path.display()));
     }
     let mut merged = serde_json::to_value(&target.fields).map_err(|e| e.to_string())?;
@@ -1113,159 +1052,6 @@ struct Busy {
     paths: BTreeSet<PathBuf>,
 }
 
-/// One read of the campaign's notes, and of what each one requires. It is the only reader of
-/// either in this file's Apply (`Destinations` reads other facts of its own folders).
-///
-/// A positive fact holds for any read: this note is here, this note requires that id. A
-/// negative fact is about one id (nothing requires it, no note has it, exactly one note has
-/// it), and only [`Notes::about`] gives it. A file that Splat cannot parse is an ordinary state:
-/// it can require an id, or be the note with an id, only when its raw text holds that id. So
-/// `about(id)` refuses only when an unreadable file's text holds the id, and names that file;
-/// for every other id the read is as good as complete. A parsed note whose references cannot be
-/// read stops every "nothing requires it" (R3).
-struct Notes {
-    entries: Vec<Entry>,
-    /// What each entry requires, by its place in `entries`, as far as it could be read.
-    required: Vec<Vec<Uuid>>,
-    /// Each file that could not be parsed: its path, and its raw text in lower case (None when
-    /// even the text cannot be read: it may hold any id).
-    unreadable: Vec<(String, Option<String>)>,
-    /// The first note whose references could not all be read.
-    references: Option<String>,
-}
-/// Why a negative fact about an id is not known.
-#[derive(Clone, Debug)]
-enum Unreadable {
-    /// A file that cannot be parsed, whose text holds the id.
-    File(String),
-    /// A note whose references cannot all be read.
-    References(String),
-}
-impl Unreadable {
-    /// Why nothing can count as unused.
-    fn words(&self) -> String {
-        match self {
-            Self::File(path) => unreadable_words(path),
-            Self::References(error) => error.clone(),
-        }
-    }
-    /// Why a sheet that no file holds may still be there.
-    fn sheet(&self, name: &str) -> String {
-        match self {
-            Self::File(path) => unknown_sheet(path, name),
-            Self::References(error) => error.clone(),
-        }
-    }
-}
-impl Notes {
-    fn read(campaign: &Path) -> Result<Self, String> {
-        let (entries, errors) = crate::content::read_directory(campaign)?;
-        let mut references = None;
-        let required = entries
-            .iter()
-            .map(|entry| match crate::content::required_references(entry) {
-                Ok(references) => references
-                    .into_iter()
-                    .filter_map(|reference| match reference {
-                        Reference::Id(id) => Some(id),
-                        Reference::Key(_) => None,
-                    })
-                    .collect(),
-                Err(error) => {
-                    references.get_or_insert(error);
-                    Vec::new()
-                }
-            })
-            .collect();
-        let mut unreadable: Vec<(String, Option<String>)> = Vec::new();
-        for error in errors {
-            if unreadable.iter().any(|(path, _)| *path == error.path) {
-                continue;
-            }
-            let text = fs::read_to_string(campaign.join(&error.path))
-                .ok()
-                .map(|text| text.to_lowercase());
-            unreadable.push((error.path, text));
-        }
-        Ok(Self {
-            entries,
-            required,
-            unreadable,
-            references,
-        })
-    }
-    /// Every note that was read.
-    fn entries(&self) -> &[Entry] {
-        &self.entries
-    }
-    /// A note with this id that was read. None says nothing on its own: ask `about(id)`.
-    fn here(&self, id: Uuid) -> Option<&Entry> {
-        self.entries.iter().find(|entry| entry.id == id)
-    }
-    /// The first note read with this id, and why it is not one note when more were read.
-    fn seen_one(&self, id: Uuid) -> (Option<&Entry>, Option<String>) {
-        one_note(&self.entries, id)
-    }
-    /// The notes read that require this id. An empty list says nothing on its own.
-    fn users_seen(&self, id: Uuid) -> Vec<&Entry> {
-        self.entries
-            .iter()
-            .zip(&self.required)
-            .filter(|(_, required)| required.contains(&id))
-            .map(|(entry, _)| entry)
-            .collect()
-    }
-    /// Whether this note, as read, requires one of these ids.
-    fn requires_any(&self, entry: &Entry, ids: &[Uuid]) -> bool {
-        self.entries
-            .iter()
-            .zip(&self.required)
-            .any(|(seen, required)| {
-                std::ptr::eq(seen, entry) && required.iter().any(|id| ids.contains(id))
-            })
-    }
-    /// A note's references could not all be read (the check stops on it, as it always did).
-    fn reference_error(&self) -> Option<&str> {
-        self.references.as_deref()
-    }
-    /// The negative facts about `id`, unless a file that cannot be parsed holds it in its text
-    /// (with hyphens or without, in any case): then that file is named.
-    fn about(&self, id: Uuid) -> Result<About<'_>, Unreadable> {
-        let (hyphenated, simple) = (id.hyphenated().to_string(), id.simple().to_string());
-        let holder = self.unreadable.iter().find(|(_, text)| {
-            text.as_ref()
-                .is_none_or(|text| text.contains(&hyphenated) || text.contains(&simple))
-        });
-        match holder {
-            Some((path, _)) => Err(Unreadable::File(path.clone())),
-            None => Ok(About { notes: self, id }),
-        }
-    }
-}
-/// What is known about one id that no unreadable file holds.
-#[derive(Clone, Copy)]
-struct About<'a> {
-    notes: &'a Notes,
-    id: Uuid,
-}
-impl<'a> About<'a> {
-    /// No note has this id: a sheet with it has no file.
-    fn absent(&self) -> bool {
-        self.notes.here(self.id).is_none()
-    }
-    /// Every note that requires this id, when every note's references were read.
-    fn users(&self) -> Result<Vec<&'a Entry>, Unreadable> {
-        match &self.notes.references {
-            Some(error) => Err(Unreadable::References(error.clone())),
-            None => Ok(self.notes.users_seen(self.id)),
-        }
-    }
-    /// Nothing requires this id.
-    fn unused(&self) -> Result<bool, Unreadable> {
-        self.users().map(|users| users.is_empty())
-    }
-}
-/// Why the first of these ids cannot be checked now, if one cannot.
 fn blocked_by(notes: &Notes, ids: &[Uuid]) -> Option<String> {
     ids.iter()
         .find_map(|id| notes.about(*id).err().map(|unreadable| unreadable.words()))
@@ -2435,61 +2221,6 @@ fn clean_up(
     outcomes
 }
 
-/// A note of the campaign package that recovery and removal may touch: a relative path of
-/// normal parts inside the campaign package, of a Markdown note, with no link on the way to it
-/// (the campaign package itself and every folder under it). The content reader does not follow
-/// a link, and recovery does not. Only `PackagePath::new` makes one, and every function that
-/// renames, removes or archives a note of the campaign package takes one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PackagePath {
-    relative: String,
-    absolute: PathBuf,
-}
-/// A path that is not a `PackagePath`.
-#[derive(Debug)]
-struct Outside;
-impl Outside {
-    fn words(&self) -> String {
-        OUTSIDE.to_owned()
-    }
-}
-impl PackagePath {
-    fn new(campaign: &Path, relative: &str) -> Result<Self, Outside> {
-        let path = Path::new(relative);
-        let lexical = path.starts_with(FOLDER)
-            && path.extension().is_some_and(|extension| extension == "md")
-            && path
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)));
-        let no_link = || {
-            path.ancestors().skip(1).all(|folder| {
-                folder.as_os_str().is_empty()
-                    || fs::symlink_metadata(campaign.join(folder))
-                        .map_or(true, |meta| !meta.file_type().is_symlink())
-            })
-        };
-        if lexical && no_link() {
-            Ok(Self {
-                relative: relative.to_owned(),
-                absolute: campaign.join(relative),
-            })
-        } else {
-            Err(Outside)
-        }
-    }
-    fn as_path(&self) -> &Path {
-        &self.absolute
-    }
-    /// Where a removal holds the note's bytes while it moves.
-    fn holding(&self) -> PathBuf {
-        self.absolute.with_extension("md.splat-retiring")
-    }
-    fn relative(&self) -> &str {
-        &self.relative
-    }
-}
-const OUTSIDE: &str = "It is outside the campaign package.";
-
 /// Step 7 of Apply: the removals, from one directory read under the lock. Each route key goes
 /// on its own; one file is archived once.
 fn remove(
@@ -2749,6 +2480,296 @@ pub(super) fn replace(
     disk::persist(temp, path).map_err(|e| e.to_string())?;
     Ok(())
 }
+
+/// The proof types of the writer: a value of one of them can be made only by the check it
+/// stands for (the save lock taken, a package note proved to be the one, a note path inside
+/// the campaign package, a read of the campaign's notes). Their fields are private to this
+/// module, so no code outside it, the writer's tests included, can write a literal.
+mod proof {
+    use super::*;
+
+    /// One save at a time reads and replaces the manifest and shared notes. Characters refresh on
+    /// separate threads, and two saves that each add a route must not drop the other's.
+    pub(crate) fn saving() -> Saving {
+        static SAVING: Mutex<()> = Mutex::new(());
+        Saving {
+            _guard: SAVING.lock().unwrap_or_else(PoisonError::into_inner),
+        }
+    }
+    /// The save lock, held. A function that reads or replaces the manifest (and the notes it
+    /// decides) takes `&Saving`, so it cannot run without the lock; only `saving()` makes one, and
+    /// the lock is not re-entrant, so a function that takes it never calls `saving()`.
+    pub(crate) struct Saving {
+        _guard: MutexGuard<'static, ()>,
+    }
+
+    /// A package note proved to be the one (`Destinations::target`).
+    pub(super) struct Live<'a> {
+        path: &'a Path,
+        id: Uuid,
+    }
+    impl<'a> Live<'a> {
+        /// The only way to a `Live`: `Destinations::target` asks for it.
+        pub(super) fn of(
+            destinations: &'a Destinations,
+            package: Uuid,
+            entry: Uuid,
+        ) -> Result<Self, Away<'a>> {
+            let shared = destinations.package(package).ok_or(Away::NotEnabled)?;
+            let found = shared.entries.iter().find(|found| found.id == entry);
+            let found = found.ok_or(Away::Missing)?;
+            if let Some(words) = several_in_package(shared, found) {
+                return Err(Away::Several(words));
+            }
+            if !selected(&shared.package, found) {
+                return Err(Away::NotSelected(&found.path));
+            }
+            Ok(Live {
+                path: &found.path,
+                id: found.id,
+            })
+        }
+        pub(super) fn path(&self) -> &'a Path {
+            self.path
+        }
+        pub(super) fn id(&self) -> Uuid {
+            self.id
+        }
+    }
+    /// Why a route's package note is not the one now.
+    #[derive(Debug)]
+    pub(super) enum Away<'a> {
+        /// The package is not enabled.
+        NotEnabled,
+        /// No file of the package has the id.
+        Missing,
+        /// More than one file has it: the words name them.
+        Several(String),
+        /// The campaign does not select it: its one file.
+        NotSelected(&'a Path),
+    }
+    impl Away<'_> {
+        /// Why `name`'s package note cannot take a move now.
+        pub(super) fn words(&self, name: &str) -> String {
+            match self {
+                Self::NotEnabled => format!("The package of {name} is not enabled."),
+                Self::Missing => format!("{name} is no longer in its package."),
+                Self::Several(words) => words.clone(),
+                Self::NotSelected(_) => format!("The campaign does not select {name}."),
+            }
+        }
+    }
+
+    /// One read of the campaign's notes, and of what each one requires. It is the only reader of
+    /// either in this file's Apply (`Destinations` reads other facts of its own folders).
+    ///
+    /// A positive fact holds for any read: this note is here, this note requires that id. A
+    /// negative fact is about one id (nothing requires it, no note has it, exactly one note has
+    /// it), and only [`Notes::about`] gives it. A file that Splat cannot parse is an ordinary state:
+    /// it can require an id, or be the note with an id, only when its raw text holds that id. So
+    /// `about(id)` refuses only when an unreadable file's text holds the id, and names that file;
+    /// for every other id the read is as good as complete. A parsed note whose references cannot be
+    /// read stops every "nothing requires it" (R3).
+    pub(super) struct Notes {
+        entries: Vec<Entry>,
+        /// What each entry requires, by its place in `entries`, as far as it could be read.
+        required: Vec<Vec<Uuid>>,
+        /// Each file that could not be parsed: its path, and its raw text in lower case (None when
+        /// even the text cannot be read: it may hold any id).
+        unreadable: Vec<(String, Option<String>)>,
+        /// The first note whose references could not all be read.
+        references: Option<String>,
+    }
+    /// Why a negative fact about an id is not known.
+    #[derive(Clone, Debug)]
+    pub(super) enum Unreadable {
+        /// A file that cannot be parsed, whose text holds the id.
+        File(String),
+        /// A note whose references cannot all be read.
+        References(String),
+    }
+    impl Unreadable {
+        /// Why nothing can count as unused.
+        pub(super) fn words(&self) -> String {
+            match self {
+                Self::File(path) => unreadable_words(path),
+                Self::References(error) => error.clone(),
+            }
+        }
+        /// Why a sheet that no file holds may still be there.
+        pub(super) fn sheet(&self, name: &str) -> String {
+            match self {
+                Self::File(path) => unknown_sheet(path, name),
+                Self::References(error) => error.clone(),
+            }
+        }
+    }
+    impl Notes {
+        pub(super) fn read(campaign: &Path) -> Result<Self, String> {
+            let (entries, errors) = crate::content::read_directory(campaign)?;
+            let mut references = None;
+            let required = entries
+                .iter()
+                .map(|entry| match crate::content::required_references(entry) {
+                    Ok(references) => references
+                        .into_iter()
+                        .filter_map(|reference| match reference {
+                            Reference::Id(id) => Some(id),
+                            Reference::Key(_) => None,
+                        })
+                        .collect(),
+                    Err(error) => {
+                        references.get_or_insert(error);
+                        Vec::new()
+                    }
+                })
+                .collect();
+            let mut unreadable: Vec<(String, Option<String>)> = Vec::new();
+            for error in errors {
+                if unreadable.iter().any(|(path, _)| *path == error.path) {
+                    continue;
+                }
+                let text = fs::read_to_string(campaign.join(&error.path))
+                    .ok()
+                    .map(|text| text.to_lowercase());
+                unreadable.push((error.path, text));
+            }
+            Ok(Self {
+                entries,
+                required,
+                unreadable,
+                references,
+            })
+        }
+        /// Every note that was read.
+        pub(super) fn entries(&self) -> &[Entry] {
+            &self.entries
+        }
+        /// A note with this id that was read. None says nothing on its own: ask `about(id)`.
+        pub(super) fn here(&self, id: Uuid) -> Option<&Entry> {
+            self.entries.iter().find(|entry| entry.id == id)
+        }
+        /// The first note read with this id, and why it is not one note when more were read.
+        pub(super) fn seen_one(&self, id: Uuid) -> (Option<&Entry>, Option<String>) {
+            one_note(&self.entries, id)
+        }
+        /// The notes read that require this id. An empty list says nothing on its own.
+        pub(super) fn users_seen(&self, id: Uuid) -> Vec<&Entry> {
+            self.entries
+                .iter()
+                .zip(&self.required)
+                .filter(|(_, required)| required.contains(&id))
+                .map(|(entry, _)| entry)
+                .collect()
+        }
+        /// Whether this note, as read, requires one of these ids.
+        pub(super) fn requires_any(&self, entry: &Entry, ids: &[Uuid]) -> bool {
+            self.entries
+                .iter()
+                .zip(&self.required)
+                .any(|(seen, required)| {
+                    std::ptr::eq(seen, entry) && required.iter().any(|id| ids.contains(id))
+                })
+        }
+        /// A note's references could not all be read (the check stops on it, as it always did).
+        pub(super) fn reference_error(&self) -> Option<&str> {
+            self.references.as_deref()
+        }
+        /// The negative facts about `id`, unless a file that cannot be parsed holds it in its text
+        /// (with hyphens or without, in any case): then that file is named.
+        pub(super) fn about(&self, id: Uuid) -> Result<About<'_>, Unreadable> {
+            let (hyphenated, simple) = (id.hyphenated().to_string(), id.simple().to_string());
+            let holder = self.unreadable.iter().find(|(_, text)| {
+                text.as_ref()
+                    .is_none_or(|text| text.contains(&hyphenated) || text.contains(&simple))
+            });
+            match holder {
+                Some((path, _)) => Err(Unreadable::File(path.clone())),
+                None => Ok(About { notes: self, id }),
+            }
+        }
+    }
+    /// What is known about one id that no unreadable file holds.
+    #[derive(Clone, Copy)]
+    pub(super) struct About<'a> {
+        notes: &'a Notes,
+        id: Uuid,
+    }
+    impl<'a> About<'a> {
+        /// No note has this id: a sheet with it has no file.
+        pub(super) fn absent(&self) -> bool {
+            self.notes.here(self.id).is_none()
+        }
+        /// Every note that requires this id, when every note's references were read.
+        pub(super) fn users(&self) -> Result<Vec<&'a Entry>, Unreadable> {
+            match &self.notes.references {
+                Some(error) => Err(Unreadable::References(error.clone())),
+                None => Ok(self.notes.users_seen(self.id)),
+            }
+        }
+        /// Nothing requires this id.
+        pub(super) fn unused(&self) -> Result<bool, Unreadable> {
+            self.users().map(|users| users.is_empty())
+        }
+    }
+    /// Why the first of these ids cannot be checked now, if one cannot.
+    /// A note of the campaign package that recovery and removal may touch: a relative path of
+    /// normal parts inside the campaign package, of a Markdown note, with no link on the way to it
+    /// (the campaign package itself and every folder under it). The content reader does not follow
+    /// a link, and recovery does not. Only `PackagePath::new` makes one, and every function that
+    /// renames, removes or archives a note of the campaign package takes one.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(super) struct PackagePath {
+        relative: String,
+        absolute: PathBuf,
+    }
+    /// A path that is not a `PackagePath`.
+    #[derive(Debug)]
+    pub(super) struct Outside;
+    impl Outside {
+        pub(super) fn words(&self) -> String {
+            OUTSIDE.to_owned()
+        }
+    }
+    impl PackagePath {
+        pub(super) fn new(campaign: &Path, relative: &str) -> Result<Self, Outside> {
+            let path = Path::new(relative);
+            let lexical = path.starts_with(FOLDER)
+                && path.extension().is_some_and(|extension| extension == "md")
+                && path
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)));
+            let no_link = || {
+                path.ancestors().skip(1).all(|folder| {
+                    folder.as_os_str().is_empty()
+                        || fs::symlink_metadata(campaign.join(folder))
+                            .map_or(true, |meta| !meta.file_type().is_symlink())
+                })
+            };
+            if lexical && no_link() {
+                Ok(Self {
+                    relative: relative.to_owned(),
+                    absolute: campaign.join(relative),
+                })
+            } else {
+                Err(Outside)
+            }
+        }
+        pub(super) fn as_path(&self) -> &Path {
+            &self.absolute
+        }
+        /// Where a removal holds the note's bytes while it moves.
+        pub(super) fn holding(&self) -> PathBuf {
+            self.absolute.with_extension("md.splat-retiring")
+        }
+        pub(super) fn relative(&self) -> &str {
+            &self.relative
+        }
+    }
+    pub(super) const OUTSIDE: &str = "It is outside the campaign package.";
+}
+use proof::{Away, Live, Notes, Outside, PackagePath, Unreadable};
+pub(super) use proof::{Saving, saving};
 
 #[cfg(test)]
 mod tests {
@@ -4818,6 +4839,12 @@ mod tests {
     #[test]
     fn a_note_with_several_traits_takes_ids_and_no_rule_data() {
         let shared = tempfile::tempdir().unwrap();
+        // The species note is in a package the campaign enables: its target is proved.
+        fs::write(
+            shared.path().join("Package.md"),
+            crate::content::formats::fixture("Fixture.md", &format!("splat_id: {PACKAGE}\nsplat_kind: package\nsplat_name: Test\nsplat_namespace: test\n"), "").expect("schema-2 fixture"),
+        )
+        .unwrap();
         let path = shared.path().join("Goblin.md");
         let body = "\n# Goblin\n\n## Source text\n\n***Fury.*** You hit hard.\n";
         fs::write(
@@ -4830,11 +4857,8 @@ mod tests {
             &crate::content::formats::fixture("Fixture.md", &format!("splat_id: {CAMPAIGN}\nsplat_kind: rule\nsplat_name: Fury\nsplat_rule:\n  mechanic: test:rules/fury\n  implementation: test:rules/fury\n"), "").expect("schema-2 fixture"),
         )
         .unwrap();
-        // A note outside any package: the write is proved by hand here.
-        let live = Live {
-            path: &path,
-            id: WAND,
-        };
+        let destinations = enabled(shared.path());
+        let live = destinations.target(PACKAGE, WAND).unwrap();
         let write = package_write(&live, Some(&note), &["feature:1".into()])
             .unwrap()
             .unwrap();
