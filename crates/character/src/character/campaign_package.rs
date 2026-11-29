@@ -1389,6 +1389,10 @@ fn one_note(entries: &[Entry], id: Uuid) -> (Option<&Entry>, Option<String>) {
 }
 /// The holding files under the campaign package, by path inside the campaign.
 fn holding_files(campaign: &Path) -> Vec<String> {
+    // A linked campaign package is another folder's: nothing in it is this campaign's.
+    if fs::symlink_metadata(campaign.join(FOLDER)).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Vec::new();
+    }
     fn walk(campaign: &Path, folder: &Path, found: &mut Vec<String>) {
         for item in fs::read_dir(folder).into_iter().flatten().flatten() {
             let path = item.path();
@@ -2038,12 +2042,18 @@ fn finish(
         for old in &moving.from {
             if away {
                 // Only a note at its path now stays; one an earlier finish archived does not.
-                if old
-                    .note
-                    .as_deref()
-                    .is_some_and(|note| campaign.join(note).exists())
-                {
-                    kept.get_or_insert_with(|| "Its package note is not available now.".to_owned());
+                match old.note.as_deref() {
+                    Some(note) if !in_package_scope(campaign, note) => {
+                        kept.get_or_insert_with(|| {
+                            "Its record names a path outside the campaign package.".to_owned()
+                        });
+                    }
+                    Some(note) if campaign.join(note).exists() => {
+                        kept.get_or_insert_with(|| {
+                            "Its package note is not available now.".to_owned()
+                        });
+                    }
+                    _ => {}
                 }
                 continue;
             }
@@ -2051,7 +2061,7 @@ fn finish(
             let mut left_its_path = true;
             if let Some(note) = &old.note {
                 left_its_path = false;
-                if !in_package_scope(note) {
+                if !in_package_scope(campaign, note) {
                     kept.get_or_insert_with(|| {
                         "Its record names a path outside the campaign package.".to_owned()
                     });
@@ -2060,7 +2070,7 @@ fn finish(
                 } else if let Some(user) = users.get(&old.id).and_then(|u| u.first()) {
                     kept.get_or_insert_with(|| format!("{user} still uses it."));
                 } else {
-                    match retire(&campaign.join(note), old.id) {
+                    match retire(campaign, note, old.id) {
                         Ok(Retired::Archived(archive)) => {
                             archived.push(archive);
                             left_its_path = true;
@@ -2132,16 +2142,24 @@ fn users_of(entries: &[Entry]) -> Result<BTreeMap<Uuid, Vec<String>>, String> {
 fn used_ids(entries: &[Entry]) -> Result<BTreeSet<Uuid>, String> {
     users_of(entries).map(|users| users.into_keys().collect())
 }
-/// A record's old note path that recovery may act on: a relative path of normal parts inside
-/// the campaign package, of a Markdown note.
-fn in_package_scope(path: &str) -> bool {
+/// A note path that recovery may act on: a relative path of normal parts inside the campaign
+/// package, of a Markdown note, with no link on the way to it (the campaign package itself and
+/// every folder under it). The content reader does not follow a link, and recovery does not.
+fn in_package_scope(campaign: &Path, path: &str) -> bool {
     let path = Path::new(path);
-    path.starts_with(FOLDER)
+    let lexical = path.starts_with(FOLDER)
         && path.extension().is_some_and(|extension| extension == "md")
         && path
             .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)))
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+    lexical
+        && path.ancestors().skip(1).all(|folder| {
+            folder.as_os_str().is_empty()
+                || fs::symlink_metadata(campaign.join(folder))
+                    .map_or(true, |meta| !meta.file_type().is_symlink())
+        })
 }
+const OUTSIDE: &str = "It is outside the campaign package.";
 
 /// Step 7 of Apply: the removals, from one directory read under the lock. Each route key goes
 /// on its own; one file is archived once.
@@ -2221,7 +2239,7 @@ fn remove(
             if let Some(archive) = archives.get(&note.path) {
                 archived = Some(archive.clone());
             } else {
-                match retire(&campaign.join(&note.path), note.id) {
+                match retire(campaign, &note.path, note.id) {
                     Ok(Retired::Archived(archive)) => {
                         archives.insert(note.path.clone(), archive.clone());
                         archived = Some(archive);
@@ -2280,6 +2298,9 @@ fn finish_holding(campaign: &Path, holding: &str) -> Result<PathBuf, String> {
     let note = holding
         .strip_suffix(HOLDING_SUFFIX)
         .ok_or("Not a holding file.")?;
+    if !in_package_scope(campaign, note) {
+        return Err(OUTSIDE.into());
+    }
     let path = campaign.join(holding);
     let held = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let archive =
@@ -2321,7 +2342,12 @@ enum Retired {
 /// Moves a generated note with no edits or personal notes, which holds `id`, to its archive.
 /// The archive exists before the note leaves its path, so the holding file is never a note's
 /// only copy (I5). A note that changes during the move goes back, without overwriting.
-fn retire(path: &Path, id: Uuid) -> Result<Retired, String> {
+fn retire(campaign: &Path, relative: &str, id: Uuid) -> Result<Retired, String> {
+    // Before any file of it is touched, its holding file too.
+    if !in_package_scope(campaign, relative) {
+        return Ok(Retired::Kept(OUTSIDE.into()));
+    }
+    let path = &campaign.join(relative);
     let holding = path.with_extension("md.splat-retiring");
     // An interrupted retire can leave bytes here. They go to an archive, not under this rename.
     match fs::read_to_string(&holding) {
@@ -2524,6 +2550,13 @@ mod tests {
             .iter()
             .map(|line| line.outcome.clone())
             .collect()
+    }
+    /// A note's path inside the campaign.
+    fn relative(campaign: &Path, note: &Path) -> String {
+        note.strip_prefix(campaign)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
     }
     fn to_rod() -> Move {
         Move::ToPackage("Rod (Test)".into())
@@ -3636,6 +3669,24 @@ mod tests {
     /// R6: recovery acts only inside the campaign package.
     #[test]
     fn recovery_stays_inside_the_campaign_package() {
+        for through_link in [false, true] {
+            recovery_stays_inside(through_link);
+        }
+        // A linked campaign package shows no holding file of the folder it links to.
+        let root = tempfile::tempdir().unwrap();
+        let (campaign, outside) = (root.path().join("campaign"), root.path().join("other"));
+        fs::create_dir_all(outside.join("Items")).unwrap();
+        fs::create_dir_all(&campaign).unwrap();
+        fs::write(
+            outside.join("Items/Wand.md.splat-retiring"),
+            "Held bytes.\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, campaign.join(FOLDER)).unwrap();
+        assert!(holding_files(&campaign).is_empty());
+    }
+    fn recovery_stays_inside(through_link: bool) {
         let root = tempfile::tempdir().unwrap();
         let (campaign, outside) = (root.path().join("campaign"), root.path().join("other"));
         fs::create_dir_all(&campaign).unwrap();
@@ -3657,7 +3708,12 @@ mod tests {
         let other = outside.join("Wand.md");
         fs::write(&other, &text).unwrap();
         fs::write(outside.join("Wand.md.splat-retiring"), "Held bytes.\n").unwrap();
-        old.note = Some("Campaign Package/../../other/Wand.md".into());
+        // R17: the same record through a linked folder inside the campaign package.
+        old.note = Some(if through_link {
+            "Campaign Package/Linked/Wand.md".into()
+        } else {
+            "Campaign Package/../../other/Wand.md".into()
+        });
         fs::write(campaign.join(MANIFEST), manifest.text(CAMPAIGN).unwrap()).unwrap();
         // A linked folder inside the campaign package shows another folder's holding file.
         #[cfg(unix)]
@@ -3896,18 +3952,26 @@ mod tests {
         let id = Entry::parse("note.md", &text).unwrap().id;
         fs::write(&note, format!("{text}Mine.\n")).unwrap();
         assert_eq!(
-            retire(&note, id).unwrap(),
+            retire(campaign.path(), &relative(campaign.path(), &note), id).unwrap(),
             Retired::Kept("It has personal notes.".into())
         );
         assert!(note.exists());
         fs::write(&note, &text).unwrap();
         // Another note at the reviewed path stays.
         assert_eq!(
-            retire(&note, Uuid::from_u128(77)).unwrap(),
+            retire(
+                campaign.path(),
+                &relative(campaign.path(), &note),
+                Uuid::from_u128(77)
+            )
+            .unwrap(),
             Retired::Kept("Another note is at its path.".into())
         );
         assert!(note.exists());
-        assert!(matches!(retire(&note, id).unwrap(), Retired::Archived(_)));
+        assert!(matches!(
+            retire(campaign.path(), &relative(campaign.path(), &note), id).unwrap(),
+            Retired::Archived(_)
+        ));
         assert!(!note.exists());
         assert!(!note.with_extension("md.splat-retiring").exists());
         assert_eq!(
@@ -3926,7 +3990,10 @@ mod tests {
         fs::write(note.with_extension("md.splat-retiring"), left).unwrap();
         let text = fs::read_to_string(&note).unwrap();
         let id = Entry::parse("note.md", &text).unwrap().id;
-        assert!(matches!(retire(&note, id).unwrap(), Retired::Archived(_)));
+        assert!(matches!(
+            retire(campaign.path(), &relative(campaign.path(), &note), id).unwrap(),
+            Retired::Archived(_)
+        ));
         assert!(!note.with_extension("md.splat-retiring").exists());
         let base = note.with_extension("md.splat-archive");
         assert_eq!(fs::read_to_string(&base).unwrap(), left);
