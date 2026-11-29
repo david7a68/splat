@@ -1258,6 +1258,29 @@ fn a_heading_seat_takes_the_heading_type() {
             "{words}: the seat's type is {ty:?}"
         );
     }
+    // R9: the styles follow the words the text area holds, whoever changed them: `## ` typed
+    // before a paragraph's words gives it a section rule; `**x**` typed is styled at once.
+    pair.reset(&mut shell, Which::Note, "Raven", 0..0, false);
+    shell.type_text("## ");
+    let note = pair.note.clone();
+    let rules = shell.update(move |_, _, cx| note.0.read(cx).rules.as_ref().clone());
+    assert_eq!(
+        rules,
+        vec!["## Raven".len()],
+        "the typed heading has its rule"
+    );
+    shell.press("end");
+    shell.type_text(" **x**");
+    let note = pair.note.clone();
+    let (styled, shown) = shell.update(move |_, _, cx| {
+        let state = note.0.read(cx);
+        (
+            state.styled.to_string(),
+            state.input.read(cx).value().to_string(),
+        )
+    });
+    assert_eq!(styled, shown, "the styles are made from the words shown");
+    let pair = show(&mut shell, NOTE);
     // F2: an open section heading keeps its rule on the row where the drawn heading has it.
     let heading = NOTE.find("## Tonight").unwrap();
     let below = NOTE.find("The party").unwrap();
@@ -1284,28 +1307,6 @@ fn a_heading_seat_takes_the_heading_type() {
         Some(closed),
         "the open heading's rule is on the drawn rule's row"
     );
-    // R9: the styles follow the words the text area holds, whoever changed them: `## ` typed
-    // before a paragraph's words gives it a section rule; `**x**` typed is styled at once.
-    pair.reset(&mut shell, Which::Note, "Raven", 0..0, false);
-    shell.type_text("## ");
-    let note = pair.note.clone();
-    let rules = shell.update(move |_, _, cx| note.0.read(cx).rules.as_ref().clone());
-    assert_eq!(
-        rules,
-        vec!["## Raven".len()],
-        "the typed heading has its rule"
-    );
-    shell.press("end");
-    shell.type_text(" **x**");
-    let note = pair.note.clone();
-    let (styled, shown) = shell.update(move |_, _, cx| {
-        let state = note.0.read(cx);
-        (
-            state.styled.to_string(),
-            state.input.read(cx).value().to_string(),
-        )
-    });
-    assert_eq!(styled, shown, "the styles are made from the words shown");
 }
 
 /// K12: opening a block moves nothing else. For every paragraph, heading, list item and blank
