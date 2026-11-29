@@ -96,10 +96,6 @@ impl Selection {
         self.head < self.anchor
     }
 
-    pub fn is_empty(self) -> bool {
-        self.anchor == self.head
-    }
-
     /// Clipped into `text`, each end on a character boundary (moved back).
     fn clipped(self, text: &str) -> Self {
         let clip = |at: NoteByte| NoteByte(floor_boundary(text, at.0));
@@ -703,6 +699,7 @@ impl NoteModel {
         &self.source
     }
 
+    #[cfg(test)]
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -723,6 +720,7 @@ impl NoteModel {
         }
     }
 
+    #[cfg(test)]
     pub fn segments(&self) -> &[Segment] {
         &self.segments
     }
@@ -746,6 +744,7 @@ impl NoteModel {
     }
 
     /// How many steps Undo and Redo can take.
+    #[cfg(test)]
     pub fn steps(&self) -> (usize, usize) {
         (self.history.done.len(), self.history.undone.len())
     }
