@@ -26,10 +26,12 @@
 //!
 //! One move takes every route that holds its D&D Beyond ID (two campaign notes can hold one),
 //! and each old place ends on its own: its note goes to an archive when nothing uses it, and
-//! its route goes only when its note left. When a move's package is not enabled any more at
-//! its finish, the sheets still follow the route, as for any route whose package is away, and
-//! the move ends; but its old notes and routes stay, and the next check offers the move back
-//! to the campaign package and the removal of the old note as rows of their own.
+//! its route goes only when its note left. When a move's package note is not available at its
+//! finish (its package is not enabled, the note is gone from it, or two files there have its
+//! ID), the sheets still follow the route, as for any route whose package is away, and the move
+//! ends; but its old notes and routes stay, and the next check offers the move back to the
+//! campaign package and the removal of the old note as rows of their own. Recovery touches no
+//! file outside the campaign package, and none through a linked folder.
 use super::disk;
 use super::{
     EntitySnapshot,

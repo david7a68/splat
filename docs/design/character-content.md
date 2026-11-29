@@ -170,15 +170,19 @@ record goes. A failure or a crash after the commit leaves the record, and every 
 shows one row, "finish its move", for it and nothing else for what it names. A removal that
 stopped half way leaves a `.md.splat-retiring` file, which the check also offers to finish.
 One move takes every campaign note that holds its ID, and each old note's route goes only when
-that note went to its archive. A move whose package is not enabled when it finishes ends, but
-keeps its old notes; the next check offers the move back and the removal. While a note cannot
-be read, moves and finishes that may touch it are blocked. Apply's own sheet saves write only the package notes of its moves and leave former copies for
-the next refresh. The result says, for each choice, what happened: moved, removed, stale,
-unfinished or not done.
+that note went to its archive. A move whose package note is not available when it finishes (its
+package is not enabled, the note is gone from it, or two files there have its ID) ends, but keeps
+its old notes; the next check offers the move back and the removal. While a note cannot be read,
+moves and finishes that may touch it are blocked. Recovery touches no file outside the campaign
+package, and none through a linked folder. Apply saves the sheets that carry a moved definition
+or still use its old place. Those saves write only the package notes of its moves and leave
+former copies for the next refresh. The result says, for each choice, what happened: moved,
+removed, stale, unfinished or not done.
 
-A note that Splat cannot read blocks removals, because it may use anything. A package whose manifest is not the one
-registered takes no routes or writes, and a route's note takes no writes while the campaign does
-not select it. A partial selection counts the entries that its chosen entries require. One save
+A note that Splat cannot read blocks removals, because it may use anything. A package whose
+manifest is not the one registered takes no routes or writes, and a route's note takes no writes
+while the campaign does not select it. A save does not overwrite a note of another ID at a new
+note's path: it stops with a conflict, and Replace archives that note first. A partial selection counts the entries that its chosen entries require. One save
 at a time reads and replaces the manifest, within the app.
 
 To map a definition that the check cannot suggest, add its ID to the right note by hand. An ID on
