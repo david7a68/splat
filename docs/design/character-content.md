@@ -117,8 +117,21 @@ bindings keep character-specific casting details.
 
 `Campaign Package/Package.md` is a package manifest in the campaign's folder. Its
 `splat_import_routes` records where each definition lives. Definitions with no package note
-live under `Campaign Package/{Items,Spells,Rules}/`. The catalogue lists this package, and its
-entries are private to the campaign.
+live under `Campaign Package/{Items,Spells,Rules}/`, and a campaign route stores its note's path
+(`path`), so one id has one file whatever name a sheet gives it. A route to a package stores the
+package and the note's link. The catalogue lists this package, and its entries are private to
+the campaign.
+
+Saved formats advance once (`AGENTS.md`). `splat_import_form: 2` is the current form. A
+manifest of the older form (no `splat_import_form`, no campaign route `path`) is converted in
+place the first time it is read: each campaign route gets the path of the note with its id (the
+path its name gives when that note is there, else the first in path order, or the path its name
+gives when no note has the id). No other field changes, and no other file. Any other value of
+`splat_import_form` (the text `"2"`, 3, a word) is an error that names `Package.md` and the
+value, and nothing is written. The conversion uses the notes that were read: a file that does
+not parse counts as not being a route's note, so it stops no sheet save. If that file was the
+route's note under another name, the next save writes a second file at the named path, and the
+rule for two notes with one ID names both once the first is repaired.
 
 A package note says which D&D Beyond definitions it holds:
 
@@ -158,7 +171,11 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   again. The package note keeps its ID and data, because other campaigns can use them. Another
   package that lists the ID stays a choice, so the check offers it.
 - **Remove**: no entry refers to the definition. The note goes to an archive, then the route
-  goes. A removal names one file by its path and ID: two notes with the same ID block it.
+  goes. A removal names one file by its path and ID: two notes with the same ID block it. A campaign
+  route's note is the note at the route's path with the route's ID, and nothing else: a move whose
+  note is somewhere else, or whose path holds another note, is blocked and says where it is. A
+  removal whose note is not at its path removes only the route. A path in the manifest that is not
+  a note in the campaign package refuses the save and names `Package.md` and the route.
 
 Apply is one recoverable operation. **Plan**: a fresh check under the save lock, and a dry run of
 every sheet save against the new routes; a choice that changed since the review is stale, and a
@@ -170,7 +187,8 @@ record goes. A failure or a crash after the commit leaves the record, and every 
 shows one row, "finish its move", for it and nothing else for what it names. A removal that
 stopped half way leaves a `.md.splat-retiring` file, which the check also offers to finish.
 One move takes every campaign note that holds its ID, and each old note's route goes only when
-that note went to its archive. A move whose package note is not available when it finishes (its
+that note went to its archive. A move back to the campaign package gives the route its new id
+and its note's path, once. A move whose package note is not available when it finishes (its
 package is not enabled, the note is gone from it, or two files there have its ID) ends, but keeps
 its old notes; the next check offers the move back and the removal. A note that Splat cannot
 parse is an ordinary state, but it may use anything, or be any note or sheet: while one does

@@ -54,6 +54,9 @@ const ROUTES: &str = "splat_import_routes";
 const UNROUTED: &str = "unrouted:";
 /// The records of committed moves that are not finished (`Moving`).
 const MOVES: &str = "splat_import_moves";
+/// The form of `Package.md`: the writer reads the current form only (`former` converts).
+const FORM: &str = "splat_import_form";
+const FORM_NOW: u64 = 2;
 /// Starts the key of a proposal to finish a removal that left a holding file.
 const RETIRING: &str = "retiring:";
 /// What a note's name ends with while a removal holds it.
@@ -171,7 +174,7 @@ impl Destinations {
     }
     fn holds(&self, route: &Route) -> bool {
         route
-            .package
+            .package()
             .and_then(|id| self.package(id))
             .is_some_and(|shared| {
                 shared
@@ -346,21 +349,50 @@ fn normalized(text: &str) -> String {
         .to_lowercase()
 }
 
-/// Where one source definition lives. No package means the campaign package.
+/// Where one source definition lives: a note of a package, or the campaign package's note.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Route {
     name: String,
     kind: String,
+    /// The note's id: the package's entry, or the campaign package's note.
     id: Uuid,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    package: Option<Uuid>,
-    /// The D&D Beyond IDs that a campaign package note holds. One note can serve several IDs,
-    /// and each ID moves on its own.
+    #[serde(flatten)]
+    place: Place,
+    /// The D&D Beyond IDs that a campaign package note holds. One note can serve several IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sources: Vec<String>,
-    /// The sheet's link to a package note, kept for when the package is not available.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    link: Option<String>,
+}
+/// Where a route's note is. A campaign route always has its note's path: one id has one file,
+/// whatever name a sheet gives the definition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Place {
+    /// A note of a package; `link` is the sheet's link to it, kept for when the package is
+    /// not available.
+    Package {
+        package: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
+    },
+    /// The campaign package's note, at this path inside the campaign. Set once: when the route
+    /// is made, or when a move back to the campaign package is committed.
+    Campaign { path: String },
+}
+impl Route {
+    /// The package of a package route; None for the campaign package.
+    fn package(&self) -> Option<Uuid> {
+        match &self.place {
+            Place::Package { package, .. } => Some(*package),
+            Place::Campaign { .. } => None,
+        }
+    }
+    /// The note's path inside the campaign, for a campaign route.
+    fn path(&self) -> Option<&str> {
+        match &self.place {
+            Place::Campaign { path } => Some(path),
+            Place::Package { .. } => None,
+        }
+    }
 }
 /// The record of one committed move (the journal), under the moved key in `splat_import_moves`.
 /// The new route is the route under the same key. The record stays until every sheet it names
@@ -404,7 +436,9 @@ pub(super) struct Manifest {
     moves_field: bool,
 }
 impl Manifest {
-    fn read(_saving: &Saving, campaign: &Path) -> Result<Self, String> {
+    /// Reads the manifest of the current form. One of an older form is converted first, once
+    /// (`former::convert`); nothing else reads the older form.
+    fn read(saving: &Saving, campaign: &Path) -> Result<Self, String> {
         let path = campaign.join(MANIFEST);
         let previous = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -419,6 +453,22 @@ impl Manifest {
             Err(e) => return Err(e.to_string()),
         };
         let entry = Entry::parse(MANIFEST, &previous)?;
+        match entry.fields.get(FORM) {
+            // No form field: the older form, converted once.
+            None => {
+                former::convert(saving, campaign, &previous)?;
+                return Self::read(saving, campaign);
+            }
+            Some(form) if form.as_u64() == Some(FORM_NOW) => {}
+            // Any other value is a form Splat does not know: nothing is written.
+            Some(form) => {
+                let form = serde_yaml_ng::to_string(form).unwrap_or_default();
+                return Err(format!(
+                    "{MANIFEST} has {FORM}: {}, and Splat reads only {FORM}: {FORM_NOW}. Correct the field.",
+                    form.trim()
+                ));
+            }
+        }
         let routes = match entry.fields.get(ROUTES) {
             Some(value) => serde_yaml_ng::from_value(value.clone())
                 .map_err(|e| format!("Invalid campaign package routes: {e}"))?,
@@ -455,7 +505,10 @@ impl Manifest {
             )
         });
         let routes = serde_yaml_ng::to_value(&self.routes).map_err(|e| e.to_string())?;
-        let mut changes = vec![(ROUTES, Some(routes))];
+        let mut changes = vec![
+            (FORM, Some(serde_yaml_ng::Value::from(FORM_NOW))),
+            (ROUTES, Some(routes)),
+        ];
         if with_moves && (self.moves_field || !self.moves.is_empty()) {
             let moves = serde_yaml_ng::to_value(&self.moves).map_err(|e| e.to_string())?;
             changes.push((MOVES, Some(moves)));
@@ -619,55 +672,63 @@ pub(super) fn route(
             .iter()
             .find(|source| manifest.routes.contains_key(*source))
             .cloned();
-        let key = moved.unwrap_or_else(|| {
-            if manifest.routes.contains_key(&hash) {
-                return hash.clone();
+        let key = match moved {
+            Some(key) => key,
+            None if manifest.routes.contains_key(&hash) => hash.clone(),
+            None => {
+                let mapped = (!root.join(&note.relative_path).exists())
+                    .then(|| {
+                        note.sources
+                            .iter()
+                            .find_map(|source| match destinations.mapped(source) {
+                                // A new route goes to a package note only when it is the one
+                                // (`Destinations::target`); else to the campaign package.
+                                Found::One(shared, found)
+                                    if destinations.target(shared.package.id, found.id).is_ok() =>
+                                {
+                                    Some((source, shared, found))
+                                }
+                                _ => None,
+                            })
+                    })
+                    .flatten();
+                let (key, route) = match mapped {
+                    Some((source, shared, found)) => (
+                        source.clone(),
+                        Route {
+                            name: entry.name.clone(),
+                            kind: entry.kind.clone(),
+                            id: found.id,
+                            place: Place::Package {
+                                package: shared.package.id,
+                                link: None,
+                            },
+                            sources: Vec::new(),
+                        },
+                    ),
+                    None => {
+                        // The path is set once, from the route's own name.
+                        let id = campaign_entry_id(owner, &hash);
+                        (
+                            hash.clone(),
+                            Route {
+                                name: entry.name.clone(),
+                                kind: entry.kind.clone(),
+                                id,
+                                place: Place::Campaign {
+                                    path: note_path_for(&entry.kind, &entry.name, id),
+                                },
+                                sources: Vec::new(),
+                            },
+                        )
+                    }
+                };
+                manifest.routes.insert(key.clone(), route);
+                key
             }
-            let mapped = (!root.join(&note.relative_path).exists())
-                .then(|| {
-                    note.sources
-                        .iter()
-                        .find_map(|source| match destinations.mapped(source) {
-                            // A new route goes to a package note only when it is the one
-                            // (`Destinations::target`); else to the campaign package.
-                            Found::One(shared, found)
-                                if destinations.target(shared.package.id, found.id).is_ok() =>
-                            {
-                                Some((source, shared, found))
-                            }
-                            _ => None,
-                        })
-                })
-                .flatten();
-            let (key, route) = match mapped {
-                Some((source, shared, found)) => (
-                    source.clone(),
-                    Route {
-                        name: entry.name.clone(),
-                        kind: entry.kind.clone(),
-                        id: found.id,
-                        package: Some(shared.package.id),
-                        sources: Vec::new(),
-                        link: None,
-                    },
-                ),
-                None => (
-                    hash.clone(),
-                    Route {
-                        name: entry.name.clone(),
-                        kind: entry.kind.clone(),
-                        id: campaign_entry_id(owner, &hash),
-                        package: None,
-                        sources: Vec::new(),
-                        link: None,
-                    },
-                ),
-            };
-            manifest.routes.insert(key.clone(), route);
-            key
-        });
+        };
         let route = manifest.routes.get_mut(&key).ok_or("Missing route")?;
-        if route.package.is_none() {
+        if route.package().is_none() {
             for source in &note.sources {
                 if !route.sources.contains(source) {
                     route.sources.push(source.clone());
@@ -677,18 +738,29 @@ pub(super) fn route(
         }
         let route = route.clone();
         ids.insert(entry.id.to_string(), route.id.to_string());
-        match route.package {
-            None => {
-                let relative = note_path_for(&entry.kind, &entry.name, route.id);
-                let path = campaign.join(&relative);
+        match &route.place {
+            // One id has one file: the note is written at the route's path, whatever name this
+            // sheet gives the definition.
+            Place::Campaign { path: relative } => {
+                // The path comes from a file the DM can edit: the save writes only inside the
+                // campaign package.
+                let path = PackagePath::new(campaign, relative)
+                    .map_err(|_| {
+                        format!(
+                            "{MANIFEST} gives {} ({key}) the path {relative}, which is not a note in the campaign package. Correct the path.",
+                            route.name
+                        )
+                    })?
+                    .as_path()
+                    .to_owned();
                 links.insert(note.relative_path.clone(), link_to(&root, &path));
-                placed.push((note, path, relative));
+                placed.push((note, path, relative.clone()));
             }
-            Some(package) => {
+            Place::Package { package, link } => {
                 // A regenerated package loses what Splat added, so each save puts it back. A
                 // note the campaign no longer selects keeps its route, and takes no writes. A
                 // note that is not one file now (or is gone) is away: the stored link stands.
-                let found = match destinations.target(package, route.id) {
+                let found = match destinations.target(*package, route.id) {
                     Ok(live) => {
                         if let Ok(Some(write)) =
                             package_write(&live, Some(entry), std::slice::from_ref(&key))
@@ -702,12 +774,16 @@ pub(super) fn route(
                 };
                 let link = if let Some(found) = found {
                     let link = link_to(&root, found);
-                    if let Some(route) = manifest.routes.get_mut(&key) {
-                        route.link = Some(link.clone());
+                    if let Some(Route {
+                        place: Place::Package { link: stored, .. },
+                        ..
+                    }) = manifest.routes.get_mut(&key)
+                    {
+                        *stored = Some(link.clone());
                     }
                     Some(link)
                 } else {
-                    route.link.clone()
+                    link.clone()
                 };
                 if let Some(link) = link {
                     links.insert(note.relative_path.clone(), link);
@@ -930,9 +1006,11 @@ enum Op {
         to: Target,
         notes: Vec<NoteFile>,
     },
+    /// Back to the campaign package: its new id, and its note's path, set once here.
     ToCampaign {
         from: Held,
         to_id: Uuid,
+        path: String,
     },
     /// Also the unrouted notes and the holding files.
     Forget {
@@ -1140,7 +1218,7 @@ fn check_with(
     // cannot be read), is one shared row, and its holders have no rows of their own.
     struct Holder<'a> {
         held: Held,
-        /// Its note, when it was read.
+        /// Its note, when it was read at the route's path.
         note: Option<&'a Entry>,
         file: NoteFile,
         /// Why it blocks the move, when it does.
@@ -1152,25 +1230,28 @@ fn check_with(
     let complete = notes.complete();
     let mut groups: BTreeMap<&String, Vec<Holder>> = BTreeMap::new();
     for (key, route) in &manifest.routes {
-        if route.package.is_some() || busy.keys.contains(key) || busy.ids.contains(&route.id) {
+        let Some(path) = route.path() else {
+            continue;
+        };
+        if busy.keys.contains(key) || busy.ids.contains(&route.id) {
             continue;
         }
         let using = notes.users_seen(route.id);
-        let (local, several) = notes.seen_one(route.id);
+        let (_, several) = notes.seen_one(route.id);
+        let found = notes.route_note(route.id, path);
+        let local = found.here();
         let unused = match &complete {
             Ok(complete) => matches!(complete.unused(route.id), Ok(true)),
             Err(_) => using.is_empty(),
         };
         let reason = several
+            .or_else(|| found.misplaced(path))
             .or_else(|| local.and_then(|note| kept_note(campaign, note)))
             .or_else(|| blocker(&using, &cached));
-        let file = local.map_or_else(
-            || NoteFile {
-                path: note_path_for(&route.kind, &route.name, route.id),
-                id: route.id,
-            },
-            NoteFile::of,
-        );
+        let file = NoteFile {
+            path: path.to_owned(),
+            id: route.id,
+        };
         // The keys it holds that a move can take: not the key of a move already made.
         for source in route.sources.iter().filter(|source| {
             !((*source != key && manifest.routes.contains_key(*source))
@@ -1298,12 +1379,15 @@ fn check_with(
         let held = Held {
             key: key.clone(),
             id: route.id,
-            package: route.package,
+            package: route.package(),
         };
         // A removal names one file (I5): two notes with this id block it.
-        let (local, several) = match route.package {
-            None => notes.seen_one(route.id),
-            Some(_) => (None, None),
+        let (local, several) = match route.path() {
+            Some(path) => (
+                notes.route_note(route.id, path).here(),
+                notes.seen_one(route.id).1,
+            ),
+            None => (None, None),
         };
         // Unused only by a complete read. While a file cannot be read, a route that no note read
         // uses is offered for removal, blocked with that file.
@@ -1330,7 +1414,7 @@ fn check_with(
                     note: local.map(NoteFile::of),
                 },
             ));
-        } else if let (None, None, Err(partial)) = (route.package, local, &complete) {
+        } else if let (Some(_), None, Err(partial)) = (route.path(), local, &complete) {
             // Its own note was not found while a file cannot be read: it may be that file.
             proposals.push(proposal(
                 key,
@@ -1338,15 +1422,20 @@ fn check_with(
                 Some(partial.words()),
                 Op::Unknown,
             ));
-        } else if route.package.is_some() && !destinations.holds(route) {
-            // A note that cannot be read may be a sheet that uses it.
+        } else if route.package().is_some() && !destinations.holds(route) {
+            // A note that cannot be read may be a sheet that uses it. The new note's path is set
+            // once, here, from the route's name.
             let to_id = campaign_entry_id(owner, key);
             let reason = unreadable.clone().or_else(|| blocker(using, &cached));
             proposals.push(proposal(
                 key,
                 Move::ToCampaign,
                 reason,
-                Op::ToCampaign { from: held, to_id },
+                Op::ToCampaign {
+                    from: held,
+                    to_id,
+                    path: note_path_for(&route.kind, &route.name, to_id),
+                },
             ));
         }
     }
@@ -1422,7 +1511,7 @@ fn unknown_sheet(path: &str, name: &str) -> String {
 /// The file of a route's package note, when it is the one (`Destinations::target`).
 fn live_path(destinations: &Destinations, route: &Route) -> Option<PathBuf> {
     destinations
-        .target(route.package?, route.id)
+        .target(route.package()?, route.id)
         .ok()
         .map(|live| live.path().to_owned())
 }
@@ -1842,7 +1931,11 @@ fn plan_moves(
                 .map(|record| record.definition.splat_id)
                 .collect();
             match &proposal.op {
-                Op::ToPackage { from, to, notes } => {
+                Op::ToPackage {
+                    from,
+                    to,
+                    notes: held,
+                } => {
                     let Some(holder) = from.first().and_then(|held| manifest.routes.get(&held.key))
                     else {
                         failed.insert(at, format!("Could not find {}.", proposal.name));
@@ -1858,10 +1951,15 @@ fn plan_moves(
                         }
                     };
                     let mut refusal = None;
-                    for note in notes {
-                        let generated = entries
-                            .iter()
-                            .find(|entry| entry.path == note.path)
+                    for note in held {
+                        // The note at the route's path with its id, as the check found it.
+                        let found = notes.route_note(note.id, &note.path);
+                        if let Some(reason) = found.misplaced(&note.path) {
+                            refusal = Some(reason);
+                            break;
+                        }
+                        let generated = found
+                            .here()
                             .and_then(|entry| generated_entry(campaign, entry));
                         let ids = std::slice::from_ref(key);
                         let change = match writes.get(&to.path) {
@@ -1893,15 +1991,18 @@ fn plan_moves(
                     planned.routes.insert(
                         key.clone(),
                         Route {
-                            package: Some(to.package),
+                            name: holder.name.clone(),
+                            kind: holder.kind.clone(),
                             id: to.entry,
+                            place: Place::Package {
+                                package: to.package,
+                                // A sheet saved while the target is away keeps a link to it.
+                                link: Some(link_to(
+                                    &campaign.join("Characters").join("D&D Beyond"),
+                                    &to.path,
+                                )),
+                            },
                             sources: Vec::new(),
-                            // A sheet saved while the target is away keeps a link to it.
-                            link: Some(link_to(
-                                &campaign.join("Characters").join("D&D Beyond"),
-                                &to.path,
-                            )),
-                            ..holder.clone()
                         },
                     );
                     planned.moves.insert(
@@ -1909,7 +2010,7 @@ fn plan_moves(
                         Moving {
                             from: from
                                 .iter()
-                                .zip(notes)
+                                .zip(held)
                                 .map(|(held, note)| Old {
                                     key: held.key.clone(),
                                     id: held.id,
@@ -1922,14 +2023,13 @@ fn plan_moves(
                     );
                 }
                 // The route says so, so that a save cannot send it to another package instead.
-                Op::ToCampaign { from, to_id } => {
+                Op::ToCampaign { from, to_id, path } => {
                     let Some(route) = planned.routes.get_mut(key) else {
                         failed.insert(at, format!("Could not find {}.", proposal.name));
                         continue;
                     };
                     route.id = *to_id;
-                    route.package = None;
-                    route.link = None;
+                    route.place = Place::Campaign { path: path.clone() };
                     route.sources = vec![key.clone()];
                     planned.moves.insert(
                         key.clone(),
@@ -2150,7 +2250,7 @@ fn clean_up(
         // offers the move back to the campaign package and the removal on their own.
         let away = manifest.routes.get(key).is_some_and(|route| {
             route
-                .package
+                .package()
                 .is_some_and(|package| destinations.target(package, route.id).is_err())
         });
         let (mut archived, mut kept) = (Vec::new(), None);
@@ -2338,7 +2438,7 @@ fn remove(
             && !manifest
                 .routes
                 .get(&held.key)
-                .is_some_and(|now| now.id == held.id && now.package == held.package)
+                .is_some_and(|now| now.id == held.id && now.package() == held.package)
         {
             outcomes[at] = Some(Outcome::not_done("Its route changed."));
             continue;
@@ -2613,6 +2713,8 @@ mod proof {
         required: Vec<Vec<Uuid>>,
         /// The places of the entries with each id, made once by the read.
         by_id: BTreeMap<Uuid, Vec<usize>>,
+        /// The place of the entry at each path, made once by the read.
+        by_path: BTreeMap<String, usize>,
         /// The places of the entries that require each id (the reverse of `required`), made once
         /// by the read, so that no question walks every note.
         users: BTreeMap<Uuid, Vec<usize>>,
@@ -2677,10 +2779,12 @@ mod proof {
                 .collect();
             let unreadable = errors.into_iter().next().map(|error| error.path);
             let mut by_id: BTreeMap<Uuid, Vec<usize>> = BTreeMap::new();
+            let mut by_path: BTreeMap<String, usize> = BTreeMap::new();
             let mut users: BTreeMap<Uuid, Vec<usize>> = BTreeMap::new();
             walked(entries.len());
             for (at, (entry, required)) in entries.iter().zip(&required).enumerate() {
                 by_id.entry(entry.id).or_default().push(at);
+                by_path.insert(entry.path.clone(), at);
                 for id in required {
                     let list = users.entry(*id).or_default();
                     if list.last() != Some(&at) {
@@ -2692,6 +2796,7 @@ mod proof {
                 entries,
                 required,
                 by_id,
+                by_path,
                 users,
                 unreadable,
                 references,
@@ -2699,18 +2804,31 @@ mod proof {
         }
         /// Every note that was read.
         pub(super) fn entries(&self) -> &[Entry] {
+            walked(self.entries.len());
             &self.entries
         }
         /// A note with this id that was read. None says nothing on its own: ask `complete()`.
         pub(super) fn here(&self, id: Uuid) -> Option<&Entry> {
             self.with_id(id).next()
         }
-        fn with_id(&self, id: Uuid) -> impl Iterator<Item = &Entry> {
-            self.by_id
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .map(|at| &self.entries[*at])
+        /// The notes read with this id, from the index.
+        pub(super) fn with_id(&self, id: Uuid) -> impl Iterator<Item = &Entry> {
+            let places = self.by_id.get(&id).map_or(&[][..], Vec::as_slice);
+            walked(places.len());
+            places.iter().map(|at| &self.entries[*at])
+        }
+        /// A campaign route's note: the note at the route's path with the route's id, or why
+        /// there is none. The only way to a route's note: nothing finds one by path alone or
+        /// by id alone.
+        pub(super) fn route_note(&self, id: Uuid, path: &str) -> RouteNote<'_> {
+            let at_path = self.by_path.get(path).map(|at| &self.entries[*at]);
+            match at_path {
+                Some(entry) if entry.id == id => RouteNote::Here(entry),
+                Some(entry) => RouteNote::Occupied(entry),
+                None => self
+                    .here(id)
+                    .map_or(RouteNote::Missing, RouteNote::Elsewhere),
+            }
         }
         /// The first note read with this id, and why it is not one note when more were read.
         pub(super) fn seen_one(&self, id: Uuid) -> (Option<&Entry>, Option<String>) {
@@ -2740,6 +2858,39 @@ mod proof {
             match &self.unreadable {
                 Some(path) => Err(Unreadable::File(path.clone())),
                 None => Ok(Complete { notes: self }),
+            }
+        }
+    }
+    /// Where a campaign route's note is, as read (`Notes::route_note`).
+    #[derive(Clone, Copy, Debug)]
+    pub(super) enum RouteNote<'a> {
+        /// At the route's path, with its id.
+        Here(&'a Entry),
+        /// Another note is at the route's path.
+        Occupied(&'a Entry),
+        /// Nothing is at the route's path, and a note with its id is at another path.
+        Elsewhere(&'a Entry),
+        /// No note read is at the path or has the id. While a file cannot be read, that says
+        /// nothing on its own: ask `Notes::complete`.
+        Missing,
+    }
+    impl<'a> RouteNote<'a> {
+        pub(super) fn here(self) -> Option<&'a Entry> {
+            match self {
+                Self::Here(entry) => Some(entry),
+                _ => None,
+            }
+        }
+        /// Why a move cannot take the note from `path`: it is not there.
+        pub(super) fn misplaced(self, path: &str) -> Option<String> {
+            match self {
+                Self::Occupied(entry) => {
+                    Some(format!("Another note, {}, is at {path}.", entry.name))
+                }
+                Self::Elsewhere(entry) => {
+                    Some(format!("Its note is at {}, not at {path}.", entry.path))
+                }
+                Self::Here(_) | Self::Missing => None,
             }
         }
     }
@@ -2822,6 +2973,8 @@ mod proof {
 }
 use proof::{Away, Live, Notes, Outside, PackagePath, Unreadable};
 pub(super) use proof::{Saving, saving};
+#[path = "campaign_package_former.rs"]
+mod former;
 
 #[cfg(test)]
 mod tests {
@@ -2843,9 +2996,10 @@ mod tests {
                 name: "Test".into(),
                 kind: "rule".into(),
                 id: uuid::Uuid::new_v4(),
-                package: None,
+                place: super::Place::Campaign {
+                    path: "Campaign Package/Rules/Test.md".into(),
+                },
                 sources: vec![],
-                link: None,
             },
         );
         let after = manifest.text(owner).unwrap();
@@ -3629,7 +3783,7 @@ mod tests {
     }
 
     /// Every file under `root`, by path inside it, with its bytes.
-    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    pub(super) fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
         fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<String, Vec<u8>>) {
             for item in fs::read_dir(folder).unwrap().flatten() {
                 let path = item.path();
@@ -3651,7 +3805,7 @@ mod tests {
     }
 
     /// A sheet that carries these items: (definition id, name, words).
-    fn character(id: u64, name: &str, items: &[(u64, &str, &str)]) -> EntitySnapshot {
+    pub(super) fn character(id: u64, name: &str, items: &[(u64, &str, &str)]) -> EntitySnapshot {
         let abilities: Vec<_> = ["str", "dex", "con", "int", "wis", "cha"]
             .iter()
             .map(|name| json!({"name": name, "score": 14, "modifier": 2, "save": 4}))
@@ -4071,11 +4225,14 @@ mod tests {
                     "the commit is on disk"
                 );
                 assert_eq!(
-                    manifest.routes[IDENTITY].link,
-                    Some(link_to(
-                        &copy.path().join("Characters").join("D&D Beyond"),
-                        &folder.join("Items/Rod.md")
-                    ))
+                    manifest.routes[IDENTITY].place,
+                    Place::Package {
+                        package: PACKAGE,
+                        link: Some(link_to(
+                            &copy.path().join("Characters").join("D&D Beyond"),
+                            &folder.join("Items/Rod.md")
+                        ))
+                    }
                 );
             }
             // Ash's save stops after the commit; a key sent twice is one operation.
@@ -4105,11 +4262,14 @@ mod tests {
             assert_eq!(paths, expected, "both old paths in the record");
             // R15: the committed route links to its target, for a save while it is away.
             assert_eq!(
-                Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].link,
-                Some(link_to(
-                    &campaign.path().join("Characters").join("D&D Beyond"),
-                    &folder.join("Items/Rod.md")
-                ))
+                Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].place,
+                Place::Package {
+                    package: PACKAGE,
+                    link: Some(link_to(
+                        &campaign.path().join("Characters").join("D&D Beyond"),
+                        &folder.join("Items/Rod.md")
+                    ))
+                }
             );
             if then == Then::Gone {
                 fs::remove_file(folder.join("Items/Rod.md")).unwrap();
@@ -4442,8 +4602,9 @@ mod tests {
         std::os::unix::fs::symlink(&outside, campaign.join(FOLDER)).unwrap();
         assert!(holding_files(&campaign).is_empty());
 
-        // T4 (#968): a removal whose note is outside the campaign package is blocked at review,
-        // and Apply leaves the note where it is.
+        // A removal's note is the one at its route's path, which is inside the campaign
+        // package. A copy moved outside it is not the route's note: the removal takes the
+        // route only, and leaves that file where it is.
         let campaign = tempfile::tempdir().unwrap();
         let mut record = with_words();
         record
@@ -4464,13 +4625,23 @@ mod tests {
             .filter(|p| p.kind == "item")
             .collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(
-            (&rows[0].change, rows[0].blocked.as_deref()),
-            (&Move::Forget, Some("It is outside the campaign package."))
+        assert!(
+            matches!(
+                &rows[0].op,
+                Op::Forget {
+                    route: Some(_),
+                    note: None
+                }
+            ),
+            "{rows:?}"
         );
+        assert_eq!(rows[0].blocked, None);
         let applied = apply(campaign.path(), &none(), &records, &rows);
-        assert_eq!(outcomes(&applied, &rows), [Outcome::Stale]);
-        assert!(elsewhere.exists());
+        assert_eq!(
+            outcomes(&applied, &rows),
+            [Outcome::Removed { archived: None }]
+        );
+        assert!(elsewhere.exists(), "the file outside stays");
     }
     fn recovery_stays_inside(through_link: bool) {
         let root = tempfile::tempdir().unwrap();
@@ -4523,6 +4694,57 @@ mod tests {
             }]
         );
         assert_eq!(tree(&outside), before, "no file outside changed");
+    }
+
+    /// A: one id has one file. After a move back to the campaign package the route is under
+    /// the D&D Beyond ID, so two sheets that name the item differently share it: both write
+    /// the note at the route's path. A rename on D&D Beyond keeps the path too.
+    #[test]
+    fn one_id_has_one_file_whatever_a_sheet_names_it() {
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = package(shared.path());
+        let ash = with_words();
+        ash.save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        let proposals = check(campaign.path(), &none(), std::slice::from_ref(&ash)).unwrap();
+        assert_eq!(proposals[0].change, Move::ToCampaign);
+        assert_eq!(
+            apply(
+                campaign.path(),
+                &none(),
+                std::slice::from_ref(&ash),
+                &proposals
+            )
+            .done(),
+            1
+        );
+        let route = Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].clone();
+        let path = route.path().unwrap().to_owned();
+        let cedar = character(301, "Cedar", &[(8, "Old Wand", WORDS)]);
+        cedar
+            .save_campaign_copy_to(campaign.path(), &none())
+            .unwrap();
+        let files = campaign_notes(campaign.path(), "item");
+        assert_eq!(files, [campaign.path().join(&path)], "one file for one id");
+        assert!(sheet_requires(&ash, campaign.path(), route.id));
+        assert!(sheet_requires(&cedar, campaign.path(), route.id));
+        // Renamed on D&D Beyond: the note takes the new name, and keeps its path and its id.
+        let mut renamed = ash.clone();
+        for item in &mut renamed.inventory {
+            item.name = "Wand of Ash".into();
+        }
+        renamed
+            .save_campaign_copy_to(campaign.path(), &none())
+            .unwrap();
+        assert_eq!(
+            campaign_notes(campaign.path(), "item"),
+            files,
+            "the path stays"
+        );
+        let text = fs::read_to_string(&files[0]).unwrap();
+        let note = Entry::parse("Wand.md", super::super::campaign::parts(&text).generated).unwrap();
+        assert_eq!((note.name.as_str(), note.id), ("Wand of Ash", route.id));
+        assert!(text.contains("# Wand of Ash"), "{text}");
     }
 
     #[test]
@@ -4620,10 +4842,12 @@ mod tests {
         record
             .save_campaign_copy_to(campaign.path(), &enabled(&folder))
             .unwrap();
-        let link = |campaign: &Path| {
-            Manifest::read(&saving(), campaign).unwrap().routes[IDENTITY]
-                .link
-                .clone()
+        let link = |campaign: &Path| match &Manifest::read(&saving(), campaign).unwrap().routes
+            [IDENTITY]
+            .place
+        {
+            Place::Package { link, .. } => link.clone(),
+            Place::Campaign { .. } => None,
         };
         let before = link(campaign.path());
         assert!(before.as_deref().unwrap().ends_with("package/Items/Rod.md"));
@@ -4667,7 +4891,7 @@ mod tests {
         );
         let route = Manifest::read(&saving(), campaign.path()).unwrap();
         assert!(
-            route.routes.values().all(|route| route.package.is_none()),
+            route.routes.values().all(|route| route.package().is_none()),
             "{:?}",
             route.routes
         );
@@ -5067,6 +5291,98 @@ mod tests {
         .unwrap();
         let proposals = check(campaign.path(), &destinations, &records).unwrap();
         assert_eq!(proposals[0].blocked.as_deref(), Some("It has local edits."));
+
+        // The note is found at its route's path with its id, and nowhere else (H2). The DM
+        // renamed the wand's note inside the campaign package, and another item's note stands
+        // at its old path: the move is blocked by the check, and refused by Apply when the
+        // change comes after the review. The package note keeps its bytes.
+        fs::write(&note, &text).unwrap();
+        let orb = character(
+            205,
+            "Orb keeper",
+            &[(5, "Orb", "A glass orb that holds grey smoke.")],
+        );
+        orb.save_campaign_copy_to(campaign.path(), &destinations)
+            .unwrap();
+        let orb_note = campaign_notes(campaign.path(), "item")
+            .into_iter()
+            .find(|path| path != &note)
+            .unwrap();
+        let wand_row = |proposals: Vec<Proposal>| {
+            proposals
+                .into_iter()
+                .filter(|p| p.name == "Wand")
+                .collect::<Vec<_>>()
+        };
+        let reviewed = wand_row(check(campaign.path(), &destinations, &records).unwrap());
+        assert_eq!(reviewed.len(), 1, "{reviewed:?}");
+        assert_eq!(reviewed[0].blocked, None);
+        let moved = note.with_file_name("Moved wand.md");
+        fs::rename(&note, &moved).unwrap();
+        fs::copy(&orb_note, &note).unwrap();
+        let relative = |path: &Path| {
+            path.strip_prefix(campaign.path())
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let package_before = tree(shared.path());
+        let applied = apply(campaign.path(), &destinations, &records, &reviewed);
+        assert_eq!(applied.done(), 0, "{applied:?}");
+        assert_eq!(
+            tree(shared.path()),
+            package_before,
+            "the package note keeps its bytes"
+        );
+        let proposals = wand_row(check(campaign.path(), &destinations, &records).unwrap());
+        assert_eq!(
+            proposals[0].blocked,
+            Some(format!("Another note, Orb, is at {}.", relative(&note)))
+        );
+        fs::remove_file(&note).unwrap();
+        let proposals = wand_row(check(campaign.path(), &destinations, &records).unwrap());
+        assert_eq!(
+            proposals[0].blocked,
+            Some(format!(
+                "Its note is at {}, not at {}.",
+                relative(&moved),
+                relative(&note)
+            ))
+        );
+        let applied = apply(campaign.path(), &destinations, &records, &proposals);
+        assert_eq!(applied.done(), 0, "{applied:?}");
+        assert_eq!(
+            tree(shared.path()),
+            package_before,
+            "the package note keeps its bytes"
+        );
+
+        // A route's path is a file the DM can edit. One that leaves the campaign package
+        // refuses the save, which writes nothing.
+        let mut manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+        let route = manifest
+            .routes
+            .values_mut()
+            .find(|route| route.name == "Wand")
+            .unwrap();
+        route.place = Place::Campaign {
+            path: "Campaign Package/../Wand.md".into(),
+        };
+        fs::write(
+            campaign.path().join(MANIFEST),
+            manifest.text(CAMPAIGN).unwrap(),
+        )
+        .unwrap();
+        let before = tree(campaign.path());
+        let error = records[0]
+            .save_campaign_copy_to(campaign.path(), &destinations)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(MANIFEST) && error.contains("Campaign Package/../Wand.md"),
+            "{error}"
+        );
+        assert_eq!(tree(campaign.path()), before, "nothing written");
     }
 
     #[test]
