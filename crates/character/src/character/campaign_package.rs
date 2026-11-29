@@ -70,9 +70,17 @@ const FACT_FIELDS: [&str; 2] = ["splat_item", "splat_spell"];
 
 /// One save at a time reads and replaces the manifest and shared notes. Characters refresh on
 /// separate threads, and two saves that each add a route must not drop the other's.
-pub(super) fn saving() -> MutexGuard<'static, ()> {
+pub(super) fn saving() -> Saving {
     static SAVING: Mutex<()> = Mutex::new(());
-    SAVING.lock().unwrap_or_else(PoisonError::into_inner)
+    Saving {
+        _guard: SAVING.lock().unwrap_or_else(PoisonError::into_inner),
+    }
+}
+/// The save lock, held. A function that reads or replaces the manifest (and the notes it
+/// decides) takes `&Saving`, so it cannot run without the lock; only `saving()` makes one, and
+/// the lock is not re-entrant, so a function that takes it never calls `saving()`.
+pub(super) struct Saving {
+    _guard: MutexGuard<'static, ()>,
 }
 
 pub fn is_manifest(entry: &Entry) -> bool {
@@ -405,7 +413,7 @@ pub(super) struct Manifest {
     moves_field: bool,
 }
 impl Manifest {
-    fn read(campaign: &Path) -> Result<Self, String> {
+    fn read(_saving: &Saving, campaign: &Path) -> Result<Self, String> {
         let path = campaign.join(MANIFEST);
         let previous = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -591,6 +599,7 @@ pub(super) struct Routed {
 /// this character's old folder goes to the campaign package, and the check offers its move.
 /// `planned` stands for the manifest on disk (Apply's dry run).
 pub(super) fn route(
+    saving: &Saving,
     campaign: &Path,
     destinations: &Destinations,
     mut notes: Vec<ContentNote>,
@@ -601,7 +610,7 @@ pub(super) fn route(
     let owner = destinations.owner(campaign)?;
     let mut manifest = match planned {
         Some(planned) => planned.clone(),
-        None => Manifest::read(campaign)?,
+        None => Manifest::read(saving, campaign)?,
     };
     let before = manifest.routes.clone();
     let parsed = notes
@@ -1038,9 +1047,9 @@ pub fn check(
     records: &[EntitySnapshot],
 ) -> Result<Vec<Proposal>, String> {
     // The dry runs of the Finish rows read as a save does: under the save lock.
-    let _saving = saving();
-    let manifest = Manifest::read(campaign)?;
-    check_with(campaign, destinations, records, &manifest)
+    let saving = saving();
+    let manifest = Manifest::read(&saving, campaign)?;
+    check_with(&saving, campaign, destinations, records, &manifest)
 }
 
 /// What a record of a move names. The check offers nothing else for these (I4).
@@ -1194,8 +1203,9 @@ impl<'a> Complete<'a> {
     }
 }
 
-/// `check` on a manifest already read. The caller holds the save lock.
+/// `check` on a manifest already read.
 fn check_with(
+    saving: &Saving,
     campaign: &Path,
     destinations: &Destinations,
     records: &[EntitySnapshot],
@@ -1244,7 +1254,7 @@ fn check_with(
                         {
                             None => Some(no_saved_data(&entry.name)),
                             Some(record) => record
-                                .can_follow(campaign, destinations, manifest)
+                                .can_follow(saving, campaign, destinations, manifest)
                                 .err()
                                 .map(|error| format!("{}: {error}", entry.name)),
                         };
@@ -1732,15 +1742,15 @@ pub fn apply(
     let mut removals: Vec<usize> = Vec::new();
     {
         // 1. A fresh check, under the lock, from the manifest the commit replaces (I1).
-        let _saving = saving();
-        let manifest = match Manifest::read(campaign) {
+        let saving = saving();
+        let manifest = match Manifest::read(&saving, campaign) {
             Ok(manifest) => manifest,
             Err(error) => {
                 stop(&mut outcomes, &error);
                 return lines(outcomes);
             }
         };
-        let fresh = match check_with(campaign, destinations, records, &manifest) {
+        let fresh = match check_with(&saving, campaign, destinations, records, &manifest) {
             Ok(fresh) => fresh,
             Err(error) => {
                 stop(&mut outcomes, &error);
@@ -1774,7 +1784,15 @@ pub fn apply(
             }
         }
         if !moves.is_empty() {
-            match plan_moves(campaign, destinations, records, reviewed, &manifest, moves) {
+            match plan_moves(
+                &saving,
+                campaign,
+                destinations,
+                records,
+                reviewed,
+                &manifest,
+                moves,
+            ) {
                 Err(error) => {
                     stop(&mut outcomes, &error);
                     return lines(outcomes);
@@ -1789,7 +1807,7 @@ pub fn apply(
                         let mut failed = None;
                         for write in planned.writes.values() {
                             if let Err(error) =
-                                replace(&write.path, Some(&write.previous), &write.text)
+                                replace(&saving, &write.path, Some(&write.previous), &write.text)
                             {
                                 failed = Some(error);
                                 break;
@@ -1802,6 +1820,7 @@ pub fn apply(
                                 let owner = destinations.owner(campaign)?;
                                 let text = planned.manifest.text(owner)?;
                                 replace(
+                                    &saving,
                                     &campaign.join(MANIFEST),
                                     manifest.previous.as_deref(),
                                     &text,
@@ -1842,7 +1861,7 @@ pub fn apply(
     }
     // 7. The removals, after the finishes.
     if !removals.is_empty() {
-        remove(campaign, reviewed, &removals, &mut outcomes);
+        remove(&saving(), campaign, reviewed, &removals, &mut outcomes);
     }
     lines(outcomes)
 }
@@ -1860,6 +1879,7 @@ struct Planned {
 /// and a dry run of every sheet save against the copy. A move that fails is refused and taken
 /// out, and the rest is planned again, until none fails. Nothing is written.
 fn plan_moves(
+    saving: &Saving,
     campaign: &Path,
     destinations: &Destinations,
     records: &[EntitySnapshot],
@@ -2029,7 +2049,7 @@ fn plan_moves(
                 .map(|record| (record.definition.splat_id, *record))
                 .collect();
             for (id, record) in sheets {
-                if let Err(error) = record.can_follow(campaign, destinations, &planned) {
+                if let Err(error) = record.can_follow(saving, campaign, destinations, &planned) {
                     let name = sheet_name(entries, records, id);
                     for &at in &moves {
                         if all[&at].iter().any(|r| r.definition.splat_id == id) {
@@ -2077,9 +2097,8 @@ fn finish(
     records: &[EntitySnapshot],
     keys: &[String],
 ) -> BTreeMap<String, Outcome> {
-    let mut outcomes = BTreeMap::new();
     if keys.is_empty() {
-        return outcomes;
+        return BTreeMap::new();
     }
     let unfinished = |error: &str| Outcome::Unfinished {
         left: Left::CleanUp,
@@ -2090,7 +2109,7 @@ fn finish(
             .map(|key| (key.clone(), unfinished(error)))
             .collect()
     };
-    let manifest = match Manifest::read(campaign) {
+    let manifest = match Manifest::read(&saving(), campaign) {
         Ok(manifest) => manifest,
         Err(error) => return all(&error),
     };
@@ -2131,8 +2150,7 @@ fn finish(
                 // The sheet's file is gone: nothing is left to follow.
                 Ok(files) => {
                     debug_assert!(files.absent(id));
-                    let _saving = saving();
-                    followed(campaign, id)
+                    followed(&saving(), campaign, id)
                 }
             }
         };
@@ -2141,8 +2159,30 @@ fn finish(
         }
     }
     // The clean-up, under the lock, from what is on disk now.
-    let _saving = saving();
-    let mut manifest = match Manifest::read(campaign) {
+    clean_up(&saving(), campaign, destinations, records, keys, &failed)
+}
+
+/// The clean-up of `finish`, from what is on disk now: each record whose sheets have all saved
+/// ends its old places and goes.
+fn clean_up(
+    saving: &Saving,
+    campaign: &Path,
+    destinations: &Destinations,
+    records: &[EntitySnapshot],
+    keys: &[String],
+    failed: &BTreeMap<Uuid, (String, String)>,
+) -> BTreeMap<String, Outcome> {
+    let mut outcomes = BTreeMap::new();
+    let unfinished = |error: &str| Outcome::Unfinished {
+        left: Left::CleanUp,
+        error: error.to_owned(),
+    };
+    let all = |error: &str| {
+        keys.iter()
+            .map(|key| (key.clone(), unfinished(error)))
+            .collect()
+    };
+    let mut manifest = match Manifest::read(saving, campaign) {
         Ok(manifest) => manifest,
         Err(error) => return all(&error),
     };
@@ -2298,6 +2338,7 @@ fn finish(
     if !cleaned.is_empty() {
         let saved = manifest.text(Uuid::nil()).and_then(|text| {
             replace(
+                saving,
                 &campaign.join(MANIFEST),
                 manifest.previous.as_deref(),
                 &text,
@@ -2337,13 +2378,13 @@ const OUTSIDE: &str = "It is outside the campaign package.";
 /// Step 7 of Apply: the removals, from one directory read under the lock. Each route key goes
 /// on its own; one file is archived once.
 fn remove(
+    saving: &Saving,
     campaign: &Path,
     reviewed: &[Proposal],
     rows: &[usize],
     outcomes: &mut [Option<Outcome>],
 ) {
-    let _saving = saving();
-    let read = Manifest::read(campaign)
+    let read = Manifest::read(saving, campaign)
         .and_then(|manifest| Notes::read(campaign).map(|notes| (manifest, notes)));
     let (mut manifest, notes) = match read {
         Ok(read) => read,
@@ -2447,6 +2488,7 @@ fn remove(
     }
     let saved = manifest.text(Uuid::nil()).and_then(|text| {
         replace(
+            saving,
             &campaign.join(MANIFEST),
             manifest.previous.as_deref(),
             &text,
@@ -2481,10 +2523,9 @@ fn finish_holding(campaign: &Path, holding: &str) -> Result<PathBuf, String> {
     Ok(archive)
 }
 
-/// A save of `sheet` pays what it owes: the sheet leaves every record's `owed` list. The caller
-/// holds the save lock.
-pub(super) fn followed(campaign: &Path, sheet: Uuid) -> Result<(), String> {
-    let mut manifest = Manifest::read(campaign)?;
+/// A save of `sheet` pays what it owes: the sheet leaves every record's `owed` list.
+pub(super) fn followed(saving: &Saving, campaign: &Path, sheet: Uuid) -> Result<(), String> {
+    let mut manifest = Manifest::read(saving, campaign)?;
     let mut paid = false;
     for moving in manifest.moves.values_mut() {
         let before = moving.owed.len();
@@ -2496,6 +2537,7 @@ pub(super) fn followed(campaign: &Path, sheet: Uuid) -> Result<(), String> {
     }
     let text = manifest.text(Uuid::nil())?;
     replace(
+        saving,
         &campaign.join(MANIFEST),
         manifest.previous.as_deref(),
         &text,
@@ -2566,7 +2608,12 @@ fn retire(campaign: &Path, relative: &str, id: Uuid) -> Result<Retired, String> 
 }
 
 /// Replaces a file only if it still holds `previous`.
-pub(super) fn replace(path: &Path, previous: Option<&str>, text: &str) -> Result<(), String> {
+pub(super) fn replace(
+    _saving: &Saving,
+    path: &Path,
+    previous: Option<&str>,
+    text: &str,
+) -> Result<(), String> {
     let current = match fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -2585,7 +2632,7 @@ mod tests {
     #[test]
     fn fmt_f1_import_routes_stay_in_the_end_fence_when_refreshed() {
         let root = tempfile::tempdir().unwrap();
-        let mut manifest = super::Manifest::read(root.path()).unwrap();
+        let mut manifest = super::Manifest::read(&saving(), root.path()).unwrap();
         let owner = uuid::Uuid::new_v4();
         let text = manifest.text(owner).unwrap();
         assert!(text.contains("splat_schema: 2"));
@@ -2593,7 +2640,7 @@ mod tests {
         let path = root.path().join(super::MANIFEST);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, format!("{text}\n%% Keep %%\n")).unwrap();
-        manifest = super::Manifest::read(root.path()).unwrap();
+        manifest = super::Manifest::read(&saving(), root.path()).unwrap();
         manifest.routes.insert(
             "test".into(),
             super::Route {
@@ -2622,7 +2669,9 @@ mod tests {
         );
         std::fs::write(path, after).unwrap();
         assert_eq!(
-            super::Manifest::read(root.path()).unwrap().routes,
+            super::Manifest::read(&saving(), root.path())
+                .unwrap()
+                .routes,
             manifest.routes
         );
     }
@@ -2805,6 +2854,7 @@ mod tests {
         other.definition.splat_id = Uuid::from_u128(9);
         let path_of = |record: &EntitySnapshot| {
             route(
+                &saving(),
                 campaign.path(),
                 &none(),
                 record.content_notes().unwrap(),
@@ -3086,7 +3136,7 @@ mod tests {
             "{applied:?}"
         );
         assert_eq!(
-            Manifest::read(campaign.path()).unwrap().moves[IDENTITY].owed,
+            Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY].owed,
             [records[0].definition.splat_id],
             "the sheet that uses the old place owes a save"
         );
@@ -3204,14 +3254,14 @@ mod tests {
         )
         .unwrap();
         let mut got = vec![None];
-        remove(campaign.path(), &reviewed, &[0], &mut got);
+        remove(&saving(), campaign.path(), &reviewed, &[0], &mut got);
         assert!(
             matches!(&got[0], Some(Outcome::NotDone { reason, archived: None, .. }) if reason.contains("Invalid reference UUID")),
             "{got:?}"
         );
         assert!(note.exists() && !note.with_extension("md.splat-archive").exists());
         fs::remove_file(&custom).unwrap();
-        let mut manifest = Manifest::read(campaign.path()).unwrap();
+        let mut manifest = Manifest::read(&saving(), campaign.path()).unwrap();
         let Op::Forget {
             route: Some(held), ..
         } = &reviewed[0].op
@@ -3225,7 +3275,7 @@ mod tests {
         )
         .unwrap();
         let mut got = vec![None];
-        remove(campaign.path(), &reviewed, &[0], &mut got);
+        remove(&saving(), campaign.path(), &reviewed, &[0], &mut got);
         assert_eq!(got, [Some(Outcome::not_done("Its route changed."))]);
         assert!(note.exists() && !note.with_extension("md.splat-archive").exists());
 
@@ -3390,8 +3440,11 @@ mod tests {
             fs::remove_dir_all(&record).unwrap();
 
             // A save of another sheet keeps the record as it is.
-            let moves = Manifest::read(campaign.path()).unwrap().moves;
-            let routes = Manifest::read(campaign.path()).unwrap().routes.len();
+            let moves = Manifest::read(&saving(), campaign.path()).unwrap().moves;
+            let routes = Manifest::read(&saving(), campaign.path())
+                .unwrap()
+                .routes
+                .len();
             character(
                 301,
                 "Cedar",
@@ -3403,7 +3456,7 @@ mod tests {
             )
             .save_campaign_copy_to(campaign.path(), &none())
             .unwrap();
-            let after = Manifest::read(campaign.path()).unwrap();
+            let after = Manifest::read(&saving(), campaign.path()).unwrap();
             assert_eq!(
                 after.routes.len(),
                 routes + 1,
@@ -3441,7 +3494,7 @@ mod tests {
                     "not made again"
                 );
                 assert_eq!(
-                    Manifest::read(campaign.path()).unwrap().moves[IDENTITY].owed,
+                    Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY].owed,
                     [records[0].definition.splat_id],
                     "not paid"
                 );
@@ -3453,7 +3506,7 @@ mod tests {
                     .save_campaign_copy_to(campaign.path(), &none())
                     .unwrap();
                 assert!(
-                    Manifest::read(campaign.path()).unwrap().moves[IDENTITY]
+                    Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY]
                         .owed
                         .is_empty()
                 );
@@ -3481,7 +3534,7 @@ mod tests {
                 crate::content::read_directory(campaign.path()).unwrap().1
             );
             assert!(
-                Manifest::read(campaign.path())
+                Manifest::read(&saving(), campaign.path())
                     .unwrap()
                     .moves
                     .contains_key(IDENTITY)
@@ -3497,7 +3550,12 @@ mod tests {
                 },
                 "{sheet_goes}"
             );
-            assert!(Manifest::read(campaign.path()).unwrap().moves.is_empty());
+            assert!(
+                Manifest::read(&saving(), campaign.path())
+                    .unwrap()
+                    .moves
+                    .is_empty()
+            );
             assert_eq!(
                 records[0].campaign_path(campaign.path()).exists(),
                 !sheet_goes,
@@ -3564,7 +3622,7 @@ mod tests {
             }
             let olds = campaign_notes(campaign.path(), "item");
             assert_eq!(olds.len(), 2, "two local variants of one ID");
-            let hash_keys: Vec<String> = Manifest::read(campaign.path())
+            let hash_keys: Vec<String> = Manifest::read(&saving(), campaign.path())
                 .unwrap()
                 .routes
                 .into_keys()
@@ -3595,9 +3653,9 @@ mod tests {
                         .as_deref(),
                     Some(unreadable_words("Broken.md").as_str())
                 );
-                let manifest = Manifest::read(campaign.path()).unwrap();
+                let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
                 assert!(matches!(
-                    plan_moves(campaign.path(), &enabled(&folder), &records, &proposals, &manifest, vec![0]),
+                    plan_moves(&saving(), campaign.path(), &enabled(&folder), &records, &proposals, &manifest, vec![0]),
                     Err(error) if error == unreadable_words("Broken.md")
                 ));
                 let applied = apply(campaign.path(), &enabled(&folder), &records, &proposals);
@@ -3621,7 +3679,7 @@ mod tests {
                 }));
                 faults::disarm();
                 assert!(died.is_err(), "Apply died after its commit");
-                let manifest = Manifest::read(copy.path()).unwrap();
+                let manifest = Manifest::read(&saving(), copy.path()).unwrap();
                 assert!(
                     manifest.moves.contains_key(IDENTITY),
                     "the commit is on disk"
@@ -3648,7 +3706,8 @@ mod tests {
                 Outcome::Stale,
                 "a second proposal with the same key"
             );
-            let record = Manifest::read(campaign.path()).unwrap().moves[IDENTITY].clone();
+            let record =
+                Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY].clone();
             let mut paths: Vec<PathBuf> = record
                 .from
                 .iter()
@@ -3660,7 +3719,7 @@ mod tests {
             assert_eq!(paths, expected, "both old paths in the record");
             // R15: the committed route links to its target, for a save while it is away.
             assert_eq!(
-                Manifest::read(campaign.path()).unwrap().routes[IDENTITY].link,
+                Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].link,
                 Some(link_to(
                     &campaign.path().join("Characters").join("D&D Beyond"),
                     &folder.join("Items/Rod.md")
@@ -3722,7 +3781,7 @@ mod tests {
                         .all(|old| !old.exists() && archive(old).exists())
                 );
                 assert!(
-                    Manifest::read(campaign.path())
+                    Manifest::read(&saving(), campaign.path())
                         .unwrap()
                         .moves
                         .contains_key(IDENTITY)
@@ -3732,7 +3791,7 @@ mod tests {
                 now
             };
             let applied = apply(campaign.path(), &now, &records, &rows);
-            let routes = Manifest::read(campaign.path()).unwrap().routes;
+            let routes = Manifest::read(&saving(), campaign.path()).unwrap().routes;
             match then {
                 Then::Plain => {
                     let mut archived = olds.iter().map(archive).collect::<Vec<_>>();
@@ -3793,7 +3852,12 @@ mod tests {
                         }],
                         "an archived note is not kept"
                     );
-                    assert!(Manifest::read(campaign.path()).unwrap().moves.is_empty());
+                    assert!(
+                        Manifest::read(&saving(), campaign.path())
+                            .unwrap()
+                            .moves
+                            .is_empty()
+                    );
                 }
                 Then::Away | Then::Gone => {
                     assert_eq!(
@@ -3808,7 +3872,12 @@ mod tests {
                             .all(|old| old.exists() && !archive(old).exists())
                     );
                     assert!(hash_keys.iter().all(|key| routes.contains_key(key)));
-                    assert!(Manifest::read(campaign.path()).unwrap().moves.is_empty());
+                    assert!(
+                        Manifest::read(&saving(), campaign.path())
+                            .unwrap()
+                            .moves
+                            .is_empty()
+                    );
                     let next = check(campaign.path(), &now, &records).unwrap();
                     assert!(
                         next.iter()
@@ -3934,7 +4003,7 @@ mod tests {
         let _ = apply(&campaign, &enabled(&folder), &records, &proposals);
         fs::remove_dir_all(&blocked).unwrap();
         // The record is edited to name a note in another folder, which a retire would take.
-        let mut manifest = Manifest::read(&campaign).unwrap();
+        let mut manifest = Manifest::read(&saving(), &campaign).unwrap();
         let old = &mut manifest.moves.get_mut(IDENTITY).unwrap().from[0];
         let text = fs::read_to_string(campaign.join(old.note.as_deref().unwrap())).unwrap();
         fs::create_dir_all(&outside).unwrap();
@@ -4051,7 +4120,12 @@ mod tests {
             .id;
         assert!(sheet_uses(&records[0], campaign.path(), id));
         assert!(!sheet_uses(&records[0], campaign.path(), WAND));
-        assert!(Manifest::read(campaign.path()).unwrap().moves.is_empty());
+        assert!(
+            Manifest::read(&saving(), campaign.path())
+                .unwrap()
+                .moves
+                .is_empty()
+        );
     }
 
     #[test]
@@ -4063,7 +4137,7 @@ mod tests {
             .save_campaign_copy_to(campaign.path(), &enabled(&folder))
             .unwrap();
         let link = |campaign: &Path| {
-            Manifest::read(campaign).unwrap().routes[IDENTITY]
+            Manifest::read(&saving(), campaign).unwrap().routes[IDENTITY]
                 .link
                 .clone()
         };
@@ -4169,7 +4243,7 @@ mod tests {
                     scope.spawn(move || record.save_campaign_copy_to(path, &none()).unwrap());
                 }
             });
-            let routes = Manifest::read(campaign.path()).unwrap().routes;
+            let routes = Manifest::read(&saving(), campaign.path()).unwrap().routes;
             let items = routes.values().filter(|route| route.kind == "item").count();
             assert_eq!(items, 4);
         }
@@ -4245,7 +4319,7 @@ mod tests {
             .unwrap();
         let note = campaign_notes(campaign.path(), "item").remove(0);
         // A failed apply leaves this state: the route has moved, and the sheet follows it.
-        let mut manifest = Manifest::read(campaign.path()).unwrap();
+        let mut manifest = Manifest::read(&saving(), campaign.path()).unwrap();
         manifest.routes.retain(|_, route| route.kind != "item");
         let text = manifest.text(CAMPAIGN).unwrap();
         fs::write(campaign.path().join(MANIFEST), text).unwrap();
@@ -4310,7 +4384,7 @@ mod tests {
             .save_campaign_copy_to(campaign.path(), &destinations)
             .unwrap();
         // This definition has a second ID, as one rule on two source records can.
-        let mut manifest = Manifest::read(campaign.path()).unwrap();
+        let mut manifest = Manifest::read(&saving(), campaign.path()).unwrap();
         let route = manifest
             .routes
             .values_mut()
@@ -4735,7 +4809,7 @@ mod tests {
             let campaign = root.join("campaign");
             let proposals = check(&campaign, &destinations(root), records)
                 .unwrap_or_else(|e| panic!("{at}: S2 {e}"));
-            let manifest = Manifest::read(&campaign).unwrap();
+            let manifest = Manifest::read(&saving(), &campaign).unwrap();
             for (key, moving) in &manifest.moves {
                 assert_eq!(
                     proposals
@@ -4841,7 +4915,7 @@ mod tests {
             at: &str,
         ) {
             let campaign = root.join("campaign");
-            let manifest = Manifest::read(&campaign).unwrap();
+            let manifest = Manifest::read(&saving(), &campaign).unwrap();
             assert_eq!(
                 applied
                     .lines
@@ -4945,7 +5019,7 @@ mod tests {
             );
             assert_eq!(applied.done(), 4, "{applied:?}");
             let goal = tree(goal_root.path());
-            let routes_before = Manifest::read(&fixture_root.path().join("campaign"))
+            let routes_before = Manifest::read(&saving(), &fixture_root.path().join("campaign"))
                 .unwrap()
                 .routes;
             let mut visited = BTreeMap::new();
@@ -4970,8 +5044,12 @@ mod tests {
                         _ => {}
                     }
                     let now = tree(root.path());
-                    with_records +=
-                        usize::from(!Manifest::read(&campaign).unwrap().moves.is_empty());
+                    with_records += usize::from(
+                        !Manifest::read(&saving(), &campaign)
+                            .unwrap()
+                            .moves
+                            .is_empty(),
+                    );
                     if let Ok(applied) = &result {
                         for line in &applied.lines {
                             unfinished +=
@@ -5034,7 +5112,10 @@ mod tests {
                         "{at}: S5 the archived bytes differ"
                     );
                     assert!(
-                        Manifest::read(&campaign).unwrap().moves.is_empty(),
+                        Manifest::read(&saving(), &campaign)
+                            .unwrap()
+                            .moves
+                            .is_empty(),
                         "{at}: S5 a record is left"
                     );
                     if seen <= n {
