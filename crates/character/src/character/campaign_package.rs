@@ -2804,18 +2804,18 @@ mod proof {
         }
         /// Every note that was read.
         pub(super) fn entries(&self) -> &[Entry] {
+            walked(self.entries.len());
             &self.entries
         }
         /// A note with this id that was read. None says nothing on its own: ask `complete()`.
         pub(super) fn here(&self, id: Uuid) -> Option<&Entry> {
             self.with_id(id).next()
         }
-        fn with_id(&self, id: Uuid) -> impl Iterator<Item = &Entry> {
-            self.by_id
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .map(|at| &self.entries[*at])
+        /// The notes read with this id, from the index.
+        pub(super) fn with_id(&self, id: Uuid) -> impl Iterator<Item = &Entry> {
+            let places = self.by_id.get(&id).map_or(&[][..], Vec::as_slice);
+            walked(places.len());
+            places.iter().map(|at| &self.entries[*at])
         }
         /// A campaign route's note: the note at the route's path with the route's id, or why
         /// there is none. The only way to a route's note: nothing finds one by path alone or

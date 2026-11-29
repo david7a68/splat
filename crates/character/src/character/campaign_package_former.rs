@@ -51,17 +51,16 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
                 },
                 None => {
                     let named = note_path_for(&route.kind, &route.name, route.id);
-                    let mut paths: Vec<&str> = notes
-                        .entries()
-                        .iter()
-                        .filter(|entry| entry.id == route.id && in_folder(&entry.path))
-                        .map(|entry| entry.path.as_str())
-                        .collect();
-                    paths.sort_unstable();
-                    let path = if paths.contains(&named.as_str()) {
+                    // From the index of ids: no walk of every note for each route.
+                    let path = if notes.route_note(route.id, &named).here().is_some() {
                         named
                     } else {
-                        paths.first().map_or(named, |path| (*path).to_owned())
+                        notes
+                            .with_id(route.id)
+                            .filter(|entry| in_folder(&entry.path))
+                            .map(|entry| entry.path.as_str())
+                            .min()
+                            .map_or(named, str::to_owned)
                     };
                     Place::Campaign { path }
                 }
@@ -93,6 +92,53 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
 mod tests {
     use super::super::tests::tree;
     use super::*;
+
+    /// The conversion reads the index of ids: doubling the notes and the routes no more than
+    /// doubles the walk (a walk of every note for each route would quadruple it).
+    #[test]
+    fn the_conversion_walks_the_notes_once() {
+        let walk = |count: u128| {
+            let campaign = tempfile::tempdir().unwrap();
+            let folder = campaign.path().join(FOLDER).join("Items");
+            fs::create_dir_all(&folder).unwrap();
+            let mut routes = String::new();
+            for at in 0..count {
+                let id = Uuid::from_u128(100 + at);
+                fs::write(
+                    folder.join(format!("Thing {at}.md")),
+                    crate::content::formats::fixture(
+                        "Fixture.md",
+                        &format!("splat_id: {id}\nsplat_kind: item\nsplat_name: Thing {at}\nsplat_item:\n  category: gear\n"),
+                        "",
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+                routes.push_str(&format!(
+                    "  key{at}:\n    name: Thing {at}\n    kind: item\n    id: {id}\n"
+                ));
+            }
+            let older = crate::content::formats::fixture(
+                MANIFEST,
+                &format!(
+                    "splat_id: {}\nsplat_kind: package\nsplat_name: Campaign Package\nsplat_namespace: campaign_package_x\nsplat_import_routes:\n{routes}",
+                    Uuid::from_u128(9)
+                ),
+                "\n# Campaign Package\n",
+            )
+            .unwrap();
+            fs::write(campaign.path().join(MANIFEST), older).unwrap();
+            super::super::proof::WALKED.with(|walked| walked.set(0));
+            let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+            assert_eq!(manifest.routes.len() as u128, count);
+            super::super::proof::WALKED.with(std::cell::Cell::get)
+        };
+        let (once, twice) = (walk(40), walk(80));
+        assert!(
+            twice <= 2 * once,
+            "40 notes and routes: {once} places; 80: {twice}"
+        );
+    }
 
     #[test]
     fn an_older_manifest_is_converted_once_and_no_other_file_changes() {
@@ -151,12 +197,12 @@ mod tests {
         assert_eq!(manifest.routes["item:1:8"].sources, ["item:1:8"]);
         // The record is as it was.
         assert_eq!(manifest.moves["item:1:8"].owed, [Uuid::from_u128(8)]);
+        // The whole trees: only the manifest changed, and no file came or went.
         let after = tree(campaign.path());
-        let changed: Vec<&String> = after
-            .keys()
-            .filter(|path| before.get(*path) != after.get(*path))
-            .collect();
-        assert_eq!(changed, [MANIFEST], "no other file changed");
+        let mut expected = before.clone();
+        expected.insert(MANIFEST.to_owned(), after[MANIFEST].clone());
+        assert_ne!(before[MANIFEST], after[MANIFEST]);
+        assert_eq!(after, expected, "no other file changed");
         // Once: the file is of the current form now, and a second read changes nothing.
         let text = fs::read_to_string(campaign.path().join(MANIFEST)).unwrap();
         assert!(text.contains("splat_import_form: 2"), "{text}");
