@@ -1379,21 +1379,21 @@ impl ContentIndex {
             &self.session_names,
             |target| if missing(target) { MISSING } else { NOTE },
         );
-        // Each link's place in `linked`, and the shift (bytes added) of the links before it.
+        // Each link's place in `linked`, and the shift (bytes added) of it and the links before.
         let mut places = Vec::with_capacity(links.len());
         let mut shift = 0_isize;
         for (source, len) in &links {
             let start = source.start.saturating_add_signed(shift);
-            places.push((start..start + len, shift));
             shift += *len as isize - source.len() as isize;
+            places.push((start..start + len, shift));
         }
         // A destination written in the note itself lies outside every link's place, so its
         // bytes are the source's, shifted by the links before it.
         let mut output = String::with_capacity(linked.len());
         let mut replaced = links.clone();
-        let (mut copied, mut from) = (0, 0);
-        while let Some(found) = linked[from..].find(NOTE).map(|at| at + from) {
-            from = found + NOTE.len();
+        let (mut copied, mut scan) = (0, 0);
+        while let Some(found) = linked[scan..].find(NOTE).map(|at| at + scan) {
+            scan = found + NOTE.len();
             let before = places.partition_point(|(place, _)| place.end <= found);
             if places
                 .get(before)
@@ -1404,16 +1404,13 @@ impl ContentIndex {
             let end = linked[found..]
                 .find('>')
                 .map_or(linked.len(), |end| found + end);
-            if !missing(&linked[from..end]) {
+            if !missing(&linked[scan..end]) {
                 continue;
             }
             output.push_str(&linked[copied..found]);
             output.push_str(MISSING);
-            copied = from;
-            let shift = match before {
-                0 => 0,
-                n => places[n - 1].1 + links[n - 1].1 as isize - links[n - 1].0.len() as isize,
-            };
+            copied = scan;
+            let shift = before.checked_sub(1).map_or(0, |last| places[last].1);
             let at = found.saturating_add_signed(-shift);
             replaced.push((at..at + NOTE.len(), MISSING.len()));
         }
