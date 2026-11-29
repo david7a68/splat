@@ -630,6 +630,28 @@ fn floor_boundary(text: &str, at: usize) -> usize {
     at
 }
 
+/// One change of the words: bytes `at..at + old` became `new` bytes.
+#[derive(Clone, Copy, Debug)]
+struct Change {
+    at: usize,
+    old: usize,
+    new: usize,
+}
+
+impl Change {
+    /// Byte `byte` of the words before the change, in the words after it: kept before the
+    /// change, moved with the words after it, and at the change's end when inside it.
+    fn moved(self, byte: usize) -> usize {
+        if byte <= self.at {
+            byte
+        } else if byte >= self.at + self.old {
+            byte - self.old + self.new
+        } else {
+            self.at + self.new
+        }
+    }
+}
+
 /// How many times the note's words changed, and in which load of them: anything kept from one
 /// event to a later one carries it (`Stamped`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -655,9 +677,8 @@ pub struct NoteModel {
     revision: Revision,
     /// The load of the words this history belongs to (`load`).
     load: u64,
-    /// The last change of the words: the revision it made, and the bytes `at..at + old` that
-    /// became `new` bytes (`carry`).
-    last_change: Option<(Revision, usize, usize, usize)>,
+    /// The last change of the words, and the revision it made (`carry`).
+    last_change: Option<(Revision, Change)>,
 }
 
 impl NoteModel {
@@ -771,24 +792,11 @@ impl NoteModel {
         if kept.revision == self.revision {
             return Some(self.byte(kept.value).0);
         }
-        let (made, at, old, new) = self.last_change?;
+        let (made, change) = self.last_change?;
         if made != self.revision || kept.revision.0 + 1 != made.0 {
             return None;
         }
-        let byte = kept.value;
-        let moved = if byte <= at {
-            byte
-        } else if byte >= at + old {
-            byte - old + new
-        } else {
-            at + new
-        };
-        Some(self.byte(moved).0)
-    }
-
-    /// Note the change just made (`carry`).
-    fn changed(&mut self, at: usize, old: usize, new: usize) {
-        self.last_change = Some((self.revision, at, old, new));
+        Some(self.byte(change.moved(kept.value)).0)
     }
 
     /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
@@ -811,10 +819,7 @@ impl NoteModel {
 
     /// The bytes `range` (clipped, `byte`), the caret at its start when `reversed`.
     pub fn select(&self, range: Range<usize>, reversed: bool) -> Selection {
-        let (start, end) = (self.byte(range.start), self.byte(range.end));
-        let (start, end) = (start.min(end), start.max(end));
-        let (anchor, head) = if reversed { (end, start) } else { (start, end) };
-        Selection { anchor, head }
+        self.clip(Selection::of(range, reversed))
     }
 
     /// A selection from before a change of the words, clipped into them.
@@ -881,7 +886,14 @@ impl NoteModel {
         self.source
             .replace_range(at..at + old_part.len(), &new_part);
         self.resplit();
-        self.changed(at, old_part.len(), new_part.len());
+        self.last_change = Some((
+            self.revision,
+            Change {
+                at,
+                old: old_part.len(),
+                new: new_part.len(),
+            },
+        ));
         let end = NoteByte(seat.start.0 + text.len());
         let after = self.clip(Seat { end, ..seat }.selection(selection));
         self.go(ModeMove::Track(after, end));
@@ -928,17 +940,12 @@ impl NoteModel {
         let old_part = self.source[prefix..self.source.len() - suffix].to_owned();
         let new_part = words[prefix..words.len() - suffix].to_owned();
         let before = self.selection();
-        let moved = |byte: NoteByte| {
-            let byte = byte.0;
-            let end = at + old_part.len();
-            NoteByte(if byte <= at {
-                byte
-            } else if byte >= end {
-                byte - end + at + new_part.len()
-            } else {
-                at + new_part.len()
-            })
+        let change = Change {
+            at,
+            old: old_part.len(),
+            new: new_part.len(),
         };
+        let moved = |byte: NoteByte| NoteByte(change.moved(byte.0));
         self.source = words.to_owned();
         self.resplit();
         let after = match after {
