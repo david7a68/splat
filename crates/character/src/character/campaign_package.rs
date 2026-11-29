@@ -1307,17 +1307,18 @@ fn check_with(
     }
     // A failed apply or an outside change can leave a note that no route knows.
     let mut seen = BTreeSet::new();
+    let routed: BTreeSet<Uuid> = manifest.routes.values().map(|route| route.id).collect();
     for note in notes.entries().iter().filter(|entry| {
-        let unused = match notes.about(entry.id) {
-            Ok(about) => matches!(about.unused(), Ok(true)),
-            Err(_) => notes.users_seen(entry.id).is_empty(),
-        };
+        // The folder first: no question is asked of a note outside the campaign package.
         in_folder(&entry.path)
             && !is_manifest(entry)
-            && unused
-            && !manifest.routes.values().any(|route| route.id == entry.id)
+            && !routed.contains(&entry.id)
             && !busy.ids.contains(&entry.id)
             && !busy.notes.contains(&entry.path)
+            && match notes.about(entry.id) {
+                Ok(about) => matches!(about.unused(), Ok(true)),
+                Err(_) => notes.users_seen(entry.id).is_empty(),
+            }
     }) {
         if !seen.insert(note.id) {
             continue;
@@ -1408,10 +1409,9 @@ fn several_in_package(shared: &Shared, found: &SharedEntry) -> Option<String> {
 fn no_saved_data(name: &str) -> String {
     format!("{name} has no saved D&D Beyond data. Read the sheet first.")
 }
-/// The one note with this id, and why it is not one when several notes have it.
-fn one_note(entries: &[Entry], id: Uuid) -> (Option<&Entry>, Option<String>) {
-    let found: Vec<&Entry> = entries.iter().filter(|entry| entry.id == id).collect();
-    let several = (found.len() > 1).then(|| {
+/// Why the notes read with one id are not one note, when there are several.
+fn several_notes(found: &[&Entry]) -> Option<String> {
+    (found.len() > 1).then(|| {
         format!(
             "{} notes have this identity: {}. Keep one.",
             found.len(),
@@ -1421,8 +1421,7 @@ fn one_note(entries: &[Entry], id: Uuid) -> (Option<&Entry>, Option<String>) {
                 .collect::<Vec<_>>()
                 .join(", ")
         )
-    });
-    (found.first().copied(), several)
+    })
 }
 /// The holding files under the campaign package, by path inside the campaign.
 fn holding_files(campaign: &Path) -> Vec<String> {
@@ -2574,6 +2573,11 @@ mod proof {
         entries: Vec<Entry>,
         /// What each entry requires, by its place in `entries`, as far as it could be read.
         required: Vec<Vec<Uuid>>,
+        /// The places of the entries with each id, made once by the read.
+        by_id: BTreeMap<Uuid, Vec<usize>>,
+        /// The places of the entries that require each id (the reverse of `required`), made once
+        /// by the read, so that no question walks every note.
+        users: BTreeMap<Uuid, Vec<usize>>,
         /// Each file that could not be parsed: its path, and its raw text in lower case (None when
         /// even the text cannot be read: it may hold any id).
         unreadable: Vec<(String, Option<String>)>,
@@ -2604,11 +2608,21 @@ mod proof {
             }
         }
     }
+    #[cfg(test)]
+    thread_local! {
+        /// How many entry places the reads and the questions of `Notes` walked (tests).
+        pub(super) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    fn walked(places: usize) {
+        #[cfg(test)]
+        WALKED.with(|count| count.set(count.get() + places));
+        let _ = places;
+    }
     impl Notes {
         pub(super) fn read(campaign: &Path) -> Result<Self, String> {
             let (entries, errors) = crate::content::read_directory(campaign)?;
             let mut references = None;
-            let required = entries
+            let required: Vec<Vec<Uuid>> = entries
                 .iter()
                 .map(|entry| match crate::content::required_references(entry) {
                     Ok(references) => references
@@ -2634,9 +2648,23 @@ mod proof {
                     .map(|text| text.to_lowercase());
                 unreadable.push((error.path, text));
             }
+            let mut by_id: BTreeMap<Uuid, Vec<usize>> = BTreeMap::new();
+            let mut users: BTreeMap<Uuid, Vec<usize>> = BTreeMap::new();
+            walked(entries.len());
+            for (at, (entry, required)) in entries.iter().zip(&required).enumerate() {
+                by_id.entry(entry.id).or_default().push(at);
+                for id in required {
+                    let list = users.entry(*id).or_default();
+                    if list.last() != Some(&at) {
+                        list.push(at);
+                    }
+                }
+            }
             Ok(Self {
                 entries,
                 required,
+                by_id,
+                users,
                 unreadable,
                 references,
             })
@@ -2647,29 +2675,32 @@ mod proof {
         }
         /// A note with this id that was read. None says nothing on its own: ask `about(id)`.
         pub(super) fn here(&self, id: Uuid) -> Option<&Entry> {
-            self.entries.iter().find(|entry| entry.id == id)
+            self.with_id(id).next()
+        }
+        fn with_id(&self, id: Uuid) -> impl Iterator<Item = &Entry> {
+            self.by_id
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .map(|at| &self.entries[*at])
         }
         /// The first note read with this id, and why it is not one note when more were read.
         pub(super) fn seen_one(&self, id: Uuid) -> (Option<&Entry>, Option<String>) {
-            one_note(&self.entries, id)
+            let found: Vec<&Entry> = self.with_id(id).collect();
+            (found.first().copied(), several_notes(&found))
         }
         /// The notes read that require this id. An empty list says nothing on its own.
         pub(super) fn users_seen(&self, id: Uuid) -> Vec<&Entry> {
-            self.entries
-                .iter()
-                .zip(&self.required)
-                .filter(|(_, required)| required.contains(&id))
-                .map(|(entry, _)| entry)
-                .collect()
+            let places = self.users.get(&id).map_or(&[][..], Vec::as_slice);
+            walked(places.len());
+            places.iter().map(|at| &self.entries[*at]).collect()
         }
         /// Whether this note, as read, requires one of these ids.
         pub(super) fn requires_any(&self, entry: &Entry, ids: &[Uuid]) -> bool {
-            self.entries
-                .iter()
-                .zip(&self.required)
-                .any(|(seen, required)| {
-                    std::ptr::eq(seen, entry) && required.iter().any(|id| ids.contains(id))
-                })
+            self.by_id.get(&entry.id).into_iter().flatten().any(|at| {
+                std::ptr::eq(&self.entries[*at], entry)
+                    && self.required[*at].iter().any(|id| ids.contains(id))
+            })
         }
         /// A note's references could not all be read (the check stops on it, as it always did).
         pub(super) fn reference_error(&self) -> Option<&str> {
@@ -4688,6 +4719,43 @@ mod tests {
             check(campaign.path(), &destinations, &records)
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    /// F5: the check walks each note's references once. Doubling the notes outside the
+    /// campaign package does not more than double the walk.
+    #[test]
+    fn the_check_walks_the_notes_once() {
+        let walk = |unrelated: usize| {
+            let campaign = tempfile::tempdir().unwrap();
+            let records = [with_words()];
+            records[0]
+                .save_campaign_copy_to(campaign.path(), &none())
+                .unwrap();
+            fs::create_dir_all(campaign.path().join("World")).unwrap();
+            for at in 0..unrelated {
+                fs::write(
+                    campaign.path().join(format!("World/Place {at}.md")),
+                    crate::content::formats::fixture(
+                        "Fixture.md",
+                        &format!(
+                            "splat_id: {}\nsplat_kind: rule\nsplat_name: Place {at}\nsplat_rule: {{}}\n",
+                            Uuid::from_u128(10_000 + at as u128)
+                        ),
+                        "",
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            }
+            proof::WALKED.with(|count| count.set(0));
+            check(campaign.path(), &none(), &records).unwrap();
+            proof::WALKED.with(std::cell::Cell::get)
+        };
+        let (once, twice) = (walk(100), walk(200));
+        assert!(
+            twice <= 2 * once,
+            "100 notes: {once} places; 200 notes: {twice}"
         );
     }
 
