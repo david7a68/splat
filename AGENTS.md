@@ -45,9 +45,10 @@ Use these to decide what a design must cover and what a review may ask for.
 | Sheets | 80 |
 | Library notes | 100,000 |
 
-A list that can reach hundreds of rows must cost nothing that grows with it on a frame where nothing
-changed. A list that stays small (packages, the rows of one review, the creatures in one fight) needs no
-such care, and no test for it.
+With n the count of a kind: a frame where nothing changed costs O(1) in n. A scroll, or a change to one
+row, costs O(rows on screen). A load, a search or a sort may cost O(n log n), once at the change and never
+on each frame. Nothing costs O(n²). A list that stays small (packages, the rows of one review, the
+creatures in one fight) is exempt, and needs no test for it.
 
 - **Archives are spare copies, not data.** A `.splat-archive` file may be deleted at any time, by the DM or
   by a clean-up. Nothing depends on one being there, and no design has to scale with their number.
