@@ -2923,6 +2923,38 @@ mod tests {
             "its save dropped the reference"
         );
         fs::remove_dir_all(&blocked).unwrap();
+
+        // R18: an intact note of another id stands at the move's future local path. The dry
+        // run refuses the move, and Apply writes nothing.
+        let campaign = tempfile::tempdir().unwrap();
+        let records = [with_words()];
+        records[0]
+            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        let proposals = check(campaign.path(), &none(), &records).unwrap();
+        let future = campaign.path().join(note_path_for(
+            "item",
+            "Wand",
+            campaign_entry_id(CAMPAIGN, IDENTITY),
+        ));
+        fs::create_dir_all(future.parent().unwrap()).unwrap();
+        fs::write(
+            &future,
+            super::super::campaign::stamped(
+                &package_note("", "Words of a different wand.")
+                    .replace(&WAND.to_string(), &Uuid::from_u128(78).to_string()),
+                super::super::campaign::PERSONAL_NOTES,
+            ),
+        )
+        .unwrap();
+        let (before, shared_before) = (tree(campaign.path()), tree(shared.path()));
+        let applied = apply(campaign.path(), &none(), &records, &proposals);
+        assert!(
+            matches!(&outcomes(&applied, &proposals)[0], Outcome::NotDone { reason, added: None, .. } if reason.starts_with("Example: ")),
+            "{applied:?}"
+        );
+        assert_eq!(tree(campaign.path()), before, "nothing written");
+        assert_eq!(tree(shared.path()), shared_before, "nothing written");
     }
 
     /// Whether the sheet's file requires this id, by its parsed references.

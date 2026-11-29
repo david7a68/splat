@@ -290,11 +290,12 @@ impl EntitySnapshot {
                 );
             }
             // A file that Splat cannot read is this note's generated copy only when its
-            // properties name this note. Any other one is the DM's, whatever its checksum.
+            // properties name this note. Any other one is the DM's, whatever its checksum. So
+            // is a note of another id at this path, also when it parses: it is not overwritten.
             let foreign = occupant != note_id(markdown)
-                && previous
-                    .as_deref()
-                    .is_some_and(|text| Entry::parse("note.md", text).is_err());
+                && previous.as_deref().is_some_and(|text| {
+                    occupant.is_some() || Entry::parse("note.md", text).is_err()
+                });
             let edited = foreign || copy.as_ref().is_some_and(|copy| !copy.intact);
             if edited && on_edits == OnEdits::Stop {
                 return Err(conflict(&path));
@@ -974,6 +975,35 @@ mod tests {
             assert!(fs::read_to_string(path).unwrap().starts_with(markdown));
         }
         record.save_campaign_copy(root.path()).unwrap();
+        // R18: an intact note of another id at a dependency's path is not overwritten by a
+        // save; Replace archives its bytes before it writes.
+        let (path, _) = &notes[0];
+        let other = stamped(
+            &crate::content::formats::fixture(
+                "Other.md",
+                &format!(
+                    "splat_id: {}\nsplat_kind: rule\nsplat_name: Other rule\nsplat_rule: {{}}\n",
+                    uuid::Uuid::from_u128(77)
+                ),
+                "\nAnother rule.\n",
+            )
+            .unwrap(),
+            PERSONAL_NOTES,
+        );
+        assert!(parts(&other).intact);
+        fs::write(path, &other).unwrap();
+        assert_eq!(
+            record.save_campaign_copy(root.path()),
+            Err(CampaignCopyError::Conflict(path.clone()))
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), other);
+        let archived = record.overwrite_campaign_copy(root.path()).unwrap();
+        let archive = archived
+            .iter()
+            .find(|archive| archive.starts_with(path.parent().unwrap()))
+            .unwrap();
+        assert_eq!(fs::read_to_string(archive).unwrap(), other);
+        assert!(fs::read_to_string(path).unwrap().starts_with(&notes[0].1));
     }
     #[test]
     fn overwrite_that_fails_its_checks_changes_nothing() {
