@@ -174,6 +174,24 @@ impl EntitySnapshot {
             .into()),
         }
     }
+    /// Every path inside the campaign at which this sheet's file can be, as the save looks for
+    /// it (`current_campaign_path`): the path its path record names, its legacy path, the path
+    /// its save would use, and that path with its id when another file holds it.
+    pub(super) fn sheet_paths(&self, campaign: &Path) -> Vec<String> {
+        let mut paths = sheet_paths_of(campaign, self.definition.splat_id);
+        let named = self.campaign_path(campaign);
+        let tagged = named.with_file_name(format!(
+            "{} {}.md",
+            named.file_stem().unwrap_or_default().to_string_lossy(),
+            &self.definition.splat_id.simple().to_string()[..8]
+        ));
+        for path in [named, tagged] {
+            if let Some(relative) = inside(campaign, &path) {
+                paths.push(relative);
+            }
+        }
+        paths
+    }
     fn path_record(&self, campaign: &Path) -> PathBuf {
         campaign
             .join("Characters/D&D Beyond")
@@ -461,6 +479,36 @@ struct Plan {
     staged: Vec<Note>,
     formers: Vec<Former>,
     character_path: PathBuf,
+}
+
+/// The paths of a sheet that its id alone gives: the path its path record names, and its
+/// legacy path. (`EntitySnapshot::sheet_paths` adds those its name gives.)
+pub(super) fn sheet_paths_of(campaign: &Path, id: uuid::Uuid) -> Vec<String> {
+    let root = campaign.join("Characters/D&D Beyond");
+    let mut paths = Vec::new();
+    if let Ok(relative) = fs::read_to_string(root.join(format!(".splat-path-{id}"))) {
+        let relative = Path::new(relative.trim());
+        if relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+            && let Some(relative) = inside(campaign, &campaign.join(relative))
+        {
+            paths.push(relative);
+        }
+    }
+    paths.extend(inside(campaign, &root.join(format!("{id}.md"))));
+    paths
+}
+/// A path inside the campaign, as the content reader writes one: relative, with `/`.
+fn inside(campaign: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(campaign).ok()?;
+    Some(
+        relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
 }
 
 fn retire_plan(
