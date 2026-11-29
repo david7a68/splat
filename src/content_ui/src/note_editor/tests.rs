@@ -443,6 +443,9 @@ fn widen_then_settle() {
     // A word move reaches past the blank run to the next words.
     assert!(model.widen_to_words(Toward::End));
     assert_eq!(model.view().unwrap().text, "One.\nTwo.\n\nThree.");
+    // The last newline leaves an empty blank run after the last words.
+    assert!(model.widen_to_words(Toward::End));
+    assert_eq!(model.view().unwrap().text, source);
     assert!(!model.widen_to_words(Toward::End), "nothing after the last");
 }
 

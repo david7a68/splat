@@ -875,9 +875,8 @@ fn opening_a_block_moves_nothing_else() {
     );
 }
 
-/// The model's segments and the Reader's written blocks are one truth: every segment's first
-/// line starts a drawn block, every drawn block starts on a segment's first line or inside a
-/// segment that no other drawn block starts on, and a blank run is a segment of its own.
+/// The model's segments and the Reader's written blocks are one truth: every segment starts a
+/// drawn block, every drawn block starts a segment, and they agree on which are blank runs.
 #[test]
 fn segments_and_reader_blocks_start_on_the_same_lines() {
     let mut shell = Shell::new("gpui-note-editor-truth", Seed::Campaign);
@@ -900,6 +899,13 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
         }
         for (at, blank) in &starts {
             let segment = &segments[segment_at(*at)];
+            // The fixture has no list item that goes on after a nested one, the one case where
+            // the Reader starts a second part of a block inside a segment.
+            assert_eq!(
+                *at, segment.text.start,
+                "the Reader's block at {at} starts a segment, not inside {:?}",
+                &form[segment.text.clone()]
+            );
             assert_eq!(
                 *blank,
                 segment.kind == BlockKind::Blank,
