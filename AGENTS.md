@@ -30,6 +30,62 @@ to them, and to no stricter bar.
   no recovery); two people in one campaign at the same time; a file made to mislead Splat; a kill together
   with an outside change. A review finding needs a path that one DM, an editor and a sync tool can take.
 
+## What Splat is built for
+
+Use these to decide what a design must cover and what a review may ask for.
+
+**Scale.** Design for a campaign of this size, and stay fast at it:
+
+| Kind | Count |
+| --- | ---: |
+| Sessions | 1,500 |
+| World notes | 20,000 |
+| Encounters and groups | 10,000 |
+| Timeline events | 30,000 |
+| Sheets | 80 |
+| Library notes | 100,000 |
+
+With n the count of a kind: a frame where nothing changed costs O(1) in n. A scroll, or a change to one
+row, costs O(rows on screen). A search costs less than O(n): it reads an index, not every note, and the
+index follows a change in O(changed notes). A load or a sort may cost O(n log n), once at the change and
+never on each frame. Nothing costs O(n²). A list that stays small (packages, the rows of one review, the
+creatures in one fight) is exempt, and needs no test for it.
+
+- **Archives are spare copies, not data.** A `.splat-archive` file may be deleted at any time, by the DM or
+  by a clean-up. Nothing depends on one being there, and no design has to scale with their number.
+- **Input.** English first. Text in other scripts through an input method comes second: composed text lands
+  where the DM composed it and is saved, and nothing more is required.
+- **Screen.** One window for now; more will come, so keep a window's state out of process-wide state. Mouse
+  and keyboard. A window is half or all of a 1080p or a 4K screen: 960 × 1080 px at the smallest.
+- **Keyboard.** The more often the DM touches a surface during play, the more it needs: on the run page,
+  Lookup and the note editor, every action has a key path and the common ones a shortcut. Everywhere else
+  each control is reached by Tab and acts on Enter or Space, or by the keys its context gives (arrows in a
+  list or a menu). A control that only the mouse reaches is a gap: name it in the PR.
+- **No earlier app is a reference.** Splat was once drawn with egui. That is history, not a bar. Say what a
+  missing feature is by what the DM needs, and write no name, comment, test or doc that points at egui.
+- **Undo.** In a text field, Ctrl+Z and Ctrl+Shift+Z step through that field's own edits while it is open;
+  a write by the app into the field ends that history. An action on an object (delete, move, apply,
+  discard) leaves a result with Undo: one per object, for its last action, until the next action on it, a
+  change of its files, or the end of the session. Undo puts back the exact bytes, and refuses with its
+  reason when a file changed since. An action that has no Undo asks before it acts.
+
+## Saved formats
+
+**Setting: `advance once`.** The owner changes this line; the other value is `keep reading`.
+
+- `advance once`: a change to a saved format (a note's fields, `Package.md`, a run file, the UI state)
+  converts the existing campaigns one time, and the code reads the new form only. Say in the PR how a
+  campaign gets converted.
+- `keep reading`: every form that was on `main` stays readable. A change adds reading code for the old form
+  and a test with an old file.
+
+## Fix a fault so it cannot come back
+
+In this order: change the structure so the fault cannot be written (one owner, one path, one function); else
+make it a type (a value that only the right code can make); else ban it at compile time (Clippy, the design
+lint); a test for the one case comes last. Give an object that has modes an explicit state machine: one
+enum for its states and one function for its moves, in place of flags that can disagree.
+
 ## Choose code checks
 
 1. Start with the diff that will merge. Code checks apply to changes that can affect a build, program,
