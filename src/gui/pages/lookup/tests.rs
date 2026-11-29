@@ -36,7 +36,7 @@ fn search_open_and_back() {
     )));
     assert!(shell.read(|root| root.app.lookup.results_shown()));
     shell.capture("run-lookup__02-reading-spell-beside-run__1200x800");
-    // A scroll over the entry closes the list: the DM is reading it (egui did so).
+    // A scroll over the entry closes the list: the DM is reading it.
     let entry = shell
         .texts()
         .into_iter()
@@ -111,9 +111,8 @@ fn search_open_and_back() {
 #[test]
 fn escape_in_the_field_closes() {
     let mut shell = Shell::new("lookup-escape", Seed::Campaign);
-    // At its narrowest, Lookup's result rows shorten their details by whole words (egui's
-    // `fitted_detail`), never inside a word.
-    // Long names leave little room for their details.
+    // At its narrowest, Lookup's result rows shorten their details by whole words, never inside a
+    // word. Long names leave little room for their details.
     let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
     for name in [
         "Firelit Watchkeeper of the Gates",
@@ -503,8 +502,7 @@ fn npc_in_lookup() {
         "Undo takes the change back"
     );
     // Ctrl+S goes to the edit form whose fields have the keyboard, Lookup's before the page's
-    // (egui: `main:src/world/edit.rs:1301`, Lookup drawn first). The World page edits the Watch
-    // House, Lookup edits Rook; each has typed words.
+    // The World page edits the Watch House, Lookup edits Rook; each has typed words.
     shell.press("escape");
     shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
     shell.click(&format!("id:world-note-{}", place.as_u128() as u64));
@@ -559,10 +557,10 @@ fn entry_name(root: &crate::gui::SplatRoot) -> Option<String> {
         .and_then(|index| index.items.get(at).map(|item| item.entry.name.clone()))
 }
 
-/// egui's FD6 (`result_detail_shortens_by_whole_parts`): a result row shortens by whole parts.
-/// The kind goes first, then the parts after the fault. The file stays whole while the fault
-/// shortens to whole words and then to its mark; the file is cut last. No cut is inside a word
-/// or ends on a separator before `…`. The measure here is one unit a character.
+/// FD6: a result row shortens by whole parts. The kind goes first, then the parts after the fault.
+/// The file stays whole while the fault shortens to whole words and then to its mark; the file is
+/// cut last. No cut is inside a word or ends on a separator before `…`. The measure here is one
+/// unit a character.
 #[test]
 fn result_detail_shortens_by_whole_parts() {
     use super::panel::fitted_detail;

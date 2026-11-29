@@ -240,13 +240,12 @@ pub(super) fn render(
 /// The separator between a result row's name and the parts of its detail.
 const DETAIL_SEPARATOR: &str = " · ";
 
-/// A result row's detail, shortened by whole parts to fit after the separator (egui's
-/// `fitted_detail`); `fits` says whether words fit once the separator leads them. A fault part
-/// starts with the warning or error mark. The kind and other parts before the fault go first,
-/// from the nearest, then the parts after it. The file, which tells duplicate rows apart, stays
-/// whole while the fault shortens to whole words and then to its mark; only then is the file
-/// cut. No cut is inside a word, and a cut ends with `…`, never on a separator. With no room for
-/// a word, the row shows no detail.
+/// A result row's detail, shortened by whole parts to fit after the separator; `fits` says whether
+/// words fit once the separator leads them. A fault part starts with the warning or error mark. The
+/// kind and other parts before the fault go first, from the nearest, then the parts after it. The
+/// file, which tells duplicate rows apart, stays whole while the fault shortens to whole words and
+/// then to its mark; only then is the file cut. No cut is inside a word, and a cut ends with `…`,
+/// never on a separator. With no room for a word, the row shows no detail.
 pub(crate) fn fitted_detail(detail: &str, fits: &dyn Fn(&str) -> bool) -> String {
     // The longest whole-word cut of `text` that fits once `around` places it in the row.
     let whole_words = |text: &str, around: &dyn Fn(&str) -> String| {

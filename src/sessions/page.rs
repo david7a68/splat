@@ -6056,10 +6056,9 @@ mod tests {
         assert!(sessions.form.is_none(), "back in A, the form is not B's");
     }
 
-    /// A folder move's result is its campaign's (ported from egui's
-    /// `a_folder_move_result_is_its_campaigns_over_a_switch_and_a_lost_folder`, on the block's
-    /// plain lines): A → B → A shows each campaign its own result; a lost folder of A ends A's
-    /// result alone and says why; the folder back, the ended result stays ended.
+    /// A folder move's result is its campaign's (on the block's plain lines): A → B → A shows each
+    /// campaign its own result; a lost folder of A ends A's result alone and says why; the folder
+    /// back, the ended result stays ended.
     #[test]
     fn a_folder_move_result_is_its_campaigns_over_a_switch_and_a_lost_folder() {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];

@@ -27,8 +27,8 @@ fn name_words(glance: &Glance, initial: bool) -> String {
     }
 }
 
-/// The maximum's slot in the HP readout, measured as egui measured it: three digits at least,
-/// or the `/max` words when they are wider.
+/// The maximum's slot in the HP readout: three digits at least, or the `/max` words when they are
+/// wider.
 fn max_slot(window: &Window, glance: &Glance) -> Pixels {
     let max = known(glance.max_hp);
     kit::measure::width(window, Type::Small, &"0".repeat(3.max(max.len()))).max(

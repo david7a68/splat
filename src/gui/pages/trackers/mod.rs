@@ -100,8 +100,7 @@ impl Hold {
     }
 
     /// With no hold, the blank room is only what the view's place still needs: the part of the
-    /// scroll past the content (egui `hold_place` worked it out again each draw). A view the DM
-    /// scrolled back up loses the room it no longer shows.
+    /// scroll past the content. A view the DM scrolled back up loses the room it no longer shows.
     fn fit_room(&self, scroll: &ScrollHandle) {
         let room = self.room.get();
         if room <= px(0.0) || self.held.borrow().is_some() {
@@ -276,7 +275,7 @@ pub(crate) fn render_view(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let back = root.app.lookup.trackers_hold_something().then(|| {
-        // Never an icon alone (egui: a quiet `Back` with its icon).
+        // Never an icon alone: a quiet `Back` with its icon.
         kit::Button::quiet("trackers-back", "Back")
             .icon(icons::HISTORY_BACK)
             .density(Density::Read)

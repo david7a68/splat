@@ -260,7 +260,7 @@ fn add_section(
 /// The add form (and the import form, for the remote campaign it adds): the name, the folder
 /// with Browse… and Add campaign on its line, the folder's help, then a kept line with Cancel,
 /// the folder Splat will create and the reason Add waits. While a campaign change is blocked
-/// (`locked`), Add waits with that reason, as egui's `design::locked` list did.
+/// (`locked`), Add waits with that reason.
 pub(crate) fn add_form(
     root: &mut SplatRoot,
     primary: bool,
@@ -584,7 +584,7 @@ fn import(
     }
     let refreshing = root.app.dndbeyond.refreshing();
     let refresh_session = session.clone();
-    // At its words' width, as egui's action was: the section's column would stretch it.
+    // At its words' width: the section's column would stretch it.
     section = section.child(
         div().flex().flex_row().child(
             Button::secondary("ddb-refresh", "Refresh from D&D Beyond")

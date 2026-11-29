@@ -31,10 +31,10 @@ fn first_day(shell: &mut Shell) {
     shell.settle();
 }
 
-/// The session-notes scenario's Timeline steps, as egui's made them: a session's plan adds a
-/// Long rest (linked in the note), a Travel and a Major event; on the Timeline a Day named
-/// Harvest Eve starts the timeline, and the rest is renamed and placed. Then the Rests filter,
-/// and the rest removed while the note still links to it.
+/// The session-notes scenario's Timeline steps: a session's plan adds a Long rest (linked in the
+/// note), a Travel and a Major event; on the Timeline a Day named Harvest Eve starts the timeline,
+/// and the rest is renamed and placed. Then the Rests filter, and the rest removed while the note
+/// still links to it.
 #[test]
 fn session_notes_timeline_steps() {
     let mut shell = Shell::new("session-notes", Seed::Campaign);
@@ -44,8 +44,8 @@ fn session_notes_timeline_steps() {
     shell.click("New session");
     shell.type_text("Ash on the Road");
     shell.click("Create session");
-    // As egui's scenario (step 06): the session's processing has finished before the Timeline
-    // steps, so the rail says `Processed` on every page.
+    // Step 06: the session's processing has finished before the Timeline steps, so the rail says
+    // `Processed` on every page.
     shell.update(|root, _, cx| {
         root.app.sessions.simulate_job_finished();
         cx.notify();
@@ -422,8 +422,7 @@ fn a_journeys_checks() {
             .is_some_and(|index| !index.loot_sources().tables.is_empty())),
         "the road's table is read"
     );
-    // As egui's scenario: the journey is the session's, added in its plan after a Day, then
-    // opened on Timeline.
+    // The journey is the session's, added in its plan after a Day, then opened on Timeline.
     shell.click("Session");
     shell.click("New session");
     shell.type_text("The Crossing");
@@ -822,7 +821,7 @@ fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
                 title(&mut shell).max(back)
             };
             let at = gpui::point(window.width / 2.0, (top.min(footer) + footer) / 2.0);
-            // 20 px steps, as egui's: the app multiplies a touchpad's scroll by the DM's speed
+            // 20 px steps: the app multiplies a touchpad's scroll by the DM's speed
             // (`gui::touchpad`), so the step is asked for over that factor.
             let step = px(20.0 / factor);
             let by = if kind(&mut shell).top() < title(&mut shell).max(back) {

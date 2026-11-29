@@ -3574,11 +3574,11 @@ mod tests {
         assert!(!note.exists(), "nothing was written");
     }
 
-    /// Review 2 of PR 347 (P2-2), from the egui editor test: an encounter's group changes
-    /// outside Splat while it has a member result, and another group of the encounter has its
-    /// own. `Reload and lose my draft` reads the group again (`*self = GroupDraft::open(…)`):
-    /// its old result ends at the next `poll`; the other group's result stays. Twenty rounds
-    /// leave no entry behind: the store holds the kept group's one result and nothing else.
+    /// Review 2 of PR 347 (P2-2): an encounter's group changes outside Splat while it has a member
+    /// result, and another group of the encounter has its own. `Reload and lose my draft` reads the
+    /// group again (`*self = GroupDraft::open(…)`): its old result ends at the next `poll`; the
+    /// other group's result stays. Twenty rounds leave no entry behind: the store holds the kept
+    /// group's one result and nothing else.
     #[test]
     fn a_group_read_again_from_disk_ends_its_old_member_result() {
         let dir = tempfile::tempdir().unwrap();

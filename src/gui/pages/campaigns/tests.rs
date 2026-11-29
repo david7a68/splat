@@ -60,9 +60,8 @@ fn packages_choose_and_discard() {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    // The package list's splitter (`kit::EdgeColumn`, as egui's `campaign_modules` column): a
-    // drag moves its edge and the width is saved under its id; a new start draws it there; Home
-    // gives the natural width back.
+    // The package list's splitter (`kit::EdgeColumn`): a drag moves its edge and the width is saved
+    // under its id; a new start draws it there; Home gives the natural width back.
     let saved = |shell: &mut Shell| {
         shell.read(|root| {
             root.remembered
@@ -202,7 +201,7 @@ fn packages_choose_and_discard() {
     let saved = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns));
     assert_eq!(saved[0].checked, !checked, "Ctrl+S saved the choice");
     // A Campaign.md flag (a rule choice that is not a rule) opens the issue list as it comes,
-    // with its way to fix it (egui's `default_open`).
+    // with its way to fix it.
     let manifest = shell.read(|root| {
         root.app
             .campaigns
@@ -228,7 +227,7 @@ fn packages_choose_and_discard() {
         crate::gui::kit::probe::names()
     );
     // Review finding 6: the DM closes the flagged list; a second flag (a new count) keeps it
-    // closed, as egui kept the choice while Campaign.md had flags.
+    // closed while Campaign.md has flags.
     let heading = shell.update(|root, _, _| {
         let active = root.app.campaigns.active_campaign().expect("a campaign");
         root.app
@@ -522,10 +521,10 @@ fn generated_note(path: &str, id: uuid::Uuid, name: &str, notes: &str) -> String
     format!("{generated}\n<!-- splat-generated-sha256:{hash} -->\n{notes}")
 }
 
-/// The campaign package check (egui's `reconcile_section`; no egui capture): the changes to review
-/// under their heading, a box for each one that can apply and the reason for one that cannot, and
-/// `Apply N changes` with its refusals. Apply carries out the ticked change on the disk (the old
-/// note goes to its archive) and says so in the footer; the blocked change stays to review.
+/// The campaign package check: the changes to review under their heading, a box for each one that
+/// can apply and the reason for one that cannot, and `Apply N changes` with its refusals. Apply
+/// carries out the ticked change on the disk (the old note goes to its archive) and says so in the
+/// footer; the blocked change stays to review.
 #[test]
 fn packages_review_and_apply() {
     const OLD: &str = "Campaign Package/Items/Old Rod.md";
@@ -765,7 +764,7 @@ fn packages_review_and_apply() {
         shell.read(|root| root.app.campaign_content.review_detail()),
         Some("1 to review".to_owned())
     );
-    // egui's words for a successful Apply (egui-main campaign_content.rs:682).
+    // The words for a successful Apply.
     let words = footer(&mut shell);
     assert!(
         words

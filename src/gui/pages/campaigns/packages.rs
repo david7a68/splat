@@ -654,9 +654,9 @@ fn issues(
 }
 
 /// The package list, left; the chosen package's entries or `Needed by your entries`, right.
-/// The package list's column (egui's `Column::left("campaign_modules", 236.0, 180.0..=420.0)`):
-/// the DM drags its edge, and the width is kept with the other columns' (`kit::edge`), here and
-/// after a restart; Home on its splitter gives the natural width back.
+/// The package list's column (236 px at first, 180 to 420 px): the DM drags its edge, and the width
+/// is kept with the other columns' (`kit::edge`), here and after a restart; Home on its splitter
+/// gives the natural width back.
 pub(super) const MODULES_COLUMN: &str = "campaign_modules";
 
 fn modules_column() -> kit::EdgeColumn {

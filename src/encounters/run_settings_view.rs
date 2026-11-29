@@ -176,7 +176,7 @@ impl Encounters {
         let frame = design::outcome::PaneFrame::new();
         let mut messages = design::outcome::Messages::new();
         // The run files the folder change leaves, for the folder the fields hold now: the
-        // footer's warning says them and offers its two choices (egui's `run_settings`).
+        // footer's warning says them and offers its two choices.
         let form_left = self.snapshot.as_ref().map(|snapshot| {
             (
                 snapshot.options.folder.clone(),

@@ -133,7 +133,7 @@ pub(super) fn view(
             ),
         );
     }
-    // Room under the page tabs before the first heading, as egui had.
+    // Room under the page tabs before the first heading.
     let mut body = div().flex().flex_col().pt(M).pr(M).pb(L).children(sync);
     let live = root
         .app
@@ -276,8 +276,8 @@ thread_local! {
     static ROOM: std::cell::Cell<gpui::Pixels> = const { std::cell::Cell::new(px(0.0)) };
 }
 
-/// How many tiles go across `room` (egui's `tile_columns`): six, or three, or two, so a row
-/// breaks evenly and a lone tile never stands on a line of its own.
+/// How many tiles go across `room`: six, or three, or two, so a row breaks evenly and a lone tile
+/// never stands on a line of its own.
 fn tile_columns(room: gpui::Pixels) -> usize {
     [6, 3]
         .into_iter()
@@ -310,7 +310,7 @@ fn measured(content: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// A row of stat tiles that breaks evenly: six across, or three, or two (egui's `tiles`).
+/// A row of stat tiles that breaks evenly: six across, or three, or two.
 fn tiles(children: Vec<AnyElement>) -> AnyElement {
     let across = tile_columns(ROOM.with(std::cell::Cell::get));
     measured(
@@ -336,17 +336,17 @@ fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -
     .into_any_element()
 }
 
-/// Rows of items in columns (egui's `sheet_columns`): where six tiles fit, three columns two
-/// tiles wide; where three fit, a two-tile column and the rest; else two halves. The items fill
-/// each column in turn, top to bottom.
+/// Rows of items in columns: where six tiles fit, three columns two tiles wide; where three fit, a
+/// two-tile column and the rest; else two halves. The items fill each column in turn, top to
+/// bottom.
 pub(super) fn columns(items: Vec<AnyElement>) -> AnyElement {
     let spans: &[usize] = match tile_columns(ROOM.with(std::cell::Cell::get)) {
         6 => &[2, 2, 2],
         3 => &[2, 1],
         _ => &[1, 1],
     };
-    // One row per line, as egui's `sheet_columns`: a value that wraps pushes its whole line
-    // down, so the next line's cells stay level. Items still fill each column top to bottom.
+    // One row per line: a value that wraps pushes its whole line down, so the next line's cells
+    // stay level. Items still fill each column top to bottom.
     let rows = items.len().div_ceil(spans.len());
     let mut items: Vec<Option<AnyElement>> = items.into_iter().map(Some).collect();
     let lines = (0..rows).map(|line| {
@@ -1236,7 +1236,7 @@ fn tab_width(window: &mut Window, words: &str) -> gpui::Pixels {
 }
 
 /// How many of the sheet's pages keep a tab when `menu` (the menu button's words) takes room
-/// at the line's end in `room` (egui's `overflow_tabs`).
+/// at the line's end in `room`.
 fn tabs_that_fit(window: &mut Window, room: gpui::Pixels, menu: &str) -> usize {
     let mut used = tab_width(window, menu) + kit::text::width(window, Type::Body, icons::DOWN) + L;
     let mut count = 0;
@@ -1251,9 +1251,9 @@ fn tabs_that_fit(window: &mut Window, room: gpui::Pixels, menu: &str) -> usize {
     count
 }
 
-/// The sheet's pages keep one line (egui's `overflow_tabs`): the tabs that fit, then a quiet
-/// menu with the rest, named `More sheet pages`. While the chosen page is in the menu, the menu
-/// shows its name and the accent underline, so the chosen page always shows in the line.
+/// The sheet's pages keep one line: the tabs that fit, then a quiet menu with the rest, named `More
+/// sheet pages`. While the chosen page is in the menu, the menu shows its name and the accent
+/// underline, so the chosen page always shows in the line.
 fn page_tabs(
     page: usize,
     room: gpui::Pixels,

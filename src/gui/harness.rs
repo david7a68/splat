@@ -196,7 +196,7 @@ impl Shell {
     }
 
     /// Another window takes the focus, and the app's window gets it back: the DM came back from
-    /// Obsidian or a file manager (egui's `focus_window(false)`, then `focus_window(true)`).
+    /// Obsidian or a file manager.
     pub(crate) fn focus_window_again(&mut self) {
         struct Away;
         impl gpui::Render for Away {
@@ -669,8 +669,7 @@ impl Shell {
     ///
     /// It does not hold the draw back: GPUI's test mode draws a dirty window when an event's
     /// effects end, so a frame can come between the last letter and the key. A field that waits
-    /// for the next draw cannot be caught through this input (egui's one-frame case of issue 513
-    /// has no GPUI test).
+    /// for the next draw cannot be caught through this input.
     pub(crate) fn type_then_press_unsettled(&mut self, words: &str, keystrokes: &str) {
         let os = self.cx.update(|cx| cx.platform_info().os);
         let mut strokes: Vec<Keystroke> = words
@@ -731,9 +730,9 @@ impl Shell {
 
     /// Render the window and write it to `artifacts/screenshots/gpui/<name>.png`. Test builds
     /// save only when told to, so first the saves the autosave timer would make are made now
-    /// (the session note, the template, the Timeline; egui's driver saved before every capture
-    /// too): the capture shows what the DM sees once the timer has run, never a held "Saving…".
-    /// A failed write is not tried again: it waits for the DM's retry, as in the app.
+    /// (the session note, the template, the Timeline): the capture shows what the DM sees once the
+    /// timer has run, never a held "Saving…". A failed write is not tried again: it waits for the
+    /// DM's retry, as in the app.
     pub(crate) fn capture(&mut self, name: &str) -> PathBuf {
         self.update(|root, _, cx| {
             root.app.sessions.save_pending();

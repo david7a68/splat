@@ -39,7 +39,7 @@ type OnChange = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
 const MENU_WIDTH: gpui::Pixels = px(280.0);
 
 /// Each bar's open facts, in the order they opened, by the bar's id. They stay as the DM left
-/// them when the menu closes and opens again, as egui's menu memory kept them.
+/// them when the menu closes and opens again.
 #[derive(Default)]
 struct OpenFacts(std::collections::HashMap<ElementId, Vec<Facet>>);
 
@@ -133,9 +133,9 @@ impl RenderOnce for FilterBar {
         .name("Filter creatures");
         let menu = match &self.choices {
             Some(choices) => {
-                // Escape closes the last opened fact that the menu shows first, then the menu
-                // (egui's `menu_submenus`). A fact these creatures lack is not drawn: it keeps
-                // its state for a scope that has it.
+                // Escape closes the last opened fact that the menu shows first, then the menu. A
+                // fact these creatures lack is not drawn: it keeps its state for a scope that has
+                // it.
                 let bar = self.id.clone();
                 let shown: Vec<Facet> = choices.keys().copied().collect();
                 super::menu::on_inner_escape(

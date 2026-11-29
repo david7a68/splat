@@ -55,8 +55,8 @@ pub fn status(status: &Status) -> Div {
 }
 
 /// The status, its word underlined when it is a link's (`StatusLink`). It gives way to its
-/// parent's width (`min_w_0`), so a long word wraps at the parent's edge, as egui's did, and is
-/// never cut there (the rail's `Session folder not found`).
+/// parent's width (`min_w_0`), so a long word wraps at the parent's edge, and is never cut there
+/// (the rail's `Session folder not found`).
 fn status_line(status: &Status, underlined: bool) -> Div {
     div()
         .flex()

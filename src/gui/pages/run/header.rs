@@ -74,8 +74,8 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
-    // A name wider than the line beside the bare Undo shortens, as the dock's name does
-    // (egui); its words before it stay, and the whole words are its hover and name.
+    // A name wider than the line beside the bare Undo shortens, as the dock's name does; its words
+    // before it stay, and the whole words are its hover and name.
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
     let small = |words: &str| measure::width(window, Type::Small, words);
@@ -427,8 +427,8 @@ fn notice_line(
         .flex_1()
         .min_w_0()
         .overflow_hidden();
-    // The turn's reminders take only the room the notice, a sheet's changes and Undo leave
-    // (egui's rule): their whole words, else their count, else none. `Next: …` gives way.
+    // The turn's reminders take only the room the notice, a sheet's changes and Undo leave: their
+    // whole words, else their count, else none. `Next: …` gives way.
     let sheet = sheet_in_header(run, width, window);
     let sheet_room = sheet
         .as_ref()
@@ -500,8 +500,8 @@ fn notice_line(
                 ),
             );
         } else {
-            // A state notice stays whole on its line (egui's rule): the reminders give way to
-            // it, and Undo shortens first (`undo_room`).
+            // A state notice stays whole on its line: the reminders give way to it, and Undo
+            // shortens first (`undo_room`).
             left = left.child(kit::target(
                 div()
                     .id("run-sync-alert")

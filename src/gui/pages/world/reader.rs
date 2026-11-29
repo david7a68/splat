@@ -219,9 +219,7 @@ impl Jump {
 }
 
 /// Ctrl+S for Lookup's edit form, before the page's: the form takes the key while its Status
-/// or Text field has the keyboard, and saves when its Save would (egui: the form took the key
-/// when it could save and had the keyboard, and Lookup drew before the page,
-/// `main:src/world/edit.rs:1301`, `main:src/lib.rs:3057`). True when Lookup took the key.
+/// or Text field has the keyboard, and saves when its Save would. True when Lookup took the key.
 pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
     if !root.app.lookup.open {
         return false;
@@ -1455,7 +1453,7 @@ fn note_text(
         }
         column = column.child(
             // Each host's own id: a table's typed roll and result belong to the reader that
-            // asked (`roll_table::roll_state`), so Lookup never shows World's (egui: it did not).
+            // asked (`roll_table::roll_state`), so Lookup never shows World's.
             kit::markdown::Markdown::new(
                 (
                     match host {

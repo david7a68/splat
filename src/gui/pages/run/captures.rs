@@ -201,7 +201,7 @@ const PLAYER: &str = "Iselle Marrowind";
 const HERO: &str = "Brannoch Vale";
 
 /// The Library with the entry `name` of the campaign's package open from the package's list
-/// (egui's `open_local_package` and its row): the Library's read waited for on its result.
+/// (its row): the Library's read waited for on its result.
 fn library_entry(shell: &mut Shell, name: &str) {
     shell.update(|root, _, cx| root.show_page(Page::Library, cx));
     library_read(shell);
@@ -242,7 +242,7 @@ fn rolls_tiles(shell: &mut Shell) {
 fn run_rolls() {
     let mut shell = Shell::new("run-rolls", Seed::Campaign);
     rolls_tiles(&mut shell);
-    // A tile alone on its line takes the line, as egui's `tile_lines` did.
+    // A tile alone on its line takes the line.
     let bite = target_starting(&mut shell, "Bite");
     let width = shell.bounds(&bite).expect("the Bite tile").size.width;
     assert!(
@@ -279,14 +279,14 @@ fn run_rolls() {
     );
     shell.capture("run-rolls__03-attack-rolled__1200x800");
     shell.press("enter");
-    // As in the egui scenario: a second attack and its damage, then Escape stops the action.
+    // A second attack and its damage, then Escape stops the action.
     shell.click(TARGET);
     shell.press("enter");
     shell.press("escape");
     assert!(with_run(&mut shell, |run| run.armed.is_none()));
     shell.click(ATTACKER);
-    // Bite armed with advantage by a Shift+click on its tile (egui's tile menu, step 04, is
-    // not in the GPUI app: docs/design-system.md, Known gaps).
+    // Bite armed with advantage by a Shift+click on its tile (a tile has no mode menu yet:
+    // docs/design-system.md, Known gaps).
     let bite = target_starting(&mut shell, "Bite");
     let tile = shell.bounds(&bite).expect("the Bite tile");
     shell.click_at_with(
@@ -586,8 +586,8 @@ fn run_sync_states() {
     );
     shell.capture("run-sync-states__03-ended-with-conflict__1200x800");
 
-    // As in the egui scenario: keep Splat's value, stop the rest, and the ended run can close;
-    // Undo takes the end back, and a new conflict shows on the strip of another page.
+    // Keep Splat's value, stop the rest, and the ended run can close; Undo takes the end back, and
+    // a new conflict shows on the strip of another page.
     shell.click("Keep Splat values and retry");
     for (name, _) in SYNC_STATES {
         let stop = format!("Stop sync for {name}");
@@ -606,7 +606,7 @@ fn run_sync_states() {
     shell.update(|root, _, cx| root.show_page(Page::Library, cx));
     library_read(&mut shell);
     // The strip's link (`kit::status_link`) names its words as its target; it stands in view,
-    // before Back to run (egui's strip ran from its right edge).
+    // before Back to run (the strip reads from its right edge).
     let back = shell.bounds("Back to run").expect("Back to run");
     let (link, view) = kit::probe::find_in_view("Sync conflict: Brannoch Vale")
         .unwrap_or_else(|| panic!("the strip shows the conflict: {:?}", kit::probe::names()));
@@ -633,7 +633,7 @@ fn arrivals_made_up(shell: &mut Shell) {
 }
 
 /// The target `name` in the run panel ends clear of the scroll bar's lane at the window's
-/// right (the page's `M` gutter, then the track), where egui's content stopped.
+/// right (the page's `M` gutter, then the track).
 fn clear_of_bar(shell: &mut Shell, name: &str) {
     let right = shell
         .bounds(name)
@@ -723,7 +723,7 @@ fn run_add_creature() {
     );
     shell.click("New creature count");
     shell.type_text("2");
-    // A group's name shows whole while the heading has room for it (egui: `Rival Team`).
+    // A group's name shows whole while the heading has room for it (`Rival Team`).
     let title = shell
         .bounds("Arrivals title of Rival Team")
         .expect("Rival Team’s title");
@@ -886,9 +886,8 @@ fn run_edge_states() {
     assert!(has_target(&mut shell, "Save as a new run and close"));
     shell.capture("run-edge-states__07-close-while-not-saved__1200x800");
 
-    // As in the egui scenario: Escape keeps the run, Replace saves over the changed file; a
-    // second change on disk is saved as a new run beside it; a third, to the new file, opens
-    // the same close choices for it.
+    // Escape keeps the run, Replace saves over the changed file; a second change on disk is saved
+    // as a new run beside it; a third, to the new file, opens the same close choices for it.
     shell.press("escape");
     assert!(
         !has_target(&mut shell, "Keep running"),
@@ -1271,8 +1270,7 @@ fn column_resize() {
     let before = current_name(&mut shell);
     shell.click("Next turn");
     assert_ne!(before, current_name(&mut shell));
-    // In the narrow roster, the dock's fields show their placeholders whole (egui: `Amount`,
-    // `1d20`).
+    // In the narrow roster, the dock's fields show their placeholders whole (`Amount`, `1d20`).
     for (field, placeholder) in [("Amount", "Amount"), ("Dice", "1d20")] {
         let room = shell
             .bounds(&format!("{field} words"))
@@ -1695,7 +1693,7 @@ fn run_absent_player() {
     shell.click(&format!("No initiative for {ABSENT}"));
     assert_eq!(with_run(&mut shell, |run| run.live_initiative), Some(at));
     fits_total(&mut shell, &format!("Initiative for {ABSENT}"));
-    // The field stays in the initiative column, clear of the side's mark (egui: 44 px).
+    // The field stays in the initiative column, clear of the side's mark.
     let field = shell
         .bounds(&format!("Initiative for {ABSENT}"))
         .expect("the field");
@@ -1719,8 +1717,8 @@ fn run_absent_player() {
 
     let mut shell = small("run-absent-player", Seed::Campaign);
     ready_with_one_absent(&mut shell);
-    // In a narrow roster the detail line runs under the row's controls, as egui's did, so
-    // Roll and the initiative field never cover it.
+    // In a narrow roster the detail line runs under the row's controls, so Roll and the initiative
+    // field never cover it.
     for name in ["Ember Cultist 1", "Sable Harrowgate"] {
         let detail = shell
             .bounds(&format!("Detail of {name}"))
@@ -1791,10 +1789,10 @@ fn conflict_of_12(shell: &mut Shell) {
 /// conditions read from their summary, the loaded roster with a fault, and a full round of 20.
 #[test]
 fn run_roster_conflict() {
-    // At 960 a long synced name shortens beside Undo, as egui's did: its whole words in its
-    // room, a first word too long for it cut to its letters (at least three, then `…`), and
-    // the room left by the Undo the line really draws (with `Nothing to undo` while the
-    // history is empty). The whole words are the hover and the name (`Sync conflict: …`).
+    // At 960 a long synced name shortens beside Undo: its whole words in its room, a first word too
+    // long for it cut to its letters (at least three, then `…`), and the room left by the Undo the
+    // line really draws (with `Nothing to undo` while the history is empty). The whole words are
+    // the hover and the name (`Sync conflict: …`).
     use crate::combat_sync::SyncState;
     const LONG: &str = "Brannoch Vale of the Ninefold Ashen Watchtowers";
     const ONE_WORD: &str = "Brannochvalewatchtowerkeeperofthenineashes";
@@ -2114,7 +2112,7 @@ fn roll_table_author() {
         "Lookup’s table rolls too"
     );
     // A typed roll belongs to the reader that asked: World's result stays in World, and
-    // Lookup's table shows none (egui: Lookup showed the table with no result).
+    // Lookup shows the table with no result.
     let fields = kit::probe::find_all("Typed roll for Valid");
     assert_eq!(fields.len(), 2, "World and Lookup each show the table");
     let by_left = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {

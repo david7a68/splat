@@ -1972,8 +1972,7 @@ impl Lookup {
     }
 
     /// The window got the focus back: the next poll checks the campaign and package files, and
-    /// every page reads them again when they changed (`files_changed`). egui did this on its
-    /// `WindowFocused(true)`.
+    /// every page reads them again when they changed (`files_changed`).
     pub fn check_files(&mut self) {
         self.files_checked = false;
     }

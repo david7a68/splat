@@ -3,7 +3,7 @@
 //! and links it. The link goes where the `/` was typed, so the DM keeps writing. Up, Down and
 //! Enter choose; Escape closes and leaves the words as they are. With only the `/` typed, Enter
 //! still ends the line. The menu has these keys only while the note or the menu has the
-//! keyboard, and a press outside the menu closes it (egui's popup closed on a click outside).
+//! keyboard, and a press outside the menu closes it.
 use super::note;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::slash as rules;
@@ -192,8 +192,7 @@ fn keys(
 }
 
 /// Whether the open menu has the keys now. Its keys are the note's or the menu's own: a key
-/// pressed in another control, or while the note is not drawn, goes on as usual (egui: only
-/// while the editor had focus).
+/// pressed in another control, or while the note is not drawn, goes on as usual.
 pub(super) fn has_keys(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
     let session = root.app.sessions.gv_selected();
     let Some(open) = root

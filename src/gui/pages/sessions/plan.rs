@@ -102,10 +102,10 @@ fn probe(
     .size_full()
 }
 
-/// A reveal of row `at`'s closed part, its title line and second line, as egui revealed the
-/// row's own rect and not the open details under it: a tall open row (a journey's checks) is
-/// not brought to the plan's top after each act on it. The details' height comes from this
-/// frame's probe, which the row wrote before this box, its later sibling, is laid out.
+/// A reveal of row `at`'s closed part, its title line and second line, not the open details under
+/// it: a tall open row (a journey's checks) is not brought to the plan's top after each act on it.
+/// The details' height comes from this frame's probe, which the row wrote before this box, its
+/// later sibling, is laid out.
 fn reveal_head(
     handle: &ScrollHandle,
     probes: &Rc<RefCell<Probes>>,
@@ -1111,7 +1111,7 @@ fn event_details(
     }
     // A played fight's block has its own `Timeline` among its links.
     let timeline = (details.fight.is_none()).then(|| {
-        // A link that goes to another page (egui: a link under the open row).
+        // A link under the open row that goes to another page.
         kit::Link::new(id(format!("plan-event-timeline-{event}")), "Timeline")
             .on_click(on(cx, PlanAct::OpenEventOnTimeline(event.to_owned())))
     });
@@ -1320,7 +1320,7 @@ fn fight_row(
         }
         words.push_str(&part);
     }
-    // The day it is played on, after the summary (egui `planned_summary_on_road`).
+    // The day it is played on, after the summary.
     if let Some(day) = day {
         if !words.is_empty() {
             words.push_str(" · ");
@@ -1337,8 +1337,8 @@ fn fight_row(
             },
         )
     });
-    // A paused run of the fight says its state in place of the roster (egui
-    // `plan_saved_status`); the whole saved-run record stays in Encounters.
+    // A paused run of the fight says its state in place of the roster; the whole saved-run record
+    // stays in Encounters.
     let second: AnyElement = match saved.as_ref().filter(|_| !running) {
         Some(saved) => kit::status(&kit::Status::new(
             icons::RUN,
@@ -1392,7 +1392,7 @@ fn fight_row(
     actions.push(row_menu(&name, items));
     let details = open.then(|| {
         (
-            // It opens the encounter in Lookup (egui: a link under the open row).
+            // A link under the open row: it opens the encounter in Lookup.
             div()
                 .flex()
                 .child(
@@ -1495,7 +1495,7 @@ fn scene_row(
         ..
     } = row;
     let plain = crate::sessions::plain_links(&words);
-    // Its name says the scene's state and words, as egui's (`Open: …`, `Done: …`).
+    // Its name says the scene's state and words (`Open: …`, `Done: …`).
     let state = if done { "Done" } else { "Open" };
     let lead = kit::Checkbox::new(id(format!("plan-scene-box-{line}-{plain}")), "", done)
         .name(format!("{state}: {plain}"))
@@ -1520,8 +1520,8 @@ fn scene_row(
     }
     let mut actions = Vec::new();
     // A done scene's `Add to Log` stands on its row while the scene's words keep their line
-    // breaks beside it, else it is a line of the row's menu (egui `log_keeps_rows`): no word
-    // moves for it.
+    // breaks beside it, else it is a line of the row's menu (`log_keeps_rows`): no word moves for
+    // it.
     let on_row = log && log_keeps_rows(window, &plain, width);
     if on_row {
         actions.push(

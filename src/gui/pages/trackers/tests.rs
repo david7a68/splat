@@ -9,7 +9,7 @@ use std::fs;
 
 const EXAMPLE: &str = include_str!("../../../../docs/design/world-examples/heralds-tournament.md");
 
-/// A day mark of the Tournament, as egui's scenario adds it.
+/// A day mark of the Tournament.
 const MONTH_END: &str = "> day_marks:\n>   month_end:\n>     name: End of month\n>     every: 30\n>     from: 2\n>     say: Move the rival powers. Pay each team its prize money, and roll Instability if chaos has begun.\n>     changes:\n>     - {tracker: favor, add: 1}\n";
 
 fn table(heading: &str, key: &str, dice: &str, rows: &[(&str, &str)]) -> String {
@@ -86,8 +86,8 @@ pub(crate) fn read_content_again(shell: &mut Shell) {
     shell.settle();
 }
 
-/// The evening's session, as the egui scenario made it: `The Race`, with the Shrine of Cinders
-/// planned for tonight, its note saved, on the Session page's plan.
+/// The evening's session: `The Race`, with the Shrine of Cinders planned for tonight, its note
+/// saved, on the Session page's plan.
 fn the_race_session(shell: &mut Shell) {
     shell.click("Session");
     shell.click("New session");
@@ -107,7 +107,7 @@ fn the_race_session(shell: &mut Shell) {
     shell.settle();
 }
 
-/// Beside Lookup the Session page has tabs: the plan's (egui `show_plan`).
+/// Beside Lookup the Session page has tabs: the plan's.
 fn show_plan(shell: &mut Shell) {
     if shell.bounds("id:session-tabs-Plan").is_some() {
         shell.click("id:session-tabs-Plan");
@@ -127,8 +127,7 @@ fn view_top(shell: &mut Shell) {
 }
 
 /// Press `name` in the Trackers view, scrolled first so the target is whole in view, as the DM
-/// scrolls to it (egui's driver aimed at a target in view): the harness presses where a target
-/// was laid out, in view or not.
+/// scrolls to it: the harness presses where a target was laid out, in view or not.
 fn press_in_view(shell: &mut Shell, name: &str) {
     let target = shell
         .bounds(name)
@@ -209,8 +208,8 @@ fn quick_actions_notices_and_amounts() {
     shell.settle();
     assert_eq!(value(&mut shell, "race_clock", None), 0);
 
-    // As egui's scenario: a press that passes a mark raises its Due row (the race's Bell); Done
-    // ends it. The Due row comes above the action, and the action stays under the still pointer.
+    // A press that passes a mark raises its Due row (the race's Bell); Done ends it. The Due row
+    // comes above the action, and the action stays under the still pointer.
     let before = shell.bounds("Cistern or Sands").expect("the action");
     shell.click("Cistern or Sands");
     shell.settle();
@@ -284,14 +283,14 @@ fn quick_actions_notices_and_amounts() {
         race + 40,
         "Escape presses nothing"
     );
-    // The typed amount's Undo takes it and its Due row back, so the evening goes on as egui's.
+    // The typed amount's Undo takes it and its Due row back, so the evening goes on.
     shell.click("Undo: Fight minute");
     shell.settle();
     assert_eq!(value(&mut shell, "race_clock", None), race);
     assert_eq!(shell.read(|root| root.app.trackers.due()), 0);
 
-    // As egui's scenario: the race reaches 40, the second bell rolls each rival and the
-    // wandering table, and two seals are taken: three notices are due.
+    // The race reaches 40, the second bell rolls each rival and the wandering table, and two seals
+    // are taken: three notices are due.
     press_in_view(&mut shell, "Enter room");
     press_in_view(&mut shell, "Enter room");
     shell.settle();
@@ -304,7 +303,7 @@ fn quick_actions_notices_and_amounts() {
     press_in_view(&mut shell, "Take seal: Party");
     shell.settle();
     assert_eq!(shell.read(|root| root.app.trackers.due()), 3);
-    // As egui's DM: Ctrl+T twice, and the view opens at its top with the three notices.
+    // The DM presses Ctrl+T twice, and the view opens at its top with the three notices.
     shell.press("ctrl-t");
     shell.press("ctrl-t");
     assert!(shell.read(|root| root.app.lookup.on_trackers()));
@@ -327,8 +326,8 @@ fn quick_actions_notices_and_amounts() {
     assert_eq!(shell.read(|root| root.app.trackers.due()), 2);
     assert_eq!(value(&mut shell, "seals", Some("Party")), 0);
 
-    // egui's day marks: the month ends every 30 days from Day 2; Day 1, then 61 days on the
-    // road. Done ends Day 32, and the road's Undo takes Day 62's row away.
+    // The day marks: the month ends every 30 days from Day 2; Day 1, then 61 days on the road. Done
+    // ends Day 32, and the road's Undo takes Day 62's row away.
     let note = shell.read(|root| {
         root.app
             .campaigns
@@ -420,8 +419,8 @@ fn quick_actions_notices_and_amounts() {
         "the plan stays beside Lookup"
     );
     shell.click(&history);
-    // egui's state: three notices due, and the Seals history holds the Old Guard's seal and
-    // last week's wrong press on the Keyring.
+    // The state: three notices due, and the Seals history holds the Old Guard's seal and last
+    // week's wrong press on the Keyring.
     assert_eq!(shell.read(|root| root.app.trackers.due()), 3);
     let names = crate::gui::kit::probe::names();
     for words in ["Take seal: Keyring +1", "Take seal: Old Guard +1"] {
