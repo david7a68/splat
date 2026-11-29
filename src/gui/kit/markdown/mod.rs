@@ -382,8 +382,11 @@ impl RenderOnce for Markdown {
                     index: index.as_deref(),
                     from: self.document,
                     art: &art,
-                    track_source,
-                    written: self.written,
+                    source: match (self.written, track_source) {
+                        (true, _) => parse::Source::Written,
+                        (false, true) => parse::Source::Tracked,
+                        (false, false) => parse::Source::Untracked,
+                    },
                 },
             );
             short_links(&mut prepared.blocks, self.entries, window);
@@ -697,8 +700,7 @@ pub(crate) fn written_starts(source: &str) -> Vec<(usize, bool)> {
             mode: Mode::Reader,
             index: None,
             from: None,
-            track_source: true,
-            written: true,
+            source: parse::Source::Written,
             art: &art,
         },
     );

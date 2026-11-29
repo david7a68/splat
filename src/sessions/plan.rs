@@ -5398,11 +5398,18 @@ mod tests {
             shown.is_some_and(|at| body[..at].ends_with("30 gp")),
             "the note beside the plan is asked to show the block's last line: {shown:?}"
         );
-        // B: another fight's rewards. A's Undo stays. B's jump waits for the editor.
+        // B: another fight's rewards. A's Undo stays. B's jump waits for the editor. The act's
+        // write has its own Undo, so the editor's history ends there (a new generation).
+        let generation = page.draft.as_ref().map(|draft| draft.body.generation());
         page.do_rewards_act(
             (RewardsAct::Add(b.clone(), shrine.id), None),
             &mut book,
             &plan,
+        );
+        assert_ne!(
+            page.draft.as_ref().map(|draft| draft.body.generation()),
+            generation,
+            "the rewards write ends the editor's history"
         );
         let with_both = with_a.replace(&block_a, &format!("{block_a}{block_b}"));
         assert_eq!(read(), with_both);

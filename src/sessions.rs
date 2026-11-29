@@ -1856,7 +1856,8 @@ impl Draft {
             let before = std::mem::replace(&mut self.prefix, prefix);
             Box::new((before, self.prefix.clone()))
         });
-        let _ = self.body.own(|body| body.replace(after.as_str()));
+        // An act's write has its own Undo (its result's): the editor's history ends here.
+        let _ = self.body.other(|body| body.replace(after.as_str()));
         self.edited();
         let mut undo = NoteUndo {
             path: self.path.as_path().into(),
@@ -2016,7 +2017,7 @@ impl NoteUndo {
         }
         let (prefix, before) = back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
         draft.prefix = prefix;
-        let _ = draft.body.own(|body| body.replace(before));
+        let _ = draft.body.other(|body| body.replace(before));
         draft.edited();
         Ok(())
     }
@@ -3388,7 +3389,13 @@ mod tests {
         assert_eq!(draft.moved_to, None);
         assert!(!note.path.exists());
 
+        let generation = draft.body.generation();
         draft.discard();
+        assert_ne!(
+            draft.body.generation(),
+            generation,
+            "a discard of a missing file ends the editor's history"
+        );
         assert!(!note.path.exists());
         assert!(list_notes(dir.path()).is_empty());
         // iter-25-S SM1: with no file left, the editor says so.

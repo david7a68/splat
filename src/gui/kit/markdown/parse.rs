@@ -239,6 +239,27 @@ pub(crate) enum Mode {
     Row { muted: bool },
 }
 
+/// What the preparation keeps of the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// Nothing: a plain Reader.
+    Untracked,
+    /// Each block's source range (a press reports its byte, a hole hides blocks).
+    Tracked,
+    /// The ranges, and every source line keeps its line (`Markdown::written`).
+    Written,
+}
+
+impl Source {
+    fn tracked(self) -> bool {
+        self != Source::Untracked
+    }
+
+    fn written(self) -> bool {
+        self == Source::Written
+    }
+}
+
 /// What the preparation reads besides the Markdown.
 pub(crate) struct Inputs<'a> {
     pub mode: Mode,
@@ -247,10 +268,8 @@ pub(crate) struct Inputs<'a> {
     pub index: Option<&'a crate::lookup::ContentIndex>,
     /// The document shown, for its links' resolution.
     pub from: Option<uuid::Uuid>,
-    /// Keep each block's source range (a press reports its byte, a hole hides blocks).
-    pub track_source: bool,
-    /// Every source line keeps its line (`Markdown::written`).
-    pub written: bool,
+    /// Whether each block keeps its source range, and whether every source line keeps its line.
+    pub source: Source,
     /// The local copy of an image a link names, which shows in place.
     pub art: &'a dyn Fn(&str) -> Option<PathBuf>,
 }
@@ -456,7 +475,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         _ => None,
     };
     let prose = match inputs.mode {
-        Mode::Compact if inputs.written => Type::Prose,
+        Mode::Compact if inputs.source.written() => Type::Prose,
         Mode::Dense => Type::Stat,
         Mode::Row { .. } => Type::Body,
         Mode::Compact => Type::ProseCompact,
@@ -517,12 +536,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         &linked,
         |url| (inputs.art)(url).is_some(),
         |at| {
-            if inputs.track_source {
+            if inputs.source.tracked() {
                 deleted.push(at);
             }
         },
     );
-    let offsets = inputs.track_source.then(|| {
+    let offsets = inputs.source.tracked().then(|| {
         let map = source::replaced_map(markdown.len(), &replaced);
         if deleted.is_empty() {
             map
@@ -533,11 +552,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut blocks = Blocks {
         prepared: PreparedBlocks {
             blocks: Vec::new(),
-            source: inputs.track_source.then(Vec::new),
+            source: inputs.source.tracked().then(Vec::new),
         },
         offsets,
-        lines: inputs.track_source.then(|| Lines::new(markdown)),
-        written: inputs.written,
+        lines: inputs.source.tracked().then(|| Lines::new(markdown)),
+        written: inputs.source.written(),
     };
     let mark_look = Look::plain(prose, c.muted);
     for (event, range) in
@@ -582,17 +601,17 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             span.end = span.end.max(range.end);
         }
         match event {
-            Event::Start(Tag::Paragraph) if inputs.track_source => {
+            Event::Start(Tag::Paragraph) if inputs.source.tracked() => {
                 let start = target.span.as_ref().map_or(range.start, |span| span.start);
                 target.span = Some(start..range.end);
             }
-            Event::Start(Tag::HtmlBlock) if inputs.written => {
+            Event::Start(Tag::HtmlBlock) if inputs.source.written() => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
                 let comment = parsed[range.clone()].trim_start().starts_with("<!--");
                 blocks.push_at(Block::Hidden { comment }, Some(range));
             }
             Event::InlineHtml(ref text)
-                if inputs.written && table.is_none() && text.starts_with("<!--") =>
+                if inputs.source.written() && table.is_none() && text.starts_with("<!--") =>
             {
                 let look = Look::plain(Type::Small, c.muted);
                 words.append_event(
@@ -767,13 +786,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         _ => M,
                     }
                 };
-                if !inputs.written {
+                if !inputs.source.written() {
                     blocks.push_at(Block::Gap(gap), Some(range.clone()));
                 }
-                target.span = inputs.track_source.then_some(range);
+                target.span = inputs.source.tracked().then_some(range);
                 heading = Some(level);
                 let role = heading_type(level, dense);
-                target.heading = inputs.written.then(|| (role, section_rule(level, dense)));
+                target.heading = inputs.source.written().then(|| (role, section_rule(level, dense)));
                 size = role.size();
             }
             Event::End(TagEnd::Heading(level)) => {
@@ -781,7 +800,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 blocks.push_at(Block::Heading(words.text.clone()), Some(range.clone()));
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                if !inputs.written && section_rule(level, dense) {
+                if !inputs.source.written() && section_rule(level, dense) {
                     blocks.push_at(Block::Rule, Some(range.clone()));
                     blocks.push_at(Block::Gap(XS), Some(range));
                 }
@@ -790,7 +809,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                if inputs.written && matches!(kind, pulldown_cmark::CodeBlockKind::Fenced(_)) {
+                if inputs.source.written() && matches!(kind, pulldown_cmark::CodeBlockKind::Fenced(_)) {
                     let end = parsed[range.clone()]
                         .find('\n')
                         .map_or(range.end, |at| range.start + at + 1);
@@ -803,11 +822,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         blocks.offsets.as_ref(),
                     );
                 }
-                target.span = inputs.track_source.then_some(range);
+                target.span = inputs.source.tracked().then_some(range);
                 code = true;
             }
             Event::End(TagEnd::CodeBlock) => {
-                if inputs.written {
+                if inputs.source.written() {
                     if let Some((_, lines)) = blocks.mapped_lines(range.clone()) {
                         let breaks = words.text.matches('\n').count();
                         if breaks + 1 < lines {
@@ -902,7 +921,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 if lists.len() > 1 {
                     gap_after_listed(&mut blocks.prepared.blocks, XS);
                 }
-                target.span = inputs.track_source.then_some(range.start..range.start);
+                target.span = inputs.source.tracked().then_some(range.start..range.start);
                 let indent = row_indent(lists.len());
                 let marker = match lists.last_mut() {
                     Some(Some(number)) => {
@@ -981,7 +1000,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::SoftBreak if table.is_none() => {
                 words.append_event(
-                    if code || inputs.written { "\n" } else { " " },
+                    if code || inputs.source.written() { "\n" } else { " " },
                     Look::plain(if code { Type::Mono } else { prose }, text_color),
                     if code { Type::Mono.line() } else { line },
                     &parsed,
@@ -1054,7 +1073,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     }
     figures_block(&mut blocks, &mut figures, &words, target.span.clone());
     paragraph(&mut blocks, &mut words, &mut target, size);
-    if inputs.written
+    if inputs.source.written()
         && let Some(lines) = blocks.lines
     {
         return fill_source_lines(blocks.prepared, markdown, &lines);
@@ -1183,8 +1202,7 @@ mod tests {
                 index,
                 from: None,
                 art,
-                track_source: false,
-                written: false,
+                source: Source::Untracked,
             },
         )
         .blocks
@@ -1199,8 +1217,7 @@ mod tests {
                 index: None,
                 from: None,
                 art: &|_| None,
-                track_source: true,
-                written,
+                source: if written { Source::Written } else { Source::Tracked },
             },
         )
     }
@@ -1357,8 +1374,7 @@ mod tests {
                 index: Some(&index),
                 from: None,
                 art: &|url| (url == "map.png").then(|| PathBuf::from("map.png")),
-                track_source: true,
-                written: false,
+                source: Source::Tracked,
             },
         );
         let sources = prepared.source.unwrap();

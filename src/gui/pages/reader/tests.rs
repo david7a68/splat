@@ -489,6 +489,9 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
             kit::markdown::MEASURES.with(std::cell::Cell::get),
         )
     };
+    // The campaign's index and Lookup's file check settle first: a load in flight prepares the
+    // words again and would count in the work sampled below.
+    with_index(&mut shell);
     let left = text(&mut shell, "Last words.").unwrap().left();
     assert_eq!(text(&mut shell, "The replacement").unwrap().left(), left);
     assert!(text(&mut shell, "Some linked words").is_none());

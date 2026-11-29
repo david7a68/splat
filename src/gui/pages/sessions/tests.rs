@@ -1514,6 +1514,16 @@ fn notes_panel_beside_another_page() {
         after, before,
         "the panel's Undo history stays under the own write"
     );
+    // The recording summary is the note's own write too: the panel's history stays under it.
+    assert!(shell.update(|root, _, _| root.app.sessions.simulate_add_to_note("A first summary.")));
+    shell.settle();
+    let before =
+        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    assert!(before.contains("A first summary."));
+    shell.press("ctrl-z");
+    let after =
+        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    assert_ne!(after, before, "the panel's Undo history stays under the summary");
     // Typed and saved, Notes hidden; an outside edit of the note's end, which the disk check
     // reloads; the app's summary before Notes draws again. The reload ends the panel's Undo: Ctrl+Z
     // there takes out neither the outside words nor the app's.
@@ -1895,6 +1905,22 @@ fn slash_menu_in_the_note() {
             .map(|words| &words[words.len().saturating_sub(20)..])
             .collect::<Vec<_>>()
     );
+    // S1: marked letters after the `/`, before a letter of several bytes: the menu reads the
+    // words and the caret of one read of the editor, so the committed letters land at the caret.
+    new_session(&mut shell, "The long thaw");
+    set_note(&mut shell, "Roll 🎲 here.");
+    let note = note_handle(&mut shell);
+    let handle = note.clone();
+    shell.update(move |_, window, cx| {
+        handle.set_caret(5, window, cx);
+        handle.focus(window, cx);
+    });
+    shell.type_text("/");
+    assert!(shell.bounds("Generate NPC").is_some());
+    shell.update(move |_, window, cx| note.compose("か", window, cx));
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.commit("か", window, cx));
+    assert_eq!(note_words(&mut shell), "Roll /か🎲 here.");
 }
 
 /// The event `id` as the Timeline holds it.
@@ -2096,6 +2122,58 @@ fn travel_checks_in_the_plan() {
     shell.click("the site");
     assert!(!open(&mut shell), "Read: a web link does not go to Lookup");
     shell.click("id:session-read-toggle");
+    // S6: a reference link whose definition is in another block works drawn, by Ctrl+click in
+    // its source, and by Ctrl+Enter with the caret in it; Ctrl+Enter elsewhere does nothing and
+    // adds no line.
+    new_session(&mut shell, "Evening at the pine gate");
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    let words =
+        "First line.\n\nFollow [the moss trail][gate].\n\n[gate]: <splat-note:Verori>\n\nLast line.";
+    set_note(&mut shell, words);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(0, window, cx));
+    let close = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            root.app.lookup.open = false;
+            cx.notify();
+        });
+    };
+    shell.click("the moss trail");
+    assert!(shell.read(|root| root.app.lookup.open), "the drawn reference link works");
+    close(&mut shell);
+    let at = words.find("moss trail").unwrap() + 2;
+    let note = note_handle(&mut shell);
+    let for_focus = note.clone();
+    shell.update(move |_, window, cx| {
+        for_focus.set_caret(at, window, cx);
+        for_focus.focus(window, cx);
+    });
+    let spot = shell.update(move |_, _, cx| note.bounds_at(at, cx)).unwrap();
+    shell.click_at_with(
+        spot.center(),
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    assert!(shell.read(|root| root.app.lookup.open), "the same link works by Ctrl+click in source");
+    close(&mut shell);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.set_caret(at, window, cx);
+        note.focus(window, cx);
+    });
+    shell.press("ctrl-enter");
+    assert!(shell.read(|root| root.app.lookup.open), "Ctrl+Enter in the link's source follows it");
+    close(&mut shell);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.set_caret(2, window, cx);
+        note.focus(window, cx);
+    });
+    shell.press("ctrl-enter");
+    assert!(!shell.read(|root| root.app.lookup.open), "Ctrl+Enter outside a link follows nothing");
+    assert_eq!(note_words(&mut shell), words, "Ctrl+Enter adds no line");
 }
 
 /// The first target whose name starts with `prefix`.
@@ -2908,6 +2986,7 @@ fn the_note_editor_on_the_page() {
             .iter()
             .any(|(drawn, _)| drawn.contains("Notes saved"))
     };
+    assert!(saved(&mut shell), "Notes saved shows before the walk");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
         note.set_caret(0, window, cx);
@@ -3186,6 +3265,39 @@ fn the_note_editor_on_the_page() {
     shell.press("ctrl-z");
     shell.click(&row("Second"));
     assert_eq!(note_words(&mut shell), second, "B's words stayed");
+    // S4: in the Notes panel, an event's link update is the note's own write (the draft's copy
+    // keeps its generation): the first Ctrl+Z takes the update back, the second the typing.
+    new_session(&mut shell, "Pine gate");
+    let event = shell.update(|root, _, _| {
+        root.app.timeline.add(
+            crate::timeline::Kind::LongRest,
+            root.app.sessions.gv_selected(),
+        )
+    });
+    set_note(
+        &mut shell,
+        &format!("## What happened\n\n[[Timeline#^{event}|Long rest]]\n"),
+    );
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.type_text("Moss");
+    shell.press("ctrl-s");
+    let before = note_words(&mut shell);
+    assert!(before.contains("Moss") && before.contains("|Long rest]]"));
+    shell.update(|root, _, cx| {
+        let app = &mut root.app;
+        let book = &mut app.timeline;
+        book.events.iter_mut().find(|e| e.id == event).unwrap().title = "Gate watch".into();
+        book.touch();
+        let offer = app.sessions.event_link_offer(book, &event).expect("rename offer");
+        app.sessions.accept_event_link_offer(offer, book);
+        cx.notify();
+    });
+    assert!(note_words(&mut shell).contains("|Gate watch]]"));
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before, "the panel keeps Undo for its own link write");
+    shell.press("ctrl-z");
+    assert!(!note_words(&mut shell).contains("Moss"), "and its earlier typing history");
 }
 
 /// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a
@@ -3244,118 +3356,4 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
     shell_at(shell, "03-heading-open", words.find("What happened"));
     shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
     shell_at(shell, "05-table-open", words.find("| Wolf"));
-}
-
-#[test]
-fn recheck_reference_link_in_drawn_and_open_block() {
-    let mut shell = Shell::new("recheck-source-reference", Seed::World);
-    shell.click("Session");
-    new_session(&mut shell, "Evening at the pine gate");
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
-    let words =
-        "First line.\n\nFollow [the moss trail][gate].\n\n[gate]: <splat-note:Verori>\n\nLast line.";
-    set_note(&mut shell, words);
-    let note = note_handle(&mut shell);
-    shell.update(move |_, window, cx| note.set_caret(0, window, cx));
-    shell.click("the moss trail");
-    assert!(
-        shell.read(|root| root.app.lookup.open),
-        "the drawn reference link works"
-    );
-    shell.update(|root, _, cx| {
-        root.app.lookup.open = false;
-        cx.notify();
-    });
-    let at = words.find("moss trail").unwrap() + 2;
-    let note = note_handle(&mut shell);
-    let for_focus = note.clone();
-    shell.update(move |_, window, cx| {
-        for_focus.set_caret(at, window, cx);
-        for_focus.focus(window, cx);
-    });
-    let spot = shell
-        .update(move |_, _, cx| note.bounds_at(at, cx))
-        .unwrap();
-    shell.click_at_with(
-        spot.center(),
-        gpui::Modifiers {
-            control: true,
-            ..Default::default()
-        },
-    );
-    assert!(
-        shell.read(|root| root.app.lookup.open),
-        "the same reference link works in source"
-    );
-}
-
-#[test]
-fn recheck_slash_with_marked_text_before_multibyte_character() {
-    let mut shell = Shell::new("recheck-slash-mark", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, "The long thaw");
-    set_note(&mut shell, "Roll 🎲 here.");
-    let note = note_handle(&mut shell);
-    let handle = note.clone();
-    shell.update(move |_, window, cx| {
-        handle.set_caret(5, window, cx);
-        handle.focus(window, cx);
-    });
-    shell.type_text("/");
-    assert!(shell.bounds("Generate NPC").is_some());
-    shell.update(move |_, window, cx| note.compose("か", window, cx));
-    let note = note_handle(&mut shell);
-    shell.update(move |_, window, cx| note.commit("か", window, cx));
-    assert_eq!(note_words(&mut shell), "Roll /か🎲 here.");
-}
-
-#[test]
-fn recheck_event_link_update_keeps_the_panel_history() {
-    let mut shell = Shell::new("recheck-panel-link-history", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, "Pine gate");
-    let event = shell.update(|root, _, _| {
-        root.app.timeline.add(
-            crate::timeline::Kind::LongRest,
-            root.app.sessions.gv_selected(),
-        )
-    });
-    set_note(
-        &mut shell,
-        &format!("## What happened\n\n[[Timeline#^{event}|Long rest]]\n"),
-    );
-    shell.click("Timeline");
-    shell.press("ctrl-j");
-    shell.type_text("Moss");
-    shell.press("ctrl-s");
-    let before = note_words(&mut shell);
-    assert!(before.contains("Moss") && before.contains("|Long rest]]"));
-    shell.update(|root, _, cx| {
-        let app = &mut root.app;
-        let book = &mut app.timeline;
-        book.events
-            .iter_mut()
-            .find(|e| e.id == event)
-            .unwrap()
-            .title = "Gate watch".into();
-        book.touch();
-        let offer = app
-            .sessions
-            .event_link_offer(book, &event)
-            .expect("rename offer");
-        app.sessions.accept_event_link_offer(offer, book);
-        cx.notify();
-    });
-    assert!(note_words(&mut shell).contains("|Gate watch]]"));
-    shell.press("ctrl-z");
-    assert_eq!(
-        note_words(&mut shell),
-        before,
-        "the panel keeps Undo for its own link write"
-    );
-    shell.press("ctrl-z");
-    assert!(
-        !note_words(&mut shell).contains("Moss"),
-        "and its earlier typing history"
-    );
 }
