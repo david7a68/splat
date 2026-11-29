@@ -1782,7 +1782,11 @@ fn plan_moves(
                             package: Some(to.package),
                             id: to.entry,
                             sources: Vec::new(),
-                            link: None,
+                            // A sheet saved while the target is away keeps a link to it.
+                            link: Some(link_to(
+                                &campaign.join("Characters").join("D&D Beyond"),
+                                &to.path,
+                            )),
                             ..holder.clone()
                         },
                     );
@@ -2010,19 +2014,31 @@ fn finish(
                 continue;
             }
         };
-        // A move to a package that is not enabled now ends, and its old places stay: the next
-        // check offers the move back to the campaign package and the removal on their own.
-        let away = manifest
-            .routes
-            .get(key)
-            .and_then(|route| route.package)
-            .is_some_and(|package| destinations.package(package).is_none());
+        // A move whose target does not hold now (its package is not enabled, its note is gone
+        // from it, or two files there have the id) ends, and its old places stay: the next check
+        // offers the move back to the campaign package and the removal on their own.
+        let away = manifest.routes.get(key).is_some_and(|route| {
+            route
+                .package
+                .is_some_and(|package| match destinations.package(package) {
+                    None => true,
+                    Some(shared) => {
+                        match shared.entries.iter().find(|entry| entry.id == route.id) {
+                            None => true,
+                            Some(found) => {
+                                !selected(&shared.package, found)
+                                    || several_in_package(shared, found).is_some()
+                            }
+                        }
+                    }
+                })
+        });
         let (mut archived, mut kept) = (Vec::new(), None);
         let mut failure = None;
         for old in &moving.from {
             if away {
                 if old.note.is_some() {
-                    kept.get_or_insert_with(|| "Its package is not enabled now.".to_owned());
+                    kept.get_or_insert_with(|| "Its package note is not available now.".to_owned());
                 }
                 continue;
             }
@@ -3238,13 +3254,15 @@ mod tests {
         Edited,
         /// The package is not enabled when the move finishes (R7).
         Away,
+        /// The target note is gone from its enabled package before the first owed save (R15).
+        Gone,
     }
 
     /// R1: two campaign notes hold one D&D Beyond ID. One row moves them both, and each old
     /// place ends on its own.
     #[test]
     fn two_holders_of_one_id_move_as_one() {
-        for then in [Then::Plain, Then::Edited, Then::Away] {
+        for then in [Then::Plain, Then::Edited, Then::Away, Then::Gone] {
             let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let folder = package(shared.path());
             let records = [
@@ -3306,6 +3324,36 @@ mod tests {
                 assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
                 fs::remove_file(&broken).unwrap();
             }
+            if then == Then::Away {
+                // R15: Apply dies right after its commit (fault point 2: 0 is the package note,
+                // 1 the commit), before any sheet saves. The committed route already links to
+                // its target, so a sheet saved while the target is away keeps a link.
+                use super::super::disk::faults::{self, Kind};
+                let copy = tempfile::tempdir().unwrap();
+                for (relative, bytes) in tree(campaign.path()) {
+                    let path = copy.path().join(relative);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(path, bytes).unwrap();
+                }
+                faults::arm(2, Kind::Panic);
+                let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    apply(copy.path(), &enabled(&folder), &records, &proposals)
+                }));
+                faults::disarm();
+                assert!(died.is_err(), "Apply died after its commit");
+                let manifest = Manifest::read(copy.path()).unwrap();
+                assert!(
+                    manifest.moves.contains_key(IDENTITY),
+                    "the commit is on disk"
+                );
+                assert_eq!(
+                    manifest.routes[IDENTITY].link,
+                    Some(link_to(
+                        &copy.path().join("Characters").join("D&D Beyond"),
+                        &folder.join("Items/Rod.md")
+                    ))
+                );
+            }
             // Ash's save stops after the commit; a key sent twice is one operation.
             let blocked = block_path_record(campaign.path(), &records[0]);
             let twice = [proposals[0].clone(), proposals[0].clone()];
@@ -3330,6 +3378,17 @@ mod tests {
             let mut expected = olds.clone();
             expected.sort();
             assert_eq!(paths, expected, "both old paths in the record");
+            // R15: the committed route links to its target, for a save while it is away.
+            assert_eq!(
+                Manifest::read(campaign.path()).unwrap().routes[IDENTITY].link,
+                Some(link_to(
+                    &campaign.path().join("Characters").join("D&D Beyond"),
+                    &folder.join("Items/Rod.md")
+                ))
+            );
+            if then == Then::Gone {
+                fs::remove_file(folder.join("Items/Rod.md")).unwrap();
+            }
             fs::remove_dir_all(&blocked).unwrap();
             records[0]
                 .save_campaign_copy_to(campaign.path(), &enabled(&folder))
@@ -3405,12 +3464,12 @@ mod tests {
                     );
                     assert_eq!(routes.len(), 2, "the moved route and the kept one");
                 }
-                Then::Away => {
+                Then::Away | Then::Gone => {
                     assert_eq!(
                         outcomes(&applied, &rows),
                         [Outcome::Moved {
                             archived: Vec::new(),
-                            kept: Some("Its package is not enabled now.".into())
+                            kept: Some("Its package note is not available now.".into())
                         }]
                     );
                     assert!(
