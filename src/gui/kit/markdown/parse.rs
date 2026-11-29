@@ -154,6 +154,7 @@ pub(crate) struct Paragraph {
     pub lead: Option<Words>,
     /// A task's box: whether it is done.
     pub task: Option<bool>,
+    pub task_source: Option<source::SourceByte>,
     /// How many lists it is in. Its words keep their item's edge.
     pub depth: usize,
     /// The space after it.
@@ -254,6 +255,7 @@ pub(crate) struct Inputs<'a> {
 struct Targets {
     links: Vec<(Range<usize>, LinkTarget)>,
     task: Option<bool>,
+    task_source: Option<source::SourceByte>,
     row: bool,
     /// The bytes of the mark that starts the words, in its own column.
     lead: Option<usize>,
@@ -274,6 +276,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
     }
     let mut links = std::mem::take(&mut target.links);
     let task = target.task.take();
+    let task_source = target.task_source.take();
     let mut words = std::mem::take(words);
     let lead = target.lead.take().map(|cut| {
         let (mut mark, rest) = std::mem::take(&mut words).split(cut);
@@ -301,6 +304,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
             links,
             lead,
             task,
+            task_source,
             depth: target.depth,
             after: S,
             size,
@@ -911,6 +915,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 );
                 words.append(" ", mark_look, line);
                 if let Some(offsets) = &blocks.offsets {
+                    target.task_source = parsed[range.clone()]
+                        .find('[')
+                        .and_then(|at| offsets.at(ShownByte(range.start + at), false));
                     let mut map = Map::default();
                     map.push(words.text.len(), offsets.range(range), false);
                     words.source = Some(Rc::new(map));

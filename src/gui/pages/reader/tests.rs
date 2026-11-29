@@ -586,6 +586,76 @@ fn div_positions(shell: &mut Shell) -> impl Fn(&str) -> gpui::Pixels + use<> {
     }
 }
 
+#[test]
+fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
+    use crate::gui::theme::MIN_TARGET;
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+    use std::cell::RefCell;
+
+    const SOURCE: &str = "-   [ ] Count the rook.\n- [x] Keep the map.";
+    let mut shell = Shell::new("markdown-task-press", Seed::Empty);
+    let task = Rc::new(RefCell::new(Vec::new()));
+    let words = Rc::new(RefCell::new(Vec::new()));
+    let on_task = task.clone();
+    let on_words = words.clone();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        let on_task = on_task.clone();
+        let on_words = on_words.clone();
+        kit::markdown("tasks", SOURCE)
+            .compact()
+            .on_task_press(move |at, _, _| on_task.borrow_mut().push(at))
+            .on_press_source(move |at, event, _, _| {
+                on_words.borrow_mut().push((at, event.click_count))
+            })
+            .into_any_element()
+    });
+    let open = shell.bounds("Open").expect("the open task is a control");
+    assert!(open.size.width >= MIN_TARGET && open.size.height >= MIN_TARGET);
+    shell.click_at(open.center());
+    assert_eq!(
+        task.borrow().as_slice(),
+        &[SOURCE.find('[').unwrap()],
+        "a task press reports its opening bracket"
+    );
+    assert!(
+        words.borrow().is_empty(),
+        "a task press belongs only to the task"
+    );
+    let drawn = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == "Count the rook.")
+        .unwrap()
+        .1;
+    let position = gpui::point(drawn.left() + px(1.0), drawn.center().y);
+    shell.update(|_, window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+            }),
+            cx,
+        );
+    });
+    assert_eq!(
+        words.borrow().as_slice(),
+        &[(SOURCE.find("Count").unwrap(), 2)],
+        "a word press reports the same click count"
+    );
+}
+
 /// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close
 /// closes it.
 #[test]

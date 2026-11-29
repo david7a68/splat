@@ -50,6 +50,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+type OnTaskPress = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnPressSource = Rc<dyn Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App)>;
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
@@ -87,6 +88,7 @@ pub struct Markdown {
     on_target: Option<OnTarget>,
     on_note: Option<OnLink>,
     on_press_source: Option<OnPressSource>,
+    on_task_press: Option<OnTaskPress>,
     hole: Option<Hole>,
     written: bool,
     jump: Option<ScrollHandle>,
@@ -124,6 +126,7 @@ impl Markdown {
             on_target: None,
             on_note: None,
             on_press_source: None,
+            on_task_press: None,
             hole: None,
             written: false,
             jump: None,
@@ -226,6 +229,15 @@ impl Markdown {
         self
     }
 
+    /// A press on a list item's task box reports the source byte of its `[` and does nothing else.
+    pub fn on_task_press(
+        mut self,
+        handler: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_task_press = Some(Rc::new(handler));
+        self
+    }
+
     /// A press on any link, with where it goes. It replaces the reader's own routing.
     pub fn on_target(
         mut self,
@@ -315,7 +327,10 @@ impl RenderOnce for Markdown {
         let on_press_source = self
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
-        let track_source = on_press_source.is_some() || self.hole.is_some() || self.written;
+        let track_source = on_press_source.is_some()
+            || self.on_task_press.is_some()
+            || self.hole.is_some()
+            || self.written;
         let key = {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             self.source.hash(&mut hasher);
@@ -367,6 +382,7 @@ impl RenderOnce for Markdown {
             mode,
             document: self.document,
             on_link: self.on_link.clone(),
+            on_task_press: self.on_task_press.clone(),
             on_target: self.on_target.clone().or_else(|| {
                 let on_note = self.on_note.clone()?;
                 let document = self.document;
@@ -885,6 +901,7 @@ struct Draw {
     document: Option<uuid::Uuid>,
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
+    on_task_press: Option<OnTaskPress>,
     ctx: Option<StateContext>,
     /// The entry a dice link's preview roll is kept under (`Markdown::entry`).
     entry: Option<SharedString>,
@@ -920,6 +937,40 @@ impl Draw {
             .into_any_element()
     }
 
+    fn task_box(&self, at: usize, paragraph: &Paragraph, line: Pixels) -> Option<impl IntoElement> {
+        let handler = self.on_task_press.as_ref()?.clone();
+        let source = paragraph.task_source?.0;
+        let done = paragraph.task?;
+        let name = if done { "Done" } else { "Open" };
+        let keyboard = handler.clone();
+        let control = div()
+            .id(self.child_id(format!("task-{at}")))
+            .absolute()
+            .right_0()
+            .top((line - MIN_TARGET) / 2.0)
+            .size(MIN_TARGET)
+            .rounded(RADIUS_CONTROL)
+            .cursor_pointer()
+            .focusable()
+            .tab_stop(true)
+            .role(gpui::Role::CheckBox)
+            .aria_label(name)
+            .aria_toggled(gpui::accesskit::Toggled::from(done))
+            .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
+            .when_some(self.presses.clone(), |control, presses| {
+                control.capture_any_mouse_down(move |event, _, _| presses.control(event))
+            })
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                handler(source, window, cx)
+            })
+            .on_click(move |event, window, cx| {
+                if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                    keyboard(source, window, cx);
+                }
+            });
+        Some(super::target(control, name))
+    }
+
     /// One paragraph: its words, its links, a list item's mark or a task's box.
     fn paragraph(
         &self,
@@ -944,6 +995,12 @@ impl Draw {
                 .text_size(paragraph.size)
                 .line_height(lead.line)
                 .child(StyledText::new(lead.text.clone()).with_runs(runs(lead)))
+                .when_some(
+                    (!hidden)
+                        .then(|| self.task_box(at, paragraph, lead.line))
+                        .flatten(),
+                    |mark, task| mark.relative().child(task),
+                )
         });
         div()
             .flex()
@@ -986,7 +1043,10 @@ impl Draw {
             .relative()
             .w_full()
             .text_size(paragraph.size)
-            .line_height(words.line);
+            .line_height(words.line)
+            .when(!hidden && self.presses.is_some(), |block| {
+                block.cursor_text()
+            });
         // The words where they are seen (main's text probe), linked or not.
         #[cfg(test)]
         let block = super::shown_text(block, &words.text);

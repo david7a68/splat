@@ -1037,6 +1037,7 @@ under the element id, and made again only when the words, mode, document, link i
 | `.on_press_source(f)` | In Reader prose, a left press outside a control gives the caller the nearest character boundary in the source |
 | `.hole(range, element)` | Replace blocks that start in the source range with an element at their left edge |
 | `.written()` | Keep source line breaks and blank lines for the note editor |
+| `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
 
 **Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
 run's side panel and campaign entries:
