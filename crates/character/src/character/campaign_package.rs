@@ -5695,6 +5695,8 @@ mod tests {
         use super::super::super::disk::faults::{self, Kind};
         use super::*;
 
+        /// The wand note's second ID.
+        const SECOND_ID: &str = "feature:8429477";
         const WAND_ITEM: (u64, &str, &str) = (8, "Wand", WORDS);
         /// Birch's wand has other words: a second campaign note for the same ID (R1).
         const BIRCH_WAND: (u64, &str, &str) = (
@@ -5723,7 +5725,12 @@ mod tests {
         fn fixture(root: &Path) -> [EntitySnapshot; 2] {
             let campaign = root.join("campaign");
             fs::create_dir_all(&campaign).unwrap();
-            package(root);
+            // The package note lists both IDs of the wand's note (B).
+            package_with(
+                root,
+                &format!("{LISTED}- {SECOND_ID}\n"),
+                "Other words entirely, about a different rod.",
+            );
             let (other, other_folder) =
                 second_package(root, 20, "splat_dndbeyond_ids:\n- item:1:9\n");
             let before = Destinations::new(
@@ -5760,6 +5767,17 @@ mod tests {
                 ),
             )
             .unwrap();
+            // The wand's note holds two IDs: one rule's two source records
+            // (`builtin/dndbeyond/conversions.json`).
+            let mut manifest = Manifest::read(&saving(), &campaign).unwrap();
+            manifest
+                .routes
+                .values_mut()
+                .find(|route| route.sources.iter().any(|source| source == IDENTITY))
+                .unwrap()
+                .sources
+                .push(SECOND_ID.into());
+            fs::write(campaign.join(MANIFEST), manifest.text(CAMPAIGN).unwrap()).unwrap();
             [a, b]
         }
         fn destinations(root: &Path) -> Destinations {
@@ -6023,6 +6041,11 @@ mod tests {
             // The goal: one Apply with no fault.
             let goal_root = tempfile::tempdir().unwrap();
             let (reviewed, _) = run(goal_root.path());
+            assert!(
+                reviewed.iter().any(|p| matches!(&p.op,
+                    Op::ToPackage { keys, .. } if keys.iter().any(|k| k == SECOND_ID))),
+                "the wand's row takes both its IDs: {reviewed:?}"
+            );
             let kinds: BTreeSet<_> = reviewed
                 .iter()
                 .map(|p| match &p.op {
