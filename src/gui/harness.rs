@@ -514,6 +514,33 @@ impl Shell {
         self.settle();
     }
 
+    /// The `count`th press of a quick series (a double press is 2) at `at`: the button goes down
+    /// and up with that click count, then settle.
+    pub(crate) fn click_at_count(&mut self, at: Point<Pixels>, count: usize) {
+        for input in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: count,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: count,
+            }),
+        ] {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(input, cx);
+                })
+                .expect("the window");
+        }
+        self.settle();
+    }
+
     /// Press the right button (down and up) on the middle of the target `name`, scrolled into
     /// view first as `click` does, then settle: a right-click that opens a row's menu.
     pub(crate) fn right_click(&mut self, name: &str) {

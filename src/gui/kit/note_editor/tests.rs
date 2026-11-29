@@ -25,6 +25,8 @@ The party left **Brindle Hollow** at dawn and took the *old* road east, toward [
 - [x] Feed the horses
   - Oats from the mill
 
+  Water them at noon.
+
 > The river is high this week.
 
 | Name | HP |
@@ -324,6 +326,26 @@ fn the_block_with_the_caret_shows_its_source() {
 #[test]
 fn a_note_at_rest_opens_on_focus_or_a_press() {
     let mut shell = Shell::new("gpui-note-editor-rest", Seed::Campaign);
+    // A8: an empty note at rest shows one muted line; a press opens it at 0, and typing starts.
+    let pair = show(&mut shell, "");
+    let line = drawn(&mut shell, "Nothing written yet.");
+    shell.click_at(line.center());
+    shell.type_text("Hi");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).0,
+        "Hi",
+        "typing started at once"
+    );
+    // A1: a press on a drawn word at rest opens its block with the caret there.
+    let pair = show(&mut shell, NOTE);
+    let quote = NOTE.find("> The river").unwrap();
+    let word = drawn(&mut shell, "The river is high");
+    shell.click_at(gpui::point(word.left() + px(30.0), word.center().y));
+    let caret = pair.state(&mut shell, Which::Note).1.end;
+    assert!(
+        (quote + 2..quote + 12).contains(&caret),
+        "at rest, the caret at the pressed word: {caret}"
+    );
     let pair = show(&mut shell, NOTE);
     let note = pair.note.clone();
     shell.update(move |_, window, cx| {
@@ -383,6 +405,91 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
         caret..caret,
         "the caret stayed"
     );
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    // A2: a drag from a drawn word selects from the pressed character, inside the block it
+    // opened; past the block's end it stops there.
+    let feed = NOTE.find("Feed").unwrap();
+    let item = feed - 6..NOTE.find("horses").unwrap() + "horses".len();
+    let word = drawn(&mut shell, "Feed the horses");
+    let start = gpui::point(word.left() + px(2.0), word.center().y);
+    shell.mouse(Down, start, none);
+    shell.mouse(Move, gpui::point(start.x + px(60.0), start.y), none);
+    let (_, selection, _) = pair.state(&mut shell, Which::Note);
+    assert!(
+        selection.start >= item.start && selection.end <= item.end && !selection.is_empty(),
+        "a drag selected inside the item: {selection:?}"
+    );
+    let far = gpui::point(start.x, start.y + px(300.0));
+    shell.mouse(Move, far, none);
+    shell.mouse(Up, far, none);
+    let (_, selection, _) = pair.state(&mut shell, Which::Note);
+    assert_eq!(
+        selection.end, item.end,
+        "the drag stopped at the block's end"
+    );
+    // A3: a second press at the same place selects the word of the first press's byte, a third
+    // that byte's line.
+    let word = drawn(&mut shell, "The party left");
+    // On the first line, clear of the links on the second.
+    let at = gpui::point(
+        word.left() + px(70.0),
+        word.top() + Type::Prose.line() / 2.0,
+    );
+    shell.click_at_count(at, 1);
+    let pressed = pair.state(&mut shell, Which::Note).1.start;
+    shell.click_at_count(at, 2);
+    let (_, selection, _) = pair.state(&mut shell, Which::Note);
+    assert!(
+        selection.contains(&pressed) || selection.end == pressed,
+        "the word of the pressed byte {pressed}: {selection:?}"
+    );
+    assert!(
+        NOTE[selection.clone()].chars().all(char::is_alphanumeric) && !selection.is_empty(),
+        "one word: {:?}",
+        &NOTE[selection.clone()]
+    );
+    shell.click_at_count(at, 3);
+    let paragraph = NOTE.find("The party left").unwrap();
+    let line_end = paragraph + NOTE[paragraph..].find('\n').unwrap();
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        paragraph..line_end,
+        "the pressed line"
+    );
+    // A4: Shift+press on a drawn word extends the selection to it and opens the blocks between.
+    let anchor = pair.state(&mut shell, Which::Note).1.start;
+    let word = drawn(&mut shell, "Oats from");
+    shell.click_at_with(
+        gpui::point(word.left() + px(2.0), word.center().y),
+        gpui::Modifiers::shift(),
+    );
+    let (_, selection, _) = pair.state(&mut shell, Which::Note);
+    assert_eq!(selection.start, anchor, "Shift kept the anchor");
+    assert!(
+        selection.end >= NOTE.find("Oats").unwrap(),
+        "and reached the pressed word: {selection:?}"
+    );
+    // A5: a press in the room below the last block puts the caret at the note's end.
+    let short = "# Road\n\nWolves at dusk.\n";
+    let pair = show(&mut shell, short);
+    let frame = shell.bounds("Note editor").expect("the frame");
+    shell.click_at(gpui::point(frame.center().x, frame.bottom() - px(8.0)));
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        short.len()..short.len(),
+        "the caret at the end"
+    );
+}
+
+/// Where the Reader drew words that hold `words`.
+fn drawn(shell: &mut Shell, words: &str) -> gpui::Bounds<gpui::Pixels> {
+    shell
+        .texts()
+        .into_iter()
+        .find(|(drawn, _)| drawn.contains(words))
+        .map(|(_, bounds)| bounds)
+        .unwrap_or_else(|| panic!("{words:?} is drawn"))
 }
 
 /// K2 and K5: the same keys give the same words and selection as the plain source editor.
@@ -741,6 +848,34 @@ fn the_caret_comes_into_view() {
     assert!(!in_view(&mut shell), "and it stays away on the next frame");
     shell.press("right");
     assert!(in_view(&mut shell), "a caret move brings it back");
+    // PageUp and PageDown scroll the column by its height less a line; the caret stays.
+    let caret = pair.state(&mut shell, Which::Note).1;
+    let column = |shell: &mut Shell| {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| {
+            let scroll = &note.0.read(cx).scroll;
+            (scroll.offset().y, scroll.bounds().size.height)
+        })
+    };
+    let (before, height) = column(&mut shell);
+    shell.press("pageup");
+    let (up, _) = column(&mut shell);
+    assert!(
+        (f32::from(up - before) - f32::from(height - Type::Prose.line())).abs() <= 1.0,
+        "PageUp scrolled a view less a line: {before:?} to {up:?}"
+    );
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        caret,
+        "PageUp moved no caret"
+    );
+    shell.press("pagedown");
+    assert_eq!(column(&mut shell).0, before, "PageDown scrolled back");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        caret,
+        "PageDown moved no caret"
+    );
 }
 
 /// K8: a quiet frame splits nothing, prepares nothing and sets no words.
@@ -856,6 +991,7 @@ fn opening_a_block_moves_nothing_else() {
         "Pay the ferryman",
         "Feed the horses",
         "Oats from",
+        "Water them",
         "The river",
         "Later",
         "A long paragraph",
@@ -934,8 +1070,8 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
         }
         for (at, blank) in &starts {
             let segment = &segments[segment_at(*at)];
-            // The fixture has no list item that goes on after a nested one, the one case where
-            // the Reader starts a second part of a block inside a segment.
+            // The fixture's item that goes on after its nested item (`Water them at noon.`) is
+            // a segment of its own and a drawn part of its own.
             assert_eq!(
                 *at,
                 segment.text.start,

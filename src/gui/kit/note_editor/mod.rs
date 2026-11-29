@@ -33,8 +33,8 @@ use crate::gui::theme::{Type, TypeExt, colors};
 use gpui::{
     Action, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity,
     EntityInputHandler as _, FocusHandle, Focusable as _, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Window, div, point, prelude::*, px,
+    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Window, div, point, prelude::*, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{self as library, InputEvent, Textarea, TextareaState};
@@ -65,6 +65,64 @@ enum Crossing {
     Replaying,
 }
 
+/// The mouse on the note. A press records its byte, so a second and third press act on the
+/// pressed character even though opening the block moved the layout under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pointer {
+    Idle,
+    /// The button is held after a press at byte `at`, made at `origin`: a move selects from `at`.
+    Held {
+        at: usize,
+        origin: Point<Pixels>,
+    },
+    /// The button is up: a second press near `origin` acts on `at`. A key, an edit or a move
+    /// past `CLICK_SLOP` ends it.
+    Released {
+        at: usize,
+        origin: Point<Pixels>,
+    },
+}
+
+/// How far the pointer may move and still be at the place of the press before.
+const CLICK_SLOP: Pixels = px(3.0);
+
+fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+    (a.x - b.x).abs().max((a.y - b.y).abs()) <= CLICK_SLOP
+}
+
+/// The word of `text` that holds byte `at` (its Unicode word bounds). At a word's end, before
+/// a space, that word.
+fn word_at(text: &str, at: usize) -> Range<usize> {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let words: Vec<Range<usize>> = text
+        .split_word_bound_indices()
+        .map(|(start, word)| start..start + word.len())
+        .collect();
+    let blank = |range: &Range<usize>| text[range.clone()].trim().is_empty();
+    let here = words.iter().find(|range| range.contains(&at));
+    let before = words.iter().find(|range| range.end == at && !blank(range));
+    match (here, before) {
+        (Some(here), Some(before)) if blank(here) => before.clone(),
+        (Some(here), _) => here.clone(),
+        (None, Some(before)) => before.clone(),
+        (None, None) => at..at,
+    }
+}
+
+/// The source line of `text` that holds byte `at`, without its line break.
+fn line_at(text: &str, at: usize) -> Range<usize> {
+    let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    let end = text[at..]
+        .find('\n')
+        .map_or(text.len(), |newline| at + newline);
+    let end = if text[start..end].ends_with('\r') {
+        end - 1
+    } else {
+        end
+    };
+    start..end
+}
+
 /// What one note's editor keeps: the model, the one text area it lives in, and the state of
 /// the column around it.
 pub struct NoteState {
@@ -93,6 +151,8 @@ pub struct NoteState {
     /// The selection changed: the next layout brings the caret's line into view.
     reveal: bool,
     crossing: Crossing,
+    /// The mouse on the note: a held press, or the record a second press acts on.
+    pointer: Pointer,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -142,6 +202,7 @@ impl NoteState {
             behind: false,
             reveal: false,
             crossing: Crossing::Idle,
+            pointer: Pointer::Idle,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -245,6 +306,8 @@ impl NoteState {
     /// The DM changed the words: the Reader's copy follows and the caller hears of it, after
     /// this update (its handler may read the handle).
     fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A second press acts on the words it was made on.
+        self.pointer = Pointer::Idle;
         self.words = SharedString::from(self.model.source().to_owned());
         self.last = self.words.clone();
         cx.notify();
@@ -297,12 +360,122 @@ impl NoteState {
         }
     }
 
-    /// A press on a drawn block at byte `at`: the caret goes there, the block opens, and the
-    /// text area takes the keyboard. (Task 2 adds a second and third press, Shift and a drag.)
-    fn press(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// A press at byte `at` of the note (a drawn word, the room below the note): the caret goes
+    /// there and its block opens; held, a move selects from there. With Shift, the selection
+    /// extends to `at`. A second press at the place of the first selects the word around the
+    /// first press's byte, a third that byte's line. The text area takes the keyboard.
+    fn pointer_down(
+        &mut self,
+        at: usize,
+        event: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.take(window, cx);
-        self.place(Selection::caret(at), Some(window), cx);
+        let again = match self.pointer {
+            Pointer::Released { at, origin }
+                if event.click_count >= 2 && near(origin, event.position) =>
+            {
+                Some((at, origin))
+            }
+            _ => None,
+        };
+        if let Some((first, origin)) = again {
+            let source = self.model.source();
+            let range = if event.click_count == 2 {
+                word_at(source, first)
+            } else {
+                line_at(source, first)
+            };
+            self.place(Selection::of(range, false), Some(window), cx);
+            self.pointer = Pointer::Released { at: first, origin };
+        } else if event.modifiers.shift {
+            let anchor = self
+                .model
+                .selection()
+                .map_or(0, |selection| selection.anchor.get());
+            self.place(Selection::of(anchor..at, at < anchor), Some(window), cx);
+            self.pointer = Pointer::Idle;
+        } else {
+            self.place(Selection::caret(at), Some(window), cx);
+            self.pointer = Pointer::Held {
+                at,
+                origin: event.position,
+            };
+        }
         self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// The pointer moved. Held: the selection runs from the pressed byte to the character under
+    /// the pointer, inside the block the press opened. Released: a move past the slop ends the
+    /// record.
+    fn pointer_moved(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.pointer {
+            Pointer::Held { at, .. } => {
+                let Some(seat) = self.model.seat() else {
+                    return;
+                };
+                let text = self
+                    .model
+                    .view()
+                    .map(|view| view.text.to_owned())
+                    .unwrap_or_default();
+                let bounds = self.input.read(cx).input_bounds();
+                let unit = self.input.update(cx, |input, cx| {
+                    input.character_index_for_point(position, window, cx)
+                });
+                // The UTF-16 unit to a byte of the seat; off the text, the seat's nearer edge.
+                let byte = match unit {
+                    Some(unit) => {
+                        let mut units = 0;
+                        text.char_indices()
+                            .find_map(|(byte, letter)| {
+                                let here = units >= unit;
+                                units += letter.len_utf16();
+                                here.then_some(byte)
+                            })
+                            .unwrap_or(text.len())
+                    }
+                    None if position.y < bounds.top() => 0,
+                    None => text.len(),
+                };
+                let head = seat
+                    .note(splat_content_ui::note_editor::SeatByte::new(byte))
+                    .get();
+                let selection = Selection::of(at.min(head)..at.max(head), head < at);
+                if self.model.selection() != Some(selection) {
+                    self.place(selection, Some(window), cx);
+                }
+            }
+            Pointer::Released { origin, .. } if !near(origin, position) => {
+                self.pointer = Pointer::Idle;
+            }
+            _ => {}
+        }
+    }
+
+    /// The button came up: a held press becomes the record a second press acts on.
+    fn pointer_up(&mut self) {
+        if let Pointer::Held { at, origin } = self.pointer {
+            self.pointer = Pointer::Released { at, origin };
+        }
+    }
+
+    /// PageUp or PageDown: the column scrolls by its height less one line. The caret stays.
+    fn page(&mut self, up: bool, cx: &mut Context<Self>) {
+        let line = Type::Prose.line();
+        let step = (self.scroll.bounds().size.height - line).max(line);
+        let offset = self.scroll.offset();
+        let lowest = -self.scroll.max_offset().y;
+        let y = if up { offset.y + step } else { offset.y - step };
+        self.scroll
+            .set_offset(point(offset.x, y.min(px(0.0)).max(lowest)));
+        cx.notify();
     }
 
     /// A press on a drawn task box whose `[` is at byte `at`: one byte changes, one Undo step,
@@ -600,6 +773,13 @@ fn note_keys(frame: Div, state: &Entity<NoteState>) -> Div {
             cx.stop_propagation();
         }
     };
+    let page = |up: bool| {
+        let state = state.clone();
+        move |_: &library::MovePageUp, _: &mut Window, cx: &mut App| {
+            state.update(cx, |state, cx| state.page(up, cx));
+            cx.stop_propagation();
+        }
+    };
     let (undo, redo) = (step(true), step(false));
     let (all, start, end) = (whole(Whole::All), whole(Whole::Start), whole(Whole::End));
     let (to_start, to_end) = (whole(Whole::SelectToStart), whole(Whole::SelectToEnd));
@@ -611,9 +791,22 @@ fn note_keys(frame: Div, state: &Entity<NoteState>) -> Div {
         .capture_action(move |_: &library::MoveToEnd, window, cx| end(window, cx))
         .capture_action(move |_: &library::SelectToStart, window, cx| to_start(window, cx))
         .capture_action(move |_: &library::SelectToEnd, window, cx| to_end(window, cx))
+        .capture_action(page(true))
+        .capture_action(page_down(state))
         // More carets than one: the note has one selection.
         .capture_action(|_: &gpui_base::input::AddCursorAbove, _, cx| cx.stop_propagation())
         .capture_action(|_: &gpui_base::input::AddCursorBelow, _, cx| cx.stop_propagation())
+}
+
+/// PageDown: the column scrolls down a view (`NoteState::page`).
+fn page_down(
+    state: &Entity<NoteState>,
+) -> impl Fn(&library::MovePageDown, &mut Window, &mut App) + use<> {
+    let state = state.clone();
+    move |_, _, cx| {
+        state.update(cx, |state, cx| state.page(false, cx));
+        cx.stop_propagation();
+    }
 }
 
 impl NoteHandle {
@@ -903,17 +1096,98 @@ impl RenderOnce for NoteEditor {
                 .text_color(colors().text)
                 .child(textarea)
                 .child(field::section_rules(input.clone(), rules));
+            // A second or third press at the place of a press on a drawn word: the first press's
+            // byte, not the character the opened block moved under the pointer.
+            let again = state.clone();
+            let area = area.capture_any_mouse_down(move |event, window, cx| {
+                let taken = again.update(cx, |state, cx| match state.pointer {
+                    Pointer::Released { at, origin }
+                        if event.click_count >= 2 && near(origin, event.position) =>
+                    {
+                        state.pointer_down(at, event, window, cx);
+                        true
+                    }
+                    _ => {
+                        state.pointer = Pointer::Idle;
+                        false
+                    }
+                });
+                if taken {
+                    cx.stop_propagation();
+                }
+            });
             field::follow_links_in(area, &input, &press, self.links.clone())
         });
-        let column = document(
-            &self.id,
-            words,
-            seat,
-            area,
-            &self.links,
-            self.document,
-            &state,
-        );
+        let empty = words.is_empty() && seat.is_none();
+        let len = words.len();
+        let column = if empty {
+            // An empty note at rest: one muted line; a press opens it.
+            let opener = state.clone();
+            div()
+                .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+                    opener.update(cx, |state, cx| state.pointer_down(0, event, window, cx));
+                })
+                .child(super::text(
+                    Type::Small,
+                    colors().muted,
+                    "Nothing written yet.",
+                ))
+                .into_any_element()
+        } else {
+            document(
+                &self.id,
+                words,
+                seat,
+                area,
+                &self.links,
+                self.document,
+                &state,
+            )
+        };
+        // The room below the last block: a press puts the caret at the note's end.
+        let below = {
+            let state = state.clone();
+            div().flex_1().min_h(Type::Prose.line()).on_mouse_down(
+                gpui::MouseButton::Left,
+                move |event, window, cx| {
+                    state.update(cx, |state, cx| state.pointer_down(len, event, window, cx));
+                },
+            )
+        };
+        let column = div()
+            .min_h_full()
+            .flex()
+            .flex_col()
+            .child(column)
+            .child(below);
+        // While a press is held or recorded, the pointer's moves and the release anywhere in
+        // the window.
+        let watch = (read.pointer != Pointer::Idle).then(|| {
+            let state = state.clone();
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let moves = state.clone();
+                    window.on_mouse_event(
+                        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                            if phase.capture() {
+                                moves.update(cx, |state, cx| {
+                                    state.pointer_moved(event.position, window, cx)
+                                });
+                            }
+                        },
+                    );
+                    let ups = state.clone();
+                    window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                        if phase.capture() {
+                            ups.update(cx, |state, _| state.pointer_up());
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+        });
         // After the selection changed, the caret's line comes into view once it is laid out;
         // an Up or Down that crossed the seat's edge acts once the wider seat is laid out.
         let after = (reveal || laying).then(|| {
@@ -955,8 +1229,10 @@ impl RenderOnce for NoteEditor {
                 column.h_full().min_h_0().overflow_y_scroll()
             })
             .track_scroll(&scroll)
+            .cursor_text()
             .child(column)
-            .children(after);
+            .children(after)
+            .children(watch);
         let mut frame = field::frame(focused, Type::Prose.line())
             .key_context("NoteEditor")
             .track_focus(&focus)
@@ -968,6 +1244,15 @@ impl RenderOnce for NoteEditor {
         if self.fill {
             frame = frame.h_full();
         }
+        // A key ends the record a second press acts on.
+        let keyed = state.clone();
+        frame = frame.capture_key_down(move |_, _, cx| {
+            keyed.update(cx, |state, _| {
+                if matches!(state.pointer, Pointer::Released { .. }) {
+                    state.pointer = Pointer::Idle;
+                }
+            });
+        });
         frame = note_keys(edges(frame, &state), &state);
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
@@ -975,7 +1260,7 @@ impl RenderOnce for NoteEditor {
 }
 
 /// The note drawn as one document: the Reader in written spacing, the seat's text area in the
-/// hole where its blocks would be. A press on a drawn word opens it there (`NoteState::press`);
+/// hole where its blocks would be. A press on a drawn word opens it there (`NoteState::pointer_down`);
 /// a press on a task box toggles it (`NoteState::task`).
 fn document(
     id: &ElementId,
@@ -992,8 +1277,8 @@ fn document(
         .written()
         .full_width()
         .document(from)
-        .on_press_source(move |at, _, window, cx| {
-            pressed.update(cx, |state, cx| state.press(at, window, cx));
+        .on_press_source(move |at, event, window, cx| {
+            pressed.update(cx, |state, cx| state.pointer_down(at, event, window, cx));
         })
         .on_task_press(move |at, window, cx| {
             ticked.update(cx, |state, cx| state.task(at, window, cx));
