@@ -4728,10 +4728,10 @@ mod tests {
         assert_eq!(files, [campaign.path().join(&path)], "one file for one id");
         assert!(sheet_requires(&ash, campaign.path(), route.id));
         assert!(sheet_requires(&cedar, campaign.path(), route.id));
-        // Renamed on D&D Beyond: the note keeps its path.
+        // Renamed on D&D Beyond: the note takes the new name, and keeps its path and its id.
         let mut renamed = ash.clone();
         for item in &mut renamed.inventory {
-            item.definition["name"] = json!("Wand of Ash");
+            item.name = "Wand of Ash".into();
         }
         renamed
             .save_campaign_copy_to(campaign.path(), &none())
@@ -4741,6 +4741,10 @@ mod tests {
             files,
             "the path stays"
         );
+        let text = fs::read_to_string(&files[0]).unwrap();
+        let note = Entry::parse("Wand.md", super::super::campaign::parts(&text).generated).unwrap();
+        assert_eq!((note.name.as_str(), note.id), ("Wand of Ash", route.id));
+        assert!(text.contains("# Wand of Ash"), "{text}");
     }
 
     #[test]
