@@ -172,6 +172,8 @@ pub struct NoteState {
     pointer: Pointer,
     /// The run of Up and Down keys going on; any other key, an edit or a press ends it.
     goal: Option<Stamped<Run>>,
+    /// An Up or Down that goes on once the open block is laid out (`vertical`).
+    pending: Option<Toward>,
     /// The seat when the drawn blocks were last laid out: the probe answers for it only.
     painted: Option<Stamped<Option<Seat>>>,
     /// The drawn blocks' source byte at a point (`Markdown::source_probe`).
@@ -216,6 +218,7 @@ impl NoteState {
             shown: false,
             pointer: Pointer::Idle,
             goal: None,
+            pending: None,
             painted: None,
             probe: SourceProbe::default(),
             scroll: ScrollHandle::new(),
@@ -429,6 +432,7 @@ impl NoteState {
     /// One key of the note's table (`KEYS`), as the DM's move. True when it stops here; else
     /// the text area acts on it natively, after the move (a widened seat, a ended composition).
     fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.pending = None;
         if !matches!(key, Key::Vertical(..)) {
             self.goal = None;
         }
@@ -464,7 +468,11 @@ impl NoteState {
                     let len = model.source().len();
                     let anchor = model.selection().map_or(0, |selection| selection.anchor.get());
                     let selection = match to {
-                        Whole::All => model.select(0..len, false),
+                        // As the text area does: the selection's direction stays.
+                        Whole::All => model.select(
+                            0..len,
+                            model.selection().is_some_and(|selection| selection.reversed()),
+                        ),
                         Whole::Start => model.caret(0),
                         Whole::End => model.caret(len),
                         Whole::SelectToStart => model.select(0..anchor, true),
@@ -503,7 +511,7 @@ impl NoteState {
     fn vertical(&mut self, toward: Toward, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let input = self.note.input().clone();
         let (probe, painted, goal) = (self.probe.clone(), self.painted, self.goal);
-        let run = self.note.dm(window, cx, |model, _, cx| {
+        let run = self.note.dm(window, cx, |model, window, cx| {
             let (selection, seat, view) = (model.selection()?, model.seat()?, model.view()?);
             let text = view.text.to_owned();
             let input = input.read(cx);
@@ -514,10 +522,25 @@ impl NoteState {
             let collapse = !shift && !range.is_empty();
             let from = if !collapse {
                 view.selection.head.get()
-            } else if up {
-                before_grapheme(&text, ceil_boundary(&text, range.start.saturating_sub(1)))
             } else {
-                after_grapheme(&text, floor_boundary(&text, range.end.saturating_sub(1)))
+                // As the text area does, in the whole note: Up from the grapheme before the one
+                // before the selection, Down from its end.
+                let source = model.source();
+                let range = selection.range();
+                let at = if up {
+                    before_grapheme(source, ceil_boundary(source, range.start.saturating_sub(1)))
+                } else {
+                    after_grapheme(source, floor_boundary(source, range.end.saturating_sub(1)))
+                };
+                match seat.seat(model.byte(at)) {
+                    Some(at) => at.get(),
+                    None => {
+                        // Outside the open block: the caret goes there now, and the move goes on
+                        // from it once its block is laid out.
+                        model.set_selection(model.caret(at));
+                        return Some(Err(()));
+                    }
+                }
             };
             let landed_row = kept
                 .and_then(|run| run.landed)
@@ -553,10 +576,30 @@ impl NoteState {
                         });
                         let laid = painted.as_ref().and_then(|painted| model.read(painted)) == Some(&Some(seat));
                         let at = match (beside.kind, edge_y) {
-                            (BlockKind::Blank, _) => near_end,
+                            (BlockKind::Blank, _) => blank_line_at(model.source(), near_end, x - area.left(), window),
                             (_, Some(y)) if laid => probe
                                 .at(point(x, y))
                                 .filter(|at| beside.text.start <= *at && *at <= beside.text.end)
+                                .map(|at| {
+                                    // At the text's left edge, a line's start: the blanks a
+                                    // drawn line does not show come before its first letter.
+                                    let source = model.source();
+                                    let at = floor_boundary(source, at);
+                                    let line = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
+                                    let blanks = source[line..at].chars().all(|letter| letter == ' ' || letter == '\t');
+                                    let end = source[at..].find(['\r', '\n']).map_or(source.len(), |found| at + found);
+                                    let trailing = at < end && source[at..end].chars().all(|letter| letter == ' ' || letter == '\t');
+                                    if blanks && x <= area.left() {
+                                        line.max(beside.text.start)
+                                    } else if trailing {
+                                        // Past a row's last letter, the blanks after it are not
+                                        // drawn: the row's words are measured with them.
+                                        let row = probe.at(point(area.left(), y)).filter(|row| *row <= at).unwrap_or(line);
+                                        row + blank_line_at_from(source, row, end, x - area.left(), window)
+                                    } else {
+                                        at
+                                    }
+                                })
                                 .unwrap_or(near_end),
                             _ => near_end,
                         };
@@ -577,10 +620,18 @@ impl NoteState {
             };
             model.set_selection(next);
             let landed = landed.filter(|_| model.seat() == Some(seat)).map(|row| (target, seat, row));
-            Some(model.stamp(Run { x, landed }))
+            Some(Ok(model.stamp(Run { x, landed })))
         });
         let open = self.note.read().seat().is_some();
-        self.goal = run;
+        match run {
+            Some(Err(())) => {
+                self.goal = None;
+                // The next frame lays the block out, and after its paint the move goes on.
+                self.pending = Some(toward);
+                cx.notify();
+            }
+            run => self.goal = run.and_then(Result::ok),
+        }
         open
     }
 
@@ -653,13 +704,18 @@ fn at_edge(model: &NoteModel, edge: Edge) -> bool {
     };
     let range = view.selection.range();
     let head = view.selection.head.get();
-    let end = match edge.toward {
-        Toward::Start => 0,
-        Toward::End => view.text.len(),
+    // A word key reaches past the edge when only blanks lie between the head and it.
+    let beyond = match edge.toward {
+        Toward::Start => slice(view.text, 0..head),
+        Toward::End => slice(view.text, head..view.text.len()),
+    };
+    let at = match edge.reach {
+        Reach::Segment => beyond.is_empty(),
+        Reach::Words => beyond.trim().is_empty(),
     };
     match edge.test {
-        Test::Caret => range.is_empty() && range.start == end,
-        Test::Head => head == end,
+        Test::Caret => range.is_empty() && at,
+        Test::Head => at,
     }
 }
 
@@ -691,6 +747,43 @@ fn after_grapheme(text: &str, at: usize) -> usize {
         .map_or(text.len(), |grapheme| at + grapheme.len())
 }
 
+/// The byte of a blank run's line (the one holding `at`) at `x` from the text's left edge: a
+/// blank line's spaces and tabs are not drawn, so they are measured in the open block's type,
+/// and the caret placed among them as GPUI places it on a line (`closest_index_for_x`).
+fn blank_line_at(source: &str, at: usize, x: Pixels, window: &Window) -> usize {
+    let at = floor_boundary(source, at);
+    let start = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    let end = source[start..].find(['\r', '\n']).map_or(source.len(), |found| start + found);
+    start + blank_line_at_from(source, start, end, x, window)
+}
+
+/// The offset in `source[start..end]` at `x` from its left edge, measured in the open block's
+/// type and placed as GPUI places a caret on a line.
+fn blank_line_at_from(source: &str, start: usize, end: usize, x: Pixels, window: &Window) -> usize {
+    let blanks = slice(source, start..end);
+    if blanks.is_empty() {
+        return 0;
+    }
+    let ty = Type::Prose;
+    let mut font = gpui::font(ty.family());
+    font.weight = ty.weight();
+    let run = gpui::TextRun {
+        len: blanks.len(),
+        font,
+        color: colors().text,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(
+        SharedString::from(blanks.to_owned()),
+        ty.size(),
+        &[run],
+        None,
+    );
+    floor_boundary(blanks, line.closest_index_for_x(x))
+}
+
 /// The display row of byte `at` of `text` (a caret on a soft wrap boundary is on the row that
 /// starts there).
 fn display_row(map: &library::DisplayMap, text: &str, at: usize) -> usize {
@@ -713,21 +806,23 @@ fn point_byte(text: &str, line: usize, column: usize) -> usize {
     floor_boundary(text, start + column)
 }
 
-/// Where the caret at byte `at` is drawn: its x.
+/// Where the caret at byte `at` is drawn: its x, as the text area places a caret there.
 fn byte_x(input: &TextareaState, text: &str, at: usize) -> Option<Pixels> {
     let at = floor_boundary(text, at);
-    match text[at..].chars().next().filter(|letter| *letter != '\n' && *letter != '\r') {
-        Some(letter) => input
-            .range_to_bounds(&(at..at + letter.len_utf8()))
-            .map(|bounds| bounds.left()),
-        None if at > 0 && !text[..at].ends_with('\n') => {
-            let before = text[..at].chars().next_back().map_or(0, char::len_utf8);
-            input
-                .range_to_bounds(&(at - before..at))
-                .map(|bounds| bounds.right())
-        }
-        None => input.range_to_bounds(&(at..at)).map(|bounds| bounds.left()),
+    // A line's start: the text's left edge (an empty line has no glyph to measure).
+    if at == 0 || text[..at].ends_with('\n') {
+        return Some(input.input_bounds().left());
     }
+    // After the letter before it on its row: that letter's right edge (a blank that hangs past a
+    // soft wrap is measured where it is drawn, as the text area measures its caret).
+    let before = text[..at].chars().next_back().map_or(0, char::len_utf8);
+    let map = input.display_map();
+    if display_row(map, text, at - before) == display_row(map, text, at) {
+        return input
+            .range_to_bounds(&(at - before..at))
+            .map(|letter| letter.right());
+    }
+    input.range_to_bounds(&(at..at)).map(|caret| caret.left())
 }
 
 /// The byte on display row `row` whose caret place is closest to `x`, as the text area places a
@@ -758,14 +853,31 @@ fn closest_on_row(
     } else {
         (line_end, false)
     };
-    for (offset, letter) in text[start..end].char_indices() {
-        let at = start + offset;
-        let Some(bounds) = input.range_to_bounds(&(at..at + letter.len_utf8())) else {
-            continue;
-        };
-        if x < bounds.left() + (bounds.right() - bounds.left()) / 2.0 {
-            return (at, false);
+    // As GPUI places a caret on a line (`closest_index_for_x`): the first glyph whose left edge
+    // is at or past `x`, or the one before it when that is nearer (a tie goes before); past the
+    // last glyph's left edge, the row's end. A row of one byte: its end past its middle.
+    let glyphs: Vec<(usize, gpui::Bounds<Pixels>)> = text[start..end]
+        .char_indices()
+        .filter_map(|(offset, letter)| {
+            let at = start + offset;
+            Some((at, input.range_to_bounds(&(at..at + letter.len_utf8()))?))
+        })
+        .collect();
+    let Some(origin) = glyphs.first().map(|(_, bounds)| bounds.left()) else {
+        return (end, wrapped);
+    };
+    let x = x - origin;
+    let mut before = (start, px(0.0));
+    for (at, bounds) in &glyphs {
+        let left = bounds.left() - origin;
+        if left >= x {
+            return (if left - x < x - before.1 { *at } else { before.0 }, false);
         }
+        before = (*at, left);
+    }
+    if end - start == 1 {
+        let width = glyphs[0].1.right() - origin;
+        return if x > width / 2.0 { (end, wrapped) } else { (start, false) };
     }
     (end, wrapped)
 }
@@ -1162,6 +1274,7 @@ impl RenderOnce for NoteEditor {
         );
         let probe = read.probe.clone();
         let reveal = read.note.reveal();
+        let pending = read.pending.is_some();
         let watching = read.pointer != Pointer::Idle;
         let at_rest = seat.is_none();
         let area = seat.as_ref().map(|_| {
@@ -1304,12 +1417,29 @@ impl RenderOnce for NoteEditor {
             .absolute()
             .size_0()
         });
+        // An Up or Down that waited for its block's layout goes on after this paint.
+        let go_on = pending.then(|| {
+            let state = state.clone();
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| {
+                    state.update(cx, |state, cx| {
+                        if let Some(toward) = state.pending.take() {
+                            state.vertical(toward, false, window, cx);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+        });
         let content = div()
             .relative()
             .w_full()
             .cursor_text()
             .child(column)
             .children(after)
+            .children(go_on)
             .children(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
         // own, so no word runs under it.
