@@ -90,6 +90,40 @@ pub fn in_folder(path: &str) -> bool {
     Path::new(path).starts_with(FOLDER)
 }
 
+/// A package note proved to be the one (`Destinations::target`).
+struct Live<'a> {
+    path: &'a Path,
+    id: Uuid,
+}
+impl Live<'_> {
+    fn path(&self) -> &Path {
+        self.path
+    }
+}
+/// Why a route's package note is not the one now.
+#[derive(Debug)]
+enum Away<'a> {
+    /// The package is not enabled.
+    NotEnabled,
+    /// No file of the package has the id.
+    Missing,
+    /// More than one file has it: the words name them.
+    Several(String),
+    /// The campaign does not select it: its one file.
+    NotSelected(&'a Path),
+}
+impl Away<'_> {
+    /// Why `name`'s package note cannot take a move now.
+    fn words(&self, name: &str) -> String {
+        match self {
+            Self::NotEnabled => format!("The package of {name} is not enabled."),
+            Self::Missing => format!("{name} is no longer in its package."),
+            Self::Several(words) => words.clone(),
+            Self::NotSelected(_) => format!("The campaign does not select {name}."),
+        }
+    }
+}
+
 /// A package that the campaign enables, and any limit on the entries it selects.
 pub struct EnabledPackage {
     pub id: Uuid,
@@ -177,6 +211,24 @@ impl Destinations {
     }
     fn package(&self, id: Uuid) -> Option<&Shared> {
         self.packages.iter().find(|shared| shared.package.id == id)
+    }
+    /// The package note of `entry` in `package`, proved to be the one: the package is enabled,
+    /// exactly one file there has the id, and the campaign selects it. Every write to a package
+    /// note goes through the `Live` this gives.
+    fn target(&self, package: Uuid, entry: Uuid) -> Result<Live<'_>, Away<'_>> {
+        let shared = self.package(package).ok_or(Away::NotEnabled)?;
+        let found = shared.entries.iter().find(|found| found.id == entry);
+        let found = found.ok_or(Away::Missing)?;
+        if let Some(words) = several_in_package(shared, found) {
+            return Err(Away::Several(words));
+        }
+        if !selected(&shared.package, found) {
+            return Err(Away::NotSelected(&found.path));
+        }
+        Ok(Live {
+            path: &found.path,
+            id: found.id,
+        })
     }
     fn holds(&self, route: &Route) -> bool {
         route
@@ -688,24 +740,23 @@ pub(super) fn route(
                 placed.push((note, path, relative));
             }
             Some(package) => {
-                let found = destinations.package(package).and_then(|shared| {
-                    let found = shared.entries.iter().find(|e| e.id == route.id)?;
-                    Some((shared, found))
-                });
-                let link = if let Some((holder, found)) = found {
-                    // A regenerated package loses what Splat added, so each save puts it back.
-                    // A note the campaign no longer selects keeps its route, and takes no writes.
-                    if selected(&holder.package, found)
-                        && let Ok(Some(write)) = package_write(
-                            &found.path,
-                            Some(entry),
-                            std::slice::from_ref(&key),
-                            None,
-                        )
-                    {
-                        shared.push(write);
+                // A regenerated package loses what Splat added, so each save puts it back. A
+                // note the campaign no longer selects keeps its route, and takes no writes. A
+                // note that is not one file now (or is gone) is away: the stored link stands.
+                let found = match destinations.target(package, route.id) {
+                    Ok(live) => {
+                        if let Ok(Some(write)) =
+                            package_write(&live, Some(entry), std::slice::from_ref(&key))
+                        {
+                            shared.push(write);
+                        }
+                        Some(live.path)
                     }
-                    let link = link_to(&root, &found.path);
+                    Err(Away::NotSelected(path)) => Some(path),
+                    Err(_) => None,
+                };
+                let link = if let Some(found) = found {
+                    let link = link_to(&root, found);
                     if let Some(route) = manifest.routes.get_mut(&key) {
                         route.link = Some(link.clone());
                     }
@@ -746,31 +797,31 @@ pub(super) fn route(
 /// Adds D&D Beyond IDs to a shared note. A note that holds one item or spell also takes what it
 /// lacks from the definition. A note with other kinds of content, such as a species note with
 /// many traits, takes only the IDs: rule data stays in the conversion list. Its own values and
-/// words stay. None means nothing to add. With `expect`, another note at `path` is refused.
+/// words stay. None means nothing to add. Another note at its path is refused, by the bytes read.
 fn package_write(
-    path: &Path,
+    live: &Live,
     note: Option<&Entry>,
     ids: &[String],
-    expect: Option<Uuid>,
 ) -> Result<Option<SharedWrite>, String> {
+    let path = live.path();
     if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
         return Err("This package file is read only.".into());
     }
     let previous = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    package_change(path, &previous, &previous, note, ids, expect)
+    package_change(live, &previous, &previous, note, ids)
 }
 /// `package_write` on `current`, a text that another change of this Apply already made of the
 /// file's `previous` bytes.
 fn package_change(
-    path: &Path,
+    live: &Live,
     previous: &str,
     current: &str,
     note: Option<&Entry>,
     ids: &[String],
-    expect: Option<Uuid>,
 ) -> Result<Option<SharedWrite>, String> {
+    let path = live.path();
     let target = Entry::parse(&path.to_string_lossy(), current)?;
-    if expect.is_some_and(|id| id != target.id) {
+    if live.id != target.id {
         return Err(format!("Another note is at {}.", path.display()));
     }
     let mut merged = serde_json::to_value(&target.fields).map_err(|e| e.to_string())?;
@@ -1235,7 +1286,7 @@ fn check_with(
         busy.keys.insert(key.clone());
         busy.ids.extend(route.map(|route| route.id));
         busy.paths
-            .extend(route.and_then(|route| target_path(destinations, route)));
+            .extend(route.and_then(|route| live_path(destinations, route)));
         for old in &moving.from {
             busy.keys.insert(old.key.clone());
             busy.ids.insert(old.id);
@@ -1397,9 +1448,11 @@ fn check_with(
                 if busy.ids.contains(&found.id) || busy.paths.contains(&found.path) {
                     continue;
                 }
+                let live = destinations.target(shared.package.id, found.id);
                 let reason = held_reason
-                    .or_else(|| several_in_package(shared, found))
+                    .or_else(|| live.as_ref().err().map(|away| away.words(&found.name)))
                     .or_else(|| {
+                        let live = live.as_ref().ok()?;
                         // Every holder's definition goes into the one note.
                         let mut write: Option<SharedWrite> = None;
                         for holder in &list {
@@ -1407,19 +1460,13 @@ fn check_with(
                             let ids = std::slice::from_ref(source);
                             let change = match &write {
                                 Some(earlier) => package_change(
-                                    &found.path,
+                                    live,
                                     &earlier.previous,
                                     &earlier.text,
                                     generated.as_ref(),
                                     ids,
-                                    Some(found.id),
                                 ),
-                                None => package_write(
-                                    &found.path,
-                                    generated.as_ref(),
-                                    ids,
-                                    Some(found.id),
-                                ),
+                                None => package_write(live, generated.as_ref(), ids),
                             };
                             match change {
                                 Err(reason) => return Some(reason),
@@ -1521,14 +1568,12 @@ fn unreadable_words(path: &str) -> String {
 fn unknown_sheet(path: &str, name: &str) -> String {
     format!("{path} cannot be read, so Splat cannot tell whether {name} is still there.")
 }
-/// The file of a route's package note, when its package is enabled and holds it.
-fn target_path(destinations: &Destinations, route: &Route) -> Option<PathBuf> {
-    let shared = destinations.package(route.package?)?;
-    shared
-        .entries
-        .iter()
-        .find(|entry| entry.id == route.id)
-        .map(|entry| entry.path.clone())
+/// The file of a route's package note, when it is the one (`Destinations::target`).
+fn live_path(destinations: &Destinations, route: &Route) -> Option<PathBuf> {
+    destinations
+        .target(route.package?, route.id)
+        .ok()
+        .map(|live| live.path().to_owned())
 }
 /// Why a package note is not one target: other files of its package hold its id.
 fn several_in_package(shared: &Shared, found: &SharedEntry) -> Option<String> {
@@ -1958,6 +2003,13 @@ fn plan_moves(
                     };
                     // Each holder's definition goes into the note, on what the writes before
                     // it made of the file. Only a change of this move's own counts as added.
+                    let live = match destinations.target(to.package, to.entry) {
+                        Ok(live) => live,
+                        Err(away) => {
+                            failed.insert(at, away.words(&proposal.name));
+                            continue;
+                        }
+                    };
                     let mut refusal = None;
                     for note in notes {
                         let generated = entries
@@ -1967,16 +2019,13 @@ fn plan_moves(
                         let ids = std::slice::from_ref(key);
                         let change = match writes.get(&to.path) {
                             Some(earlier) => package_change(
-                                &to.path,
+                                &live,
                                 &earlier.previous,
                                 &earlier.text,
                                 generated.as_ref(),
                                 ids,
-                                Some(to.entry),
                             ),
-                            None => {
-                                package_write(&to.path, generated.as_ref(), ids, Some(to.entry))
-                            }
+                            None => package_write(&live, generated.as_ref(), ids),
                         };
                         match change {
                             Err(reason) => {
@@ -2131,7 +2180,7 @@ fn finish(
             owed.extend(moving.owed.iter().copied());
         }
         if let Some(route) = manifest.routes.get(key) {
-            shared.extend(target_path(destinations, route));
+            shared.extend(live_path(destinations, route));
         }
     }
     let notes = match Notes::read(campaign) {
@@ -2256,18 +2305,7 @@ fn clean_up(
         let away = manifest.routes.get(key).is_some_and(|route| {
             route
                 .package
-                .is_some_and(|package| match destinations.package(package) {
-                    None => true,
-                    Some(shared) => {
-                        match shared.entries.iter().find(|entry| entry.id == route.id) {
-                            None => true,
-                            Some(found) => {
-                                !selected(&shared.package, found)
-                                    || several_in_package(shared, found).is_some()
-                            }
-                        }
-                    }
-                })
+                .is_some_and(|package| destinations.target(package, route.id).is_err())
         });
         let (mut archived, mut kept) = (Vec::new(), None);
         let mut failure = None;
@@ -4230,6 +4268,19 @@ mod tests {
             .save_campaign_copy_to(campaign.path(), &none())
             .unwrap();
         assert_eq!(link(campaign.path()), before);
+
+        // T5 (#968): the route's note is doubled in its enabled package. A save treats it as
+        // away: no package file changes, and the link is the stored one.
+        let rod = folder.join("Items/Rod.md");
+        let original = package_note(LISTED, "Other words entirely, about a different rod.");
+        fs::write(&rod, &original).unwrap();
+        fs::write(folder.join("Items/Copy.md"), &original).unwrap();
+        let before_files = tree(&folder);
+        record
+            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        assert_eq!(tree(&folder), before_files, "no package file changes");
+        assert_eq!(link(campaign.path()), before, "the stored link stands");
     }
 
     #[test]
@@ -4647,10 +4698,9 @@ mod tests {
         .unwrap();
         assert!(
             package_write(
-                &folder.join("Items/Rod.md"),
+                &enabled(&folder).target(PACKAGE, WAND).unwrap(),
                 Some(&note),
                 &[IDENTITY.into()],
-                None
             )
             .is_err()
         );
@@ -4671,7 +4721,12 @@ mod tests {
             &crate::content::formats::fixture("Fixture.md", &format!("splat_id: {CAMPAIGN}\nsplat_kind: rule\nsplat_name: Fury\nsplat_rule:\n  mechanic: test:rules/fury\n  implementation: test:rules/fury\n"), "").expect("schema-2 fixture"),
         )
         .unwrap();
-        let write = package_write(&path, Some(&note), &["feature:1".into()], None)
+        // A note outside any package: the write is proved by hand here.
+        let live = Live {
+            path: &path,
+            id: WAND,
+        };
+        let write = package_write(&live, Some(&note), &["feature:1".into()])
             .unwrap()
             .unwrap();
         assert!(write.text.contains("- feature:1"));
@@ -4916,7 +4971,7 @@ mod tests {
                 // Both ends of the record: its old places, and where it goes.
                 let route = manifest.routes.get(key);
                 let new_id = route.map(|route| route.id);
-                let new_path = route.and_then(|route| target_path(&destinations(root), route));
+                let new_path = route.and_then(|route| live_path(&destinations(root), route));
                 let old_keys: Vec<&str> = moving.from.iter().map(|old| old.key.as_str()).collect();
                 let old_ids: Vec<Uuid> = moving.from.iter().map(|old| old.id).collect();
                 let old_notes: Vec<&str> = moving
