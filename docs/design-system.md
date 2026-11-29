@@ -822,10 +822,10 @@ The GPUI app does not yet meet these rules:
   (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the prose size
   (bold), and code keeps the prose face (inline code on its fill). A `splat:` mark stays whole (faint) and
   does not fold to `⋯` off the caret's line: gpui-component's editor cannot hide text safely.
-- The session note (`NoteEditor`): a drag selects only inside the block it started in; Up and Down lose the
-  remembered column when they cross from one block into the next; a table opens whole, in `Mono`; the note's
-  Read summary and expanded embeds are Read's only (Write draws the note as written). A long note (about
-  100 KB) costs well over a frame per key: every frame lays out every drawn block.
+- The session note (`NoteEditor`): a drag selects only inside the block it started in; a table opens whole,
+  in `Mono`; the note's Read summary and expanded embeds are Read's only (Write draws the note as written).
+  A long note (about 100 KB) costs well over a frame per key: every frame lays out every drawn block. On the
+  session page, Tab does not reach the note's drawn links, in Write or in Read: they follow by mouse only.
 
 ### General rules
 
@@ -2860,7 +2860,10 @@ in Small muted words. Once open, a block stays open while the keyboard is elsewh
   Delete cross from one block into the next, and their Shift forms extend the selection across blocks. Home
   and End act on the line, Ctrl+Home and Ctrl+End on the whole note, and Ctrl+A selects the whole note.
   PageUp and PageDown scroll the note by its height less one line; the caret stays. Ctrl+Z and Ctrl+Y step
-  through the whole note's edits, across blocks.
+  through the whole note's edits, across blocks. Up and Down cross into the block beside in the same step,
+  at the column a run of them keeps; a blank run takes the caret on its nearest line. The note's keys act
+  only while the note's own input has the keyboard: a control inside a drawn block (a typed roll) keeps its
+  own. Any move of the DM's ends an input method's composition first, its text kept where it was typed.
 - A press on a drawn word puts the caret at that character and opens its block; a drag from there selects
   inside that block. A second press at the same place selects the word, a third its line. Shift+press extends
   the selection to the pressed word. A press below the last block puts the caret at the end. A press on a
