@@ -4799,6 +4799,47 @@ mod tests {
         assert_eq!(tree(&outside), before, "no file outside changed");
     }
 
+    /// A: one id has one file. After a move back to the campaign package the route is under
+    /// the D&D Beyond ID, so two sheets that name the item differently share it: both write
+    /// the note at the route's path. A rename on D&D Beyond keeps the path too.
+    #[test]
+    fn one_id_has_one_file_whatever_a_sheet_names_it() {
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = package(shared.path());
+        let ash = with_words();
+        ash.save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        let proposals = check(campaign.path(), &none(), &[ash.clone()]).unwrap();
+        assert_eq!(proposals[0].change, Move::ToCampaign);
+        assert_eq!(
+            apply(campaign.path(), &none(), &[ash.clone()], &proposals).done(),
+            1
+        );
+        let route = Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].clone();
+        let path = route.path().unwrap().to_owned();
+        let cedar = character(301, "Cedar", &[(8, "Old Wand", WORDS)]);
+        cedar
+            .save_campaign_copy_to(campaign.path(), &none())
+            .unwrap();
+        let files = campaign_notes(campaign.path(), "item");
+        assert_eq!(files, [campaign.path().join(&path)], "one file for one id");
+        assert!(sheet_requires(&ash, campaign.path(), route.id));
+        assert!(sheet_requires(&cedar, campaign.path(), route.id));
+        // Renamed on D&D Beyond: the note keeps its path.
+        let mut renamed = ash.clone();
+        for item in &mut renamed.inventory {
+            item.definition["name"] = json!("Wand of Ash");
+        }
+        renamed
+            .save_campaign_copy_to(campaign.path(), &none())
+            .unwrap();
+        assert_eq!(
+            campaign_notes(campaign.path(), "item"),
+            files,
+            "the path stays"
+        );
+    }
+
     #[test]
     fn a_failed_apply_can_run_again() {
         let campaign = tempfile::tempdir().unwrap();
