@@ -195,7 +195,12 @@ fn the_seat_is_the_segments_the_selection_touches() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
+    // No regression files: a failure prints its smallest input.
+    #![proptest_config(ProptestConfig {
+        cases: 400,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
 
     /// M1: the segments cover every caret position once, start at line starts, and give the
     /// source again.
