@@ -1124,8 +1124,9 @@ fn check_with(
     }
     let owner = destinations.owner(campaign)?;
     // The routes that hold each D&D Beyond ID a move can take: one row per ID, with them all.
-    let mut holders: BTreeMap<&String, Vec<(Held, &Entry, Option<String>, &Route)>> =
-        BTreeMap::new();
+    // A holder: its route as held, its note, why it blocks the move (if it does), its route.
+    type Holder<'a> = (Held, &'a Entry, Option<String>, &'a Route);
+    let mut holders: BTreeMap<&String, Vec<Holder>> = BTreeMap::new();
     for (key, route) in &manifest.routes {
         if busy.keys.contains(key) || busy.ids.contains(&route.id) {
             continue;
