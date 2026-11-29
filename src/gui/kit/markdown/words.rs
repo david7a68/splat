@@ -1,6 +1,7 @@
 //! A paragraph's words that measure where each link's words are laid out (`LinkBoxes`), so the
 //! next frame can put a pressable, focusable target over each link (`Draw::link_target`). Reader
 //! words cannot be selected or copied yet (`docs/design-system.md`, Known gaps).
+use super::source::{Map, Presses, SourceRange};
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
     SharedString, StyledText, Window, point, px,
@@ -34,6 +35,7 @@ pub(super) struct Words {
     styled: StyledText,
     /// Each link's byte range, and where to leave their boxes.
     links: Option<(Rc<Vec<Range<usize>>>, LinkBoxes)>,
+    source: Option<(Rc<Presses>, SourceRange, Option<Rc<Map>>)>,
 }
 
 impl Words {
@@ -43,7 +45,18 @@ impl Words {
             text,
             styled,
             links: None,
+            source: None,
         }
+    }
+
+    pub fn source(
+        mut self,
+        presses: Rc<Presses>,
+        range: SourceRange,
+        map: Option<Rc<Map>>,
+    ) -> Self {
+        self.source = Some((presses, range, map));
+        self
     }
 
     /// Measure the boxes of the links at `ranges` into `boxes`.
@@ -87,6 +100,19 @@ impl Element for Words {
     ) -> Self::PrepaintState {
         self.styled
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        if let Some((presses, range, map)) = &self.source {
+            let layout = self.styled.layout();
+            if let Some(map) = map {
+                presses.words(
+                    layout.clone(),
+                    self.text.clone(),
+                    map.clone(),
+                    range.clone(),
+                );
+            } else {
+                presses.block(bounds, range.clone());
+            }
+        }
         if let Some((ranges, kept)) = &self.links {
             // Measured again only when the paragraph's size changes: a quiet frame measures
             // nothing.

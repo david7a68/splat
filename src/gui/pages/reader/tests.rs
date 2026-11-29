@@ -168,16 +168,24 @@ fn press_words(shell: &mut Shell, start: &str) {
 fn a_note_link_opens_its_note_in_lookup() {
     let mut shell = Shell::new("markdown-links", Seed::World);
     with_index(&mut shell);
+    const SOURCE: &str = concat!(
+        "[[Verori|The home country]] lies past the river.\n\n",
+        "Wide ravens fly.\n\n",
+        "- Listed birds\n\n",
+        "| Wing | Count |\n| --- | --- |\n| Feathers | Two |\n\n",
+        "The road north is long.",
+    );
+    let pressed = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = pressed.clone();
     // The note in a scroll column it knows (its links are Tab stops that come into its view).
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), |column| {
-        kit::markdown(
-            "setting",
-            "[[Verori|The home country]] lies past the river.\n\nThe road north is long.",
-        )
-        // Compact prose has 22 px lines: the target is still 24 px high.
-        .compact()
-        .jump_in(column)
-        .into_any_element()
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        let observed = observed.clone();
+        kit::markdown("setting", SOURCE)
+            // Compact prose has 22 px lines: the target is still 24 px high.
+            .compact()
+            .jump_in(column)
+            .on_press_source(move |at, _, _, _| observed.borrow_mut().push(at))
+            .into_any_element()
     });
     let link = shell.bounds("The home country").expect("the link's target");
     // Unchanged frames find no link in the index and build no link target again.
@@ -186,6 +194,7 @@ fn a_note_link_opens_its_note_in_lookup() {
             kit::markdown::RESOLVES.with(std::cell::Cell::get),
             kit::markdown::TARGET_BUILDS.with(std::cell::Cell::get),
             kit::markdown::MEASURES.with(std::cell::Cell::get),
+            kit::markdown::PREPARES.with(std::cell::Cell::get),
         )
     };
     let quiet = |shell: &mut Shell| {
@@ -232,6 +241,82 @@ fn a_note_link_opens_its_note_in_lookup() {
         shell.read(|root| root.app.lookup.open),
         "the frame logic routed the pressed note link to Lookup"
     );
+    assert!(
+        pressed.borrow().is_empty(),
+        "a link press reports no source byte"
+    );
+    shell.press("escape");
+    let drawn = |shell: &mut Shell, words| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == words)
+            .expect("drawn words")
+            .1
+    };
+    let ravens = drawn(&mut shell, "Wide ravens fly.");
+    let mut advance = px(0.0);
+    shell.update(|_, window, _| {
+        use crate::gui::theme::{Type, TypeExt};
+        let role = Type::ProseCompact;
+        advance = window
+            .text_system()
+            .shape_line(
+                "Wi".into(),
+                role.size(),
+                &[gpui::TextRun {
+                    len: 2,
+                    font: gpui::font(role.family()),
+                    color: colors().text,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            )
+            .x_for_index(1);
+    });
+    let start = SOURCE.find("Wide").unwrap();
+    for (x, expected) in [(advance / 4.0, start), (advance * 0.75, start + 1)] {
+        shell.click_at(gpui::point(ravens.left() + x, ravens.center().y));
+        assert_eq!(
+            pressed.borrow_mut().pop(),
+            Some(expected),
+            "a word press picks the nearer source caret"
+        );
+    }
+    shell.click_at(gpui::point(ravens.right() - px(2.0), ravens.center().y));
+    assert_eq!(
+        pressed.borrow_mut().pop(),
+        Some(start + "Wide ravens fly.".len()),
+        "a press to the right uses the line end"
+    );
+    let listed = drawn(&mut shell, "Listed birds");
+    shell.click_at(gpui::point(listed.left() - px(8.0), listed.center().y));
+    assert_eq!(
+        pressed.borrow_mut().pop(),
+        SOURCE.find("Listed"),
+        "a list mark press uses the first caret"
+    );
+    let table = drawn(&mut shell, "Feathers");
+    shell.click_at(table.center());
+    assert_eq!(
+        pressed.borrow_mut().pop(),
+        SOURCE.find("| Feathers"),
+        "a table press uses the source row start"
+    );
+    let bottom = drawn(&mut shell, "The road north is long.").bottom();
+    shell.click_at(gpui::point(ravens.left() + px(4.0), bottom + px(2.0)));
+    assert_eq!(
+        pressed.borrow_mut().pop(),
+        Some(SOURCE.len()),
+        "a press below the last block uses its source end"
+    );
+    assert!(
+        pressed.borrow().is_empty(),
+        "each press reports at most one source position"
+    );
+    quiet(&mut shell);
     // The same note where no scroll column is known: its link is pressable but no Tab stop, as
     // nothing could bring it into view.
     shell.press("escape");

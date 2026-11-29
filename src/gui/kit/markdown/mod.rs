@@ -24,6 +24,7 @@ pub(crate) use parse::PREPARES;
 mod words;
 #[cfg(test)]
 pub(crate) use words::MEASURES;
+mod source;
 mod table;
 mod viewer;
 #[cfg(test)]
@@ -48,6 +49,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
+type OnPressSource = Rc<dyn Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App)>;
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
 
@@ -83,6 +85,7 @@ pub struct Markdown {
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_note: Option<OnLink>,
+    on_press_source: Option<OnPressSource>,
     jump: Option<ScrollHandle>,
     entry: Option<SharedString>,
 }
@@ -108,6 +111,7 @@ impl Markdown {
             on_link: None,
             on_target: None,
             on_note: None,
+            on_press_source: None,
             jump: None,
             entry: None,
         }
@@ -182,6 +186,16 @@ impl Markdown {
         self
     }
 
+    /// A left press on this document that none of its controls takes reports the byte of the
+    /// source (the string given to `Markdown::new`) nearest the pointer, on a character boundary.
+    pub fn on_press_source(
+        mut self,
+        handler: impl Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_press_source = Some(Rc::new(handler));
+        self
+    }
+
     /// A press on any link, with where it goes. It replaces the reader's own routing.
     pub fn on_target(
         mut self,
@@ -209,8 +223,9 @@ impl Markdown {
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
-    key: u64,
+    key: Option<u64>,
     blocks: Rc<Vec<Block>>,
+    source: Option<Rc<Vec<Option<source::BlockSource>>>>,
     /// The document's width in the last layout: it chooses the prose type and the tables'
     /// columns.
     width: Option<Pixels>,
@@ -266,10 +281,16 @@ impl RenderOnce for Markdown {
             }
             mode => mode,
         };
+        let on_press_source = self
+            .on_press_source
+            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
         let key = {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             self.source.hash(&mut hasher);
             mode.hash(&mut hasher);
+            if on_press_source.is_some() {
+                true.hash(&mut hasher);
+            }
             self.entries.hash(&mut hasher);
             self.document.hash(&mut hasher);
             index
@@ -281,21 +302,23 @@ impl RenderOnce for Markdown {
                 .hash(&mut hasher);
             hasher.finish()
         };
-        if kept.read(cx).key != key || kept.read(cx).blocks.is_empty() {
+        if kept.read(cx).key != Some(key) {
             let art = |url: &str| ctx.as_ref().and_then(|ctx| crate::art::link_art(ctx, url));
-            let mut blocks = parse::prepare(
+            let mut prepared = parse::prepare(
                 &self.source,
                 &parse::Inputs {
                     mode,
                     index: index.as_deref(),
                     from: self.document,
                     art: &art,
+                    track_source: on_press_source.is_some(),
                 },
             );
-            short_links(&mut blocks, self.entries, window);
+            short_links(&mut prepared.blocks, self.entries, window);
             kept.update(cx, |kept, _| {
-                kept.key = key;
-                kept.blocks = Rc::new(blocks);
+                kept.key = Some(key);
+                kept.blocks = Rc::new(prepared.blocks);
+                kept.source = prepared.source.map(Rc::new);
                 kept.tables.clear();
                 kept.links.clear();
                 kept.words.clear();
@@ -303,6 +326,9 @@ impl RenderOnce for Markdown {
             });
         }
         let blocks = kept.read(cx).blocks.clone();
+        let presses = on_press_source
+            .as_ref()
+            .map(|_| Rc::new(source::Presses::default()));
         let draw = Draw {
             id: self.id.clone(),
             mode,
@@ -333,6 +359,8 @@ impl RenderOnce for Markdown {
             kept: kept.clone(),
             reader: Key::new("gpui_reader").with(format!("{:?}", self.id)),
             column: self.jump.clone(),
+            presses: presses.clone(),
+            source: kept.read(cx).source.clone(),
         };
         // The width tables share: the whole document's in a wide reader, else the measure's.
         let table_width = width.map(|width| {
@@ -358,7 +386,7 @@ impl RenderOnce for Markdown {
                         .w_full()
                         .when_some(prose_measure, |rule, measure| rule.max_w(measure))
                         .pb(spacing)
-                        .child(super::rule())
+                        .child(draw.source_block(at, super::rule().into_any_element()))
                         .into_any_element(),
                 ),
                 Block::Heading(words) => self.jump.as_ref().and_then(|handle| {
@@ -402,7 +430,7 @@ impl RenderOnce for Markdown {
                     )
                 }
                 Block::Figures(paths, caption) => {
-                    Some(draw.figures(at, paths, caption, window, cx))
+                    Some(draw.source_block(at, draw.figures(at, paths, caption, window, cx)))
                 }
                 Block::Table(table) => Some(match table_width {
                     Some(width) => {
@@ -412,7 +440,9 @@ impl RenderOnce for Markdown {
                     // The first frame has no width yet: the next one lays the table out.
                     None => div().h(Type::Stat.line()).into_any_element(),
                 }),
-                Block::Fields(rows) => Some(fields(rows, table_width, spacing)),
+                Block::Fields(rows) => {
+                    Some(draw.source_block(at, fields(rows, table_width, spacing)))
+                }
             };
             if let Some(element) = element
                 && let Some(open) = stack.last_mut()
@@ -469,6 +499,18 @@ impl RenderOnce for Markdown {
         });
         if gone {
             kept.update(cx, |kept, _| kept.viewing = None);
+        }
+        if let (Some(presses), Some(handler)) = (presses, on_press_source)
+            && kept.read(cx).viewing.is_none()
+        {
+            let reset = presses.clone();
+            document = document
+                .capture_any_mouse_down(move |_, _, _| reset.reset_control())
+                .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+                    if let Some(at) = presses.source_at(event.position) {
+                        handler(at.0, event, window, cx);
+                    }
+                });
         }
         if let Some(viewing) = kept.read(cx).viewing.clone() {
             let kept = kept.clone();
@@ -542,6 +584,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                     })
                     .collect(),
                 line: words.line,
+                source: None,
             };
             window
                 .text_system()
@@ -586,6 +629,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                 text: "\u{a0}".into(),
                 looks: vec![(0..2, look)],
                 line: paragraph.words.line,
+                source: None,
             };
             window
                 .text_system()
@@ -658,6 +702,9 @@ fn insert_space(paragraph: &mut Paragraph, at: usize, count: usize) {
             ..*look
         });
     words.text.insert_str(at, &space);
+    if let Some(source) = &mut words.source {
+        Rc::make_mut(source).insert(at, added);
+    }
     let mut looks = Vec::with_capacity(words.looks.len() + 2);
     for (stretch, old) in words.looks.drain(..) {
         if stretch.end <= at {
@@ -739,11 +786,31 @@ struct Draw {
     reader: Key,
     /// The scroll column the document is in (`Markdown::jump_in`).
     column: Option<ScrollHandle>,
+    presses: Option<Rc<source::Presses>>,
+    source: Option<Rc<Vec<Option<source::BlockSource>>>>,
 }
 
 impl Draw {
     fn child_id(&self, name: String) -> ElementId {
         ElementId::NamedChild(Arc::new(self.id.clone()), name.into())
+    }
+
+    fn source_of(&self, at: usize) -> Option<&source::BlockSource> {
+        self.source.as_ref()?.get(at)?.as_ref()
+    }
+
+    fn source_block(&self, at: usize, element: AnyElement) -> AnyElement {
+        let Some((presses, block)) = self.presses.as_ref().zip(self.source_of(at)) else {
+            return element;
+        };
+        let presses = presses.clone();
+        let range = block.range.clone();
+        div()
+            .child(element)
+            .on_children_prepainted(move |bounds, _, _| {
+                presses.block(bounds[0], range.clone());
+            })
+            .into_any_element()
     }
 
     /// One paragraph: its words, its links, a list item's mark or a task's box.
@@ -800,8 +867,12 @@ impl Draw {
         let words = &paragraph.words;
         let text = SharedString::from(words.text.clone());
         let styled = StyledText::new(text.clone()).with_runs(runs(words));
-        let words_part =
+        let mut words_part =
             words::Words::new(self.child_id(format!("words-{at}")), text.clone(), styled);
+        if let Some((presses, block)) = self.presses.as_ref().zip(self.source_of(at)) {
+            words_part =
+                words_part.source(presses.clone(), block.range.clone(), words.source.clone());
+        }
         let block = div()
             .relative()
             .w_full()
@@ -980,6 +1051,9 @@ impl Draw {
                     })
                     .on_click(move |_, window, cx| {
                         press(window, cx);
+                    })
+                    .when_some(self.presses.clone(), |element, presses| {
+                        element.capture_any_mouse_down(move |event, _, _| presses.control(event))
                     });
                 if let Some(tip) = &tip {
                     element = element.tooltip(super::tooltip::tip(tip.clone()));
@@ -1081,6 +1155,9 @@ impl Draw {
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
                         .on_click(open)
+                        .when_some(self.presses.clone(), |figure, presses| {
+                            figure.capture_any_mouse_down(move |event, _, _| presses.control(event))
+                        })
                         .child(
                             img(path.clone())
                                 .max_w_full()
@@ -1133,6 +1210,7 @@ impl Draw {
             table,
             laid,
             matched,
+            self.presses.as_ref().zip(self.source_of(at)),
         ));
         if let Some(marker) = &table.rolls {
             block = block.child(self.roll_control(at, table, marker, window, cx));
@@ -1224,6 +1302,13 @@ impl Draw {
                     .flex_wrap()
                     .items_center()
                     .gap(S)
+                    .when_some(self.presses.clone(), |row, presses| {
+                        row.on_children_prepainted(move |bounds, _, _| {
+                            for bounds in bounds {
+                                presses.ignore(bounds);
+                            }
+                        })
+                    })
                     .child(
                         super::Button::secondary(
                             self.child_id(format!("roll-{at}")),
