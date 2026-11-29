@@ -169,7 +169,10 @@ save saves (any later save of that sheet also pays), the old note goes to its ar
 record goes. A failure or a crash after the commit leaves the record, and every later check
 shows one row, "finish its move", for it and nothing else for what it names. A removal that
 stopped half way leaves a `.md.splat-retiring` file, which the check also offers to finish.
-Apply's own sheet saves write only the package notes of its moves and leave former copies for
+One move takes every campaign note that holds its ID, and each old note's route goes only when
+that note went to its archive. A move whose package is not enabled when it finishes ends, but
+keeps its old notes; the next check offers the move back and the removal. While a note cannot
+be read, moves and finishes that may touch it are blocked. Apply's own sheet saves write only the package notes of its moves and leave former copies for
 the next refresh. The result says, for each choice, what happened: moved, removed, stale,
 unfinished or not done.
 
