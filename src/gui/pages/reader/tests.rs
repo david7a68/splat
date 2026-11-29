@@ -432,6 +432,77 @@ fn a_note_link_opens_its_note_in_lookup() {
     );
 }
 
+#[test]
+fn a_markdown_hole_moves_without_measuring_the_document_again() {
+    use crate::gui::theme::Type;
+    use std::cell::RefCell;
+
+    const SOURCE: &str = concat!(
+        "[Some linked words](https://example.test)\n\n",
+        "> Quoted words\n\n",
+        "- Listed words\n\n",
+        "Last words.",
+    );
+    let mut shell = Shell::new("markdown-hole", Seed::Empty);
+    let range = Rc::new(RefCell::new(0..SOURCE.find('\n').unwrap()));
+    let draw = range.clone();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        kit::markdown("hole", SOURCE)
+            .hole(
+                draw.borrow().clone(),
+                kit::text(Type::Prose, colors().text, "The replacement"),
+            )
+            .into_any_element()
+    });
+    let text = |shell: &mut Shell, name: &str| {
+        let mut hits = shell.texts().into_iter().filter(|(words, _)| words == name);
+        let at = hits.next().map(|(_, bounds)| bounds);
+        assert!(
+            hits.next().is_none(),
+            "the replacement appears at most once"
+        );
+        at
+    };
+    let work = || {
+        (
+            kit::markdown::PREPARES.with(std::cell::Cell::get),
+            kit::markdown::MEASURES.with(std::cell::Cell::get),
+        )
+    };
+    let left = text(&mut shell, "Last words.").unwrap().left();
+    assert_eq!(text(&mut shell, "The replacement").unwrap().left(), left);
+    assert!(text(&mut shell, "Some linked words").is_none());
+    let quote = SOURCE.find('>').unwrap();
+    let list = SOURCE.find('-').unwrap();
+    let before = work();
+    *range.borrow_mut() = quote..list;
+    shell.update(|_, _, cx| cx.notify());
+    assert_eq!(
+        work(),
+        before,
+        "moving the hole does no preparation or measurement"
+    );
+    assert!(text(&mut shell, "Some linked words").is_some());
+    assert!(text(&mut shell, "Quoted words").is_none());
+    assert!(text(&mut shell, "The replacement").unwrap().left() > left);
+    *range.borrow_mut() = list..list;
+    shell.update(|_, _, cx| cx.notify());
+    assert!(text(&mut shell, "Listed words").is_none());
+    assert_eq!(text(&mut shell, "The replacement").unwrap().left(), left);
+    *range.borrow_mut() = SOURCE.len()..SOURCE.len();
+    shell.update(|_, _, cx| cx.notify());
+    assert!(text(&mut shell, "Listed words").is_some());
+    assert!(
+        text(&mut shell, "The replacement").unwrap().top()
+            >= text(&mut shell, "Last words.").unwrap().bottom()
+    );
+    assert_eq!(
+        work(),
+        before,
+        "moving the hole does no preparation or measurement"
+    );
+}
+
 /// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close
 /// closes it.
 #[test]

@@ -663,7 +663,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::Start(Tag::Heading { level, .. }) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                blocks.push(Block::Gap(if dense {
+                let gap = if dense {
                     S
                 } else {
                     match level {
@@ -671,19 +671,20 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         HeadingLevel::H2 => L,
                         _ => M,
                     }
-                }));
+                };
+                blocks.push_at(Block::Gap(gap), Some(range.clone()));
                 target.span = inputs.track_source.then_some(range);
                 heading = Some(level);
                 size = heading_type(level, dense).size();
             }
             Event::End(TagEnd::Heading(level)) => {
                 // A linked section opens with its heading at the column's top.
-                blocks.push(Block::Heading(words.text.clone()));
+                blocks.push_at(Block::Heading(words.text.clone()), Some(range.clone()));
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
                 paragraph(&mut blocks, &mut words, &mut target, size);
                 if level == HeadingLevel::H2 || (!dense && level == HeadingLevel::H3) {
-                    blocks.push(Block::Rule);
-                    blocks.push(Block::Gap(XS));
+                    blocks.push_at(Block::Rule, Some(range.clone()));
+                    blocks.push_at(Block::Gap(XS), Some(range));
                 }
                 heading = None;
                 size = prose.size();

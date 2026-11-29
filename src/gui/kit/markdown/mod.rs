@@ -46,6 +46,7 @@ use gpui::{
 use parse::{Block, Look, Mode, Paragraph, Words};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -86,8 +87,18 @@ pub struct Markdown {
     on_target: Option<OnTarget>,
     on_note: Option<OnLink>,
     on_press_source: Option<OnPressSource>,
+    hole: Option<Hole>,
     jump: Option<ScrollHandle>,
     entry: Option<SharedString>,
+}
+
+struct Hole {
+    range: Range<usize>,
+    element: AnyElement,
+}
+
+fn in_hole(range: &Range<usize>, at: usize) -> bool {
+    range.contains(&at) || (range.is_empty() && at == range.start)
 }
 
 /// `markdown(id, source)`: a Markdown document (see [`Markdown`]).
@@ -112,6 +123,7 @@ impl Markdown {
             on_target: None,
             on_note: None,
             on_press_source: None,
+            hole: None,
             jump: None,
             entry: None,
         }
@@ -193,6 +205,16 @@ impl Markdown {
         handler: impl Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_press_source = Some(Rc::new(handler));
+        self
+    }
+
+    /// The blocks whose source starts inside `range` are not drawn. `element` is drawn once in their
+    /// place, as wide as the document's column, at its left edge (inside a block quote: inside the quote).
+    pub fn hole(mut self, range: Range<usize>, element: impl IntoElement) -> Self {
+        self.hole = Some(Hole {
+            range,
+            element: element.into_any_element(),
+        });
         self
     }
 
@@ -284,11 +306,12 @@ impl RenderOnce for Markdown {
         let on_press_source = self
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
+        let track_source = on_press_source.is_some() || self.hole.is_some();
         let key = {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             self.source.hash(&mut hasher);
             mode.hash(&mut hasher);
-            if on_press_source.is_some() {
+            if track_source {
                 true.hash(&mut hasher);
             }
             self.entries.hash(&mut hasher);
@@ -311,7 +334,7 @@ impl RenderOnce for Markdown {
                     index: index.as_deref(),
                     from: self.document,
                     art: &art,
-                    track_source: on_press_source.is_some(),
+                    track_source,
                 },
             );
             short_links(&mut prepared.blocks, self.entries, window);
@@ -378,10 +401,30 @@ impl RenderOnce for Markdown {
             _ => LINE_GAP,
         };
         let prose_measure = if self.wide_tables { self.measure } else { None };
+        let (hole, mut replacement) = self.hole.map_or((None, None), |hole| {
+            (
+                Some(hole.range),
+                Some(div().w_full().child(hole.element).into_any_element()),
+            )
+        });
         for (at, block) in blocks.iter().enumerate() {
+            let start = draw.source_of(at).map(|block| block.range.start.0);
+            let hidden = hole
+                .as_ref()
+                .zip(start)
+                .is_some_and(|(range, at)| in_hole(range, at));
+            if hole
+                .as_ref()
+                .zip(start)
+                .is_some_and(|(range, at)| at >= range.start)
+                && let Some(element) = replacement.take()
+                && let Some(open) = stack.last_mut()
+            {
+                open.push(element);
+            }
             let element: Option<AnyElement> = match block {
-                Block::Gap(gap) => Some(super::gap(*gap).into_any_element()),
-                Block::Rule => Some(
+                Block::Gap(gap) if !hidden => Some(super::gap(*gap).into_any_element()),
+                Block::Rule if !hidden => Some(
                     div()
                         .w_full()
                         .when_some(prose_measure, |rule, measure| rule.max_w(measure))
@@ -389,7 +432,7 @@ impl RenderOnce for Markdown {
                         .child(draw.source_block(at, super::rule().into_any_element()))
                         .into_any_element(),
                 ),
-                Block::Heading(words) => self.jump.as_ref().and_then(|handle| {
+                Block::Heading(words) if !hidden => self.jump.as_ref().and_then(|handle| {
                     let wanted = ctx
                         .as_ref()
                         .is_some_and(|ctx| crate::markdown_view::wanted_heading(ctx, words));
@@ -417,32 +460,45 @@ impl RenderOnce for Markdown {
                     // around them owns the space after them.
                     let row = matches!(mode, Mode::Row { .. })
                         || (mode == Mode::Dense && at + 1 == blocks.len());
-                    Some(
+                    if hidden && paragraph.links.is_empty() {
+                        continue;
+                    }
+                    let body = div()
+                        .flex()
+                        .flex_col()
+                        .when_some(prose_measure, |block, measure| block.max_w(measure))
+                        .child(draw.paragraph(at, paragraph, hidden, window, cx))
+                        .when(!row, |block| {
+                            block.pb(spacing).child(super::gap(paragraph.after))
+                        });
+                    Some(if hidden {
+                        // Link boxes depend on width even when the hole hides their words.
+                        // Prepaint at the same width, with no height, paint or press targets.
                         div()
-                            .flex()
-                            .flex_col()
-                            .when_some(prose_measure, |block, measure| block.max_w(measure))
-                            .child(draw.paragraph(at, paragraph, window, cx))
-                            .when(!row, |block| {
-                                block.pb(spacing).child(super::gap(paragraph.after))
-                            })
-                            .into_any_element(),
-                    )
+                            .relative()
+                            .w_full()
+                            .h(px(0.0))
+                            .child(body.absolute().top_0().left_0().w_full().invisible())
+                            .into_any_element()
+                    } else {
+                        body.into_any_element()
+                    })
                 }
-                Block::Figures(paths, caption) => {
+                Block::Figures(paths, caption) if !hidden => {
                     Some(draw.source_block(at, draw.figures(at, paths, caption, window, cx)))
                 }
-                Block::Table(table) => Some(match table_width {
+                Block::Table(table) => match table_width {
                     Some(width) => {
                         let laid = draw.laid_table(at, table, width, window, cx);
-                        draw.table(at, table, &laid, window, cx)
+                        (!hidden).then(|| draw.table(at, table, &laid, window, cx))
                     }
                     // The first frame has no width yet: the next one lays the table out.
-                    None => div().h(Type::Stat.line()).into_any_element(),
-                }),
-                Block::Fields(rows) => {
+                    None => (!hidden).then(|| div().h(Type::Stat.line()).into_any_element()),
+                },
+                Block::Fields(rows) if !hidden => {
                     Some(draw.source_block(at, fields(rows, table_width, spacing)))
                 }
+                _ => None,
             };
             if let Some(element) = element
                 && let Some(open) = stack.last_mut()
@@ -457,13 +513,15 @@ impl RenderOnce for Markdown {
                 open.extend(inner);
             }
         }
+        let mut children = stack.pop().unwrap_or_default();
+        children.extend(replacement);
         let measured = kept.clone();
         let mut document = div()
             .relative()
             .flex()
             .flex_col()
             .w_full()
-            .children(stack.pop().unwrap_or_default())
+            .children(children)
             .child(
                 // The document's width, for the next frame's prose type and table columns.
                 canvas(
@@ -496,6 +554,8 @@ impl RenderOnce for Markdown {
         let gone = kept.read(cx).viewing.as_ref().is_some_and(|viewing| {
             let (at, n) = viewing.at;
             !matches!(blocks.get(at), Some(Block::Figures(paths, _)) if paths.get(n) == Some(&viewing.path))
+                || hole.as_ref().zip(draw.source_of(at))
+                    .is_some_and(|(hole, block)| in_hole(hole, block.range.start.0))
         });
         if gone {
             kept.update(cx, |kept, _| kept.viewing = None);
@@ -818,10 +878,11 @@ impl Draw {
         &self,
         at: usize,
         paragraph: &Paragraph,
+        hidden: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let words = self.words(at, paragraph, window, cx);
+        let words = self.words(at, paragraph, hidden, window, cx);
         let row = matches!(self.mode, Mode::Row { .. });
         if paragraph.lead.is_none() && paragraph.depth == 0 {
             return words;
@@ -861,6 +922,7 @@ impl Draw {
         &self,
         at: usize,
         paragraph: &Paragraph,
+        hidden: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -869,7 +931,7 @@ impl Draw {
         let styled = StyledText::new(text.clone()).with_runs(runs(words));
         let mut words_part =
             words::Words::new(self.child_id(format!("words-{at}")), text.clone(), styled);
-        if let Some((presses, block)) = self.presses.as_ref().zip(self.source_of(at)) {
+        if !hidden && let Some((presses, block)) = self.presses.as_ref().zip(self.source_of(at)) {
             words_part =
                 words_part.source(presses.clone(), block.range.clone(), words.source.clone());
         }
@@ -924,6 +986,9 @@ impl Draw {
         let laid = boxes.borrow().boxes.clone();
         let words_part = words_part.links(targets.ranges.clone(), boxes);
         let mut block = block.child(words_part);
+        if hidden {
+            return block.into_any_element();
+        }
         for (n, index) in targets.places.iter().enumerate() {
             if let (Some(lines), Some(words)) = (laid.get(n), targets.words.get(n)) {
                 let (_, target) = &paragraph.links[*index];
