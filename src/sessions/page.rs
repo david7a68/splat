@@ -2589,7 +2589,7 @@ impl Sessions {
         let mut failed = None;
         for (before, body) in changes {
             let mut next = before.clone();
-            let _ = next.body.replace(body);
+            let _ = next.body.own(|words| words.replace(body));
             next.edited();
             next.save();
             if next.unsaved() {
@@ -2731,7 +2731,9 @@ impl Sessions {
                     ))
                 }
                 Some(mut current) => {
-                    let _ = current.body.replace(write.before.body.as_str());
+                    let _ = current
+                        .body
+                        .own(|body| body.replace(write.before.body.as_str()));
                     current.edited();
                     current.save();
                     // A save that did not finish says why in the draft's state.
@@ -3612,9 +3614,7 @@ impl Sessions {
         let Some(draft) = &mut self.draft else {
             return false;
         };
-        let before = draft.body.key();
-        draft.body.edit(|body| insert_in_note(body, words));
-        draft.own_write(before);
+        draft.body.own(|body| body.edit(|body| insert_in_note(body, words)));
         draft.edited();
         true
     }
@@ -3807,9 +3807,9 @@ impl Sessions {
             }
         }
         if let (Some(draft), Some(session)) = (&mut self.draft, self.selected) {
-            let before = draft.body.key();
-            let renamed = draft.body.edit(|body| rename_links(body, old, new));
-            draft.own_write(before);
+            let renamed = draft
+                .body
+                .own(|body| body.edit(|body| rename_links(body, old, new)));
             if renamed {
                 draft.edited();
                 self.mentions
@@ -4679,7 +4679,7 @@ impl Sessions {
     pub fn simulate_conflict(&mut self) {
         self.simulate_disk_change();
         let draft = self.draft.as_mut().expect("an open note");
-        draft.body.push_str("\nTyped before the outside edit.\n");
+        draft.body.own(|body| body.push_str("\nTyped before the outside edit.\n"));
         draft.edited();
         draft.save();
     }
@@ -4875,7 +4875,7 @@ mod tests {
         }
         assert_eq!(sessions.removal_scans, scans, "unchanged polls do no work");
         let draft = sessions.draft.as_mut().unwrap();
-        draft.body.push_str("B’s words.\n");
+        draft.body.own(|body| body.push_str("B’s words.\n"));
         draft.edited();
         sessions.end_removal_on_note_edit(&mut book);
         assert_eq!(
@@ -4908,7 +4908,7 @@ mod tests {
             "opening A is not an edit"
         );
         let draft = sessions.draft.as_mut().unwrap();
-        draft.body.push_str("[[Bridge Ambush]]\n");
+        draft.body.own(|body| body.push_str("[[Bridge Ambush]]\n"));
         draft.edited();
         sessions.end_removal_on_note_edit(&mut book);
         assert!(book.removed().is_none(), "an edit to A ends it");
@@ -6220,7 +6220,7 @@ mod tests {
         // An edit of the note ends a kept move.
         page.move_run_to_session(&mut book, run, new);
         assert!(!page.moves.is_empty());
-        page.draft.as_mut().unwrap().body.push_str("A note.");
+        page.draft.as_mut().unwrap().body.own(|body| body.push_str("A note."));
         page.expire_move(&book);
         assert!(page.moves.is_empty());
         // So does a change to the Timeline.

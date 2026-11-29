@@ -1797,7 +1797,7 @@ mod tests {
 
         // Unsaved words meet a changed file: nothing is written, and the line says why.
         let draft = page.draft.as_mut().unwrap();
-        draft.body.push_str("Typed.\n");
+        draft.body.own(|body| body.push_str("Typed.\n"));
         draft.edited();
         let changed = outside.replace("From Obsidian.", "Changed in Obsidian.");
         fs::write(&tonight.path, &changed).unwrap();

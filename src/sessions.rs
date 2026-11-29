@@ -5,6 +5,8 @@
 pub mod page;
 #[path = "sessions/slash.rs"]
 mod slash;
+#[path = "sessions/note_body.rs"]
+pub mod note_body;
 /// The `/` menu's rules, for the GPUI note.
 pub use slash::plain as slash_plain;
 
@@ -1422,9 +1424,10 @@ pub struct Draft {
     pub path: PathBuf,
     search_folder: PathBuf,
     prefix: String,
-    /// The note's words, a document of their own (layout PR 9b): its editor keeps its layout
-    /// and its parse by the draft's key.
-    pub body: crate::design::text_draft::TextDraft,
+    /// The note's words, a document of their own (layout PR 9b), and their history generation:
+    /// its editor keeps its layout and its parse by the draft's key, and its Undo history by the
+    /// generation. They change only through `own` and `other`.
+    pub body: note_body::NoteBody,
     baseline: Option<String>,
     pub state: DraftState,
     /// What the file holds now, once the DM asks to see it during a conflict.
@@ -1443,15 +1446,6 @@ pub struct Draft {
     last_edit: Option<Instant>,
     /// Changes when the words or the file change. No two drafts share one.
     revision: u64,
-    /// The Notes panel's mark and the note's own writes since it (review of PR 825): the body's
-    /// revision when the panel last held it ([`Draft::mark_followed`]), and its revision after
-    /// the note's own writes that came after it, each from the revision the one before left
-    /// ([`Draft::own_write`]). Any other change breaks the row (a reload makes a new draft; a
-    /// discard writes no own write), and then the panel's typing history ends.
-    own_since: Option<(
-        crate::design::text_draft::DraftKey,
-        crate::design::text_draft::DraftKey,
-    )>,
     /// A test's failing disk: each write fails with this system error code (28 is a full disk),
     /// before anything is written or the baseline moves.
     #[cfg(any(test, feature = "test-support"))]
@@ -1487,7 +1481,7 @@ impl Draft {
                 .unwrap_or(path)
                 .to_owned(),
             prefix: prefix.to_owned(),
-            body: crate::design::text_draft::TextDraft::new(body),
+            body: note_body::NoteBody::new(body),
             baseline: Some(text.clone()),
             state: DraftState::Clean,
             on_disk: None,
@@ -1498,43 +1492,18 @@ impl Draft {
             save_again_error: None,
             last_edit: None,
             revision: next_revision(),
-            own_since: None,
             #[cfg(any(test, feature = "test-support"))]
             failing_write: None,
         })
     }
 
-    /// The Notes panel holds the body as it is now: the row of the note's own writes starts here.
-    pub fn mark_followed(&mut self) {
-        let now = self.body.key();
-        self.own_since = Some((now, now));
-    }
-
-    /// Every change since the Notes panel last held the body was the note's own write (or there
-    /// was none): the panel's typing history stays under them.
-    pub fn own_since_followed(&self) -> bool {
-        self.own_since
-            .is_some_and(|(_, head)| head == self.body.key())
-    }
-
-    /// The note's own write changed the body from revision `before` (an act, the page's insert,
-    /// a renamed link, the DM's typing on the page). It goes on the row only when the row ends
-    /// at `before`: a change made another way between them broke it.
-    pub fn own_write(&mut self, before: crate::design::text_draft::DraftKey) {
-        self.own_since = self
-            .own_since
-            .filter(|(_, head)| *head == before)
-            .map(|(from, _)| (from, self.body.key()));
-    }
-
     /// This draft, a copy of `open` that an act wrote and saved (an event's link update, its
-    /// Undo), takes `open`'s place. The copy is a new document, so the row of own writes goes
-    /// on through it only when the copy started from the words `open` holds at the row's end.
+    /// Undo), takes `open`'s place. Its words are the note's own write only when the copy started
+    /// from the words `open` holds, in its generation; else the editor's history ends.
     pub fn take_over_from(&mut self, open: &Draft, started: &str) {
-        self.own_since = open
-            .own_since
-            .filter(|(_, head)| *head == open.body.key() && open.body.same_words(started))
-            .map(|(from, _)| (from, self.body.key()));
+        if self.body.generation() != open.body.generation() || !open.body.same_words(started) {
+            self.body.other(|_| ());
+        }
     }
 
     /// The file's words as this draft last read or wrote them.
@@ -1746,7 +1715,7 @@ impl Draft {
                     .map(body_of)
                     .unwrap_or_default()
                     .to_owned();
-                let _ = self.body.replace(words);
+                let _ = self.body.other(|body| body.replace(words));
                 self.revision = next_revision();
                 self.state = DraftState::Missing;
             }
@@ -1786,7 +1755,7 @@ impl Draft {
     /// Bring back what `reload_keeping_undo` or `discard` dropped.
     pub fn undo_dropped(&mut self) {
         if let Some(Dropped::Reloaded(words) | Dropped::Discarded(words)) = self.dropped.take() {
-            let _ = self.body.replace(words);
+            let _ = self.body.other(|body| body.replace(words));
             self.edited();
             // The file changed since the words were dropped, and the draft followed it: the DM
             // chooses between the two, as in any conflict.
@@ -1887,9 +1856,7 @@ impl Draft {
             let before = std::mem::replace(&mut self.prefix, prefix);
             Box::new((before, self.prefix.clone()))
         });
-        let key = self.body.key();
-        let _ = self.body.replace(after.as_str());
-        self.own_write(key);
+        let _ = self.body.own(|body| body.replace(after.as_str()));
         self.edited();
         let mut undo = NoteUndo {
             path: self.path.as_path().into(),
@@ -2049,9 +2016,7 @@ impl NoteUndo {
         }
         let (prefix, before) = back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
         draft.prefix = prefix;
-        let key = draft.body.key();
-        let _ = draft.body.replace(before);
-        draft.own_write(key);
+        let _ = draft.body.own(|body| body.replace(before));
         draft.edited();
         Ok(())
     }
@@ -2401,7 +2366,7 @@ mod tests {
         fs::write(&path, "---\nsession_id: 1\n---\n# One\n").unwrap();
         let mut draft = Draft::open(&path).unwrap();
         draft.failing_write = Some(28);
-        draft.body.push_str("More words.\n");
+        draft.body.own(|body| body.push_str("More words.\n"));
         draft.edited();
         draft.save();
         assert_eq!(
@@ -2655,7 +2620,7 @@ mod tests {
         let note = create_note(dir.path(), &new_note(1, "", "Before")).unwrap();
         let mut draft = Draft::open(&note.path).unwrap();
         fs::remove_file(&note.path).unwrap();
-        let _ = draft.body.replace("My draft");
+        let _ = draft.body.own(|body| body.replace("My draft"));
         draft.edited();
         draft.save();
         fs::write(&note.path, "DM's restored file").unwrap();
@@ -2670,7 +2635,7 @@ mod tests {
         let note = create_note(dir.path(), &new_note(2, "", "Before")).unwrap();
         let mut draft = Draft::open(&note.path).unwrap();
         fs::remove_file(&note.path).unwrap();
-        let _ = draft.body.replace("My draft");
+        let _ = draft.body.own(|body| body.replace("My draft"));
         draft.edited();
         draft.save();
         assert_eq!(draft.state, DraftState::Missing);
@@ -2712,7 +2677,7 @@ mod tests {
         let mut draft = Draft::open(&nested).unwrap();
         let moved = dir.path().join("Moved.md");
         fs::rename(&nested, &moved).unwrap();
-        let _ = draft.body.replace("My draft");
+        let _ = draft.body.own(|body| body.replace("My draft"));
         draft.edited();
         draft.save();
         assert_eq!(draft.moved_to.as_deref(), Some(moved.as_path()));
@@ -3131,7 +3096,7 @@ mod tests {
         let mut draft = Draft::open(&note.path).unwrap();
         assert_eq!(draft.body.as_str(), "Start\n");
         assert_eq!(draft.state, DraftState::Clean);
-        draft.body.push_str("More\n");
+        draft.body.own(|body| body.push_str("More\n"));
         draft.edited();
         assert!(draft.unsaved());
         let edit = draft.last_edit.unwrap();
@@ -3156,7 +3121,7 @@ mod tests {
             .replace("Start", "From Obsidian");
         fs::write(&note.path, &outside).unwrap();
 
-        let _ = draft.body.replace("Mine\n");
+        let _ = draft.body.own(|body| body.replace("Mine\n"));
         draft.edited();
         // A note act beside unsaved words and a changed file is not applied, and says so.
         // The words and the file stay as they were, and the conflict view decides.
@@ -3191,7 +3156,7 @@ mod tests {
             "a conflict waits for the DM's choice"
         );
         // More typing does not hide the choice.
-        draft.body.push_str("And more\n");
+        draft.body.own(|body| body.push_str("And more\n"));
         draft.edited();
         assert_eq!(draft.state, DraftState::Conflict);
         // Saving again changes nothing until the DM chooses.
@@ -3207,7 +3172,7 @@ mod tests {
         );
 
         fs::write(&note.path, &outside).unwrap();
-        let _ = draft.body.replace("Kept for one step\n");
+        let _ = draft.body.own(|body| body.replace("Kept for one step\n"));
         draft.edited();
         draft.save();
         draft.reload_keeping_undo().unwrap();
@@ -3217,7 +3182,7 @@ mod tests {
         assert_eq!(draft.state, DraftState::Unsaved);
         draft.overwrite();
         fs::write(&note.path, &outside).unwrap();
-        let _ = draft.body.replace("Lost\n");
+        let _ = draft.body.own(|body| body.replace("Lost\n"));
         draft.edited();
         draft.save();
         draft.reload().unwrap();
@@ -3295,7 +3260,7 @@ mod tests {
         );
         assert!(b.live(&second));
         // Another change of the words ends an Undo, also with no time limit before it.
-        second.body.push_str("Typed.\n");
+        second.body.own(|body| body.push_str("Typed.\n"));
         second.edited();
         assert!(!b.live(&second));
         assert_eq!(b.undo(&mut second), Err(ActFault::LineChanged));
@@ -3416,7 +3381,7 @@ mod tests {
         let note = create_note(dir.path(), &new_note(5, "", "Start\n")).unwrap();
         let mut draft = Draft::open(&note.path).unwrap();
         fs::remove_file(&note.path).unwrap();
-        let _ = draft.body.replace("My words\n");
+        let _ = draft.body.own(|body| body.replace("My words\n"));
         draft.edited();
         draft.save();
         assert_eq!(draft.state, DraftState::Missing);
@@ -3434,7 +3399,7 @@ mod tests {
         assert!(!note.path.exists());
         // Discard, edit, Save: nothing is written at the old path.
         draft.discard();
-        draft.body.push_str("Typed after discard\n");
+        draft.body.own(|body| body.push_str("Typed after discard\n"));
         draft.edited();
         draft.save();
         assert_eq!(draft.state, DraftState::Missing);
@@ -3450,7 +3415,7 @@ mod tests {
         fs::create_dir_all(dir.path().join("Past")).unwrap();
         let renamed = dir.path().join("Past/Renamed.md");
         fs::rename(&note.path, &renamed).unwrap();
-        let _ = draft.body.replace("My words\n");
+        let _ = draft.body.own(|body| body.replace("My words\n"));
         draft.edited();
         draft.save();
         assert_eq!(draft.state, DraftState::Missing);
@@ -3508,7 +3473,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&renamed).unwrap(), edited_text);
         fs::write(&renamed, &moved_text).unwrap();
         let mut typed = discarded.clone();
-        typed.body.push_str("Typed after discard\n");
+        typed.body.own(|body| body.push_str("Typed after discard\n"));
         typed.edited();
         typed.save();
         assert_eq!(typed.state, DraftState::Saved);
@@ -3566,7 +3531,7 @@ mod tests {
         fs::write(&note.path, &outside).unwrap();
         draft.follow_disk();
         assert!(draft.body.contains("Elsewhere"));
-        let _ = draft.body.replace("Mine");
+        let _ = draft.body.own(|body| body.replace("Mine"));
         draft.edited();
         fs::write(&note.path, "---\nsession_id: x\n---\nAgain").unwrap();
         draft.follow_disk();

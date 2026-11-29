@@ -1,6 +1,6 @@
 //! The note editor against the plain source editor, on one invented note with every kind of
 //! block.
-use super::{NoteEditor, NoteHandle, SET_VALUES};
+use super::{NoteEditor, NoteHandle, NoteRead, SET_VALUES};
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::gui::kit::{EditorHandle, TextEditor};
@@ -73,7 +73,7 @@ pub(crate) fn wrap_breaks(
     let away = if segment.start == 0 { words.len() } else { 0 };
     let close = |shell: &mut Shell| {
         let note = note.clone();
-        shell.update(move |_, _, cx| note.set_caret(away, cx));
+        shell.update(move |_, window, cx| note.set_caret(away, window, cx));
     };
     close(shell);
     let bounds = shell
@@ -94,7 +94,7 @@ pub(crate) fn wrap_breaks(
         drawn.push(shell.update(move |_, _, cx| note.caret(cx)));
     }
     let (open_note, start) = (note.clone(), segment.start);
-    shell.update(move |_, _, cx| open_note.set_caret(start, cx));
+    shell.update(move |_, window, cx| open_note.set_caret(start, window, cx));
     let (open_note, text) = (note.clone(), words.to_owned());
     let tops: Vec<(usize, f32)> = shell.update(move |_, _, cx| {
         segment
@@ -139,6 +139,8 @@ struct Pair {
     note_words: Rc<RefCell<String>>,
     plain_words: Rc<RefCell<String>>,
     changes: Rc<Cell<usize>>,
+    /// The note's load (its draft's generation): `reset` makes a new one.
+    load: Rc<Cell<u64>>,
 }
 
 fn show(shell: &mut Shell, words: &str) -> Pair {
@@ -146,18 +148,21 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
     let note_words = Rc::new(RefCell::new(words.to_owned()));
     let plain_words = Rc::new(RefCell::new(words.to_owned()));
     let changes = Rc::new(Cell::new(0));
-    let (draw_kept, draw_note, draw_plain, draw_changes) = (
+    let load = Rc::new(Cell::new(1));
+    let (draw_kept, draw_note, draw_plain, draw_changes, draw_load) = (
         kept.clone(),
         note_words.clone(),
         plain_words.clone(),
         changes.clone(),
+        load.clone(),
     );
     shell.update(move |root, _, cx| {
-        let (kept, note_words, plain_words, changes) = (
+        let (kept, note_words, plain_words, changes, load) = (
             draw_kept.clone(),
             draw_note.clone(),
             draw_plain.clone(),
             draw_changes.clone(),
+            draw_load.clone(),
         );
         root.pages.reader.preview = Some(Rc::new(move |_, window, cx| {
             let (note, plain) = kept
@@ -182,9 +187,10 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                             .handle(&note)
                             .name("Note editor")
                             .fill()
-                            .on_change(move |now: &str, _, _| {
+                            .load(load.get())
+                            .on_change(move |now: &NoteRead, _, _| {
                                 counted.set(counted.get() + 1);
-                                *typed_note.borrow_mut() = now.to_owned();
+                                *typed_note.borrow_mut() = now.words.to_string();
                             }),
                     ),
                 )
@@ -211,6 +217,7 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
         note_words,
         plain_words,
         changes,
+        load,
     }
 }
 
@@ -232,15 +239,14 @@ impl Pair {
         selection: Range<usize>,
         reversed: bool,
     ) {
-        *self.note_words.borrow_mut() = words.to_owned();
+        self.other_words(shell, words);
         *self.plain_words.borrow_mut() = words.to_owned();
         let (note, plain, words) = (self.note.clone(), self.plain.clone(), words.to_owned());
         shell.update(move |_, window, cx| {
-            note.show_other_words(words.clone(), 0..0, false, window, cx);
             plain.show_other_words(words, window, cx);
             match which {
                 Which::Note => {
-                    note.select_with_direction(selection, reversed, cx);
+                    note.select_with_direction(selection, reversed, window, cx);
                     note.focus(window, cx);
                 }
                 Which::Plain => {
@@ -251,13 +257,22 @@ impl Pair {
         });
     }
 
+    /// Words from elsewhere in the note: a new load (no history), as a reload gives them.
+    fn other_words(&self, shell: &mut Shell, words: &str) {
+        *self.note_words.borrow_mut() = words.to_owned();
+        let load = self.load.get() + 1;
+        self.load.set(load);
+        let (note, words) = (self.note.clone(), words.to_owned());
+        shell.update(move |_, window, cx| note.follow(words, load, window, cx));
+    }
+
     /// The words and the selection (bytes of the whole note, the caret's side) of `which`.
     fn state(&self, shell: &mut Shell, which: Which) -> (String, Range<usize>, bool) {
         let (note, plain) = (self.note.clone(), self.plain.clone());
         shell.update(move |_, _, cx| match which {
             Which::Note => {
-                let (range, reversed) = note.selected(cx);
-                (note.words(cx).to_string(), range, reversed)
+                let read = note.read(cx);
+                (read.words.to_string(), read.selection, read.reversed)
             }
             Which::Plain => {
                 let (range, reversed) = plain.selected(cx);
@@ -280,7 +295,17 @@ impl Pair {
                     }),
                 )
             });
-            (model.0, model.1, model.2, note.words(cx).to_string())
+            // The whole note with the text area's words in the seat's place.
+            let text = note.input(cx).read(cx).value().to_string();
+            let live = match model.1 {
+                Some(seat) => format!(
+                    "{}{text}{}",
+                    &model.0[..seat.start().get()],
+                    &model.0[seat.end().get()..]
+                ),
+                None => model.0.clone(),
+            };
+            (model.0, model.1, model.2, live)
         });
         assert_eq!(live, source, "{what}: the text area holds the seat's bytes");
         assert_eq!(seat, derived, "{what}: the seat is the derived one");
@@ -425,8 +450,8 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     let (selection, text_area) = shell.update(move |_, window, cx| {
         let state = note.0.read(cx);
         (
-            state.model.selection().map(|selection| selection.range()),
-            state.input.read(cx).focus_handle(cx).is_focused(window),
+            state.note.read().selection().map(|selection| selection.range()),
+            state.note.input().read(cx).focus_handle(cx).is_focused(window),
         )
     });
     assert_eq!(selection, Some(0..0), "open at 0");
@@ -548,11 +573,7 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     shell.click_at_count(position, 1);
     assert!(pair.state(&mut shell, Which::Note).1.start > 1);
     shell.click_at_count(position, 2);
-    let (note, owner) = (pair.note.clone(), pair.note_words.clone());
-    shell.update(move |_, window, cx| {
-        *owner.borrow_mut() = "A".to_owned();
-        note.show_other_words("A", 0..0, false, window, cx);
-    });
+    pair.other_words(&mut shell, "A");
     shell.click_at_count(position, 3);
     assert_eq!(
         pair.state(&mut shell, Which::Note).0,
@@ -669,7 +690,7 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     let note = pair.note.clone();
     shell.update(move |_, window, cx| {
         use gpui::EntityInputHandler as _;
-        let input = note.0.read(cx).input.clone();
+        let input = note.input(cx);
         input.read(cx).focus_handle(cx).dispatch_action(
             &gpui_component::input::MoveDown,
             window,
@@ -934,11 +955,7 @@ fn undo_goes_back_across_blocks() {
         "Ctrl+Z took back the write"
     );
     // Words from elsewhere end the history.
-    let (note, model) = (pair.note.clone(), pair.note_words.clone());
-    shell.update(move |_, window, cx| {
-        *model.borrow_mut() = "From disk.\n".to_owned();
-        note.show_other_words("From disk.\n", 0..0, false, window, cx);
-    });
+    pair.other_words(&mut shell, "From disk.\n");
     shell.press("ctrl-z");
     assert_eq!(pair.state(&mut shell, Which::Note).0, "From disk.\n");
     // R8: an own write states its selection; Undo and Redo put the words and the caret back.
@@ -964,7 +981,7 @@ impl NoteHandle {
     /// Put the caret at `at` through the handle, as a page does, and let it draw.
     fn set_caret_now(&self, shell: &mut Shell, at: usize) {
         let note = self.clone();
-        shell.update(move |_, _, cx| note.set_caret(at, cx));
+        shell.update(move |_, window, cx| note.set_caret(at, window, cx));
     }
 }
 
@@ -986,7 +1003,7 @@ fn a_composition_ends_where_it_is_before_a_move() {
         let note = pair.note.clone();
         shell.update(move |_, window, cx| {
             use gpui::EntityInputHandler as _;
-            let input = note.0.read(cx).input.clone();
+            let input = note.input(cx);
             input.update(cx, |input, cx| {
                 input.marked_text_range(window, cx).is_some()
             })
@@ -1203,7 +1220,7 @@ fn the_keyboard_stays_through_a_crossing() {
     pair.reset(&mut shell, Which::Note, items, 3..3, false);
     let (note, plain) = (pair.note.clone(), pair.plain.clone());
     shell.update(move |_, window, cx| {
-        let input = note.0.read(cx).input.clone();
+        let input = note.input(cx);
         input.read(cx).focus_handle(cx).dispatch_action(
             &gpui_component::input::MoveDown,
             window,
@@ -1248,7 +1265,7 @@ fn a_heading_seat_takes_the_heading_type() {
     pair.reset(&mut shell, Which::Note, "Raven", 0..0, false);
     shell.type_text("## ");
     let note = pair.note.clone();
-    let rules = shell.update(move |_, _, cx| note.0.read(cx).rules.as_ref().clone());
+    let rules = shell.update(move |_, _, cx| note.0.read(cx).note.rules().as_ref().clone());
     assert_eq!(
         rules,
         vec!["## Raven".len()],
@@ -1260,8 +1277,8 @@ fn a_heading_seat_takes_the_heading_type() {
     let (styled, shown) = shell.update(move |_, _, cx| {
         let state = note.0.read(cx);
         (
-            state.styled.to_string(),
-            state.input.read(cx).value().to_string(),
+            state.note.styled().to_string(),
+            state.note.input().read(cx).value().to_string(),
         )
     });
     assert_eq!(styled, shown, "the styles are made from the words shown");
@@ -1270,12 +1287,12 @@ fn a_heading_seat_takes_the_heading_type() {
     let heading = NOTE.find("## Tonight").unwrap();
     let below = NOTE.find("The party").unwrap();
     let note = pair.note.clone();
-    shell.update(move |_, _, cx| note.set_caret(below, cx));
+    shell.update(move |_, window, cx| note.set_caret(below, window, cx));
     // The heading's line, drawn (opening it moves no line: K12).
     let top = drawn(&mut shell, "Tonight").top();
     let rule_row = |shell: &mut Shell, at: usize| -> Option<u32> {
         let note = pair.note.clone();
-        shell.update(move |_, _, cx| note.set_caret(at, cx));
+        shell.update(move |_, window, cx| note.set_caret(at, window, cx));
         let frame = shell.bounds("Note editor").expect("the frame");
         let image = shell.screenshot();
         // Right of the heading's words: only the rule is drawn there.
@@ -1556,4 +1573,116 @@ fn typing_cost_report() {
             keys[keys.len() - 1]
         );
     }
+}
+
+#[test]
+fn recheck_vertical_goal_after_short_line_in_open_block() {
+    let mut shell = Shell::new("recheck-short-goal", Seed::Campaign);
+    let words = "Maplewood paths\nx\n## Maplewood paths";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 9..9, false);
+    shell.press("down");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1.end,
+        words.find("\n##").unwrap()
+    );
+    shell.press("down");
+    let at = pair.state(&mut shell, Which::Note).1.end;
+    let heading = words.find("##").unwrap();
+    assert!(
+        at >= heading + 6,
+        "the goal from 'Maplewood' survives the one-letter row: byte {at} in heading starting at {heading}"
+    );
+}
+
+#[test]
+fn recheck_compose_then_click_below() {
+    let mut shell = Shell::new("recheck-end-after-mark", Seed::Campaign);
+    let words = "Birch\n\nAlder";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 2..2, false);
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| note.compose("か", window, cx));
+    let last = drawn(&mut shell, "Alder");
+    shell.click_at(gpui::point(last.left() + px(8.0), last.bottom() + px(36.0)));
+    shell.type_text("X");
+    assert_eq!(*pair.note_words.borrow(), "Biかrch\n\nAlderX");
+}
+
+#[test]
+fn recheck_composition_then_home() {
+    let mut shell = Shell::new("recheck-home-mark", Seed::Campaign);
+    let words = "Birch\n\nAlder";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 2..2, false);
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| note.compose("か", window, cx));
+    shell.press("home");
+    assert_eq!(
+        *pair.note_words.borrow(),
+        "Biかrch\n\nAlder",
+        "the marked letters were delivered before Home moved away"
+    );
+    assert_eq!(pair.state(&mut shell, Which::Note).1, 0..0);
+}
+
+#[test]
+fn recheck_task_press_then_undo() {
+    let mut shell = Shell::new("recheck-task-undo", Seed::Campaign);
+    let words = "Birch\n\n- [ ] Count leaves";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 2..2, false);
+    shell.click("Open");
+    assert!(pair.note_words.borrow().contains("[x]"));
+    shell.press("ctrl-z");
+    assert_eq!(
+        *pair.note_words.borrow(),
+        words,
+        "Undo after ticking the task"
+    );
+}
+
+#[test]
+fn recheck_shift_vertical_across_plain_blocks_and_back() {
+    let mut shell = Shell::new("recheck-shift-goal", Seed::Campaign);
+    let words = "Birch grove\n\nBirch grove\n\nBirch grove";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 7..7, false);
+    let mut stops = Vec::new();
+    for _ in 0..4 {
+        shell.press("shift-down");
+        stops.push(pair.state(&mut shell, Which::Note).1.end);
+    }
+    eprintln!("Shift+Down selection ends: {stops:?}");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        7..words.rfind("Birch").unwrap() + 7
+    );
+    shell.press("shift-up shift-up shift-up shift-up");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        7..7,
+        "return to the anchor at its original column"
+    );
+}
+
+#[test]
+fn recheck_equal_styled_seats() {
+    let mut shell = Shell::new("recheck-equal-styles", Seed::Campaign);
+    let words = "- **Moss**\n- **Moss**";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 3..3, false);
+    let styles = |shell: &mut Shell| {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| note.input(cx).read(cx).decorations().to_vec())
+    };
+    let first = styles(&mut shell);
+    assert!(!first.is_empty(), "first item's markup has decorations");
+    shell.press("down");
+    assert!(pair.state(&mut shell, Which::Note).1.end > words.find('\n').unwrap());
+    assert_eq!(
+        styles(&mut shell),
+        first,
+        "second item has the same visible markup"
+    );
 }

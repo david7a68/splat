@@ -1259,25 +1259,16 @@ impl Sessions {
             }
             None => self.panel_slice = Some(super::PanelSlice::of(session, &draft.body)),
         }
-        draft.mark_followed();
         self.panel_slice
             .as_ref()
             .map(|slice| slice.tail.as_str().to_owned())
     }
 
-    /// Which load of the note's draft the editor shows: a reload, a discard or another session
-    /// is a new one, and the editor's history ends there.
-    pub fn gv_note_load(&self) -> Option<crate::design::text_draft::DraftId> {
-        self.draft.as_ref().map(|draft| draft.body.key().draft())
-    }
-
-    /// Whether the note's change since the Notes panel last held it was only its own writes (an
-    /// act, an insert, the DM's typing on the page): the panel's editor keeps its Undo history.
-    /// Ask before `gv_note_words`, which marks the panel's hold.
-    pub fn gv_note_own_write(&self) -> bool {
-        self.draft
-            .as_ref()
-            .is_some_and(super::Draft::own_since_followed)
+    /// The history generation of the note's words (`NoteBody`): a reload, a discard, another
+    /// session or a page write that must end Undo is a new one, and the editor's history ends
+    /// there.
+    pub fn gv_note_load(&self) -> Option<u64> {
+        self.draft.as_ref().map(|draft| draft.body.generation())
     }
 
     /// The DM's edit in the note's editor: its whole words after it.
@@ -1299,16 +1290,13 @@ impl Sessions {
             let _ = slice.tail.replace(words.to_owned());
             let _ = draft
                 .body
-                .replace(format!("{}{}", slice.prefix, slice.tail.as_str()));
+                .own(|body| body.replace(format!("{}{}", slice.prefix, slice.tail.as_str())));
             slice.body = draft.body.key();
-            draft.mark_followed();
         } else {
             if draft.body.same_words(words) {
                 return;
             }
-            let before = draft.body.key();
-            let _ = draft.body.replace(words.to_owned());
-            draft.own_write(before);
+            let _ = draft.body.own(|body| body.replace(words.to_owned()));
         }
         draft.edited();
         if let Some(session) = self.selected {
@@ -1360,7 +1348,9 @@ impl Sessions {
         self.caret_to_show = None;
         let draft = self.draft.as_mut()?;
         self.break_before_words = false;
-        let (caret, changed) = draft.body.edit(crate::sessions::fresh_line_in_note);
+        let (caret, changed) = draft
+            .body
+            .own(|body| body.edit(crate::sessions::fresh_line_in_note));
         if changed {
             draft.edited();
         }
@@ -3174,7 +3164,7 @@ impl Sessions {
         if let Some(draft) = &mut self.template_draft
             && !draft.body.same_words(words)
         {
-            let _ = draft.body.replace(words.to_owned());
+            let _ = draft.body.own(|body| body.replace(words.to_owned()));
             draft.edited();
             self.deleted_templates.owner_changed(&super::kept::Page {
                 root: self.folder.clone().unwrap_or_default(),

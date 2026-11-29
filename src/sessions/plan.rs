@@ -2562,9 +2562,7 @@ impl Sessions {
         if let Some((_, _, before, _, _, _)) = self.removed_group.take()
             && let Some(draft) = &mut self.draft
         {
-            let key = draft.body.key();
-            let _ = draft.body.replace(before);
-            draft.own_write(key);
+            let _ = draft.body.own(|body| body.replace(before));
             draft.edited();
         }
     }
@@ -2794,9 +2792,9 @@ impl Sessions {
         let session = self.selected;
         if let Some(draft) = &mut self.draft {
             let before = draft.body.as_str().to_owned();
-            let key = draft.body.key();
-            draft.body.edit(|body| unlink_group(body, &name));
-            draft.own_write(key);
+            draft
+                .body
+                .own(|body| body.edit(|body| unlink_group(body, &name)));
             draft.edited();
             Self::mark_plan(
                 &mut self.plan_marks,
@@ -4628,7 +4626,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .body
-            .push_str("Typed, not saved.\n");
+            .own(|body| body.push_str("Typed, not saved.\n"));
         sessions.draft.as_mut().unwrap().edited();
         let moved = dir.path().join("Moved road.md");
         fs::rename(&b_note.path, &moved).unwrap();
@@ -4718,7 +4716,7 @@ mod tests {
         let restored = sessions.draft.as_ref().unwrap().body.as_str().to_owned();
         for words in [format!("{restored}x"), restored.clone()] {
             let draft = sessions.draft.as_mut().unwrap();
-            let _ = draft.body.replace(words);
+            let _ = draft.body.own(|body| body.replace(words));
             draft.edited();
             frame(&mut sessions);
             sessions.draft.as_mut().unwrap().save();
@@ -4922,7 +4920,7 @@ mod tests {
             "{}Typed, not saved.\n",
             sessions.draft.as_ref().unwrap().body
         );
-        let _ = sessions.draft.as_mut().unwrap().body.replace(dirty.clone());
+        let _ = sessions.draft.as_mut().unwrap().body.own(|body| body.replace(dirty.clone()));
         sessions.draft.as_mut().unwrap().edited();
         let renamed = dir.path().join("Renamed road.md");
         fs::rename(&b_note.path, &renamed).unwrap();
@@ -4946,7 +4944,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .body
-            .replace(dirty.replace("Typed, not saved.\n", ""));
+            .own(|body| body.replace(dirty.replace("Typed, not saved.\n", "")));
         sessions.draft.as_mut().unwrap().save();
         // E6 (R41): an unreadable file is an error, a missing one a warning, by one rule that
         // both readers' lines take (`Shown::outcome`). Each is a fresh plan line's first Undo.

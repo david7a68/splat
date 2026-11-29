@@ -232,7 +232,7 @@ fn session_notes_small_window() {
     // E: the note in Write at this size, a block of each kind open.
     capture_note_blocks(&mut shell, "960x640");
     let note = note_handle(&mut shell);
-    shell.update(move |_, _, cx| note.set_caret(0, cx));
+    shell.update(move |_, window, cx| note.set_caret(0, window, cx));
     capture(
         &mut shell,
         "session-notes__04-session-write-note-tab__960x640",
@@ -332,7 +332,7 @@ fn plain_evening_states() {
             .note
             .editors
             .get(&(session, false))
-            .map(|handle| handle.selection(cx))
+            .map(|handle| handle.read(cx).selection)
     });
     let caret = caret.expect("the note's editor").end;
     let block = &words[heading..caret];
@@ -1029,7 +1029,7 @@ fn note_typing_saves_at_ctrl_s() {
     let body = note_words(&mut shell);
     let from = body.find("ower at noon").expect("the sentence");
     let to = body.find(" at noon.").expect("the sentence") + " at noon".len();
-    shell.update(|root, _, cx| {
+    shell.update(|root, window, cx| {
         let session = root.app.sessions.gv_selected();
         let handle = root
             .pages
@@ -1039,7 +1039,7 @@ fn note_typing_saves_at_ctrl_s() {
             .get(&(session, false))
             .cloned();
         let handle = handle.expect("the note's editor");
-        handle.select(from..to, cx);
+        handle.select(from..to, window, cx);
     });
     let file = std::fs::read_to_string(&path).expect("the note's file");
     std::fs::write(&path, file.replace("red tower", "mill")).expect("the outside edit");
@@ -1074,7 +1074,7 @@ fn note_typing_saves_at_ctrl_s() {
             .get(&(session, false))
             .cloned();
         let handle = handle.expect("the note's editor");
-        handle.set_caret(at, cx);
+        handle.set_caret(at, window, cx);
         handle.compose("qz", window, cx);
     });
     let file = std::fs::read_to_string(&path).expect("the note's file");
@@ -1604,7 +1604,7 @@ fn notes_panel_beside_another_page() {
             .cloned();
         let handle = handle.expect("the panel's editor");
         handle.focus(window, cx);
-        handle.select(range, cx);
+        handle.select(range, window, cx);
     });
     shell.press("ctrl-k");
     assert!(
@@ -1628,7 +1628,7 @@ fn notes_panel_beside_another_page() {
             .editors
             .get(&(session, true))
             .cloned();
-        let selected = handle.expect("the panel's editor").selected(cx).0;
+        let selected = handle.expect("the panel's editor").read(cx).selection;
         (selected, bell(root))
     });
     assert_eq!(
@@ -2071,7 +2071,7 @@ fn travel_checks_in_the_plan() {
     );
     // The caret in the last line, so the links are drawn before the open block.
     let note = note_handle(&mut shell);
-    shell.update(move |_, _, cx| note.set_caret(usize::MAX, cx));
+    shell.update(move |_, window, cx| note.set_caret(usize::MAX, window, cx));
     let open = |shell: &mut Shell| shell.read(|root| root.app.lookup.open);
     let close = |shell: &mut Shell| {
         shell.update(|root, _, cx| {
@@ -2910,7 +2910,7 @@ fn the_note_editor_on_the_page() {
     };
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
-        note.set_caret(0, cx);
+        note.set_caret(0, window, cx);
         note.focus(window, cx);
     });
     for _ in 0..words.lines().count() + 2 {
@@ -2929,7 +2929,7 @@ fn the_note_editor_on_the_page() {
     );
     // B4: a write into a block that is not open is drawn at once.
     let note = note_handle(&mut shell);
-    shell.update(move |_, _, cx| note.set_caret(2, cx));
+    shell.update(move |_, window, cx| note.set_caret(2, window, cx));
     set_note(
         &mut shell,
         &words.replace(
@@ -2947,7 +2947,7 @@ fn the_note_editor_on_the_page() {
     // B10: Read and back keeps the caret and the open block.
     let at = note_words(&mut shell).find("Who lit").expect("the line") + 4;
     let note = note_handle(&mut shell);
-    shell.update(move |_, _, cx| note.set_caret(at, cx));
+    shell.update(move |_, window, cx| note.set_caret(at, window, cx));
     shell.click("id:session-read-toggle");
     shell.click("id:session-read-toggle");
     let note = note_handle(&mut shell);
@@ -3058,7 +3058,7 @@ fn the_note_editor_on_the_page() {
     // closes the line a press before opened.
     let away = |shell: &mut Shell| {
         let note = note_handle(shell);
-        shell.update(move |_, _, cx| note.set_caret(0, cx));
+        shell.update(move |_, window, cx| note.set_caret(0, window, cx));
     };
     for line in lines {
         away(&mut shell);
@@ -3236,7 +3236,7 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
     let shell_at = |shell: &mut Shell, name: &str, at: Option<usize>| {
         if let Some(at) = at {
             let note = note_handle(shell);
-            shell.update(move |_, _, cx| note.set_caret(at, cx));
+            shell.update(move |_, window, cx| note.set_caret(at, window, cx));
         }
         capture(shell, &format!("session-note-write__{name}__{size}"));
     };
@@ -3244,4 +3244,118 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
     shell_at(shell, "03-heading-open", words.find("What happened"));
     shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
     shell_at(shell, "05-table-open", words.find("| Wolf"));
+}
+
+#[test]
+fn recheck_reference_link_in_drawn_and_open_block() {
+    let mut shell = Shell::new("recheck-source-reference", Seed::World);
+    shell.click("Session");
+    new_session(&mut shell, "Evening at the pine gate");
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    let words =
+        "First line.\n\nFollow [the moss trail][gate].\n\n[gate]: <splat-note:Verori>\n\nLast line.";
+    set_note(&mut shell, words);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(0, window, cx));
+    shell.click("the moss trail");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the drawn reference link works"
+    );
+    shell.update(|root, _, cx| {
+        root.app.lookup.open = false;
+        cx.notify();
+    });
+    let at = words.find("moss trail").unwrap() + 2;
+    let note = note_handle(&mut shell);
+    let for_focus = note.clone();
+    shell.update(move |_, window, cx| {
+        for_focus.set_caret(at, window, cx);
+        for_focus.focus(window, cx);
+    });
+    let spot = shell
+        .update(move |_, _, cx| note.bounds_at(at, cx))
+        .unwrap();
+    shell.click_at_with(
+        spot.center(),
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the same reference link works in source"
+    );
+}
+
+#[test]
+fn recheck_slash_with_marked_text_before_multibyte_character() {
+    let mut shell = Shell::new("recheck-slash-mark", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "The long thaw");
+    set_note(&mut shell, "Roll 🎲 here.");
+    let note = note_handle(&mut shell);
+    let handle = note.clone();
+    shell.update(move |_, window, cx| {
+        handle.set_caret(5, window, cx);
+        handle.focus(window, cx);
+    });
+    shell.type_text("/");
+    assert!(shell.bounds("Generate NPC").is_some());
+    shell.update(move |_, window, cx| note.compose("か", window, cx));
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.commit("か", window, cx));
+    assert_eq!(note_words(&mut shell), "Roll /か🎲 here.");
+}
+
+#[test]
+fn recheck_event_link_update_keeps_the_panel_history() {
+    let mut shell = Shell::new("recheck-panel-link-history", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Pine gate");
+    let event = shell.update(|root, _, _| {
+        root.app.timeline.add(
+            crate::timeline::Kind::LongRest,
+            root.app.sessions.gv_selected(),
+        )
+    });
+    set_note(
+        &mut shell,
+        &format!("## What happened\n\n[[Timeline#^{event}|Long rest]]\n"),
+    );
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.type_text("Moss");
+    shell.press("ctrl-s");
+    let before = note_words(&mut shell);
+    assert!(before.contains("Moss") && before.contains("|Long rest]]"));
+    shell.update(|root, _, cx| {
+        let app = &mut root.app;
+        let book = &mut app.timeline;
+        book.events
+            .iter_mut()
+            .find(|e| e.id == event)
+            .unwrap()
+            .title = "Gate watch".into();
+        book.touch();
+        let offer = app
+            .sessions
+            .event_link_offer(book, &event)
+            .expect("rename offer");
+        app.sessions.accept_event_link_offer(offer, book);
+        cx.notify();
+    });
+    assert!(note_words(&mut shell).contains("|Gate watch]]"));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "the panel keeps Undo for its own link write"
+    );
+    shell.press("ctrl-z");
+    assert!(
+        !note_words(&mut shell).contains("Moss"),
+        "and its earlier typing history"
+    );
 }

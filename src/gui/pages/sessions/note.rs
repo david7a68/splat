@@ -157,9 +157,9 @@ pub(super) fn bounds_at(
     handle(root, in_panel)?.bounds_at(at, cx)
 }
 
-/// The note editor's caret, as a byte offset of its words.
-pub(super) fn caret(root: &SplatRoot, in_panel: bool, cx: &App) -> Option<usize> {
-    Some(handle(root, in_panel)?.caret(cx))
+/// The note editor's words and selection, from one read of its model.
+pub(super) fn editor_read(root: &SplatRoot, in_panel: bool, cx: &App) -> Option<kit::NoteRead> {
+    Some(handle(root, in_panel)?.read(cx))
 }
 
 /// Show the note's new words in its editor now, with the caret at character `at`, and give it
@@ -263,9 +263,9 @@ pub(super) fn editor(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let session = root.app.sessions.gv_selected();
-    // In the panel, a change made by the note's own writes keeps the DM's Undo history; a
-    // reload or a discard ends it. Asked before the words, which mark the panel's hold.
-    let own_write = in_panel && root.app.sessions.gv_note_own_write();
+    // The words' history generation: words that change within it are the note's own write (one
+    // Undo step); a reload, a discard or a page write that must end Undo is a new one.
+    let load = root.app.sessions.gv_note_load().unwrap_or_default();
     let Some(words) = root.app.sessions.gv_note_words(in_panel) else {
         return kit::Message::new(kit::Tone::Error, "This note could not be opened.")
             .into_any_element();
@@ -281,24 +281,11 @@ pub(super) fn editor(
         .entry((session, in_panel))
         .or_insert_with(|| kit::NoteHandle::new("", window, cx))
         .clone();
-    // A program write changed the words the editor shows (rewards, a scene, the page's words
-    // in the panel, a reload after an outside edit): take them in now and keep the DM's
-    // selection as `kept_selection` places it (the field's own replace would reset it). The
-    // DM's own keys never come here: their words are the field's already. The selection
-    // belongs to the input's live words, which hold an input method's marked text (a
-    // composition, no change event yet) or a change whose event has not come: those are the
-    // old words it is placed against, never the field's last ones.
-    let shown = handle.shown_words(cx);
-    if !shown.is_empty() && shown.as_ref() != words.as_str() {
-        let live = handle.words(cx);
-        let (selected, reversed) = handle.selected(cx);
-        let (kept, reversed) = kept_selection(&live, &words, selected, reversed);
-        if own_write {
-            handle.show_words(words.clone(), kept, reversed, window, cx);
-        } else {
-            handle.show_other_words(words.clone(), kept, reversed, window, cx);
-        }
-    }
+    // A program write changed the words the editor shows (rewards, a scene, the page's words in
+    // the panel, a reload after an outside edit): the editor takes them in now, before the reads
+    // below, and keeps the DM's selection against the words around the change. The same write
+    // the editor makes when it is drawn.
+    handle.follow(words.clone(), load, window, cx);
     // A request for the keyboard: a fresh line under What happened, or words typed elsewhere
     // put in at the caret.
     let mut words = words;
@@ -310,7 +297,9 @@ pub(super) fn editor(
             }
             handle.show_words(words.clone(), caret..caret, false, window, cx);
         }
-        let caret = handle.caret(cx);
+        let read = handle.read(cx);
+        let caret = read.caret();
+        words = read.words.to_string();
         if let Some((now, moved)) = root.app.sessions.gv_take_words(&words, caret) {
             // Words typed elsewhere go in at the caret. With none, the DM's selection stays as
             // it is (the notes came back after Lookup).
@@ -349,17 +338,16 @@ pub(super) fn editor(
         .handle(&handle)
         .name("Note text")
         .fill()
-        .own_write(own_write)
-        // One load of the draft (a reload or a discard is a new one): its history ends there.
-        .load(root.app.sessions.gv_note_load())
+        .load(load)
         .on_note_link(follow_link(cx))
-        .on_change(cx.listener(move |root, words: &str, window, cx| {
+        .on_change(cx.listener(move |root, read: &kit::NoteRead, window, cx| {
             let before = root
                 .app
                 .sessions
                 .gv_note_words(in_panel)
                 .unwrap_or_default();
-            let caret = caret(root, in_panel, cx).unwrap_or(words.len());
+            // The words and the caret of one read of the editor's model.
+            let (words, caret) = (read.words.as_ref(), read.caret());
             // After a step of the run, the first words typed at the end of a line start a new
             // paragraph.
             if let Some((now, caret)) = root.app.sessions.gv_new_thought(&before, words, caret) {
@@ -393,52 +381,6 @@ pub(super) fn editor(
         .child(editor)
         .children(menu)
         .into_any_element()
-}
-
-/// The DM's selection in `old` (byte offsets, the caret at its start when `reversed`), as it
-/// stands in `new` after the program replaced the words. The change is the part between the
-/// longest common prefix and the longest common suffix (on character boundaries, not
-/// overlapping). A selection that ends at or before the change is unchanged; one that starts at
-/// or after it moves by the change's length; one that touches it becomes a caret at the change's
-/// end in `new`. So it is always inside `new`, on character boundaries, and never a range the DM
-/// did not make.
-pub(super) fn kept_selection(
-    old: &str,
-    new: &str,
-    selection: std::ops::Range<usize>,
-    reversed: bool,
-) -> (std::ops::Range<usize>, bool) {
-    let shortest = old.len().min(new.len());
-    let mut prefix = old
-        .bytes()
-        .zip(new.bytes())
-        .take_while(|(a, b)| a == b)
-        .count();
-    while !(old.is_char_boundary(prefix) && new.is_char_boundary(prefix)) {
-        prefix -= 1;
-    }
-    let mut suffix = old
-        .bytes()
-        .rev()
-        .zip(new.bytes().rev())
-        .take_while(|(a, b)| a == b)
-        .count()
-        .min(shortest - prefix);
-    while !(old.is_char_boundary(old.len() - suffix) && new.is_char_boundary(new.len() - suffix)) {
-        suffix -= 1;
-    }
-    let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
-    let (start, end) = (
-        selection.start.min(selection.end),
-        selection.end.max(selection.start),
-    );
-    if end <= prefix {
-        (start..end, reversed)
-    } else if start >= old_end {
-        (start - old_end + new_end..end - old_end + new_end, reversed)
-    } else {
-        (new_end..new_end, false)
-    }
 }
 
 /// A pressed note link, by the note it names (the Reader's typed routing, `on_note`): the one
@@ -582,61 +524,4 @@ pub(super) fn conflict(
         .size_full()
         .child(kit::DraftComparison::new(id, draft, disk))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod kept_selection_tests {
-    use super::kept_selection;
-    use proptest::prelude::*;
-
-    /// A char boundary of `text` from a raw number.
-    fn boundary(text: &str, raw: usize) -> usize {
-        let places: Vec<usize> = text
-            .char_indices()
-            .map(|(at, _)| at)
-            .chain(std::iter::once(text.len()))
-            .collect();
-        places[raw % places.len()]
-    }
-
-    proptest! {
-        /// Over any one replaced part and any selection: the kept selection is inside the new
-        /// words, on character boundaries, never longer than the DM's, and one that kept its
-        /// length reads the same words as before.
-        #[test]
-        fn a_kept_selection_is_one_the_dm_made(
-            old in "[a-zé€ \n]{0,40}",
-            put in "[a-zé€ \n]{0,10}",
-            cut in (0usize..64, 0usize..64),
-            chosen in (0usize..64, 0usize..64),
-            reversed in any::<bool>(),
-        ) {
-            let (a, b) = (boundary(&old, cut.0), boundary(&old, cut.1));
-            let (from, to) = (a.min(b), a.max(b));
-            let new = format!("{}{put}{}", &old[..from], &old[to..]);
-            let (s, e) = (boundary(&old, chosen.0), boundary(&old, chosen.1));
-            let selection = s.min(e)..s.max(e);
-            let (kept, _) = kept_selection(&old, &new, selection.clone(), reversed);
-            prop_assert!(kept.start <= kept.end && kept.end <= new.len());
-            prop_assert!(new.is_char_boundary(kept.start) && new.is_char_boundary(kept.end));
-            prop_assert!(kept.len() <= selection.len());
-            if !kept.is_empty() {
-                prop_assert_eq!(kept.len(), selection.len());
-                prop_assert_eq!(&new[kept.clone()], &old[selection.clone()]);
-            }
-        }
-    }
-
-    /// The report's "red tower": a selection from inside "tower" through "noon", and "red
-    /// tower" replaced by "mill", is a caret at the change's end, never a range from the start.
-    #[test]
-    fn a_selection_the_change_touches_becomes_a_caret_at_its_end() {
-        let old = "# Café\n\nThe scout reached the red tower at noon.\n";
-        let new = old.replace("red tower", "mill");
-        let start = old.find("ower").unwrap();
-        let end = old.find(" at noon").unwrap() + " at noon".len();
-        let (kept, reversed) = kept_selection(old, &new, start..end, true);
-        let at = new.find(" at noon").unwrap();
-        assert_eq!((kept, reversed), (at..at, false));
-    }
 }

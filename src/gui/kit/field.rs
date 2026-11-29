@@ -555,6 +555,12 @@ impl EditorHandle {
         });
     }
 
+    /// The text area (tests).
+    #[cfg(test)]
+    pub(crate) fn input(&self) -> Entity<TextareaState> {
+        self.1.clone()
+    }
+
     /// Where the character at byte `at` was last drawn, in window coordinates (its line's
     /// height, no width): a place to open a menu at (the note's `/` menu). `None` while that
     /// line is not drawn.
@@ -797,7 +803,7 @@ impl RenderOnce for TextEditor {
             frame = frame.h_full();
         }
         if let Some(links) = self.links.clone() {
-            frame = follow_links_in(frame, &input, &state.read(cx).press, links);
+            frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
         }
         if self.markdown {
             frame = frame.relative().child(section_rules(
@@ -829,6 +835,7 @@ pub(super) fn follow_links_in(
     input: &Entity<TextareaState>,
     press: &Entity<LinkPress>,
     links: Links,
+    whole: Option<WholeText>,
 ) -> Div {
     let (down, up) = (press.clone(), press.clone());
     let down_input = input.clone();
@@ -840,7 +847,7 @@ pub(super) fn follow_links_in(
             // caret, or a block selection): they never follow a link.
             let keys = event.modifiers;
             let link = (keys.secondary(cx) && !keys.shift && !keys.alt)
-                .then(|| link_at_point(&down_input, event.position, window, cx))
+                .then(|| link_at_point(&down_input, whole.as_ref(), event.position, window, cx))
                 .flatten();
             down.update(cx, |press, _| {
                 press.0 = link.map(|target| (event.position, target));
@@ -897,9 +904,14 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
     .size_full()
 }
 
+/// The whole text a field's words are part of, and where they start in it: a link resolves
+/// against it (a reference link defined in another block of a note).
+pub(super) type WholeText = Rc<dyn Fn(&App) -> (String, usize)>;
+
 /// The link whose characters are under the pointer at `position`, if any.
 fn link_at_point(
     input: &Entity<TextareaState>,
+    whole: Option<&WholeText>,
     position: gpui::Point<gpui::Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -916,13 +928,19 @@ fn link_at_point(
         units += letter.len_utf16();
         here.then_some(byte)
     })?;
-    super::markdown_source::link_at(&words, byte)
+    match whole {
+        Some(whole) => {
+            let (text, start) = whole(cx);
+            super::markdown_source::link_at(&text, start + byte)
+        }
+        None => super::markdown_source::link_at(&words, byte),
+    }
 }
 
 /// Follow a link clicked in the words: a note link opens (the caller's way, else in Lookup), a web
 /// link opens the browser. A link that names nothing, a dice link and anything else do nothing: the
 /// source is not where rolls are made, and a roll there would land in another reader's result.
-fn follow_link(
+pub(super) fn follow_link(
     target: super::markdown::LinkTarget,
     links: &Links,
     window: &mut Window,

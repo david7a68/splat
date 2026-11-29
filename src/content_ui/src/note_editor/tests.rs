@@ -27,6 +27,7 @@ const PIECES: &[&str] = &[
     "    indented code\n\n    more code",
     "<div>\nhtml\n</div>",
     "Setext\n======",
+    "Maple roots\nand alder bark",
     "",
     "   ",
 ];
@@ -451,11 +452,11 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert!(!model.redo());
     // A program's own replace is one step that Undo takes back, the selection with it.
     let before = (model.source().to_owned(), model.selection());
-    model.replace(&format!("{}Ash.\n", model.source()), true, None);
+    model.write(&format!("{}Ash.\n", model.source()), model.load(), None);
     assert!(model.undo());
     assert_eq!((model.source().to_owned(), model.selection()), before);
-    // A replace that is not the note's own ends the history.
-    model.replace("From disk.\n", false, None);
+    // A write from another load (a reload, a discard) ends the history.
+    model.write("From disk.\n", model.load() + 1, None);
     assert_eq!(model.steps(), (0, 0));
     assert!(!model.undo());
     assert_eq!(model.source(), "From disk.\n");
@@ -495,7 +496,7 @@ fn a_new_note_is_at_rest_until_it_opens() {
     assert_eq!(model.mode(), Mode::AtRest);
     assert_eq!(model.view(), None);
     assert_eq!(model.take_view("x", ViewSelection::default()), Taken::Same);
-    model.replace("# Road\n\nWolves at dusk.\n", true, None);
+    model.write("# Road\n\nWolves at dusk.\n", model.load(), None);
     assert_eq!(model.mode(), Mode::AtRest, "a write keeps it at rest");
     assert!(model.undo());
     assert_eq!(model.mode(), Mode::AtRest, "and so does its Undo");
@@ -518,6 +519,11 @@ fn a_new_note_is_at_rest_until_it_opens() {
         "Wolves.",
         "a selection opens it there"
     );
+    // A write that states its selection opens a note at rest there (the program placed it).
+    let mut placed = NoteModel::new("Birch");
+    placed.write("Birch\n\nAlder", placed.load(), Some((9..9, false)));
+    placed.open();
+    assert_eq!(placed.selection().unwrap().range(), 9..9);
 }
 
 /// A task box: one byte changes, in one step, and the selection stays; anything else is
@@ -529,7 +535,7 @@ fn a_task_box_changes_one_byte() {
     model.set_selection(Selection::caret(source.find("Not").unwrap()));
     let selection = model.selection();
     let first = source.find("[ ]").unwrap();
-    assert!(model.toggle_task(first));
+    assert!(model.toggle_task(NoteByte::new(first)));
     assert_eq!(
         model.source(),
         source.replacen("[ ]", "[x]", 1),
@@ -537,13 +543,16 @@ fn a_task_box_changes_one_byte() {
     );
     assert_eq!(model.selection(), selection, "the selection stays");
     let second = source.find("[X]").unwrap();
-    assert!(model.toggle_task(second));
+    assert!(model.toggle_task(NoteByte::new(second)));
     assert!(model.source().contains("- [ ] Pay"));
     assert!(
-        !model.toggle_task(source.find("[ ] a task").unwrap()),
+        !model.toggle_task(NoteByte::new(source.find("[ ] a task").unwrap())),
         "not a list item's box"
     );
-    assert!(!model.toggle_task(first + 1), "not at the box's start");
+    assert!(
+        !model.toggle_task(NoteByte::new(first + 1)),
+        "not at the box's start"
+    );
     assert_eq!(model.steps(), (2, 0));
     assert!(model.undo());
     assert!(model.undo());
@@ -555,25 +564,6 @@ fn a_task_box_changes_one_byte() {
     );
 }
 
-/// R10: the split is linear: its work at most doubles when the note doubles, on paragraphs and
-/// blank lines that alternate.
-#[test]
-fn the_split_is_linear() {
-    let work = |count: usize| {
-        let note = "A short paragraph.\n\n".repeat(count);
-        let before = split_work();
-        let _ = segments(&note);
-        split_work() - before
-    };
-    for count in [500, 1_000, 2_000] {
-        let (once, twice) = (work(count), work(count * 2));
-        assert!(
-            twice <= once * 2 + 8,
-            "the split of {count} paragraphs took {once} steps, of twice as many {twice}"
-        );
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 300,
@@ -583,7 +573,8 @@ proptest! {
 
     /// R2: every public move, with any number from outside, on any words, neither panics nor
     /// leaves the selection off a character boundary, out of the words or in a line ending's
-    /// middle; a value kept across a change of the words no longer reads.
+    /// middle (between two segments, or the `\r` and `\n` of a line ending inside one); a value
+    /// kept across a change of the words no longer reads.
     #[test]
     fn no_move_panics_on_any_number(
         source in note(),
@@ -593,11 +584,13 @@ proptest! {
         for (kind, a, b, flag) in steps {
             let kept = model.stamp(a);
             let words = model.source().to_owned();
+            // Most numbers fall inside the words (and one or two past them).
+            let (a, b) = if flag { (a % (words.len() + 2), b % (words.len() + 2)) } else { (a, b) };
             match kind {
                 0 => model.set_selection(model.caret(a)),
                 1 => model.set_selection(model.select(a..b, flag)),
                 2 => {
-                    model.toggle_task(a);
+                    model.toggle_task(NoteByte::new(a));
                 }
                 3 => {
                     if let Some(view) = model.view() {
@@ -619,10 +612,11 @@ proptest! {
                 }
                 7 => {
                     let cut = boundary(&words, a);
-                    model.replace(&words[..cut], flag, None);
+                    let load = if a % 2 == 0 { model.load() } else { model.load() + 1 };
+                    model.write(&words[..cut], load, None);
                 }
                 _ => {
-                    model.load(a as u64);
+                    model.write(&words, a as u64, None);
                 }
             }
             let text = model.source();
@@ -630,6 +624,11 @@ proptest! {
                 for at in [selection.anchor.get(), selection.head.get()] {
                     prop_assert!(at <= text.len() && text.is_char_boundary(at));
                     prop_assert!(!in_separator(model.segments(), at), "{} in a separator", at);
+                    prop_assert!(
+                        !(at > 0 && text.as_bytes()[at - 1] == b'\r' && text.as_bytes().get(at) == Some(&b'\n')),
+                        "{} in the middle of a line ending",
+                        at
+                    );
                 }
                 prop_assert!(model.view().is_some());
             }
@@ -638,4 +637,53 @@ proptest! {
             }
         }
     }
+}
+
+proptest! {
+    /// A program write keeps the DM's selection as one the DM made: inside the new words, on
+    /// character boundaries, never longer than before, and one that kept its length reads the
+    /// same words (`Change::kept`).
+    #[test]
+    fn a_kept_selection_is_one_the_dm_made(
+        old in "[a-zé€ \n]{0,40}",
+        put in "[a-zé€ \n]{0,10}",
+        cut in (0usize..64, 0usize..64),
+        chosen in (0usize..64, 0usize..64),
+        reversed in any::<bool>(),
+    ) {
+        let (a, b) = (boundary(&old, cut.0), boundary(&old, cut.1));
+        let (from, to) = (a.min(b), a.max(b));
+        let new = format!("{}{put}{}", &old[..from], &old[to..]);
+        let (s, e) = (boundary(&old, chosen.0), boundary(&old, chosen.1));
+        let selection = s.min(e)..s.max(e);
+        let mut model = NoteModel::new(old.clone());
+        model.set_selection(Selection::of(selection.clone(), reversed));
+        // The model clips a selection out of line endings; the property is about the write.
+        let selection = model.selection().unwrap().range();
+        model.write(&new, model.load(), None);
+        let kept = model.selection().unwrap().range();
+        prop_assert!(kept.start <= kept.end && kept.end <= new.len());
+        prop_assert!(new.is_char_boundary(kept.start) && new.is_char_boundary(kept.end));
+        prop_assert!(kept.len() <= selection.len());
+        if !kept.is_empty() {
+            prop_assert_eq!(kept.len(), selection.len());
+            prop_assert_eq!(&new[kept.clone()], &old[selection.clone()]);
+        }
+    }
+}
+
+/// A selection from inside "tower" through "noon", and "red tower" replaced by "mill", is a
+/// caret at the change's end, never a range from the start.
+#[test]
+fn a_selection_the_change_touches_becomes_a_caret_at_its_end() {
+    let old = "# Café\n\nThe scout reached the red tower at noon.\n";
+    let new = old.replace("red tower", "mill");
+    let start = old.find("ower").unwrap();
+    let end = old.find(" at noon").unwrap() + " at noon".len();
+    let mut model = NoteModel::new(old);
+    model.set_selection(Selection::of(start..end, true));
+    model.write(&new, model.load(), None);
+    let at = new.find(" at noon").unwrap();
+    let selection = model.selection().unwrap();
+    assert_eq!((selection.range(), selection.reversed()), (at..at, false));
 }

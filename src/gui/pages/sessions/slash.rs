@@ -43,7 +43,9 @@ enum Stage {
 }
 
 fn chars_before(words: &str, byte: usize) -> usize {
-    words[..byte.min(words.len())].chars().count()
+    splat_content_ui::note_editor::slice(words, 0..byte)
+        .chars()
+        .count()
 }
 
 fn byte_of(words: &str, at: usize) -> usize {
@@ -223,19 +225,30 @@ fn step(highlight: usize, key: &str) -> usize {
     }
 }
 
-/// The words typed after the `/` (the command's letters), as the note holds them now.
-fn typed(root: &mut SplatRoot, in_panel: bool, at: usize, cx: &gpui::App) -> (String, usize) {
-    let words = root
-        .app
-        .sessions
-        .gv_note_words(in_panel)
-        .unwrap_or_default();
-    let caret = note::caret(root, in_panel, cx)
-        .map(|byte| chars_before(&words, byte))
-        .unwrap_or(at + 1)
-        .max(at + 1);
+/// The words typed after the `/` (the command's letters), the caret (in characters) and the
+/// note's words, from one read of the editor (else the draft's words).
+fn typed(
+    root: &mut SplatRoot,
+    in_panel: bool,
+    at: usize,
+    cx: &gpui::App,
+) -> (String, usize, String) {
+    let (words, caret) = match note::editor_read(root, in_panel, cx) {
+        Some(read) => {
+            let caret = chars_before(&read.words, read.caret());
+            (read.words.to_string(), caret)
+        }
+        None => (
+            root.app
+                .sessions
+                .gv_note_words(in_panel)
+                .unwrap_or_default(),
+            at + 1,
+        ),
+    };
+    let caret = caret.max(at + 1);
     let typed = words.chars().skip(at + 1).take(caret - at - 1).collect();
-    (typed, caret)
+    (typed, caret, words)
 }
 
 /// A command chosen: its letters leave the note, and its stage opens.
@@ -249,7 +262,7 @@ fn choose_command(
     let Some(at) = root.pages.sessions.note.slash.as_ref().map(|open| open.at) else {
         return;
     };
-    let (letters, caret) = typed(root, in_panel, at, cx);
+    let (letters, caret, words) = typed(root, in_panel, at, cx);
     let Some(found) = rules::commands(&letters) else {
         root.pages.sessions.note.slash = None;
         return;
@@ -259,11 +272,6 @@ fn choose_command(
     };
     let search = command.search;
     // The command's words go; its link takes their place later.
-    let words = root
-        .app
-        .sessions
-        .gv_note_words(in_panel)
-        .unwrap_or_default();
     let mut now = words.clone();
     now.replace_range(byte_of(&words, at)..byte_of(&words, caret), "");
     root.app.sessions.gv_note_edited(in_panel, &now);
@@ -413,7 +421,7 @@ pub(super) fn render(
     let content: AnyElement = match &open.stage {
         Stage::Menu { highlight, .. } => {
             let highlight = *highlight;
-            let (letters, _) = typed(root, in_panel, at, cx);
+            let (letters, _, _) = typed(root, in_panel, at, cx);
             let found = rules::commands(&letters)?;
             let highlight = highlight.min(found.len() - 1);
             div()
