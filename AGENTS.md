@@ -61,8 +61,9 @@ creatures in one fight) is exempt, and needs no test for it.
   Lookup and the note editor, every action has a key path and the common ones a shortcut. Everywhere else
   each control is reached by Tab and acts on Enter or Space, or by the keys its context gives (arrows in a
   list or a menu). A control that only the mouse reaches is a gap: name it in the PR.
-- **No earlier app is a reference.** Splat was once drawn with egui. That is history, not a bar. Say what a
-  missing feature is by what the DM needs, and write no name, comment, test or doc that points at egui.
+- **No earlier version is a reference.** Splat was once drawn with another UI library. That is history, not
+  a bar. Say what a missing feature is by what the DM needs, and write no name, comment, test or doc that
+  points at the earlier app.
 - **Undo.** In a text field, Ctrl+Z and Ctrl+Shift+Z step through that field's own edits while it is open;
   a write by the app into the field ends that history. An action on an object (delete, move, apply,
   discard) leaves a result with Undo: one per object, for its last action, until the next action on it, a
