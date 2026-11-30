@@ -1,11 +1,12 @@
 //! The note editor against the plain source editor, on one invented note with every kind of
 //! block.
-use super::{NoteEditor, NoteHandle, NoteRead, SET_VALUES};
+use super::{EditAnswer, NoteEditor, NoteHandle, NoteSnapshot, SET_VALUES};
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::gui::kit::{EditorHandle, TextEditor};
 use crate::gui::theme::Type;
 use gpui::{Focusable as _, IntoElement, ParentElement, Styled, div, px};
+use splat_content_ui::note_editor::history::{Snapshot, Versions};
 use splat_content_ui::note_editor::{BlockKind, segments};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -171,38 +172,68 @@ fn forms() -> [String; 2] {
     forms_of(NOTE)
 }
 
-/// The note editor and the plain source editor, side by side, each with the words its
+/// A test's draft of the note: it owns the words, their revision and their one typing history,
+/// as the page's draft does (`NoteBody`), and answers the editor's `on_edit` and `on_step`.
+#[derive(Default)]
+pub(crate) struct TestDraft {
+    pub words: String,
+    pub versions: Versions,
+}
+
+impl TestDraft {
+    pub fn snapshot(&self) -> NoteSnapshot {
+        NoteSnapshot {
+            snapshot: Snapshot {
+                words: self.words.as_str().into(),
+                revision: self.versions.revision(),
+                log: self.versions.log(),
+            },
+            offset: 0,
+        }
+    }
+}
+
+/// The note editor and the plain source editor, side by side. The note's words are its draft's
+/// (`draft`, mirrored in `note_words` after each write); the plain editor's are the words its
 /// `on_change` last gave.
 struct Pair {
     note: NoteHandle,
     plain: EditorHandle,
+    draft: Rc<RefCell<TestDraft>>,
     note_words: Rc<RefCell<String>>,
     plain_words: Rc<RefCell<String>>,
+    /// How many of the DM's edits the draft took.
     changes: Rc<Cell<usize>>,
-    /// The note's load (its draft's generation): `reset` makes a new one.
-    load: Rc<Cell<u64>>,
 }
 
 fn show(shell: &mut Shell, words: &str) -> Pair {
     let kept: Rc<RefCell<Option<(NoteHandle, EditorHandle)>>> = Rc::default();
+    let draft = Rc::new(RefCell::new(TestDraft::default()));
+    {
+        let mut draft = draft.borrow_mut();
+        let TestDraft {
+            words: held,
+            versions,
+        } = &mut *draft;
+        versions.reset(held, words);
+    }
     let note_words = Rc::new(RefCell::new(words.to_owned()));
     let plain_words = Rc::new(RefCell::new(words.to_owned()));
     let changes = Rc::new(Cell::new(0));
-    let load = Rc::new(Cell::new(1));
-    let (draw_kept, draw_note, draw_plain, draw_changes, draw_load) = (
+    let (draw_kept, draw_draft, draw_note, draw_plain, draw_changes) = (
         kept.clone(),
+        draft.clone(),
         note_words.clone(),
         plain_words.clone(),
         changes.clone(),
-        load.clone(),
     );
     shell.update(move |root, _, cx| {
-        let (kept, note_words, plain_words, changes, load) = (
+        let (kept, draft, note_words, plain_words, changes) = (
             draw_kept.clone(),
+            draw_draft.clone(),
             draw_note.clone(),
             draw_plain.clone(),
             draw_changes.clone(),
-            draw_load.clone(),
         );
         root.pages.reader.preview = Some(Rc::new(move |_, window, cx| {
             let (note, plain) = kept
@@ -214,8 +245,10 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                     )
                 })
                 .clone();
-            let (typed_note, typed_plain, counted) =
-                (note_words.clone(), plain_words.clone(), changes.clone());
+            let (typed_plain, counted) = (plain_words.clone(), changes.clone());
+            let (edits, steps) = (draft.clone(), draft.clone());
+            let (edited_words, stepped_words) = (note_words.clone(), note_words.clone());
+            let snapshot = draft.borrow().snapshot();
             // The plain editor under the note, so the note keeps the width it is given.
             div()
                 .flex()
@@ -223,14 +256,33 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                 .gap(px(16.0))
                 .child(
                     div().w(px(NOTE_WIDTH.with(Cell::get))).h(px(560.0)).child(
-                        NoteEditor::new("note-editor", note_words.borrow().clone())
+                        NoteEditor::new("note-editor", snapshot)
                             .handle(&note)
                             .name("Note editor")
                             .fill()
-                            .load(load.get())
-                            .on_change(move |now: &NoteRead, _, _| {
-                                counted.set(counted.get() + 1);
-                                *typed_note.borrow_mut() = now.words.to_string();
+                            .on_edit(move |edit, base, _, _| {
+                                let mut draft = edits.borrow_mut();
+                                let TestDraft { words, versions } = &mut *draft;
+                                let applied = versions.edit(words, base, edit).ok();
+                                if applied.is_some() {
+                                    counted.set(counted.get() + 1);
+                                }
+                                words.clone_into(&mut edited_words.borrow_mut());
+                                Some(EditAnswer {
+                                    applied,
+                                    now: draft.snapshot(),
+                                })
+                            })
+                            .on_step(move |back, _, _| {
+                                let mut draft = steps.borrow_mut();
+                                let TestDraft { words, versions } = &mut *draft;
+                                let stepped = if back {
+                                    versions.undo(words)
+                                } else {
+                                    versions.redo(words)
+                                };
+                                words.clone_into(&mut stepped_words.borrow_mut());
+                                stepped.map(|_| draft.snapshot())
                             }),
                     ),
                 )
@@ -256,10 +308,10 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
     Pair {
         note,
         plain,
+        draft,
         note_words,
         plain_words,
         changes,
-        load,
     }
 }
 
@@ -299,13 +351,40 @@ impl Pair {
         });
     }
 
-    /// Words from elsewhere in the note: a new load (no history), as a reload gives them.
+    /// Words from elsewhere in the note: the draft takes them as a load (no history), as a
+    /// reload gives them, and the editor follows now.
     fn other_words(&self, shell: &mut Shell, words: &str) {
-        *self.note_words.borrow_mut() = words.to_owned();
-        let load = self.load.get() + 1;
-        self.load.set(load);
-        let (note, words) = (self.note.clone(), words.to_owned());
-        shell.update(move |_, window, cx| note.follow(words, load, window, cx));
+        let now = self.write(|draft| {
+            let TestDraft {
+                words: held,
+                versions,
+            } = draft;
+            versions.reset(held, words);
+        });
+        let note = self.note.clone();
+        shell.update(move |_, window, cx| note.follow(&now, window, cx));
+    }
+
+    /// The app's own write of the whole note, with the caret it leaves: one step of the draft's
+    /// history; the editor follows at once.
+    fn own(&self, shell: &mut Shell, words: &str, caret: usize) {
+        let now = self.write(|draft| {
+            let TestDraft {
+                words: held,
+                versions,
+            } = draft;
+            versions.own(held, words, Some((caret..caret, false)));
+        });
+        let note = self.note.clone();
+        shell.update(move |_, window, cx| note.follow(&now, window, cx));
+    }
+
+    /// A write of the draft's, and its snapshot after it (`note_words` follows).
+    fn write(&self, write: impl FnOnce(&mut TestDraft)) -> NoteSnapshot {
+        let mut draft = self.draft.borrow_mut();
+        write(&mut draft);
+        draft.words.clone_into(&mut self.note_words.borrow_mut());
+        draft.snapshot()
     }
 
     /// The plain editor's width, set so that its text area's bounds (where it wraps) are the
@@ -1094,9 +1173,10 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         let start = words.find("Birch").unwrap();
         pair.reset(&mut shell, Which::Note, words, start..start + 2, false);
         let (note, plain) = (pair.note.clone(), pair.plain.clone());
-        let generation = pair.load.get() + 1;
-        let note_words = pair.note_words.clone();
-        let load = pair.load.clone();
+        let now = pair.write(|draft| {
+            let TestDraft { words, versions } = draft;
+            versions.reset(words, replacement);
+        });
         shell.update(move |_, window, cx| {
             let input = note.input(cx);
             input.read(cx).focus_handle(cx).dispatch_action(
@@ -1104,9 +1184,7 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
                 window,
                 cx,
             );
-            *note_words.borrow_mut() = replacement.into();
-            load.set(generation);
-            note.follow(replacement, generation, window, cx);
+            note.follow(&now, window, cx);
             note.set_caret(replacement.len(), window, cx);
             plain.focus(window, cx);
         });
@@ -1847,9 +1925,8 @@ fn random_walk(
                     let now = format!("{}Moss {}", &words[..at], &words[at..]);
                     let caret = at + "Moss ".len();
                     // The caller's copy holds the words it writes, as a page's draft does.
-                    match which {
-                        Which::Note => *pair.note_words.borrow_mut() = now.clone(),
-                        Which::Plain => *pair.plain_words.borrow_mut() = now.clone(),
+                    if which == Which::Plain {
+                        *pair.plain_words.borrow_mut() = now.clone();
                     }
                     if matches!(step, Walk::Load(_)) {
                         match which {
@@ -1867,14 +1944,16 @@ fn random_walk(
                             Which::Plain => plain.set_caret(caret, cx),
                         });
                     } else {
-                        let words = now.clone();
-                        shell.update(move |_, window, cx| match which {
-                            Which::Note => note.show_words(words, caret..caret, false, window, cx),
+                        match which {
+                            Which::Note => pair.own(shell, &now, caret),
                             Which::Plain => {
-                                plain.show_words(words, window, cx);
-                                plain.set_caret(caret, cx);
+                                let words = now.clone();
+                                shell.update(move |_, window, cx| {
+                                    plain.show_words(words, window, cx);
+                                    plain.set_caret(caret, cx);
+                                });
                             }
-                        });
+                        }
                     }
                 }
             }
@@ -2076,12 +2155,7 @@ fn undo_goes_back_across_blocks() {
     );
     // The program's own write is one step that Ctrl+Z takes back.
     let written = format!("{typed}Ash.\n");
-    let (note, model, words) = (pair.note.clone(), pair.note_words.clone(), written.clone());
-    shell.update(move |_, window, cx| {
-        *model.borrow_mut() = words.clone();
-        let end = words.len();
-        note.show_words(words, end..end, false, window, cx);
-    });
+    pair.own(&mut shell, &written, written.len());
     assert_eq!(pair.state(&mut shell, Which::Note).0, written);
     shell.press("ctrl-z");
     assert_eq!(
@@ -2095,13 +2169,9 @@ fn undo_goes_back_across_blocks() {
     assert_eq!(pair.state(&mut shell, Which::Note).0, "From disk.\n");
     // R8: an own write states its selection; Undo and Redo put the words and the caret back.
     pair.reset(&mut shell, Which::Note, "Raven.", 5..5, false);
-    let (note, owner) = (pair.note.clone(), pair.note_words.clone());
-    shell.update(move |_, window, cx| {
-        let words = "Raven[[Lake]].";
-        *owner.borrow_mut() = words.to_owned();
-        note.show_words(words, 13..13, false, window, cx);
-        note.focus(window, cx);
-    });
+    pair.own(&mut shell, "Raven[[Lake]].", 13);
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| note.focus(window, cx));
     let written = pair.state(&mut shell, Which::Note);
     assert_eq!(written.1, 13..13, "the write left its caret");
     shell.press("ctrl-z ctrl-y");

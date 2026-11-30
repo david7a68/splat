@@ -1,5 +1,113 @@
+use super::history::{BodyRevision, Snapshot, Versions};
 use super::*;
 use proptest::prelude::*;
+
+/// The draft's words and one view of them, joined as the kit joins them: each edit the model
+/// hands over goes to the draft at the view's revision, and the view follows each write of the
+/// draft by its log (`history::path`).
+pub(super) struct Doc {
+    pub words: String,
+    pub versions: Versions,
+    pub model: NoteModel,
+    pub at: BodyRevision,
+}
+
+impl Doc {
+    pub fn new(source: &str) -> Self {
+        let mut words = String::new();
+        let mut versions = Versions::new();
+        versions.reset(&mut words, source);
+        let at = versions.revision();
+        Self {
+            model: NoteModel::new(words.clone()),
+            words,
+            versions,
+            at,
+        }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            words: self.words.as_str().into(),
+            revision: self.versions.revision(),
+            log: self.versions.log(),
+        }
+    }
+
+    /// The model's edit goes to the draft, which must take it.
+    fn hand(&mut self, taken: Taken) -> Taken {
+        if let Taken::Edited(edit) = &taken {
+            self.at = self
+                .versions
+                .edit(&mut self.words, self.at, edit.clone())
+                .expect("the draft takes the view's edit");
+            assert_eq!(
+                self.words,
+                self.model.source(),
+                "the view caches the draft's words"
+            );
+        }
+        taken
+    }
+
+    pub fn take(&mut self, text: &str, selection: ViewSelection) -> Taken {
+        let taken = self.model.take_view(text, selection);
+        self.hand(taken)
+    }
+
+    pub fn toggle(&mut self, at: usize) -> bool {
+        match self.model.toggle_task(NoteByte::new(at)) {
+            Some(edit) => {
+                self.hand(Taken::Edited(edit));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The view follows the draft (nothing when it is at the draft's revision).
+    pub fn follow(&mut self) {
+        let snapshot = self.snapshot();
+        if self.at == snapshot.revision {
+            return;
+        }
+        match history::path(&snapshot, self.at, 0, 0) {
+            Some(changes) => self
+                .model
+                .follow(&snapshot.words, Follow::Changes(&changes)),
+            None => self.model.follow(&snapshot.words, Follow::Whole),
+        }
+        self.at = snapshot.revision;
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let done = self.versions.undo(&mut self.words).is_some();
+        self.follow();
+        done
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let done = self.versions.redo(&mut self.words).is_some();
+        self.follow();
+        done
+    }
+
+    /// The app's own write.
+    pub fn own(&mut self, new: &str, after: Option<(Range<usize>, bool)>) {
+        self.versions.own(&mut self.words, new, after);
+        self.follow();
+    }
+
+    /// An act's write, or words from the file.
+    pub fn reset(&mut self, new: &str) {
+        self.versions.reset(&mut self.words, new);
+        self.follow();
+    }
+
+    pub fn steps(&self) -> (usize, usize) {
+        self.versions.steps()
+    }
+}
 
 /// Markdown pieces a note is made of, among them the awkward ones: an unclosed fence and an
 /// unclosed comment (each runs to the end), characters of several bytes, nested and loose
@@ -298,64 +406,69 @@ proptest! {
     /// the edits, newest first, to the start; Redo walks forward to the last edit's state.
     #[test]
     fn undo_and_redo_give_back_exact_bytes(source in note(), ops in prop::collection::vec(op(), 1..20)) {
-        let mut model = NoteModel::new(source.clone());
-        model.open();
+        let mut doc = Doc::new(&source);
+        let source = doc.words.clone();
+        doc.model.open();
         // The state before each edit, and the state after the last one.
         let mut befores: Vec<(String, Option<Selection>)> = Vec::new();
         let mut last = None;
         for op in ops {
             match op {
                 Op::Move(pick) => {
-                    let at = boundary(model.source(), pick);
-                    model.set_selection(Selection::caret(at));
+                    let at = boundary(doc.model.source(), pick);
+                    doc.model.set_selection(Selection::caret(at));
                 }
                 Op::Edit(a, b, words) => {
-                    let before = (model.source().to_owned(), model.selection());
-                    let text = model.view().unwrap().text.to_owned();
+                    let before = (doc.model.source().to_owned(), doc.model.selection());
+                    let text = doc.model.view().unwrap().text.to_owned();
                     let (a, b) = (boundary(&text, a), boundary(&text, b));
                     let (low, high) = (a.min(b), a.max(b));
                     let edited = format!("{}{}{}", &text[..low], words, &text[high..]);
                     let caret = SeatByte::new(low + words.len());
-                    if model.take_view(&edited, ViewSelection { anchor: caret, head: caret })
-                        == Taken::Edited
-                    {
+                    if matches!(
+                        doc.take(&edited, ViewSelection { anchor: caret, head: caret }),
+                        Taken::Edited(_)
+                    ) {
                         befores.push(before);
-                        last = Some((model.source().to_owned(), model.selection()));
+                        last = Some((doc.model.source().to_owned(), doc.model.selection()));
                     }
-                    model.settle();
+                    doc.model.settle();
                 }
             }
         }
-        prop_assert!(model.steps().0 <= befores.len());
+        prop_assert!(doc.steps().0 <= befores.len());
+        prop_assert!(doc.versions.replays(&doc.words));
         let mut index = befores.len();
-        while model.undo() {
-            let state = (model.source().to_owned(), model.selection());
+        while doc.undo() {
+            let state = (doc.model.source().to_owned(), doc.model.selection());
             // The state is one of the befores, older than the last one found.
             let found = befores[..index].iter().rposition(|before| *before == state);
             prop_assert!(found.is_some(), "Undo gave a state no edit started from: {:?}", state);
             index = found.unwrap();
-            prop_assert_eq!(model.seat(), Some(super::seat(model.source(), model.selection().unwrap())));
+            prop_assert_eq!(doc.model.seat(), Some(super::seat(doc.model.source(), doc.model.selection().unwrap())));
         }
-        prop_assert_eq!(model.source(), source.as_str(), "Undo went back to the start");
-        while model.redo() {}
+        prop_assert_eq!(doc.model.source(), source.as_str(), "Undo went back to the start");
+        while doc.redo() {}
         if let Some(last) = last {
-            prop_assert_eq!((model.source().to_owned(), model.selection()), last);
+            prop_assert_eq!((doc.model.source().to_owned(), doc.model.selection()), last);
         }
     }
 
     /// M5: a caret move changes no byte and adds no step.
     #[test]
     fn a_caret_move_changes_no_byte(source in note(), first in any::<usize>(), then in any::<usize>(), view_at in any::<usize>()) {
-        let mut model = NoteModel::new(source.clone());
-        model.set_selection(Selection::caret(boundary(&source, first)));
-        let steps = model.steps();
-        model.set_selection(Selection::caret(boundary(&source, then)));
-        let text = model.view().unwrap().text.to_owned();
+        let mut doc = Doc::new(&source);
+        let source = doc.words.clone();
+        doc.model.set_selection(Selection::caret(boundary(&source, first)));
+        let steps = doc.steps();
+        doc.model.set_selection(Selection::caret(boundary(&source, then)));
+        let text = doc.model.view().unwrap().text.to_owned();
         let at = SeatByte::new(boundary(&text, view_at));
-        model.take_view(&text, ViewSelection { anchor: at, head: at });
-        model.settle();
-        prop_assert_eq!(model.source(), source.as_str());
-        prop_assert_eq!(model.steps(), steps);
+        let taken = doc.take(&text, ViewSelection { anchor: at, head: at });
+        prop_assert!(!matches!(taken, Taken::Edited(_)), "a caret move is no edit");
+        doc.model.settle();
+        prop_assert_eq!(doc.model.source(), source.as_str());
+        prop_assert_eq!(doc.steps(), steps);
     }
 }
 
@@ -373,38 +486,38 @@ fn op() -> impl Strategy<Value = Op> {
 }
 
 /// Type `words` over the selection, as the view would.
-fn type_at(model: &mut NoteModel, words: &str) {
-    let view = model.view().unwrap();
+fn type_at(doc: &mut Doc, words: &str) {
+    let view = doc.model.view().unwrap();
     let text = view.text.to_owned();
     let range = view.selection.range();
     let edited = format!("{}{}{}", &text[..range.start], words, &text[range.end..]);
     let caret = SeatByte::new(range.start + words.len());
-    model.take_view(
+    doc.take(
         &edited,
         ViewSelection {
             anchor: caret,
             head: caret,
         },
     );
-    model.settle();
+    doc.model.settle();
 }
 
 /// Backspace at the caret: the character before it goes.
-fn backspace(model: &mut NoteModel) {
-    let view = model.view().unwrap();
+fn backspace(doc: &mut Doc) {
+    let view = doc.model.view().unwrap();
     let text = view.text.to_owned();
     let at = view.selection.head.get();
     let back = text[..at].chars().last().map_or(0, char::len_utf8);
     let edited = format!("{}{}", &text[..at - back], &text[at..]);
     let caret = SeatByte::new(at - back);
-    model.take_view(
+    doc.take(
         &edited,
         ViewSelection {
             anchor: caret,
             head: caret,
         },
     );
-    model.settle();
+    doc.model.settle();
 }
 
 /// M4: the joining rule. Typing that goes on joins; a caret move, a newline, a delete after
@@ -412,61 +525,65 @@ fn backspace(model: &mut NoteModel) {
 /// any other replace ends the history.
 #[test]
 fn typing_joins_and_a_move_or_newline_starts_a_step() {
-    let mut model = NoteModel::new("Road.\n\nWolves.\n");
-    model.set_selection(Selection::caret(4));
+    let mut doc = Doc::new("Road.\n\nWolves.\n");
+    doc.model.set_selection(Selection::caret(4));
     for letter in ["a", "b", "c"] {
-        type_at(&mut model, letter);
+        type_at(&mut doc, letter);
     }
-    assert_eq!(model.source(), "Roadabc.\n\nWolves.\n");
-    assert_eq!(model.steps(), (1, 0), "typing that goes on is one step");
+    assert_eq!(doc.model.source(), "Roadabc.\n\nWolves.\n");
+    assert_eq!(doc.steps(), (1, 0), "typing that goes on is one step");
     // A caret move ends it.
-    model.set_selection(Selection::caret(7));
-    type_at(&mut model, "d");
-    assert_eq!(model.steps(), (2, 0), "after a move, a new step");
+    doc.model.set_selection(Selection::caret(7));
+    type_at(&mut doc, "d");
+    assert_eq!(doc.steps(), (2, 0), "after a move, a new step");
     // A newline is a step of its own, and typing after it another.
-    type_at(&mut model, "\n");
-    type_at(&mut model, "e");
-    type_at(&mut model, "f");
-    assert_eq!(model.steps(), (4, 0));
-    assert_eq!(model.source(), "Roadabcd\nef.\n\nWolves.\n");
+    type_at(&mut doc, "\n");
+    type_at(&mut doc, "e");
+    type_at(&mut doc, "f");
+    assert_eq!(doc.steps(), (4, 0));
+    assert_eq!(doc.model.source(), "Roadabcd\nef.\n\nWolves.\n");
     // A delete after typing starts a step; deletes that go on join it.
-    backspace(&mut model);
-    assert_eq!(model.steps(), (5, 0), "a delete after typing");
-    backspace(&mut model);
-    assert_eq!(model.steps(), (5, 0), "a delete that goes on joins");
+    backspace(&mut doc);
+    assert_eq!(doc.steps(), (5, 0), "a delete after typing");
+    backspace(&mut doc);
+    assert_eq!(doc.steps(), (5, 0), "a delete that goes on joins");
     // Typing after a delete starts a step.
-    type_at(&mut model, "g");
-    assert_eq!(model.steps(), (6, 0), "typing after a delete");
-    let typed = model.source().to_owned();
+    type_at(&mut doc, "g");
+    assert_eq!(doc.steps(), (6, 0), "typing after a delete");
+    let typed = doc.model.source().to_owned();
     assert_eq!(typed, "Roadabcd\ng.\n\nWolves.\n");
     // Undo and Redo step by step, the selection with the bytes.
-    assert!(model.undo());
-    assert_eq!(model.source(), "Roadabcd\n.\n\nWolves.\n", "the g went");
-    assert_eq!(model.selection(), Some(Selection::caret(9)));
-    assert!(model.undo());
+    assert!(doc.undo());
+    assert_eq!(doc.model.source(), "Roadabcd\n.\n\nWolves.\n", "the g went");
+    assert_eq!(doc.model.selection(), Some(Selection::caret(9)));
+    assert!(doc.undo());
     assert_eq!(
-        model.source(),
+        doc.model.source(),
         "Roadabcd\nef.\n\nWolves.\n",
         "both deletes came back"
     );
-    assert!(model.redo());
-    assert!(model.redo());
-    assert_eq!(model.source(), typed);
+    assert!(doc.redo());
+    assert!(doc.redo());
+    assert_eq!(doc.model.source(), typed);
     // A new edit ends Redo.
-    model.undo();
-    type_at(&mut model, "h");
-    assert_eq!(model.steps().1, 0, "a new edit ends Redo");
-    assert!(!model.redo());
+    doc.undo();
+    type_at(&mut doc, "h");
+    assert_eq!(doc.steps().1, 0, "a new edit ends Redo");
+    assert!(!doc.redo());
     // A program's own replace is one step that Undo takes back, the selection with it.
-    let before = (model.source().to_owned(), model.selection());
-    model.write(&format!("{}Ash.\n", model.source()), model.load(), None);
-    assert!(model.undo());
-    assert_eq!((model.source().to_owned(), model.selection()), before);
-    // A write from another load (a reload, a discard) ends the history.
-    model.write("From disk.\n", model.load() + 1, None);
-    assert_eq!(model.steps(), (0, 0));
-    assert!(!model.undo());
-    assert_eq!(model.source(), "From disk.\n");
+    let before = (doc.model.source().to_owned(), doc.model.selection());
+    let words = format!("{}Ash.\n", doc.model.source());
+    doc.own(&words, None);
+    assert!(doc.undo());
+    assert_eq!(
+        (doc.model.source().to_owned(), doc.model.selection()),
+        before
+    );
+    // An act's write or words from the file (a reload, a discard) end the history.
+    doc.reset("From disk.\n");
+    assert_eq!(doc.steps(), (0, 0));
+    assert!(!doc.undo());
+    assert_eq!(doc.model.source(), "From disk.\n");
 }
 
 /// Widen and settle: the seat grows by one segment at a time and goes back to the derived one.
@@ -499,15 +616,16 @@ fn widen_then_settle() {
 #[test]
 fn a_new_note_is_at_rest_until_it_opens() {
     let source = "# Road\n\nWolves.\n";
-    let mut model = NoteModel::new(source);
-    assert_eq!(model.mode(), Mode::AtRest);
-    assert_eq!(model.view(), None);
-    assert_eq!(model.take_view("x", ViewSelection::default()), Taken::Same);
-    model.write("# Road\n\nWolves at dusk.\n", model.load(), None);
-    assert_eq!(model.mode(), Mode::AtRest, "a write keeps it at rest");
-    assert!(model.undo());
-    assert_eq!(model.mode(), Mode::AtRest, "and so does its Undo");
-    assert_eq!(model.source(), source);
+    let mut doc = Doc::new(source);
+    assert_eq!(doc.model.mode(), Mode::AtRest);
+    assert_eq!(doc.model.view(), None);
+    assert_eq!(doc.take("x", ViewSelection::default()), Taken::Same);
+    doc.own("# Road\n\nWolves at dusk.\n", None);
+    assert_eq!(doc.model.mode(), Mode::AtRest, "a write keeps it at rest");
+    assert!(doc.undo());
+    assert_eq!(doc.model.mode(), Mode::AtRest, "and so does its Undo");
+    assert_eq!(doc.model.source(), source);
+    let mut model = doc.model;
     model.open();
     assert_eq!(model.selection(), Some(Selection::caret(0)));
     assert_eq!(model.view().unwrap().text, "# Road");
@@ -527,10 +645,10 @@ fn a_new_note_is_at_rest_until_it_opens() {
         "a selection opens it there"
     );
     // A write that states its selection opens a note at rest there (the program placed it).
-    let mut placed = NoteModel::new("Birch");
-    placed.write("Birch\n\nAlder", placed.load(), Some((9..9, false)));
-    placed.open();
-    assert_eq!(placed.selection().unwrap().range(), 9..9);
+    let mut placed = Doc::new("Birch");
+    placed.own("Birch\n\nAlder", Some((9..9, false)));
+    placed.model.open();
+    assert_eq!(placed.model.selection().unwrap().range(), 9..9);
 }
 
 /// A task box: one byte changes, in one step, and the selection stays; anything else is
@@ -538,34 +656,32 @@ fn a_new_note_is_at_rest_until_it_opens() {
 #[test]
 fn a_task_box_changes_one_byte() {
     let source = "- [ ] Feed the horses\n- [X] Pay the toll\n\nNot [ ] a task.\n";
-    let mut model = NoteModel::new(source);
-    model.set_selection(Selection::caret(source.find("Not").unwrap()));
-    let selection = model.selection();
+    let mut doc = Doc::new(source);
+    doc.model
+        .set_selection(Selection::caret(source.find("Not").unwrap()));
+    let selection = doc.model.selection();
     let first = source.find("[ ]").unwrap();
-    assert!(model.toggle_task(NoteByte::new(first)));
+    assert!(doc.toggle(first));
     assert_eq!(
-        model.source(),
+        doc.model.source(),
         source.replacen("[ ]", "[x]", 1),
         "one byte changed"
     );
-    assert_eq!(model.selection(), selection, "the selection stays");
+    assert_eq!(doc.model.selection(), selection, "the selection stays");
     let second = source.find("[X]").unwrap();
-    assert!(model.toggle_task(NoteByte::new(second)));
-    assert!(model.source().contains("- [ ] Pay"));
+    assert!(doc.toggle(second));
+    assert!(doc.model.source().contains("- [ ] Pay"));
     assert!(
-        !model.toggle_task(NoteByte::new(source.find("[ ] a task").unwrap())),
+        !doc.toggle(source.find("[ ] a task").unwrap()),
         "not a list item's box"
     );
-    assert!(
-        !model.toggle_task(NoteByte::new(first + 1)),
-        "not at the box's start"
-    );
-    assert_eq!(model.steps(), (2, 0));
-    assert!(model.undo());
-    assert!(model.undo());
-    assert_eq!(model.source(), source);
+    assert!(!doc.toggle(first + 1), "not at the box's start");
+    assert_eq!(doc.steps(), (2, 0));
+    assert!(doc.undo());
+    assert!(doc.undo());
+    assert_eq!(doc.model.source(), source);
     assert_eq!(
-        model.selection(),
+        doc.model.selection(),
         selection,
         "Undo leaves the selection too"
     );
@@ -589,60 +705,61 @@ proptest! {
         steps in prop::collection::vec((0..9usize, any::<usize>(), any::<usize>(), any::<bool>()), 1..30),
     ) {
         let source = if crlf { source.replace('\n', "\r\n") } else { source };
-        let mut model = NoteModel::new(source);
+        let mut doc = Doc::new(&source);
         for (kind, a, b, flag) in steps {
-            let kept = model.stamp(a);
-            let words = model.source().to_owned();
+            let kept = doc.model.stamp(a);
+            let words = doc.model.source().to_owned();
             // Most numbers fall inside the words (and one or two past them).
             let (a, b) = if flag { (a % (words.len() + 2), b % (words.len() + 2)) } else { (a, b) };
             match kind {
-                0 => model.set_selection(model.caret(a)),
-                1 => model.set_selection(model.select(a..b, flag)),
+                0 => doc.model.set_selection(doc.model.caret(a)),
+                1 => doc.model.set_selection(doc.model.select(a..b, flag)),
                 2 => {
-                    model.toggle_task(NoteByte::new(a));
+                    doc.toggle(a);
                 }
                 3 => {
-                    if let Some(view) = model.view() {
+                    if let Some(view) = doc.model.view() {
                         let text = view.text.to_owned();
                         let cut = boundary(&text, a);
                         // A letter, or a paste with both line endings.
                         let put = if b % 3 == 0 { "x\r\ny\rz" } else { "x" };
                         let edited = format!("{}{put}{}", &text[..cut], &text[cut..]);
-                        model.take_view(&edited, ViewSelection::of(b % (edited.len() + 2)..a % (edited.len() + 2), flag));
+                        doc.take(&edited, ViewSelection::of(b % (edited.len() + 2)..a % (edited.len() + 2), flag));
                     }
                 }
                 4 => {
-                    model.undo();
+                    doc.undo();
                 }
                 5 => {
-                    model.redo();
+                    doc.redo();
                 }
                 6 => {
-                    model.widen(if flag { Toward::Start } else { Toward::End });
-                    model.settle();
+                    doc.model.widen(if flag { Toward::Start } else { Toward::End });
+                    doc.model.settle();
                 }
                 7 => {
                     let cut = boundary(&words, a);
-                    let load = if a % 2 == 0 { model.load() } else { model.load() + 1 };
                     let words = &words[..cut];
                     let words = if flag { words.replace('\n', "\r\n") } else { words.to_owned() };
-                    model.write(&words, load, None);
+                    if a % 2 == 0 { doc.own(&words, None) } else { doc.reset(&words) }
                 }
                 _ => {
-                    model.write(&words, a as u64, None);
+                    doc.reset(&words);
                 }
             }
-            let text = model.source();
+            prop_assert_eq!(doc.words.as_str(), doc.model.source(), "the view caches the draft");
+            prop_assert!(doc.versions.replays(&doc.words), "the history replays to the words");
+            let text = doc.model.source();
             prop_assert!(!text.contains('\r'), "no \\r in the words: {:?}", text);
-            if let Some(selection) = model.selection() {
+            if let Some(selection) = doc.model.selection() {
                 for at in [selection.anchor.get(), selection.head.get()] {
                     prop_assert!(at <= text.len() && text.is_char_boundary(at));
-                    prop_assert!(!in_separator(model.segments(), at), "{} in a separator", at);
+                    prop_assert!(!in_separator(doc.model.segments(), at), "{} in a separator", at);
                 }
-                prop_assert!(model.view().is_some());
+                prop_assert!(doc.model.view().is_some());
             }
-            if model.source() != words {
-                prop_assert_eq!(model.read(&kept), None, "a kept value outlives no change");
+            if doc.model.source() != words {
+                prop_assert_eq!(doc.model.read(&kept), None, "a kept value outlives no change");
             }
         }
     }
@@ -665,12 +782,12 @@ proptest! {
         let new = format!("{}{put}{}", &old[..from], &old[to..]);
         let (s, e) = (boundary(&old, chosen.0), boundary(&old, chosen.1));
         let selection = s.min(e)..s.max(e);
-        let mut model = NoteModel::new(old.clone());
-        model.set_selection(Selection::of(selection.clone(), reversed));
+        let mut doc = Doc::new(&old);
+        doc.model.set_selection(Selection::of(selection.clone(), reversed));
         // The model clips a selection out of line endings; the property is about the write.
-        let selection = model.selection().unwrap().range();
-        model.write(&new, model.load(), None);
-        let kept = model.selection().unwrap().range();
+        let selection = doc.model.selection().unwrap().range();
+        doc.own(&new, None);
+        let kept = doc.model.selection().unwrap().range();
         prop_assert!(kept.start <= kept.end && kept.end <= new.len());
         prop_assert!(new.is_char_boundary(kept.start) && new.is_char_boundary(kept.end));
         prop_assert!(kept.len() <= selection.len());
@@ -689,10 +806,10 @@ fn a_selection_the_change_touches_becomes_a_caret_at_its_end() {
     let new = old.replace("red tower", "mill");
     let start = old.find("ower").unwrap();
     let end = old.find(" at noon").unwrap() + " at noon".len();
-    let mut model = NoteModel::new(old);
-    model.set_selection(Selection::of(start..end, true));
-    model.write(&new, model.load(), None);
+    let mut doc = Doc::new(old);
+    doc.model.set_selection(Selection::of(start..end, true));
+    doc.own(&new, None);
     let at = new.find(" at noon").unwrap();
-    let selection = model.selection().unwrap();
+    let selection = doc.model.selection().unwrap();
     assert_eq!((selection.range(), selection.reversed()), (at..at, false));
 }

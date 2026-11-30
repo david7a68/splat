@@ -3538,12 +3538,12 @@ mod tests {
         assert_eq!(draft.moved_to, None);
         assert!(!note.path.exists());
 
-        let generation = draft.body.generation();
+        assert_eq!(draft.body.steps(), (1, 0), "the own write is a step");
         draft.discard();
-        assert_ne!(
-            draft.body.generation(),
-            generation,
-            "a discard of a missing file ends the editor's history"
+        assert_eq!(
+            draft.body.steps(),
+            (0, 0),
+            "a discard of a missing file ends the note's typing history"
         );
         assert!(!note.path.exists());
         assert!(list_notes(dir.path()).is_empty());

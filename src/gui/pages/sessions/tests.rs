@@ -39,7 +39,7 @@ fn note_words(shell: &mut Shell) -> String {
 /// The open note's words, as the DM's edit in the editor would leave them.
 fn set_note(shell: &mut Shell, words: &str) {
     shell.update(|root, _, cx| {
-        root.app.sessions.gv_note_edited(false, words);
+        root.app.sessions.gv_note_set(words);
         cx.notify();
     });
 }
@@ -1494,6 +1494,11 @@ fn plan_scene_add_and_tick() {
     shell.click("Try to save again");
     let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
     assert_eq!(read(), ticked, "the save holds the tick");
+    assert!(
+        !shown(&mut shell, "was not ticked"),
+        "a saved tick still shows a refusal: {:?}",
+        shell.texts()
+    );
     // Unsaved typed words and a changed file: the act changes nothing and says why.
     let typed = format!("{}Words being typed.\n", note_words(&mut shell));
     set_note(&mut shell, &typed);
@@ -1598,6 +1603,20 @@ fn notes_panel_beside_another_page() {
     assert!(
         slice.contains("Stray words"),
         "words typed on nothing go in the note: {slice:?}"
+    );
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        let at = note.read(cx).words.find("Stray words").unwrap();
+        note.set_caret(at, window, cx);
+        window.focus(&root.focus, cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Fir\r\nAsh".into()));
+    });
+    shell.press("ctrl-v");
+    shell.type_text("Q");
+    assert!(
+        note_words(&mut shell).contains("Fir\nAshQStray words"),
+        "the next letter belongs at the end of the pasted words: {:?}",
+        note_words(&mut shell)
     );
     // The note's own write (here the page's words) keeps the panel's typing history: Ctrl+Z
     // still takes something back.
@@ -2040,10 +2059,19 @@ fn slash_menu_in_the_note() {
         let file = std::fs::read_to_string(&path).unwrap();
         assert!(file.contains("Beacon /"));
         std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
-        shell.update(|root, _, cx| {
+        shell.update(|root, window, cx| {
             root.app.sessions.check_disk_now();
+            root.frame_logic(window, cx);
+            assert_eq!(root.app.sessions.gv_note_words(false).unwrap(), "Beacon Q");
+            // The click from the frame still on screen, before the next render.
+            super::slash::choose_command(root, false, 0, window, cx);
             cx.notify();
         });
+        shell.press("ctrl-s");
+        assert!(
+            std::fs::read_to_string(&path).unwrap().contains("Beacon Q"),
+            "the menu saved the old frame over a reload"
+        );
         assert_eq!(note_words(&mut shell), "Beacon Q");
         if shell.bounds("Generate NPC").is_some() {
             shell.click("Generate NPC");
@@ -2063,7 +2091,7 @@ fn slash_menu_in_the_note() {
         shell.type_text("Birch /");
         assert!(shell.bounds("Generate NPC").is_some());
         shell.update(|root, _, cx| {
-            let shown = super::note::editor_read(root, false, cx).unwrap().words;
+            let shown = super::note::handle(root, false).unwrap().read(cx).words;
             assert!(root.app.sessions.simulate_add_to_note("New reading."));
             assert_ne!(
                 root.app.sessions.gv_note_words(false).unwrap(),
@@ -2367,6 +2395,45 @@ fn travel_checks_in_the_plan() {
             shell.read(|root| root.app.lookup.open),
             "panel link resolves against its session note"
         );
+        close(&mut shell);
+        assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        let at = shell.update(|root, window, cx| {
+            let note = super::note::handle(root, true).unwrap();
+            let at = note.read(cx).words.find("alder trail").unwrap() + 2;
+            note.set_caret(at, window, cx);
+            note.focus(window, cx);
+            at
+        });
+        let target = shell
+            .update(|root, _, cx| super::note::handle(root, true).unwrap().bounds_at(at, cx))
+            .unwrap();
+        shell.click_at_with(
+            target.center(),
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            shell.read(|root| root.app.lookup.open),
+            "Ctrl+click follows the panel source link"
+        );
+        close(&mut shell);
+        shell.update(|root, window, cx| {
+            let note = super::note::handle(root, true).unwrap();
+            note.set_caret(0, window, cx);
+            note.focus(window, cx);
+        });
+        assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        assert!(
+            shell
+                .update(|root, _, cx| super::note::handle(root, true).unwrap().drawn_point(at, cx))
+                .is_some()
+        );
+        assert!(
+            shell.bounds("the alder trail").is_some(),
+            "the panel draws a working reference target"
+        );
     }
 }
 
@@ -2474,6 +2541,24 @@ fn plan_fight_picker_search() {
         note_words(&mut shell),
         before_typing,
         "and then the typing before it"
+    );
+    shell.click("Read");
+    shell.click("id:plan-add-fight-button");
+    shell.click("Plan Bridge Ambush");
+    let first = note_words(&mut shell);
+    shell.click("id:plan-add-fight-button");
+    shell.type_text("fight 8");
+    shell.click("Plan Fight 8");
+    let second = note_words(&mut shell);
+    assert_ne!(first, second);
+    shell.click("Write");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        first,
+        "Undo of Fight 8 keeps the prior pick"
     );
 }
 

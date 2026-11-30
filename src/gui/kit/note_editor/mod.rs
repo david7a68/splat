@@ -4,13 +4,23 @@
 //! through one text.
 //!
 //! ```ignore
-//! kit::NoteEditor::new(("note", id), words)
+//! kit::NoteEditor::new(("note", id), NoteSnapshot { snapshot: draft.snapshot(), offset: 0 })
 //!     .handle(&handle)                     // the caller's state (`NoteHandle`)
 //!     .fill()
-//!     .on_change(cx.listener(|root, words: &str, _, cx| root.edited(words)))
+//!     .on_edit(|edit, base, _, cx| /* the draft takes it: */ Some(answer))
+//!     .on_step(|back, _, cx| /* the draft's Undo or Redo: */ Some(now))
 //! ```
 //!
-//! The note's bytes are the model (`splat_content_ui::note_editor::NoteModel`). Two paths, one
+//! The caller's draft owns the note's words, their revision and their one typing history
+//! (`splat_content_ui::note_editor::history`). The editor's model keeps the words only as a cache
+//! at a revision: each frame it follows the draft's snapshot by the logged changes (its
+//! selection moves through them, or takes the one a write states), and takes the words whole
+//! only when the log does not reach back. Each of the DM's edits goes to the draft through one
+//! callback (`on_edit`) that answers in the same call with the draft's new revision; Ctrl+Z and
+//! Ctrl+Y ask the draft (`on_step`). An edit found while the caller itself is calling the editor
+//! (a `NoteHandle` method) waits and goes at the end of the event.
+//!
+//! The note's bytes as shown are the model (`splat_content_ui::note_editor::NoteModel`). Two paths, one
 //! each way, join it to the text area: `NoteState::sync` is the only code that writes the text
 //! area's words or selection, and only where they differ from what the model says it must show;
 //! `NoteState::take` is the only way the model learns from the text area, and it does nothing
@@ -40,6 +50,7 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{self as library, InputEvent, Textarea, TextareaState};
+use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use splat_content_ui::note_editor::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Stamped, Toward, floor_boundary, slice,
 };
@@ -53,46 +64,49 @@ use moves::NoteState;
 #[cfg(test)]
 pub(crate) use moves::SET_VALUES;
 
-type OnChange = Rc<dyn Fn(&NoteRead, &mut Window, &mut App)>;
+/// The DM's edit, in bytes of the whole note, from the view at revision `base`: the draft's
+/// answer, in the same call (`None`: no draft takes edits).
+type OnEdit = Rc<dyn Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer>>;
+/// Ctrl+Z (`true`) or Ctrl+Y: the draft's step, and the note after it (`None`: no step).
+type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App) -> Option<NoteSnapshot>>;
+
+/// What the editor follows: the draft's snapshot (words, revision, log) and where the editor's
+/// part of the note starts (the Notes panel shows the note from `## What happened`; 0 for the
+/// whole note).
+#[derive(Clone, Debug)]
+pub struct NoteSnapshot {
+    pub snapshot: Snapshot,
+    pub offset: usize,
+}
+
+/// The draft's answer to the DM's edit: its revision after it (`None`: refused, the editor
+/// takes the note whole), and the note now (it may have moved further: an own write after the
+/// edit).
+pub struct EditAnswer {
+    pub applied: Option<BodyRevision>,
+    pub now: NoteSnapshot,
+}
 
 /// The room gpui-base's text area keeps at the right of its text: it wraps at its text bounds less
 /// this (`RIGHT_MARGIN` in its `element.rs`, private). The open block's text area is that much
 /// wider, so it wraps at the Reader's width (`wrap_sweep` proves it).
 const LIBRARY_WRAP_MARGIN: Pixels = px(10.0);
 
-/// A caller's read of the note: the words and the selection (bytes of the whole note, the caret
-/// at the range's start when `reversed`) from one revision of the model. At rest, the caret at 0.
+/// A caller's read of the note: the words the editor shows and the selection (bytes of those
+/// words, the caret at the range's start when `reversed`), from one revision of the model. At
+/// rest, the caret at 0. `revision` is the draft's revision the words are a copy of (`None`
+/// while an edit waits for the draft), and `offset` where they start in the note: a caller turns
+/// a byte into one of the whole note only with both, against its draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteRead {
     pub words: SharedString,
     pub selection: Range<usize>,
     pub reversed: bool,
-    /// The words' revision and load this read is of (`NoteRead::keep`).
-    revision: splat_content_ui::note_editor::Revision,
-    load: u64,
-}
-
-/// A range of the note kept from one read to a later event (the `/` menu's command): the only
-/// position of the note that outlives an event. It reads back (`NoteHandle::kept`) only while the
-/// words are the same revision of the same load, so a program write, a reload or another
-/// session ends it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Kept {
-    range: Range<usize>,
-    revision: splat_content_ui::note_editor::Revision,
-    load: u64,
+    pub revision: Option<BodyRevision>,
+    pub offset: usize,
 }
 
 impl NoteRead {
-    /// Keep `range` (bytes of these words) for a later event.
-    pub fn keep(&self, range: Range<usize>) -> Kept {
-        Kept {
-            range,
-            revision: self.revision,
-            load: self.load,
-        }
-    }
-
     /// The caret's byte.
     pub fn caret(&self) -> usize {
         if self.reversed {
@@ -100,6 +114,12 @@ impl NoteRead {
         } else {
             self.selection.end
         }
+    }
+
+    /// The caret as a byte of the whole note, with the revision it is of: `None` while an edit
+    /// waits for the draft.
+    pub fn whole_caret(&self) -> Option<(BodyRevision, usize)> {
+        Some((self.revision?, self.offset + self.caret()))
     }
 }
 
@@ -112,31 +132,27 @@ pub struct NoteHandle(Entity<NoteState>);
 #[derive(IntoElement)]
 pub struct NoteEditor {
     id: ElementId,
-    value: SharedString,
+    snapshot: NoteSnapshot,
     handle: Option<NoteHandle>,
     name: Option<SharedString>,
     fill: bool,
     links: Links,
-    load: u64,
-    /// The whole note's words before these (the Notes panel's part): links resolve against all.
-    before: SharedString,
-    on_change: Option<OnChange>,
+    on_edit: Option<OnEdit>,
+    on_step: Option<OnStep>,
     document: Option<uuid::Uuid>,
 }
 
 impl NoteEditor {
-    pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ElementId>, snapshot: NoteSnapshot) -> Self {
         Self {
             id: id.into(),
-            value: value.into(),
+            snapshot,
             handle: None,
             name: None,
             fill: false,
             links: Links::default(),
-            // Not the load a new state's model starts at (0): the first words are a load.
-            load: 1,
-            before: SharedString::default(),
-            on_change: None,
+            on_edit: None,
+            on_step: None,
             document: None,
         }
     }
@@ -166,27 +182,24 @@ impl NoteEditor {
         self
     }
 
-    /// Which load of the words these are: the draft's generation. In one load a change of the
-    /// value is the note's own write (one Undo step); a new load ends the note's history and
-    /// everything kept from its words, whether or not the words differ.
-    pub fn load(mut self, generation: u64) -> Self {
-        self.load = generation;
-        self
-    }
-
-    /// The whole note's words before these (the Notes panel shows a part of the note): a link
-    /// resolves against the whole note.
-    pub fn before(mut self, words: impl Into<SharedString>) -> Self {
-        self.before = words.into();
-        self
-    }
-
-    /// The DM's edit: the words and the selection after it, from one read.
-    pub fn on_change(
+    /// The DM's edit goes to the draft here, in bytes of the whole note, with the revision the
+    /// editor's words are a copy of; the draft answers in the same call. The handler must not
+    /// call the editor's handle (the editor is in the middle of its own update).
+    pub fn on_edit(
         mut self,
-        handler: impl Fn(&NoteRead, &mut Window, &mut App) + 'static,
+        handler: impl Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer> + 'static,
     ) -> Self {
-        self.on_change = Some(Rc::new(handler));
+        self.on_edit = Some(Rc::new(handler));
+        self
+    }
+
+    /// Ctrl+Z (`true`) and Ctrl+Y step the draft's one typing history here; the handler gives
+    /// the note after the step. The same rule as `on_edit`.
+    pub fn on_step(
+        mut self,
+        handler: impl Fn(bool, &mut Window, &mut App) -> Option<NoteSnapshot> + 'static,
+    ) -> Self {
+        self.on_step = Some(Rc::new(handler));
         self
     }
 
@@ -206,8 +219,9 @@ impl RenderOnce for NoteEditor {
                 NoteState::new(SharedString::default(), window, cx)
             }),
         };
-        let (value, load, on_change) = (self.value.clone(), self.load, self.on_change.clone());
-        let (before, links) = (self.before.clone(), self.links.clone());
+        let (on_edit, on_step) = (self.on_edit.clone(), self.on_step.clone());
+        let links = self.links.clone();
+        let snapshot = self.snapshot.clone();
         let moves::Frame {
             input,
             focused,
@@ -222,7 +236,7 @@ impl RenderOnce for NoteEditor {
             reveal,
             watching,
         } = state.update(cx, |state, cx| {
-            state.frame(&value, load, before, links, on_change, window, cx)
+            state.frame(&snapshot, links, (on_edit, on_step), window, cx)
         });
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();

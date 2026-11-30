@@ -1,78 +1,165 @@
-//! A session note's words and their history generation. The note editor keeps one Undo history
-//! per generation: words that change within a generation are the note's own write (one step of
-//! the text history), and a new generation ends the history.
+//! A session note's words: the draft owns them, with their revision, a short log of changes and
+//! the one typing history (`history::Versions`). One note, one history, whichever view of it is
+//! drawn (the page's editor, the Notes panel's) or none. A view keeps the words only as a cache
+//! at a revision and follows the draft by its log ([`NoteBody::snapshot`]); it never decides
+//! what a difference means.
 //!
-//! The words change only through three writes, and the write decides who owns the Undo, so no
+//! The words change only through these writes, and the write decides who owns the Undo, so no
 //! write can have two owners or none:
-//! - [`NoteBody::own`]: the note's own write (the DM's typing, a picker's line, an insert at the
-//!   caret). Ctrl+Z takes it back; nothing else does.
-//! - [`NoteBody::act`]: an act with its own result line and `Undo …`. The text history ends, and
-//!   the write gives the [`ActUndo`] the act's Undo record is built from. It is `#[must_use]`,
-//!   and `let _ =` of it is denied in the sessions code, so an act cannot drop its Undo.
-//!   [`NoteBody::undo_act`] is that Undo's write: it, too, ends the text history.
+//! - [`NoteBody::edit`]: the DM's edit from a view (a range and its new text), at the revision
+//!   the view holds. One step of the typing history by the joining rule; refused, and nothing
+//!   changes, when the draft moved on.
+//! - [`NoteBody::own`] (and [`NoteBody::own_words`], which states the selection it leaves): the
+//!   app's own write (a picker's line, an insert at the caret). One closed step of the typing
+//!   history, recorded here whether or not an editor is drawn. Ctrl+Z takes it back.
+//! - [`NoteBody::act`]: an act with its own result line and `Undo …`. The typing history ends,
+//!   and the write gives the [`ActUndo`] the act's Undo record is built from. It is
+//!   `#[must_use]`, and `let _ =` of it is denied in the sessions code, so an act cannot drop its
+//!   Undo. [`NoteBody::undo_act`] is that Undo's write: it, too, ends the typing history.
 //! - [`NoteBody::loaded`]: words from the file (a load, a reload, a discard). No Undo.
+//! - [`NoteBody::undo`] and [`NoteBody::redo`]: a step of the typing history, with the selection
+//!   it puts back.
+//!
+//! Each write takes a fresh revision (unique in the process), and a value kept from the words
+//! beyond one event is a [`Place`]: made only for the revision it was taken at, and read back
+//! only while the words are that revision.
 //!
 //! Line endings are not words: each write turns `\r\n` and a lone `\r` into `\n`
-//! (`normalise_line_endings`, the note editor model's own), so no body holds a `\r`. A note
-//! Splat saves has `\n` line endings; loading alone changes no file and asks for no save.
+//! (`normalise_line_endings`, the note editor model's own), so no body holds a `\r`, and a write
+//! that had to normalise moves the selection it was given through that change. A note Splat
+//! saves has `\n` line endings; loading alone changes no file and asks for no save.
 //!
-//! A copy keeps the generation.
+//! A copy keeps the revision and the history.
 use crate::design::text_draft::TextDraft;
-use splat_content_ui::note_editor::normalise_line_endings;
-use std::sync::atomic::{AtomicU64, Ordering};
+use splat_content_ui::note_editor::history::{
+    BodyRevision, Change, Edit, Moved, Place, Snapshot, Stepped, Versions,
+};
+use std::ops::Range;
+use std::sync::OnceLock;
 
-/// The words and their generation. Reading goes through `Deref` to the words' draft.
+/// The words, their revision, log and typing history. Reading goes through `Deref` to the words'
+/// draft.
 #[derive(Debug)]
 pub struct NoteBody {
     text: TextDraft,
-    generation: u64,
-}
-
-/// A generation no body has had.
-fn next_generation() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
+    versions: Versions,
+    /// The snapshot of this revision, made once when a view asks (`snapshot`).
+    snapshot: OnceLock<Snapshot>,
 }
 
 impl NoteBody {
-    /// Words as they were loaded: a new generation.
+    /// Words as they were loaded: a fresh revision, no history.
     pub fn new(text: impl Into<String>) -> Self {
         let mut body = Self {
             text: TextDraft::new(String::new()),
-            generation: 0,
+            versions: Versions::new(),
+            snapshot: OnceLock::new(),
         };
         let text = text.into();
         let _ = body.loaded(move |draft| draft.replace(text));
         body
     }
 
-    /// After a write: its line endings become `\n`.
-    fn normalise(&mut self) {
-        if let std::borrow::Cow::Owned(normal) = normalise_line_endings(self.text.as_str()) {
-            let _ = self.text.replace(normal);
+    /// The words' revision now.
+    pub fn revision(&self) -> BodyRevision {
+        self.versions.revision()
+    }
+
+    /// The words, their revision and the log that leads to them: what a view follows. Made once
+    /// per revision.
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot
+            .get_or_init(|| Snapshot {
+                words: self.text.as_str().into(),
+                revision: self.versions.revision(),
+                log: self.versions.log(),
+            })
+            .clone()
+    }
+
+    /// How many steps Undo and Redo can take.
+    pub fn steps(&self) -> (usize, usize) {
+        self.versions.steps()
+    }
+
+    /// Whether the typing history's steps replay to the words (tests).
+    pub fn replays(&self) -> bool {
+        self.versions.replays(self.text.as_str())
+    }
+
+    /// The bytes `range` of the words at revision `at`, kept for a later event: `None` unless
+    /// `at` is the revision now.
+    pub fn place(&self, at: BodyRevision, range: Range<usize>) -> Option<Place> {
+        self.versions.place(self.text.as_str(), at, range)
+    }
+
+    /// The bytes `range` of the words now, kept for a later event.
+    pub fn place_now(&self, range: Range<usize>) -> Option<Place> {
+        self.place(self.revision(), range)
+    }
+
+    /// A kept place, while the words are the revision it was kept at; else `None`.
+    pub fn read(&self, place: &Place) -> Option<Range<usize>> {
+        self.versions.read(place)
+    }
+
+    /// After every write: the snapshot is of the old words.
+    fn wrote(&mut self) {
+        self.snapshot = OnceLock::new();
+    }
+
+    /// The DM's edit from a view whose words are revision `base` (see the module).
+    pub fn edit(&mut self, base: BodyRevision, edit: Edit) -> Result<BodyRevision, Moved> {
+        let versions = &mut self.versions;
+        let result = self.text.edit(|words| versions.edit(words, base, edit));
+        if result.is_ok() {
+            self.wrote();
         }
-    }
-
-    /// The history generation (`NoteEditor::load`).
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    /// The note's own write: the generation stays, and the editor keeps its Undo history under
-    /// it (Ctrl+Z takes this write back).
-    pub fn own<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
-        let result = write(&mut self.text);
-        self.normalise();
         result
     }
 
-    /// An act's write: the editor's history ends here, and the act's Undo is built from what
-    /// comes back (the only way to build it).
+    /// The app's own write: one closed step of the typing history, which Ctrl+Z takes back. Each
+    /// view keeps its selection against the change.
+    pub fn own<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
+        let mut scratch = TextDraft::new(self.text.as_str().to_owned());
+        let result = write(&mut scratch);
+        let _ = self.own_words(scratch.into_string(), None);
+        result
+    }
+
+    /// The app's own write of the whole words, `after` the selection it leaves (bytes of the new
+    /// words; `None`: each view keeps its place against the change). `None`, and nothing
+    /// changes, when the words are the same.
+    pub fn own_words(
+        &mut self,
+        words: impl Into<String>,
+        after: Option<(Range<usize>, bool)>,
+    ) -> Option<Change> {
+        let words = words.into();
+        let versions = &mut self.versions;
+        let change = self.text.edit(|text| versions.own(text, &words, after));
+        if change.is_some() {
+            self.wrote();
+        }
+        change
+    }
+
+    /// A write that ends the typing history (an act, its Undo, words from the file).
+    fn reset<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
+        let mut scratch = TextDraft::new(self.text.as_str().to_owned());
+        let result = write(&mut scratch);
+        let words = scratch.into_string();
+        let versions = &mut self.versions;
+        let _ = self.text.edit(|text| versions.reset(text, &words));
+        self.wrote();
+        result
+    }
+
+    /// An act's write: the typing history ends here, and the act's Undo is built from what comes
+    /// back (the only way to build it).
     pub fn act(&mut self, write: impl FnOnce(&mut TextDraft)) -> ActUndo {
         let before = self.text.as_str().to_owned();
-        self.generation = next_generation();
-        write(&mut self.text);
-        self.normalise();
+        self.reset(write);
         ActUndo {
             before,
             after: self.text.as_str().to_owned(),
@@ -80,22 +167,37 @@ impl NoteBody {
     }
 
     /// An act's Undo: the words before the act come back while the words are the ones it left.
-    /// The editor's history ends here too. False, and nothing changes, when the words differ.
+    /// The typing history ends here too. False, and nothing changes, when the words differ.
     pub fn undo_act(&mut self, act: &ActUndo) -> bool {
         if !self.text.same_words(&act.after) {
             return false;
         }
-        self.generation = next_generation();
-        let _ = self.text.replace(act.before.clone());
+        let before = act.before.clone();
+        self.reset(move |text| {
+            let _ = text.replace(before);
+        });
         true
     }
 
-    /// Words from the file (a load, a reload, a discard): a new generation, and no Undo.
+    /// Words from the file (a load, a reload, a discard): the typing history ends, and no Undo.
     pub fn loaded<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
-        self.generation = next_generation();
-        let result = write(&mut self.text);
-        self.normalise();
-        result
+        self.reset(write)
+    }
+
+    /// Ctrl+Z: the typing history's last step, with the selection it puts back.
+    pub fn undo(&mut self) -> Option<Stepped> {
+        let versions = &mut self.versions;
+        let stepped = self.text.edit(|words| versions.undo(words));
+        self.wrote();
+        stepped
+    }
+
+    /// Ctrl+Y: the step Undo took back last.
+    pub fn redo(&mut self) -> Option<Stepped> {
+        let versions = &mut self.versions;
+        let stepped = self.text.edit(|words| versions.redo(words));
+        self.wrote();
+        stepped
     }
 }
 
@@ -120,13 +222,14 @@ impl ActUndo {
     }
 }
 
-/// A copy is another document of the same words (`TextDraft::copy_as_new`) in the same
-/// generation.
+/// A copy is another document of the same words (`TextDraft::copy_as_new`) at the same
+/// revision, with the same history.
 impl Clone for NoteBody {
     fn clone(&self) -> Self {
         Self {
             text: self.text.copy_as_new(),
-            generation: self.generation,
+            versions: self.versions.clone(),
+            snapshot: self.snapshot.clone(),
         }
     }
 }
