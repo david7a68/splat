@@ -73,6 +73,15 @@ const QUOTE_NOTE: &str = "Before the quote.
 After the callout.
 ";
 
+const QUOTE_CASES: [&str; 6] = [
+    "Alder\n\n```\n>\n```\n\nFir",
+    "| Ford | Reed |\n| --- | --- |\n| > | Elm |",
+    "<div>\n>\n</div>\n\nAsh",
+    "> > Ash\n> >\n> > Fir",
+    "> [!note] Ford\n> Reed\n>\n> Ash",
+    "- Alder\n      >\n  reed\n- Fir",
+];
+
 thread_local! {
     /// The note editor's width in `show` (the wrap sweep changes it).
     static NOTE_WIDTH: Cell<f32> = const { Cell::new(520.0) };
@@ -834,6 +843,138 @@ fn drawn(shell: &mut Shell, words: &str) -> gpui::Bounds<gpui::Pixels> {
         .unwrap_or_else(|| panic!("{words:?} is drawn"))
 }
 
+#[test]
+fn moves_between_blocks_keep_the_row_before_the_next_frame() {
+    use gpui::EntityInputHandler as _;
+    use gpui_component::input::{MoveToEnd, MoveUp};
+    let mut shell = Shell::new("note-editor-quick-moves", Seed::Campaign);
+    let words = "# Alder\nReeds bent across the whole ford.\n# Fir";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 0..0, false);
+    shell.press("ctrl-end up");
+    shell.type_text("Q");
+    let settled = pair.state(&mut shell, Which::Note).0;
+    pair.reset(&mut shell, Which::Note, words, 0..0, false);
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| {
+        let input = note.input(cx);
+        let focus = input.read(cx).focus_handle(cx);
+        focus.dispatch_action(&MoveToEnd, window, cx);
+        assert_eq!(note.caret(cx), words.len());
+        focus.dispatch_action(&MoveUp, window, cx);
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "Q", window, cx)
+        });
+    });
+    let rapid = pair.state(&mut shell, Which::Note).0;
+    let fallback = words.replace("ford.", "ford.Q");
+    assert!(
+        rapid == settled || rapid == fallback,
+        "the unpainted block keeps the adjacent row"
+    );
+}
+
+#[test]
+fn a_hard_line_has_the_same_row_before_the_next_frame() {
+    use gpui::EntityInputHandler as _;
+    use gpui_component::input::{MoveDown, MoveHome, MoveLeft, MoveRight, MoveUp};
+    let mut shell = Shell::new("note-before-paint-hard-lines", Seed::Campaign);
+    let words = "wood\nreed\nfern\nleaf";
+    let pair = show(&mut shell, words);
+    let mut errors = Vec::new();
+    for (start, first) in [
+        (4, "right"),
+        (5, "left"),
+        (9, "right"),
+        (10, "left"),
+        (8, "home"),
+        (13, "home"),
+    ] {
+        for key in ["down", "up"] {
+            pair.reset(&mut shell, Which::Note, words, start..start, false);
+            shell.press(first);
+            shell.press(key);
+            shell.type_text("Q");
+            let settled = pair.state(&mut shell, Which::Note).0;
+            pair.reset(&mut shell, Which::Note, words, start..start, false);
+            let note = pair.note.clone();
+            shell.update(move |_, window, cx| {
+                let input = note.input(cx);
+                let focus = input.read(cx).focus_handle(cx);
+                match first {
+                    "right" => focus.dispatch_action(&MoveRight, window, cx),
+                    "left" => focus.dispatch_action(&MoveLeft, window, cx),
+                    _ => focus.dispatch_action(&MoveHome, window, cx),
+                }
+                let from = match first {
+                    "right" => start + 1,
+                    "left" => start - 1,
+                    _ => words[..start].rfind('\n').map_or(0, |at| at + 1),
+                };
+                assert_eq!(
+                    input.read(cx).selected_range(),
+                    from..from,
+                    "the first key moved"
+                );
+                if key == "down" {
+                    focus.dispatch_action(&MoveDown, window, cx);
+                } else {
+                    focus.dispatch_action(&MoveUp, window, cx);
+                }
+                input.update(cx, |input, cx| {
+                    input.replace_text_in_range(None, "Q", window, cx)
+                });
+            });
+            let rapid = pair.state(&mut shell, Which::Note).0;
+            if rapid != settled {
+                errors.push((start, first, key, rapid, settled));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn a_move_uses_a_hard_line_added_before_the_next_frame() {
+    use gpui::EntityInputHandler as _;
+    use gpui_component::input::MoveUp;
+    let mut shell = Shell::new("note-before-paint-new-lines", Seed::Campaign);
+    let old = "Alder.";
+    let fresh = "reed\nreed\nreed\nreed";
+    let pair = show(&mut shell, old);
+    let mut errors = Vec::new();
+    for column in [0, 2, 4] {
+        let at = fresh.rfind('\n').unwrap() + 1 + column;
+        pair.reset(&mut shell, Which::Note, old, 2..2, false);
+        pair.own(&mut shell, fresh, at);
+        shell.press("up");
+        shell.type_text("Q");
+        let settled = pair.state(&mut shell, Which::Note).0;
+        pair.reset(&mut shell, Which::Note, old, 2..2, false);
+        let now = pair.write(|TestDraft { words, versions }| {
+            versions.own(words, fresh, Some((at..at, false)));
+        });
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            note.follow(&now, window, cx);
+            assert_eq!(note.caret(cx), at);
+            let input = note.input(cx);
+            input
+                .read(cx)
+                .focus_handle(cx)
+                .dispatch_action(&MoveUp, window, cx);
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "Q", window, cx)
+            });
+        });
+        let rapid = pair.state(&mut shell, Which::Note).0;
+        if rapid != settled {
+            errors.push((column, rapid, settled));
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
 /// K2 and K5: the same keys give the same words and selection as the plain source editor.
 #[test]
 fn the_same_keys_give_the_same_result_as_the_plain_editor() {
@@ -1163,6 +1304,26 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         let pair = show(&mut shell, words);
         let at = words.len();
         pair.reset(&mut shell, Which::Note, words, at..at, false);
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            use gpui::EntityInputHandler as _;
+            use gpui_component::input::{MoveDown, MoveToStart};
+            let input = note.input(cx);
+            let focus = input.read(cx).focus_handle(cx);
+            focus.dispatch_action(&MoveToStart, window, cx);
+            assert_eq!(note.caret(cx), 0);
+            focus.dispatch_action(&MoveDown, window, cx);
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "Q", window, cx)
+            });
+        });
+        assert_eq!(pair.state(&mut shell, Which::Note).0, "wood\nQreed\nfern");
+    }
+    // Same row, different column: the pixel x from before Home is no longer the caret.
+    {
+        let words = "wood\nreed\nfern";
+        let pair = show(&mut shell, words);
+        pair.reset(&mut shell, Which::Note, words, 3..3, false);
         let note = pair.note.clone();
         shell.update(move |_, window, cx| {
             use gpui::EntityInputHandler as _;
@@ -2364,7 +2525,11 @@ fn walking_the_note_changes_no_byte() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-    for form in forms().into_iter().chain(forms_of(QUOTE_NOTE)) {
+    for form in forms()
+        .into_iter()
+        .chain(forms_of(QUOTE_NOTE))
+        .chain(QUOTE_CASES.map(str::to_owned))
+    {
         let pair = show(&mut shell, &form);
         pair.reset(&mut shell, Which::Note, &form, 0..0, false);
         let changes = pair.changes.get();
@@ -2399,7 +2564,10 @@ fn walking_the_note_changes_no_byte() {
                 if backward == "up" && now == last && !form[..last].contains('\n') {
                     break;
                 }
-                assert!(now < last, "{backward} moved back from {last}");
+                assert!(
+                    now < last,
+                    "{backward} moved back from {last} to {now} in {form:?}"
+                );
                 pair.consistent(&mut shell, backward);
                 back.push(segment_of(now));
                 last = now;
@@ -2506,6 +2674,20 @@ fn undo_goes_back_across_blocks() {
         *pair.note_words.borrow(),
         words,
         "Undo after ticking the task"
+    );
+    // Sync already checked this box. The old checkbox is still on screen.
+    pair.reset(&mut shell, Which::Note, words, 2..2, false);
+    let synced = words.replace("[ ]", "[x]");
+    {
+        let mut draft = pair.draft.borrow_mut();
+        let TestDraft { words, versions } = &mut *draft;
+        versions.reset(words, &synced);
+    }
+    shell.click("Open");
+    assert_eq!(
+        pair.draft.borrow().words,
+        synced,
+        "the box is still valid Markdown"
     );
 }
 
@@ -3120,7 +3302,11 @@ fn opening_a_block_moves_nothing_else() {
 #[test]
 fn segments_and_reader_blocks_start_on_the_same_lines() {
     let mut shell = Shell::new("gpui-note-editor-truth", Seed::Campaign);
-    for form in forms().into_iter().chain(forms_of(QUOTE_NOTE)) {
+    for form in forms()
+        .into_iter()
+        .chain(forms_of(QUOTE_NOTE))
+        .chain(QUOTE_CASES.map(str::to_owned))
+    {
         let form2 = form.clone();
         let starts = shell.update(move |_, _, _| crate::gui::kit::markdown::written_starts(&form2));
         let segments = segments(&form);

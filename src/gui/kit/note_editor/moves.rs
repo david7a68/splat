@@ -809,8 +809,12 @@ impl NoteState {
         let input = self.note.input().clone();
         let (probe, painted, goal, inputs) =
             (self.probe.clone(), self.painted, self.goal, self.inputs);
-        let run = self.note.dm(window, cx, |model, _, cx| {
-            let (selection, seat, view) = (model.selection()?, model.seat()?, model.view()?);
+        let moved = self.note.dm(window, cx, |model, _, cx| {
+            let (Some(selection), Some(seat), Some(view)) =
+                (model.selection(), model.seat(), model.view())
+            else {
+                return Vertical::AtRest;
+            };
             let text = view.text.to_owned();
             let input = input.read(cx);
             // The run goes on only from the selection it left, in the same words.
@@ -825,6 +829,11 @@ impl NoteState {
             let painted = painted.as_ref().and_then(|painted| model.read(painted));
             let laid = painted.is_some_and(|painted| painted.seat == Some(seat));
             let caret_laid = painted == Some(&Painted::of(model));
+            // The text area's layout is of other words or another seat (a write before the
+            // frame): the model's hard lines, total over the note.
+            if !laid {
+                return hard_line(model, toward, shift);
+            }
             let up = toward == Toward::Start;
             let range = view.selection.range();
             // V1: the move starts from the head where it is drawn, with a selection too; a plain
@@ -884,7 +893,11 @@ impl NoteState {
                 _ => after_letter
                     .or(drawn.map(|caret| caret.left()))
                     .or_else(|| byte_x(input, &text, from)),
-            }?;
+            };
+            // No x from the layout on screen: the model's hard lines.
+            let Some(x) = x else {
+                return hard_line(model, toward, shift);
+            };
             let rows = map.display_row_count();
             let next = if up {
                 row.checked_sub(1)
@@ -951,16 +964,25 @@ impl NoteState {
             let landed = landed
                 .filter(|_| model.seat() == Some(seat))
                 .map(|row| (target, seat, row));
-            let selection = model.selection()?;
-            Some(model.stamp(Run {
+            let selection = model.selection().unwrap_or(next);
+            Vertical::Moved(Some(model.stamp(Run {
                 x,
                 landed,
                 selection,
                 input: inputs,
-            }))
+            })))
         });
-        self.goal = run;
-        self.note.read().seat().is_some()
+        match moved {
+            Vertical::Moved(run) => {
+                self.goal = run;
+                true
+            }
+            Vertical::AtEdge => {
+                self.goal = None;
+                true
+            }
+            Vertical::AtRest => false,
+        }
     }
 
     /// Scroll the column so the caret's line, with a line above and below, is in view.
@@ -1000,6 +1022,72 @@ impl NoteState {
             _ => Type::Prose,
         }
     }
+}
+
+/// What Up or Down did. There is no value for a key taken with nothing done.
+enum Vertical {
+    /// The caret moved, and the run that goes on from it (`None`: a fallback, which keeps no
+    /// x; the next key starts a run).
+    Moved(Option<Stamped<Run>>),
+    /// The caret is on the note's first or last line, and stays (Shift: the note's start or
+    /// end).
+    AtEdge,
+    /// The note is at rest: the key is not the note's.
+    AtRest,
+}
+
+/// The model's fallback for Up and Down, total over the note's lines: the hard line above or
+/// below the head, at the same column in characters, clipped to that line's length. On the
+/// note's first or last line the caret stays (Shift: it goes to the note's start or end).
+fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
+    let Some(selection) = model.selection() else {
+        return Vertical::AtRest;
+    };
+    let source = model.source();
+    let head = floor_boundary(source, selection.head.get());
+    let start = source[..head].rfind('\n').map_or(0, |newline| newline + 1);
+    let column = source[start..head].chars().count();
+    let line = match toward {
+        Toward::Start => (start > 0).then(|| {
+            let end = start - 1;
+            source[..end].rfind('\n').map_or(0, |newline| newline + 1)..end
+        }),
+        Toward::End => source[head..].find('\n').map(|newline| {
+            let begin = head + newline + 1;
+            begin
+                ..source[begin..]
+                    .find('\n')
+                    .map_or(source.len(), |next| begin + next)
+        }),
+    };
+    let target = match line {
+        Some(line) => {
+            let text = &source[line.clone()];
+            line.start
+                + text
+                    .char_indices()
+                    .nth(column)
+                    .map_or(text.len(), |(at, _)| at)
+        }
+        None if shift => match toward {
+            Toward::Start => 0,
+            Toward::End => source.len(),
+        },
+        None => {
+            if !shift && !selection.range().is_empty() {
+                model.set_selection(model.caret(head));
+            }
+            return Vertical::AtEdge;
+        }
+    };
+    let next = if shift {
+        let anchor = selection.anchor.get();
+        model.select(anchor.min(target)..anchor.max(target), target < anchor)
+    } else {
+        model.caret(target)
+    };
+    model.set_selection(next);
+    Vertical::Moved(None)
 }
 
 /// The note's byte under `position` in the open block, as the text area lays it out; off its

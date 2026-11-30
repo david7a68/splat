@@ -135,20 +135,43 @@ fn a_view_behind_catches_up_by_changes() {
         "the same words"
     );
     assert!(selection.reversed(), "and the same direction");
-    // An edit made at the old revision is carried to its place now. The page's typing changed
-    // the bytes it replaced ("Ash" lies in that change), so they stay, and its new text goes in
-    // once, at its carried place.
-    let edit = Edit {
-        at: 0,
-        old: "Ash".into(),
-        new: "Elm".into(),
+    // An edit made at the old revision is carried to its place now, as the view's selection is
+    // (`Change::covering`): the page's typing changed the bytes it replaced ("Ash" lies inside
+    // that change), so they stay, and its new text goes in at the change's end, once.
+    let edit = Edit::Replace {
+        range: 0..3,
+        text: "Elm".into(),
         before: selection,
         after: selection,
         joining: Joining::Continues,
     };
     let applied = doc.versions.edit(&mut doc.words, at, edit);
     assert!(applied.carried);
-    assert_eq!(doc.words, "ElmAsh old road\n\nBirch grove\nCedar.\n");
+    assert_eq!(doc.words, "Ash oldElm road\n\nBirch grove\nCedar.\n");
+    // A sync inserts words immediately before a selected word. Whether its new frame
+    // arrived before the typing or just after it, the same selected letters are replaced.
+    let mut suffix = Doc::new("The reed.");
+    let base = suffix.at;
+    let selection = Selection::of(4..8, false);
+    let synced = "The tall reed.";
+    suffix.reset(synced);
+    let (change, _) = path(&suffix.snapshot(), base, 0, 0).unwrap()[0];
+    assert_eq!(&synced[change.kept(selection).range()], "reed");
+    suffix.versions.edit(
+        &mut suffix.words,
+        base,
+        Edit::Replace {
+            range: 4..8,
+            text: "fir".into(),
+            before: selection,
+            after: Selection::of(7..7, false),
+            joining: Joining::AfterMove,
+        },
+    );
+    assert_eq!(
+        suffix.words, "The tall fir.",
+        "the surviving selection was replaced"
+    );
     // Further behind than the log: no way, so the words come whole.
     let old = doc.at;
     for _ in 0..=LOG {
@@ -218,63 +241,55 @@ fn a_write_that_normalises_moves_its_selection() {
 
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 400,
+        cases: 600,
         failure_persistence: None,
         ..ProptestConfig::default()
     })]
 
-    /// D1: an edit that reaches the draft late (its view's words are of an older revision) is
-    /// never dropped: whatever the writes between its base and its arrival (the DM's edits from
-    /// another view, own writes, acts and loads, Undo and Redo, more than the log keeps), its new
-    /// text is in the words afterwards exactly once, and the history replays to the words.
+    /// D1/E2: an edit that reaches the draft late is carried by the same map a view's selection
+    /// takes. For any words, any selection, any change logged between: following the selection
+    /// through the change and then replacing it, and carrying the replacement through the
+    /// change, give the same words; and the history replays to them.
     #[test]
-    fn a_late_edit_lands_exactly_once(
-        source in "[a-z \n]{0,30}",
-        place in (any::<usize>(), any::<usize>()),
-        writes in prop::collection::vec(write(), 0..80),
+    fn a_carried_edit_lands_where_the_followed_selection_is(
+        source in "[a-z \n]{0,24}",
+        selected in (any::<usize>(), any::<usize>()),
+        changed in (any::<usize>(), any::<usize>()),
+        put in "[d-f ]{0,4}",
+        text in "[x-z]{0,3}",
     ) {
-        const MARK: &str = "⟦late⟧";
-        let mut doc = Doc::new(&source);
-        let base = doc.versions.revision();
-        let (a, b) = (floor(&doc.words, place.0), floor(&doc.words, place.1));
-        let (a, b) = (a.min(b), a.max(b));
-        let caret = Selection::of(a..a, false);
-        let late = Edit {
-            at: a,
-            old: doc.words[a..b].to_owned(),
-            new: MARK.to_owned(),
-            before: caret,
-            after: Selection::of(a + MARK.len()..a + MARK.len(), false),
+        let pick = |words: &str, (a, b): (usize, usize)| {
+            let (a, b) = (floor(words, a), floor(words, b));
+            a.min(b)..a.max(b)
+        };
+        let start = Doc::new(&source);
+        let selection = pick(&start.words, selected);
+        let cut = pick(&start.words, changed);
+        let changed_words = format!("{}{put}{}", &start.words[..cut.start], &start.words[cut.end..]);
+        let replace = |range: Range<usize>| Edit::Replace {
+            range: range.clone(),
+            text: text.clone(),
+            before: Selection::of(range.clone(), false),
+            after: Selection::of(range.start + text.len()..range.start + text.len(), false),
             joining: Joining::Continues,
         };
-        for write in writes {
-            match write {
-                Write::Type(at, words) => edit_view(&mut doc, at, &words, false),
-                Write::Delete(at) => edit_view(&mut doc, at, "", true),
-                Write::Move(_) => {}
-                Write::Own(at, words, caret) => {
-                    let at = floor(&doc.words, at);
-                    let new = format!("{}{words}{}", &doc.words[..at], &doc.words[at..]);
-                    let end = at + words.len();
-                    doc.own(&new, caret.then_some((end..end, false)));
-                }
-                Write::Reset(at) => {
-                    let at = floor(&doc.words, at);
-                    let new = doc.words[..at].to_owned();
-                    doc.reset(&new);
-                }
-                Write::Undo => {
-                    doc.undo();
-                }
-                Write::Redo => {
-                    doc.redo();
-                }
-            }
-        }
-        let moved_on = base != doc.versions.revision();
-        let applied = doc.versions.edit(&mut doc.words, base, late);
+        // Followed: the view takes the change, then the DM replaces its selection.
+        let mut followed = Doc::new(&source);
+        let base = followed.at;
+        followed.own(&changed_words, None);
+        let kept = path(&followed.snapshot(), base, 0, 0).expect("the log reaches back")
+            .iter()
+            .fold(Selection::of(selection.clone(), false), |selection, (change, _)| change.kept(selection));
+        let at = followed.versions.revision();
+        followed.versions.edit(&mut followed.words, at, replace(kept.range()));
+        // Carried: the replacement made on the old words reaches the draft after the change.
+        let mut carried = Doc::new(&source);
+        let base = carried.at;
+        carried.own(&changed_words, None);
+        let moved_on = carried.versions.revision() != base;
+        let applied = carried.versions.edit(&mut carried.words, base, replace(selection));
         prop_assert_eq!(applied.carried, moved_on);
-        prop_assert_eq!(doc.words.matches(MARK).count(), 1, "in {:?}", doc.words);
-        prop_assert!(doc.versions.replays(&doc.words));
+        prop_assert_eq!(&followed.words, &carried.words);
+        prop_assert!(carried.versions.replays(&carried.words));
     }
 }

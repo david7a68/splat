@@ -62,7 +62,9 @@ fn chars_before(words: &str, byte: usize) -> usize {
 pub(super) fn follow(root: &mut SplatRoot, in_panel: bool, edit: &Edit, now: &Snapshot) {
     let session = root.app.sessions.gv_selected();
     let words: &str = &now.words;
-    let caret = edit.after.head.get();
+    let Some(caret) = edit.after().map(|after| after.head.get()) else {
+        return;
+    };
     let keep = |root: &SplatRoot, range: Range<usize>| {
         root.app.sessions.gv_note_place(now.revision, range)
     };
@@ -95,7 +97,7 @@ pub(super) fn follow(root: &mut SplatRoot, in_panel: bool, edit: &Edit, now: &Sn
         }
         _ => {
             root.pages.sessions.note.slash = None;
-            let typed_one = edit.old.is_empty() && edit.new.chars().count() == 1;
+            let typed_one = edit.typed().is_some_and(|typed| typed.chars().count() == 1);
             if typed_one && rules::opens_at(words, chars_before(words, caret)) {
                 let at = slice(words, 0..caret)
                     .char_indices()

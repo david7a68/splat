@@ -1634,6 +1634,23 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
+    // Editing the heading changes which part the panel shows. The next letter
+    // still belongs at the same place in the full note, also across two paints.
+    let before = note_words(&mut shell);
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        assert!(note.read(cx).offset > 0);
+        assert!(note.read(cx).words.starts_with("## What happened"));
+        note.set_caret(3, window, cx);
+        note.focus(window, cx);
+    });
+    shell.type_text("X");
+    shell.type_text("Y");
+    assert_eq!(
+        note_words(&mut shell),
+        before.replacen("## What happened", "## XYWhat happened", 1)
+    );
+    set_note(&mut shell, &before);
     // The note's own write (here the page's words) keeps the panel's typing history: Ctrl+Z
     // still takes something back.
     let words = note_words(&mut shell);
@@ -3284,6 +3301,32 @@ fn note_handle(shell: &mut Shell) -> crate::gui::kit::NoteHandle {
                 .cloned()
         })
         .expect("the note's editor")
+}
+
+#[test]
+fn a_composition_stays_in_its_session_when_last_time_opens() {
+    let mut shell = Shell::new("session-note-composition-owner", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Alder at dawn");
+    let first = note_words(&mut shell);
+    shell.press("ctrl-s");
+    new_session(&mut shell, "Birch at noon");
+    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.focus(window, cx);
+        note.compose("楓", window, cx);
+    });
+    shell.click("id:last-time-link");
+    assert_eq!(
+        note_words(&mut shell),
+        first,
+        "the previous session keeps its words"
+    );
+    assert!(
+        std::fs::read_to_string(&path).unwrap().contains("楓"),
+        "leaving the field commits its letters to the session it was editing"
+    );
 }
 
 /// The session note in the note editor: Write puts the caret under `What happened`; a walk with

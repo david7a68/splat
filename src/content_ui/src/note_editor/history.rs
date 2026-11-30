@@ -39,34 +39,30 @@ pub struct Change {
 }
 
 impl Change {
-    /// Byte `byte` of the words before the change, in the words after it: kept before the
-    /// change, moved with the words after it, and at the change's end when inside it.
-    pub fn moved(self, byte: usize) -> usize {
-        if byte <= self.at {
-            byte
-        } else if byte >= self.at + self.old {
-            byte - self.old + self.new
+    /// A range of the words before the change, in the words after it: the one mapping, for a
+    /// view's selection and for an edit carried to the draft alike. Kept when it ends at or
+    /// before the change (an end that words are put in at stays before them, and so does a caret);
+    /// moved with the words when it starts at or after the change's end (a start that words are
+    /// put in at goes after them), so it keeps covering the same words; a caret at the change's
+    /// end when the change touches its inside. So it is never a range the DM did not make.
+    pub fn covering(self, range: Range<usize>) -> Range<usize> {
+        let (old_end, new_end) = (self.at + self.old, self.at + self.new);
+        if range.end <= self.at {
+            range
+        } else if range.start >= old_end {
+            range.start - old_end + new_end..range.end - old_end + new_end
         } else {
-            self.at + self.new
+            new_end..new_end
         }
     }
 
-    /// The DM's selection before the change, in the words after it: kept when it ends at or
-    /// before the change, moved with the words when it starts at or after it, and a caret at the
-    /// change's end when the change touches it. So it is never a range the DM did not make.
+    /// The DM's selection before the change, in the words after it (`covering`); a selection
+    /// the change cut keeps no direction.
     pub fn kept(self, selection: Selection) -> Selection {
         let range = selection.range();
-        let reversed = selection.reversed();
-        let (old_end, new_end) = (self.at + self.old, self.at + self.new);
-        if range.end <= self.at {
-            selection
-        } else if range.start >= old_end {
-            let shift = |byte: usize| byte - old_end + new_end;
-            Selection::of(shift(range.start)..shift(range.end), reversed)
-        } else {
-            let end = self.at + self.new;
-            Selection::of(end..end, false)
-        }
+        let covered = self.covering(range.clone());
+        let reversed = selection.reversed() && covered.len() == range.len();
+        Selection::of(covered, reversed)
     }
 
     /// The change between `old` and `new`: their common prefix and suffix stay.
@@ -167,16 +163,21 @@ pub enum Joining {
     Task,
 }
 
-/// The DM's edit from a view, in bytes of the whole note: bytes `at..at + old.len()`, which hold
-/// `old`, become `new`; `before` and `after` are the selections around it.
+/// The DM's edit from a view, in bytes of the whole note: an operation with its meaning, so the
+/// draft can carry it to newer words (`Versions::edit`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Edit {
-    pub at: usize,
-    pub old: String,
-    pub new: String,
-    pub before: Selection,
-    pub after: Selection,
-    pub joining: Joining,
+pub enum Edit {
+    /// The bytes `range` become `text`; `before` and `after` are the selections around it.
+    Replace {
+        range: Range<usize>,
+        text: String,
+        before: Selection,
+        after: Selection,
+        joining: Joining,
+    },
+    /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
+    /// when it already is, or no box is there, nothing changes. The selection stays.
+    SetTask { at: usize, done: bool },
 }
 
 impl Edit {
@@ -187,11 +188,37 @@ impl Edit {
             anchor: NoteByte(selection.anchor.0 + by),
             head: NoteByte(selection.head.0 + by),
         };
-        Self {
-            at: self.at + by,
-            before: shift(self.before),
-            after: shift(self.after),
-            ..self
+        match self {
+            Self::Replace {
+                range,
+                text,
+                before,
+                after,
+                joining,
+            } => Self::Replace {
+                range: range.start + by..range.end + by,
+                text,
+                before: shift(before),
+                after: shift(after),
+                joining,
+            },
+            Self::SetTask { at, done } => Self::SetTask { at: at + by, done },
+        }
+    }
+
+    /// The words typed when the edit put words in and took none out.
+    pub fn typed(&self) -> Option<&str> {
+        match self {
+            Self::Replace { range, text, .. } if range.is_empty() && !text.is_empty() => Some(text),
+            Self::Replace { .. } | Self::SetTask { .. } => None,
+        }
+    }
+
+    /// The selection the edit leaves, when it states one.
+    pub fn after(&self) -> Option<Selection> {
+        match self {
+            Self::Replace { after, .. } => Some(*after),
+            Self::SetTask { .. } => None,
         }
     }
 }
@@ -400,45 +427,123 @@ impl Versions {
 
     /// The DM's edit from a view whose words are revision `base`: one step of the typing
     /// history by the joining rule. The DM's words are never dropped: an edit from an older
-    /// revision is carried to the words now (`carried`) and applied there as a step of its own.
+    /// revision is carried to the words now through the logged changes since (`Change::covering`,
+    /// the mapping a view's selection takes), or clipped into the words where the log does not
+    /// reach back, and applied there as a step of its own (`carried`).
     pub fn edit(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
         let from = self.revision;
-        let (edit, carried) = self.carried(words, base, edit);
+        let carried = base != self.revision;
+        let first = carried
+            .then(|| self.log.iter().position(|logged| logged.from == base))
+            .flatten();
+        let changes: Vec<Change> = first.map_or_else(Vec::new, |first| {
+            self.log
+                .iter()
+                .skip(first)
+                .map(|logged| logged.change)
+                .collect()
+        });
+        let carry = |range: Range<usize>| {
+            let range = changes
+                .iter()
+                .fold(range, |range, change| change.covering(range));
+            let end = floor_boundary(words, range.end);
+            floor_boundary(words, range.start).min(end)..end
+        };
+        let carry_selection = |selection: Selection| {
+            let range = carry(selection.range());
+            Selection::of(range, selection.reversed())
+        };
+        let (range, text, before, after, joining) = match edit {
+            Edit::Replace {
+                range,
+                text,
+                before,
+                after,
+                joining,
+            } => {
+                let range = carry(range);
+                if carried {
+                    let end = range.start + text.len();
+                    let caret = Selection::of(end..end, false);
+                    (
+                        range,
+                        text,
+                        carry_selection(before),
+                        caret,
+                        Joining::AfterMove,
+                    )
+                } else {
+                    (range, text, before, after, joining)
+                }
+            }
+            Edit::SetTask { at, done } => {
+                let at = carry(at..at).start;
+                let state = words.get(at..at + 3);
+                let new = match (state, done) {
+                    (Some("[ ]"), true) => "x",
+                    (Some("[x]" | "[X]"), false) => " ",
+                    _ => {
+                        return Applied {
+                            revision: from,
+                            from,
+                            carried,
+                        };
+                    }
+                };
+                if !super::split(words).tasks.contains(&at) {
+                    return Applied {
+                        revision: from,
+                        from,
+                        carried,
+                    };
+                }
+                let selection = Selection::default();
+                (
+                    at + 1..at + 2,
+                    new.to_owned(),
+                    selection,
+                    selection,
+                    Joining::Task,
+                )
+            }
+        };
         // The last guard: a view's words hold no `\r`; one that did has the selection after the
         // edit moved through the shorter text.
-        let (new, after) = match normalise_line_endings(&edit.new) {
-            std::borrow::Cow::Borrowed(_) => (edit.new, edit.after),
+        let (new, after) = match normalise_line_endings(&text) {
+            std::borrow::Cow::Borrowed(_) => (text, after),
             std::borrow::Cow::Owned(normal) => {
-                let end = edit.at + edit.new.len();
+                let end = range.start + text.len();
                 let map = |byte: NoteByte| {
-                    NoteByte(if byte.0 <= edit.at {
+                    NoteByte(if byte.0 <= range.start {
                         byte.0
                     } else if byte.0 >= end {
-                        byte.0 - edit.new.len() + normal.len()
+                        byte.0 - text.len() + normal.len()
                     } else {
-                        edit.at + normalised_at(&edit.new, byte.0 - edit.at)
+                        range.start + normalised_at(&text, byte.0 - range.start)
                     })
                 };
                 let after = Selection {
-                    anchor: map(edit.after.anchor),
-                    head: map(edit.after.head),
+                    anchor: map(after.anchor),
+                    head: map(after.head),
                 };
                 (normal, after)
             }
         };
+        let old = words[range.clone()].to_owned();
         let change = Change {
-            at: edit.at,
-            old: edit.old.len(),
+            at: range.start,
+            old: old.len(),
             new: new.len(),
         };
-        words.replace_range(edit.at..edit.at + edit.old.len(), &new);
+        words.replace_range(range.clone(), &new);
         let after = clip(words, after);
-        let step = match edit.joining {
+        let step = match joining {
             Joining::Task => {
                 self.history.close();
                 Step {
-                    at: edit.at,
-                    old: edit.old,
+                    at: range.start,
+                    old,
                     new,
                     before: None,
                     after: None,
@@ -450,76 +555,23 @@ impl Versions {
                     self.history.close();
                 }
                 Step {
-                    open: open_of(&edit.old, &new),
-                    at: edit.at,
-                    old: edit.old,
+                    open: open_of(&old, &new),
+                    at: range.start,
+                    old,
                     new,
-                    before: Some(edit.before),
+                    before: Some(before),
                     after: Some(after),
                 }
             }
         };
         self.history.record(step);
-        let revision = self.logged(change, carried.then_some(after));
+        let stated = (carried && joining != Joining::Task).then_some(after);
+        let revision = self.logged(change, stated);
         Applied {
             revision,
             from,
             carried,
         }
-    }
-
-    /// The edit as it applies to the words now. From the revision now, with its bytes in place:
-    /// as sent. Else carried: its range moves through the logged changes since `base` (as a
-    /// view's selection does, `Change::moved`), or, where the log does not reach back, is clipped
-    /// into the words; the bytes it replaces go only where they still stand (other writes' words
-    /// stay), its new text goes in once, and the caret after it ends the typed words.
-    fn carried(&self, words: &str, base: BodyRevision, edit: Edit) -> (Edit, bool) {
-        if base == self.revision && holds(words, edit.at, &edit.old) {
-            return (edit, false);
-        }
-        let first = (base != self.revision)
-            .then(|| self.log.iter().position(|logged| logged.from == base))
-            .flatten();
-        let changes: Vec<Change> = first.map_or_else(Vec::new, |first| {
-            self.log
-                .iter()
-                .skip(first)
-                .map(|logged| logged.change)
-                .collect()
-        });
-        let map = |byte: usize| changes.iter().fold(byte, |byte, change| change.moved(byte));
-        let start = floor_boundary(words, map(edit.at));
-        let end = floor_boundary(words, map(edit.at + edit.old.len())).max(start);
-        let old = if words.get(start..end) == Some(edit.old.as_str()) {
-            edit.old
-        } else {
-            String::new()
-        };
-        let selection = |selection: Selection| {
-            clip(
-                words,
-                Selection::of(
-                    map(selection.range().start)..map(selection.range().end),
-                    selection.reversed(),
-                ),
-            )
-        };
-        let (after, joining) = match edit.joining {
-            Joining::Task => (selection(edit.after), Joining::Task),
-            Joining::Continues | Joining::AfterMove => {
-                let end = start + edit.new.len();
-                (Selection::of(end..end, false), Joining::AfterMove)
-            }
-        };
-        let carried = Edit {
-            at: start,
-            old,
-            before: selection(edit.before),
-            after,
-            joining,
-            new: edit.new,
-        };
-        (carried, true)
     }
 
     /// The app's own write: the words become `new` (line endings normalised; a selection given

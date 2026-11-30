@@ -1274,8 +1274,8 @@ impl Sessions {
     /// write after the edit, with the caret after the typed words.
     pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
         let draft = self.draft.as_mut()?;
-        let typed = edit.old.is_empty() && !edit.new.is_empty();
-        let length = edit.new.len();
+        let typed = edit.typed().is_some();
+        let length = edit.typed().map_or(0, str::len);
         let applied = draft.body.edit(base, edit);
         // Where the typed words went (a carried edit's place is the caret it left).
         let at = draft

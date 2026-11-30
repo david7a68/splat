@@ -728,7 +728,8 @@ impl NoteModel {
         if made != self.revision || kept.revision.0 + 1 != made.0 {
             return None;
         }
-        Some(self.byte(change.moved(kept.value.0)))
+        let at = kept.value.0;
+        Some(self.byte(change.covering(at..at).start))
     }
 
     /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
@@ -825,10 +826,9 @@ impl NoteModel {
         } else {
             Joining::Continues
         };
-        Taken::Edited(Edit {
-            at,
-            old: old_part,
-            new: new_part,
+        Taken::Edited(Edit::Replace {
+            range: at..at + old_part.len(),
+            text: new_part,
             before,
             after,
             joining,
@@ -898,24 +898,16 @@ impl NoteModel {
         if !self.tasks.contains(&at) {
             return None;
         }
-        let (old, new) = match self.source.get(at..at + 3) {
-            Some("[ ]") => (" ", "x"),
-            Some("[x]") => ("x", " "),
-            Some("[X]") => ("X", " "),
+        // The state the DM saw, flipped: the draft sets the box to it (`Edit::SetTask`).
+        let (new, done) = match self.source.get(at..at + 3) {
+            Some("[ ]") => ("x", true),
+            Some("[x]" | "[X]") => (" ", false),
             _ => return None,
         };
-        let selection = self.selection().unwrap_or_default();
         self.source.replace_range(at + 1..at + 2, new);
         self.resplit();
         self.last_change = None;
-        Some(Edit {
-            at: at + 1,
-            old: old.to_owned(),
-            new: new.to_owned(),
-            before: selection,
-            after: selection,
-            joining: Joining::Task,
-        })
+        Some(Edit::SetTask { at, done })
     }
 
     /// Widen the seat by the next segment toward `toward`. False when none lies there (or
