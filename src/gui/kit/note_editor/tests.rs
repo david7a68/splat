@@ -3078,6 +3078,39 @@ fn undo_goes_back_across_blocks() {
             (words.to_owned(), count..count + 5, true),
             "{which:?}: one Ctrl+Z takes back the strong marks"
         );
+        // The keys act where the Reader agrees (`markdown_keys` holds the full table): a tab
+        // indented list goes on; Enter in a fence not closed yet, or where an empty item would
+        // turn the words above into a heading, is the plain line break; Ctrl+B across two items
+        // does nothing.
+        for (before, selected, key, after) in [
+            ("- ash\n\t+ birch", "", "enter", "- ash\n\t+ birch\n\t+ "),
+            ("- ```", "", "enter", "- ```\n"),
+            ("Pond\n- fish", "fish", "enter", "Pond\n- \nfish"),
+            (
+                "- ash\n\t+ birch",
+                "ash\n\t+ birch",
+                "ctrl-b",
+                "- ash\n\t+ birch",
+            ),
+        ] {
+            let from = if selected.is_empty() {
+                before.len()
+            } else {
+                before.find(selected).unwrap()
+            };
+            let selection = if key == "enter" {
+                from..from
+            } else {
+                from..from + selected.len()
+            };
+            pair.reset(&mut shell, which, before, selection, false);
+            shell.press(key);
+            assert_eq!(
+                pair.state(&mut shell, which).0,
+                after,
+                "{which:?}: {key} on {before:?}"
+            );
+        }
     }
 }
 

@@ -1109,6 +1109,30 @@ fn note_typing_saves_at_ctrl_s() {
     );
     shell.press("ctrl-z");
     assert_eq!(note_words(&mut shell), before_letter);
+    // Ctrl+B as the first key: the break goes before its pair. A second Ctrl+B takes the pair
+    // back and the break stays, as it does after a letter the DM deletes. Two Ctrl+Z give back
+    // the words.
+    step(&mut shell);
+    shell.press("ctrl-b");
+    let ford = "Wolves at the ford.";
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter.replacen(ford, "Wolves at the ford.\n\n****", 1),
+        "Ctrl+B after a step: the break, then the pair"
+    );
+    shell.press("ctrl-b");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter.replacen(ford, "Wolves at the ford.\n\n", 1),
+        "the second Ctrl+B takes the pair back; the break stays"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter,
+        "two Ctrl+Z give back the words"
+    );
     // Backspace as the first key is an edit, not typed words: it goes through unchanged, and
     // the pending break ends with it.
     step(&mut shell);

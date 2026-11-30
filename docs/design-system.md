@@ -2968,25 +2968,32 @@ moves the blocks below it.
   composition ends first, its text kept where it was typed, and the model takes the text area's words.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
 - Markdown keys, in the session note and in a template alike: each rule is one function of the words
-  and the selection (`markdown_keys`), and both editors call it. A line's marks are what starts it:
-  quote marks (`> `), then a list marker with the blanks before it (`- `, `* `, `+ `, `1. `, `1) `),
-  then a task box. A list marker counts on a list item's first line, and on a line with no words after
-  its marks. Enter with the caret after a line's marks, on a line with words, splits the line at the
-  caret (a selection on the line goes first), and the new line starts with the same blanks and marks:
-  the same bullet, the next number, an empty task box. The numbers below stay as they are. Enter on a
-  line with marks and no words takes the marks away, and the caret stays on the empty line; a nested
-  item moves out one level instead, to the blanks and marker of the nearest less indented item above
-  it. With the caret in front of or inside the marks, and in code, a table, HTML or a comment, Enter
-  is a plain line break, as Shift+Enter always is. Ctrl+B puts `**` around the selection and Ctrl+I
+  and the selection (`markdown_keys`), and both editors call it. The Reader's parse decides what a
+  line's marks are, never a text pattern: the marks of the innermost list item or quote whose marks
+  are on the line (an item's marker, the blanks before it and a task box on its first line; a quote's
+  `>` on each line that has it). Enter with the caret after a line's marks, on a line with words,
+  splits the line at the caret (a selection on the line goes first), and the new line starts with the
+  same blanks and marks: the same bullet, the next number, an empty task box. The numbers below stay
+  as they are. Enter on a line with marks and no words takes the marks away, and the caret stays on the
+  empty line; a nested item moves out one level instead, to the blanks and marker of its parent item
+  in the parse. Enter acts only where the Reader agrees with its result: the list has one more item,
+  on the new line, at the same depth (an empty item: one item fewer, or one more in the parent's
+  list), and no block before the caret's line changes kind. Everywhere else Enter is a plain line
+  break, as Shift+Enter always is: with the caret in front of or inside the marks; in code (a fence
+  not closed yet runs to the end of the note), a table, HTML or a comment; on an empty item that the
+  Reader reads as a heading's underline or as words; and where the new line would turn the words
+  above into a heading. Ctrl+B puts `**` around the selection and Ctrl+I
   puts `*`. When those marks are already there (just outside the selection, or its first and last
   characters), the key takes them away. `*` and `**` are not confused: Ctrl+I on `**word**` gives
   `***word***`. Blanks at the selection's ends and a line's marks stay outside the marks, and the
   selection stays on its words. With no selection the key puts in a pair, the caret between; between
-  an empty pair, it takes the pair away. A selection over more than one block, or in code, a table,
-  HTML or a comment: the key does nothing. So does a key that the same key could not take back,
+  an empty pair, it takes the pair away. A selection over more than one block of the parse (two list
+  items, nested ones too), or in code, a table, HTML or a comment: the key does nothing. So does a key
+  that the same key could not take back,
   or that would change what a line is (marks next to a blank, a `*` that would leave a list
   marker, a pair the parse would read as code or a comment). Each key is one Undo step, and Undo gives back the words
-  and the selection from before it. While the input method holds marked text, Enter acts as before.
+  and the selection from before it. While the input method holds marked text, Enter acts as before,
+  and Ctrl+B and Ctrl+I do nothing: the composition goes on.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - A press on a drawn word puts the caret at that character and opens its block; a drag from there selects
   inside that block. A second press at the same place selects the word, a third its line. Shift+press extends
