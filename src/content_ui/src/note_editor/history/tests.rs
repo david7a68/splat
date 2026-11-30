@@ -329,7 +329,11 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     assert_eq!(path(&snapshot, old), None);
     behind.follow(&snapshot.words, Follow::Whole);
     let part = at_heading(&doc);
-    assert_eq!(behind.selection().unwrap().range(), part..part);
+    assert_eq!(
+        behind.selection().unwrap().range(),
+        part..part,
+        "words taken whole leave a caret at the part's start"
+    );
 }
 
 /// A paste with line endings that reached the draft's own write: the selection it states moves

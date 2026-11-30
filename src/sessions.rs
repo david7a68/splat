@@ -4329,7 +4329,7 @@ mod tests {
         journal.insert_str(caret, "A kite rose.");
         assert!(
             journal.contains("The dial broke.\n\nA kite rose."),
-            "{journal}"
+            "the fresh line opens after the code block: {journal}"
         );
         let template = "# Title\n\n## What happened\n\n\n\n## Open threads\n\n";
         let mut body = template.to_owned();
