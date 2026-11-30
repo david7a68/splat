@@ -1,6 +1,6 @@
-//! A session note's words and their history generation. The note editor keeps one Undo history
-//! per generation: words that change within a generation are the note's own write (one step of
-//! the text history), and a new generation ends the history.
+//! A note's words and their history generation (a session note's, a world entry's text). The
+//! note editor keeps one Undo history per generation: words that change within a generation are
+//! the note's own write (one step of the text history), and a new generation ends the history.
 //!
 //! The words change only through three writes, and the write decides who owns the Undo, so no
 //! write can have two owners or none:
@@ -8,7 +8,7 @@
 //!   caret). Ctrl+Z takes it back; nothing else does.
 //! - [`NoteBody::act`]: an act with its own result line and `Undo …`. The text history ends, and
 //!   the write gives the [`ActUndo`] the act's Undo record is built from. It is `#[must_use]`,
-//!   and `let _ =` of it is denied in the sessions code, so an act cannot drop its Undo.
+//!   and `let _ =` of it is denied in the drafts' code, so an act cannot drop its Undo.
 //!   [`NoteBody::undo_act`] is that Undo's write: it, too, ends the text history.
 //! - [`NoteBody::loaded`]: words from the file (a load, a reload, a discard). No Undo.
 //!

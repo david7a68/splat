@@ -4395,7 +4395,7 @@ impl Sessions {
             Ok(()) => {
                 let body = self.template_draft.take().map_or_else(
                     || self.templates[index].body.as_str().to_owned(),
-                    |draft| draft.body.into_string(),
+                    |draft| draft.into_words(),
                 );
                 self.deleted_templates.record(kept::DeletedTemplate {
                     page: kept::Page {
