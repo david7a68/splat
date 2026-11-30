@@ -50,7 +50,7 @@ fn not_painting() {
     debug_assert_eq!(
         PAINTING.with(std::cell::Cell::get),
         0,
-        "a paint callback moved the note's model"
+        "a paint callback moved the note’s model"
     );
 }
 
