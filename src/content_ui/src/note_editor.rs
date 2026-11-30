@@ -283,12 +283,10 @@ impl Starts {
     }
 }
 
-/// A source's segments, where each task box (`[ ]`, `[x]`) is, and the bytes of every code
-/// block, table, HTML block and inline HTML or comment (`markdown_keys` changes none of them).
+/// A source's segments, and where each task box (`[ ]`, `[x]`) is.
 struct Split {
     segments: Vec<Segment>,
     tasks: Vec<usize>,
-    verbatim: Vec<Range<usize>>,
 }
 
 fn split(source: &str, managed: Option<Managed>) -> Split {
@@ -301,7 +299,6 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
     let mut holders: Vec<Range<usize>> = Vec::new();
     let mut quotes: Vec<Range<usize>> = Vec::new();
     let mut tasks = Vec::new();
-    let mut verbatim = Vec::new();
     // A managed block's end: the events inside it start no segment.
     let mut skip_to = 0;
     // How deep in block quotes the event is: only a top-level block can be managed.
@@ -327,10 +324,6 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
             continue;
         }
         let kind = match event {
-            Event::InlineHtml(_) => {
-                verbatim.push(range);
-                continue;
-            }
             Event::Start(Tag::BlockQuote(_)) => {
                 quotes.push(range);
                 continue;
@@ -348,9 +341,6 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
             }
             _ => continue,
         };
-        if matches!(kind, BlockKind::Table | BlockKind::Code | BlockKind::Html) {
-            verbatim.push(range.clone());
-        }
         match kind {
             BlockKind::Table
             | BlockKind::Code
@@ -457,11 +447,7 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
             kind: *kind,
         })
         .collect();
-    Split {
-        segments,
-        tasks,
-        verbatim,
-    }
+    Split { segments, tasks }
 }
 
 /// The source's segments, in order. Every caret position `0..=len` belongs to exactly one:
@@ -724,9 +710,7 @@ impl NoteModel {
             std::borrow::Cow::Borrowed(_) => source,
             std::borrow::Cow::Owned(normal) => normal,
         };
-        let Split {
-            segments, tasks, ..
-        } = split(&source, None);
+        let Split { segments, tasks } = split(&source, None);
         Self {
             source,
             segments,
@@ -812,9 +796,7 @@ impl NoteModel {
     /// before reads any more.
     fn resplit(&mut self) {
         debug_assert!(!self.source.contains('\r'), "the model’s words hold no \\r");
-        let Split {
-            segments, tasks, ..
-        } = split(&self.source, self.managed);
+        let Split { segments, tasks } = split(&self.source, self.managed);
         self.segments = segments;
         self.tasks = tasks;
         self.find_part();
@@ -1116,9 +1098,15 @@ impl NoteModel {
 
     /// A key that rewrites the Markdown around the selection (`markdown_keys`): its one edit is
     /// made here and comes back for the draft, and the selection is the one it leaves. `None`,
-    /// and nothing changes, when the key's rule does not apply (or nothing is open).
+    /// and nothing changes, when the key's rule does not apply (or nothing is open). A block
+    /// the caller manages (`Managed`) is its data: no rule rewrites it.
     pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Edit> {
         let selection = self.selection()?;
+        let managed =
+            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
+        if managed(selection.range().start) || managed(selection.range().end) {
+            return None;
+        }
         let edit = markdown_keys::markdown_key(
             key,
             &self.source,

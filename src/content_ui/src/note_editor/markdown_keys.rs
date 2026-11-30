@@ -5,10 +5,14 @@
 //! (`NoteModel::markdown_key`) and the plain Markdown source field call the same function, so the
 //! two editors cannot disagree.
 //!
-//! The parse decides what a line's marks are: a list marker starts a line only on a list item's
-//! first line, and no rule acts in a code block, a table, an HTML block or a comment.
+//! The Reader's parse decides, never a text pattern (`Reading`): which list item or quote holds
+//! the caret, its parent item, and whether the caret is in code, HTML, a table or a comment. A key
+//! acts only where the Reader agrees with its result: Enter where the list gets one more item (an
+//! empty item: one fewer, or it moves out one level) and no block before the caret's line changes
+//! kind; a mark key where the same key on its result gives back the words.
 use super::history::{Edit, Joining};
-use super::{BlockKind, Segment, Selection, floor_boundary, owner, split};
+use super::{READER_OPTIONS, Selection, floor_boundary};
+use pulldown_cmark::{Event, Parser, TagEnd};
 use std::ops::Range;
 
 /// A key that rewrites the Markdown around the selection.
@@ -33,11 +37,11 @@ pub fn markdown_key(
 ) -> Option<Edit> {
     let end = floor_boundary(words, selection.end.max(selection.start));
     let selection = floor_boundary(words, selection.start.min(selection.end)).min(end)..end;
-    let blocks = Blocks::of(words);
+    let reading = Reading::of(words);
     let (range, text, after) = match key {
-        MarkdownKey::Enter => enter(words, &blocks, selection.clone())?,
-        MarkdownKey::Strong => toggle(words, &blocks, selection.clone(), 2)?,
-        MarkdownKey::Emphasis => toggle(words, &blocks, selection.clone(), 1)?,
+        MarkdownKey::Enter => enter(&reading, selection.clone())?,
+        MarkdownKey::Strong => toggle(&reading, selection.clone(), 2)?,
+        MarkdownKey::Emphasis => toggle(&reading, selection.clone(), 1)?,
     };
     Some(Edit::Replace {
         range,
@@ -51,36 +55,398 @@ pub fn markdown_key(
 /// A rule's result: the bytes `range` become the text, and the selection after it.
 type Rewrite = (Range<usize>, String, Range<usize>);
 
-/// The parse of the words that the rules read: the segments, and the bytes that hold source
-/// no rule may change (code, tables, HTML and comments, inline ones too).
-struct Blocks {
-    segments: Vec<Segment>,
-    verbatim: Vec<Range<usize>>,
+/// A block's kind as the Reader reads it (with a heading's level and a list's numbering).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Tag(TagEnd),
+    Rule,
 }
 
-impl Blocks {
-    fn of(words: &str) -> Self {
-        let split = split(words, None);
+const ITEM: Kind = Kind::Tag(TagEnd::Item);
+const PARAGRAPH: Kind = Kind::Tag(TagEnd::Paragraph);
+
+impl Kind {
+    const fn quote(self) -> bool {
+        matches!(self, Self::Tag(TagEnd::BlockQuote(_)))
+    }
+
+    /// A list item or a quote: a block with marks at the start of its lines.
+    const fn container(self) -> bool {
+        matches!(self, Self::Tag(TagEnd::Item | TagEnd::BlockQuote(_)))
+    }
+
+    /// Source no rule may change: code, an HTML block, a table.
+    const fn verbatim(self) -> bool {
+        matches!(
+            self,
+            Self::Tag(TagEnd::CodeBlock | TagEnd::HtmlBlock | TagEnd::Table)
+        )
+    }
+}
+
+/// The block-level tags (the parse's inline tags and a table's rows are inside these).
+const fn block_tag(end: TagEnd) -> bool {
+    matches!(
+        end,
+        TagEnd::Paragraph
+            | TagEnd::Heading(_)
+            | TagEnd::BlockQuote(_)
+            | TagEnd::CodeBlock
+            | TagEnd::HtmlBlock
+            | TagEnd::List(_)
+            | TagEnd::Item
+            | TagEnd::Table
+    )
+}
+
+/// One block of the parse.
+#[derive(Clone, Debug)]
+struct Block {
+    /// A list item's marker, a quote's `>`, or where the parse starts any other block. (The
+    /// parse's range of an item or a quote can start at the blanks or quote marks before its
+    /// marker, or at the line break before those.)
+    start: usize,
+    end: usize,
+    kind: Kind,
+    /// The block it is in.
+    parent: Option<usize>,
+}
+
+/// The Reader's parse of the words (`READER_OPTIONS`): what every rule here reads.
+struct Reading<'a> {
+    words: &'a str,
+    /// Every block, each before the blocks in it.
+    blocks: Vec<Block>,
+    /// Inline HTML and comments: no rule changes them.
+    inline_html: Vec<Range<usize>>,
+    /// Each task box (`[ ]`, `[x]`).
+    tasks: Vec<Range<usize>>,
+}
+
+impl<'a> Reading<'a> {
+    fn of(words: &'a str) -> Self {
+        let mut blocks: Vec<Block> = Vec::new();
+        let mut inline_html = Vec::new();
+        let mut tasks = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        for (event, range) in Parser::new_ext(words, READER_OPTIONS).into_offset_iter() {
+            let kind = match event {
+                Event::Start(tag) if block_tag(tag.to_end()) => Kind::Tag(tag.to_end()),
+                Event::End(end) if block_tag(end) => {
+                    open.pop();
+                    continue;
+                }
+                Event::Rule => Kind::Rule,
+                Event::InlineHtml(_) => {
+                    inline_html.push(range);
+                    continue;
+                }
+                Event::TaskListMarker(_) => {
+                    tasks.push(range);
+                    continue;
+                }
+                _ => continue,
+            };
+            let skip: &[u8] = if kind == ITEM {
+                b" \t\n>"
+            } else if kind.quote() {
+                b" \t\n"
+            } else {
+                b""
+            };
+            let start = range.start
+                + words.as_bytes()[range.clone()]
+                    .iter()
+                    .take_while(|byte| skip.contains(byte))
+                    .count();
+            blocks.push(Block {
+                start,
+                end: range.end,
+                kind,
+                parent: open.last().copied(),
+            });
+            if kind != Kind::Rule {
+                open.push(blocks.len() - 1);
+            }
+        }
         Self {
-            segments: split.segments,
-            verbatim: split.verbatim,
+            words,
+            blocks,
+            inline_html,
+            tasks,
         }
     }
 
-    /// The segment that holds byte `at`.
-    fn segment(&self, at: usize) -> &Segment {
-        &self.segments[owner(&self.segments, at)]
+    /// Whether bytes `range` touch source no rule may change. A caret is in a code block, an
+    /// HTML block or a table where a letter typed there would be: from its first byte to the end
+    /// of its last line, and at the end of the words while it is still open there.
+    fn verbatim(&self, range: &Range<usize>) -> bool {
+        let words = self.words;
+        let mut blocks = self.blocks.iter().filter(|b| b.kind.verbatim());
+        let at_end = range.end == words.len() && open_at_end(words);
+        if !range.is_empty() {
+            let overlaps = |held: Range<usize>| held.start < range.end && range.start < held.end;
+            return at_end
+                || self.inline_html.iter().any(|held| overlaps(held.clone()))
+                || blocks.any(|b| overlaps(b.start..b.end));
+        }
+        let at = range.start;
+        let line_start = at == 0 || words[..at].ends_with('\n');
+        at_end
+            || self
+                .inline_html
+                .iter()
+                .any(|held| held.start < at && at < held.end)
+            || blocks.any(|b| b.start <= at && (at < b.end || (at == b.end && !line_start)))
     }
 
-    /// Whether bytes `range` (a caret when empty) touch source no rule may change.
-    fn verbatim(&self, range: &Range<usize>) -> bool {
-        self.verbatim.iter().any(|held| {
-            if range.is_empty() {
-                held.start < range.start && range.start < held.end
-            } else {
-                held.start < range.end && range.start < held.end
+    /// Whether block `b` holds a part of the line `line`: it starts on the line or before it, and
+    /// goes on past the line's start.
+    const fn holds(b: &Block, line: &Range<usize>) -> bool {
+        b.start <= line.end && b.end > line.start
+    }
+
+    /// The innermost block that holds byte `at`.
+    fn deepest(&self, at: usize) -> Option<usize> {
+        self.blocks
+            .iter()
+            .rposition(|b| b.start <= at && at < b.end)
+    }
+
+    /// The list item or quote that block `i` is in.
+    fn container_around(&self, i: usize) -> Option<usize> {
+        let mut at = self.blocks[i].parent;
+        while let Some(parent) = at {
+            if self.blocks[parent].kind.container() {
+                return Some(parent);
             }
+            at = self.blocks[parent].parent;
+        }
+        None
+    }
+
+    /// The list item that list item `i` is nested in.
+    fn parent_item(&self, i: usize) -> Option<usize> {
+        let list = self.blocks[i].parent?;
+        let parent = self.blocks[list].parent?;
+        (self.blocks[parent].kind == ITEM).then_some(parent)
+    }
+
+    /// The marks of the line that starts at `line`: those of the innermost list item or quote
+    /// (only a quote with `quotes_only`) whose marks are on it, with that block.
+    fn line_marks(&self, line: usize, quotes_only: bool) -> Option<(usize, Marks)> {
+        let span = line..line_end(self.words, line);
+        let mut at = self
+            .blocks
+            .iter()
+            .rposition(|b| b.kind.container() && Self::holds(b, &span));
+        while let Some(i) = at {
+            let kind = self.blocks[i].kind;
+            if (kind.quote() || !quotes_only)
+                && let Some(marks) = self.marks(i, &span)
+            {
+                return Some((i, marks));
+            }
+            at = self.container_around(i);
+        }
+        None
+    }
+
+    /// The marks of list item or quote `i` on the line `line`: an item's on its first line, a
+    /// quote's `>` at its depth on any line that has it.
+    fn marks(&self, i: usize, line: &Range<usize>) -> Option<Marks> {
+        let (words, b) = (self.words, &self.blocks[i]);
+        let bytes = words.as_bytes();
+        let blanks = |mut at: usize| {
+            while at < line.end && blank(bytes[at]) {
+                at += 1;
+            }
+            at
+        };
+        let on_line = line.start <= b.start && b.start < line.end;
+        if b.kind == ITEM {
+            if !on_line {
+                return None;
+            }
+            let marker = b.start;
+            let digits = bytes[marker..line.end]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            let after = match bytes[marker] {
+                b'-' | b'*' | b'+' => marker + 1,
+                _ if digits > 0 => marker + digits + 1,
+                _ => return None,
+            };
+            let next = if digits == 0 {
+                words[marker..after].to_owned()
+            } else {
+                let number: u64 = words[marker..marker + digits].parse().ok()?;
+                format!("{}{}", number.saturating_add(1), &words[after - 1..after])
+            };
+            let gap = blanks(after);
+            let task = self
+                .tasks
+                .iter()
+                .find(|task| task.start == gap)
+                .map(|task| task.start..blanks(task.end));
+            return Some(Marks {
+                end: task.as_ref().map_or(gap, |task| task.end),
+                lead: format!(
+                    "{}{next}{}",
+                    as_blanks(&words[line.start..marker]),
+                    or_space(&words[after..gap])
+                ),
+                task,
+            });
+        }
+        let mark = if on_line {
+            b.start
+        } else {
+            // A later line of the quote: its `>` is the one at its depth.
+            let depth = 1 + std::iter::successors(self.container_around(i), |&at| {
+                self.container_around(at)
+            })
+            .filter(|&at| self.blocks[at].kind.quote())
+            .count();
+            let mut at = line.start;
+            let mut seen = 0;
+            loop {
+                at = blanks(at);
+                if at >= line.end || bytes[at] != b'>' {
+                    return None;
+                }
+                seen += 1;
+                if seen == depth {
+                    break at;
+                }
+                at += 1;
+            }
+        };
+        let end = mark + 1 + usize::from(mark + 1 < line.end && blank(bytes[mark + 1]));
+        Some(Marks {
+            end,
+            lead: as_blanks(&words[line.start..end]),
+            task: None,
         })
+    }
+
+    /// The kinds of the blocks that start before byte `line`, in order. A paragraph in a list
+    /// item is the item's (a loose list has one where a tight list has none).
+    fn shape_before(&self, line: usize) -> Vec<(usize, Kind)> {
+        self.blocks
+            .iter()
+            .filter(|b| {
+                b.start < line
+                    && !(b.kind == PARAGRAPH
+                        && b.parent
+                            .is_some_and(|parent| self.blocks[parent].kind == ITEM))
+            })
+            .map(|b| (b.start, b.kind))
+            .collect()
+    }
+
+    /// The block here that is block `i` of `before`: the same start and kind (the words before
+    /// it are the same in both).
+    fn same(&self, before: &Reading, i: usize) -> Option<usize> {
+        let b = &before.blocks[i];
+        self.blocks
+            .iter()
+            .position(|new| new.start == b.start && new.kind == b.kind)
+    }
+
+    /// The items of list `list`.
+    fn items_of(&self, list: usize) -> impl Iterator<Item = &Block> {
+        self.blocks
+            .iter()
+            .filter(move |b| b.parent == Some(list) && b.kind == ITEM)
+    }
+
+    /// Whether list `list` of `before` has exactly one item more here, and one of its items
+    /// starts on the line that starts at `line`.
+    fn list_grew(&self, before: &Reading, list: usize, line: usize) -> bool {
+        self.same(before, list).is_some_and(|new| {
+            self.items_of(new).count() == before.items_of(list).count() + 1
+                && self
+                    .items_of(new)
+                    .any(|item| line_start(self.words, item.start) == line)
+        })
+    }
+
+    fn items(&self) -> usize {
+        self.blocks.iter().filter(|b| b.kind == ITEM).count()
+    }
+
+    /// Where the words of the line that starts at `line` begin: after its list item's or quote's
+    /// marks and a heading's `#` marks. No mark key puts marks before them.
+    fn words_start(&self, line: usize) -> usize {
+        let end = line_end(self.words, line);
+        let at = self
+            .line_marks(line, false)
+            .map_or(line, |(_, marks)| marks.end);
+        let heading = self.blocks.iter().any(|b| {
+            matches!(b.kind, Kind::Tag(TagEnd::Heading(_))) && (line..=end).contains(&b.start)
+        });
+        let rest = &self.words.as_bytes()[at..end];
+        let blanks = rest.iter().take_while(|b| blank(**b)).count();
+        let hashes = rest[blanks..].iter().take_while(|b| **b == b'#').count();
+        if heading
+            && (1..=6).contains(&hashes)
+            && rest.get(blanks + hashes).is_none_or(|b| blank(*b))
+        {
+            let after = rest[blanks + hashes..]
+                .iter()
+                .take_while(|b| blank(**b))
+                .count();
+            at + blanks + hashes + after
+        } else {
+            at
+        }
+    }
+
+    /// Whether the parse reads the line that holds byte `at` as a rule.
+    fn rule_on_line(&self, at: usize) -> bool {
+        let line = line_start(self.words, at)..line_end(self.words, at);
+        self.blocks
+            .iter()
+            .any(|b| b.kind == Kind::Rule && Self::holds(b, &line))
+    }
+}
+
+/// Whether a code block, an HTML block or a table is still open at the end of `words`: a letter
+/// typed there would be in it (a fence with no closing fence yet runs to the end).
+fn open_at_end(words: &str) -> bool {
+    let typed = format!("{words}x");
+    let end = words.len();
+    Reading::of(&typed)
+        .blocks
+        .iter()
+        .any(|b| b.kind.verbatim() && b.start <= end && end < b.end)
+}
+
+/// A line's marks.
+struct Marks {
+    /// Where the marks end (after a task box and the blanks after it).
+    end: usize,
+    /// What a line after it starts with, without a task box: the blanks and quote marks before
+    /// the marker (another list item's marker on the line as blanks), the same bullet or the
+    /// next number, and the same blanks after it; for a quote, its marks.
+    lead: String,
+    /// The task box and the blanks after it.
+    task: Option<Range<usize>>,
+}
+
+impl Marks {
+    /// The marks of a new line after this one: an empty task box where the line has one.
+    fn next(&self, words: &str) -> String {
+        match &self.task {
+            Some(task) => format!(
+                "{}[ ]{}",
+                self.lead,
+                or_space(&words[task.start + 3..task.end])
+            ),
+            None => self.lead.clone(),
+        }
     }
 }
 
@@ -94,270 +460,107 @@ fn line_end(words: &str, at: usize) -> usize {
     words[at..].find('\n').map_or(words.len(), |n| at + n)
 }
 
-fn blank(byte: u8) -> bool {
+const fn blank(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
 }
 
-/// How wide blanks are: a tab goes to the next multiple of four.
-fn width(blanks: &str) -> usize {
-    blanks
-        .bytes()
-        .fold(0, |w, b| if b == b'\t' { w + 4 - w % 4 } else { w + 1 })
-}
-
-/// A list item's marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Marker {
-    Bullet(u8),
-    Ordered { number: u64, delimiter: u8 },
-}
-
-impl Marker {
-    /// The marker of the item after this one: the same bullet, or the next number.
-    fn next(self) -> String {
-        match self {
-            Self::Bullet(bullet) => char::from(bullet).to_string(),
-            Self::Ordered { number, delimiter } => {
-                format!("{}{}", number.saturating_add(1), char::from(delimiter))
+/// A line's start before a marker, with every mark that is not a blank or a quote mark (an outer
+/// list item's marker on the same line) as one blank each.
+fn as_blanks(lead: &str) -> String {
+    lead.chars()
+        .map(|c| {
+            if matches!(c, ' ' | '\t' | '>') {
+                c
+            } else {
+                ' '
             }
-        }
-    }
+        })
+        .collect()
 }
 
-/// A list item's marks on its first line, in bytes of the line.
-#[derive(Clone, Debug)]
-struct List {
-    /// The blanks before the marker.
-    indent: Range<usize>,
-    marker: Marker,
-    /// The blanks after the marker.
-    gap: Range<usize>,
-    /// The task box with the blanks after it, when the item has one.
-    task: Option<Range<usize>>,
-}
-
-/// What starts a line, in bytes of the line: quote marks (with the blanks before and after
-/// each), then a list item's marks.
-#[derive(Clone, Debug)]
-struct Marks {
-    /// Where the quote marks end.
-    quote: usize,
-    list: Option<List>,
-    /// Where all the marks end.
-    end: usize,
-}
-
-/// The marks of `line`; a list marker counts only when the line starts a list item (`item`).
-fn marks(line: &str, item: bool) -> Marks {
-    let b = line.as_bytes();
-    let skip = |mut at: usize| {
-        while at < b.len() && blank(b[at]) {
-            at += 1;
-        }
-        at
-    };
-    let mut quote = 0;
-    loop {
-        let at = skip(quote);
-        if b.get(at) != Some(&b'>') {
-            break;
-        }
-        quote = at + 1;
-        if b.get(quote).is_some_and(|byte| blank(*byte)) {
-            quote += 1;
-        }
-    }
-    let list = item.then(|| list(line, quote)).flatten();
-    let end = list.as_ref().map_or(quote, |list| {
-        list.task.as_ref().map_or(list.gap.end, |task| task.end)
-    });
-    Marks { quote, list, end }
-}
-
-/// A list item's marks in `line` from byte `from`.
-fn list(line: &str, from: usize) -> Option<List> {
-    let b = line.as_bytes();
-    let skip = |mut at: usize| {
-        while at < b.len() && blank(b[at]) {
-            at += 1;
-        }
-        at
-    };
-    let start = skip(from);
-    let (marker, after) = match *b.get(start)? {
-        bullet @ (b'-' | b'*' | b'+') => (Marker::Bullet(bullet), start + 1),
-        b'0'..=b'9' => {
-            let digits = b[start..].iter().take_while(|b| b.is_ascii_digit()).count();
-            let delimiter = *b.get(start + digits)?;
-            if digits > 9 || !matches!(delimiter, b'.' | b')') {
-                return None;
-            }
-            let number = line[start..start + digits].parse().ok()?;
-            (Marker::Ordered { number, delimiter }, start + digits + 1)
-        }
-        _ => return None,
-    };
-    // A marker is followed by a blank or ends the line.
-    if after < b.len() && !blank(b[after]) {
-        return None;
-    }
-    let gap = after..skip(after);
-    let task = match line.get(gap.end..gap.end + 3) {
-        Some("[ ]" | "[x]" | "[X]")
-            if !gap.is_empty() && (gap.end + 3 == b.len() || blank(b[gap.end + 3])) =>
-        {
-            Some(gap.end..skip(gap.end + 3))
-        }
-        _ => None,
-    };
-    Some(List {
-        indent: from..start,
-        marker,
-        gap,
-        task,
-    })
-}
-
-/// The marks of the line that starts at `start`, read as the parse reads them: a list marker
-/// counts only on a list item's first line.
-fn marks_at(words: &str, blocks: &Blocks, start: usize) -> Marks {
-    let segment = blocks.segment(start);
-    let item = segment.kind == BlockKind::Item && segment.text.start == start;
-    marks(&words[start..line_end(words, start)], item)
-}
-
-/// The marks Enter reads on the line that starts at `start`: as the parse reads them, and a
-/// list marker on a line with no words after its marks too (an empty item right under words is
-/// a heading's underline or words to the parse, yet it is the item the DM is making, as when
-/// Tab has just indented it).
-fn enter_marks_at(words: &str, blocks: &Blocks, start: usize) -> Marks {
-    let line = &words[start..line_end(words, start)];
-    let empty = marks(line, true);
-    if empty.list.is_some() && line[empty.end..].trim().is_empty() {
-        empty
-    } else {
-        marks_at(words, blocks, start)
-    }
-}
-
-/// Enter. With the caret after a line's marks (a selection on that line is replaced first): on
-/// a line with words after the marks, the line splits at the caret and the new line starts with
-/// the same marks (the next number, an empty task box); on a line with no words after them, the
-/// marks are taken away, or a nested item moves out one level. Elsewhere `None`.
-fn enter(words: &str, blocks: &Blocks, selection: Range<usize>) -> Option<Rewrite> {
-    let start = line_start(words, selection.start);
-    let end = line_end(words, selection.start);
-    if selection.end > end
-        || matches!(
-            blocks.segment(selection.start).kind,
-            BlockKind::Code | BlockKind::Table | BlockKind::Html
-        )
-        || blocks.verbatim(&selection)
-    {
-        return None;
-    }
-    let line = &words[start..end];
-    let marks = enter_marks_at(words, blocks, start);
-    let (from, to) = (selection.start - start, selection.end - start);
-    if marks.end == 0 || from < marks.end {
-        return None;
-    }
-    let rest = format!("{}{}", &line[marks.end..from], &line[to..]);
-    if rest.trim().is_empty() {
-        let marks = out_one_level(words, blocks, start, line, &marks);
-        let caret = start + marks.len();
-        return Some((start..end, marks, caret..caret));
-    }
-    let text = format!("\n{}", continued(line, &marks));
-    let caret = selection.start + text.len();
-    Some((selection, text, caret..caret))
-}
-
-/// The marks of the line after `line`: the same blanks and quote marks, the same bullet or the
-/// next number, and an empty task box where the line has a task box.
-fn continued(line: &str, marks: &Marks) -> String {
-    let mut next = line[..marks.quote].to_owned();
-    if let Some(list) = &marks.list {
-        next.push_str(&line[list.indent.clone()]);
-        next.push_str(&list.marker.next());
-        next.push_str(or_space(&line[list.gap.clone()]));
-        if let Some(task) = &list.task {
-            next.push_str("[ ]");
-            next.push_str(or_space(&line[task.start + 3..task.end]));
-        }
-    }
-    next
-}
-
-fn or_space(blanks: &str) -> &str {
+const fn or_space(blanks: &str) -> &str {
     if blanks.is_empty() { " " } else { blanks }
 }
 
-/// The marks an empty line keeps after Enter: a nested list item takes the blanks and the
-/// marker of the nearest less indented item above it (its task box stays); else none.
-fn out_one_level(words: &str, blocks: &Blocks, start: usize, line: &str, marks: &Marks) -> String {
-    let Some(list) = &marks.list else {
-        return String::new();
-    };
-    let indent = width(&line[list.indent.clone()]);
-    if indent == 0 {
-        return String::new();
+/// Enter. With the caret after the marks of the line's list item or quote (a selection on that
+/// line is replaced first): on a line with words after the marks, the line splits at the caret
+/// and the new line starts with the same marks (the next number, an empty task box); on a line
+/// with no words after them, the marks are taken away, or a nested item moves out one level.
+///
+/// The Reader must agree with the result, else `None` (the native line break): the list that
+/// held the caret's item has one more item, on the new line (an empty item: one item fewer, or
+/// one more in its parent's list, on the caret's line); a quote holds the new line (an empty
+/// quote line: no longer); and every block that starts before the caret's line keeps its kind.
+fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
+    let words = reading.words;
+    let start = line_start(words, selection.start);
+    let end = line_end(words, selection.start);
+    if selection.end > end || reading.verbatim(&selection) {
+        return None;
     }
-    let depth = line[..marks.quote].matches('>').count();
-    // The lines above, nearest first.
-    let mut above_end = start;
-    while above_end > 0 {
-        let above_start = line_start(words, above_end - 1);
-        let above = &words[above_start..above_end - 1];
-        above_end = above_start;
-        let above_marks = enter_marks_at(words, blocks, above_start);
-        let above_depth = above[..above_marks.quote].matches('>').count();
-        if above_depth < depth {
-            break;
-        }
-        if above_depth > depth || above[above_marks.quote..].trim().is_empty() {
-            continue;
-        }
-        let blanks = above[above_marks.quote..]
-            .bytes()
-            .take_while(|b| blank(*b))
-            .count();
-        let above_indent = width(&above[above_marks.quote..above_marks.quote + blanks]);
-        match &above_marks.list {
-            Some(parent) if above_indent < indent => {
-                let mut out = line[..marks.quote].to_owned();
-                out.push_str(&above[parent.indent.clone()]);
-                out.push_str(&parent.marker.next());
-                out.push_str(or_space(&above[parent.gap.clone()]));
-                if let Some(task) = &list.task {
-                    out.push_str(&line[task.clone()]);
-                }
-                return out;
+    let (holder, marks) = reading.line_marks(start, false)?;
+    if selection.start < marks.end {
+        return None;
+    }
+    let item = reading.blocks[holder].kind == ITEM;
+    let empty = words[marks.end..selection.start].trim().is_empty()
+        && words[selection.end..end].trim().is_empty();
+    let parent = (empty && item)
+        .then(|| reading.parent_item(holder))
+        .flatten();
+    let rewrite: Rewrite = if empty {
+        let text = match parent {
+            Some(parent) => {
+                let at = reading.blocks[parent].start;
+                let lead = reading
+                    .marks(parent, &(line_start(words, at)..line_end(words, at)))?
+                    .lead;
+                let task = marks.task.as_ref().map_or("", |task| &words[task.clone()]);
+                format!("{lead}{task}")
             }
-            // Lines less indented than the item that are no item end its list.
-            None if above_indent < indent => break,
-            _ => {}
-        }
-    }
-    String::new()
-}
-
-/// Where a line's marks end for Ctrl+B and Ctrl+I: after its block marks and a heading's `#`
-/// marks; no mark goes before them.
-fn words_start(words: &str, blocks: &Blocks, start: usize) -> usize {
-    let end = line_end(words, start);
-    let at = start + marks_at(words, blocks, start).end;
-    let segment = blocks.segment(start);
-    let first = segment.text.start == start
-        && matches!(segment.kind, BlockKind::Heading(_) | BlockKind::Item);
-    let line = &words.as_bytes()[at..end];
-    let hashes = line.iter().take_while(|b| **b == b'#').count();
-    if first && (1..=6).contains(&hashes) && (hashes == line.len() || blank(line[hashes])) {
-        let blanks = line[hashes..].iter().take_while(|b| blank(**b)).count();
-        at + hashes + blanks
+            None => String::new(),
+        };
+        let caret = start + text.len();
+        (start..end, text, caret..caret)
     } else {
-        at
-    }
+        let text = format!("\n{}", marks.next(words));
+        let caret = selection.start + text.len();
+        (selection.clone(), text, caret..caret)
+    };
+    let mut new = words.to_owned();
+    new.replace_range(rewrite.0.clone(), &rewrite.1);
+    let after = Reading::of(&new);
+    let next_line = selection.start + 1;
+    // One item more, the same or one fewer: no words after the caret become items of their own.
+    let (was, now) = (reading.items(), after.items());
+    let agrees = match (empty, item, parent) {
+        (false, true, _) => {
+            now == was + 1 && after.list_grew(reading, reading.blocks[holder].parent?, next_line)
+        }
+        (false, false, _) => {
+            now == was
+                && after.same(reading, holder).is_some_and(|quote| {
+                    Reading::holds(&after.blocks[quote], &(next_line..next_line))
+                })
+        }
+        (true, true, Some(parent)) => {
+            now == was && after.list_grew(reading, reading.blocks[parent].parent?, start)
+        }
+        (true, true, None) => {
+            now + 1 == was
+                && !after
+                    .blocks
+                    .iter()
+                    .any(|b| b.kind == ITEM && line_start(&new, b.start) == start)
+        }
+        (true, false, _) => {
+            now == was
+                && after
+                    .same(reading, holder)
+                    .is_none_or(|quote| !Reading::holds(&after.blocks[quote], &(start..start)))
+        }
+    };
+    (agrees && after.shape_before(start) == reading.shape_before(start)).then_some(rewrite)
 }
 
 /// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection in one block (`toggle_marks`). The key acts
@@ -365,12 +568,12 @@ fn words_start(words: &str, blocks: &Blocks, start: usize) -> usize {
 /// always the words before: an edit that would change what a line is (a `*` taken from a line's
 /// start that leaves a list marker, a pair the parse reads as code or a comment) cannot be taken
 /// back so, and is refused.
-fn toggle(words: &str, blocks: &Blocks, selection: Range<usize>, mark: usize) -> Option<Rewrite> {
-    let (range, text, after) = toggle_marks(words, blocks, selection.clone(), mark)?;
+fn toggle(reading: &Reading, selection: Range<usize>, mark: usize) -> Option<Rewrite> {
+    let words = reading.words;
+    let (range, text, after) = toggle_marks(reading, selection.clone(), mark)?;
     let mut new = words.to_owned();
     new.replace_range(range.clone(), &text);
-    let new_blocks = Blocks::of(&new);
-    let (back_range, back_text, _) = toggle_marks(&new, &new_blocks, after.clone(), mark)?;
+    let (back_range, back_text, _) = toggle_marks(&Reading::of(&new), after.clone(), mark)?;
     let mut back = new.clone();
     back.replace_range(back_range, &back_text);
     if back != words {
@@ -380,38 +583,31 @@ fn toggle(words: &str, blocks: &Blocks, selection: Range<usize>, mark: usize) ->
 }
 
 /// Whether the caret at `at` is on a line of stars alone (after its quote marks), touching them.
-fn on_stars(words: &str, at: usize) -> bool {
-    star_line(words, at) && (words[..at].ends_with('*') || words[at..].starts_with('*'))
+fn on_stars(reading: &Reading, at: usize) -> bool {
+    let words = reading.words;
+    star_line(reading, at) && (words[..at].ends_with('*') || words[at..].starts_with('*'))
 }
 
 /// The marks' edit for `toggle` (`*` runs, see `wrapped`).
-fn toggle_marks(
-    words: &str,
-    blocks: &Blocks,
-    selection: Range<usize>,
-    mark: usize,
-) -> Option<Rewrite> {
-    let segment = blocks.segment(selection.start);
-    // A line of stars alone is a rule or an empty item to the parse, and the keys' own pairs
-    // make such lines (`****` on an empty line): with the caret on those stars, the key acts on
-    // them as anywhere.
-    let stars = selection.is_empty() && on_stars(words, selection.start);
-    let allowed = match segment.kind {
-        BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item => true,
-        BlockKind::Blank => selection.is_empty(),
-        BlockKind::Rule => stars,
-        BlockKind::Table | BlockKind::Code | BlockKind::Html | BlockKind::Managed => false,
-    };
-    if !allowed || selection.end > segment.text.end || blocks.verbatim(&selection) {
+fn toggle_marks(reading: &Reading, selection: Range<usize>, mark: usize) -> Option<Rewrite> {
+    let words = reading.words;
+    if reading.verbatim(&selection) {
         return None;
     }
     if selection.is_empty() {
-        return pair(words, blocks, selection.start, mark, stars);
+        // A line of stars alone is a rule or an empty item to the parse, and the keys' own
+        // pairs make such lines (`****` on an empty line): with the caret on those stars, the
+        // key acts on them as anywhere. Elsewhere on a rule it does nothing.
+        let stars = on_stars(reading, selection.start);
+        if !stars && reading.rule_on_line(selection.start) {
+            return None;
+        }
+        return pair(reading, selection.start, mark, stars);
     }
     // The words the marks go around: no blanks at their ends, and no line's marks.
     let (mut from, mut to) = (selection.start, selection.end);
     while from < to {
-        let marks = words_start(words, blocks, line_start(words, from));
+        let marks = reading.words_start(line_start(words, from));
         let next = words[from..].chars().next().filter(|c| c.is_whitespace());
         if from < marks {
             from = marks;
@@ -429,13 +625,21 @@ fn toggle_marks(
             .filter(|c| c.is_whitespace());
         if let Some(c) = last {
             to -= c.len_utf8();
-        } else if to <= words_start(words, blocks, start) && start < to {
+        } else if to <= reading.words_start(start) && start < to {
             to = start;
         } else {
             break;
         }
     }
     if from >= to {
+        return None;
+    }
+    // The words are in one paragraph, heading or list item's own text, as the parse reads it.
+    let block = reading.deepest(from)?;
+    let kind = reading.blocks[block].kind;
+    if reading.deepest(to - 1) != Some(block)
+        || !(kind == PARAGRAPH || kind == ITEM || matches!(kind, Kind::Tag(TagEnd::Heading(_))))
+    {
         return None;
     }
     // The `*` runs at each end: from the words outward and inward.
@@ -505,18 +709,26 @@ fn wrapped(run: usize, mark: usize) -> bool {
     run & mark != 0
 }
 
-/// Whether the line that holds byte `at` is stars and blanks alone (after its quote marks).
-fn star_line(words: &str, at: usize) -> bool {
-    let line = &words[line_start(words, at)..line_end(words, at)];
-    let rest = &line[marks(line, false).quote..];
-    rest.contains('*') && rest.bytes().all(|b| b == b'*' || blank(b))
+/// Whether the line that holds byte `at` is stars and blanks alone after its quote marks, or
+/// after all its marks (an item's words that are a rule).
+fn star_line(reading: &Reading, at: usize) -> bool {
+    let (words, start) = (reading.words, line_start(reading.words, at));
+    let end = line_end(words, at);
+    [true, false].into_iter().any(|quotes_only| {
+        let marks = reading
+            .line_marks(start, quotes_only)
+            .map_or(start, |(_, marks)| marks.end);
+        let rest = &words[marks.min(end)..end];
+        rest.contains('*') && rest.bytes().all(|b| b == b'*' || blank(b))
+    })
 }
 
 /// Ctrl+B or Ctrl+I with no selection: a pair of marks with the caret between them; with the
 /// caret between an empty pair, the pair goes. Not inside a line's marks, except with the caret
 /// on a line of stars alone (`stars`, see `toggle`).
-fn pair(words: &str, blocks: &Blocks, at: usize, mark: usize, stars: bool) -> Option<Rewrite> {
-    if !stars && at < words_start(words, blocks, line_start(words, at)) {
+fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<Rewrite> {
+    let words = reading.words;
+    if !stars && at < reading.words_start(line_start(words, at)) {
         return None;
     }
     let star = |at: usize| words.as_bytes().get(at) == Some(&b'*');
