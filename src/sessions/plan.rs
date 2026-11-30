@@ -1728,7 +1728,13 @@ impl Sessions {
                         note,
                         event: event.clone(),
                     }));
-                    self.caret_to_show = Some((note, draft.revision(), shown));
+                    let text = draft.body.as_str();
+                    let byte = text
+                        .char_indices()
+                        .nth(shown)
+                        .map_or(text.len(), |(byte, _)| byte);
+                    self.caret_to_show =
+                        draft.body.place_now(byte..byte).map(|place| (note, place));
                 }
                 if let Some(why) = refused {
                     rewards.fault = Some((
@@ -3229,7 +3235,9 @@ impl Sessions {
         };
         if let Err(fault) = result {
             let (failed, undo) = failed;
-            let what = if matches!(fault, ActFault::NotSaved(..)) {
+            // A write that is in the draft and waits for its save (an act's, or the note's own
+            // write: a tick) says so until a save writes it; never that it was not made.
+            let what = if matches!(fault, ActFault::NotSaved(..) | ActFault::KeptInDraft(_)) {
                 SceneFault::NotSaved
             } else {
                 let (cause, step) = kept::note_cause(&fault, undo);
@@ -5405,17 +5413,16 @@ mod tests {
             "the note beside the plan is asked to show the block's last line: {shown:?}"
         );
         // B: another fight's rewards. A's Undo stays. B's jump waits for the editor. The act's
-        // write has its own Undo, so the editor's history ends there (a new generation).
-        let generation = page.draft.as_ref().map(|draft| draft.body.generation());
+        // write has its own Undo, so the note's typing history ends there.
         page.do_rewards_act(
             (RewardsAct::Add(b.clone(), shrine.id), None),
             &mut book,
             &plan,
         );
-        assert_ne!(
-            page.draft.as_ref().map(|draft| draft.body.generation()),
-            generation,
-            "the rewards write ends the editor's history"
+        assert_eq!(
+            page.draft.as_ref().map(|draft| draft.body.steps()),
+            Some((0, 0)),
+            "the rewards write ends the note's typing history"
         );
         let with_both = with_a.replace(&block_a, &format!("{block_a}{block_b}"));
         assert_eq!(read(), with_both);
@@ -5449,7 +5456,7 @@ mod tests {
         // (The note has its fresh line under What happened first, so the second request
         // changes no words: only the request itself can end the jump.)
         page.focus_notes = true;
-        let _ = page.gv_take_focus(false);
+        let _ = page.gv_take_focus();
         page.do_rewards_act(
             (RewardsAct::Add(a.clone(), bridge.id), None),
             &mut book,
@@ -5457,7 +5464,7 @@ mod tests {
         );
         let revision = page.draft.as_ref().map(Draft::revision);
         page.focus_notes = true;
-        let _ = page.gv_take_focus(false);
+        let _ = page.gv_take_focus();
         assert_eq!(
             page.draft.as_ref().map(Draft::revision),
             revision,
@@ -5471,8 +5478,11 @@ mod tests {
         // The jump is the page's note editor's: the Notes panel never takes it, and the panel
         // coming back, the DM opening the notes, or Read and Write each end it.
         let pending = |page: &mut Sessions| {
-            let revision = page.draft.as_ref().map_or(0, Draft::revision);
-            page.caret_to_show = Some((note.id, revision, 10));
+            page.caret_to_show = page
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.body.place_now(10..10))
+                .map(|place| (note.id, place));
         };
         pending(&mut page);
         assert_eq!(

@@ -4600,10 +4600,10 @@ mod tests {
             saved,
             "X3: no save before its time"
         );
-        let drawn = texts.view(&campaign, item, Place::World).unwrap();
-        assert_eq!(
-            drawn.load, view.load,
-            "X3: the editor keeps its typing history"
+        assert!(
+            texts.step(campaign.id, hob, Place::World, true)
+                && texts.words(campaign.id, hob).as_deref() == Some(view.words.as_ref()),
+            "X3: the note keeps its typing history"
         );
         // X2: a file that ends at its title or at its closing fence, with no last line break:
         // the first typed words start their own line, and the file opens again as the same

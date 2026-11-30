@@ -7,15 +7,19 @@
 //! - [`Note::program`]: a write of the program's (words from the caller, a placed caret). The text
 //!   area's words go to the model first (while the input method has marked text, the words
 //!   around it); then the write runs and wins over the marked text.
-//! - [`Note::read`]: the model, to read. A caller's words and selection come from it in one
-//!   value ([`NoteRead`]), never from the text area.
+//! - [`Note::read`]: the model, to read. A caller's words and selection come from it, never from
+//!   the text area.
 //!
 //! So the model never lags the text area at a move or a write, and the text area is written only
 //! after the model took what it held (`sync` can never overwrite words it has not seen). One
 //! function sets the text area's words, and it sets their styles with them ([`Note::show_text`]).
-use super::{NoteRead, NoteState, OnChange};
+//!
+//! Each of the DM's edits the model hands over waits here ([`Note::take_edits`]) for the draft,
+//! which owns the words: `NoteState::flush` sends it, in order, before anything else reads them.
+use super::NoteState;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
 use gpui_component::input::TextareaState;
+use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::{NoteModel, Revision, Seat, Selection, Taken, ViewSelection};
 use std::rc::Rc;
 
@@ -65,9 +69,8 @@ pub(super) struct Note {
     words: SharedString,
     /// The selection changed: the next layout brings the caret's line into view.
     reveal: bool,
-    on_change: Option<OnChange>,
-    /// The caller will hear of the DM's edit after this update (one call for several edits).
-    change_pending: bool,
+    /// The DM's edits the model handed over, oldest first, not yet sent to the draft.
+    edits: Vec<Edit>,
 }
 
 impl Note {
@@ -82,8 +85,7 @@ impl Note {
             rules: Rc::default(),
             words: SharedString::default(),
             reveal: false,
-            on_change: None,
-            change_pending: false,
+            edits: Vec::new(),
         }
     }
 
@@ -92,16 +94,19 @@ impl Note {
         &self.model
     }
 
-    /// The words and the selection, from one revision of the model (at rest, the caret at 0).
-    pub(super) fn now(&self) -> NoteRead {
-        let selection = self.model.selection().unwrap_or_default();
-        NoteRead {
-            words: self.words.clone(),
-            selection: selection.range(),
-            reversed: selection.reversed(),
-            revision: self.model.revision(),
-            load: self.model.load(),
-        }
+    /// The DM's edits not yet sent to the draft, oldest first; they leave here.
+    pub(super) fn take_edits(&mut self) -> Vec<Edit> {
+        std::mem::take(&mut self.edits)
+    }
+
+    /// Whether an edit waits for the draft.
+    pub(super) fn has_edits(&self) -> bool {
+        !self.edits.is_empty()
+    }
+
+    /// An edit a move of the DM's made on the model (a task box): it waits for the draft.
+    pub(super) fn edited(&mut self, edit: Edit) {
+        self.edits.push(edit);
     }
 
     pub(super) fn input(&self) -> &Entity<TextareaState> {
@@ -128,10 +133,6 @@ impl Note {
 
     pub(super) fn revealed(&mut self) {
         self.reveal = false;
-    }
-
-    pub(super) fn set_on_change(&mut self, on_change: Option<OnChange>) {
-        self.on_change = on_change;
     }
 
     /// Whether the input method has marked text in the text area (a composition).
@@ -164,10 +165,10 @@ impl Note {
                 .update(cx, |input, cx| input.unmark_text(window, cx));
         }
         let before = (self.model.revision(), self.model.selection());
-        self.take_view(window, cx);
+        self.take_view(cx);
         self.model.settle();
         let result = act(&mut self.model, window, cx);
-        self.after(before, true, window, cx);
+        self.after(before, window, cx);
         result
     }
 
@@ -183,12 +184,24 @@ impl Note {
         if self.composing(window, cx) {
             self.take_unmarked(window, cx);
         } else {
-            self.take_view(window, cx);
+            self.take_view(cx);
         }
         self.model.settle();
         let result = act(&mut self.model);
-        self.after(before, false, window, cx);
+        self.after(before, window, cx);
         result
+    }
+
+    /// The text area's words go to the model (while the input method has marked text, the
+    /// words around it), and nothing more: no move, no write to the text area. A changed text
+    /// is the DM's edit, which waits for the draft (`edits`).
+    pub(super) fn take_only(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
+        not_painting();
+        if self.composing(window, cx) {
+            self.take_unmarked(window, cx);
+        } else {
+            self.take_view(cx);
+        }
     }
 
     /// After a move or a write: the Reader's copy follows the words, the caret comes into view,
@@ -196,41 +209,18 @@ impl Note {
     fn after(
         &mut self,
         (revision, selection): (Revision, Option<Selection>),
-        dm: bool,
         window: &mut Window,
         cx: &mut Context<NoteState>,
     ) {
         if self.model.revision() != revision && self.words.as_ref() != self.model.source() {
             self.words = SharedString::from(self.model.source().to_owned());
             cx.notify();
-            if dm {
-                self.changed(window, cx);
-            }
         }
         if self.model.selection() != selection {
             self.reveal = true;
             cx.notify();
         }
         self.sync(window, cx);
-    }
-
-    /// The DM changed the words: the caller hears of it after this update, with the words and
-    /// the selection of one read then (its handler may read the handle).
-    fn changed(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
-        if self.change_pending || self.on_change.is_none() {
-            return;
-        }
-        self.change_pending = true;
-        let state = cx.entity();
-        window.defer(cx, move |window, cx| {
-            let (read, on_change) = state.update(cx, |state, _| {
-                state.note.change_pending = false;
-                (state.note.now(), state.note.on_change.clone())
-            });
-            if let Some(on_change) = on_change {
-                on_change(&read, window, cx);
-            }
-        });
     }
 
     /// The text area's words and selection.
@@ -243,25 +233,20 @@ impl Note {
     }
 
     /// The one path that reads the text area: its words and selection go to the model, which
-    /// does nothing when they are what it holds. A changed text is the DM's edit.
-    fn take_view(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
+    /// does nothing when they are what it holds. A changed text is the DM's edit, which waits
+    /// for the draft (`edits`).
+    fn take_view(&mut self, cx: &mut Context<NoteState>) {
         let (text, selection) = self.view_of(cx);
-        self.take_text(&text, selection, window, cx);
+        self.take_text(&text, selection, cx);
     }
 
-    fn take_text(
-        &mut self,
-        text: &str,
-        selection: ViewSelection,
-        window: &mut Window,
-        cx: &mut Context<NoteState>,
-    ) {
-        if self.model.take_view(text, selection) == Taken::Edited {
+    fn take_text(&mut self, text: &str, selection: ViewSelection, cx: &mut Context<NoteState>) {
+        if let Taken::Edited(edit) = self.model.take_view(text, selection) {
             // The text area holds the model's words now; their styles follow in `sync`.
             self.seated = self.model.seat().map(|seat| (seat, self.model.revision()));
             self.words = SharedString::from(self.model.source().to_owned());
             cx.notify();
-            self.changed(window, cx);
+            self.edits.push(edit);
         }
     }
 
@@ -273,7 +258,7 @@ impl Note {
             .update(cx, |input, cx| input.marked_text_range(window, cx));
         let (text, selection) = self.view_of(cx);
         let Some(marked) = marked else {
-            return self.take_text(&text, selection, window, cx);
+            return self.take_text(&text, selection, cx);
         };
         let bytes = |unit: usize| byte_of_unit(&text, unit);
         let (start, end) = (bytes(marked.start), bytes(marked.end));
@@ -290,7 +275,7 @@ impl Note {
         let range = selection.range();
         let selection =
             ViewSelection::of(place(range.start)..place(range.end), selection.reversed());
-        self.take_text(&around, selection, window, cx);
+        self.take_text(&around, selection, cx);
     }
 
     /// The one path that writes the text area: what the model says it must show, written only

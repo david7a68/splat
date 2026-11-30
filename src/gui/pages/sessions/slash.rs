@@ -11,6 +11,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     Styled, Window, div, px,
 };
+use splat_content_ui::note_editor::history::{Edit, Place, Snapshot};
 use splat_content_ui::note_editor::slice;
 use std::ops::Range;
 use theme::{L, M, RADIUS_LAYER, S, Type, XS, colors};
@@ -20,14 +21,15 @@ use uuid::Uuid;
 const MENU_WIDTH: gpui::Pixels = px(320.0);
 
 /// An open `/` menu: whose note, its place in the note, and its stage. The place is a kept
-/// range of the editor (`kit::Kept`): the `/` and the command's letters while the menu lists
-/// commands, the place the result goes after. It reads back only while the note's words are the
-/// ones it was kept from; any other change (a program write, a reload, another session) closes
-/// the menu, and changes no word.
+/// range of the draft's words (`Place`, bytes of the whole note): the `/` and the command's
+/// letters while the menu lists commands, the place the result goes after. It reads back only
+/// while the draft's words are the revision it was kept at, and it is read against the draft
+/// right before any word changes or anything is saved; any other change (a program write, a
+/// reload, another session) closes the menu, and changes no word.
 pub(super) struct Open {
     pub(super) session: Option<Uuid>,
     pub(super) in_panel: bool,
-    place: kit::Kept,
+    place: Place,
     stage: Stage,
 }
 
@@ -54,57 +56,72 @@ fn chars_before(words: &str, byte: usize) -> usize {
         .count()
 }
 
-/// The DM's edit of the note: open the menu on a new `/` at a word's start; follow the letters
-/// typed after it while the menu lists commands.
-pub(super) fn follow(root: &mut SplatRoot, in_panel: bool, before: &str, read: &kit::NoteRead) {
+/// The DM's edit of the note, which the draft took (`now` is the draft after it): open the menu
+/// on a new `/` at a word's start; follow the letters typed after it while the menu lists
+/// commands. Positions are bytes of the whole note, kept against the draft.
+pub(super) fn follow(root: &mut SplatRoot, in_panel: bool, edit: &Edit, now: &Snapshot) {
     let session = root.app.sessions.gv_selected();
-    let (words, caret) = (read.words.as_ref(), read.caret());
-    let state = &mut root.pages.sessions.note;
-    match &mut state.slash {
+    let words: &str = &now.words;
+    let caret = edit.after.head.get();
+    let keep = |root: &SplatRoot, range: Range<usize>| {
+        root.app.sessions.gv_note_place(now.revision, range)
+    };
+    match &root.pages.sessions.note.slash {
         Some(open) if open.session == session && open.in_panel == in_panel => {
-            if let Stage::Menu { highlight, .. } = &mut open.stage {
+            if let Stage::Menu { .. } = open.stage {
                 // The DM's own typing moves the words on purpose: the place is kept again from
-                // this read, the `/` before the caret and the letters after it.
+                // the draft now, the `/` before the caret and the letters after it.
                 let slash = slice(words, 0..caret).rfind('/');
                 let typed = slash.map(|at| &words[at + 1..caret]);
-                match typed.and_then(rules::commands) {
-                    Some(found) => {
+                let found = typed.and_then(rules::commands);
+                let place = slash.and_then(|at| keep(root, at..caret));
+                let state = &mut root.pages.sessions.note;
+                match (found, place, &mut state.slash) {
+                    (
+                        Some(found),
+                        Some(place),
+                        Some(Open {
+                            stage: Stage::Menu { highlight, .. },
+                            place: kept,
+                            ..
+                        }),
+                    ) => {
                         *highlight = (*highlight).min(found.len() - 1);
-                        open.place = read.keep(slash.unwrap_or_default()..caret);
+                        *kept = place;
                     }
-                    None => state.slash = None,
+                    _ => state.slash = None,
                 }
             }
         }
         _ => {
-            state.slash = None;
-            let typed_one = words.chars().count() == before.chars().count() + 1;
+            root.pages.sessions.note.slash = None;
+            let typed_one = edit.old.is_empty() && edit.new.chars().count() == 1;
             if typed_one && rules::opens_at(words, chars_before(words, caret)) {
                 let at = slice(words, 0..caret)
                     .char_indices()
                     .next_back()
                     .map_or(0, |(at, _)| at);
-                state.slash = Some(Open {
-                    session,
-                    in_panel,
-                    place: read.keep(at..caret),
-                    stage: Stage::Menu {
-                        highlight: 0,
-                        moved: false,
-                    },
-                });
+                if let Some(place) = keep(root, at..caret) {
+                    root.pages.sessions.note.slash = Some(Open {
+                        session,
+                        in_panel,
+                        place,
+                        stage: Stage::Menu {
+                            highlight: 0,
+                            moved: false,
+                        },
+                    });
+                }
             }
         }
     }
 }
 
-/// The open menu's place now, with the words and the caret of one read of the editor; `None`
-/// when the words changed since it was kept (then the menu closes).
-fn place(root: &SplatRoot, cx: &gpui::App) -> Option<(Range<usize>, kit::NoteRead)> {
+/// The open menu's place now (bytes of the whole note), with the draft's words; `None` when the
+/// words changed since it was kept (then the menu closes).
+fn place(root: &SplatRoot, _cx: &gpui::App) -> Option<(Range<usize>, Snapshot)> {
     let open = root.pages.sessions.note.slash.as_ref()?;
-    let handle = note::handle(root, open.in_panel)?;
-    let range = handle.kept(&open.place, cx)?;
-    Some((range, handle.read(cx)))
+    root.app.sessions.gv_note_place_read(&open.place)
 }
 
 /// Up, Down, Enter and Escape reach the open menu before any key binding (the editor's own,
@@ -169,7 +186,7 @@ fn keys(
     match key {
         "escape" => {
             let in_menu = matches!(open.stage, Stage::Menu { .. });
-            let at = place(root, cx).map(|(range, read)| chars_before(&read.words, range.start));
+            let at = place(root, cx).map(|(range, _)| range.start);
             root.pages.sessions.note.slash = None;
             if !in_menu && let Some(at) = at {
                 note::place_caret(root, in_panel, at, window, cx);
@@ -235,28 +252,34 @@ fn step(highlight: usize, key: &str) -> usize {
     }
 }
 
-/// The command's letters after the `/`, the bytes of the `/` and the letters, and the note's
-/// words, from one read of the editor at the menu's kept place; `None` when that place went or
+/// The command's letters after the `/`, the bytes of the `/` and the letters (of the whole
+/// note), and the note's words, from the draft at the menu's kept place and the editor's caret
+/// of the same revision; `None` when that place went, the caret is of other words, or the place
 /// no longer starts with `/`.
-fn typed(root: &SplatRoot, cx: &gpui::App) -> Option<(String, Range<usize>, String)> {
-    let (range, read) = place(root, cx)?;
-    let words = read.words.to_string();
-    let caret = read.caret().max(range.start + 1);
+fn typed(root: &SplatRoot, cx: &gpui::App) -> Option<(String, Range<usize>, Snapshot)> {
+    let (range, now) = place(root, cx)?;
+    let open = root.pages.sessions.note.slash.as_ref()?;
+    let (revision, caret) = note::handle(root, open.in_panel)?.read(cx).whole_caret()?;
+    if revision != now.revision {
+        return None;
+    }
+    let words: &str = &now.words;
+    let caret = caret.max(range.start + 1);
     if !words[range.start..].starts_with('/') || caret > words.len() {
         return None;
     }
-    let letters = slice(&words, range.start + 1..caret).to_owned();
-    Some((letters, range.start..caret, words))
+    let letters = slice(words, range.start + 1..caret).to_owned();
+    Some((letters, range.start..caret, now))
 }
 
 /// The open menu's words, as `typed` reads them (tests).
 #[cfg(test)]
 pub(super) fn menu_words(root: &SplatRoot, cx: &gpui::App) -> Option<String> {
-    typed(root, cx).map(|(_, _, words)| words)
+    typed(root, cx).map(|(_, _, now)| now.words.to_string())
 }
 
 /// A command chosen: its letters leave the note, and its stage opens.
-fn choose_command(
+pub(super) fn choose_command(
     root: &mut SplatRoot,
     in_panel: bool,
     highlight: usize,
@@ -275,24 +298,26 @@ fn choose_command(
         return;
     };
     let search = command.search;
-    // The command's words go; its link takes their place later.
-    let mut now = words.clone();
+    // The command's words go (read against the draft just now); its link takes their place
+    // later.
+    let mut now = words.words.to_string();
     now.replace_range(range.clone(), "");
-    root.app.sessions.gv_note_edited(in_panel, &now);
-    note::show(
-        root,
-        in_panel,
-        &now,
-        chars_before(&now, range.start),
-        window,
-        cx,
-    );
-    // The result goes where the command was: a place kept from the read after this write.
-    let Some(read) = note::editor_read(root, in_panel, cx) else {
+    root.app.sessions.gv_note_own(now, range.start);
+    note::show(root, in_panel, window, cx);
+    // The result goes where the command was: a place kept from the draft after this write.
+    let place = root
+        .app
+        .sessions
+        .gv_note_snapshot(in_panel)
+        .and_then(|(now, _)| {
+            root.app
+                .sessions
+                .gv_note_place(now.revision, range.start..range.start)
+        });
+    let Some(place) = place else {
         root.pages.sessions.note.slash = None;
         return;
     };
-    let place = read.keep(range.start..range.start);
     let stage = if search {
         Stage::Search {
             query: String::new(),
@@ -357,6 +382,13 @@ fn save_npc(
         return;
     };
     let npc = npc.clone();
+    // The place the link goes, read against the draft right before the NPC is saved: a stale
+    // one closes the menu, and nothing is saved.
+    if place(root, cx).is_none() {
+        root.pages.sessions.note.slash = None;
+        cx.notify();
+        return;
+    }
     match root.app.sessions.gv_save_npc(&npc, index.as_deref()) {
         Ok(link) => insert_link(root, in_panel, &link, window, cx),
         Err(problem) => {
@@ -382,16 +414,16 @@ fn insert_link(
     // closes and no word changes.
     let place = place(root, cx);
     root.pages.sessions.note.slash = None;
-    let Some((range, read)) = place else {
+    let Some((range, now)) = place else {
         cx.notify();
         return;
     };
-    let words = read.words.to_string();
-    let mut now = words.clone();
-    now.insert_str(range.start, link);
-    root.app.sessions.gv_note_edited(in_panel, &now);
-    let at = chars_before(&now, range.start) + link.chars().count();
-    note::show(root, in_panel, &now, at, window, cx);
+    let mut words = now.words.to_string();
+    words.insert_str(range.start, link);
+    root.app
+        .sessions
+        .gv_note_own(words, range.start + link.len());
+    note::show(root, in_panel, window, cx);
 }
 
 fn id(words: impl std::fmt::Display) -> ElementId {
@@ -587,9 +619,7 @@ pub(super) fn render(
                                 kit::Button::quiet("slash-npc-discard", "Discard")
                                     .density(theme::Density::Read)
                                     .on_click(cx.listener(move |root, _, window, cx| {
-                                        let at = place(root, cx).map(|(range, read)| {
-                                            chars_before(&read.words, range.start)
-                                        });
+                                        let at = place(root, cx).map(|(range, _)| range.start);
                                         root.pages.sessions.note.slash = None;
                                         if let Some(at) = at {
                                             note::place_caret(root, in_panel, at, window, cx);

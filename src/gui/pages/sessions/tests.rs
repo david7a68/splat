@@ -39,7 +39,7 @@ fn note_words(shell: &mut Shell) -> String {
 /// The open note's words, as the DM's edit in the editor would leave them.
 fn set_note(shell: &mut Shell, words: &str) {
     shell.update(|root, _, cx| {
-        root.app.sessions.gv_note_edited(false, words);
+        root.app.sessions.gv_note_set(words);
         cx.notify();
     });
 }
@@ -1494,6 +1494,11 @@ fn plan_scene_add_and_tick() {
     shell.click("Try to save again");
     let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
     assert_eq!(read(), ticked, "the save holds the tick");
+    assert!(
+        !shown(&mut shell, "was not ticked"),
+        "a saved tick still shows a refusal: {:?}",
+        shell.texts()
+    );
     // Unsaved typed words and a changed file: the act changes nothing and says why.
     let typed = format!("{}Words being typed.\n", note_words(&mut shell));
     set_note(&mut shell, &typed);
@@ -1580,9 +1585,25 @@ fn notes_panel_beside_another_page() {
     let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
+    // D1: words typed on the page are a step of the note's one history: Ctrl+Z in the panel
+    // takes them back (after the panel's own fresh line, when opening it added one).
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text(" Typed on the page.");
+    assert!(note_words(&mut shell).contains(" Typed on the page."));
     shell.click("Timeline");
     shell.press("ctrl-j");
     assert!(shell.read(|root| root.app.sessions.notes_open));
+    let mut undone = 0;
+    while note_words(&mut shell).contains(" Typed on the page.") && undone < 3 {
+        shell.press("ctrl-z");
+        undone += 1;
+    }
+    assert!(
+        !note_words(&mut shell).contains(" Typed on the page."),
+        "Ctrl+Z in the panel steps the history the page's typing made: {:?}",
+        note_words(&mut shell)
+    );
     let slice =
         shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
     assert!(
@@ -1598,6 +1619,20 @@ fn notes_panel_beside_another_page() {
     assert!(
         slice.contains("Stray words"),
         "words typed on nothing go in the note: {slice:?}"
+    );
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        let at = note.read(cx).words.find("Stray words").unwrap();
+        note.set_caret(at, window, cx);
+        window.focus(&root.focus, cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Fir\r\nAsh".into()));
+    });
+    shell.press("ctrl-v");
+    shell.type_text("Q");
+    assert!(
+        note_words(&mut shell).contains("Fir\nAshQStray words"),
+        "the next letter belongs at the end of the pasted words: {:?}",
+        note_words(&mut shell)
     );
     // The note's own write (here the page's words) keeps the panel's typing history: Ctrl+Z
     // still takes something back.
@@ -1676,17 +1711,20 @@ fn notes_panel_beside_another_page() {
         undone.push(panel(&mut shell));
     }
     shell.update(|root, _, _| root.app.sessions.flush());
-    // Opening Notes puts the caret on a fresh line (the panel's own edit, which Ctrl+Z may take
-    // back); no Ctrl+Z reaches past the reload.
-    let kept = |words: &str| {
-        words.contains(" Before the reload.")
-            && words.contains("Outside words.")
-            && words.contains("A second summary.")
-    };
+    // Opening Notes puts the caret on a fresh line, and the summary went in while Notes was
+    // hidden: both are the app's own writes, steps of the note's one typing history whichever
+    // view is drawn, so Ctrl+Z in Notes takes them back. No Ctrl+Z reaches past the reload.
+    let kept =
+        |words: &str| words.contains(" Before the reload.") && words.contains("Outside words.");
     assert!(
         undone.iter().all(|words| kept(words)) && kept(&file()),
-        "n0-panel-reload: Ctrl+Z in Notes takes out neither the outside words, the summary, nor \
-         what was typed before the reload: {reloaded:?} then {undone:?}, saved {:?}",
+        "n0-panel-reload: Ctrl+Z in Notes takes out neither the outside words nor what was \
+         typed before the reload: {reloaded:?} then {undone:?}, saved {:?}",
+        file()
+    );
+    assert!(
+        !file().contains("A second summary."),
+        "the summary, an own write while Notes was hidden, is a step of the note's history: {:?}",
         file()
     );
     // The DM selects "bell" in the panel. Lookup covers the notes, and the program writes
@@ -2040,10 +2078,19 @@ fn slash_menu_in_the_note() {
         let file = std::fs::read_to_string(&path).unwrap();
         assert!(file.contains("Beacon /"));
         std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
-        shell.update(|root, _, cx| {
+        shell.update(|root, window, cx| {
             root.app.sessions.check_disk_now();
+            root.frame_logic(window, cx);
+            assert_eq!(root.app.sessions.gv_note_words(false).unwrap(), "Beacon Q");
+            // The click from the frame still on screen, before the next render.
+            super::slash::choose_command(root, false, 0, window, cx);
             cx.notify();
         });
+        shell.press("ctrl-s");
+        assert!(
+            std::fs::read_to_string(&path).unwrap().contains("Beacon Q"),
+            "the menu saved the old frame over a reload"
+        );
         assert_eq!(note_words(&mut shell), "Beacon Q");
         if shell.bounds("Generate NPC").is_some() {
             shell.click("Generate NPC");
@@ -2054,7 +2101,9 @@ fn slash_menu_in_the_note() {
             "a stale slash command removed the synced Q"
         );
     }
-    // T5: the menu reads the words the editor shows, also while the draft changed before a paint.
+    // T5: the menu's place is the draft's: a write of the draft before a paint (the app's own
+    // summary) ends it, the menu reads nothing, and a press on a command still on screen changes
+    // no word.
     {
         shell.click("Session");
         new_session(&mut shell, "East of the moss gate");
@@ -2062,17 +2111,25 @@ fn slash_menu_in_the_note() {
         shell.press("ctrl-end");
         shell.type_text("Birch /");
         assert!(shell.bounds("Generate NPC").is_some());
-        shell.update(|root, _, cx| {
-            let shown = super::note::editor_read(root, false, cx).unwrap().words;
+        assert!(
+            shell
+                .update(|root, _, cx| super::slash::menu_words(root, cx))
+                .is_some_and(|words| words.ends_with("Birch /")),
+            "the menu reads the draft's words at its place"
+        );
+        shell.update(|root, window, cx| {
             assert!(root.app.sessions.simulate_add_to_note("New reading."));
-            assert_ne!(
-                root.app.sessions.gv_note_words(false).unwrap(),
-                shown.to_string()
-            );
+            let written = root.app.sessions.gv_note_words(false).unwrap();
             assert_eq!(
-                super::slash::menu_words(root, cx).unwrap_or_default(),
-                shown.to_string(),
-                "slash reads the words displayed at the caret"
+                super::slash::menu_words(root, cx),
+                None,
+                "a write of the draft ends the menu's place"
+            );
+            super::slash::choose_command(root, false, 0, window, cx);
+            assert_eq!(
+                root.app.sessions.gv_note_words(false).unwrap(),
+                written,
+                "a stale place changes no word"
             );
             cx.notify();
         });
@@ -2367,6 +2424,41 @@ fn travel_checks_in_the_plan() {
             shell.read(|root| root.app.lookup.open),
             "panel link resolves against its session note"
         );
+        close(&mut shell);
+        assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        let at = shell.update(|root, window, cx| {
+            let note = super::note::handle(root, true).unwrap();
+            let at = note.read(cx).words.find("alder trail").unwrap() + 2;
+            note.set_caret(at, window, cx);
+            note.focus(window, cx);
+            at
+        });
+        let target = shell
+            .update(|root, _, cx| super::note::handle(root, true).unwrap().bounds_at(at, cx))
+            .unwrap();
+        shell.click_at_with(
+            target.center(),
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            shell.read(|root| root.app.lookup.open),
+            "Ctrl+click follows the panel source link"
+        );
+        close(&mut shell);
+        shell.update(|root, window, cx| {
+            let note = super::note::handle(root, true).unwrap();
+            note.set_caret(0, window, cx);
+            note.focus(window, cx);
+        });
+        assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        assert!(
+            shell
+                .update(|root, _, cx| super::note::handle(root, true).unwrap().drawn_point(at, cx))
+                .is_some()
+        );
     }
 }
 
@@ -2474,6 +2566,24 @@ fn plan_fight_picker_search() {
         note_words(&mut shell),
         before_typing,
         "and then the typing before it"
+    );
+    shell.click("Read");
+    shell.click("id:plan-add-fight-button");
+    shell.click("Plan Bridge Ambush");
+    let first = note_words(&mut shell);
+    shell.click("id:plan-add-fight-button");
+    shell.type_text("fight 8");
+    shell.click("Plan Fight 8");
+    let second = note_words(&mut shell);
+    assert_ne!(first, second);
+    shell.click("Write");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        first,
+        "Undo of Fight 8 keeps the prior pick"
     );
 }
 

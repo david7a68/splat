@@ -86,15 +86,6 @@ pub enum Place {
     Lookup,
 }
 
-impl Place {
-    fn at(self) -> usize {
-        match self {
-            Place::World => 0,
-            Place::Lookup => 1,
-        }
-    }
-}
-
 /// Where a text stands, for its editor (one value: the editor, the conflict view or the waiting
 /// notice draws from it).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,9 +104,11 @@ pub enum TextState {
 /// What one frame draws of a text.
 #[derive(Clone, Debug)]
 pub struct TextView {
+    /// The draft's words, their revision and the log that leads to them: what an editor follows
+    /// (`NoteEditor::new`). One note, one history, in World and in Lookup alike.
+    pub snapshot: crate::note_editor::history::Snapshot,
+    /// The words (`snapshot.words`).
     pub words: Arc<str>,
-    /// The words' load for this place (`NoteEditor::load`).
-    pub load: u64,
     pub state: TextState,
 }
 
@@ -126,11 +119,6 @@ struct Text {
     id: Uuid,
     /// The file, relative to the campaign's folder. It follows the index (a move in Obsidian).
     relative: String,
-    /// The words, shared with the editors; made again only when the words change.
-    words: Arc<str>,
-    /// Each place's load (`Place`), and the body's generation they were set from.
-    loads: [u64; 2],
-    generation: u64,
     /// The words `Reload and lose my draft` dropped, and the file's text then, for `Undo reload`
     /// until the next edit.
     dropped: Option<(String, Option<String>)>,
@@ -153,34 +141,17 @@ impl Text {
             name: item.entry.name.clone(),
         };
         let draft = FileDraft::of_text(&campaign.path.join(&item.entry.path), file, text);
-        let generation = draft.body.generation();
         Ok(Self {
-            words: Arc::from(draft.body.as_str()),
             draft,
             campaign: campaign.id,
             id: item.entry.id,
             relative: item.entry.path.clone(),
-            loads: [generation; 2],
-            generation,
             dropped: None,
             drawn_in: 0,
             writing_in: 0,
             stale: false,
             place: Place::World,
         })
-    }
-
-    /// After any write to the words: the shared words follow, and a new generation (an act, a
-    /// load) is every place's new load.
-    fn changed(&mut self) {
-        if self.words.as_ref() != self.draft.body.as_str() {
-            self.words = Arc::from(self.draft.body.as_str());
-        }
-        let generation = self.draft.body.generation();
-        if generation != self.generation {
-            self.generation = generation;
-            self.loads = [generation; 2];
-        }
     }
 
     fn state(&self) -> TextState {
@@ -263,7 +234,6 @@ impl Text {
                 Refused::Missing => format!("{} is gone from its folder.", self.relative),
                 Refused::OtherNote => format!("{} now holds another note.", self.relative),
             })?;
-        self.changed();
         let before_head = self.draft.prefix.clone();
         let whole = self.draft.text();
         let after = patch(&whole)?;
@@ -293,7 +263,6 @@ impl Text {
         self.draft.save();
         if self.draft.state == DraftState::Saved {
             self.dropped = None;
-            self.changed();
             return Ok(Written {
                 before: self.draft.file.join(&before_head, act.before()),
                 after: self.draft.text(),
@@ -309,7 +278,6 @@ impl Text {
         self.draft.file.name = old_name;
         self.draft.state = state;
         self.draft.last_edit = last_edit;
-        self.changed();
         Err(failed)
     }
 }
@@ -434,16 +402,69 @@ impl Texts {
         text.drawn_in = draw;
         // The index sees the note again: a draft whose file went looks at it now.
         text.recheck();
-        text.changed();
+        let snapshot = text.draft.body.snapshot();
         Ok(TextView {
-            words: text.words.clone(),
-            load: text.loads[place.at()],
+            words: snapshot.words.clone(),
+            snapshot,
             state: text.state(),
         })
     }
 
-    /// The DM's typing at `place`: the words' own write (Ctrl+Z takes it back). The other place's
-    /// editor takes it as a new load, so its own history ends.
+    /// The DM's edit in an editor at `place`, made against the words at `base`: the draft's
+    /// one typing history takes it (`NoteBody::edit`, never refused; an edit from older words
+    /// is carried). Every view of the note follows the logged change.
+    pub fn edit(
+        &self,
+        campaign: Uuid,
+        id: Uuid,
+        place: Place,
+        base: crate::note_editor::history::BodyRevision,
+        edit: crate::note_editor::history::Edit,
+    ) -> Option<crate::note_editor::history::Applied> {
+        let mut store = self.store.borrow_mut();
+        let text = store.find(campaign, id)?;
+        let applied = text.draft.body.edit(base, edit);
+        text.draft.edited();
+        text.dropped = None;
+        text.place = place;
+        Some(applied)
+    }
+
+    /// Ctrl+Z (`back`) or Ctrl+Y in an editor of the note: a step of the note's one history,
+    /// whichever view the DM is in. True when it stepped.
+    pub fn step(&self, campaign: Uuid, id: Uuid, place: Place, back: bool) -> bool {
+        let mut store = self.store.borrow_mut();
+        let Some(text) = store.find(campaign, id) else {
+            return false;
+        };
+        let stepped = if back {
+            text.draft.body.undo()
+        } else {
+            text.draft.body.redo()
+        };
+        if stepped.is_none() {
+            return false;
+        }
+        text.draft.edited();
+        text.dropped = None;
+        text.place = place;
+        true
+    }
+
+    /// The draft's words of the note now, for its editor (`OnEdit`'s and `OnStep`'s answer).
+    pub fn snapshot(
+        &self,
+        campaign: Uuid,
+        id: Uuid,
+    ) -> Option<crate::note_editor::history::Snapshot> {
+        self.store
+            .borrow_mut()
+            .find(campaign, id)
+            .map(|text| text.draft.body.snapshot())
+    }
+
+    /// The app's own write of the whole words at `place` (a test's typing): one step of the
+    /// note's one history (`NoteBody::own_words`).
     pub fn edited(&self, campaign: Uuid, id: Uuid, place: Place, words: &str) {
         let mut store = self.store.borrow_mut();
         let Some(text) = store.find(campaign, id) else {
@@ -452,13 +473,10 @@ impl Texts {
         if text.draft.body.same_words(words) {
             return;
         }
-        let _ = text.draft.body.own(|body| body.replace(words.to_owned()));
+        let _ = text.draft.body.own_words(words.to_owned(), None);
         text.draft.edited();
         text.dropped = None;
         text.place = place;
-        text.changed();
-        let other = 1 - place.at();
-        text.loads[other] = crate::note_draft::body::fresh_generation();
     }
 
     /// The editor of the note has the keyboard in the draw going on.
@@ -527,7 +545,6 @@ impl Texts {
                 }
                 // A draft whose file went looks for it again, at its path.
                 text.recheck();
-                text.changed();
             }
             if text.stale && !writing {
                 text.stale = false;
@@ -599,7 +616,6 @@ impl Texts {
         let words = text.draft.body.as_str().to_owned();
         text.draft.reload()?;
         text.dropped = Some((words, text.draft.baseline.clone()));
-        text.changed();
         Ok(())
     }
 
@@ -625,7 +641,6 @@ impl Texts {
                 text.draft.state = DraftState::Conflict;
                 text.draft.disk = std::fs::read_to_string(&text.draft.path).ok();
             }
-            text.changed();
         }
     }
 
@@ -785,7 +800,6 @@ impl Texts {
                 if text.draft.state == DraftState::Conflict {
                     text.draft.disk = Some(after.clone());
                 }
-                text.changed();
             }
         }
         Ok(Written { before, after })

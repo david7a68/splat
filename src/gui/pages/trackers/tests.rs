@@ -99,7 +99,7 @@ fn the_race_session(shell: &mut Shell) {
             "## Plan for tonight\n",
             "## Plan for tonight\n\n- [[Shrine of Cinders]]\n",
         );
-        root.app.sessions.gv_note_edited(false, &words);
+        root.app.sessions.gv_note_set(&words);
         root.app.sessions.flush();
         cx.notify();
     });

@@ -2,9 +2,14 @@
 //! handler of the kit's element calls only that function: a key, a press on a drawn block or in
 //! the open block, a task box, a blur, a focus. The model and the text area (`Note`) are private
 //! to this module, so no handler can reach them another way.
+//!
+//! The draft owns the words. Each input runs as the DM's move, then its edits go to the draft in
+//! the same event (`flush`, through `on_edit`); a `NoteHandle` call from the caller leaves its
+//! edits to the end of the event (`defer_flush`), since the caller is busy then. The editor's
+//! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
 use super::super::markdown::{DrawnRow, SourceProbe};
-use super::{NoteHandle, NoteRead, OnChange};
+use super::{NoteHandle, NoteRead, NoteSnapshot, OnEdit, OnStep};
 use crate::gui::theme::{Type, colors};
 use gpui::{
     Action, App, AppContext as _, Context, Div, Entity, EntityInputHandler as _, FocusHandle,
@@ -13,9 +18,10 @@ use gpui::{
 };
 use gpui_component::input::{self as library, InputEvent, TextareaState};
 use note::Note;
+use splat_content_ui::note_editor::history::{self, BodyRevision};
 use splat_content_ui::note_editor::{
-    BlockKind, NoteByte, NoteModel, Seat, SeatByte, Selection, Stamped, Toward, floor_boundary,
-    slice,
+    BlockKind, Follow, NoteByte, NoteModel, Seat, SeatByte, Selection, Stamped, Toward,
+    floor_boundary, slice,
 };
 use std::ops::Range;
 
@@ -104,6 +110,31 @@ struct Run {
 
 /// Every input to the note (`NoteState::input`): the one function every handler of the kit's
 /// element calls.
+/// Everything the painted geometry (the drawn rows, the text area's caret and rows) depends on,
+/// besides the words its stamp names: a move uses that geometry only while the model holds the
+/// same. One type, so a new dependency is one more field here, never a check forgotten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Painted {
+    seat: Option<Seat>,
+    selection: Option<Selection>,
+}
+
+impl Painted {
+    fn of(model: &NoteModel) -> Self {
+        Self {
+            seat: model.seat(),
+            selection: model.selection(),
+        }
+    }
+}
+
+/// The draft's revision the model's words are a copy of, and where they start in the note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cache {
+    revision: BodyRevision,
+    offset: usize,
+}
+
 pub(super) enum Input<'a> {
     /// A key of the note's key table.
     Key(Key),
@@ -151,10 +182,16 @@ pub struct NoteState {
     /// The frame's own focus, so Tab reaches a note at rest.
     focus: FocusHandle,
     press: Entity<LinkPress>,
-    /// The words the editor and its caller last agreed on.
-    last: SharedString,
-    /// The editor has taken the caller's words once.
-    shown: bool,
+    /// The draft's revision the model's words are a copy of, and where they start in the note:
+    /// `None` before the first snapshot and after a refused edit (the next snapshot is taken
+    /// whole).
+    cache: Option<Cache>,
+    /// The DM's edits go to the draft here (`NoteEditor::on_edit`).
+    on_edit: Option<OnEdit>,
+    /// Ctrl+Z and Ctrl+Y go to the draft here (`NoteEditor::on_step`).
+    on_step: Option<OnStep>,
+    /// A flush waits for the end of the event (`defer_flush`).
+    flush_waits: bool,
     /// The mouse on the note: a held press, or the record a second press acts on.
     pointer: Pointer,
     /// The run of Up and Down keys going on (`Run`).
@@ -164,11 +201,12 @@ pub struct NoteState {
     inputs: u64,
     /// The links' routing (`NoteEditor::on_note_link`, `document`).
     links: Links,
-    /// The words before the editor's own in the whole note (the Notes panel's slice): a link
+    /// The words before the editor's own in the whole note (the Notes panel's part): a link
     /// resolves against the whole note.
     before: SharedString,
-    /// The seat when the drawn blocks were last laid out: the probe answers for it only.
-    painted: Option<Stamped<Option<Seat>>>,
+    /// What the frame on screen was painted for: the words (the stamp), the seat and the
+    /// selection. The probe and the text area's drawn caret answer for it only (`Painted`).
+    painted: Option<Stamped<Painted>>,
     /// The drawn blocks' source byte at a point (`Markdown::source_probe`).
     probe: SourceProbe,
     /// The column the note scrolls in: its own, or the caller's (`NoteEditor::scroll_in`).
@@ -213,8 +251,10 @@ impl NoteState {
             note: Note::new(input, placeholder),
             focus,
             press: cx.new(|_| LinkPress::default()),
-            last: SharedString::default(),
-            shown: false,
+            cache: None,
+            on_edit: None,
+            on_step: None,
+            flush_waits: false,
             pointer: Pointer::Idle,
             goal: None,
             inputs: 0,
@@ -245,6 +285,13 @@ impl NoteState {
         ) {
             self.inputs += 1;
         }
+        let took = self.dispatch(input, window, cx);
+        // The window's input: the caller is free, so the edits go to the draft now.
+        self.flush(window, cx);
+        took
+    }
+
+    fn dispatch(&mut self, input: Input<'_>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match input {
             Input::Key(key) => self.key(key, window, cx),
             Input::KeyDown => {
@@ -296,25 +343,24 @@ impl NoteState {
         }
     }
 
-    /// The caller's words, its load and its routing for this frame, then what the frame draws.
+    /// The caller's snapshot and routing for this frame, then what the frame draws.
     pub(super) fn frame(
         &mut self,
-        value: &SharedString,
-        load: u64,
+        snapshot: &NoteSnapshot,
         given: super::Given,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Frame {
         let super::Given {
-            before,
             links,
-            on_change,
+            on_edit,
+            on_step,
             scroll,
             managed,
         } = given;
-        self.note.set_on_change(on_change);
+        self.on_edit = on_edit;
+        self.on_step = on_step;
         self.links = links;
-        self.before = before;
         if let Some(scroll) = scroll {
             self.scroll = scroll;
         }
@@ -329,10 +375,11 @@ impl NoteState {
             self.note
                 .program(window, cx, |model| model.set_managed(managed));
         }
-        self.follow(value, load, window, cx);
-        // The drawn blocks this frame lays out are those of this seat and these words.
+        self.follow(snapshot, window, cx);
+        // The drawn blocks this frame lays out are those of these words, this seat and this
+        // selection.
         let model = self.note.read();
-        self.painted = Some(model.stamp(model.seat()));
+        self.painted = Some(model.stamp(Painted::of(model)));
         // The bytes the hole in the drawn blocks takes: the seat's, and the empty line after its
         // last line ending, which the text area shows as its last row (an empty blank run at the
         // seat's end).
@@ -358,6 +405,119 @@ impl NoteState {
             reveal: self.note.reveal(),
             watching: self.pointer != Pointer::Idle,
         }
+    }
+
+    /// The caller's read: the words shown and the selection, with the draft's revision they are
+    /// a copy of (`None` while an edit waits) and where they start in the note.
+    pub(super) fn read(&self) -> NoteRead {
+        let model = self.note.read();
+        let selection = model.selection().unwrap_or_default();
+        NoteRead {
+            words: self.note.words(),
+            selection: selection.range(),
+            reversed: selection.reversed(),
+            revision: self
+                .cache
+                .filter(|_| !self.note.has_edits())
+                .map(|cache| cache.revision),
+            offset: self.cache.map_or(0, |cache| cache.offset),
+        }
+    }
+
+    /// The DM's edits go to the draft, oldest first, each at the revision the model's words are
+    /// a copy of; the draft answers in the same call, and carries an edit from older words to
+    /// its place now (never dropped). Then the model follows the draft's note (an own write after
+    /// an edit, a carried edit's caret). Only from the window's input or the end of an event: never
+    /// while the caller is calling the editor.
+    pub(super) fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_waits = false;
+        if !self.note.has_edits() {
+            return;
+        }
+        let edits = self.note.take_edits();
+        let (Some(cache), Some(on_edit)) = (self.cache, self.on_edit.clone()) else {
+            // No draft, or no snapshot yet: nothing owns these words.
+            self.cache = None;
+            return;
+        };
+        // Each edit goes at the revision the draft last gave; none is dropped. After a carried
+        // edit (the model's words are of no revision any more), the model follows the draft from
+        // the revision that edit was applied on: the words come whole from the snapshot, and the
+        // carried write states the caret it left.
+        let (mut base, mut follow_from, mut now) = (cache.revision, None, None);
+        for edit in edits {
+            let Some(answer) = on_edit(edit.shifted(cache.offset), base, window, cx) else {
+                self.cache = None;
+                return;
+            };
+            if let Some(applied) = answer.applied {
+                if applied.carried && follow_from.is_none() {
+                    follow_from = Some(applied.from);
+                }
+                base = applied.revision;
+            }
+            now = Some(answer.now);
+        }
+        self.cache = Some(Cache {
+            revision: follow_from.unwrap_or(base),
+            offset: cache.offset,
+        });
+        if let Some(now) = now {
+            self.follow(&now, window, cx);
+        }
+    }
+
+    /// The edits go to the draft at the end of this event (a `NoteHandle` call: the caller is
+    /// busy now).
+    fn defer_flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flush_waits || !self.note.has_edits() {
+            return;
+        }
+        self.flush_waits = true;
+        let state = cx.entity();
+        window.defer(cx, move |window, cx| {
+            state.update(cx, |state, cx| state.flush(window, cx));
+        });
+    }
+
+    /// The model follows the draft's note: nothing while it holds that revision; else by the
+    /// logged changes (`history::path`: the selection moves through them, or takes the one a
+    /// write states), or whole when the log does not reach back (the selection clipped, a
+    /// pointer's record ended). Edits that wait go first.
+    fn follow(&mut self, now: &NoteSnapshot, window: &mut Window, cx: &mut Context<Self>) {
+        let whole = &now.snapshot.words;
+        let offset = floor_boundary(whole, now.offset);
+        if self.before.len() != offset || !whole.starts_with(self.before.as_ref()) {
+            self.before = SharedString::from(whole[..offset].to_owned());
+        }
+        let to = Cache {
+            revision: now.snapshot.revision,
+            offset,
+        };
+        if self.cache == Some(to) && !self.note.has_edits() {
+            return;
+        }
+        // The text area's change not yet taken goes to the model first: an edit made on the
+        // words the model holds, which goes to the draft before the model takes others.
+        self.note.take_only(window, cx);
+        if self.note.has_edits() {
+            self.defer_flush(window, cx);
+            return;
+        }
+        let path = self
+            .cache
+            .and_then(|cache| history::path(&now.snapshot, cache.revision, cache.offset, offset));
+        let shown = &whole[offset..];
+        let taken_whole = path.is_none();
+        self.note.program(window, cx, |model| match &path {
+            Some(changes) => model.follow(shown, Follow::Changes(changes)),
+            None => model.follow(shown, Follow::Whole),
+        });
+        self.cache = Some(to);
+        if taken_whole {
+            self.pointer = Pointer::Idle;
+        }
+        self.press.update(cx, LinkPress::drop);
     }
 
     /// The whole note and where the open block's words start in it (a link resolves against
@@ -412,29 +572,6 @@ impl NoteState {
             .focus_handle(cx)
             .is_focused(window)
             || self.focus.is_focused(window)
-    }
-
-    /// The caller's value and its load (the draft's generation): words the program changed, or
-    /// another load of them, are written (`NoteModel::write`).
-    fn follow(
-        &mut self,
-        value: &SharedString,
-        load: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.shown && *value == self.last && load == self.note.read().load() {
-            return;
-        }
-        let fresh = self
-            .note
-            .program(window, cx, |model| model.write(value, load, None));
-        if fresh {
-            self.pointer = Pointer::Idle;
-        }
-        self.last = value.clone();
-        self.shown = true;
-        self.press.update(cx, LinkPress::drop);
     }
 
     /// A press on the note (a drawn word, the room below it): the caret goes there and its block
@@ -584,11 +721,12 @@ impl NoteState {
     /// Undo step, the selection stays, and the keyboard comes back to the note (the box is the
     /// note's own control, so Ctrl+Z after it is the note's).
     fn task(&mut self, at: Stamped<NoteByte>, window: &mut Window, cx: &mut Context<Self>) {
-        self.note.dm(window, cx, |model, _, _| {
-            if let Some(at) = model.carry(&at) {
-                model.toggle_task(at);
-            }
+        let edit = self.note.dm(window, cx, |model, _, _| {
+            model.carry(&at).and_then(|at| model.toggle_task(at))
         });
+        if let Some(edit) = edit {
+            self.note.edited(edit);
+        }
         // After the box's own press, which focuses it.
         let state = cx.entity();
         window.defer(cx, move |window, cx| {
@@ -621,13 +759,13 @@ impl NoteState {
             }
             Key::Vertical(toward, shift) => self.vertical(toward, shift, window, cx),
             Key::Step(back) => {
-                self.note.dm(
-                    window,
-                    cx,
-                    |model, _, _| {
-                        if back { model.undo() } else { model.redo() }
-                    },
-                );
+                // The text area's change first, then the draft's one typing history.
+                self.note.dm(window, cx, |_, _, _| ());
+                self.flush(window, cx);
+                let now = self.on_step.clone().and_then(|step| step(back, window, cx));
+                if let Some(now) = now {
+                    self.follow(&now, window, cx);
+                }
                 true
             }
             Key::Whole(to) => {
@@ -705,55 +843,18 @@ impl NoteState {
                 .and_then(|goal| model.read(goal))
                 .copied()
                 .filter(|run| run.selection == selection && run.input + 1 == inputs);
-            let laid =
-                painted.as_ref().and_then(|painted| model.read(painted)) == Some(&Some(seat));
+            // The frame on screen: its drawn rows answer while it is of these words and this
+            // seat; the text area's drawn caret only while it is of this selection too. Else (a
+            // key since the paint) the model's position and fallbacks.
+            let painted = painted.as_ref().and_then(|painted| model.read(painted));
+            let laid = painted.is_some_and(|painted| painted.seat == Some(seat));
+            let caret_laid = painted == Some(&Painted::of(model));
             let up = toward == Toward::Start;
             let range = view.selection.range();
-            // Plain Up or Down with a selection starts from just outside it, with its own x.
+            // V1: the move starts from the head where it is drawn, with a selection too; a plain
+            // move from a selection starts a run (its own x) and leaves a caret.
             let collapse = !shift && !range.is_empty();
-            let from = if !collapse {
-                view.selection.head.get()
-            } else {
-                // As the text area does, in the whole note: Up from the grapheme before the one
-                // before the selection, Down from its end.
-                let source = model.source();
-                let range = selection.range();
-                let at = if up {
-                    before_grapheme(source, ceil_boundary(source, range.start.saturating_sub(1)))
-                } else {
-                    after_grapheme(source, floor_boundary(source, range.end.saturating_sub(1)))
-                };
-                match seat.seat(model.byte(at)) {
-                    Some(at) => at.get(),
-                    None => {
-                        // Outside the open block, in the drawn block above: of the drawn row
-                        // above that byte's row in the frame on screen, the stop nearest its x
-                        // (on the note's first row there is none: that byte). Not laid out for
-                        // these words: the end of the line above it, by the model's lines.
-                        let source = model.source();
-                        let drawn = laid.then(|| probe.point(at)).flatten();
-                        let line = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
-                        let above = model.byte(line.saturating_sub(1)).get();
-                        let target = drawn
-                            .map(|spot| {
-                                probe
-                                    .row_beside(spot.y, false, seat.range())
-                                    .and_then(|row| nearest_stop(model, &row, spot.x))
-                                    .unwrap_or(at)
-                            })
-                            .unwrap_or(above);
-                        model.set_selection(model.caret(target));
-                        let x = drawn.map_or(input.input_bounds().left(), |spot| spot.x);
-                        let selection = model.selection()?;
-                        return Some(model.stamp(Run {
-                            x,
-                            landed: None,
-                            selection,
-                            input: inputs,
-                        }));
-                    }
-                }
-            };
+            let from = view.selection.head.get();
             let landed_row = kept
                 .and_then(|run| run.landed)
                 .filter(|(head, at, _)| {
@@ -763,10 +864,25 @@ impl NoteState {
             let map = input.display_map();
             // The caret as the text area drew it (on a soft wrap it is on the row its key left it
             // on, its end or the next one's start), while the move starts from it.
-            let drawn = (!collapse && from == view.selection.head.get())
+            // Not for a plain move from a selection (no caret is drawn at a selection's head),
+            // and only while the frame was painted for this selection, or the drawn caret lies on
+            // the head's own row by the text area's layout (either side of a soft wrap).
+            let on_head_row = |caret: &gpui::Bounds<Pixels>| {
+                let row_top = |range: Range<usize>| input.range_to_bounds(&range).map(|b| b.top());
+                let before = text[..floor_boundary(&text, from)]
+                    .chars()
+                    .next_back()
+                    .map_or(0, char::len_utf8);
+                [row_top(from..from), row_top(from - before..from)]
+                    .into_iter()
+                    .flatten()
+                    .any(|top| (f32::from(top) - f32::from(caret.top())).abs() < 1.0)
+            };
+            let drawn = (!collapse)
                 .then(|| input.prepaint_caret_geometry())
                 .flatten()
-                .map(|caret| caret.cursor_bounds());
+                .map(|caret| caret.cursor_bounds())
+                .filter(|caret| caret_laid || on_head_row(caret));
             let drawn_row = drawn.and_then(|caret| {
                 let line = f32::from(input.line_height()?).max(1.0);
                 let rows = f32::from(caret.top() - input.input_bounds().top()) / line;
@@ -953,34 +1069,6 @@ fn at_edge(model: &NoteModel, edge: Edge) -> bool {
         Test::Caret => range.is_empty() && at,
         Test::Head => at,
     }
-}
-
-/// The smallest character boundary of `text` at or after `at`.
-fn ceil_boundary(text: &str, at: usize) -> usize {
-    let mut at = at.min(text.len());
-    while !text.is_char_boundary(at) {
-        at += 1;
-    }
-    at
-}
-
-/// The grapheme boundary of `text` before `at` (0 at the start).
-fn before_grapheme(text: &str, at: usize) -> usize {
-    use unicode_segmentation::UnicodeSegmentation as _;
-    slice(text, 0..at)
-        .grapheme_indices(true)
-        .next_back()
-        .map_or(0, |(start, _)| start)
-}
-
-/// The grapheme boundary of `text` after `at` (its length at the end).
-fn after_grapheme(text: &str, at: usize) -> usize {
-    use unicode_segmentation::UnicodeSegmentation as _;
-    let at = floor_boundary(text, at);
-    text[at..]
-        .graphemes(true)
-        .next()
-        .map_or(text.len(), |grapheme| at + grapheme.len())
 }
 
 /// Rule V3 on a drawn row: of its stops that are positions the model allows (`NoteModel::byte`),
@@ -1259,37 +1347,23 @@ impl NoteHandle {
         Self(cx.new(|cx| NoteState::new(placeholder, window, cx)))
     }
 
-    /// The words and the selection, from one revision of the model. It can be read from the
-    /// change handler.
+    /// The words shown and the selection, from one revision of the model, with the draft's
+    /// revision they are a copy of.
     pub fn read(&self, cx: &App) -> NoteRead {
-        self.0.read(cx).note.now()
+        self.0.read(cx).read()
     }
 
-    /// A kept range, while the words are the revision and load it was kept from and it still
-    /// fits them; else `None`.
-    pub fn kept(&self, kept: &super::Kept, cx: &App) -> Option<Range<usize>> {
-        let model = self.0.read(cx).note.read();
-        let source = model.source();
-        (model.revision() == kept.revision
-            && model.load() == kept.load
-            && kept.range.start <= kept.range.end
-            && kept.range.end <= source.len()
-            && source.is_char_boundary(kept.range.start)
-            && source.is_char_boundary(kept.range.end))
-        .then(|| kept.range.clone())
-    }
-
-    /// The caret, as a byte of the whole note (0 at rest).
+    /// The caret, as a byte of the words shown (0 at rest).
     pub fn caret(&self, cx: &App) -> usize {
         self.read(cx).caret()
     }
 
-    /// Put the caret at byte `at` of the note (clipped), opening it.
+    /// Put the caret at byte `at` of the words shown (clipped), opening the note.
     pub fn set_caret(&self, at: usize, window: &mut Window, cx: &mut App) {
         self.select_with_direction(at..at, false, window, cx);
     }
 
-    /// Select the bytes `range` (clipped), opening the note.
+    /// Select the bytes `range` of the words shown (clipped), opening the note.
     pub fn select(&self, range: Range<usize>, window: &mut Window, cx: &mut App) {
         self.select_with_direction(range, false, window, cx);
     }
@@ -1306,43 +1380,14 @@ impl NoteHandle {
             state.note.program(window, cx, |model| {
                 model.set_selection(model.select(range, reversed));
             });
+            state.defer_flush(window, cx);
         });
     }
 
-    /// The caller's words and their load (the draft's generation), now rather than at the next
-    /// draw: the same write the editor makes when it is drawn with them (`NoteEditor::load`).
-    pub fn follow(
-        &self,
-        words: impl Into<SharedString>,
-        load: u64,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let words = words.into();
-        self.0
-            .update(cx, |state, cx| state.follow(&words, load, window, cx));
-    }
-
-    /// Show `words` now as the note's own edit (a command's result, words put in at the caret),
-    /// with `selection` (the caret at its start when `reversed`) as the write leaves it: one Undo
-    /// step that Ctrl+Z takes back and Redo gives again, selection and all.
-    pub fn show_words(
-        &self,
-        words: impl Into<SharedString>,
-        selection: Range<usize>,
-        reversed: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let words = words.into();
-        self.0.update(cx, |state, cx| {
-            state.note.program(window, cx, |model| {
-                model.write(&words, model.load(), Some((selection, reversed)));
-            });
-            state.last = words;
-            state.shown = true;
-            state.press.update(cx, LinkPress::drop);
-        });
+    /// Follow the draft's note now rather than at the next draw: the same catch-up the editor
+    /// makes when it is drawn with it.
+    pub fn follow(&self, now: &NoteSnapshot, window: &mut Window, cx: &mut App) {
+        self.0.update(cx, |state, cx| state.follow(now, window, cx));
     }
 
     /// Where the character at byte `at` of the note was last drawn in the text area, in window
@@ -1370,8 +1415,11 @@ impl NoteHandle {
 
     /// Give it the keyboard, opening it at byte 0 when at rest.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.0
-            .update(cx, |state, cx| state.open_with_keyboard(window, cx));
+        self.0.update(cx, |state, cx| {
+            state.note.program(window, cx, |model| model.open());
+            state.keyboard_to_note(window, cx);
+            state.defer_flush(window, cx);
+        });
     }
 
     /// Start or go on with an input method's composition at the caret (tests).

@@ -1,5 +1,8 @@
-//! The note editor's model: one note's bytes, its mode (at rest, or open with a selection and a
-//! seat), and the note's own Undo history. No GPUI: the kit's `NoteEditor` draws it.
+//! The note editor's model: one note's bytes, as a cache of the draft's words, and its mode (at
+//! rest, or open with a selection and a seat). No GPUI: the kit's `NoteEditor` draws it. The
+//! words, their revision and the typing history are the draft's ([`history`]): the model hands
+//! each of the DM's edits to the draft (`Taken::Edited`) and follows the draft's writes by their
+//! changes (`NoteModel::follow`).
 //!
 //! The note's bytes are the model. At rest the whole note is drawn by the Reader. Once open,
 //! every block is drawn except the seat: the segments that the selection touches, which the
@@ -17,7 +20,7 @@
 //! segment before them.
 //!
 //! Line endings are not words: every way words enter the model (`NoteModel::new`,
-//! `NoteModel::write`, and what `NoteModel::take_view` takes from the text area, a paste with
+//! `NoteModel::follow`, and what `NoteModel::take_view` takes from the text area, a paste with
 //! them too) turns `\r\n` and a lone `\r` into `\n` ([`normalise_line_endings`]), so the
 //! model's words never hold a `\r` and a line ending is one `\n`.
 //!
@@ -26,6 +29,9 @@
 //! the other.
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
 use std::ops::Range;
+
+pub mod history;
+use history::{Change, Edit, Joining};
 
 /// The parser options of the Reader's parse, shared so a segment is a block as the Reader
 /// draws it.
@@ -210,7 +216,7 @@ impl Seat {
 /// What a segment is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlockKind {
-    /// A run of blank lines.
+    /// A run of blank lines (a line of only quote marks, `>`, is blank).
     Blank,
     Paragraph,
     /// A heading, its level 1 to 6.
@@ -283,9 +289,11 @@ struct Split {
 fn split(source: &str, managed: Option<Managed>) -> Split {
     #[cfg(any(test, feature = "test-support"))]
     SPLITS.with(|splits| splits.set(splits.get() + 1));
-    // Each leaf block's first byte and kind, and the blocks whose blank lines are their own.
+    // Each leaf block's first byte and kind, and the blocks that hold lines which look blank:
+    // a table's, a code block's or an HTML block's blank lines, a paragraph's lazy line (`>`
+    // indented four spaces) are their own.
     let mut leaves: Vec<(usize, BlockKind)> = Vec::new();
-    let mut whole: Vec<Range<usize>> = Vec::new();
+    let mut holders: Vec<Range<usize>> = Vec::new();
     let mut tasks = Vec::new();
     // A managed block's end: the events inside it start no segment.
     let mut skip_to = 0;
@@ -304,7 +312,7 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
             && matches!(event, Event::Start(Tag::BlockQuote(_) | Tag::HtmlBlock))
             && managed.is_some_and(|managed| managed(&source[range.clone()]).is_some())
         {
-            whole.push(range.clone());
+            holders.push(range.clone());
             leaves.push((range.start, BlockKind::Managed));
             skip_to = range.end;
             quotes = 0;
@@ -324,8 +332,11 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
             }
             _ => continue,
         };
-        if matches!(kind, BlockKind::Table | BlockKind::Code | BlockKind::Html) {
-            whole.push(range.clone());
+        if matches!(
+            kind,
+            BlockKind::Table | BlockKind::Code | BlockKind::Html | BlockKind::Paragraph
+        ) {
+            holders.push(range.clone());
         }
         leaves.push((range.start, kind));
     }
@@ -353,17 +364,23 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
         }
     }
     let mut runs: Vec<(usize, BlockKind)> = Vec::new();
-    let mut in_whole = whole.iter().peekable();
+    let mut holder = holders.iter().peekable();
     let mut in_run = false;
     for (n, &start) in lines.iter().enumerate() {
         let end = lines.get(n + 1).map_or(source.len(), |next| next - 1);
-        while in_whole.peek().is_some_and(|block| block.end <= start) {
-            in_whole.next();
+        while holder.peek().is_some_and(|block| block.end <= start) {
+            holder.next();
         }
-        let held = in_whole
+        // A block that starts on the line or goes on through it holds it.
+        let held = holder
             .peek()
-            .is_some_and(|block| block.start < start && start < block.end);
-        let blank = source[start..end].trim_matches([' ', '\t']).is_empty() && !held;
+            .is_some_and(|block| block.start <= end && start < block.end);
+        // A line of only spaces, tabs and quote marks is blank: in a quote, `>` alone is the
+        // blank line between two blocks, drawn as a line of space.
+        let blank = source[start..end]
+            .chars()
+            .all(|c| matches!(c, ' ' | '\t' | '>'))
+            && !held;
         if blank && !in_run {
             runs.push((start, BlockKind::Blank));
         } else if !blank && in_run {
@@ -538,111 +555,25 @@ pub struct View<'a> {
 }
 
 /// What `take_view` found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Taken {
     /// The view holds what the model holds (or nothing is open): nothing changed.
     Same,
     /// Only the selection changed.
     Moved,
-    /// The words changed.
-    Edited,
+    /// The words changed: the DM's edit, in bytes of these words, for the draft to take
+    /// (`history::Versions::edit`).
+    Edited(Edit),
 }
 
-/// One step of the note's history: bytes `at..at + old.len()` were `old` and became `new`.
-/// `before` and `after` are the selections around it; `None` where the step leaves the
-/// selection where it is (a task box pressed, a write while at rest).
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Step {
-    at: usize,
-    old: String,
-    new: String,
-    before: Option<Selection>,
-    after: Option<Selection>,
-    /// What the next edit may join.
-    open: Open,
-}
-
-/// Which edit may still join a step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Open {
-    /// Typing that goes on at its end.
-    Typing,
-    /// A delete next to it: the next character back (Backspace) or forward (Delete).
-    Deleting,
-    /// Nothing: a newline, a write by the program, or a caret move after it.
-    Closed,
-}
-
-/// The note's history: Undo goes back through `done`, Redo forward through `undone`.
-#[derive(Clone, Debug, Default)]
-struct History {
-    done: Vec<Step>,
-    undone: Vec<Step>,
-}
-
-impl History {
-    /// Record an edit, joining the last step when the rule allows.
-    fn record(&mut self, step: Step) {
-        self.undone.clear();
-        if let Some(last) = self.done.last_mut()
-            && let Some(joined) = join(last, &step)
-        {
-            *last = joined;
-            return;
-        }
-        self.done.push(step);
-    }
-
-    /// No edit joins the last step any more (a caret move, a write by the program).
-    fn close(&mut self) {
-        if let Some(last) = self.done.last_mut() {
-            last.open = Open::Closed;
-        }
-    }
-}
-
-/// How an edit may be joined and joins: typing and deleting only, never a newline.
-fn open_of(old: &str, new: &str) -> Open {
-    if new.contains('\n') {
-        Open::Closed
-    } else if !new.is_empty() {
-        Open::Typing
-    } else if !old.contains('\n') {
-        Open::Deleting
-    } else {
-        Open::Closed
-    }
-}
-
-/// `last` and `next` as one step, when `next` goes on from `last`: typing at its end, or a
-/// delete of the bytes right before or after it.
-fn join(last: &Step, next: &Step) -> Option<Step> {
-    if last.after != next.before {
-        return None;
-    }
-    match (last.open, next.open) {
-        (Open::Typing, Open::Typing)
-            if next.old.is_empty() && next.at == last.at + last.new.len() =>
-        {
-            Some(Step {
-                new: format!("{}{}", last.new, next.new),
-                after: next.after,
-                ..last.clone()
-            })
-        }
-        (Open::Deleting, Open::Deleting) if next.at + next.old.len() == last.at => Some(Step {
-            at: next.at,
-            old: format!("{}{}", next.old, last.old),
-            after: next.after,
-            ..last.clone()
-        }),
-        (Open::Deleting, Open::Deleting) if next.at == last.at => Some(Step {
-            old: format!("{}{}", last.old, next.old),
-            after: next.after,
-            ..last.clone()
-        }),
-        _ => None,
-    }
+/// How the model follows the draft's words (`NoteModel::follow`).
+#[derive(Clone, Copy, Debug)]
+pub enum Follow<'a> {
+    /// The changes from the words it holds to the new ones, each with the selection it states:
+    /// the selection moves through each change (`Change::kept`) or takes the stated one.
+    Changes(&'a [(Change, Option<Selection>)]),
+    /// No way from the words it holds: the selection is clipped into the new words.
+    Whole,
 }
 
 /// The longest common prefix and suffix of `old` and `new` that do not overlap, each on a
@@ -687,46 +618,6 @@ pub fn slice(text: &str, range: Range<usize>) -> &str {
     &text[floor_boundary(text, range.start).min(end)..end]
 }
 
-/// One change of the words: bytes `at..at + old` became `new` bytes.
-#[derive(Clone, Copy, Debug)]
-struct Change {
-    at: usize,
-    old: usize,
-    new: usize,
-}
-
-impl Change {
-    /// Byte `byte` of the words before the change, in the words after it: kept before the
-    /// change, moved with the words after it, and at the change's end when inside it.
-    fn moved(self, byte: usize) -> usize {
-        if byte <= self.at {
-            byte
-        } else if byte >= self.at + self.old {
-            byte - self.old + self.new
-        } else {
-            self.at + self.new
-        }
-    }
-
-    /// The DM's selection before the change, in the words after it: kept when it ends at or
-    /// before the change, moved with the words when it starts at or after it, and a caret at the
-    /// change's end when the change touches it. So it is never a range the DM did not make.
-    fn kept(self, selection: Selection) -> Selection {
-        let range = selection.range();
-        let reversed = selection.reversed();
-        let (old_end, new_end) = (self.at + self.old, self.at + self.new);
-        if range.end <= self.at {
-            selection
-        } else if range.start >= old_end {
-            let shift = |byte: usize| byte - old_end + new_end;
-            Selection::of(shift(range.start)..shift(range.end), reversed)
-        } else {
-            let end = self.at + self.new;
-            Selection::of(end..end, false)
-        }
-    }
-}
-
 /// How many times the note's words changed, and in which load of them: anything kept from one
 /// event to a later one carries it (`Stamped`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -748,12 +639,11 @@ pub struct NoteModel {
     segments: Vec<Segment>,
     tasks: Vec<usize>,
     mode: Mode,
-    history: History,
     revision: Revision,
-    /// The load of the words this history belongs to: the draft's generation (`write`).
-    load: u64,
     /// The last change of the words, and the revision it made (`carry`).
     last_change: Option<(Revision, Change)>,
+    /// The caret moved since the last edit: the next edit is a step of its own (`Joining`).
+    moved: bool,
     /// The blocks the caller manages (`Managed`), each one segment.
     managed: Option<Managed>,
 }
@@ -772,10 +662,9 @@ impl NoteModel {
             segments,
             tasks,
             mode: Mode::AtRest,
-            history: History::default(),
             revision: Revision::default(),
-            load: 0,
             last_change: None,
+            moved: false,
             managed: None,
         }
     }
@@ -827,12 +716,6 @@ impl NoteModel {
             text: &self.source[seat.range()],
             selection: seat.view(selection).unwrap_or_default(),
         })
-    }
-
-    /// How many steps Undo and Redo can take.
-    #[cfg(test)]
-    pub fn steps(&self) -> (usize, usize) {
-        (self.history.done.len(), self.history.undone.len())
     }
 
     /// The words changed: the segments follow, and the revision moves, so nothing kept from
@@ -935,18 +818,14 @@ impl NoteModel {
         }
     }
 
-    /// The load of the words this model holds: the draft's generation (`write`).
-    pub fn load(&self) -> u64 {
-        self.load
-    }
-
     fn go(&mut self, to: ModeMove) {
         self.mode = self.mode.next(to, &self.segments);
     }
 
     /// The view reports its text and selection. When they equal what the model holds, nothing
-    /// happens; a change of the text is an edit of the seat (one history step, or joined to the
-    /// last); a change of the selection alone is a caret move. At rest there is no view.
+    /// happens; a change of the text is an edit of the seat, which comes back for the draft to
+    /// take (`Taken::Edited`); a change of the selection alone is a caret move. At rest there is
+    /// no view.
     pub fn take_view(&mut self, text: &str, selection: ViewSelection) -> Taken {
         let original = text;
         let Mode::Open {
@@ -971,7 +850,7 @@ impl NoteModel {
             if now == before {
                 return Taken::Same;
             }
-            self.history.close();
+            self.moved = true;
             self.go(ModeMove::Track(now, seat.end));
             return Taken::Moved;
         }
@@ -998,22 +877,25 @@ impl NoteModel {
         let end = NoteByte(seat.start.0 + text.len());
         let after = self.clip(Seat { end, ..seat }.selection(selection));
         self.go(ModeMove::Track(after, end));
-        let open = open_of(&old_part, &new_part);
-        self.history.record(Step {
+        let joining = if std::mem::take(&mut self.moved) {
+            Joining::AfterMove
+        } else {
+            Joining::Continues
+        };
+        Taken::Edited(Edit {
             at,
             old: old_part,
             new: new_part,
-            before: Some(before),
-            after: Some(after),
-            open,
-        });
-        Taken::Edited
+            before,
+            after,
+            joining,
+        })
     }
 
     /// The program sets the selection (clipped to character boundaries), and opens the note at
     /// rest. The seat follows it.
     pub fn set_selection(&mut self, selection: Selection) {
-        self.history.close();
+        self.moved = true;
         self.go(ModeMove::Open(self.clip(selection)));
     }
 
@@ -1024,129 +906,73 @@ impl NoteModel {
         }
     }
 
-    /// The program's one write: `words`, from the load `load` of the note's draft (its
-    /// generation). In the same load they are the note's own write: one history step that Undo
-    /// takes back, `after` with it. A new load ends the history and every kept value, whether or
-    /// not the words differ. `after` is the selection the write leaves (clipped), and it opens a
-    /// note at rest; without one, the selection keeps its place against the words around the
-    /// change (`Change::kept`), and a note at rest stays at rest. True when the load was new.
-    pub fn write(&mut self, words: &str, load: u64, after: Option<(Range<usize>, bool)>) -> bool {
+    /// The draft's words, which this model now caches (`Follow` says how it gets there). The
+    /// selection moves through each change, or takes the one a change states, or is clipped
+    /// (`Follow::Whole`). A note at rest stays at rest, unless a change states a selection (the
+    /// program placed it, Undo put it back): it opens there. Every kept value ends (`Stamped`):
+    /// the revision moves even when the words are the same.
+    pub fn follow(&mut self, words: &str, follow: Follow<'_>) {
         let words = &*normalise_line_endings(words);
-        let fresh = load != self.load;
-        if fresh {
-            self.load = load;
-            self.history = History::default();
-            self.last_change = None;
+        let before = self.selection();
+        let (after, stated) = match follow {
+            Follow::Changes(changes) => {
+                changes
+                    .iter()
+                    .fold(
+                        (before, false),
+                        |(selection, stated), (change, states)| match states {
+                            Some(states) => (Some(*states), true),
+                            None => (selection.map(|selection| change.kept(selection)), stated),
+                        },
+                    )
+            }
+            Follow::Whole => (before, false),
+        };
+        self.last_change = None;
+        if words != self.source {
+            words.clone_into(&mut self.source);
+            self.resplit();
+            if let Follow::Changes([(change, _)]) = follow {
+                self.last_change = Some((self.revision, *change));
+            }
+        } else {
             self.revision.0 += 1;
         }
-        if words == self.source {
-            // No change of the words: only the selection it states, as a caret move.
-            if let Some((range, reversed)) = after {
-                self.set_selection(self.select(range, reversed));
-            }
-            return fresh;
-        }
-        let (prefix, suffix) = common(&self.source, words, usize::MAX);
-        let at = prefix;
-        let old_part = self.source[prefix..self.source.len() - suffix].to_owned();
-        let new_part = words[prefix..words.len() - suffix].to_owned();
-        let before = self.selection();
-        let change = Change {
-            at,
-            old: old_part.len(),
-            new: new_part.len(),
-        };
-        self.source = words.to_owned();
-        self.resplit();
-        self.last_change = None;
-        let (after, to) = match after {
-            Some((range, reversed)) => {
-                let after = self.select(range, reversed);
-                (Some(after), ModeMove::Open(after))
-            }
-            None => {
-                let after = before.map(|before| self.clip(change.kept(before)));
-                (after, ModeMove::Place(after.unwrap_or_default()))
-            }
-        };
-        if fresh {
-            self.history = History::default();
+        self.moved = true;
+        let after = self.clip(after.unwrap_or_default());
+        self.go(if stated {
+            ModeMove::Open(after)
         } else {
-            self.history.close();
-            self.history.record(Step {
-                at,
-                old: old_part,
-                new: new_part,
-                before,
-                after,
-                open: Open::Closed,
-            });
-        }
-        self.go(to);
-        fresh
+            ModeMove::Place(after)
+        });
     }
 
-    /// Check or clear the task box whose `[` is at byte `at`: one byte changes, in one history
-    /// step, and the selection stays. False, and nothing changes, when no task box starts
-    /// there.
-    pub fn toggle_task(&mut self, at: NoteByte) -> bool {
+    /// Check or clear the task box whose `[` is at byte `at`: one byte changes, and the
+    /// selection stays. The edit comes back for the draft (`Joining::Task`); `None`, and
+    /// nothing changes, when no task box starts there.
+    pub fn toggle_task(&mut self, at: NoteByte) -> Option<Edit> {
         let at = at.0;
         if !self.tasks.contains(&at) {
-            return false;
+            return None;
         }
         let (old, new) = match self.source.get(at..at + 3) {
             Some("[ ]") => (" ", "x"),
             Some("[x]") => ("x", " "),
             Some("[X]") => ("X", " "),
-            _ => return false,
+            _ => return None,
         };
+        let selection = self.selection().unwrap_or_default();
         self.source.replace_range(at + 1..at + 2, new);
         self.resplit();
-        self.history.close();
-        self.history.record(Step {
+        self.last_change = None;
+        Some(Edit {
             at: at + 1,
             old: old.to_owned(),
             new: new.to_owned(),
-            before: None,
-            after: None,
-            open: Open::Closed,
-        });
-        true
-    }
-
-    /// The selection a step puts back: its own, or the one now, clipped into the words.
-    fn put_back(&mut self, selection: Option<Selection>) {
-        let selection = self.clip(selection.or(self.selection()).unwrap_or_default());
-        self.go(ModeMove::Place(selection));
-    }
-
-    /// Undo the last step: its exact bytes and the selection before it. False with none.
-    pub fn undo(&mut self) -> bool {
-        let Some(step) = self.history.done.pop() else {
-            return false;
-        };
-        self.source
-            .replace_range(step.at..step.at + step.new.len(), &step.old);
-        self.resplit();
-        self.put_back(step.before);
-        self.history.undone.push(Step {
-            open: Open::Closed,
-            ..step
-        });
-        true
-    }
-
-    /// Redo the step Undo took back last: its bytes and the selection after it.
-    pub fn redo(&mut self) -> bool {
-        let Some(step) = self.history.undone.pop() else {
-            return false;
-        };
-        self.source
-            .replace_range(step.at..step.at + step.old.len(), &step.new);
-        self.resplit();
-        self.put_back(step.after);
-        self.history.done.push(step);
-        true
+            before: selection,
+            after: selection,
+            joining: Joining::Task,
+        })
     }
 
     /// Widen the seat by the next segment toward `toward`. False when none lies there (or

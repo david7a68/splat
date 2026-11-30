@@ -1476,9 +1476,9 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         None,
         "Lookup is closed: its form is not drawn"
     );
-    // 7. The note open in World and in Lookup is one text with two editors: words typed in
-    // Lookup show in World's at once, and Ctrl+Z in World does not take them back (each place
-    // keeps its own text history; a write from the other place ends it).
+    // 7. The note open in World and in Lookup is one note with two editors and ONE history:
+    // words typed in Lookup show in World's editor at once, and Ctrl+Z in World steps the
+    // note's history back, so Lookup's editor follows.
     shell.update(|root, _, _| root.app.world_page.press_note(faction));
     look_up(&mut shell, "Garrow Watch");
     let editors = |shell: &mut Shell| {
@@ -1526,8 +1526,26 @@ fn world_log_line_and_the_edit_form_in_lookup() {
     shell.click_at(world_text.center());
     shell.press("ctrl-z");
     assert!(
+        words(&mut shell).is_some_and(|words| !words.contains("Holds the bridge.")),
+        "7: Ctrl+Z in World steps the note's one history"
+    );
+    let lookup_words = shell.update(|root, window, cx| {
+        root.pages
+            .lookup
+            .jump
+            .editor(campaign.id, faction, window, cx)
+            .read(cx)
+            .words
+            .to_string()
+    });
+    assert!(
+        !lookup_words.contains("Holds the bridge."),
+        "7: Lookup's editor follows the step: {lookup_words:?}"
+    );
+    shell.press("ctrl-y");
+    assert!(
         words(&mut shell).is_some_and(|words| words.ends_with(" Holds the bridge.")),
-        "7: Ctrl+Z in World does not take back Lookup's typing"
+        "7: Ctrl+Y gives it back"
     );
 }
 

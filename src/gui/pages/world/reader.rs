@@ -560,24 +560,58 @@ fn text_editor(
         }
         cx.notify();
     });
+    // One note, one history: World's editor and Lookup's report the DM's edits and steps to
+    // the note's one draft (`world::texts`), and each follows the draft's logged changes.
+    let snapshot = move |root: &mut SplatRoot| {
+        host.reader(root)
+            .texts()
+            .snapshot(campaign_id, id)
+            .map(|snapshot| kit::NoteSnapshot {
+                snapshot,
+                offset: 0,
+            })
+    };
+    let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
-        SharedString::from(view.words.clone()),
+        kit::NoteSnapshot {
+            snapshot: view.snapshot.clone(),
+            offset: 0,
+        },
     )
     .handle(&handle)
     .name("Text")
-    .load(view.load)
     .document(id)
     .entry(item.entry.name.clone())
     .managed(crate::world::texts::managed_block)
     .scroll_in(scroll)
     .on_note_link(follow)
-    .on_change(cx.listener(move |root, read: &kit::NoteRead, _, cx| {
-        host.reader(root)
-            .texts()
-            .edited(campaign_id, id, place, &read.words);
-        cx.notify();
-    }));
+    .on_edit(move |edit, base, _, cx| {
+        on_edit
+            .update(cx, |root, cx| {
+                let applied = host
+                    .reader(root)
+                    .texts()
+                    .edit(campaign_id, id, place, base, edit);
+                cx.notify();
+                Some(kit::EditAnswer {
+                    applied,
+                    now: snapshot(root)?,
+                })
+            })
+            .ok()
+            .flatten()
+    })
+    .on_step(move |back, _, cx| {
+        on_step
+            .update(cx, |root, cx| {
+                host.reader(root).texts().step(campaign_id, id, place, back);
+                cx.notify();
+                snapshot(root)
+            })
+            .ok()
+            .flatten()
+    });
     let warning = failed
         .map(|words| kit::Message::new(kit::Tone::Error, words).small())
         .or_else(|| {

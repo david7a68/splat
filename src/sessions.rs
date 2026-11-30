@@ -1652,9 +1652,15 @@ impl Draft {
         }
     }
 
-    /// Back to the file, and the draft's words are gone.
+    /// Back to the file, and the draft's words are gone. The note's body stays and takes the
+    /// file's words as a load (`NoteBody::loaded`): the typing history ends, and each view of
+    /// the note follows the reload by its logged change.
     pub fn reload(&mut self) -> Result<(), String> {
-        *self = Self::open(&self.path)?;
+        let mut fresh = Self::open(&self.path)?;
+        let words = fresh.body.as_str().to_owned();
+        std::mem::swap(&mut fresh.body, &mut self.body);
+        *self = fresh;
+        let _ = self.body.loaded(|body| body.replace(words));
         Ok(())
     }
 
@@ -1743,6 +1749,7 @@ impl Draft {
             let before = std::mem::replace(&mut self.prefix, prefix);
             Box::new((before, self.prefix.clone()))
         });
+        let file_before = self.baseline.clone();
         let act = self.body.act(|body| {
             let _ = body.replace(after);
         });
@@ -1752,7 +1759,10 @@ impl Draft {
             note,
             act,
             properties,
-            written: false,
+            bytes: Box::new(ActBytes {
+                file_before,
+                saved: None,
+            }),
         };
         if write == Apply::WithTyping {
             return Ok(undo);
@@ -1762,12 +1772,74 @@ impl Draft {
         // failed save, or a file that changed or went between the check and the save.
         match &self.state {
             DraftState::Saved => {
-                undo.written = true;
+                undo.bytes.saved = self.saved_act(&undo.act, undo.bytes.file_before.clone());
                 Ok(undo)
             }
             DraftState::Failed(error) => Err(ActFault::NotSaved(error.clone(), undo)),
             _ => Err(ActFault::NotSaved(String::new(), undo)),
         }
+    }
+
+    /// After an act's save: the bytes in the file, when the file holds the words the act left
+    /// and nothing more (`file_before` is the file as Splat read it when the act began). The
+    /// one maker of a [`SavedAct`], so a saved act's Undo can put back the exact bytes.
+    pub fn saved_act(
+        &self,
+        act: &note_body::ActUndo,
+        file_before: Option<String>,
+    ) -> Option<SavedAct> {
+        let wrote = self.baseline.clone()?;
+        (!self.unsaved() && self.body.same_words(act.after())).then_some(SavedAct {
+            before: file_before,
+            wrote,
+        })
+    }
+
+    /// The one Undo of an act whose save wrote the file. It runs only while the file holds
+    /// exactly the bytes that save wrote and the draft the words the act left; then the file
+    /// gets back exactly the bytes from before the act (when they held the words before it;
+    /// else those words, as a save writes them), at once. Otherwise nothing changes:
+    /// `LineChanged`, the act's place changed since. `prefix` is the properties to put back.
+    /// `Changed` when the file holds other bytes (nothing changed in the draft or the file).
+    /// The words come back as an act's write: what comes back is its own record, and the save
+    /// that failed is in the second value (the words are in the draft).
+    pub fn undo_saved_act(
+        &mut self,
+        saved: &SavedAct,
+        act: &note_body::ActUndo,
+        prefix: String,
+    ) -> Result<(note_body::ActUndo, Option<String>), ActFault> {
+        let current = fs::read_to_string(&self.path).map_err(|_| ActFault::Missing)?;
+        if current != saved.wrote {
+            return Err(ActFault::Changed);
+        }
+        if !self.body.same_words(act.after()) {
+            return Err(ActFault::LineChanged);
+        }
+        let words = SessionNote.join(&prefix, act.before());
+        let words = normalise_line_endings(&words);
+        let text = saved
+            .before
+            .as_ref()
+            .filter(|before| normalise_line_endings(before) == words)
+            .map_or_else(|| words.clone().into_owned(), Clone::clone);
+        let back = self.body.act(|body| {
+            let _ = body.replace(act.before().to_owned());
+        });
+        self.prefix = prefix;
+        self.edited();
+        self.write_text(text);
+        let failed = match &self.state {
+            DraftState::Saved => None,
+            DraftState::Failed(error) => Some(error.clone()),
+            _ => Some(String::new()),
+        };
+        Ok((back, failed))
+    }
+
+    /// The note's ID in the words Splat last read from its file.
+    fn note_id(&self) -> Option<Uuid> {
+        parse_note(&self.path, self.baseline.as_deref()?).map(|note| note.id)
     }
 }
 
@@ -1831,9 +1903,26 @@ pub struct NoteUndo {
     /// The properties before and after the act, when the act changed them. Boxed, as most
     /// acts change only words.
     properties: Option<Box<(String, String)>>,
-    /// Whether the act's save wrote the fragment. One that waits in the draft is taken back
-    /// from the draft alone.
-    written: bool,
+    /// The file's bytes around the act (boxed: most of the record is words).
+    bytes: Box<ActBytes>,
+}
+
+/// A note act's file bytes: the file as Splat read it when the act began, and the bytes the save
+/// that wrote the fragment wrote (`Draft::saved_act`). One that waits in the draft (`saved:
+/// None`) is taken back from the draft alone.
+#[derive(Clone, Debug, PartialEq)]
+struct ActBytes {
+    file_before: Option<String>,
+    saved: Option<SavedAct>,
+}
+
+/// An act's save, as bytes: the file before the act (as Splat read it) and the bytes the save
+/// wrote. Only `Draft::saved_act` makes one; `Draft::undo_saved_act` is its one Undo, which
+/// puts back the exact bytes and refuses when the file holds others.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedAct {
+    before: Option<String>,
+    wrote: String,
 }
 
 impl NoteUndo {
@@ -1844,7 +1933,7 @@ impl NoteUndo {
 
     /// Whether the act's fragment is in the file. One whose save failed waits in the draft.
     pub fn written(&self) -> bool {
-        self.written
+        self.bytes.saved.is_some()
     }
 
     /// Whether this Undo still applies to the note in this draft.
@@ -1876,14 +1965,15 @@ impl NoteUndo {
     /// An act of `Apply::Now` whose save failed: once a later save wrote the draft with the
     /// fragment, the fragment is written, and its Undo goes back through the checked path.
     pub fn follow_save(&mut self, draft: &Draft) {
-        if !self.written && !draft.unsaved() && self.live(draft) {
-            self.written = true;
+        if self.bytes.saved.is_none() && !draft.unsaved() && self.live(draft) {
+            self.bytes.saved = draft.saved_act(&self.act, self.bytes.file_before.clone());
         }
     }
 
     /// Put back the words from before the act. A fragment that waits in the draft leaves the
-    /// draft, with no look at the disk, as typed words would. A written one goes back through
-    /// the act's own checked path, and is saved at once.
+    /// draft, with no look at the disk, as typed words would. A written one goes back only while
+    /// the file holds exactly the bytes the act's save wrote, and the file gets back exactly the
+    /// bytes from before the act, at once (`Draft::undo_saved_act`).
     pub fn undo(&self, draft: &mut Draft) -> Result<(), ActFault> {
         if !self.owns(draft) {
             return Err(ActFault::OtherNote);
@@ -1897,9 +1987,41 @@ impl NoteUndo {
                 (prefix.to_owned(), self.act.before().to_owned())
             })
         };
-        if self.written {
+        if let Some(saved) = &self.bytes.saved {
             // The act's Undo is an act's write too; nothing keeps an Undo of it.
-            return draft.apply_parts(self.note, Apply::Now, back).map(drop);
+            let (prefix, _) = back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
+            let properties = self
+                .properties
+                .as_ref()
+                .map(|properties| Box::new((properties.1.clone(), properties.0.clone())));
+            return match draft.undo_saved_act(saved, &self.act, prefix) {
+                Ok((_, None)) => Ok(()),
+                // The words are back in the draft; only the save failed.
+                Ok((act, Some(error))) => Err(ActFault::NotSaved(
+                    error,
+                    NoteUndo {
+                        path: self.path.clone(),
+                        note: self.note,
+                        act,
+                        properties,
+                        bytes: Box::new(ActBytes {
+                            file_before: Some(saved.wrote.clone()),
+                            saved: None,
+                        }),
+                    },
+                )),
+                // Other bytes in the file: the draft meets them as an act would (it follows the
+                // file while it holds no unsaved words), and nothing is written.
+                Err(ActFault::Changed) => {
+                    draft.follow_disk();
+                    Err(if draft.unsaved() {
+                        ActFault::Changed
+                    } else {
+                        ActFault::LineChanged
+                    })
+                }
+                Err(fault) => Err(fault),
+            };
         }
         let (prefix, _) = back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
         if !draft.body.undo_act(&self.act) {
@@ -2982,6 +3104,14 @@ mod tests {
     fn a_draft_saves_only_the_body_after_its_pause() {
         let dir = tempfile::tempdir().unwrap();
         let note = create_note(dir.path(), &new_note(1, "", "Start\n")).unwrap();
+        let source = fs::read_to_string(&note.path).unwrap();
+        let mixed = source.replacen("---\n", "---\r\n", 1);
+        fs::write(&note.path, &mixed).unwrap();
+        assert_eq!(
+            parse_note(&note.path, &mixed).map(|one| one.id),
+            Some(note.id),
+            "a different ending on the frontmatter opener keeps the note's identity"
+        );
         let mut draft = Draft::open(&note.path).unwrap();
         assert_eq!(draft.body.as_str(), "Start\n");
         assert_eq!(draft.state, DraftState::Clean);
@@ -3121,7 +3251,8 @@ mod tests {
         // An edit made in Obsidian a moment before the act is kept, under the act's line.
         let outside = fs::read_to_string(&note.path)
             .unwrap()
-            .replace("## What happened\n", "## What happened\n\nFrom Obsidian.\n");
+            .replace("## What happened\n", "## What happened\n\nFrom Obsidian.\n")
+            .replace('\n', "\r\n");
         fs::write(&note.path, &outside).unwrap();
         let a = draft
             .apply(note.id, Apply::Now, add("- [[Wolf Pack]]"))
@@ -3252,7 +3383,7 @@ mod tests {
             .unwrap();
         let text = fs::read_to_string(&other.path).unwrap();
         let (prefix, _) = split_note(&text).unwrap();
-        let swapped = format!("{prefix}{}", c.after());
+        let swapped = SessionNote.join(prefix, c.after());
         fs::write(&third.path, &swapped).unwrap();
         replaced.follow_disk();
         assert_eq!(replaced.body.as_str(), c.after());
@@ -3295,12 +3426,12 @@ mod tests {
         assert_eq!(draft.moved_to, None);
         assert!(!note.path.exists());
 
-        let generation = draft.body.generation();
+        assert_eq!(draft.body.steps(), (1, 0), "the own write is a step");
         draft.discard();
-        assert_ne!(
-            draft.body.generation(),
-            generation,
-            "a discard of a missing file ends the editor's history"
+        assert_eq!(
+            draft.body.steps(),
+            (0, 0),
+            "a discard of a missing file ends the note's typing history"
         );
         assert!(!note.path.exists());
         assert!(list_notes(dir.path()).is_empty());
@@ -3442,6 +3573,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let note = create_note(dir.path(), &new_note(1, "", "Start\n")).unwrap();
         let mut draft = Draft::open(&note.path).unwrap();
+        let undo = draft
+            .apply(note.id, Apply::Now, |words| Some(format!("{words}Sedge\n")))
+            .unwrap();
+        let written = fs::read_to_string(&note.path).unwrap();
+        let concurrent = written.replace('\n', "\r\n");
+        fs::write(&note.path, &concurrent).unwrap();
+        let result = undo.undo(&mut draft);
+        assert!(
+            result.is_err() && fs::read_to_string(&note.path).unwrap() == concurrent,
+            "Undo must refuse a raw change since the action, got {result:?}"
+        );
         let outside = fs::read_to_string(&note.path)
             .unwrap()
             .replace("Start", "Elsewhere");

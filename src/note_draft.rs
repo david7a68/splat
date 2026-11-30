@@ -222,6 +222,13 @@ impl<F: NoteFile> FileDraft<F> {
         self.write_over(baseline.as_deref(), text);
     }
 
+    /// Write `text` as the whole file over the bytes Splat read (the baseline), through the
+    /// one guarded writer: a saved act's Undo writes its exact bytes this way.
+    pub fn write_text(&mut self, text: String) {
+        let baseline = self.baseline.clone();
+        self.write_over(baseline.as_deref(), text);
+    }
+
     /// Write `text` while the file holds `expected`, through the one guarded writer
     /// (`write_guarded`): the draft takes the outcome.
     fn write_over(&mut self, expected: Option<&str>, text: String) {

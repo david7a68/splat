@@ -448,8 +448,9 @@ pub(super) fn carry(text: &str, source: &Source) -> Option<(String, Offer)> {
         }
     }
     parts.sort_by_key(|part| *part as u8);
+    // The one join of a session note's head and words (`NoteFile::join`).
     let text = patch_fields(
-        &format!("{prefix}{body}"),
+        &splat_content_ui::note_draft::NoteFile::join(&crate::sessions::SessionNote, prefix, &body),
         &[
             ("carried_from", Some(Value::String(source.id.to_string()))),
             (

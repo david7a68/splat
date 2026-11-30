@@ -8,7 +8,6 @@ use super::{
     section_text, unreadable_notes, update_details, without_empty_sections, without_own_heading,
 };
 use crate::design::Color;
-use crate::design::text_draft::TextDraft;
 use crate::state_context::StateContext;
 use crate::{
     credentials::{self, KeySlot},
@@ -465,6 +464,9 @@ struct LinkWrite {
     before: Draft,
     /// The words the update took and left in this note (its Undo's record).
     act: super::note_body::ActUndo,
+    /// The bytes before the update and the bytes it wrote (`Draft::saved_act`): Undo puts back
+    /// exactly the bytes from before.
+    saved: super::SavedAct,
     bytes: String,
     id: Option<Uuid>,
 }
@@ -724,9 +726,10 @@ pub struct Sessions {
     /// editor to show once: the session it was written in and the draft's revision after the
     /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
-    caret_to_show: Option<(Uuid, u64, usize)>,
-    /// The Notes panel's slice of the open note (`PanelSlice`).
-    panel_slice: Option<PanelSlice>,
+    caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
+    /// Where the Notes panel's part of the open note starts, and the revision of the words it
+    /// was found in (`gv_note_snapshot`).
+    panel_start: Option<(splat_content_ui::note_editor::history::BodyRevision, usize)>,
     note_scroll_to_top: bool,
     last_check: Option<Instant>,
     last_scan: Option<Instant>,
@@ -1225,35 +1228,6 @@ fn dated_before_today(note: &Note, today: &str) -> Option<String> {
             note.date
         )
     })
-}
-
-/// The Notes panel's slice of the open note (lead, choice a): the note from its `## What
-/// happened` on, which the panel's editor edits; the part before it stays as it is in the note
-/// (whole on the Sessions page). Kept with the note's key it was cut from, so a quiet frame
-/// cuts nothing, and written back as `prefix` and the slice when the slice changes.
-struct PanelSlice {
-    session: Option<Uuid>,
-    body: design::text_draft::DraftKey,
-    prefix: String,
-    tail: TextDraft,
-}
-
-impl PanelSlice {
-    /// Where the panel's part of the note starts: its `## What happened`, else the note's start.
-    fn start(text: &str) -> usize {
-        text.find("## What happened").unwrap_or(0)
-    }
-
-    fn of(session: Option<Uuid>, body: &TextDraft) -> Self {
-        let text = body.as_str();
-        let at = Self::start(text);
-        Self {
-            session,
-            body: body.key(),
-            prefix: text[..at].to_owned(),
-            tail: TextDraft::new(&text[at..]),
-        }
-    }
 }
 
 /// Session numbers can repeat after a missing note is saved as a new file.
@@ -2625,10 +2599,15 @@ impl Sessions {
                 self.draft = Some(next.clone());
             }
             let bytes = next.file_text().unwrap_or_default().to_owned();
+            let Some(saved) = next.saved_act(&act, before.file_text().map(str::to_owned)) else {
+                failed = Some("A note changed while it was written.".to_owned());
+                break;
+            };
             written.push(LinkWrite {
                 id: super::note_identity(&next.path, &bytes),
                 before,
                 act,
+                saved,
                 bytes,
             });
             #[cfg(any(test, feature = "test-support"))]
@@ -2742,10 +2721,21 @@ impl Sessions {
                     ))
                 }
                 Some(mut current) => {
-                    // The update's Undo: an act's write too, which ends the text history.
-                    let _ = current.body.undo_act(&write.act);
-                    current.edited();
-                    current.save();
+                    // The update's Undo: an act's write too, which ends the text history. It
+                    // puts back the exact bytes, only while the file holds the bytes it wrote.
+                    let prefix = current.prefix.clone();
+                    match current.undo_saved_act(&write.saved, &write.act, prefix) {
+                        Ok((_back, _)) => {}
+                        // Other bytes in the file (an outside edit, even of line endings only):
+                        // the words go back in the draft, and its save keeps the file's bytes
+                        // (a conflict).
+                        Err(_) => {
+                            if current.body.undo_act(&write.act) {
+                                current.edited();
+                                current.save();
+                            }
+                        }
+                    }
                     // A save that did not finish says why in the draft's state.
                     let why = current.unsaved().then(|| {
                         by_state(&current).unwrap_or((
@@ -3633,7 +3623,9 @@ impl Sessions {
 
     /// Words the DM typed in the run's Amount, going on with the note.
     pub fn words_for_note(&mut self, words: String) {
-        self.words_for_note = words;
+        // Text from outside enters the note's code here: its line endings become `\n` first.
+        self.words_for_note =
+            splat_content_ui::note_editor::normalise_line_endings(&words).into_owned();
         self.words_new_line = true;
     }
 
