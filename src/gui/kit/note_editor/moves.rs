@@ -31,8 +31,9 @@ mod note;
 pub(crate) use note::SET_VALUES;
 
 /// The mouse on the note: the one state of every press and drag (`NoteState::pointer` is its
-/// one function of moves). The editor owns every drag: a left press in the open block never
-/// reaches the text area, whose own drag starts only from its own press. A press records its
+/// one function of moves). The editor owns every drag: a left press in the open block is the
+/// editor's, and it prevents the default, so the text area's own press returns at once
+/// (gpui-base's `on_mouse_down`), and its own drag starts only from that press. A press records its
 /// byte, so a second and third press act on the pressed character even though opening the
 /// block moved the layout under the pointer. Each byte is stamped with the words it is of: a
 /// load or an edit makes it of no words, and that ends the drag.
@@ -629,6 +630,14 @@ impl NoteState {
         let was = std::mem::replace(&mut self.pointer, Pointer::Idle);
         let idle = matches!(was, Pointer::Idle);
         let (next, took) = match (was, step) {
+            // The open block took this press in its capture phase; the drawn document then hears
+            // it as a press on its hole (a control). The left button cannot go down twice while
+            // it is held: the same press.
+            (Pointer::Pressed { anchor, at, origin }, Step::Down(Press::Control, event))
+                if origin == event.position =>
+            {
+                (Pointer::Pressed { anchor, at, origin }, false)
+            }
             (_, Step::Down(Press::Control, event)) => {
                 // The control acts at the release; the note only records where the press was,
                 // so a move past the slop selects from there.

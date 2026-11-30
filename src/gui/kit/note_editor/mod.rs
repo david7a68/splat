@@ -316,17 +316,20 @@ impl RenderOnce for NoteEditor {
                     rules,
                     super::markdown::SECTION_RULE_GAP + crate::gui::theme::HAIRLINE_WIDTH,
                 ));
-            // Every left press here is the note's, before the text area sees it: the editor owns
+            // Every left press here is the note's, before the text area acts on it: the editor owns
             // every drag (the text area's own drag starts only from its own press). A press with
             // the key that adds a caret or starts a column selection: one caret. A second or
             // third press at the place of a press on a drawn word: the first press's byte, not
             // the character the opened block moved under the pointer.
             let again = state.clone();
             let area = area.capture_any_mouse_down(move |event, window, cx| {
+                // Taken: the default is prevented, which the text area's own press (and so its
+                // own drag) and the focus transfer of the elements under it respect; Ctrl+click
+                // on a link in the source still sees the press (`follow_links_in`).
                 if again.update(cx, |state, cx| {
                     state.input(moves::Input::PressInArea(event), window, cx)
                 }) {
-                    cx.stop_propagation();
+                    window.prevent_default();
                 }
             });
             // Ctrl+click resolves the link against the whole note (a reference defined in
