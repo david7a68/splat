@@ -318,6 +318,9 @@ struct Hit {
 enum HitKind {
     Block,
     Row(SourceByte),
+    /// A list item's mark: a stop of the item's first row for Up and Down (rule V), its line's
+    /// start; no press target.
+    Mark(SourceByte),
     Words(TextLayout, SharedString, Rc<Map>),
 }
 
@@ -346,7 +349,7 @@ impl Hit {
         };
         match &self.kind {
             HitKind::Block => one(self.range.start),
-            HitKind::Row(start) => one(*start),
+            HitKind::Row(start) | HitKind::Mark(start) => one(*start),
             HitKind::Words(layout, text, map) => word_rows(layout, text, map, &self.range),
         }
     }
@@ -487,6 +490,16 @@ impl Presses {
         });
     }
 
+    /// A list item's mark, drawn at `bounds`: its line's start is a stop of the item's first
+    /// row (rule V).
+    pub fn mark(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
+        self.hits.borrow_mut().push(Hit {
+            bounds,
+            range,
+            kind: HitKind::Mark(start),
+        });
+    }
+
     pub fn row(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
         self.hits.borrow_mut().push(Hit {
             bounds,
@@ -537,26 +550,42 @@ impl Presses {
             .map(|hit| (past(hit.bounds.top(), hit.bounds.bottom()).max(0.0), hit))
             .collect();
         nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(f32, bool, DrawnRow)> = None;
+        // Every row past the edge from the blocks that can hold the nearest, with how far it is.
+        let mut found: Vec<(f32, bool, DrawnRow)> = Vec::new();
+        let mut near = f32::MAX;
         for (bound, hit) in nearest {
-            if best.as_ref().is_some_and(|(far, ..)| bound > far + slack) {
+            if bound > near + slack {
                 break;
             }
             let block = matches!(hit.kind, HitKind::Block);
             for row in hit.rows() {
                 let far = past(row.top, row.bottom);
-                if far < -slack {
-                    continue;
-                }
-                let better = best.as_ref().is_none_or(|(near, near_block, _)| {
-                    far < near - slack || (far <= near + slack && *near_block && !block)
-                });
-                if better {
-                    best = Some((far, block, row));
+                if far >= -slack {
+                    near = near.min(far);
+                    found.push((far, block, row));
                 }
             }
         }
-        best.map(|(.., row)| row)
+        // The nearest row: what is drawn at its height (an item's mark and its words) is one
+        // row; a block drawn as one counts only when nothing else is there.
+        found.retain(|(far, ..)| *far <= near + slack);
+        if found.iter().any(|(_, block, _)| !block) {
+            found.retain(|(_, block, _)| !block);
+        }
+        let mut rows = found.into_iter().map(|(.., row)| row);
+        let mut row = rows.next()?;
+        for other in rows {
+            row.top = row.top.min(other.top);
+            row.bottom = row.bottom.max(other.bottom);
+            row.stops.extend(other.stops);
+        }
+        row.stops.sort_by(|a, b| {
+            f32::from(a.1)
+                .total_cmp(&f32::from(b.1))
+                .then(a.0.cmp(&b.0))
+        });
+        row.stops.dedup_by_key(|stop| stop.0);
+        Some(row)
     }
 
     pub fn source_at(&self, position: Point<Pixels>) -> Option<SourceByte> {
@@ -599,6 +628,8 @@ impl Presses {
                         );
                     }
                     HitKind::Row(start) => return Some(*start),
+                    // A press on an item's mark goes to its words.
+                    HitKind::Mark(_) => {}
                     HitKind::Block => above = Some((hit.bounds.bottom(), hit.range.start)),
                 }
             } else if above.is_none_or(|(bottom, _)| bottom <= hit.bounds.bottom()) {

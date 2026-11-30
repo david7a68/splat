@@ -75,13 +75,10 @@ Tiny
 Last line of the night.
 ";
 
-/// The three forms of `words`: as written, with `\r\n`, and with no last newline.
-fn forms_of(words: &str) -> [String; 3] {
-    [
-        words.to_owned(),
-        words.replace('\n', "\r\n"),
-        words.trim_end_matches('\n').to_owned(),
-    ]
+/// The two forms of `words`: as written, and with no last newline. (A file with `\r\n` reaches
+/// the note as `\n`: the session page's `a_crlf_note_reads_as_its_twin_and_saves_with_lf`.)
+fn forms_of(words: &str) -> [String; 2] {
+    [words.to_owned(), words.trim_end_matches('\n').to_owned()]
 }
 
 /// F1: where the lines of the paragraph `segment` of `words` start, drawn by the Reader and open
@@ -149,8 +146,8 @@ pub(crate) fn sweep_widths() -> Vec<f32> {
     (0..32).map(|step| 300.0 + 17.3 * step as f32).collect()
 }
 
-/// The three forms of the fixture: as written, with `\r\n`, and with no last newline.
-fn forms() -> [String; 3] {
+/// The two forms of the fixture: as written, and with no last newline.
+fn forms() -> [String; 2] {
     forms_of(NOTE)
 }
 
@@ -699,8 +696,7 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     use Step::{Insert, Keys, Type};
     let mut shell = Shell::new("gpui-note-editor-keys", Seed::Campaign);
     let pair = show(&mut shell, NOTE);
-    // Across every block edge, on all three forms of the fixture (`\r\n` and no last newline
-    // too): Left and Right, Backspace at a start and Delete at an end, the Shift and word forms.
+    // Across every block edge, on both forms of the fixture (no last newline too): Left and Right, Backspace at a start and Delete at an end, the Shift and word forms.
     for form in forms() {
         let form = form.as_str();
         let segments = segments(form);
@@ -745,9 +741,7 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
             pair.same_keys(&mut shell, form, end..end, &[Keys("ctrl-shift-right")]);
         }
     }
-    // A line ending is one unit: Delete before `\r\n` takes the pair (finding 5); a word delete
-    // across trailing spaces.
-    pair.same_keys(&mut shell, "Raven\r\n\r\nLark", 5..5, &[Keys("delete")]);
+    // A word delete across trailing spaces.
     pair.same_keys(&mut shell, "Raven  \n\nLark", 5..5, &[Keys("ctrl-delete")]);
     // R1: a letter typed right after Down at a block's last row lands in the block below, in the
     // same step (no frame between the key and the letter).
@@ -848,7 +842,7 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     // S3: Up and Down are Splat's own. On words with no markup the selection is the plain
     // editor's after every step: Down to the note's end and Up back to its start, and their
     // Shift forms, from several columns (short rows, blank runs, a wrapped paragraph), on all
-    // three forms. Then a run that crosses blank runs with Shift and comes back to its anchor.
+    // both forms. Then a run that crosses blank runs with Shift and comes back to its anchor.
     let mut steps = vec![Keys("down"); 16];
     steps.extend(vec![Keys("up"); 16]);
     let shifted: Vec<Step> = steps
@@ -1318,6 +1312,8 @@ type RowName = (usize, usize);
 struct Drawn {
     stops: Vec<(usize, gpui::Pixels, gpui::Pixels, RowName)>,
     caret: Option<(gpui::Pixels, gpui::Pixels)>,
+    /// The open block's bytes (its rows are the text area's).
+    seat: Option<Range<usize>>,
 }
 
 fn drawn_now(pair: &Pair, shell: &mut Shell) -> Option<Drawn> {
@@ -1332,7 +1328,9 @@ fn drawn_now(pair: &Pair, shell: &mut Shell) -> Option<Drawn> {
             caret.top() >= area.top() - gpui::px(1.0)
                 && caret.bottom() <= area.bottom() + gpui::px(1.0)
         });
+        let seat = note.model(cx, |model| model.seat().map(|seat| seat.range()));
         Some(Drawn {
+            seat,
             stops: note
                 .drawn_stops(cx)
                 .into_iter()
@@ -1490,8 +1488,30 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
             "V2: {key} went from byte {from} on row {from_row:?} to byte {head}, not on row {expected:?} beside it"
         ));
     }
-    // V4: the caret is then drawn on that row.
-    if row_after != expected {
+    // V4: the caret is then drawn on that row. A row of the open block keeps its name. A drawn
+    // row that opens can lay out again (a block's drawn words are not its source: marks), so
+    // its line in the block can change: the caret's row then shares a byte with it, besides
+    // the caret's own.
+    let bytes_of = |drawn: &Drawn, name: RowName| -> Vec<usize> {
+        drawn
+            .stops
+            .iter()
+            .filter(|stop| stop.3 == name)
+            .map(|stop| stop.0)
+            .collect()
+    };
+    let named = bytes_of(before, expected);
+    let was_open = before
+        .seat
+        .as_ref()
+        .is_some_and(|seat| named.iter().all(|at| seat.start <= *at && *at <= seat.end));
+    let same_row = if was_open {
+        row_after == expected
+    } else {
+        let now = bytes_of(after, row_after);
+        named.iter().all(|at| *at == head) || named.iter().any(|at| *at != head && now.contains(at))
+    };
+    if !same_row {
         return Err(format!(
             "V4: after {key} the caret at byte {head} is drawn on row {row_after:?}, not on row {expected:?}"
         ));
@@ -1510,7 +1530,7 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
             let next = words[stop.0..]
                 .chars()
                 .next()
-                .filter(|letter| *letter != '\n' && *letter != '\r')
+                .filter(|letter| *letter != '\n')
                 .map(|letter| stop.0 + letter.len_utf8());
             let wraps = near(stop.1, last, 0.01)
                 && next.is_some_and(|next| {
@@ -1826,13 +1846,13 @@ fn random_walk(
 fn walk_seeds(
     pair: &Pair,
     shell: &mut Shell,
-    forms: &[String; 3],
+    forms: &[String; 2],
     seeds: impl Iterator<Item = u64>,
     vertical: bool,
 ) {
     let failed: Vec<String> = seeds
         .filter_map(|seed| {
-            let words = &forms[(seed % 3) as usize];
+            let words = &forms[(seed % 2) as usize];
             random_walk(
                 pair,
                 shell,
@@ -1854,7 +1874,7 @@ fn walk_seeds(
 const WALK_SEEDS: std::ops::Range<u64> = 1..23;
 const WALK_LENGTH: usize = 150;
 
-/// S8 on words with no markup, in all three forms (the seed picks the form): every step agrees,
+/// S8 on words with no markup, in both forms (the seed picks the form): every step agrees,
 /// Up and Down too.
 #[test]
 fn a_random_walk_on_plain_words_agrees_with_the_plain_editor() {
@@ -1866,7 +1886,7 @@ fn a_random_walk_on_plain_words_agrees_with_the_plain_editor() {
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, true);
 }
 
-/// S8 on the markup fixture, in all three forms: every step but Up and Down agrees (a drawn
+/// S8 on the markup fixture, in both forms: every step but Up and Down agrees (a drawn
 /// block lays its words out apart from its source, so a row's column differs).
 #[test]
 fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
@@ -1878,7 +1898,7 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
 /// Left: the words stay byte for byte, `on_change` never fires, and each block opens as the
-/// caret enters it and is drawn again as it leaves. On all three forms of the fixture.
+/// caret enters it and is drawn again as it leaves. On both forms of the fixture.
 #[test]
 fn walking_the_note_changes_no_byte() {
     let mut shell = Shell::new("gpui-note-editor-walk", Seed::Campaign);

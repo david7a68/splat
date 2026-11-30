@@ -930,6 +930,94 @@ fn form_creates_cancels_and_edits() {
     );
 }
 
+/// Line endings are not words: a note file with `\r\n` reads as its `\n` twin and draws the same
+/// document; reading and walking it ask for no save and leave its bytes; one typed letter saves
+/// the whole file, head too, with `\n`; a paste with `\r\n` puts no `\r` in the words.
+#[test]
+fn a_crlf_note_reads_as_its_twin_and_saves_with_lf() {
+    let mut shell = Shell::new("session-note-crlf", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let path = shell
+        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .expect("a note");
+    let drawn = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            let session = root.app.sessions.gv_selected();
+            let handle = root
+                .pages
+                .sessions
+                .note
+                .editors
+                .get(&(session, false))
+                .cloned();
+            handle.expect("the note's editor").drawn_stops(cx)
+        })
+    };
+    let clean = |shell: &mut Shell| {
+        shell.read(|root| {
+            matches!(
+                root.app.sessions.gv_draft_state(),
+                Some(crate::sessions::DraftState::Clean)
+            )
+        })
+    };
+    // The new note's words are saved first: the draft holds what the file holds.
+    shell.click("Note text");
+    shell.press("ctrl-s");
+    let lf = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(lf.contains('\n') && !lf.contains('\r') && !lf.contains('Q'));
+    let (lf_words, lf_drawn) = (note_words(&mut shell), drawn(&mut shell));
+    // The same note with `\r\n`, from outside Splat: the clean draft follows it.
+    let crlf = lf.replace('\n', "\r\n");
+    std::fs::write(&path, &crlf).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(
+        note_words(&mut shell),
+        lf_words,
+        "the words read as the twin's"
+    );
+    assert_eq!(drawn(&mut shell), lf_drawn, "the same drawn document");
+    let state = shell.read(|root| root.app.sessions.gv_draft_state().cloned());
+    assert!(clean(&mut shell), "loading asks for no save: {state:?}");
+    // A walk through the note, and time for an autosave: no save, the file's bytes stay.
+    shell.click("Note text");
+    shell.press("ctrl-home down down up right end ctrl-end");
+    shell.wait(std::time::Duration::from_secs(5));
+    assert!(clean(&mut shell), "a walk asks for no save");
+    assert_eq!(
+        std::fs::read(&path).expect("the note's file"),
+        crlf.as_bytes(),
+        "the file's bytes are as they were"
+    );
+    // One letter: the whole file is written with `\n`, its head too.
+    shell.type_text("Q");
+    shell.press("ctrl-s");
+    let saved = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(!saved.contains('\r'), "saved with \\n: {saved:?}");
+    assert_eq!(
+        saved.replace('Q', ""),
+        lf,
+        "the twin's words and the letter"
+    );
+    // A paste with `\r\n`.
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "Ford\r\nMill\rTower".into(),
+        ));
+    });
+    shell.press("ctrl-v");
+    let words = note_words(&mut shell);
+    assert!(
+        words.contains("Ford\nMill\nTower") && !words.contains('\r'),
+        "a paste puts no \\r in the words: {words:?}"
+    );
+}
+
 /// Words typed into the note save at Ctrl+S, and reach the file.
 #[test]
 fn note_typing_saves_at_ctrl_s() {

@@ -18,7 +18,8 @@ The data is a folder of Markdown notes. One DM uses Splat on it, edits the notes
 to them, and to no stricter bar.
 
 - **Splat keeps words it did not write.** It replaces a file only while the file still holds the bytes Splat
-  read. When the file holds other bytes, Splat keeps them and says so.
+  read. When the file holds other bytes, Splat keeps them and says so. Line endings are not words: Splat
+  reads `\r\n` as `\n`, and a note that Splat saves has `\n` line endings.
 - **A wrong file stops only itself.** A note that does not parse, a second copy of a note (a sync conflict
   can leave two files with one id) and a mistyped field are ordinary states. Splat names the file, blocks
   only what that file can affect, and keeps the rest of the campaign working.

@@ -75,11 +75,6 @@ fn line_at(text: &str, at: usize) -> Range<usize> {
     let end = text[at..]
         .find('\n')
         .map_or(text.len(), |newline| at + newline);
-    let end = if text[start..end].ends_with('\r') {
-        end - 1
-    } else {
-        end
-    };
     start..end
 }
 
@@ -966,8 +961,8 @@ fn after_grapheme(text: &str, at: usize) -> usize {
         .map_or(text.len(), |grapheme| at + grapheme.len())
 }
 
-/// Rule V3 on a drawn row: of its stops that are positions the model allows (never the middle
-/// of a line ending), the one nearest `x`; of two as near, the first.
+/// Rule V3 on a drawn row: of its stops that are positions the model allows (`NoteModel::byte`),
+/// the one nearest `x`; of two as near, the first.
 fn nearest_stop(model: &NoteModel, row: &DrawnRow, x: Pixels) -> Option<usize> {
     row.stops
         .iter()
@@ -1038,11 +1033,6 @@ pub(super) fn closest_on_row(
     let line_end = text[start..]
         .find('\n')
         .map_or(text.len(), |newline| start + newline);
-    let line_end = if text[start..line_end].ends_with('\r') {
-        line_end - 1
-    } else {
-        line_end
-    };
     let (end, wrapped) = if row + 1 < map.display_row_count() {
         let next = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row + 1, 0));
         if next.line == start_point.line {
@@ -1401,8 +1391,7 @@ impl NoteHandle {
     /// the x of its caret, the top of its row, and the row's name (its block's source start and
     /// its line in the block: a row's identity across a re-seat, where its y can move). In the
     /// open block, from the text area (a byte on a soft wrap has two stops: the row's end and
-    /// the next row's start); elsewhere, from the drawn document. A byte inside a line ending is
-    /// no stop.
+    /// the next row's start); elsewhere, from the drawn document.
     #[cfg(test)]
     pub(crate) fn drawn_stops(&self, cx: &App) -> Vec<(usize, Pixels, Pixels, (usize, usize))> {
         let state = self.0.read(cx);
@@ -1428,12 +1417,6 @@ impl NoteHandle {
         let seat_bytes = seat.map_or(0..0, |seat| seat.start().get()..seat.end().get() + 1);
         for at in seat_bytes.filter(|at| source.is_char_boundary(*at)) {
             let Some(seat) = seat else { break };
-            if at > 0
-                && source.as_bytes()[at - 1] == b'\r'
-                && source.as_bytes().get(at) == Some(&b'\n')
-            {
-                continue;
-            }
             let block = block_of(at);
             let local = at - seat.start().get();
             let first = display_row(

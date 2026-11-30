@@ -16,6 +16,11 @@
 //! lines that lies in no table, code block or HTML block. Lines that start nothing join the
 //! segment before them.
 //!
+//! Line endings are not words: every way words enter the model (`NoteModel::new`,
+//! `NoteModel::write`, and what `NoteModel::take_view` takes from the text area, a paste with
+//! them too) turns `\r\n` and a lone `\r` into `\n` ([`normalise_line_endings`]), so the
+//! model's words never hold a `\r` and a line ending is one `\n`.
+//!
 //! Two offset types keep the two texts apart: a [`NoteByte`] is a byte of the whole note, a
 //! [`SeatByte`] a byte of the seat's text (what the view holds). Only a [`Seat`] turns one into
 //! the other.
@@ -27,6 +32,28 @@ use std::ops::Range;
 pub const READER_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_STRIKETHROUGH)
     .union(Options::ENABLE_TASKLISTS);
+
+/// `text` with `\r\n` and every lone `\r` turned into `\n`: line endings are not words. The
+/// one function that does it, for the model and for a session draft.
+pub fn normalise_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\r') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// Byte `at` of `text` in [`normalise_line_endings`]'s result: less one for each `\r\n`
+/// before it (a byte between the `\r` and the `\n` goes to the line ending).
+fn normalised_at(text: &str, at: usize) -> usize {
+    let at = floor_boundary(text, at);
+    at - text.as_bytes()[..at]
+        .windows(2)
+        .filter(|pair| pair == b"\r\n")
+        .count()
+        - usize::from(
+            at > 0 && text.as_bytes()[at - 1] == b'\r' && text.as_bytes().get(at) == Some(&b'\n'),
+        )
+}
 
 /// A byte of the whole note.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -307,10 +334,7 @@ fn split(source: &str) -> Split {
         let held = in_whole
             .peek()
             .is_some_and(|block| block.start < start && start < block.end);
-        let blank = source[start..end]
-            .trim_matches([' ', '\t', '\r'])
-            .is_empty()
-            && !held;
+        let blank = source[start..end].trim_matches([' ', '\t']).is_empty() && !held;
         if blank && !in_run {
             runs.push((start, BlockKind::Blank));
         } else if !blank && in_run {
@@ -345,21 +369,12 @@ fn split(source: &str) -> Split {
         starts.push(0, BlockKind::Paragraph);
     }
     let Starts(starts) = starts;
-    let bytes = source.as_bytes();
     let segments = starts
         .iter()
         .enumerate()
         .map(|(n, (start, kind))| Segment {
-            // The next segment starts after a line ending (`\n` or `\r\n`): the separator, in
-            // no segment's text.
-            text: *start..starts.get(n + 1).map_or(source.len(), |next| {
-                let end = next.0 - 1;
-                if end > *start && bytes[end - 1] == b'\r' {
-                    end - 1
-                } else {
-                    end
-                }
-            }),
+            // The next segment starts after a line ending, the separator, in no segment's text.
+            text: *start..starts.get(n + 1).map_or(source.len(), |next| next.0 - 1),
             kind: *kind,
         })
         .collect();
@@ -711,6 +726,10 @@ impl NoteModel {
     /// `source`, at rest, no history.
     pub fn new(source: impl Into<String>) -> Self {
         let source = source.into();
+        let source = match normalise_line_endings(&source) {
+            std::borrow::Cow::Borrowed(_) => source,
+            std::borrow::Cow::Owned(normal) => normal,
+        };
         let Split { segments, tasks } = split(&source);
         Self {
             source,
@@ -782,6 +801,7 @@ impl NoteModel {
     /// The words changed: the segments follow, and the revision moves, so nothing kept from
     /// before reads any more.
     fn resplit(&mut self) {
+        debug_assert!(!self.source.contains('\r'), "the model's words hold no \\r");
         let Split { segments, tasks } = split(&self.source);
         self.segments = segments;
         self.tasks = tasks;
@@ -829,16 +849,11 @@ impl NoteModel {
     }
 
     /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
-    /// words, to a character boundary, and out of a line ending's middle (between the `\r` and
-    /// the `\n` of every `\r\n`, inside a segment or between two). The one way a plain number
-    /// becomes a `NoteByte`.
+    /// words and to a character boundary. The one way a plain number becomes a `NoteByte`.
     pub fn byte(&self, at: usize) -> NoteByte {
         let at = floor_boundary(&self.source, at);
         let segment = &self.segments[owner(&self.segments, at)];
-        let at = at.min(segment.text.end);
-        let bytes = self.source.as_bytes();
-        let in_line_ending = at > 0 && bytes[at - 1] == b'\r' && bytes.get(at) == Some(&b'\n');
-        NoteByte(if in_line_ending { at - 1 } else { at })
+        NoteByte(at.min(segment.text.end))
     }
 
     /// A caret at byte `at` (clipped, `byte`).
@@ -876,6 +891,7 @@ impl NoteModel {
     /// happens; a change of the text is an edit of the seat (one history step, or joined to the
     /// last); a change of the selection alone is a caret move. At rest there is no view.
     pub fn take_view(&mut self, text: &str, selection: ViewSelection) -> Taken {
+        let original = text;
         let Mode::Open {
             selection: before,
             seat,
@@ -883,15 +899,17 @@ impl NoteModel {
         else {
             return Taken::Same;
         };
-        let old = &self.source[seat.range()];
-        let clip = |at: SeatByte| SeatByte(floor_boundary(text, at.0));
+        // A paste with line endings: the words the model takes have `\n` only, the selection
+        // moved with them (the text area is given those words back, `sync`).
+        let text = normalise_line_endings(text);
+        let clip = |at: SeatByte| SeatByte(normalised_at(original, at.0));
         let selection = ViewSelection {
             anchor: clip(selection.anchor),
             head: clip(selection.head),
         };
+        let text = text.as_ref();
+        let old = &self.source[seat.range()];
         if old == text {
-            // A caret in a line ending's middle between two segments of a wide seat goes to the
-            // end of the line.
             let now = self.clip(seat.selection(selection));
             if now == before {
                 return Taken::Same;
@@ -956,6 +974,7 @@ impl NoteModel {
     /// note at rest; without one, the selection keeps its place against the words around the
     /// change (`Change::kept`), and a note at rest stays at rest. True when the load was new.
     pub fn write(&mut self, words: &str, load: u64, after: Option<(Range<usize>, bool)>) -> bool {
+        let words = &*normalise_line_endings(words);
         let fresh = load != self.load;
         if fresh {
             self.load = load;

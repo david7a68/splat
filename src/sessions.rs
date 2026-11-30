@@ -19,6 +19,7 @@ use crate::{
 };
 use serde_yaml_ng::Value;
 use splat::content::Entry;
+use splat_content_ui::note_editor::normalise_line_endings;
 use std::{
     fs,
     io::Write,
@@ -1598,7 +1599,8 @@ impl Draft {
     }
 
     fn write(&mut self) {
-        let text = format!("{}{}", self.prefix, self.body);
+        // The head's line endings too: a saved file is not mixed.
+        let text = normalise_line_endings(&format!("{}{}", self.prefix, self.body)).into_owned();
         #[cfg(any(test, feature = "test-support"))]
         let written = match self.failing_write {
             Some(code) => Err(std::io::Error::from_raw_os_error(code)),
@@ -1646,7 +1648,7 @@ impl Draft {
             self.refuse_save_again("Session folder is gone. Choose folder before saving.".into());
             return;
         }
-        let text = format!("{prefix}{}", self.body);
+        let text = normalise_line_endings(&format!("{prefix}{}", self.body)).into_owned();
         match write_new_io(&self.path, &text) {
             Ok(()) => {
                 self.prefix = prefix;
@@ -1717,11 +1719,12 @@ impl Draft {
         self.dropped_baseline.clone_from(&self.baseline);
     }
 
-    /// Read the file's own words, so that the DM can choose knowing both.
+    /// Read the file's own words, so that the DM can choose knowing both. Its line endings
+    /// are `\n`, as the draft's are, so a file with `\r\n` differs only where its words do.
     pub fn show_disk(&mut self) {
         self.on_disk = fs::read_to_string(&self.path)
             .ok()
-            .map(|text| body_of(&text).to_owned());
+            .map(|text| normalise_line_endings(body_of(&text)).into_owned());
     }
 
     /// The DM keeps this version over the one on disk.
