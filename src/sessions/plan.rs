@@ -1344,6 +1344,9 @@ pub enum RewardsAct {
 /// One `Add rewards` that holds: the block as it left it, and the words of its result.
 struct RewardsDone {
     written: crate::sessions::Rewarded,
+    /// The Add's own Undo (its saved bytes): while the file holds exactly what the Add wrote,
+    /// its Undo puts back the exact bytes from before.
+    undo: NoteUndo,
     /// `XP 400, as in your last rewards.`, or the words for no XP or a choice not known.
     choice: String,
     with_xp: bool,
@@ -1635,9 +1638,19 @@ impl Sessions {
                     return;
                 };
                 let written = done.written.clone();
-                let result = draft.apply(note, Apply::Now, |text| {
-                    crate::sessions::remove_rewards(text, &written)
-                });
+                // The file as the Add left it: its exact bytes from before come back. Splat's own
+                // later write (another fight's rewards): this block alone leaves, through the act
+                // path. Any other change since (an outside edit, even of line endings only): the
+                // Undo refuses, and no byte changes.
+                let result = if done.undo.holds_file() {
+                    done.undo.clone().undo(draft).map(|()| done.undo.clone())
+                } else if draft.file_unchanged() {
+                    draft.apply(note, Apply::Now, |text| {
+                        crate::sessions::remove_rewards(text, &written)
+                    })
+                } else {
+                    Err(ActFault::LineChanged)
+                };
                 if matches!(result, Ok(_) | Err(ActFault::NotSaved(..))) {
                     rewards.done.remove(&(note, event.clone()));
                 }
@@ -1709,14 +1722,17 @@ impl Sessions {
                     made = Some((written, with_xp, shown));
                     Some(after)
                 });
-                if let (Ok(_) | Err(ActFault::NotSaved(..)), Some((written, with_xp, shown))) =
-                    (&result, made)
+                if let (
+                    Ok(undo) | Err(ActFault::NotSaved(_, undo)),
+                    Some((written, with_xp, shown)),
+                ) = (&result, made)
                 {
                     let has_xp = with_xp != Some(false);
                     rewards.done.insert(
                         (note, event.clone()),
                         RewardsDone {
                             written,
+                            undo: undo.clone(),
                             choice: rewards_choice(with_xp, xp_sum),
                             with_xp: has_xp,
                             not_rolled: found.not_rolled,
@@ -5393,6 +5409,40 @@ mod tests {
         let block_b = format!(
             "- [[Timeline#^{b}|Shrine]]\n  - XP 0. XP not known for Captain Varra: enter an award here.\n"
         );
+        let before_probe = read();
+        let original = before_probe.trim_end_matches('\n').replace('\n', "\r\n");
+        let mut failures = Vec::new();
+        for external_change in [false, true] {
+            fs::write(&note.path, &original).unwrap();
+            page.do_rewards_act(
+                (RewardsAct::Add(a.clone(), bridge.id), None),
+                &mut book,
+                &plan,
+            );
+            let settings = crate::processing::settings::ProcessingSettings::default();
+            let undo = page
+                .gv_plan_footer(&settings, &mut book, &plan, None, false)
+                .iter()
+                .find(|line| line.words.contains("Rewards for “Bridge”"))
+                .and_then(crate::design::outcome::plain::PlainLine::press_undo)
+                .unwrap();
+            let expected = if external_change {
+                let synced = read().replace('\n', "\r\n");
+                fs::write(&note.path, &synced).unwrap();
+                synced
+            } else {
+                original.clone()
+            };
+            page.gv_plan_press(undo, &mut book, &plan);
+            if read() != expected {
+                failures.push(external_change);
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "Undo changed the wrong bytes (external change = {failures:?})"
+        );
+        fs::write(&note.path, before_probe).unwrap();
         // An edit on disk a moment before is in the words that the act changes.
         let outside = read().replace("## What happened\n", "## What happened\n\nThe ford held.\n");
         fs::write(&note.path, &outside).unwrap();
@@ -5413,7 +5463,21 @@ mod tests {
             "the note beside the plan is asked to show the block's last line: {shown:?}"
         );
         // B: another fight's rewards. A's Undo stays. B's jump waits for the editor. The act's
-        // write has its own Undo, so the note's typing history ends there.
+        // write has its own Undo, so the note's typing history ends there. Two own writes that
+        // leave the same words give the history real steps first.
+        {
+            let draft = page.draft.as_mut().unwrap();
+            let words = draft.body.as_str().to_owned();
+            draft.body.own(|body| body.push_str("Typed."));
+            draft.body.own(|body| {
+                let _ = body.replace(words);
+            });
+            assert_eq!(
+                draft.body.steps(),
+                (2, 0),
+                "the history has steps before the act"
+            );
+        }
         page.do_rewards_act(
             (RewardsAct::Add(b.clone(), shrine.id), None),
             &mut book,

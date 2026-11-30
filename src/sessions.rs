@@ -1449,6 +1449,9 @@ pub struct Draft {
     last_edit: Option<Instant>,
     /// Changes when the words or the file change. No two drafts share one.
     revision: u64,
+    /// The exact bytes a saved act's Undo was writing when the write failed: the retry writes
+    /// them, while the words are still theirs (`write`).
+    retry_bytes: Option<String>,
     /// A test's failing disk: each write fails with this system error code (28 is a full disk),
     /// before anything is written or the baseline moves.
     #[cfg(any(test, feature = "test-support"))]
@@ -1495,6 +1498,7 @@ impl Draft {
             save_again_error: None,
             last_edit: None,
             revision: next_revision(),
+            retry_bytes: None,
             #[cfg(any(test, feature = "test-support"))]
             failing_write: None,
         })
@@ -1601,6 +1605,12 @@ impl Draft {
     fn write(&mut self) {
         // The head's line endings too: a saved file is not mixed.
         let text = normalise_line_endings(&format!("{}{}", self.prefix, self.body)).into_owned();
+        // A saved act's Undo that failed: its exact bytes, while they are still these words.
+        let text = self
+            .retry_bytes
+            .take()
+            .filter(|bytes| *normalise_line_endings(bytes) == *text)
+            .unwrap_or(text);
         self.write_text(text);
     }
 
@@ -1974,12 +1984,15 @@ impl Draft {
         });
         self.prefix = prefix;
         self.edited();
-        self.write_text(text);
+        self.write_text(text.clone());
         let failed = match &self.state {
             DraftState::Saved => None,
             DraftState::Failed(error) => Some(error.clone()),
             _ => Some(String::new()),
         };
+        if failed.is_some() {
+            self.retry_bytes = Some(text);
+        }
         Ok((back, failed))
     }
 
@@ -2075,6 +2088,15 @@ impl NoteUndo {
     /// The words that the act left.
     pub fn after(&self) -> &str {
         self.act.after()
+    }
+
+    /// Whether the file holds exactly the bytes the act's save wrote (nothing changed it since:
+    /// Splat's own later write or an outside edit, even of line endings only).
+    pub fn holds_file(&self) -> bool {
+        self.bytes
+            .saved
+            .as_ref()
+            .is_some_and(|saved| fs::read_to_string(&self.path).ok().as_ref() == Some(&saved.wrote))
     }
 
     /// Whether the act's fragment is in the file. One whose save failed waits in the draft.
@@ -3418,6 +3440,21 @@ mod tests {
             .unwrap();
         a.undo(&mut draft).unwrap();
         assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
+        let retry = draft
+            .apply(note.id, Apply::Now, add("- [[Alder]]"))
+            .unwrap();
+        draft.failing_write = Some(28);
+        assert!(matches!(
+            retry.undo(&mut draft),
+            Err(ActFault::NotSaved(..))
+        ));
+        draft.failing_write = None;
+        draft.save();
+        assert_eq!(
+            fs::read_to_string(&note.path).unwrap(),
+            outside,
+            "a retry restores the same bytes"
+        );
         assert!(!a.live(&draft), "an Undo acts once");
         assert!(
             fs::read_to_string(&other.path)
