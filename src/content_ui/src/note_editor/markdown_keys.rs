@@ -362,10 +362,9 @@ fn words_start(words: &str, blocks: &Blocks, start: usize) -> usize {
 
 /// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection in one block (`toggle_marks`). The key acts
 /// only where pressing it again gives back the words (`toggle_marks` on its result), so twice is
-/// always the words before. It is refused, too, when its edit would change what a line it
-/// touches is: the marks that start the line, or the kind of block that holds it (a `*` taken
-/// from a line's start can leave a list marker there); with the caret on a line of stars and
-/// blanks alone, before or after, there are no words to keep, and that test is skipped.
+/// always the words before: an edit that would change what a line is (a `*` taken from a line's
+/// start that leaves a list marker, a pair the parse reads as code or a comment) cannot be taken
+/// back so, and is refused.
 fn toggle(words: &str, blocks: &Blocks, selection: Range<usize>, mark: usize) -> Option<Rewrite> {
     let (range, text, after) = toggle_marks(words, blocks, selection.clone(), mark)?;
     let mut new = words.to_owned();
@@ -377,28 +376,7 @@ fn toggle(words: &str, blocks: &Blocks, selection: Range<usize>, mark: usize) ->
     if back != words {
         return None;
     }
-    if selection.is_empty() && (on_stars(words, selection.start) || on_stars(&new, after.start)) {
-        return Some((range, text, after));
-    }
-    let lines = |words: &str, blocks: &Blocks, end: usize| {
-        let first = line_start(words, range.start);
-        let mut starts = vec![first];
-        starts.extend(
-            words[first..end]
-                .match_indices('\n')
-                .map(|(at, _)| first + at + 1),
-        );
-        starts
-            .into_iter()
-            .map(|start| {
-                let marks = &words[start..words_start(words, blocks, start)];
-                (marks.to_owned(), blocks.segment(start).kind)
-            })
-            .collect::<Vec<_>>()
-    };
-    let before = lines(words, blocks, range.end);
-    let now = lines(&new, &new_blocks, range.start + text.len());
-    (before == now).then_some((range, text, after))
+    Some((range, text, after))
 }
 
 /// Whether the caret at `at` is on a line of stars alone (after its quote marks), touching them.

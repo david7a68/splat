@@ -587,7 +587,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     // Ctrl+B takes the empty pair away, a delete that a Backspace next to it could join.
     let before_key = (doc.model.source().to_owned(), doc.model.selection());
     let steps = doc.steps().0;
-    let mut strong = |doc: &mut Doc| {
+    let strong = |doc: &mut Doc| {
         let edit = doc
             .model
             .markdown_key(markdown_keys::MarkdownKey::Strong)
