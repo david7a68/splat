@@ -51,8 +51,9 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-type OnTaskPress = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-type OnPressSource = Rc<dyn Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App)>;
+/// A task box's `[` byte and whether it is drawn done.
+type OnTaskPress = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
+type OnPressSource = Rc<dyn Fn(Option<usize>, &gpui::MouseDownEvent, &mut Window, &mut App)>;
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
 
@@ -117,10 +118,18 @@ fn in_hole(range: &Range<usize>, at: usize) -> bool {
 pub struct SourceProbe(Rc<std::cell::RefCell<Option<Rc<source::Presses>>>>);
 
 impl SourceProbe {
-    /// The source byte at `position` in window coordinates, from the last layout.
+    /// The source byte at `position` in window coordinates, from the last layout, as a press
+    /// there gives it (a control under the point does not stop it).
     pub fn at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
         let presses = self.0.borrow().clone()?;
-        presses.source_at_point(position, true).map(|at| at.0)
+        presses.source_at_point(position, false).map(|at| at.0)
+    }
+
+    /// The top of the highest drawn block and the bottom of the lowest, in window coordinates,
+    /// from the last layout.
+    pub fn extent(&self) -> Option<(Pixels, Pixels)> {
+        let presses = self.0.borrow().clone()?;
+        presses.extent()
     }
 
     /// Where the caret at source byte `at` of drawn words is, from the last layout (window
@@ -300,11 +309,13 @@ impl Markdown {
         self
     }
 
-    /// A left press on this document that none of its controls takes reports the byte of the
-    /// source (the string given to `Markdown::new`) nearest the pointer, on a character boundary.
+    /// A left press on this document reports the byte of the source (the string given to
+    /// `Markdown::new`) nearest the pointer, on a character boundary; a press on one of its
+    /// controls (a link, a task box, a Roll button, the hole) reports `None`, and a press in a
+    /// field that keeps its own pointer (a typed roll) reports nothing.
     pub fn on_press_source(
         mut self,
-        handler: impl Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+        handler: impl Fn(Option<usize>, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_press_source = Some(Rc::new(handler));
         self
@@ -350,10 +361,11 @@ impl Markdown {
         self
     }
 
-    /// A press on a list item's task box reports the source byte of its `[` and does nothing else.
+    /// A press and release on a list item's task box (or Enter or Space on it) reports the source
+    /// byte of its `[` and whether the box was drawn done, and does nothing else.
     pub fn on_task_press(
         mut self,
-        handler: impl Fn(usize, &mut Window, &mut App) + 'static,
+        handler: impl Fn(usize, bool, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_task_press = Some(Rc::new(handler));
         self
@@ -400,6 +412,9 @@ struct Prepared {
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
+    /// The task box a held press is on: its `[` byte and whether it was drawn done then. Its
+    /// release acts on what the DM pressed, though a frame drawn since shows the box changed.
+    pressed_task: Option<(usize, bool)>,
     /// Each link's hover words and accessible name, by its paragraph and its place: a note
     /// link's are found in the link index, so they are kept with the blocks (made again with
     /// them, when the words, the document or the index change), not found on each frame.
@@ -819,11 +834,14 @@ impl RenderOnce for Markdown {
             let reset = presses.clone();
             document = document
                 .capture_any_mouse_down(move |_, _, _| reset.reset_control())
-                .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-                    if let Some(at) = presses.source_at(event.position) {
-                        handler(at.0, event, window, cx);
-                    }
-                });
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    move |event, window, cx| match presses.source_at(event.position) {
+                        source::Pressed::Words(at) => handler(Some(at.0), event, window, cx),
+                        source::Pressed::Control => handler(None, event, window, cx),
+                        source::Pressed::Field => {}
+                    },
+                );
         }
         if let Some(viewing) = kept.read(cx).viewing.clone() {
             let kept = kept.clone();
@@ -1181,7 +1199,7 @@ impl Draw {
         let source = paragraph.task_source?.0;
         let done = paragraph.task?;
         let name = if done { "Done" } else { "Open" };
-        let keyboard = handler.clone();
+        let (down, up) = (self.kept.clone(), self.kept.clone());
         let control = div()
             .id(self.child_id(format!("task-{at}")))
             .absolute()
@@ -1197,13 +1215,18 @@ impl Draw {
             .aria_toggled(gpui::accesskit::Toggled::from(done))
             .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
             .map(|control| source::control(control, self.presses.as_ref()))
-            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                handler(source, window, cx)
+            // At the release, as a link acts: a press that becomes a drag over the note selects,
+            // and the box does not change. It reports the state the box had at the press.
+            .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                down.update(cx, |kept, _| kept.pressed_task = Some((source, done)));
             })
             .on_click(move |event, window, cx| {
-                if matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                    keyboard(source, window, cx);
-                }
+                let pressed = up.update(cx, |kept, _| kept.pressed_task.take());
+                let drawn = match (event, pressed) {
+                    (gpui::ClickEvent::Mouse(_), Some((at, pressed))) if at == source => pressed,
+                    _ => done,
+                };
+                handler(source, drawn, window, cx);
             });
         Some(super::target(control, name))
     }
@@ -1721,21 +1744,27 @@ impl Draw {
                     .flex_wrap()
                     .items_center()
                     .gap(S)
+                    // The typed roll field keeps its own pointer (its own drag selects its
+                    // words); the Roll button is a control of the document.
                     .when_some(self.presses.clone(), |row, presses| {
                         row.on_children_prepainted(move |bounds, _, _| {
-                            for bounds in bounds {
+                            for bounds in bounds.into_iter().skip(1) {
                                 presses.ignore(bounds);
                             }
                         })
                     })
                     .child(
-                        super::Button::secondary(
-                            self.child_id(format!("roll-{at}")),
-                            format!("Roll {}", marker.dice),
-                        )
-                        .icon(icons::DICE)
-                        .density(crate::gui::theme::Density::Read)
-                        .on_click(move |_, window, _| ask(None, window)),
+                        div()
+                            .child(
+                                super::Button::secondary(
+                                    self.child_id(format!("roll-{at}")),
+                                    format!("Roll {}", marker.dice),
+                                )
+                                .icon(icons::DICE)
+                                .density(crate::gui::theme::Density::Read)
+                                .on_click(move |_, window, _| ask(None, window)),
+                            )
+                            .map(|button| source::control(button, self.presses.as_ref())),
                     )
                     .child(
                         super::TextField::new(self.child_id(format!("typed-{at}")), typed)

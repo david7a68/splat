@@ -301,6 +301,16 @@ pub(super) struct BlockSource {
     pub lines: Vec<SourceByte>,
 }
 
+/// What a left press on the document is on (`Presses::source_at`).
+pub(super) enum Pressed {
+    /// The drawn words, at this source byte.
+    Words(SourceByte),
+    /// A control of the document (a link, a task box, a Roll button, the hole).
+    Control,
+    /// A field that keeps its own pointer (a typed roll).
+    Field,
+}
+
 /// The geometry from the drawn frame, used only by an opt-in reader.
 #[derive(Default)]
 pub(super) struct Presses {
@@ -588,17 +598,31 @@ impl Presses {
         Some(row)
     }
 
-    pub fn source_at(&self, position: Point<Pixels>) -> Option<SourceByte> {
-        if self.control.replace(false)
-            || self
-                .ignored
-                .borrow()
-                .iter()
-                .any(|bounds| bounds.contains(&position))
+    /// What a press at `position` is on: a field that keeps its own pointer, a control of the
+    /// document, or the drawn words at a source byte.
+    pub fn source_at(&self, position: Point<Pixels>) -> Pressed {
+        let control = self.control.replace(false);
+        if self
+            .ignored
+            .borrow()
+            .iter()
+            .any(|bounds| bounds.contains(&position))
         {
-            return None;
+            return Pressed::Field;
+        }
+        if control {
+            return Pressed::Control;
         }
         self.source_at_point(position, false)
+            .map_or(Pressed::Control, Pressed::Words)
+    }
+
+    /// The top of the highest hit and the bottom of the lowest.
+    pub fn extent(&self) -> Option<(Pixels, Pixels)> {
+        let hits = self.hits.borrow();
+        let top = hits.iter().map(|hit| hit.bounds.top()).min()?;
+        let bottom = hits.iter().map(|hit| hit.bounds.bottom()).max()?;
+        Some((top, bottom))
     }
 
     /// The source byte the drawn words nearest `position` were made from, outside a mouse event

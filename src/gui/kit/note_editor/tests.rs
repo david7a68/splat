@@ -719,29 +719,8 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
         caret..caret,
         "the caret stayed"
     );
-    use crate::gui::harness::MouseInput::{Down, Move, Up};
-    let none = gpui::Modifiers::default();
-    // A2: a drag from a drawn word selects from the pressed character, inside the block it
-    // opened; past the block's end it stops there.
-    let feed = NOTE.find("Feed").unwrap();
-    let item = feed - 6..NOTE.find("horses").unwrap() + "horses".len();
-    let word = drawn(&mut shell, "Feed the horses");
-    let start = gpui::point(word.left() + px(2.0), word.center().y);
-    shell.mouse(Down, start, none);
-    shell.mouse(Move, gpui::point(start.x + px(60.0), start.y), none);
-    let (_, selection, _) = pair.state(&mut shell, Which::Note);
-    assert!(
-        selection.start >= item.start && selection.end <= item.end && !selection.is_empty(),
-        "a drag selected inside the item: {selection:?}"
-    );
-    let far = gpui::point(start.x, start.y + px(300.0));
-    shell.mouse(Move, far, none);
-    shell.mouse(Up, far, none);
-    let (_, selection, _) = pair.state(&mut shell, Which::Note);
-    assert_eq!(
-        selection.end, item.end,
-        "the drag stopped at the block's end"
-    );
+    drags(&mut shell);
+    let pair = show(&mut shell, NOTE);
     // A3: a second press at the same place selects the word of the first press's byte, a third
     // that byte's line.
     let word = drawn(&mut shell, "The party left");
@@ -875,6 +854,345 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     let block = words.find("> [!note]").unwrap()..words.find("\n\nAfter").unwrap();
     assert_eq!(seat, block, "the caret opens the managed block whole");
     MANAGED.with(|kept| kept.set(None));
+}
+
+/// A note for drags that fits the column (invented words): a paragraph, a task list with a
+/// link, a table, a code block and a last line.
+const DRAG_NOTE: &str = "Ash and elm stand by the gate.
+
+- [ ] Pay the [ferry](https://example.com/ferry)
+- Oats from the mill
+
+| Name | HP |
+| --- | --- |
+| Wolf | 11 |
+
+```
+let toll = 3;
+```
+
+The end of the road.
+";
+
+/// D1 to D8: the editor owns every drag. The anchor is the pressed character and the head the
+/// note's byte under the pointer (the editor's one answer for a point, read in the frame on
+/// screen before each move), in any block and outside the text; the blocks the selection
+/// touches show as source. Each case compares with that answer, so a drag that stops at a
+/// block's edge, or a head read from another layout, fails.
+fn drags(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let pair = show(shell, DRAG_NOTE);
+    let note = pair.note.clone();
+    let at_point = |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| {
+        let note = note.clone();
+        shell
+            .update(move |_, _, cx| note.byte_at_point(position, cx))
+            .expect("the frame on screen answers")
+    };
+    let seat = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())))
+    };
+    let selection = |shell: &mut Shell| {
+        let (words, selection, reversed) = pair.state(shell, Which::Note);
+        assert_eq!(words, DRAG_NOTE, "a drag changes no word");
+        (selection, reversed)
+    };
+    // D1: from a drawn word in the first paragraph, over the list, into the table.
+    let word = drawn(shell, "Ash and elm");
+    let start = gpui::point(word.left() + px(30.0), word.center().y);
+    let anchor = at_point(shell, start);
+    assert!((1..6).contains(&anchor), "the pressed character: {anchor}");
+    shell.mouse(Down, start, none);
+    let oats = drawn(shell, "Oats from the mill");
+    let over = gpui::point(oats.left() + px(20.0), oats.center().y);
+    let head = at_point(shell, over);
+    shell.mouse(Move, over, none);
+    assert_eq!(
+        selection(shell),
+        (anchor..head, false),
+        "D1: anchor to the pointer"
+    );
+    let oats_at = DRAG_NOTE.find("Oats").unwrap();
+    assert!(
+        (oats_at..oats_at + 9).contains(&head),
+        "the head in the list: {head}"
+    );
+    let open = seat(shell).expect("open");
+    assert!(
+        open.start <= anchor && open.end >= head,
+        "every block the selection touches is source: {open:?}"
+    );
+    // On through the table into the code block: the move reads the frame drawn after the list
+    // opened.
+    let code = drawn(shell, "let toll = 3;");
+    let into = gpui::point(code.left() + px(20.0), code.center().y);
+    let head = at_point(shell, into);
+    shell.mouse(Move, into, none);
+    let toll = DRAG_NOTE.find("let toll").unwrap();
+    assert_eq!(
+        selection(shell),
+        (anchor..head, false),
+        "D1: into the code block"
+    );
+    assert!(
+        (toll..toll + 13).contains(&head),
+        "the head in the code: {head}"
+    );
+    assert!(
+        seat(shell).is_some_and(|open| open.end >= head),
+        "the table and the code block are source"
+    );
+    // Quiet frames with the button held and the pointer at rest: nothing is worked out again.
+    let pointed = super::POINTED.with(Cell::get);
+    for _ in 0..3 {
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+    }
+    assert_eq!(
+        super::POINTED.with(Cell::get),
+        pointed,
+        "a frame with the pointer at rest reads no point"
+    );
+    assert_eq!(selection(shell), (anchor..head, false), "and moves nothing");
+    // D2: back into the list: the selection gets smaller, and the blocks it no longer touches
+    // are drawn again.
+    let back = shell
+        .update({
+            let note = note.clone();
+            move |_, _, cx| note.bounds_at(oats_at + 2, cx)
+        })
+        .expect("the list item is source");
+    let back = gpui::point(back.left(), back.center().y);
+    let head = at_point(shell, back);
+    shell.mouse(Move, back, none);
+    assert_eq!(selection(shell), (anchor..head, false), "D2: smaller");
+    let table = DRAG_NOTE.find("| Name").unwrap();
+    assert!(
+        seat(shell).is_some_and(|open| open.end <= table),
+        "the table and the code block are drawn again: {:?}",
+        seat(shell)
+    );
+    // D3: the pointer outside the text. Left of the column on the code block's row: that row's
+    // start; right of it: its end; above the first row: the note's start; below the last row,
+    // over the plain editor under the note: the note's end; the drag goes on through all.
+    let frame = shell.bounds("Note editor").expect("the frame");
+    let code = drawn(shell, "let toll = 3;");
+    let left = gpui::point(frame.left() - px(30.0), code.center().y);
+    let head = at_point(shell, left);
+    shell.mouse(Move, left, none);
+    assert_eq!(head, toll, "left of the column: the row's start");
+    assert_eq!(selection(shell), (anchor..head, false), "D3: left");
+    let right = gpui::point(frame.right() + px(30.0), code.center().y);
+    let head = at_point(shell, right);
+    shell.mouse(Move, right, none);
+    assert_eq!(
+        head,
+        toll + "let toll = 3;".len(),
+        "right of it: the row's end"
+    );
+    assert_eq!(selection(shell), (anchor..head, false), "D3: right");
+    let above = gpui::point(frame.center().x, frame.top() - px(20.0));
+    let head = at_point(shell, above);
+    shell.mouse(Move, above, none);
+    assert_eq!(head, 0, "above the first row: the note's start");
+    assert_eq!(selection(shell), (0..anchor, true), "D3: above, reversed");
+    let plain = shell.bounds("Plain editor").expect("the plain editor");
+    let below = gpui::point(plain.center().x, plain.top() + px(40.0));
+    let head = at_point(shell, below);
+    shell.mouse(Move, below, none);
+    assert_eq!(head, DRAG_NOTE.len(), "below the last row: the note's end");
+    shell.mouse(Up, below, none);
+    assert_eq!(
+        selection(shell),
+        (anchor..DRAG_NOTE.len(), false),
+        "D3: the release over another part of the window ends the drag there"
+    );
+    // D7: the selection is one as Shift and the arrows make. Ctrl+C copies its source; a letter
+    // replaces it in one Undo step.
+    shell.press("ctrl-c");
+    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some(&DRAG_NOTE[anchor..]),
+        "D7: the source is copied"
+    );
+    shell.type_text("Z");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("{}Z", &DRAG_NOTE[..anchor]),
+        "D7: a letter replaces the selection"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        DRAG_NOTE,
+        "D7: one Undo step"
+    );
+    // D6: Shift+press then a drag: the anchor stays, the head follows the pointer.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 3..3, false);
+    let end = drawn(shell, "The end of the road");
+    let shifted = gpui::point(end.left() + px(10.0), end.center().y);
+    let head = at_point(shell, shifted);
+    shell.mouse(Down, shifted, gpui::Modifiers::shift());
+    assert_eq!(
+        selection(shell),
+        (3..head, false),
+        "D6: Shift+press extends"
+    );
+    // The list is source now: a point on its words in the text area.
+    let over = shell
+        .update({
+            let note = note.clone();
+            move |_, _, cx| note.bounds_at(oats_at + 2, cx)
+        })
+        .expect("the list item is source");
+    let over = gpui::point(over.left(), over.center().y);
+    let head = at_point(shell, over);
+    shell.mouse(Move, over, gpui::Modifiers::shift());
+    shell.mouse(Up, over, gpui::Modifiers::shift());
+    assert_eq!(
+        selection(shell),
+        (3..head, false),
+        "D6: and a drag goes on from the anchor"
+    );
+    // D7: an arrow collapses it.
+    shell.press("left");
+    assert_eq!(
+        selection(shell),
+        (3..3, false),
+        "D7: Left collapses to the start"
+    );
+    // D5: a press on a task box that moves past the slop is a drag: it selects, and the box does
+    // not change. A press and release with no move ticks it (A1).
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box");
+    let anchor = at_point(shell, task.center());
+    shell.mouse(Down, task.center(), none);
+    let slop = gpui::point(task.center().x + px(2.0), task.center().y);
+    shell.mouse(Move, slop, none);
+    assert_eq!(
+        selection(shell),
+        (0..0, false),
+        "D5: within the slop, a press"
+    );
+    let end = drawn(shell, "The end of the road");
+    let away = gpui::point(end.left() + px(10.0), end.center().y);
+    let head = at_point(shell, away);
+    shell.mouse(Move, away, none);
+    shell.mouse(Up, away, none);
+    assert_eq!(
+        selection(shell),
+        (anchor..head, false),
+        "D5: a drag from the box selects"
+    );
+    // D5: a press on a link that moves past the slop selects (the World reader's case checks
+    // that its note link is not followed).
+    pair.reset(
+        shell,
+        Which::Note,
+        DRAG_NOTE,
+        DRAG_NOTE.len()..DRAG_NOTE.len(),
+        false,
+    );
+    let link = shell.bounds("ferry").expect("the drawn link");
+    let anchor = at_point(shell, link.center());
+    shell.mouse(Down, link.center(), none);
+    let word = drawn(shell, "Ash and elm");
+    let to = gpui::point(word.left() + px(4.0), word.center().y);
+    let head = at_point(shell, to);
+    shell.mouse(Move, to, none);
+    shell.mouse(Up, to, none);
+    assert_eq!(
+        selection(shell),
+        (head..anchor, true),
+        "D5: a drag from a link selects"
+    );
+    // D8: a load in the middle of a drag ends it: the next move changes nothing.
+    pair.reset(shell, Which::Note, DRAG_NOTE, toll..toll, false);
+    let word = drawn(shell, "Ash and elm");
+    let start = gpui::point(word.left() + px(30.0), word.center().y);
+    shell.mouse(Down, start, none);
+    let oats = drawn(shell, "Oats from the mill");
+    shell.mouse(
+        Move,
+        gpui::point(oats.left() + px(20.0), oats.center().y),
+        none,
+    );
+    let loaded = DRAG_NOTE.replacen("Ash", "Fir", 1);
+    pair.other_words(shell, &loaded);
+    shell.settle();
+    let after_load = pair.state(shell, Which::Note);
+    let end = drawn(shell, "The end of the road");
+    shell.mouse(
+        Move,
+        gpui::point(end.left() + px(10.0), end.center().y),
+        none,
+    );
+    shell.mouse(Up, end.center(), none);
+    assert_eq!(
+        pair.state(shell, Which::Note),
+        after_load,
+        "D8: a load ends the drag"
+    );
+    // D8: a keyboard edit in the middle of a drag ends it too.
+    pair.reset(shell, Which::Note, DRAG_NOTE, toll..toll, false);
+    shell.mouse(Down, start, none);
+    let oats = drawn(shell, "Oats from the mill");
+    shell.mouse(
+        Move,
+        gpui::point(oats.left() + px(20.0), oats.center().y),
+        none,
+    );
+    shell.type_text("Q");
+    let after_edit = pair.state(shell, Which::Note);
+    let end = drawn(shell, "The end of the road");
+    shell.mouse(
+        Move,
+        gpui::point(end.left() + px(10.0), end.center().y),
+        none,
+    );
+    shell.mouse(Up, end.center(), none);
+    assert_eq!(
+        pair.state(shell, Which::Note),
+        after_edit,
+        "D8: an edit ends the drag"
+    );
+    // D4: with the button held below the column, the column scrolls toward the pointer and the
+    // head follows; the release stops it.
+    let pair = show(shell, NOTE);
+    let note = pair.note.clone();
+    let word = drawn(shell, "The Ashford Road");
+    let start = gpui::point(word.left() + px(10.0), word.center().y);
+    shell.mouse(Down, start, none);
+    let column = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.scroll(cx).bounds()
+    });
+    let below = gpui::point(column.center().x, column.bottom() + px(30.0));
+    shell.mouse(Move, below, none);
+    let held = pair.state(shell, Which::Note).1;
+    let offset = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).offset().y)
+    };
+    let top = offset(shell);
+    shell.wait(std::time::Duration::from_millis(300));
+    let scrolled = offset(shell);
+    assert!(
+        scrolled < top,
+        "D4: the column scrolled toward the pointer: {top:?} to {scrolled:?}"
+    );
+    let now = pair.state(shell, Which::Note).1;
+    assert!(
+        now.start == held.start && now.end > held.end,
+        "D4: the head followed: {held:?} to {now:?}"
+    );
+    shell.mouse(Up, below, none);
+    let released = offset(shell);
+    shell.wait(std::time::Duration::from_millis(300));
+    assert_eq!(offset(shell), released, "D4: the release stops the scroll");
 }
 
 /// Where the Reader drew words that hold `words`.

@@ -68,7 +68,7 @@ mod moves;
 pub(crate) mod tests;
 use moves::NoteState;
 #[cfg(test)]
-pub(crate) use moves::SET_VALUES;
+pub(crate) use moves::{POINTED, SET_VALUES};
 
 /// The DM's edit, in bytes of the whole note, from the view at revision `base`: the draft's
 /// answer, in the same call (`None`: no draft takes edits).
@@ -316,9 +316,11 @@ impl RenderOnce for NoteEditor {
                     rules,
                     super::markdown::SECTION_RULE_GAP + crate::gui::theme::HAIRLINE_WIDTH,
                 ));
-            // A press with the key that adds a caret or starts a column selection: one caret.
-            // A second or third press at the place of a press on a drawn word: the first press's
-            // byte, not the character the opened block moved under the pointer.
+            // Every left press here is the note's, before the text area sees it: the editor owns
+            // every drag (the text area's own drag starts only from its own press). A press with
+            // the key that adds a caret or starts a column selection: one caret. A second or
+            // third press at the place of a press on a drawn word: the first press's byte, not
+            // the character the opened block moved under the pointer.
             let again = state.clone();
             let area = area.capture_any_mouse_down(move |event, window, cx| {
                 if again.update(cx, |state, cx| {
@@ -341,7 +343,7 @@ impl RenderOnce for NoteEditor {
             div()
                 .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
                     opener.update(cx, |state, cx| {
-                        state.input(moves::Input::PressEnd(event), window, cx);
+                        state.input(moves::Input::Press(moves::Press::End, event), window, cx);
                     });
                 })
                 .child(super::text(
@@ -372,7 +374,7 @@ impl RenderOnce for NoteEditor {
                 gpui::MouseButton::Left,
                 move |event, window, cx| {
                     state.update(cx, |state, cx| {
-                        state.input(moves::Input::PressEnd(event), window, cx);
+                        state.input(moves::Input::Press(moves::Press::End, event), window, cx);
                     });
                 },
             )
@@ -392,7 +394,8 @@ impl RenderOnce for NoteEditor {
             .child(column)
             .child(below);
         // While a press is held or recorded, the pointer's moves and the release anywhere in
-        // the window.
+        // the window. The release that ends a drag stops there: no control under the pointer
+        // acts on it (its click fires only in the release's later phase).
         let watch = watching.then(|| {
             let state = state.clone();
             gpui::canvas(
@@ -402,9 +405,10 @@ impl RenderOnce for NoteEditor {
                     window.on_mouse_event(
                         move |event: &gpui::MouseMoveEvent, phase, window, cx| {
                             if phase.capture() {
+                                let held = event.pressed_button == Some(gpui::MouseButton::Left);
                                 moves.update(cx, |state, cx| {
                                     state.input(
-                                        moves::Input::PointerMoved(event.position),
+                                        moves::Input::PointerMoved(event.position, held),
                                         window,
                                         cx,
                                     )
@@ -413,11 +417,14 @@ impl RenderOnce for NoteEditor {
                         },
                     );
                     let ups = state.clone();
-                    window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, cx| {
-                        if phase.capture() {
-                            ups.update(cx, |state, cx| {
+                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                        if phase.capture()
+                            && event.button == gpui::MouseButton::Left
+                            && ups.update(cx, |state, cx| {
                                 state.input(moves::Input::PointerUp, window, cx)
-                            });
+                            })
+                        {
+                            cx.stop_propagation();
                         }
                     });
                 },
@@ -541,14 +548,20 @@ fn document(
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .source_probe(probe)
+        // The Reader says only what the press is on; the byte comes from the editor's one
+        // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.
         .on_press_source(move |at, event, window, cx| {
+            let press = match at {
+                Some(_) => moves::Press::At,
+                None => moves::Press::Control,
+            };
             pressed.update(cx, |state, cx| {
-                state.input(moves::Input::PressDrawn(at, event), window, cx)
+                state.input(moves::Input::Press(press, event), window, cx)
             });
         })
-        .on_task_press(move |at, window, cx| {
+        .on_task_press(move |at, done, window, cx| {
             ticked.update(cx, |state, cx| {
-                state.input(moves::Input::Task(at), window, cx)
+                state.input(moves::Input::Task(at, done), window, cx)
             });
         });
     if let Some(entry) = entry {

@@ -184,7 +184,7 @@ fn a_note_link_opens_its_note_in_lookup() {
             // Compact prose has 22 px lines: the target is still 24 px high.
             .compact()
             .jump_in(column)
-            .on_press_source(move |at, _, _, _| observed.borrow_mut().push(at))
+            .on_press_source(move |at, _, _, _| observed.borrow_mut().extend(at))
             .into_any_element()
     });
     let link = shell.bounds("The home country").expect("the link's target");
@@ -467,7 +467,7 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         let observe = observe.clone();
         kit::markdown("hole", SOURCE)
-            .on_press_source(move |_, _, _, _| observe.set(true))
+            .on_press_source(move |at, _, _, _| observe.set(observe.get() || at.is_some()))
             .hole(
                 draw.borrow().clone(),
                 kit::text(Type::Prose, colors().text, "The replacement"),
@@ -580,8 +580,8 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
             .written()
             .start(rendered.get())
             .source_probe(&drawn)
-            .on_task_press(move |at, _, _| ticked.set(Some(at)))
-            .on_press_source(move |at, _, _, _| clicked.set(Some(at)))
+            .on_task_press(move |at, _, _, _| ticked.set(Some(at)))
+            .on_press_source(move |at, _, _, _| clicked.set(at))
             .into_any_element()
     });
     let last_at = PARTS.find("End here").unwrap();
@@ -728,7 +728,7 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         let on_words = on_words.clone();
         kit::markdown("tasks", SOURCE)
             .compact()
-            .on_task_press(move |at, _, _| on_task.borrow_mut().push(at))
+            .on_task_press(move |at, _, _, _| on_task.borrow_mut().push(at))
             .on_press_source(move |at, event, _, _| {
                 on_words.borrow_mut().push((at, event.click_count))
             })
@@ -742,10 +742,12 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         &[SOURCE.find('[').unwrap()],
         "a task press reports its opening bracket"
     );
-    assert!(
-        words.borrow().is_empty(),
-        "a task press belongs only to the task"
+    assert_eq!(
+        words.borrow().as_slice(),
+        &[(None, 1)],
+        "a task press is a control's: it gives no source byte"
     );
+    words.borrow_mut().clear();
     let drawn = shell
         .texts()
         .into_iter()
@@ -755,7 +757,7 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
     shell.click_at_count(gpui::point(drawn.left() + px(1.0), drawn.center().y), 2);
     assert_eq!(
         words.borrow().as_slice(),
-        &[(SOURCE.find("Count").unwrap(), 2)],
+        &[(Some(SOURCE.find("Count").unwrap()), 2)],
         "a word press reports the same click count"
     );
 }
@@ -795,7 +797,11 @@ fn a_figure_opens_full_size() {
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
         let observe = observe.clone();
         kit::markdown("keep", note.borrow().clone())
-            .on_press_source(move |_, _, _, _| observe.set(observe.get() + 1))
+            .on_press_source(move |at, _, _, _| {
+                if at.is_some() {
+                    observe.set(observe.get() + 1);
+                }
+            })
             .entry("The keep")
             .jump_in(column)
             .into_any_element()
@@ -938,7 +944,11 @@ fn a_dice_link_and_a_roll_table_roll() {
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         let observe = observe.clone();
         kit::markdown("gate", source.clone())
-            .on_press_source(move |_, _, _, _| observe.set(observe.get() + 1))
+            .on_press_source(move |at, _, _, _| {
+                if at.is_some() {
+                    observe.set(observe.get() + 1);
+                }
+            })
             .into_any_element()
     });
     shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Mechanics"));
