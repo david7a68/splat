@@ -2788,7 +2788,11 @@ mod tests {
         }
         // No block live: exactly the base's bytes, `\r\n` too; with a block, `\n` only.
         let crlf = template.replace('\n', "\r\n");
-        assert_eq!(rewards_file(&crlf, &[]).unwrap().0, crlf);
+        assert_eq!(
+            rewards_file(&crlf, &[]).unwrap().0,
+            crlf,
+            "no block live: the base's exact bytes"
+        );
         assert!(
             !rewards_file(&crlf, std::slice::from_ref(&rb))
                 .unwrap()
