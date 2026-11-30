@@ -192,6 +192,9 @@ fn strong_and_emphasis_toggle_around_the_words() {
         (Strong, "<div>\n«x»\n</div>", None),
         (Strong, "<!-- «x» -->", None),
         (Strong, "a <!-- «x» --> b", None),
+        // Taking the marks away would leave a list marker: the key could not put them back.
+        (Emphasis, "«*- a*»", None),
+        (Emphasis, "*‸* - ", None),
         // The parse would read the pair as part of the comment.
         (Emphasis, "- <!-- x -->‸", None),
         // An unclosed fence runs to the note's end: the pair would be code.
