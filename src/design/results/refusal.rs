@@ -544,6 +544,12 @@ pub enum Cause {
     /// `What Carry over adds changed after it was shown.` A warning: the last session's note,
     /// its recordings or the plan changed.
     OfferChanged,
+    /// `A code block in the session note is not closed.` A warning: the act's lines would show
+    /// as code, so it wrote nothing.
+    CodeNotClosed(File),
+    /// `The session note would not show the new lines under Plan for tonight.` A warning: read
+    /// back, the act's lines were not in their section.
+    NotShown { file: File, heading: Name },
     /// `Splat cannot find the run folder.` A warning (R41: missing).
     FolderGone(Folder),
     /// `Splat cannot write in the run folder.` An error: the system refused the write.
@@ -682,6 +688,8 @@ pub enum Step {
     ChooseGroups,
     /// `Check what the Last time line offers now`
     CheckOffer,
+    /// `Close the code block in the session note`
+    CloseCode(File),
     /// `Put the run folder back`
     PutFolderBack(Folder),
     /// `Fix the run folder outside Splat`
@@ -734,6 +742,7 @@ impl Step {
             Self::Resolve(name) => format!("Resolve {}", name.as_str()),
             Self::ChooseGroups => "Choose the group in each note".to_owned(),
             Self::CheckOffer => "Check what the Last time line offers now".to_owned(),
+            Self::CloseCode(file) => format!("Close the code block in {}", file.object()),
             Self::PutFolderBack(folder) => format!("Put {} back", folder.object()),
             Self::FixOutside(folder) => format!("Fix {} outside Splat", folder.object()),
             Self::MoveAside => "Move the other file away".to_owned(),
@@ -848,6 +857,8 @@ impl Refusal {
             | Cause::LineChanged(_)
             | Cause::ChangedAfter(_)
             | Cause::OfferChanged
+            | Cause::CodeNotClosed(_)
+            | Cause::NotShown { .. }
             | Cause::FolderGone(_)
             | Cause::Occupied(_)
             | Cause::PartChanged(_)
@@ -999,6 +1010,14 @@ impl Refusal {
             Cause::OfferChanged => {
                 crate::sentence!("What Carry over adds changed after it was shown.")
             }
+            Cause::CodeNotClosed(file) => {
+                crate::sentence!("A code block in {} is not closed.", file.object())
+            }
+            Cause::NotShown { file, heading } => crate::sentence!(
+                "{} would not show the new lines under {}.",
+                file.subject(),
+                heading.as_str()
+            ),
             Cause::FolderGone(folder) => {
                 crate::sentence!("Splat cannot find {}.", folder.object())
             }
@@ -1496,6 +1515,37 @@ mod tests {
                 "Nothing was carried over from Session 1: The Road into Session 2: The Crossing. \
                  What Carry over adds changed after it was shown. Check what the Last time line \
                  offers now first.",
+                Tone::Warning,
+            ),
+            (
+                Refusal::new(
+                    FailedAct::NotCarried {
+                        from: name("Session 1: The Road"),
+                        into: session(),
+                    },
+                    Cause::CodeNotClosed(File::SessionNote),
+                    Recovery::First(Step::CloseCode(File::SessionNote)),
+                ),
+                "Nothing was carried over from Session 1: The Road into Session 2: The Crossing. \
+                 A code block in the session note is not closed. Close the code block in the \
+                 session note first.",
+                Tone::Warning,
+            ),
+            (
+                Refusal::new(
+                    FailedAct::NotCarried {
+                        from: name("Session 1: The Road"),
+                        into: session(),
+                    },
+                    Cause::NotShown {
+                        file: File::SessionNote,
+                        heading: name("Plan for tonight"),
+                    },
+                    Recovery::First(Step::Check(File::SessionNote)),
+                ),
+                "Nothing was carried over from Session 1: The Road into Session 2: The Crossing. \
+                 The session note would not show the new lines under Plan for tonight. Check the \
+                 session note first.",
                 Tone::Warning,
             ),
             (

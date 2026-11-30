@@ -46,6 +46,11 @@ Select **Read** or **Write** in the session note. At narrow widths the plan
 and note have separate tabs. Read view hides empty headings and plan links
 that already appear beside the note.
 
+Splat finds a section, such as **Plan for tonight** or **What happened**, by
+its heading at any level, in any case. A heading counts only where Read shows a heading: a
+`#` line in a code block, a quote or a list is not one. The section ends at the
+next heading of the same level or higher.
+
 In Write, the note looks as it does in Read, line for line. Click a word, or
 move to it with the arrow keys, and its paragraph, heading or list item shows
 its Markdown in place, ready to edit. The arrow keys move through the whole
@@ -55,7 +60,11 @@ To follow a link from its Markdown, put the caret in it and press
 own writes (a recording's summary, a fight or group chosen for the plan, a
 ticked scene). An action that shows its own **Undo** (rewards, an updated event
 link, a removed scene) is taken back only by that **Undo**; after it, and after
-a reload or a discard, **Ctrl+Z** starts again from there.
+a reload or a discard, **Ctrl+Z** starts again from there. Rewards for several
+fights can be taken back in any order. When the last one goes, the note is
+exactly as it was before the first. Any other saved change to the note ends
+these **Undo** actions: your typing, another action, or a change from outside
+Splat. Then **Undo** changes nothing, says why, and goes away.
 **Page Up** and **Page Down** scroll the note. Open **Templates** from the page header
 and use **← Sessions** to return. Press **Ctrl+J** to open the current note
 beside any page.

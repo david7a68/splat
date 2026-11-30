@@ -46,6 +46,8 @@ pub struct NoteBody {
     versions: Versions,
     /// The snapshot of this revision, made once when a view asks (`snapshot`).
     snapshot: OnceLock<Snapshot>,
+    /// The headings of this revision's words, read once when a feature asks (`headings`).
+    headings: OnceLock<std::sync::Arc<crate::note_draft::headings::Headings>>,
 }
 
 impl NoteBody {
@@ -55,6 +57,7 @@ impl NoteBody {
             text: TextDraft::new(String::new()),
             versions: Versions::new(),
             snapshot: OnceLock::new(),
+            headings: OnceLock::new(),
         };
         let text = text.into();
         let _ = body.loaded(move |draft| draft.replace(text));
@@ -70,11 +73,7 @@ impl NoteBody {
     /// per revision.
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot
-            .get_or_init(|| Snapshot {
-                words: self.text.as_str().into(),
-                revision: self.versions.revision(),
-                log: self.versions.log(),
-            })
+            .get_or_init(|| self.versions.snapshot(self.text.as_str()))
             .clone()
     }
 
@@ -107,12 +106,32 @@ impl NoteBody {
     /// After every write: the snapshot is of the old words.
     fn wrote(&mut self) {
         self.snapshot = OnceLock::new();
+        self.headings = OnceLock::new();
+    }
+
+    /// The headings of the words now (`crate::sessions::headings`): read once per revision, so
+    /// every feature that finds a section in the draft's words shares one parse.
+    pub fn headings(&self) -> std::sync::Arc<crate::note_draft::headings::Headings> {
+        std::sync::Arc::clone(self.headings.get_or_init(|| {
+            std::sync::Arc::new(crate::note_draft::headings::headings(self.as_str()))
+        }))
     }
 
     /// The DM's edit from a view whose words are revision `base` (see the module).
     pub fn edit(&mut self, base: BodyRevision, edit: Edit) -> Applied {
         let versions = &mut self.versions;
         let applied = self.text.edit(|words| versions.edit(words, base, edit));
+        self.wrote();
+        applied
+    }
+
+    /// The DM's edit as the page changed it before recording it (`Versions::edit_stating`): one
+    /// step of the typing history, which one Ctrl+Z takes back whole.
+    pub fn edit_stating(&mut self, base: BodyRevision, edit: Edit) -> Applied {
+        let versions = &mut self.versions;
+        let applied = self
+            .text
+            .edit(|words| versions.edit_stating(words, base, edit));
         self.wrote();
         applied
     }
@@ -143,13 +162,19 @@ impl NoteBody {
         change
     }
 
-    /// A write that ends the typing history (an act, its Undo, words from the file).
-    fn reset<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
+    /// A write that ends the typing history (an act, its Undo, words from the file: `load`).
+    fn reset<R>(&mut self, load: bool, write: impl FnOnce(&mut TextDraft) -> R) -> R {
         let mut scratch = TextDraft::new(self.text.as_str().to_owned());
         let result = write(&mut scratch);
         let words = scratch.into_string();
         let versions = &mut self.versions;
-        let _ = self.text.edit(|text| versions.reset(text, &words));
+        let _ = self.text.edit(|text| {
+            if load {
+                versions.loaded(text, &words)
+            } else {
+                versions.reset(text, &words)
+            }
+        });
         self.wrote();
         result
     }
@@ -158,11 +183,19 @@ impl NoteBody {
     /// back (the only way to build it).
     pub fn act(&mut self, write: impl FnOnce(&mut TextDraft)) -> ActUndo {
         let before = self.text.as_str().to_owned();
-        self.reset(write);
+        self.reset(false, write);
         ActUndo {
             before,
             after: self.text.as_str().to_owned(),
         }
+    }
+
+    /// A rewards act's write (F7), or its Undo's: an act's write whose Undo is the draft's
+    /// rewards record (`Draft::undo_rewards`), so no `ActUndo` is built. The typing history ends.
+    pub fn rewards_act(&mut self, words: String) {
+        self.reset(false, move |text| {
+            let _ = text.replace(words);
+        });
     }
 
     /// An act's Undo: the words before the act come back while the words are the ones it left.
@@ -172,15 +205,17 @@ impl NoteBody {
             return false;
         }
         let before = act.before.clone();
-        self.reset(move |text| {
+        self.reset(false, move |text| {
             let _ = text.replace(before);
         });
         true
     }
 
-    /// Words from the file (a load, a reload, a discard): the typing history ends, and no Undo.
+    /// Words from the file (a load, a reload, a discard): the typing history ends, no Undo, and
+    /// a new load (`Snapshot::load`: a view takes what a load gives, such as the Notes panel's
+    /// window, again).
     pub fn loaded<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
-        self.reset(write)
+        self.reset(true, write)
     }
 
     /// Ctrl+Z: the typing history's last step, with the selection it puts back.
@@ -202,7 +237,7 @@ impl NoteBody {
 
 /// What an act's write left, and what it took: the act's Undo record is built from it
 /// (`NoteUndo`, a plan line's or a removed group's Undo). Only [`NoteBody::act`] makes one.
-#[must_use = "an act's write ends the text history: keep its Undo"]
+#[must_use = "an act’s write ends the text history: keep its Undo"]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActUndo {
     before: String,
@@ -229,6 +264,7 @@ impl Clone for NoteBody {
             text: self.text.copy_as_new(),
             versions: self.versions.clone(),
             snapshot: self.snapshot.clone(),
+            headings: self.headings.clone(),
         }
     }
 }

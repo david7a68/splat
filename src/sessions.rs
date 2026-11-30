@@ -28,9 +28,13 @@ use crate::{
 use serde_yaml_ng::Value;
 use splat::content::Entry;
 use splat_content_ui::note_editor::normalise_line_endings;
+// A note's headings are read next to its words (`note_draft::headings`), which keep them per
+// revision (`NoteBody::headings`).
+pub use splat_content_ui::note_draft::headings::{Heading, Headings, Section, headings};
 use std::{
     fs,
     io::Write,
+    ops::Range,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -96,10 +100,12 @@ pub fn new_identity(path: &Path) -> Result<IdentityUndo, String> {
             Some(crate::hermetic::new_uuid().to_string().into()),
         )],
     )?;
-    if fs::read_to_string(path).ok().as_deref() != Some(before.as_str()) {
-        return Err("This session changed on disk. Reload before trying again.".into());
-    }
-    replace_file_io(path, &after).map_err(|error| not_saved(&error))?;
+    // The one guarded writer: only while the file still holds what was read.
+    write_note_over(path, &before, &after).map_err(|refusal| {
+        refusal.unwrap_or_else(|| {
+            "This session changed on disk. Reload before trying again.".to_owned()
+        })
+    })?;
     Ok(IdentityUndo {
         path: path.into(),
         before,
@@ -118,10 +124,11 @@ impl IdentityUndo {
     }
 
     pub fn undo(&self) -> Result<(), String> {
-        if fs::read_to_string(&self.path).ok().as_deref() != Some(self.after.as_str()) {
-            return Err("This session changed on disk. Undo did not replace it.".into());
-        }
-        replace_file_io(&self.path, &self.before).map_err(|error| not_saved(&error))
+        write_note_over(&self.path, &self.after, &self.before).map_err(|refusal| {
+            refusal.unwrap_or_else(|| {
+                "This session changed on disk. Undo did not replace it.".to_owned()
+            })
+        })
     }
 }
 
@@ -775,7 +782,8 @@ pub fn update_details(note: &Note, title: &str, date: &str, number: u32) -> Resu
         }
         _ => patched,
     };
-    replace_file_io(&note.path, &patched).map_err(|error| not_saved(&error))?;
+    write_note_over(&note.path, &text, &patched)
+        .map_err(|refusal| refusal.unwrap_or_else(|| NOTE_CHANGED.to_owned()))?;
     parse_note(&note.path, &patched).ok_or_else(|| "The note could not be read back.".to_owned())
 }
 
@@ -783,6 +791,23 @@ pub fn update_details(note: &Note, title: &str, date: &str, number: u32) -> Resu
 pub fn note_identity(path: &Path, text: &str) -> Option<Uuid> {
     parse_note(path, text).map(|note| note.id)
 }
+
+/// A session note's file written whole while it still holds `expected`, through the one guarded
+/// writer (`note_draft::write_guarded`). `Err(None)`: the file holds other bytes, and nothing was
+/// written; `Err(Some(words))`: the write failed, in plain words.
+fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option<String>> {
+    use splat_content_ui::note_draft::{Refusal, write_guarded};
+    write_guarded(None, path, Some(expected), text)
+        .map(|_| ())
+        .map_err(|refusal| match refusal {
+            Refusal::Changed | Refusal::Exists => None,
+            Refusal::ReadOnly(reason) => Some(reason.to_owned()),
+            Refusal::Io(error) | Refusal::Unreadable(error) => Some(not_saved(&error)),
+        })
+}
+
+/// What a write says when the note changed on disk since Splat read it.
+const NOTE_CHANGED: &str = "The note changed on disk. Nothing was written.";
 
 pub(crate) fn replace_file(path: &Path, text: &str) -> Result<(), String> {
     replace_file_io(path, text).map_err(|e| e.to_string())
@@ -1049,24 +1074,59 @@ pub fn delete_recording(path: &Path) -> Result<(), String> {
 }
 
 /// The heading a note's events and summaries belong under, if the note has it.
-const WHAT_HAPPENED: &str = "## What happened";
+const WHAT_HAPPENED: &str = "What happened";
 
-/// Where a note's `What happened` section ends, if it has one.
+/// Why lines an act put in a section would not show there: the act writes nothing and says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotShown {
+    /// The section's heading.
+    pub section: &'static str,
+    /// The lines landed in a code block that is not closed.
+    pub in_code: bool,
+}
+
+/// The last step of every act that puts words in a section (Carry over, each part; a plan
+/// line; a scene; `Add rewards`): read the proposed words `body` as the app will and check the
+/// exact span the act inserted, `range`. It lies inside the words of the section `section`
+/// (`Headings::section` on `body`), and its first byte is not inside a code block that opened
+/// before it. A whole code block inside the span is the inserted words' own. `Err` names why the
+/// span would not show there.
+pub fn inserted_in(body: &str, section: &'static str, range: Range<usize>) -> Result<(), NotShown> {
+    let found = headings(body);
+    let in_code = found
+        .code
+        .iter()
+        .any(|code| code.start < range.start && code.contains(&range.start));
+    let inside = found
+        .section(body, section)
+        .is_some_and(|found| found.words.start <= range.start && range.end <= found.words.end);
+    if in_code || !inside {
+        return Err(NotShown { section, in_code });
+    }
+    Ok(())
+}
+
+/// The section under the heading `name` (`Section`), if the note has one.
+pub fn section(body: &str, name: &str) -> Option<Section> {
+    headings(body).section(body, name)
+}
+
+/// Where the Notes panel's part of a session note starts: its `What happened` heading
+/// (`section`), else the note's start.
+pub fn notes_part_start(body: &str) -> usize {
+    section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
+}
+
+/// Where a note's `What happened` section ends, if it has one: before the line ending that ends
+/// its last line, when a heading follows.
 fn what_happened_end(body: &str) -> Option<usize> {
-    body.match_indices(WHAT_HAPPENED)
-        .find(|(at, _)| {
-            (*at == 0 || body[..*at].ends_with('\n'))
-                && body[at + WHAT_HAPPENED.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| c == '\n' || c == '\r')
-        })
-        .map(|(at, _)| at + WHAT_HAPPENED.len())
-        .map(|start| {
-            body[start..]
-                .find("\n## ")
-                .map_or(body.len(), |next| start + next)
-        })
+    let words = section(body, WHAT_HAPPENED)?.words;
+    // A heading line starts after a line ending.
+    Some(if words.end < body.len() {
+        words.end - 1
+    } else {
+        words.end
+    })
 }
 
 /// Add words to a note where a DM would put them: at the end of its `What happened`
@@ -1100,17 +1160,16 @@ pub fn fresh_line_in_note(body: &mut String) -> (usize, bool) {
     (body[..kept + before].chars().count(), changed)
 }
 
-/// A text's headings, one level down, so that it sits inside a section of a note.
+/// A text's headings (`headings`), one level down, so that it sits inside a section of a note.
+/// A setext heading keeps its level: it has no deeper form.
 pub fn nested_in_note(text: &str) -> String {
-    text.split_inclusive('\n')
-        .map(|line| {
-            if line.starts_with('#') {
-                format!("#{line}")
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect()
+    let mut nested = text.to_owned();
+    for heading in headings(text).iter().rev() {
+        if text[heading.lines.clone()].starts_with('#') {
+            nested.insert(heading.lines.start, '#');
+        }
+    }
+    nested
 }
 
 /// A note for the Reader, without the heading and date the page already shows above it.
@@ -1140,26 +1199,42 @@ pub fn without_own_heading(body: &str, note: &Note) -> String {
 /// A note's headings with something under them, for reading. A template leaves headings the
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
-    let level = |line: &str| {
-        let hashes = line.chars().take_while(|c| *c == '#').count();
-        (hashes > 0 && line[hashes..].starts_with(' ')).then_some(hashes)
-    };
-    let mut lines: Vec<&str> = text.lines().collect();
-    // A heading whose only subheading was empty is empty too, so this goes until nothing changes.
-    loop {
-        let empty = (0..lines.len()).find(|&at| {
-            level(lines[at]).is_some_and(|own| {
-                lines[at + 1..]
-                    .iter()
-                    .find(|next| !next.trim().is_empty())
-                    .is_none_or(|next| level(next).is_some_and(|other| other <= own))
-            })
-        });
-        let Some(at) = empty else {
-            break;
-        };
-        lines.remove(at);
+    let found = headings(text);
+    let list: Vec<&Heading> = found.iter().collect();
+    // From the last heading up: a heading is empty when only blanks lie between it and the
+    // next heading, and the next heading kept is of its level or higher, or there is none. A
+    // heading whose only subheading was empty is empty too.
+    let mut removed = vec![false; list.len()];
+    let mut kept_level: Option<u8> = None;
+    for at in (0..list.len()).rev() {
+        let heading = list[at];
+        let next = list.get(at + 1).map_or(text.len(), |next| next.lines.start);
+        let blank = text[heading.lines.end..next].trim().is_empty();
+        if blank && kept_level.is_none_or(|level| level <= heading.level) {
+            removed[at] = true;
+        } else {
+            kept_level = Some(heading.level);
+        }
     }
+    let mut cut = list
+        .iter()
+        .zip(&removed)
+        .filter(|(_, removed)| **removed)
+        .map(|(heading, _)| heading.lines.clone())
+        .peekable();
+    let mut next = 0;
+    let lines: Vec<&str> = text
+        .split_inclusive('\n')
+        .filter(|line| {
+            let at = next;
+            next += line.len();
+            while cut.peek().is_some_and(|range| range.end <= at) {
+                cut.next();
+            }
+            !cut.peek().is_some_and(|range| range.contains(&at))
+        })
+        .map(|line| line.trim_end_matches(['\n', '\r']))
+        .collect();
     let mut kept = String::new();
     let mut blank = true;
     for line in lines {
@@ -1173,39 +1248,78 @@ pub fn without_empty_sections(text: &str) -> String {
     format!("{}\n", kept.trim_end())
 }
 
-/// The words under one `## heading`, up to the next heading of that level.
+/// The words under the heading `heading` (`section`), when it has any.
 pub fn section_text(body: &str, heading: &str) -> Option<String> {
-    let mut lines = body.lines();
-    lines.find(|line| line.trim_end().strip_prefix("## ") == Some(heading))?;
-    let words = lines
-        .take_while(|line| !line.starts_with("## "))
-        .collect::<Vec<_>>()
-        .join("\n");
+    section_text_in(body, &headings(body), heading)
+}
+
+/// The same, with the headings of `body` read before (`headings`).
+pub fn section_text_in(body: &str, headings: &Headings, heading: &str) -> Option<String> {
+    let words = headings.section(body, heading)?.words;
+    let words = body[words].lines().collect::<Vec<_>>().join("\n");
     let words = words.trim();
     (!words.is_empty()).then(|| words.to_owned())
 }
 
-/// Add a line to a note's plan: under `Plan for tonight`, or where other words go.
-pub fn insert_in_plan(body: &mut String, words: &str) {
-    const PLAN: &str = "## Plan for tonight";
-    let Some(at) = body
-        .match_indices(PLAN)
-        .find(|(at, _)| *at == 0 || body[..*at].ends_with('\n'))
-        .map(|(at, _)| at + PLAN.len())
-    else {
-        insert_in_note(body, words);
-        return;
-    };
-    let end = body[at..]
-        .find("\n## ")
-        .map_or(body.len(), |next| at + next);
-    let kept = body[..end].trim_end().len();
-    let rest = body[end..].to_owned();
+/// The heading of a session's plan.
+pub const PLAN: &str = "Plan for tonight";
+
+/// Add a line to a note's plan: at the end of its `Plan for tonight` section (`section`), or
+/// where other words go.
+/// The new words are read back (`shown_in`): when the line would not show in the plan (a code
+/// block above it is not closed), `body` is left as it was and the reason comes back.
+pub fn insert_in_plan(body: &mut String, words: &str) -> Result<(), NotShown> {
+    let (out, at) = put_in_plan(body, words.trim());
+    inserted_in(&out, PLAN, at)?;
+    *body = out;
+    Ok(())
+}
+
+/// `line` at the end of the note's plan (`section`); a note with no plan gets the heading at its
+/// end, with the line under it. The one way a line goes into the plan (a picker's line, a fight
+/// planned, a scene): the words, and where the line is in them.
+fn put_in_plan(body: &str, line: &str) -> (String, Range<usize>) {
+    match section(body, PLAN) {
+        Some(plan) => {
+            let mut out = body.to_owned();
+            let at = insert_in_section(&mut out, &plan, line);
+            (out, at)
+        }
+        None => {
+            let kept = body.trim_end();
+            let head = format!(
+                "{kept}{}## Plan for tonight\n\n",
+                if kept.is_empty() { "" } else { "\n\n" }
+            );
+            let at = head.len()..head.len() + line.len();
+            (format!("{head}{line}\n"), at)
+        }
+    }
+}
+
+/// Add a line at the end of `section`, a section of `body`: after its last line, or under its
+/// heading after a blank line.
+fn insert_in_section(body: &mut String, section: &Section, words: &str) -> Range<usize> {
+    let kept = section.words.start + body[section.words.clone()].trim_end().len();
+    let rest = body[section.words.end..].to_owned();
     body.truncate(kept);
-    body.push_str(if kept == at { "\n\n" } else { "\n" });
+    if kept == section.words.start {
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push('\n');
+    } else {
+        body.push('\n');
+    }
+    let start = body.len();
     body.push_str(words.trim());
+    let at = start..body.len();
     body.push('\n');
+    if !rest.is_empty() {
+        body.push('\n');
+    }
     body.push_str(&rest);
+    at
 }
 
 /// One line of a note's plan, in the note's order.
@@ -1245,17 +1359,21 @@ fn task_parts(line: &str) -> Option<(bool, &str)> {
     (!words.is_empty()).then_some((done, words))
 }
 
-/// The lines under `## Plan for tonight`, as `section_text` finds that section.
+/// The lines of a note's plan: the words of its `Plan for tonight` section (`section`).
 pub fn plan_lines(body: &str) -> Vec<PlanLine> {
-    let mut lines = body.lines().enumerate();
-    if lines
-        .find(|(_, line)| line.trim_end().strip_prefix("## ") == Some("Plan for tonight"))
-        .is_none()
-    {
+    plan_lines_in(body, &headings(body))
+}
+
+/// The same, with the headings of `body` read before (`headings`).
+pub fn plan_lines_in(body: &str, headings: &Headings) -> Vec<PlanLine> {
+    let Some(plan) = headings.section(body, PLAN) else {
         return Vec::new();
-    }
-    lines
-        .take_while(|(_, line)| !line.starts_with("## "))
+    };
+    let first = body[..plan.words.start].matches('\n').count();
+    body[plan.words]
+        .lines()
+        .enumerate()
+        .map(|(at, line)| (first + at, line))
         .filter(|(_, line)| !line.trim().is_empty())
         .map(|(at, line)| match task_parts(line.trim_end()) {
             Some((done, words)) => PlanLine::Task(TaskLine {
@@ -1274,24 +1392,14 @@ pub fn plan_lines(body: &str) -> Vec<PlanLine> {
 }
 
 /// A scene's line at the end of the plan. A note with no plan gets the heading at its end.
-pub fn add_scene(body: &str, words: &str) -> String {
+/// The new words are read back (`shown_in`): the scene must stand as a line of the plan.
+pub fn add_scene(body: &str, words: &str) -> Result<String, NotShown> {
     let line = format!(
         "- [ ] {}",
         words.split_whitespace().collect::<Vec<_>>().join(" ")
     );
-    let has_plan = body
-        .lines()
-        .any(|text| text.trim_end().strip_prefix("## ") == Some("Plan for tonight"));
-    if has_plan {
-        let mut out = body.to_owned();
-        insert_in_plan(&mut out, &line);
-        return out;
-    }
-    let kept = body.trim_end();
-    format!(
-        "{kept}{}## Plan for tonight\n\n{line}\n",
-        if kept.is_empty() { "" } else { "\n\n" }
-    )
+    let (out, at) = put_in_plan(body, &line);
+    inserted_in(&out, PLAN, at).map(|()| out)
 }
 
 /// The links to a thing that has a new name, whatever their case. Returns whether any changed.
@@ -1350,32 +1458,35 @@ pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, S
     if !rename_links(&mut renamed, old, new) {
         return Ok(false);
     }
-    replace_file(path, &format!("{front}{renamed}"))?;
+    write_note_over(path, &text, &format!("{front}{renamed}"))
+        .map_err(|refusal| refusal.unwrap_or_else(|| NOTE_CHANGED.to_owned()))?;
     Ok(true)
 }
 
 /// A long text, divided at its time headings, so that each part can be read alone.
 pub fn parts_of(text: &str) -> Vec<(String, String)> {
-    let mut parts: Vec<(String, String)> = Vec::new();
-    for line in text.split_inclusive('\n') {
-        let heading = line.trim_end().strip_prefix("## ").filter(|time| {
-            time.len() == 8 && time.as_bytes()[2] == b':' && time.as_bytes()[5] == b':'
-        });
-        match (heading, parts.last_mut()) {
-            (Some(time), _) => parts.push((time.to_owned(), line.to_owned())),
-            (None, Some(last)) => last.1.push_str(line),
-            (None, None) => parts.push((String::new(), line.to_owned())),
-        }
+    let is_time =
+        |time: &str| time.len() == 8 && time.as_bytes()[2] == b':' && time.as_bytes()[5] == b':';
+    let found = headings(text);
+    let starts: Vec<(usize, &str)> = found
+        .iter()
+        .filter(|heading| heading.level == 2)
+        .map(|heading| (heading.lines.start, &text[heading.text.clone()]))
+        .filter(|(_, time)| is_time(time))
+        .collect();
+    if starts.is_empty() {
+        return vec![(String::new(), text.to_owned())];
     }
-    // Words before the first heading are read with it.
-    if parts.len() > 1 && parts[0].0.is_empty() {
-        let first = parts.remove(0);
-        parts[0].1.insert_str(0, &first.1);
-    }
-    if parts.is_empty() {
-        parts.push((String::new(), String::new()));
-    }
-    parts
+    starts
+        .iter()
+        .enumerate()
+        .map(|(at, (start, time))| {
+            // Words before the first heading are read with it.
+            let from = if at == 0 { 0 } else { *start };
+            let to = starts.get(at + 1).map_or(text.len(), |next| next.0);
+            ((*time).to_owned(), text[from..to].to_owned())
+        })
+        .collect()
 }
 
 /// A file's frontmatter removed, for reading. Text with none is returned as it is.
@@ -1389,6 +1500,8 @@ pub fn body_of(text: &str) -> &str {
 pub struct SessionNote;
 
 impl NoteFile for SessionNote {
+    type Record = RewardsRecord;
+
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
         split_note(text)
     }
@@ -1489,10 +1602,15 @@ impl Draft {
     /// Save (`FileDraft::save`). A file that went may have moved: the one note with this ID in
     /// the folder is offered (`moved_to`).
     pub fn save(&mut self) {
+        self.save_as(Writer::Other);
+    }
+
+    /// `save`, by a recorded act (`Writer::Act`) or any other writer.
+    fn save_as(&mut self, writer: Writer) {
         if !matches!(self.state, DraftState::Unsaved | DraftState::Failed(_)) {
             return;
         }
-        self.core.save();
+        self.core.save_as(writer);
         if self.state == DraftState::Missing
             && let Some(note) = self
                 .baseline
@@ -1547,6 +1665,8 @@ impl Draft {
                 }
                 self.baseline = Some(text);
                 self.state = DraftState::Saved;
+                // A new file: no act's write waits, and no record stays.
+                self.core.forget_writes();
             }
             Err(error) => self.refuse_save_again(not_saved(&error)),
         }
@@ -1751,6 +1871,13 @@ impl Draft {
         patch: impl FnOnce(&str, &str) -> Option<(String, String)>,
     ) -> Result<NoteUndo, ActFault> {
         self.check_for_act(note, write)?;
+        // The save is the act's own only when it writes no other words (the DM's unsaved typing
+        // with it is another writer's).
+        let writer = if self.unsaved() {
+            Writer::Other
+        } else {
+            Writer::Act
+        };
         let (prefix, after) = patch(&self.prefix, &self.body).ok_or(ActFault::LineChanged)?;
         // Only an act that changed the properties puts them back.
         let properties = (prefix != self.prefix).then(|| {
@@ -1771,7 +1898,7 @@ impl Draft {
         if write == Apply::WithTyping {
             return Ok(undo);
         }
-        self.save();
+        self.save_as(writer);
         // Otherwise the fragment waits in the draft, and the note's own state says why: a
         // failed save, or a file that changed or went between the check and the save.
         match &self.state {
@@ -1808,7 +1935,8 @@ impl Draft {
         saved: &WriteUndo,
         act: &note_body::ActUndo,
     ) -> Result<(note_body::ActUndo, Option<String>), ActFault> {
-        let current = fs::read_to_string(&self.path).map_err(|_| ActFault::Missing)?;
+        // Only this note's bytes (`FileDraft::read_own`).
+        let current = self.core.read_own().ok_or(ActFault::Missing)?;
         if current != saved.written() {
             return Err(ActFault::Changed);
         }
@@ -1829,6 +1957,110 @@ impl Draft {
             _ => Some(String::new()),
         };
         Ok((back, failed))
+    }
+
+    /// A recorded act that replaces the note's words whole and saves at once, with no check of
+    /// its own (its caller checked the file): the event-link update. Its write is the act's
+    /// (`Writer::Act`) unless unsaved typing goes with it. The Undo that comes back is the act's.
+    pub fn write_act(&mut self, words: String) -> note_body::ActUndo {
+        let writer = if self.unsaved() {
+            Writer::Other
+        } else {
+            Writer::Act
+        };
+        let act = self.body.act(|body| {
+            let _ = body.replace(words);
+        });
+        self.edited();
+        self.save_as(writer);
+        act
+    }
+
+    /// The rewards record the next rewards act continues: the one whose write waits, while the
+    /// draft holds exactly its words; else the one written last, while the draft holds no
+    /// unsaved words. Any other write or a read of the file ended it (`write_text`, `open`).
+    fn rewards_now(&self) -> Option<&RewardsRecord> {
+        self.core.record_now()
+    }
+
+    /// `Add rewards` (F7) for the session `note`, through the act's checks (`check_for_act`).
+    /// `block` gets the note's words and gives the fight's block, or `None` when its place is
+    /// gone. The file becomes [`rewards_file`] of the record's base and its live blocks with this
+    /// one last; a note with no record starts one from the file as it is now. The value is where
+    /// the new block starts in the words, and why the save failed when it did (the block then
+    /// waits in the draft, and the next save writes it as this act).
+    pub fn add_rewards(
+        &mut self,
+        note: Uuid,
+        block: impl FnOnce(&str) -> Option<RewardsBlock>,
+    ) -> Result<(usize, Option<String>), RewardsFault> {
+        self.check_for_act(note, Apply::Now)?;
+        let record = self
+            .rewards_now()
+            .cloned()
+            .unwrap_or_else(|| RewardsRecord {
+                // Unsaved words go with the act's write: the base holds them as a save writes them.
+                // Words that are the file's keep its exact bytes.
+                base: match &self.baseline {
+                    Some(file) if self.holds_file() => file.clone(),
+                    _ => normalise_line_endings(&self.text()).into_owned(),
+                },
+                live: Vec::new(),
+            });
+        let block = block(&self.body).ok_or(ActFault::LineChanged)?;
+        let mut live = record.live;
+        live.push(block);
+        let (text, at) = rewards_file(&record.base, &live).map_err(RewardsFault::NotRead)?;
+        self.write_rewards(
+            text,
+            RewardsRecord {
+                base: record.base,
+                live,
+            },
+        );
+        Ok((at, self.save_failure()))
+    }
+
+    /// The Undo of `Add rewards` for the fight `id`: the file becomes [`rewards_file`] of the
+    /// record without that block, so it is exactly the base once no block is left, in any
+    /// order. It refuses with `LineChanged`, and changes nothing, when the record has no such
+    /// block: another write of the file came between (typing, another act, a reload).
+    pub fn undo_rewards(&mut self, note: Uuid, id: &str) -> Result<Option<String>, RewardsFault> {
+        self.check_for_act(note, Apply::Now)?;
+        let record = self
+            .rewards_now()
+            .filter(|record| record.live.iter().any(|block| block.id == id))
+            .cloned()
+            .ok_or(ActFault::LineChanged)?;
+        let live: Vec<_> = record
+            .live
+            .into_iter()
+            .filter(|block| block.id != id)
+            .collect();
+        let (text, _) = rewards_file(&record.base, &live).map_err(RewardsFault::NotRead)?;
+        self.write_rewards(
+            text,
+            RewardsRecord {
+                base: record.base,
+                live,
+            },
+        );
+        Ok(self.save_failure())
+    }
+
+    /// The one write of a rewards act: the draft takes `text` as an act whose Undo is the record
+    /// (`NoteBody::rewards_act`), and the file gets exactly `text`, with `record` as its record
+    /// once written.
+    fn write_rewards(&mut self, text: String, record: RewardsRecord) {
+        let (prefix, body) = split_note(&text).unwrap_or(("", &text));
+        let (prefix, body) = (prefix.to_owned(), body.to_owned());
+        self.body.rewards_act(body);
+        self.prefix = prefix;
+        self.edited();
+        // The file gets exactly `text`, as this act, through the one write path: it waits until
+        // the act's own save writes it (`FileDraft::wait`).
+        self.core.wait(text, Writer::Record(Box::new(record)));
+        self.save_as(Writer::Act);
     }
 
     /// The note's ID in the words Splat last read from its file.
@@ -1868,6 +2100,9 @@ pub enum ActFault {
     /// The note's own write (`Draft::apply_own`) is in the draft and not in the file, for the
     /// same reasons. Ctrl+Z takes it back.
     KeptInDraft(String),
+    /// Read back, the new words would not show the act's lines in their section (`shown_in`).
+    /// Nothing was applied.
+    NotShown(NotShown),
 }
 
 impl ActFault {
@@ -1879,7 +2114,23 @@ impl ActFault {
             Self::OtherNote => "The file now holds another note.",
             Self::LineChanged => "That line changed on disk.",
             Self::NotSaved(..) | Self::KeptInDraft(_) => NOT_SAVED,
+            Self::NotShown(NotShown { in_code: true, .. }) => {
+                "A code block in the note is not closed, so nothing was written."
+            }
+            Self::NotShown(_) => "The note would not show these lines, so nothing was written.",
         }
+    }
+}
+
+/// An act's result, with the read-back fault its patch met (`shown_in`) in place of the
+/// `LineChanged` that the patch's `None` gives: the one way an act says why it wrote nothing.
+pub fn with_shown<T>(
+    result: Result<T, ActFault>,
+    not_shown: Option<NotShown>,
+) -> Result<T, ActFault> {
+    match (result, not_shown) {
+        (Err(ActFault::LineChanged), Some(why)) => Err(ActFault::NotShown(why)),
+        (result, _) => result,
     }
 }
 
@@ -1907,6 +2158,41 @@ pub struct NoteUndo {
 #[derive(Clone, Debug, PartialEq)]
 struct ActBytes {
     saved: Option<WriteUndo>,
+}
+
+/// Who writes a session note's file (`note_draft::Writer`): a rewards act leaves its record.
+type Writer = splat_content_ui::note_draft::Writer<RewardsRecord>;
+
+/// The rewards acts (F7) of one draft since its file last held `base`: the one owner of their
+/// Undo. The file is [`rewards_file`]`(base, live)` after each of them.
+#[derive(Clone, Debug)]
+pub struct RewardsRecord {
+    /// The file's exact bytes before the first of these acts.
+    base: String,
+    /// The blocks these acts put in and that stand, in the order of their acts.
+    live: Vec<RewardsBlock>,
+}
+
+/// One rewards block that `Add rewards` wrote: the fight's Timeline ID and the block's lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RewardsBlock {
+    pub id: String,
+    pub block: String,
+}
+
+/// Why a rewards act wrote nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RewardsFault {
+    /// The act's checks refused it (`Draft::check_for_act`), or its block is gone.
+    Act(ActFault),
+    /// The note would not read the block as the fight's one block under the heading.
+    NotRead(&'static str),
+}
+
+impl From<ActFault> for RewardsFault {
+    fn from(fault: ActFault) -> Self {
+        Self::Act(fault)
+    }
 }
 
 impl NoteUndo {
@@ -2015,29 +2301,20 @@ impl NoteUndo {
     }
 }
 
-/// Where `Add rewards` puts a new block (F7). A block found under another heading counts too.
+/// Where `Add rewards` puts a new block (F7): the section under this heading (`section`). A
+/// block found under another heading counts too.
+pub const REWARDS: &str = "Loot and rewards";
+/// The heading `Add rewards` writes when the note has no `Loot and rewards` section.
 pub const REWARDS_HEADING: &str = "## Loot and rewards";
 
 /// A note as the rewards record reads it: its real Markdown blocks, read once by [`outline`].
 /// Text in a code fence is never a heading and never a block. A block inside a callout or a
 /// quote is a block, as the DM sees it.
 struct Outline<'a> {
-    /// Each heading outside a list and a quote: its level, and its range with its line end.
-    headings: Vec<(pulldown_cmark::HeadingLevel, std::ops::Range<usize>)>,
     /// Each rewards block, in the note's order.
     blocks: Vec<Block<'a>>,
     /// Each code block, with its fences.
     code: Vec<std::ops::Range<usize>>,
-}
-
-impl Outline<'_> {
-    /// Where the section that holds `at` ends: at the next heading of level 1 or 2.
-    fn section_end(&self, at: usize, text: &str) -> usize {
-        self.headings
-            .iter()
-            .find(|(level, range)| range.start >= at && *level <= pulldown_cmark::HeadingLevel::H2)
-            .map_or(text.len(), |(_, range)| range.start)
-    }
 }
 
 /// One rewards block: a list item whose words start with a Timeline reference,
@@ -2070,12 +2347,10 @@ fn outline(text: &str) -> Outline<'_> {
     }
     let line_at = |at: usize| text[at..].lines().next().unwrap_or("").trim();
     let mut out = Outline {
-        headings: Vec::new(),
         blocks: Vec::new(),
         code: Vec::new(),
     };
     let mut items: Vec<Open> = Vec::new();
-    let mut quotes = 0;
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         match event {
@@ -2086,11 +2361,6 @@ fn outline(text: &str) -> Outline<'_> {
             }),
             Event::Start(Tag::Paragraph) => {}
             Event::Start(Tag::CodeBlock(_)) => out.code.push(range),
-            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
-            Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
-            Event::Start(Tag::Heading { level, .. }) if items.is_empty() && quotes == 0 => {
-                out.headings.push((level, range));
-            }
             Event::End(TagEnd::Item) => {
                 let Some(item) = items.pop() else {
                     continue;
@@ -2189,17 +2459,6 @@ pub fn xp_in_note(text: &str, fight: &dyn Fn(&str) -> bool) -> (u64, usize) {
         })
 }
 
-/// A rewards block that `Add rewards` wrote, as it left it, so that its Undo takes back exactly
-/// it. `lead` is what the act put before the block: a line end, the heading, or nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rewarded {
-    pub id: String,
-    lead: String,
-    /// Whether `lead` holds the heading that the act added.
-    heading: bool,
-    block: String,
-}
-
 /// Why `Add rewards` wrote nothing: the block would be in a code block that is not closed.
 pub const REWARDS_IN_CODE: &str =
     "A code block in the note is not closed, so nothing was written. Close it, then add rewards.";
@@ -2207,29 +2466,18 @@ pub const REWARDS_IN_CODE: &str =
 pub const REWARDS_NOT_READ: &str =
     "The note would not show these rewards as a list, so nothing was written.";
 
-/// Put a block for the fight `id` at the end of `## Loot and rewards`, after its last line,
-/// or add that heading at the end of the note. `block` is whole lines, each ending in `\n`.
+/// Put a block for the fight `id` at the end of the `Loot and rewards` section (`section`),
+/// after its last line, or add that heading at the end of the note. `block` is whole lines, each ending in `\n`.
 /// The new words are read again first: unless they hold exactly this block, as the act's
 /// one block for the fight, under that heading, nothing is written and the reason is given.
-pub fn add_rewards(
-    text: &str,
-    id: &str,
-    block: &str,
-) -> Result<(String, Rewarded, usize), &'static str> {
-    let found = outline(text);
-    let heading = found.headings.iter().find(|(_, range)| {
-        text[range.clone()]
-            .trim()
-            .eq_ignore_ascii_case(REWARDS_HEADING)
-    });
-    let (at, lead) = match heading {
-        Some((_, heading)) => {
-            // The section ends at the next heading of its level or higher.
-            let end = found.section_end(heading.end, text);
-            let words = text[heading.end..end].trim_end().len();
+fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'static str> {
+    let (at, lead) = match section(text, REWARDS) {
+        Some(found) => {
+            let start = found.words.start;
+            let words = text[found.words].trim_end().len();
             let under_heading = words == 0;
             // After the line end of its last line, which can be the file's last, with none.
-            let at = heading.end + words;
+            let at = start + words;
             let at = if under_heading {
                 at
             } else {
@@ -2252,75 +2500,53 @@ pub fn add_rewards(
         }
     };
     let after = format!("{}{lead}{block}{}", &text[..at], &text[at..]);
-    let written = Rewarded {
-        id: id.to_owned(),
-        heading: heading.is_none(),
-        lead,
-        block: block.to_owned(),
-    };
-    let block_at = at + written.lead.len();
+    let block_at = at + lead.len();
     let read = outline(&after);
     let mut matching = read.blocks.iter().filter(|found| found.id == id);
-    let section = read.headings.iter().find(|(_, range)| {
-        after[range.clone()]
-            .trim()
-            .eq_ignore_ascii_case(REWARDS_HEADING)
-    });
-    let ours = matching.next().is_some_and(|found| {
-        found.range == (block_at..block_at + block.len())
-            && section.is_some_and(|(_, heading)| {
-                heading.end <= block_at && block_at < read.section_end(heading.end, &after)
-            })
-    }) && matching.next().is_none();
-    if !ours {
-        let in_code = read.code.iter().any(|code| code.contains(&block_at));
-        return Err(if in_code {
-            REWARDS_IN_CODE
-        } else {
-            REWARDS_NOT_READ
-        });
+    let ours = matching
+        .next()
+        .is_some_and(|found| found.range == (block_at..block_at + block.len()))
+        && matching.next().is_none();
+    // Read back: the block's span stands in the section, outside a code block (`inserted_in`).
+    match inserted_in(&after, REWARDS, block_at..block_at + block.len()) {
+        Err(NotShown { in_code: true, .. }) => return Err(REWARDS_IN_CODE),
+        Err(_) => return Err(REWARDS_NOT_READ),
+        Ok(()) if !ours => return Err(REWARDS_NOT_READ),
+        Ok(()) => {}
     }
-    Ok((after, written, block_at))
+    Ok((after, block_at))
 }
 
-/// The note with the block taken back, while it is still the complete, unchanged list item
-/// that `Add rewards` wrote: the one block with its fight's ID holds exactly those lines, and
-/// no item, also after a blank line, joined it. The bytes from the start of its first line to
-/// the end of its last line must be the act's bytes: a quote mark or an indent before it
-/// makes them differ. The heading that the act added goes too while
-/// nothing else is under it. Another lead goes while no line follows the block before a blank
-/// line or the end, or the blank line of a block that it followed and that is gone. `None`
-/// when the block changed: then nothing is undone.
-pub fn remove_rewards(text: &str, written: &Rewarded) -> Option<String> {
+/// The note's file while a record of rewards acts holds (`Draft::add_rewards`,
+/// `Draft::undo_rewards`): `base`, the file's exact bytes before the first act, with each live
+/// block put in by [`add_rewards`], in order; and where the last block starts in the words (after
+/// the properties). Exactly `base`'s bytes when no block is live. No byte is searched for or
+/// taken out: Undo in any order writes what this gives.
+pub fn rewards_file(base: &str, live: &[RewardsBlock]) -> Result<(String, usize), &'static str> {
+    if live.is_empty() {
+        return Ok((base.to_owned(), 0));
+    }
+    let text = normalise_line_endings(base);
+    let (prefix, body) = split_note(&text).unwrap_or(("", &text));
+    let (mut body, mut at) = (body.to_owned(), 0);
+    for one in live {
+        (body, at) = add_rewards(&body, &one.id, &one.block)?;
+    }
+    Ok((format!("{prefix}{body}"), at))
+}
+
+/// Whether the note's words hold `written` as `Add rewards` left it: the one block with its
+/// fight's ID is exactly its lines, from the start of its first line to the end of its last (a
+/// quote mark or an indent before it makes them differ), and no item, also after a blank line,
+/// joined it. Its result shows while it does.
+pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     let found = outline(text);
     let mut matching = found.blocks.iter().filter(|block| block.id == written.id);
-    let block = matching.next()?;
+    let Some(block) = matching.next() else {
+        return false;
+    };
     let line = text[..block.range.start].rfind('\n').map_or(0, |n| n + 1);
-    if matching.next().is_some() || text[line..block.range.end] != written.block {
-        return None;
-    }
-    let rest = &text[block.range.end..];
-    let before = &text[..block.range.start];
-    let alone = if written.heading {
-        text[block.range.end..found.section_end(block.range.end, text)]
-            .trim()
-            .is_empty()
-    } else {
-        rest.lines()
-            .next()
-            .is_none_or(|line| line.trim().is_empty())
-    };
-    let start = if !alone {
-        block.range.start
-    } else if !written.lead.is_empty() && before.ends_with(&written.lead) {
-        block.range.start - written.lead.len()
-    } else if written.lead.is_empty() && before.ends_with("\n\n") {
-        // It followed a block that is gone: the blank line above it was that block's.
-        block.range.start - 1
-    } else {
-        block.range.start
-    };
-    Some(format!("{}{rest}", &text[..start]))
+    matching.next().is_none() && text[line..block.range.end] == written.block
 }
 
 #[cfg(test)]
@@ -2372,74 +2598,80 @@ mod tests {
     use super::*;
 
     /// F7: a block goes at the end of `## Loot and rewards`, or under that heading added at the
-    /// end; its Undo takes back exactly what the act wrote, also beside another act's change.
+    /// end. The file is the record's base with its live blocks put in (`rewards_file`), so Undo
+    /// in any order is exact, and the last one puts back the base's bytes, line endings too.
     #[test]
     fn a_rewards_block_and_its_undo_are_exact_fragments() {
         let a = "- [[Timeline#^t-a|Bridge]]\n  - XP 200 for 1 at 0 HP\n  - 30 gp\n";
         let b = "- [[Timeline#^t-b|Shrine]]\n  - Iron key\n";
+        let c = "- [[Timeline#^t-c|Salt path]]\n  - A wax seal\n";
+        let block = |id: &str, lines: &str| RewardsBlock {
+            id: id.to_owned(),
+            block: lines.to_owned(),
+        };
+        let (ra, rb, rc) = (block("t-a", a), block("t-b", b), block("t-c", c));
         let template =
             "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n## Open threads\n\n";
-        let (one, written, at) = add_rewards(template, "t-a", a).unwrap();
+        let (one, at) = rewards_file(template, std::slice::from_ref(&ra)).unwrap();
         assert_eq!(
             one,
             "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n- [[Timeline#^t-a|Bridge]]\n  - XP 200 for 1 at 0 HP\n  - 30 gp\n\n## Open threads\n\n"
         );
         assert_eq!(&one[at..at + a.len()], a);
+        // A heading in lower case is the same heading: the block goes under it, and no second
+        // heading is added.
+        let lower = template.replace("## Loot and rewards", "## loot and rewards");
+        let (under_lower, _) = rewards_file(&lower, std::slice::from_ref(&ra)).unwrap();
+        assert_eq!(
+            under_lower,
+            one.replace("## Loot and rewards", "## loot and rewards"),
+            "the rewards go under the lower-case heading"
+        );
         // The next block follows the first.
-        let (two, second, _) = add_rewards(&one, "t-b", b).unwrap();
+        let (two, at) = rewards_file(template, &[ra.clone(), rb.clone()]).unwrap();
         assert!(two.contains(&format!("\n\n{a}{b}\n## Open threads")));
-        // A: add, B: another act on another line, then Undo of A. B's change stays.
-        let other = two.replace("## What happened\n", "## What happened\n\nThe ford held.\n");
-        let undone = remove_rewards(&other, &written).expect("the block stands");
-        assert_eq!(
-            undone,
-            template
-                .replace("## What happened\n", "## What happened\n\nThe ford held.\n")
-                .replace(
-                    "## Loot and rewards\n\n",
-                    &format!("## Loot and rewards\n\n{b}\n")
-                )
-        );
-        assert_eq!(
-            remove_rewards(&undone, &second).unwrap(),
-            template.replace("## What happened\n", "## What happened\n\nThe ford held.\n")
-        );
-        // A block that the DM changed, or typed under, is no longer the act's: no Undo.
-        assert_eq!(
-            remove_rewards(&one.replace("30 gp", "40 gp"), &written),
-            None
-        );
-        assert_eq!(
-            remove_rewards(
-                &one.replace("  - 30 gp\n", "  - 30 gp\n  - A signet ring\n"),
-                &written
-            ),
-            None
-        );
-        // With no heading, the heading is added at the end, and Undo takes it back too, also
-        // from a note with no line end at its end.
+        assert_eq!(&two[at..at + b.len()], b);
+        // A block that the DM changed, or typed under, no longer stands as the act left it.
+        assert!(rewards_stand(&one, &ra));
+        assert!(!rewards_stand(&one.replace("30 gp", "40 gp"), &ra));
+        assert!(!rewards_stand(
+            &one.replace("  - 30 gp\n", "  - 30 gp\n  - A signet ring\n"),
+            &ra
+        ));
+        // With no heading, the heading is added at the end, also to a note with no line end at
+        // its end; a heading that is the note's last line, or a last line with no end, too.
         for note in [
             "# Session 3\n\nWords.\n",
             "# Session 3\n\nWords.",
             "",
             "# S\n\n",
         ] {
-            let (with, written, _) = add_rewards(note, "t-a", a).unwrap();
+            let (with, _) = rewards_file(note, std::slice::from_ref(&ra)).unwrap();
             assert!(
                 with.ends_with(&format!("{REWARDS_HEADING}\n\n{a}")),
                 "{with:?}"
             );
-            assert_eq!(remove_rewards(&with, &written).as_deref(), Some(note));
         }
-        // A heading that is the note's last line, and a section whose last line has no end.
         for note in [
             "# S\n\n## Loot and rewards",
             "# S\n\n## Loot and rewards\n\nTyped",
         ] {
-            let (with, written, _) = add_rewards(note, "t-a", a).unwrap();
+            let (with, _) = rewards_file(note, std::slice::from_ref(&ra)).unwrap();
             assert!(with.ends_with(&format!("\n{a}")), "{with:?}");
-            assert_eq!(remove_rewards(&with, &written).as_deref(), Some(note));
         }
+        // No block live: exactly the base's bytes, `\r\n` too; with a block, `\n` only.
+        let crlf = template.replace('\n', "\r\n");
+        assert_eq!(
+            rewards_file(&crlf, &[]).unwrap().0,
+            crlf,
+            "no block live: the base's exact bytes"
+        );
+        assert!(
+            !rewards_file(&crlf, std::slice::from_ref(&rb))
+                .unwrap()
+                .0
+                .contains('\r')
+        );
         // The fights listed in a note, wherever the line is; a link in prose is not a list line.
         let listed = listed_references(
             "Words [[Timeline#^t-c|C]]\n## X\n  * [[Timeline#^t-b]]\n- [[Timeline#^t-a|A]] and more\n",
@@ -2448,7 +2680,7 @@ mod tests {
         // Text in a code fence is never a heading and never a block.
         let fenced =
             "# Session\n\n```markdown\n## Loot and rewards\n```\n\n## Open threads\n\nKeep this.\n";
-        let (with, _, _) = add_rewards(fenced, "t-a", a).unwrap();
+        let (with, _) = rewards_file(fenced, std::slice::from_ref(&ra)).unwrap();
         assert!(
             with.ends_with(&format!("\n{REWARDS_HEADING}\n\n{a}")),
             "a fenced heading is not the section: {with:?}"
@@ -2464,43 +2696,224 @@ mod tests {
         );
         assert!(listed_references(&callout).contains("t-a"), "{callout:?}");
         // An item that the DM typed under the block after a blank line is the block's, as
-        // CommonMark reads it: Undo takes back nothing.
-        let (alone, written, _) = add_rewards("# Session\n", "t-a", a).unwrap();
-        let child = format!("{alone}\n  - Varra's signet ring\n");
-        assert_eq!(remove_rewards(&child, &written), None, "{child:?}");
-        // Undo compares the bytes from the start of the block's first line to the end of its
-        // last line: a quote mark or an indent before a one-line block makes them differ.
-        let single = "- [[Timeline#^t-a|Bridge]]\n";
-        let (_, one_line, _) = add_rewards("# Session\n", "t-a", single).unwrap();
+        // CommonMark reads it: the block no longer stands.
+        let (alone, _) = rewards_file("# Session\n", std::slice::from_ref(&ra)).unwrap();
+        assert!(!rewards_stand(
+            &format!("{alone}\n  - Varra's signet ring\n"),
+            &ra
+        ));
+        // The bytes from the start of the block's first line to the end of its last line: a
+        // quote mark or an indent before a one-line block makes them differ.
+        let single = block("t-a", "- [[Timeline#^t-a|Bridge]]\n");
         for moved in [
-            format!("> {single}## Keep this heading\nKeep this.\n"),
-            format!("- Parent\n  {single}\nKeep this.\n"),
+            format!("> {}## Keep this heading\nKeep this.\n", single.block),
+            format!("- Parent\n  {}\nKeep this.\n", single.block),
         ] {
-            assert_eq!(remove_rewards(&moved, &one_line), None, "{moved:?}");
+            assert!(!rewards_stand(&moved, &single), "{moved:?}");
         }
-        // Rewards for A, then B, Undo A, Undo B: the heading that A's act added stays. Only A's
-        // Undo knew that it was the act's; its bytes are those of a template's heading.
-        let (two, second, _) = add_rewards(&alone, "t-b", &a.replace("t-a", "t-b")).unwrap();
-        let without_a = remove_rewards(&two, &written).unwrap();
-        assert_eq!(
-            remove_rewards(&without_a, &second).as_deref(),
-            Some("# Session\n\n## Loot and rewards\n")
-        );
         // The act reads its new words again: a block that would not be the fight's block under
         // the heading is refused, with the reason when it is known.
         for (note, why) in [
             ("# Session\n\n```\nunfinished example\n", REWARDS_IN_CODE),
             ("## Loot and rewards\n\n~~~\nopen\n", REWARDS_IN_CODE),
+            (
+                "## What happened\n\n```\nopen\n\n## Loot and rewards\n",
+                REWARDS_IN_CODE,
+            ),
             ("# Session\n\n<!-- a draft\n", REWARDS_NOT_READ),
         ] {
-            assert_eq!(add_rewards(note, "t-a", a), Err(why), "{note:?}");
+            assert_eq!(
+                rewards_file(note, std::slice::from_ref(&ra)),
+                Err(why),
+                "{note:?}"
+            );
         }
-        // Words typed under the act's heading keep it: Undo takes back the block alone.
-        let words = format!("{alone}\nVarra's signet ring\n");
-        assert_eq!(
-            remove_rewards(&words, &written).as_deref(),
-            Some("# Session\n\n## Loot and rewards\n\n\nVarra's signet ring\n")
+
+        // Through the draft, each order of Undo, the whole file compared: with the heading,
+        // without it, and with the heading right before the next heading; on `\n` and `\r\n`.
+        let dir = tempfile::tempdir().unwrap();
+        let note = create_note(
+            dir.path(),
+            &NewNote {
+                number: 2,
+                title: "",
+                date: "2026-11-01",
+                campaign: "Marches",
+                template,
+            },
+        )
+        .unwrap();
+        let head = fs::read_to_string(&note.path).unwrap();
+        assert!(head.ends_with(template));
+        let head = &head[..head.len() - template.len()];
+        let compact = template.replace(
+            "## Loot and rewards\n\n## Open threads",
+            "## Loot and rewards\n## Open threads",
         );
+        enum Step<'s> {
+            Add(&'s RewardsBlock),
+            Undo(&'s RewardsBlock),
+        }
+        use Step::{Add, Undo};
+        let orders: [&[Step]; 3] = [
+            &[Add(&ra), Add(&rb), Undo(&ra), Undo(&rb)],
+            &[Add(&ra), Add(&rb), Undo(&rb), Undo(&ra)],
+            &[
+                Add(&ra),
+                Add(&rb),
+                Undo(&ra),
+                Add(&rc),
+                Undo(&rc),
+                Undo(&rb),
+            ],
+        ];
+        let open = |text: &str| {
+            fs::write(&note.path, text).unwrap();
+            Draft::open(&note.path).unwrap()
+        };
+        let read = || fs::read_to_string(&note.path).unwrap();
+        let current = format!("{head}{template}");
+        let mut typing = open(&current);
+        typing.body.own(|body| body.push_str("A kite landed.\n"));
+        typing.edited();
+        let typed = typing.text();
+        typing.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
+        typing.save(); // Nothing waits for autosave.
+        assert!(read().contains("A kite landed."));
+        assert_eq!(typing.undo_rewards(note.id, &ra.id), Ok(None));
+        assert_eq!(read(), typed);
+        for how in [Apply::WithTyping, Apply::Now] {
+            let mut draft = open(&current);
+            draft.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
+            draft
+                .apply_own(note.id, how, |body| Some(format!("{body}A reed bent.\n")))
+                .unwrap();
+            let disk = read();
+            let mine = draft.text();
+            assert!(mine.ends_with("A reed bent.\n"));
+            assert!(draft.undo_rewards(note.id, &ra.id).is_err());
+            assert_eq!(draft.text(), mine);
+            assert_eq!(read(), disk);
+            draft.save();
+            assert_eq!(read(), mine);
+            let mut reopened = Draft::open(&note.path).unwrap();
+            assert!(reopened.undo_rewards(note.id, &ra.id).is_err());
+            assert_eq!(read(), mine);
+        }
+        // A reverted edit leaves the same words on disk and in the draft.
+        let original = format!("{head}{template}").replace('\n', "\r\n");
+        let mut reverted = open(&original);
+        reverted.body.own(|body| body.push_str("Reed."));
+        reverted.edited();
+        reverted.body.undo().unwrap();
+        reverted.edited();
+        assert_eq!(
+            normalise_line_endings(&original),
+            normalise_line_endings(&reverted.text())
+        );
+        reverted.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
+        assert_eq!(reverted.undo_rewards(note.id, &ra.id), Ok(None));
+        assert_eq!(
+            read(),
+            original,
+            "Undo restores unchanged original line endings"
+        );
+        for body in [template, "# Fen watch\n", compact.as_str()] {
+            for ending in ["\n", "\r\n"] {
+                let original = format!("{head}{body}").replace('\n', ending);
+                for (number, order) in orders.iter().enumerate() {
+                    // The model: the blocks that stand, in the order of their Adds. After each
+                    // step the file is the original with them put in, and with none, the
+                    // original's bytes.
+                    let mut model: Vec<RewardsBlock> = Vec::new();
+                    let mut draft = open(&original);
+                    for (at, step) in order.iter().enumerate() {
+                        match step {
+                            Add(one) => {
+                                let made = draft.add_rewards(note.id, |_| Some((*one).clone()));
+                                assert!(matches!(made, Ok((_, None))), "{made:?}");
+                                model.push((*one).clone());
+                            }
+                            Undo(one) => {
+                                assert_eq!(draft.undo_rewards(note.id, &one.id), Ok(None));
+                                model.retain(|block| block.id != one.id);
+                            }
+                        }
+                        let expected = rewards_file(&original, &model).unwrap().0;
+                        assert_eq!(
+                            read(),
+                            expected,
+                            "order {number}, step {at}, {body:?}, {ending:?}"
+                        );
+                    }
+                    assert_eq!(read(), original, "order {number}, {body:?}, {ending:?}");
+                    assert_eq!(draft.file_text(), Some(original.as_str()));
+                }
+                // A typed and saved letter, or another act, ends the record: both Undos refuse,
+                // and no byte changes.
+                type Between = fn(&mut Draft, Uuid);
+                let cases: [(&str, Between); 3] = [
+                    ("typed and saved", |draft, _| {
+                        draft.body.own(|words| words.push_str("x"));
+                        draft.edited();
+                        draft.save();
+                    }),
+                    ("another act", |draft, id| {
+                        let words = draft.body.as_str().replace("# ", "# The ");
+                        assert!(draft.apply(id, Apply::Now, |_| Some(words)).is_ok());
+                    }),
+                    ("an event-link update", |draft, _| {
+                        let words = format!("{}Following.\n", draft.body.as_str());
+                        assert!(draft.write_act(words).after().ends_with("Following.\n"));
+                    }),
+                ];
+                for (what, between) in cases {
+                    let mut draft = open(&original);
+                    for one in [&ra, &rb] {
+                        draft.add_rewards(note.id, |_| Some(one.clone())).unwrap();
+                    }
+                    between(&mut draft, note.id);
+                    let after = read();
+                    assert_ne!(after, original, "{what}");
+                    for one in [&ra, &rb] {
+                        assert_eq!(
+                            draft.undo_rewards(note.id, &one.id),
+                            Err(RewardsFault::Act(ActFault::LineChanged)),
+                            "{what}"
+                        );
+                        assert_eq!(read(), after, "{what}");
+                    }
+                    // A new rewards act starts a new record from the file as it is now.
+                    draft.add_rewards(note.id, |_| Some(rc.clone())).unwrap();
+                    assert_eq!(draft.undo_rewards(note.id, &rc.id), Ok(None));
+                    assert_eq!(read(), after, "{what}");
+                }
+                // An Add whose write failed is written as that act by the retry: its Undo then
+                // puts back the exact bytes. One taken back while it waits is too.
+                for undo_first in [false, true] {
+                    let mut draft = open(&original);
+                    draft.failing_write = Some(28);
+                    let made = draft.add_rewards(note.id, |_| Some(ra.clone()));
+                    assert!(matches!(made, Ok((_, Some(_)))), "{made:?}");
+                    assert_eq!(read(), original);
+                    if undo_first {
+                        assert!(matches!(draft.undo_rewards(note.id, &ra.id), Ok(Some(_))));
+                    }
+                    draft.failing_write = None;
+                    draft.save();
+                    assert!(!draft.unsaved());
+                    assert_eq!(read().contains(a), !undo_first);
+                    if !undo_first {
+                        assert_eq!(
+                            draft.undo_rewards(note.id, &ra.id),
+                            Ok(None),
+                            "the retry wrote the Add as its act"
+                        );
+                    }
+                    assert_eq!(read(), original, "a retry is the act's write");
+                }
+            }
+        }
     }
 
     /// F7: XP has no switch. The newest block that Splat can read says whether the next one
@@ -3264,7 +3677,7 @@ mod tests {
         let add = |line: &'static str| {
             move |words: &str| {
                 let mut words = words.to_owned();
-                insert_in_plan(&mut words, line);
+                insert_in_plan(&mut words, line).unwrap();
                 Some(words)
             }
         };
@@ -3312,6 +3725,44 @@ mod tests {
             .unwrap();
         a.undo(&mut draft).unwrap();
         assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
+        let retry = draft
+            .apply(note.id, Apply::Now, add("- [[Alder]]"))
+            .unwrap();
+        draft.failing_write = Some(28);
+        assert!(matches!(
+            retry.undo(&mut draft),
+            Err(ActFault::NotSaved(..))
+        ));
+        draft.save();
+        assert!(matches!(draft.state, DraftState::Failed(_)));
+        draft.failing_write = None;
+        draft.save();
+        assert_eq!(
+            fs::read_to_string(&note.path).unwrap(),
+            outside,
+            "a retry restores the same bytes"
+        );
+
+        let typed_retry = draft
+            .apply(note.id, Apply::Now, add("- [[Amber bay]]"))
+            .unwrap();
+        draft.failing_write = Some(28);
+        assert!(matches!(
+            typed_retry.undo(&mut draft),
+            Err(ActFault::NotSaved(..))
+        ));
+        draft
+            .body
+            .own(|body| body.push_str("The reed raft held.\n"));
+        draft.edited();
+        draft.save();
+        assert!(matches!(draft.state, DraftState::Failed(_)));
+        draft.failing_write = None;
+        draft.save();
+        assert_eq!(
+            fs::read_to_string(&note.path).unwrap(),
+            format!("{}The reed raft held.\n", outside.replace("\r\n", "\n"))
+        );
         assert!(!a.live(&draft), "an Undo acts once");
         assert!(
             fs::read_to_string(&other.path)
@@ -3646,6 +4097,14 @@ mod tests {
 
     #[test]
     fn a_table_note_starts_on_a_fresh_line_under_what_happened() {
+        let example = "## What happened\n\nA puzzle read:\n\n```python\n# Read the dial\nturn = 2\n```\n\nThe dial broke.\n\n## Open threads\n";
+        let mut journal = example.to_owned();
+        let (caret, _) = fresh_line_in_note(&mut journal);
+        journal.insert_str(caret, "A kite rose.");
+        assert!(
+            journal.contains("The dial broke.\n\nA kite rose."),
+            "the fresh line opens after the code block: {journal}"
+        );
         let template = "# Title\n\n## What happened\n\n\n\n## Open threads\n\n";
         let mut body = template.to_owned();
         let (caret, changed) = fresh_line_in_note(&mut body);
@@ -3748,6 +4207,153 @@ mod tests {
             None
         );
         assert_eq!(section_text(body, "Loot"), None);
+        // Any level, marks and blanks around the text left out; the section ends at a heading
+        // of its level or higher.
+        let deeper = "# T\n### What happened ##\nA.\n#### Sub\nB.\n## Next\nC.\n";
+        assert_eq!(
+            section_text(deeper, "What happened").unwrap(),
+            "A.\n#### Sub\nB."
+        );
+        assert_eq!(
+            section_text("## What happened later\nA.\n", "What happened"),
+            None
+        );
+        // A heading is a block of the note's parse: not a `#` line in a code block, a quote or
+        // a list item. A setext heading is one.
+        let blocks = "## What happened\n\n```\n# Dial\n```\n    # Indented\n> # Quoted\n- # Listed\n\nA.\n\nOpen threads\n---\nB.\n";
+        assert_eq!(
+            section_text(blocks, "What happened").unwrap(),
+            "```\n# Dial\n```\n    # Indented\n> # Quoted\n- # Listed\n\nA."
+        );
+        assert_eq!(section_text(blocks, "Open threads").unwrap(), "B.");
+        assert_eq!(section_text(blocks, "Dial"), None);
+        // A heading's name matches without regard to case, as Obsidian resolves a heading link.
+        for (heading, name) in [
+            ("## plan for tonight", "Plan for tonight"),
+            ("## Plan For Tonight", "Plan for tonight"),
+            ("### what happened", "What happened"),
+            ("## WHAT Happened", "What happened"),
+            ("## loot and rewards", "Loot and rewards"),
+            ("## Loot And Rewards", "Loot and rewards"),
+        ] {
+            let body = format!("{heading}\n\nA.\n\n# Next\n\nB.\n");
+            assert_eq!(
+                section_text(&body, name).as_deref(),
+                Some("A."),
+                "{heading}"
+            );
+        }
+    }
+
+    use proptest::strategy::Strategy as _;
+
+    proptest::proptest! {
+        /// For any note: each heading and each section lies inside the note, on its character
+        /// boundaries; a section's words start where its heading ends; two sections of one
+        /// level do not overlap; no lookup and no insert panics; and a scene or a rewards block
+        /// that an act writes is one the plan's or the rewards' reader lists. It does not check
+        /// that an act refuses a span in a code block (the cases in
+        /// `a_task_line_of_the_plan_is_a_scene_line_and_changes_alone`,
+        /// `a_plan_line_goes_under_the_plan_heading`, `a_rewards_block_and_its_undo_are_exact_fragments`
+        /// and `carry_over_adds_each_part_once_and_its_undo_is_the_exact_inverse` do), nor where
+        /// Read splits its words at the plan's summary.
+        #[test]
+        fn sections_lie_inside_the_note(parts in proptest::collection::vec(
+            proptest::prop_oneof![
+                proptest::sample::select(vec![
+                    "# What happened", "## What happened", "### What happened ##", "## Plan for tonight",
+                    "## Plan for tonight ", "#", "##", "What happened", "---", "===", "```", "~~~",
+                    "    # Indented", "> # Quoted", "- # Listed", "1. ## Numbered", "<div>",
+                    "# Read the dial", "", "A kite rose.", "é", "\t# Tab", "#tag",
+                ]).prop_map(str::to_owned),
+                "[#=\\-` >ée\t]{0,6}",
+            ],
+            0..24,
+        ), ending in proptest::sample::select(vec!["\n", "\r\n"])) {
+            let body = parts.join(ending);
+            let found = headings(&body);
+            let mut last_end = 0;
+            for heading in found.iter() {
+                proptest::prop_assert!(heading.lines.start >= last_end);
+                proptest::prop_assert!(heading.lines.end <= body.len());
+                proptest::prop_assert!(body.get(heading.lines.clone()).is_some());
+                proptest::prop_assert!(body.get(heading.text.clone()).is_some());
+                proptest::prop_assert!(heading.lines.start <= heading.text.start);
+                proptest::prop_assert!(heading.text.end <= heading.lines.end);
+                last_end = heading.lines.end;
+            }
+            let mut sections: Vec<(u8, Section)> = Vec::new();
+            for heading in found.iter() {
+                let name = &body[heading.text.clone()];
+                let section = found.section(&body, name).expect("a heading names a section");
+                proptest::prop_assert!(body.get(section.heading.clone()).is_some());
+                proptest::prop_assert!(body.get(section.words.clone()).is_some());
+                proptest::prop_assert_eq!(section.heading.end, section.words.start);
+                let level = found
+                    .iter()
+                    .find(|other| other.lines == section.heading)
+                    .map(|other| other.level)
+                    .expect("its heading");
+                for (other_level, other) in &sections {
+                    if *other_level == level && other.heading != section.heading {
+                        proptest::prop_assert!(
+                            other.words.end <= section.heading.start
+                                || section.words.end <= other.heading.start
+                        );
+                    }
+                }
+                sections.push((level, section));
+            }
+            for name in ["What happened", "Plan for tonight", "Nothing"] {
+                let _ = section_text(&body, name);
+            }
+            let _ = (plan_lines(&body), without_empty_sections(&body), nested_in_note(&body));
+            let _ = parts_of(&body);
+            // A scene and a plan line: written only where the plan's reader shows them.
+            if let Ok(scened) = add_scene(&body, "A scene") {
+                // Independent of the plan's reader (which also lists task lines in a code
+                // block): the generator never makes this line, so its one place is the
+                // inserted scene, and that place is in no code block.
+                let at = scened.find("- [ ] A scene").unwrap();
+                proptest::prop_assert!(
+                    !headings(&scened).code.iter().any(|code| code.contains(&at)),
+                    "a scene written outside every code block"
+                );
+                proptest::prop_assert!(plan_lines(&scened).iter().any(
+                    |line| matches!(line, PlanLine::Task(task) if task.words == "A scene")
+                ));
+            }
+            let mut inserted = body.clone();
+            if insert_in_plan(&mut inserted, "- [ ] A scene").is_err() {
+                proptest::prop_assert_eq!(&inserted, &body);
+            }
+            let mut fresh = body.clone();
+            let _ = fresh_line_in_note(&mut fresh);
+            // Read's plan summary: every plan line counts as planned, so it cuts and replaces
+            // the plan's ranges without a panic (`compact_plan_for_reading`).
+            let planned = section_text(&body, PLAN).unwrap_or_default();
+            let scenes: Vec<&str> = planned.lines().map(str::trim_end).collect();
+            for beside in [false, true] {
+                let _ = page::compact_plan_for_reading(&body, &[], &[], &scenes, beside);
+            }
+            // Add rewards: a block it writes stands under Loot and rewards, read back.
+            let block = RewardsBlock {
+                id: "t-k".into(),
+                block: "- [[Timeline#^t-k|Kite]]\n  - Chalk\n".into(),
+            };
+            // The file as Splat keeps it: its properties, then the words.
+            let file = format!("---\nsession_number: 1\n---\n{body}");
+            if let Ok((rewarded, at)) = rewards_file(&file, std::slice::from_ref(&block)) {
+                // Its place is in the words after the properties.
+                let words = body_of(&rewarded);
+                proptest::prop_assert_eq!(&words[at..at + block.block.len()], block.block.as_str());
+                proptest::prop_assert!(
+                    listed_references(words).contains("t-k")
+                        && section_text(words, REWARDS)
+                            .is_some_and(|under| under.contains("[[Timeline#^t-k|Kite]]"))
+                );
+            }
+        }
     }
 
     #[test]
@@ -3768,15 +4374,41 @@ mod tests {
     #[test]
     fn a_plan_line_goes_under_the_plan_heading() {
         let mut body = "## Plan for tonight\n\n\n\n## What happened\n\n".to_owned();
-        insert_in_plan(&mut body, "[[A]]");
-        insert_in_plan(&mut body, "[[B]]");
+        insert_in_plan(&mut body, "[[A]]").unwrap();
+        insert_in_plan(&mut body, "[[B]]").unwrap();
         assert_eq!(
             body,
             "## Plan for tonight\n\n[[A]]\n[[B]]\n\n## What happened\n\n"
         );
         let mut other = "## Next time\n\n".to_owned();
-        insert_in_plan(&mut other, "[[A]]");
+        insert_in_plan(&mut other, "[[A]]").unwrap();
         assert!(other.contains("[[A]]"));
+        // A code block above the plan that is not closed: the line would be code. Read back,
+        // nothing is written and the reason comes back.
+        let fenced =
+            "## Recap of last time\n\n```\nsignal\n\n## Plan for tonight\n\n- [[Bridge]]\n";
+        let mut words = fenced.to_owned();
+        assert_eq!(
+            insert_in_plan(&mut words, "- [[Hobb]]"),
+            Err(NotShown {
+                section: PLAN,
+                in_code: true
+            }),
+            "a plan line in a code block is refused"
+        );
+        assert_eq!(words, fenced);
+        // The same with the open code block inside the plan.
+        let inside = "## Plan for tonight\n\n```\nsignal\n";
+        let mut words = inside.to_owned();
+        assert_eq!(
+            insert_in_plan(&mut words, "- [[Hobb]]"),
+            Err(NotShown {
+                section: PLAN,
+                in_code: true
+            }),
+            "a plan line in a code block in the plan is refused"
+        );
+        assert_eq!(words, inside);
     }
 
     /// T12.10: a task line is a scene line, a plain or nested line is not, and a tick, a removal
@@ -3843,12 +4475,33 @@ mod tests {
             add_scene(
                 "## Plan for tonight\n\n- [[Bridge]]\n\n## What happened\n",
                 "  Meet\nHobb "
-            ),
+            )
+            .unwrap(),
             "## Plan for tonight\n\n- [[Bridge]]\n- [ ] Meet Hobb\n\n## What happened\n"
         );
         assert_eq!(
-            add_scene("# Session 1\n\nWords.\n", "Meet Hobb"),
+            add_scene("# Session 1\n\nWords.\n", "Meet Hobb").unwrap(),
             "# Session 1\n\nWords.\n\n## Plan for tonight\n\n- [ ] Meet Hobb\n"
+        );
+        assert_eq!(
+            add_scene(
+                "## Recap of last time\n\n```\nsignal\n\n## Plan for tonight\n\n- [[Bridge]]\n",
+                "Meet Hobb"
+            ),
+            Err(NotShown {
+                section: PLAN,
+                in_code: true
+            }),
+            "a scene in a code block is refused"
+        );
+        // The same scene already above the open code block: the new copy's own span decides.
+        let doubled = BUILT_IN_TEMPLATES[0].1.replace(
+            "## Plan for tonight\n",
+            "## Plan for tonight\n\n- [ ] Meet Wren\n\n```\nMap key\n",
+        );
+        assert!(
+            add_scene(&doubled, "Meet Wren").is_err(),
+            "an earlier copy does not make the new scene show"
         );
     }
 

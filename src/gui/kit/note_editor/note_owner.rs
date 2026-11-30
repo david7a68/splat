@@ -20,7 +20,9 @@ use super::NoteState;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
 use gpui_component::input::TextareaState;
 use splat_content_ui::note_editor::history::Edit;
-use splat_content_ui::note_editor::{NoteModel, Revision, Seat, Selection, Taken, ViewSelection};
+use splat_content_ui::note_editor::{
+    NoteModel, PartRule, Revision, Seat, Selection, Taken, ViewSelection,
+};
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -71,12 +73,23 @@ pub(super) struct Note {
     reveal: bool,
     /// The DM's edits the model handed over, oldest first, not yet sent to the draft.
     edits: Vec<Edit>,
+    /// Told when a move of the DM's moved the caret (`NoteEditor::on_move`).
+    pub(super) on_move: Option<super::OnMove>,
 }
 
 impl Note {
-    pub(super) fn new(input: Entity<TextareaState>, placeholder: SharedString) -> Self {
+    /// `part`: the view shows the note's part, which this rule finds (`NoteModel::with_part`).
+    pub(super) fn new(
+        input: Entity<TextareaState>,
+        placeholder: SharedString,
+        part: Option<PartRule>,
+    ) -> Self {
+        let model = NoteModel::new("");
         Self {
-            model: NoteModel::new(""),
+            model: match part {
+                Some(rule) => model.with_part(rule),
+                None => model,
+            },
             input,
             placeholder,
             placeholder_shown: false,
@@ -86,6 +99,7 @@ impl Note {
             words: SharedString::default(),
             reveal: false,
             edits: Vec::new(),
+            on_move: None,
         }
     }
 
@@ -168,7 +182,12 @@ impl Note {
         self.take_view(cx);
         self.model.settle();
         let result = act(&mut self.model, window, cx);
+        // The DM's move moved the caret: same words, another selection.
+        let moved = self.model.revision() == before.0 && self.model.selection() != before.1;
         self.after(before, window, cx);
+        if moved && let Some(on_move) = self.on_move.clone() {
+            on_move(window, cx);
+        }
         result
     }
 

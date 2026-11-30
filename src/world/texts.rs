@@ -69,6 +69,7 @@ pub struct WorldFile {
 }
 
 impl NoteFile for WorldFile {
+    type Record = ();
     /// The title line is the one that names the note in THESE bytes' front matter
     /// (`splat_name`), never a name from the index or an older read: a rename made elsewhere
     /// splits by its own name.

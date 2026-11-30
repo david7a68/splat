@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     Styled, Window, div, px,
 };
-use splat_content_ui::note_editor::history::{Edit, Place, Snapshot};
+use splat_content_ui::note_editor::history::{Place, Snapshot};
 use splat_content_ui::note_editor::slice;
 use std::ops::Range;
 use theme::{L, M, RADIUS_LAYER, S, Type, XS, colors};
@@ -59,10 +59,15 @@ fn chars_before(words: &str, byte: usize) -> usize {
 /// The DM's edit of the note, which the draft took (`now` is the draft after it): open the menu
 /// on a new `/` at a word's start; follow the letters typed after it while the menu lists
 /// commands. Positions are bytes of the whole note, kept against the draft.
-pub(super) fn follow(root: &mut SplatRoot, in_panel: bool, edit: &Edit, now: &Snapshot) {
+pub(super) fn follow(
+    root: &mut SplatRoot,
+    in_panel: bool,
+    typed: Option<&str>,
+    caret: usize,
+    now: &Snapshot,
+) {
     let session = root.app.sessions.gv_selected();
     let words: &str = &now.words;
-    let caret = edit.after.head.get();
     let keep = |root: &SplatRoot, range: Range<usize>| {
         root.app.sessions.gv_note_place(now.revision, range)
     };
@@ -95,7 +100,7 @@ pub(super) fn follow(root: &mut SplatRoot, in_panel: bool, edit: &Edit, now: &Sn
         }
         _ => {
             root.pages.sessions.note.slash = None;
-            let typed_one = edit.old.is_empty() && edit.new.chars().count() == 1;
+            let typed_one = typed.is_some_and(|typed| typed.chars().count() == 1);
             if typed_one && rules::opens_at(words, chars_before(words, caret)) {
                 let at = slice(words, 0..caret)
                     .char_indices()
@@ -305,15 +310,11 @@ pub(super) fn choose_command(
     root.app.sessions.gv_note_own(now, range.start);
     note::show(root, in_panel, window, cx);
     // The result goes where the command was: a place kept from the draft after this write.
-    let place = root
-        .app
-        .sessions
-        .gv_note_snapshot(in_panel)
-        .and_then(|(now, _)| {
-            root.app
-                .sessions
-                .gv_note_place(now.revision, range.start..range.start)
-        });
+    let place = root.app.sessions.gv_note_snapshot().and_then(|now| {
+        root.app
+            .sessions
+            .gv_note_place(now.revision, range.start..range.start)
+    });
     let Some(place) = place else {
         root.pages.sessions.note.slash = None;
         return;

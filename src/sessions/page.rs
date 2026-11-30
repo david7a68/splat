@@ -5,7 +5,7 @@ use super::{
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
     insert_in_plan, linked_names, list_notes, list_recordings, list_templates, new_recording_path,
     parts_of, plain_links, recording_title, rename_links, rename_links_in_file, save_folder,
-    section_text, unreadable_notes, update_details, without_empty_sections, without_own_heading,
+    unreadable_notes, update_details, without_empty_sections, without_own_heading,
 };
 use crate::design::Color;
 use crate::state_context::StateContext;
@@ -708,8 +708,10 @@ pub struct Sessions {
     /// Words typed elsewhere that belong at the note's caret.
     words_for_note: String,
     words_new_line: bool,
-    /// A step of the run came between. The next word typed starts a line of its own.
-    break_before_words: bool,
+    /// A step of the run came between, in this session's note at this revision of its words:
+    /// the next word typed starts a line of its own. Any other write, a load or another session
+    /// ends it (`gv_note_edit` checks both).
+    break_before_words: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
     move_run_here: Option<(Uuid, String)>,
     /// The open run moved to another session, with `Undo move`.
     moves: design::Results<kept::Page, kept::Moved>,
@@ -727,9 +729,6 @@ pub struct Sessions {
     /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
     caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
-    /// Where the Notes panel's part of the open note starts, and the revision of the words it
-    /// was found in (`gv_note_snapshot`).
-    panel_start: Option<(splat_content_ui::note_editor::history::BodyRevision, usize)>,
     note_scroll_to_top: bool,
     last_check: Option<Instant>,
     last_scan: Option<Instant>,
@@ -1046,25 +1045,31 @@ fn prose(section: &str) -> Option<String> {
 /// (`without_own_heading`); the line is never a heading, the recap of the session before, or
 /// the plan.
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
-    if let Some(words) = section_text(body, "What happened").and_then(|words| prose(&words)) {
+    // The note's headings, read once for every section below.
+    let found = super::headings(body);
+    if let Some(words) =
+        super::section_text_in(body, &found, "What happened").and_then(|words| prose(&words))
+    {
         return Some(words);
     }
     if let Some(words) = processed() {
         return Some(words);
     }
-    let mut heading = None;
-    body.lines()
+    // Skipped: the headings, and the recap's and the plan's sections.
+    let skipped: Vec<_> = ["Recap of last time", super::PLAN]
+        .into_iter()
+        .filter_map(|name| found.section(body, name))
+        .map(|section| section.words)
+        .collect();
+    let mut next = 0;
+    body.split_inclusive('\n')
         .filter(|line| {
-            if let Some(name) = line.strip_prefix("## ") {
-                heading = Some(name.trim().to_owned());
-                return false;
-            }
-            !line.starts_with('#')
-                && heading
-                    .as_deref()
-                    .is_none_or(|name| name != "Recap of last time" && name != "Plan for tonight")
+            let at = next;
+            next += line.len();
+            !found.holds(at) && !skipped.iter().any(|range| range.contains(&at))
         })
         .find_map(|line| {
+            let line = line.trim_end_matches(['\n', '\r']);
             let line = super::task_parts(line.trim()).map_or(line, |(_, words)| words);
             prose(line.trim_start_matches(['-', '*', '+', ' ']))
         })
@@ -1072,16 +1077,31 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
 
 /// Keep plan links in the file, but do not repeat fights, groups and scenes in Read. `scenes`
 /// are the scenes' whole lines, as the plan model found them.
-fn compact_plan_for_reading(
+pub(super) fn compact_plan_for_reading(
     body: &str,
     fights: &[PlanFight],
     groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
     scenes: &[&str],
     beside: bool,
 ) -> String {
-    let Some(plan) = section_text(body, "Plan for tonight") else {
-        return body.to_owned();
+    compact_plan(body, fights, groups, scenes, beside).0
+}
+
+/// The same, with the range of the summary it put in place of the plan's words (none beside
+/// the plan, or when the plan stays as it is): Read takes the summary from there.
+pub(super) fn compact_plan(
+    body: &str,
+    fights: &[PlanFight],
+    groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
+    scenes: &[&str],
+    beside: bool,
+) -> (String, Option<std::ops::Range<usize>>) {
+    // The plan's heading and words, from one call: what is cut or replaced below is what was
+    // read here.
+    let Some(found) = super::section(body, super::PLAN) else {
+        return (body.to_owned(), None);
     };
+    let plan = body[found.words.clone()].trim();
     // A line planned from a journey's check ends with its mark, which no reader shows.
     let lines: Vec<_> = plan
         .lines()
@@ -1113,7 +1133,7 @@ fn compact_plan_for_reading(
             })
         });
     if !only_planned_links {
-        return body.to_owned();
+        return (body.to_owned(), None);
     }
     let fight_count = lines
         .iter()
@@ -1132,7 +1152,7 @@ fn compact_plan_for_reading(
         })
         .count();
     // The working plan lists a linked group once, even when its link is repeated.
-    let group_count = linked_names(&plan)
+    let group_count = linked_names(plan)
         .iter()
         .filter(|name| {
             groups
@@ -1158,29 +1178,29 @@ fn compact_plan_for_reading(
     } else {
         format!("{} and {last}, in the plan", counts.join(", "))
     };
-    let heading = body
-        .split_inclusive('\n')
-        .scan(0, |offset, line| {
-            let at = *offset;
-            *offset += line.len();
-            Some((at, line))
-        })
-        .find(|(_, line)| line.trim_end() == "## Plan for tonight")
-        .map_or(0, |(at, _)| at);
-    let start = heading + body[heading..].find(&plan).expect("the plan section");
+    // The plan's words without the blanks around them.
+    let under = &body[found.words.clone()];
+    let start = found.words.start + under.len() - under.trim_start().len();
+    let end = start + plan.len();
     let mut reading = body.to_owned();
     if beside {
-        reading.replace_range(heading..start + plan.len(), "");
-    } else {
-        reading.replace_range(start..start + plan.len(), &words);
+        reading.replace_range(found.heading.start..end, "");
+        return (reading, None);
     }
-    reading
+    reading.replace_range(start..end, &words);
+    (reading, Some(start..start + words.len()))
 }
 
+/// Whether `body` has a line of words: not blank, not a heading's (`super::headings`), and not a
+/// lone list mark or rule.
 fn has_written_text(body: &str) -> bool {
-    body.lines().any(|line| {
+    let found = super::headings(body);
+    let mut next = 0;
+    body.split_inclusive('\n').any(|line| {
+        let at = next;
+        next += line.len();
         let line = line.trim();
-        !line.is_empty() && !line.starts_with('#') && !matches!(line, "-" | "*" | "---")
+        !line.is_empty() && !found.holds(at) && !matches!(line, "-" | "*" | "---")
     })
 }
 
@@ -2571,12 +2591,9 @@ impl Sessions {
         let mut failed = None;
         for (before, body) in changes {
             let mut next = before.clone();
-            // An act with its own result line and Undo: the text history ends here.
-            let act = next.body.act(|words| {
-                let _ = words.replace(body);
-            });
-            next.edited();
-            next.save();
+            // An act with its own result line and Undo, written as that act: the text history
+            // ends here, and so does the note's rewards record (`Draft::write_act`).
+            let act = next.write_act(body);
             if next.unsaved() {
                 let name = next
                     .path
@@ -3633,7 +3650,9 @@ impl Sessions {
     /// note until the DM types it, so a click alone leaves the note as it was.
     pub fn after_a_step_back_to_note(&mut self, notes_gave_way: bool) {
         self.return_focus_to_note();
-        self.break_before_words = self.refocus_note || notes_gave_way;
+        self.break_before_words = (self.refocus_note || notes_gave_way)
+            .then(|| Some((self.selected?, self.draft.as_ref()?.body.revision())))
+            .flatten();
     }
 
     pub fn return_focus_to_note(&mut self) {
@@ -3781,16 +3800,23 @@ impl Sessions {
         };
         let line = format!("- [[{name}]]");
         // A picker's line: no result line, no Undo of its own. The note's own write: Ctrl+Z takes
-        // it back.
-        draft
-            .apply_own(session, Apply::WithTyping, |words| {
-                let mut words = words.to_owned();
-                insert_in_plan(&mut words, &line);
-                Some(words)
-            })
-            .ok();
+        // it back. Read back (`insert_in_plan`): a line that would not show in the plan is not
+        // written, and the page says why.
+        let mut not_shown = None;
+        let result = draft.apply_own(session, Apply::WithTyping, |words| {
+            let mut words = words.to_owned();
+            insert_in_plan(&mut words, &line)
+                .map_err(|why| not_shown = Some(why))
+                .ok()?;
+            Some(words)
+        });
         self.mentions
             .insert(session, timeline::referenced_ids(&draft.body));
+        if let Err(fault @ crate::sessions::ActFault::NotShown(_)) =
+            crate::sessions::with_shown(result, not_shown)
+        {
+            self.say(Tone::Warning, fault.words().to_owned(), None);
+        }
     }
 
     /// A saved group has a new name. Every note's link to it follows, so that no plan loses it.
@@ -4694,6 +4720,11 @@ impl Sessions {
             .own(|body| body.push_str("\nTyped before the outside edit.\n"));
         draft.edited();
         draft.save();
+    }
+
+    /// The next poll scans the folder, as when its interval has passed (a note moved outside).
+    pub fn scan_folder_now(&mut self) {
+        self.last_scan = None;
     }
 
     /// The next poll looks at the disk, as when its interval has passed.
@@ -5600,6 +5631,35 @@ mod tests {
             recap_preview("## What happened\n- [[Bridge]]\n", none),
             None
         );
+        // One rule for the heading: a blank after its text is the same heading, so the Notes
+        // panel and the recap both take the first.
+        let doubled = "## What happened \nThe heron slept.\n\n## What happened\nThe kite flew.\n";
+        let start = crate::sessions::notes_part_start(doubled);
+        assert_eq!(start, 0);
+        assert_eq!(
+            recap_preview(doubled, none).as_deref(),
+            Some("The heron slept.")
+        );
+        let deeper =
+            "Plan.\n\n### What happened ###\nThe heron slept.\n\n## What happened later\nNo.\n";
+        assert_eq!(crate::sessions::notes_part_start(deeper), "Plan.\n\n".len());
+        assert_eq!(
+            recap_preview(deeper, none).as_deref(),
+            Some("The heron slept."),
+            "the recap finds the heading by the one rule"
+        );
+        // A `#` line in a code block is no heading, so the section goes on past it; a setext
+        // heading is one.
+        let fenced = "## What happened\n\nA puzzle read:\n\n```\n# Read the dial\n```\n\nThe dial broke.\n\n## Open threads\nWho?\n";
+        let read = recap_preview(fenced, none).unwrap();
+        assert!(
+            read.contains("The dial broke.") && !read.contains("Who?"),
+            "{read}"
+        );
+        assert_eq!(
+            recap_preview("What happened\n---\nThe heron slept.\n", none).as_deref(),
+            Some("The heron slept.")
+        );
         // Row 16: `What happened` first, as carry-over reads it, then the processed recap.
         let both = "## Recap of last time\nWe won.\n\n## What happened\nWe ran.";
         assert_eq!(recap_preview(both, none).as_deref(), Some("We ran."));
@@ -5691,6 +5751,17 @@ mod tests {
         );
         assert_eq!(compact.matches("[[Bridge Ambush]]").count(), 2);
         assert!(compact.starts_with("## Recap of last time\n\n- [[Bridge Ambush]]"));
+        // Reading a repeated plan heading must keep the surrounding prose and find
+        // the same section that provided the links.
+        let headings = "Keep the ferry.\n\n### Plan for tonight\n- [[Bridge Ambush]]\n\n## Plan for tonight\nAsk the guard.\n";
+        let reading = compact_plan_for_reading(
+            headings,
+            &fights,
+            &[],
+            &plan::PlanModel::build(headings, &fights, &[], None).scene_lines(),
+            true,
+        );
+        assert!(reading.contains("Keep the ferry.") && reading.contains("Ask the guard."));
         let mixed = source.replace("- [[Bridge Ambush]]\n\n##", "- Ask the ferryman.\n\n##");
         assert_eq!(
             compact_plan_for_reading(

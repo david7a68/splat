@@ -562,22 +562,11 @@ fn text_editor(
     });
     // One note, one history: World's editor and Lookup's report the DM's edits and steps to
     // the note's one draft (`world::texts`), and each follows the draft's logged changes.
-    let snapshot = move |root: &mut SplatRoot| {
-        host.reader(root)
-            .texts()
-            .snapshot(campaign_id, id)
-            .map(|snapshot| kit::NoteSnapshot {
-                snapshot,
-                offset: 0,
-            })
-    };
+    let snapshot = move |root: &mut SplatRoot| host.reader(root).texts().snapshot(campaign_id, id);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
-        kit::NoteSnapshot {
-            snapshot: view.snapshot.clone(),
-            offset: 0,
-        },
+        view.snapshot.clone(),
     )
     .handle(&handle)
     .name("Text")

@@ -4,12 +4,18 @@
 //! through one text.
 //!
 //! ```ignore
-//! kit::NoteEditor::new(("note", id), NoteSnapshot { snapshot: draft.snapshot(), offset: 0 })
+//! kit::NoteEditor::new(("note", id), draft.snapshot())
 //!     .handle(&handle)                     // the caller's state (`NoteHandle`)
 //!     .fill()
 //!     .on_edit(|edit, base, _, cx| /* the draft takes it: */ Some(answer))
 //!     .on_step(|back, _, cx| /* the draft's Undo or Redo: */ Some(now))
 //! ```
+//!
+//! The editor's model always holds the whole note, and keeps its selection, seat and kept
+//! values in bytes of the whole note (`NoteByte`). A window only says where the shown part
+//! starts: the Reader parses the whole note and draws from there on (`Markdown::start`), and no
+//! selection reaches above it. One coordinate system from the draft to the Reader: nothing
+//! converts bytes.
 //!
 //! The caller's draft owns the note's words, their revision and their one typing history
 //! (`splat_content_ui::note_editor::history`). The editor's model keeps the words only as a cache
@@ -68,22 +74,15 @@ pub(crate) use moves::SET_VALUES;
 /// answer, in the same call (`None`: no draft takes edits).
 type OnEdit = Rc<dyn Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer>>;
 /// Ctrl+Z (`true`) or Ctrl+Y: the draft's step, and the note after it (`None`: no step).
-type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App) -> Option<NoteSnapshot>>;
-
-/// What the editor follows: the draft's snapshot (words, revision, log) and where the editor's
-/// part of the note starts (the Notes panel shows the note from `## What happened`; 0 for the
-/// whole note).
-#[derive(Clone, Debug)]
-pub struct NoteSnapshot {
-    pub snapshot: Snapshot,
-    pub offset: usize,
-}
+type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App) -> Option<Snapshot>>;
+/// The DM moved the caret (`NoteEditor::on_move`).
+type OnMove = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The draft's answer to the DM's edit: what it did (`None`: no draft; the editor takes the note
 /// whole), and the note now (it may have moved further: an own write after the edit).
 pub struct EditAnswer {
     pub applied: Option<Applied>,
-    pub now: NoteSnapshot,
+    pub now: Snapshot,
 }
 
 /// The room gpui-base's text area keeps at the right of its text: it wraps at its text bounds less
@@ -91,18 +90,16 @@ pub struct EditAnswer {
 /// wider, so it wraps at the Reader's width (`wrap_sweep` proves it).
 const LIBRARY_WRAP_MARGIN: Pixels = px(10.0);
 
-/// A caller's read of the note: the words the editor shows and the selection (bytes of those
-/// words, the caret at the range's start when `reversed`), from one revision of the model. At
-/// rest, the caret at 0. `revision` is the draft's revision the words are a copy of (`None`
-/// while an edit waits for the draft), and `offset` where they start in the note: a caller turns
-/// a byte into one of the whole note only with both, against its draft.
+/// A caller's read of the note: the whole note's words and the selection (bytes of the whole
+/// note, the caret at the range's start when `reversed`), from one revision of the model. At
+/// rest, the caret at the window's start. `revision` is the draft's revision the words are a copy
+/// of (`None` while an edit waits for the draft).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteRead {
     pub words: SharedString,
     pub selection: Range<usize>,
     pub reversed: bool,
     pub revision: Option<BodyRevision>,
-    pub offset: usize,
 }
 
 impl NoteRead {
@@ -115,10 +112,9 @@ impl NoteRead {
         }
     }
 
-    /// The caret as a byte of the whole note, with the revision it is of: `None` while an edit
-    /// waits for the draft.
+    /// The caret, with the revision it is of: `None` while an edit waits for the draft.
     pub fn whole_caret(&self) -> Option<(BodyRevision, usize)> {
-        Some((self.revision?, self.offset + self.caret()))
+        Some((self.revision?, self.caret()))
     }
 }
 
@@ -131,13 +127,14 @@ pub struct NoteHandle(Entity<NoteState>);
 #[derive(IntoElement)]
 pub struct NoteEditor {
     id: ElementId,
-    snapshot: NoteSnapshot,
+    snapshot: Snapshot,
     handle: Option<NoteHandle>,
     name: Option<SharedString>,
     fill: bool,
     links: Links,
     on_edit: Option<OnEdit>,
     on_step: Option<OnStep>,
+    on_move: Option<OnMove>,
     document: Option<uuid::Uuid>,
     /// The column the note is in, when it does not `fill` its own (`scroll_in`).
     scroll: Option<ScrollHandle>,
@@ -152,12 +149,13 @@ pub(super) struct Given {
     pub links: Links,
     pub on_edit: Option<OnEdit>,
     pub on_step: Option<OnStep>,
+    pub on_move: Option<OnMove>,
     pub scroll: Option<ScrollHandle>,
     pub managed: Option<splat_content_ui::note_editor::Managed>,
 }
 
 impl NoteEditor {
-    pub fn new(id: impl Into<ElementId>, snapshot: NoteSnapshot) -> Self {
+    pub fn new(id: impl Into<ElementId>, snapshot: Snapshot) -> Self {
         Self {
             id: id.into(),
             snapshot,
@@ -167,6 +165,7 @@ impl NoteEditor {
             links: Links::default(),
             on_edit: None,
             on_step: None,
+            on_move: None,
             document: None,
             scroll: None,
             entry: None,
@@ -214,9 +213,18 @@ impl NoteEditor {
     /// the note after the step. The same rule as `on_edit`.
     pub fn on_step(
         mut self,
-        handler: impl Fn(bool, &mut Window, &mut App) -> Option<NoteSnapshot> + 'static,
+        handler: impl Fn(bool, &mut Window, &mut App) -> Option<Snapshot> + 'static,
     ) -> Self {
         self.on_step = Some(Rc::new(handler));
+        self
+    }
+
+    /// The DM moved the caret: a key that moves it, or a press on the note (a drawn block, the
+    /// open block, below the note). Not typing, not a selection the draft's answer states, not a
+    /// program's caret. Told once per move, from the editor's one input path (`Note::dm`). The
+    /// same rule as `on_edit`.
+    pub fn on_move(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_move = Some(Rc::new(handler));
         self
     }
 
@@ -254,13 +262,14 @@ impl RenderOnce for NoteEditor {
         let state = match &self.handle {
             Some(handle) => handle.0.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-                NoteState::new(SharedString::default(), window, cx)
+                NoteState::new(SharedString::default(), None, window, cx)
             }),
         };
         let given = Given {
             links: self.links.clone(),
             on_edit: self.on_edit.clone(),
             on_step: self.on_step.clone(),
+            on_move: self.on_move.clone(),
             scroll: self.scroll.clone(),
             managed: self.managed,
         };
@@ -271,6 +280,7 @@ impl RenderOnce for NoteEditor {
             ty,
             hole: seat,
             words,
+            start: window_start,
             rules,
             press,
             scroll,
@@ -318,7 +328,7 @@ impl RenderOnce for NoteEditor {
                 }
             });
             // Ctrl+click resolves the link against the whole note (a reference defined in
-            // another block, or before the Notes panel's part).
+            // another block, or above the Notes panel's window).
             let whole = state.clone();
             let whole: field::WholeText = Rc::new(move |cx: &App| whole.read(cx).whole_text());
             field::follow_links_in(area, &input, &press, self.links.clone(), Some(whole))
@@ -343,8 +353,9 @@ impl RenderOnce for NoteEditor {
         } else {
             document(
                 &self.id,
-                words,
-                (seat, area),
+                (words, window_start),
+                seat,
+                area,
                 &self.links,
                 (self.document, self.entry.clone(), self.managed),
                 (&state, &probe, &scroll),
@@ -502,13 +513,16 @@ fn page_frame(focused: bool) -> Div {
         })
 }
 
-/// The note drawn as one document: the Reader in written spacing, the seat's text area in the
-/// hole where its blocks would be. A press on a drawn word opens it there; a press on a task box
-/// toggles it; Up and Down ask it where a row's character lies (`SourceProbe`).
+/// The note drawn as one document from the window's start (`start`): the Reader in written
+/// spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
+/// whole note, so every byte here is a byte of the note. A press on a drawn word opens it there;
+/// a press on a task box toggles it; Up and Down ask it where a row's character lies
+/// (`SourceProbe`).
 fn document(
     id: &ElementId,
-    words: SharedString,
-    (seat, area): (Option<Range<usize>>, Option<AnyElement>),
+    (words, start): (SharedString, usize),
+    seat: Option<Range<usize>>,
+    area: Option<AnyElement>,
     links: &Links,
     (from, entry, managed): (
         Option<uuid::Uuid>,
@@ -520,6 +534,7 @@ fn document(
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
     let (pressed, ticked) = (state.clone(), state.clone());
     let mut reader = Markdown::new(id, words)
+        .start(start)
         .written()
         .full_width()
         .document(from)

@@ -27,11 +27,7 @@ impl Doc {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            words: self.words.as_str().into(),
-            revision: self.versions.revision(),
-            log: self.versions.log(),
-        }
+        self.versions.snapshot(&self.words)
     }
 
     /// The model's edit goes to the draft, which must take it.
@@ -71,7 +67,7 @@ impl Doc {
             return;
         }
         // The model's one view asks for every step it takes.
-        match history::path(&snapshot, self.at, 0, 0, Some(snapshot.revision)) {
+        match history::path(&snapshot, self.at, Some(snapshot.revision)) {
             Some(changes) => self
                 .model
                 .follow(&snapshot.words, Follow::Changes(&changes)),
@@ -321,6 +317,11 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
             ("last", Paragraph),
         ]
     );
+    assert_eq!(
+        texts(">"),
+        [(">", Blank)],
+        "the only line is an empty quote"
+    );
     assert_eq!(texts(""), [("", Blank)], "an empty source is one blank run");
     assert_eq!(
         texts("a\n"),
@@ -341,6 +342,18 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
             ("> > b", Paragraph),
         ],
         "lines of quote marks"
+    );
+    // The parse decides, not the characters: a tight item's line of `>` lies in no paragraph
+    // and no quote, so it is the item's words; a quote's first line of `>` alone is blank.
+    assert_eq!(
+        texts("- Alder\n      >\n  reed\n- Fir\n\n>\n> Ash"),
+        [
+            ("- Alder\n      >\n  reed", Item),
+            ("- Fir", Item),
+            ("\n>", Blank),
+            ("> Ash", Paragraph),
+        ],
+        "a line of quote marks is blank only in a quote"
     );
     for source in [
         "",

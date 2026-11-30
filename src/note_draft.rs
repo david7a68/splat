@@ -14,6 +14,8 @@
 #![deny(clippy::let_underscore_must_use)]
 #[path = "note_draft/body.rs"]
 pub mod body;
+#[path = "note_draft/headings.rs"]
+pub mod headings;
 
 pub use body::{ActUndo, NoteBody};
 use std::{
@@ -55,6 +57,30 @@ pub trait NoteFile: Clone {
     }
     /// The note's identity in `text`, as the folder's reader finds it.
     fn note_id(&self, path: &Path, text: &str) -> Option<Uuid>;
+    /// The record a recorded act's write leaves (`Writer::Record`): the session note's rewards
+    /// record. `()` for a kind of note with none.
+    type Record: Clone + std::fmt::Debug;
+}
+
+/// Who writes the file, which decides what the write leaves behind.
+#[derive(Clone, Debug)]
+pub enum Writer<R> {
+    /// A save of the DM's words, an Overwrite, a reload's file: no act's write.
+    Other,
+    /// A recorded act (an act, its Undo): a failed write waits with its exact bytes and its
+    /// writer, and the next save of these words writes it as that act (`Waiting`).
+    Act,
+    /// A recorded act that leaves its record once written (the rewards record, F7).
+    Record(Box<R>),
+}
+
+/// An act's write not made yet (it failed, or the file changed first): its exact bytes and its
+/// writer. Each later save writes them, as that act, while the words are still theirs, until
+/// one succeeds. Overwrite and a read of the file drop it.
+#[derive(Clone, Debug)]
+pub struct Waiting<R> {
+    pub bytes: String,
+    pub writer: Writer<R>,
 }
 
 /// Why a write from elsewhere (an act) was refused before it changed anything.
@@ -72,7 +98,7 @@ pub enum Refused {
 /// One file being edited: its head as the file has it, its words, and the bytes the file held
 /// when Splat last read or wrote it.
 #[derive(Clone)]
-pub struct FileDraft<F> {
+pub struct FileDraft<F: NoteFile> {
     pub path: PathBuf,
     /// The head the editor never shows (`NoteFile::split`).
     pub prefix: String,
@@ -102,6 +128,11 @@ pub struct FileDraft<F> {
     /// What the guarded writer did in this draft's last write (`write_guarded`): an act's Undo
     /// is made from it (`last_write`), never from the draft's words.
     wrote: Option<Wrote>,
+    /// The record the last write left (`Writer::Record`), while the file holds what it wrote:
+    /// every other write, and every read of the file, ends it.
+    record: Option<F::Record>,
+    /// An act's write not made yet (`Waiting`).
+    waiting: Option<Waiting<F::Record>>,
     /// A test's failing disk: each write fails with this system error code (28 is a full disk),
     /// before anything is written or the baseline moves.
     #[cfg(any(test, feature = "test-support"))]
@@ -140,6 +171,8 @@ impl<F: NoteFile> FileDraft<F> {
             file,
             disk: None,
             wrote: None,
+            record: None,
+            waiting: None,
             #[cfg(any(test, feature = "test-support"))]
             failing_write: None,
         }
@@ -240,6 +273,11 @@ impl<F: NoteFile> FileDraft<F> {
     /// Save the words when the file still holds the baseline; else `Conflict` or `Missing`, and
     /// nothing is written. Only unsaved words or a failed save are tried.
     pub fn save(&mut self) {
+        self.save_as(Writer::Other);
+    }
+
+    /// `save`, by a recorded act (`Writer::Act`, `Writer::Record`) or any other writer.
+    pub fn save_as(&mut self, writer: Writer<F::Record>) {
         if !matches!(self.state, DraftState::Unsaved | DraftState::Failed(_)) {
             return;
         }
@@ -253,27 +291,96 @@ impl<F: NoteFile> FileDraft<F> {
             self.disk = current;
             return;
         }
-        self.write();
+        self.write_as(writer);
     }
 
     /// Write the head and the words, whole.
     pub fn write(&mut self) {
+        self.write_as(Writer::Other);
+    }
+
+    /// `write`, by `writer`. An act's write that waits (`Waiting`) goes instead, with its exact
+    /// bytes and as that act, while they are still these words; other words drop it.
+    fn write_as(&mut self, writer: Writer<F::Record>) {
         // The head's line endings too: a saved file is not mixed.
         let text = crate::note_editor::normalise_line_endings(&self.text()).into_owned();
+        let (text, writer) = match self.waiting.take() {
+            Some(waiting)
+                if *crate::note_editor::normalise_line_endings(&waiting.bytes) == *text =>
+            {
+                (waiting.bytes, waiting.writer)
+            }
+            _ => (text, writer),
+        };
         let baseline = self.baseline.clone();
-        self.write_over(baseline.as_deref(), text);
+        self.write_over(baseline.as_deref(), text, writer);
     }
 
     /// Write `text` as the whole file over the bytes Splat read (the baseline), through the
-    /// one guarded writer: a saved act's Undo writes its exact bytes this way.
-    pub fn write_text(&mut self, text: String) {
+    /// one guarded writer, by `writer`.
+    pub fn write_text(&mut self, text: String, writer: Writer<F::Record>) {
         let baseline = self.baseline.clone();
-        self.write_over(baseline.as_deref(), text);
+        self.write_over(baseline.as_deref(), text, writer);
+    }
+
+    /// An act's write that waits for the next save (`Waiting`): its exact bytes and its writer.
+    /// The act's own save follows (`save_as`).
+    pub fn wait(&mut self, bytes: String, writer: Writer<F::Record>) {
+        self.waiting = Some(Waiting { bytes, writer });
+    }
+
+    /// The record the next recorded act continues: the one whose write waits, while the draft
+    /// holds exactly its words; else the one written last, while the draft holds the file's
+    /// words. Any other write or a read of the file ended it.
+    pub fn record_now(&self) -> Option<&F::Record> {
+        if let Some(Waiting {
+            bytes,
+            writer: Writer::Record(record),
+        }) = &self.waiting
+        {
+            let words = crate::note_editor::normalise_line_endings(bytes.as_str());
+            return (*words == *crate::note_editor::normalise_line_endings(&self.text()))
+                .then_some(&**record);
+        }
+        self.record.as_ref().filter(|_| self.holds_file())
+    }
+
+    /// The file was written another way (a new file): no act's write waits, and no record
+    /// stays.
+    pub fn forget_writes(&mut self) {
+        self.waiting = None;
+        self.record = None;
+    }
+
+    /// Whether an act's write waits for the next save.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// Whether the draft's words are the file's as Splat last read or wrote it, line endings
+    /// aside: compared, not taken from the state, which stays `Unsaved` after typing that was
+    /// undone.
+    pub fn holds_file(&self) -> bool {
+        self.baseline.as_ref().is_some_and(|file| {
+            crate::note_editor::normalise_line_endings(file)
+                == crate::note_editor::normalise_line_endings(&self.text())
+        })
+    }
+
+    /// After a save: `None` when it wrote the file, else why not (empty when the file changed
+    /// or went before the write).
+    pub fn save_failure(&self) -> Option<String> {
+        match &self.state {
+            DraftState::Saved => None,
+            DraftState::Failed(error) => Some(error.clone()),
+            _ => Some(String::new()),
+        }
     }
 
     /// Write `text` while the file holds `expected`, through the one guarded writer
-    /// (`write_guarded`): the draft takes the outcome.
-    fn write_over(&mut self, expected: Option<&str>, text: String) {
+    /// (`write_guarded`): the draft takes the outcome. A written record stays (`record`); any
+    /// other write ends it. A recorded act's write that fails waits with its exact bytes.
+    fn write_over(&mut self, expected: Option<&str>, text: String, writer: Writer<F::Record>) {
         #[cfg(any(test, feature = "test-support"))]
         let written = match self.failing_write {
             Some(code) => Err(Refusal::Io(std::io::Error::from_raw_os_error(code))),
@@ -288,6 +395,12 @@ impl<F: NoteFile> FileDraft<F> {
                 self.state = DraftState::Saved;
                 self.disk = None;
                 self.first_edit = None;
+                self.waiting = None;
+                self.record = match writer {
+                    Writer::Record(record) => Some(*record),
+                    Writer::Act | Writer::Other => None,
+                };
+                return;
             }
             // Other bytes since: the DM sees them and chooses again (another note's bytes are
             // this note gone from its path).
@@ -305,6 +418,13 @@ impl<F: NoteFile> FileDraft<F> {
             }
             Err(Refusal::Exists) => self.state = DraftState::Conflict,
         }
+        // Not written: a recorded act's write waits with its exact bytes, as that act.
+        if !matches!(writer, Writer::Other) {
+            self.waiting = Some(Waiting {
+                bytes: text,
+                writer,
+            });
+        }
     }
 
     /// The DM keeps this version of the words over the file's bytes the conflict view showed
@@ -312,6 +432,8 @@ impl<F: NoteFile> FileDraft<F> {
     /// while the file still holds exactly those bytes: else nothing is written, `disk` takes the
     /// new bytes, and the draft stays in conflict. True when it wrote.
     pub fn overwrite(&mut self) -> bool {
+        // The DM's choice writes the draft's words; it is no act's write.
+        self.waiting = None;
         let Some(shown) = self.disk.clone() else {
             // No conflict: the words go over the bytes Splat read, as a save does.
             if self.state == DraftState::Conflict {
@@ -325,7 +447,7 @@ impl<F: NoteFile> FileDraft<F> {
             self.prefix = prefix.to_owned();
         }
         let text = crate::note_editor::normalise_line_endings(&self.text()).into_owned();
-        self.write_over(Some(&shown), text);
+        self.write_over(Some(&shown), text, Writer::Other);
         self.state == DraftState::Saved
     }
 
@@ -343,6 +465,9 @@ impl<F: NoteFile> FileDraft<F> {
         self.state = DraftState::Clean;
         self.last_edit = None;
         self.first_edit = None;
+        // A read of the file ends a waiting act's write and the last write's record.
+        self.waiting = None;
+        self.record = None;
         self.revision = next_revision();
         Ok(())
     }
@@ -438,7 +563,8 @@ impl<F: NoteFile> FileDraft<F> {
         });
         self.prefix = prefix;
         self.edited();
-        self.write_over(Some(&undo.written), undo.replaced.clone());
+        // An act's Undo is a recorded act's write: a failed one waits with its exact bytes.
+        self.write_over(Some(&undo.written), undo.replaced.clone(), Writer::Act);
         if self.state == DraftState::Saved
             && let Some(typed) = typed
         {

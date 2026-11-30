@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Window, div,
 };
+use splat_content_ui::note_editor::history::Snapshot;
 use std::collections::HashMap;
 use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, XS, colors};
 use uuid::Uuid;
@@ -78,33 +79,16 @@ pub(super) fn has_keyboard(root: &SplatRoot, in_panel: bool, window: &Window, cx
         && root.focus.contains_focused(window, cx)
 }
 
-/// The note's keys that are not the `/` menu's (`slash::init`'s interceptor):
-/// - a correction key in the note means the DM goes on with the same line, so no new paragraph
-///   waits (`gv_new_thought`);
-/// - beside the Notes panel, words typed or pasted while no control has the keyboard belong in
-///   the note: a stray click leaves the keyboard on nothing while the DM's eyes are on the table.
+/// The note's keys that are not the `/` menu's (`slash::init`'s interceptor): beside the Notes
+/// panel, words typed or pasted while no control has the keyboard belong in the note: a stray
+/// click leaves the keyboard on nothing while the DM's eyes are on the table. (A caret the DM
+/// moves, by a key or a press, ends a pending new thought: the editor's `on_move`.)
 pub(super) fn keys(
     root: &mut SplatRoot,
     keystroke: &gpui::Keystroke,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    const CORRECTING: [&str; 8] = [
-        "backspace",
-        "delete",
-        "left",
-        "right",
-        "up",
-        "down",
-        "home",
-        "end",
-    ];
-    if CORRECTING.contains(&keystroke.key.as_str())
-        && (has_keyboard(root, false, window, cx) || has_keyboard(root, true, window, cx))
-    {
-        root.app.sessions.gv_correcting();
-        return;
-    }
     let panel_drawn = root.app.sessions.notes_open && root.app.page != crate::Page::Sessions;
     let on_nothing = window
         .focused(cx)
@@ -156,16 +140,12 @@ pub(super) fn bounds_at(
     at: usize,
     cx: &App,
 ) -> Option<gpui::Bounds<gpui::Pixels>> {
-    let handle = handle(root, in_panel)?;
-    let offset = handle.read(cx).offset;
-    handle.bounds_at(at.checked_sub(offset)?, cx)
+    handle(root, in_panel)?.bounds_at(at, cx)
 }
 
-/// What the note's editor at this place follows: the draft's snapshot, and where its part
-/// starts.
-fn snapshot(root: &mut SplatRoot, in_panel: bool) -> Option<kit::NoteSnapshot> {
-    let (snapshot, offset) = root.app.sessions.gv_note_snapshot(in_panel)?;
-    Some(kit::NoteSnapshot { snapshot, offset })
+/// What the note's editors follow: the draft's snapshot.
+fn snapshot(root: &SplatRoot) -> Option<Snapshot> {
+    root.app.sessions.gv_note_snapshot()
 }
 
 /// The draft's note in its editor now (a command's write), and the keyboard to it.
@@ -175,7 +155,7 @@ pub(super) fn show(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root, in_panel)) {
+    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root)) {
         handle.follow(&now, window, cx);
         handle.focus(window, cx);
     }
@@ -189,9 +169,9 @@ pub(super) fn place_caret(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root, in_panel)) {
+    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root)) {
         handle.follow(&now, window, cx);
-        handle.set_caret(at.saturating_sub(now.offset), window, cx);
+        handle.set_caret(at, window, cx);
         handle.focus(window, cx);
     }
 }
@@ -208,12 +188,20 @@ fn edited(
 ) -> Option<kit::EditAnswer> {
     let typed = edit.clone();
     let applied = root.app.sessions.gv_note_edit(base, edit);
-    let now = snapshot(root, in_panel)?;
-    if applied.is_some_and(|applied| !applied.carried && applied.revision == now.snapshot.revision)
-    {
-        super::slash::follow(root, in_panel, &typed, &now.snapshot);
-    } else {
-        root.pages.sessions.note.slash = None;
+    let now = snapshot(root)?;
+    // The menu follows what the draft accepted: the DM's typed words, and the caret the edit
+    // left, or the one the draft's write states when it carried or changed the edit.
+    let caret = applied
+        .filter(|applied| applied.revision == now.revision)
+        .and_then(|applied| match applied.carried {
+            true => now.log.last().and_then(|logged| logged.selection),
+            false => typed.after(),
+        });
+    match caret {
+        Some(caret) => {
+            super::slash::follow(root, in_panel, typed.typed(), caret.head.get(), &now);
+        }
+        None => root.pages.sessions.note.slash = None,
     }
     cx.notify();
     Some(kit::EditAnswer { applied, now })
@@ -284,7 +272,7 @@ pub(super) fn editor(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let session = root.app.sessions.gv_selected();
-    let Some(now) = snapshot(root, in_panel) else {
+    let Some(now) = snapshot(root) else {
         return kit::Message::new(kit::Tone::Error, "This note could not be opened.")
             .into_any_element();
     };
@@ -297,7 +285,16 @@ pub(super) fn editor(
     let handle = state
         .editors
         .entry((session, in_panel))
-        .or_insert_with(|| kit::NoteHandle::new("", window, cx))
+        .or_insert_with(|| {
+            // The Notes panel shows the note's part: from its `What happened` heading on, as the
+            // words now give it (`notes_part_start`), or from the caret's block while that is
+            // higher. Every byte the editor takes and gives stays a byte of the whole note.
+            if in_panel {
+                kit::NoteHandle::part("", crate::sessions::notes_part_start, window, cx)
+            } else {
+                kit::NoteHandle::new("", window, cx)
+            }
+        })
         .clone();
     // The draft's note, now: the editor follows it (by its logged changes, the DM's selection
     // with them) before the reads below. The same catch-up the editor makes when it is drawn.
@@ -307,15 +304,15 @@ pub(super) fn editor(
     if root.app.sessions.gv_wants_focus() {
         handle.focus(window, cx);
         if let Some(caret) = root.app.sessions.gv_take_focus()
-            && let Some(now) = snapshot(root, in_panel)
+            && let Some(now) = snapshot(root)
         {
             handle.follow(&now, window, cx);
-            handle.set_caret(caret.saturating_sub(now.offset), window, cx);
+            handle.set_caret(caret, window, cx);
         }
         // The caret the editor shows, of the draft's words now (else the words wait).
         let caret = handle.read(cx).whole_caret();
         if root.app.sessions.gv_take_words(caret) == Some(true)
-            && let Some(now) = snapshot(root, in_panel)
+            && let Some(now) = snapshot(root)
         {
             handle.follow(&now, window, cx);
         }
@@ -342,8 +339,8 @@ pub(super) fn editor(
         "session-note-{}-{in_panel}",
         session.map_or_else(String::new, |id| id.to_string())
     )));
-    let now = snapshot(root, in_panel).unwrap_or(now);
-    let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
+    let now = snapshot(root).unwrap_or(now);
+    let (on_edit, on_step, on_move) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
     let editor = kit::NoteEditor::new(id, now)
         .handle(&handle)
         .name("Note text")
@@ -355,6 +352,9 @@ pub(super) fn editor(
                 .ok()
                 .flatten()
         })
+        .on_move(move |_, cx| {
+            let _ = on_move.update(cx, |root, _| root.app.sessions.gv_caret_moved());
+        })
         .on_step(move |back, _, cx| {
             on_step
                 .update(cx, |root, cx| {
@@ -364,7 +364,7 @@ pub(super) fn editor(
                         root.pages.sessions.note.slash = None;
                     }
                     cx.notify();
-                    snapshot(root, in_panel)
+                    snapshot(root)
                 })
                 .ok()
                 .flatten()
