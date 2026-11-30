@@ -446,14 +446,20 @@ impl Reader {
         stem: &str,
     ) -> Option<Go> {
         let result = (|| {
-            let before = file_fault::read_note(&campaign.path, &item.entry.path)?;
-            let after = crate::content_workspace::patch_fields(
-                &before,
-                &[("splat_name", Some(stem.to_owned().into()))],
-            )?;
-            let after =
-                crate::content_workspace::rename_first_heading(after, &item.entry.name, stem);
-            write_note(&campaign.path, &item.entry.path, Some(&before), &after)?;
+            let super::texts::Written { before, after } =
+                self.held
+                    .texts
+                    .write(campaign, &item.entry.path, |before| {
+                        let after = crate::content_workspace::patch_fields(
+                            before,
+                            &[("splat_name", Some(stem.to_owned().into()))],
+                        )?;
+                        Ok(crate::content_workspace::rename_first_heading(
+                            after,
+                            &item.entry.name,
+                            stem,
+                        ))
+                    })?;
             Ok::<_, String>(Change {
                 campaign: campaign.id,
                 path: item.entry.path.clone(),
@@ -489,9 +495,15 @@ impl Reader {
         item: &Item,
         to: &str,
     ) -> Option<Go> {
+        // Typed words go with the file: they are saved first, and then the file is the bytes
+        // the note's text draft holds.
+        let texts = self.held.texts.clone();
+        texts.save_at(campaign, &item.entry.path);
         let result = file_fault::read_note(&campaign.path, &item.entry.path).and_then(|text| {
-            if item.source_text() == Some(crate::lookup::text_hash(&text)) {
-                FileRename::apply(campaign, &item.entry.path, to, &text)
+            if item.source_text() == Some(crate::lookup::text_hash(&text))
+                || texts.holds(campaign, &item.entry.path, &text)
+            {
+                FileRename::apply(&texts, campaign, &item.entry.path, to, &text)
             } else {
                 Err(format!(
                     "{} changed on disk. Nothing was renamed.",
@@ -519,7 +531,7 @@ impl Reader {
 
     /// `separate`.
     pub(super) fn separated(&mut self, campaign: &Campaign, path: &str) -> Option<Go> {
-        match new_identity(campaign, path) {
+        match new_identity(&self.held.texts, campaign, path) {
             Ok((undo, id)) => {
                 self.held
                     .results
@@ -1010,7 +1022,7 @@ impl Reader {
 
     /// `Make NPC`, `Make location` or `Make <type>`: the plain note becomes an entry.
     pub fn make_type(&mut self, campaign: &Campaign, item: &Item, kind: &str) -> Option<Nav> {
-        match make_entry(campaign, item, kind) {
+        match make_entry(&self.held.texts, campaign, item, kind) {
             Ok(id) => self.settle(Go::Reload(id)),
             Err(error) => {
                 self.error = Some(error);
@@ -1092,6 +1104,7 @@ impl Reader {
                 let side = adding.side.clone();
                 if saved && let Some(campaign) = campaign {
                     match set_world_field(
+                        &self.held.texts,
                         campaign,
                         &item.entry,
                         "creature",

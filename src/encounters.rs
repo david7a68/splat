@@ -5570,7 +5570,7 @@ impl Encounters {
             separation
                 .change
                 .0
-                .undo(active)
+                .undo(&crate::world::texts::Texts::default(), active)
                 .map(|()| separation.path.clone())
                 .map_err(|error| (separation.path.clone(), error))
         }) {

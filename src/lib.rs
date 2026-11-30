@@ -694,6 +694,8 @@ impl Splat {
             self.world_page.reader.forget_gone_log_lines(&index);
             self.lookup.reader.forget_gone_log_lines(&index);
         }
+        // The two readers hold one text draft per world note (`world::texts`).
+        self.lookup.reader.use_texts_of(&self.world_page.reader);
         // An edit form in one reader holds back the other's Log field for that entry, and the
         // one save row on screen says so (ruling Q-t).
         self.lookup.reader.share_with(&mut self.world_page.reader);

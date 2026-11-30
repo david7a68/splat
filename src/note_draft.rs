@@ -300,6 +300,8 @@ thread_local! {
     /// A test's failing disk for the write helpers (`replace_file_io`, a session's
     /// `write_new_io`): each fails with this system error code before anything is written.
     pub static FAILING_WRITES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    /// How many files `replace_file_io` replaced on this thread (a check counts one write).
+    pub static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Replace the file at `path` with `text`, whole: a temporary file beside it, then a rename.
@@ -317,6 +319,8 @@ pub fn replace_file_io(path: &Path, text: &str) -> std::io::Result<()> {
     temp.write_all(text.as_bytes())
         .and_then(|()| temp.as_file().sync_all())?;
     temp.persist(path).map_err(|e| e.error)?;
+    #[cfg(any(test, feature = "test-support"))]
+    WRITES.with(|writes| writes.set(writes.get() + 1));
     splat_campaign::file_batch::sync_folder(parent)
 }
 

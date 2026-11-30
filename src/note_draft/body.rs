@@ -29,6 +29,12 @@ fn next_generation() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// A load no body's words have had: a second editor of the same words takes it when the other
+/// editor wrote, so its own history ends there (a world entry's text open in two readers).
+pub fn fresh_generation() -> u64 {
+    next_generation()
+}
+
 impl NoteBody {
     /// Words as they were loaded: a new generation.
     pub fn new(text: impl Into<String>) -> Self {
