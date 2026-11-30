@@ -825,7 +825,11 @@ The GPUI app does not yet meet these rules:
 - The session note (`NoteEditor`): a drag selects only inside the block it started in; a table opens whole,
   in `Mono`; the note's Read summary and expanded embeds are Read's only (Write draws the note as written).
   A long note (about 100 KB) costs well over a frame per key: every frame lays out every drawn block. On the
-  session page, Tab does not stop at a drawn link; move the caret into it and press Ctrl+Enter. In Read,
+  session page, Tab does not stop at a drawn link; move the caret into it and press Ctrl+Enter. Up and Down
+  follow rule V, so on a soft-wrapped row they can land one stop away from a plain text field's, which
+  keeps a caret's side of a wrap and a column of its own that the note cannot read. Into a drawn block,
+  Up and Down take the column of the drawn words, so on a line with marks the caret lands at another
+  byte than a plain text field's, and never among a line's hidden blanks. In Read,
   drawn links follow by mouse only.
 
 ### General rules
@@ -1045,7 +1049,7 @@ under the element id, and made again only when the words, mode, document, link i
 | `.hole(range, element)` | Replace blocks that start in the source range with an element at their left edge |
 | `.written()` | Keep source line breaks and blank lines for the note editor |
 | `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
-| `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point can be asked outside a mouse event (the note editor's Up and Down) |
+| `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point and the drawn rows (`DrawnRow`) can be asked outside a mouse event (the note editor's Up and Down) |
 
 **Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
 run's side panel and campaign entries:
@@ -2862,10 +2866,26 @@ in Small muted words. Once open, a block stays open while the keyboard is elsewh
   Delete cross from one block into the next, and their Shift forms extend the selection across blocks. Home
   and End act on the line, Ctrl+Home and Ctrl+End on the whole note, and Ctrl+A selects the whole note.
   PageUp and PageDown scroll the note by its height less one line; the caret stays. Ctrl+Z and Ctrl+Y step
-  through the whole note's edits, across blocks. Up and Down are Splat's own, inside a block and across:
-  the caret goes to the character at the run's x on the row above or below, as in a plain editor; a run
-  keeps the x of its first key until another key, an edit or a press. Across a block's edge the drawn
-  block beside answers; a blank run takes the caret on its nearest line. Ctrl+Enter with the caret inside a
+  through the whole note's edits, across blocks. Up and Down are Splat's own, inside a block and across,
+  by rule V: what the DM sees is where the move starts and ends. V1: a move starts from the caret (or the
+  head) where it is drawn. V2: it ends on the row directly above or below that one in the drawn document,
+  or stays on the note's first or last row. The drawn document is one sequence of rows: the open block's
+  rows and every drawn block's rows. Every drawn block gives at least one row (`block_rows`, with no
+  wildcard arm): words and a table give their own rows, a blank run, a hidden block and a rule give one
+  row per source line, and a figure gives one row. V3: on that row the caret takes the stop nearest the
+  run's x (a row shorter than it takes its end). A row's stops are the bytes the caret is drawn at on
+  it, never the middle of a `\r\n`, and the row's end is one of them. On a drawn row they are the bytes
+  the Reader draws a caret at (`DrawnRow`): a byte on a soft wrap is a stop of both rows, a byte the
+  Reader does not draw (a line's hidden blanks, a list item's mark) is none, and a row with no words has
+  one, its source start. V4: the caret is then drawn on that row. A row is named by its block's source
+  start and its line in the block, not by its y, since opening a block can move rows. In the open block a
+  row that goes on after a soft wrap ends before its last letter, since a caret at the wrap itself is
+  drawn at the next row's start. V5: the next letter goes where the caret is drawn. V6: Down then Up (and
+  Up then Down) with no clamp between comes back to the same byte. A run keeps the x of its first key
+  until another input, an edit or a press. No move waits for a paint: when the frame on screen is not of
+  the current words and seat (two inputs in one frame), the move takes a fixed fallback at once (in the
+  open block its row by the model's lines; across its edge a blank run's nearest line start, else the
+  neighbour's near end). Ctrl+Enter with the caret inside a
   link's source follows the link, as Ctrl+click does, and resolves it against the whole note (a reference
   defined in another block); elsewhere it does nothing and adds no line. The note's keys act only while the
   note's own input has the keyboard: a control inside a drawn block (a typed roll) keeps its own. Every key

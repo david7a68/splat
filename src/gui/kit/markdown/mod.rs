@@ -125,6 +125,71 @@ impl SourceProbe {
         let presses = self.0.borrow().clone()?;
         presses.point_at_source(source::SourceByte(at))
     }
+
+    /// The drawn row next to `edge` (a y in window coordinates), below it with `down`, else
+    /// above it, of the blocks outside `skip` (the open block's source bytes), from the last
+    /// layout.
+    pub fn row_beside(&self, edge: Pixels, down: bool, skip: Range<usize>) -> Option<DrawnRow> {
+        let presses = self.0.borrow().clone()?;
+        let skip = source::SourceByte(skip.start)..source::SourceByte(skip.end);
+        presses.row_beside(edge, down, skip).map(DrawnRow::from)
+    }
+
+    /// Every row of the drawn document in the last layout, top to bottom.
+    pub fn rows(&self) -> Vec<DrawnRow> {
+        let Some(presses) = self.0.borrow().clone() else {
+            return Vec::new();
+        };
+        presses.rows().into_iter().map(DrawnRow::from).collect()
+    }
+}
+
+/// One row of the drawn document (rule V: a vertical move goes to the next row of the one
+/// sequence of rows): its top and bottom in window coordinates, and its caret stops left to
+/// right, each a source byte and the x its caret is drawn at. A byte on a soft wrap is a stop of
+/// both rows it joins; a row with no words has one stop, its source start; a byte the Reader
+/// does not draw (a line's hidden blanks, a list item's mark) is no stop.
+#[derive(Clone, Debug)]
+pub struct DrawnRow {
+    pub top: Pixels,
+    pub bottom: Pixels,
+    pub stops: Vec<(usize, Pixels)>,
+}
+
+impl std::convert::From<source::DrawnRow> for DrawnRow {
+    fn from(row: source::DrawnRow) -> Self {
+        Self {
+            top: row.top,
+            bottom: row.bottom,
+            stops: row.stops.into_iter().map(|(at, x)| (at.0, x)).collect(),
+        }
+    }
+}
+
+/// What rows a drawn block gives to the document's one sequence of rows (rule V: a vertical
+/// move goes to the next row of it). Total over the block kinds: a new kind does not compile
+/// until it says.
+enum BlockRows {
+    /// The rows of its words' layout (`Presses::words`).
+    Words,
+    /// One row per source line, at the line's start (`Presses::lines`).
+    SourceLines,
+    /// One row, at the block's source start.
+    OneRow,
+    /// One row per table row (`Presses::row`).
+    TableRows,
+    /// No row of its own (spacing, a quote's frame, a heading's jump mark).
+    None,
+}
+
+fn block_rows(block: &Block) -> BlockRows {
+    match block {
+        Block::Gap(_) | Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) => BlockRows::None,
+        Block::Blank | Block::Hidden { .. } | Block::Rule => BlockRows::SourceLines,
+        Block::Figures(..) => BlockRows::OneRow,
+        Block::Paragraph(_) => BlockRows::Words,
+        Block::Table(_) | Block::Fields(_) => BlockRows::TableRows,
+    }
 }
 
 /// `markdown(id, source)`: a Markdown document (see [`Markdown`]).
@@ -502,11 +567,12 @@ impl RenderOnce for Markdown {
                             parse::COMMENT_MARK,
                         ))
                     });
-                    Some(draw.source_block(at, body.into_any_element()))
+                    Some(draw.source_block(at, block, body.into_any_element()))
                 }
                 Block::Rule if self.written && !hidden => Some(
                     draw.source_block(
                         at,
+                        block,
                         div()
                             .flex()
                             .items_center()
@@ -522,7 +588,7 @@ impl RenderOnce for Markdown {
                         .w_full()
                         .when_some(prose_measure, |rule, measure| rule.max_w(measure))
                         .pb(spacing)
-                        .child(draw.source_block(at, super::rule().into_any_element()))
+                        .child(draw.source_block(at, block, super::rule().into_any_element()))
                         .into_any_element(),
                 ),
                 Block::Heading(words) if !hidden => self.jump.as_ref().and_then(|handle| {
@@ -586,7 +652,7 @@ impl RenderOnce for Markdown {
                     })
                 }
                 Block::Figures(paths, caption) if !hidden => {
-                    Some(draw.source_block(at, draw.figures(at, paths, caption, window, cx)))
+                    Some(draw.source_block(at, block, draw.figures(at, paths, caption, window, cx)))
                 }
                 Block::Table(table) => match table_width {
                     Some(width) => {
@@ -597,7 +663,7 @@ impl RenderOnce for Markdown {
                     None => (!hidden).then(|| div().h(Type::Stat.line()).into_any_element()),
                 },
                 Block::Fields(rows) if !hidden => {
-                    Some(draw.source_block(at, fields(rows, table_width, spacing)))
+                    Some(draw.source_block(at, block, fields(rows, table_width, spacing)))
                 }
                 _ => None,
             };
@@ -997,16 +1063,25 @@ impl Draw {
         self.source.as_ref()?.get(at)?.as_ref()
     }
 
-    fn source_block(&self, at: usize, element: AnyElement) -> AnyElement {
+    fn source_block(&self, at: usize, kind: &Block, element: AnyElement) -> AnyElement {
         let Some((presses, block)) = self.presses.as_ref().zip(self.source_of(at)) else {
             return element;
         };
         let presses = presses.clone();
         let range = block.range.clone();
+        let lines = match block_rows(kind) {
+            BlockRows::SourceLines => block.lines.clone(),
+            BlockRows::OneRow => block.lines.first().copied().into_iter().collect(),
+            BlockRows::Words | BlockRows::TableRows | BlockRows::None => Vec::new(),
+        };
         div()
             .child(element)
             .on_children_prepainted(move |bounds, _, _| {
-                presses.block(bounds[0], range.clone());
+                if lines.is_empty() {
+                    presses.block(bounds[0], range.clone());
+                } else {
+                    presses.lines(bounds[0], range.clone(), &lines);
+                }
             })
             .into_any_element()
     }
