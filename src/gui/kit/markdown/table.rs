@@ -193,10 +193,7 @@ pub(super) fn draw(
     table: &Table,
     laid: &Laid,
     matched: Option<usize>,
-    source: Option<(
-        &std::rc::Rc<super::source::Presses>,
-        &super::source::BlockSource,
-    )>,
+    source: Option<(&super::source::Recorder, &super::source::BlockSource)>,
 ) -> AnyElement {
     let c = colors();
     if laid.widths.is_empty() {

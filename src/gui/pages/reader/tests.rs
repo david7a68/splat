@@ -618,6 +618,28 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
         (true, true, true),
         "plain start must show the suffix, and a hole wholly above start must disappear"
     );
+    // A reader whose words change: the drawn words follow, also at the same length. The same
+    // words in a new string prepare nothing.
+    let words = Rc::new(RefCell::new("Ash stands by the ford.".to_owned()));
+    let shown = words.clone();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        kit::markdown("changing", shown.borrow().clone()).into_any_element()
+    });
+    assert!(text(&mut shell, "Ash stands by the ford.").is_some());
+    let before = work();
+    shell.update(|_, _, cx| cx.notify());
+    assert_eq!(
+        work(),
+        before,
+        "the same words in a new string prepare nothing"
+    );
+    *words.borrow_mut() = "Elm stands by the ford.".to_owned();
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        text(&mut shell, "Elm stands by the ford.").is_some(),
+        "the changed words are drawn"
+    );
+    assert!(text(&mut shell, "Ash stands by the ford.").is_none());
 }
 
 #[test]

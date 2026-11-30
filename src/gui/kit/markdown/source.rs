@@ -1,4 +1,5 @@
 //! Source positions for a Reader that reports presses.
+use super::rows::RowAt;
 use gpui::{
     Bounds, InteractiveElement, IntoElement, MouseDownEvent, Pixels, Point, SharedString, Styled,
     TextLayout, canvas, point, px, size,
@@ -263,6 +264,12 @@ impl Lines {
         SourceByte(self.starts[self.line(at)])
     }
 
+    /// The first byte of the line that holds byte `at` of the text these lines were made from
+    /// (the parsed words, for a document that keeps no source).
+    pub fn line_start(&self, at: usize) -> usize {
+        self.start_at(SourceByte(at)).0
+    }
+
     pub fn len(&self) -> usize {
         self.starts.len()
     }
@@ -301,7 +308,9 @@ pub(super) struct BlockSource {
     pub lines: Vec<SourceByte>,
 }
 
-/// The geometry from the drawn frame, used only by an opt-in reader.
+/// The geometry from the drawn frame, used only by an opt-in reader, in the order it was drawn.
+/// Each drawn block's is kept with its row (`Recorder`), so the rows that were not drawn have
+/// none.
 #[derive(Default)]
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
@@ -309,7 +318,69 @@ pub(super) struct Presses {
     ignored: RefCell<Vec<Bounds<Pixels>>>,
 }
 
+/// Where one row's drawn blocks leave their geometry: the document's `Presses`, under that row.
+#[derive(Clone)]
+pub(super) struct Recorder {
+    presses: Rc<Presses>,
+    row: RowAt,
+}
+
+impl Recorder {
+    pub fn new(presses: Rc<Presses>, row: RowAt) -> Self {
+        Self { presses, row }
+    }
+
+    fn push(&self, bounds: Bounds<Pixels>, range: SourceRange, kind: HitKind) {
+        self.presses.hits.borrow_mut().push(Hit {
+            row: self.row,
+            bounds,
+            range,
+            kind,
+        });
+    }
+
+    /// A drawn block of source lines with no words (a blank run, a hidden block, a rule, a
+    /// figure): one row per line, each at its line's start (rule V: every drawn block gives its
+    /// rows to the document's one sequence of rows).
+    pub fn lines(&self, bounds: Bounds<Pixels>, range: SourceRange, lines: &[SourceByte]) {
+        let count = lines.len().max(1);
+        let height = bounds.size.height / count as f32;
+        for (n, start) in lines.iter().enumerate() {
+            let top = bounds.top() + height * n as f32;
+            let row = Bounds::new(point(bounds.left(), top), size(bounds.size.width, height));
+            self.row(row, range.clone(), *start);
+        }
+        if lines.is_empty() {
+            self.block(bounds, range);
+        }
+    }
+
+    pub fn block(&self, bounds: Bounds<Pixels>, range: SourceRange) {
+        self.push(bounds, range, HitKind::Block);
+    }
+
+    /// A list item's mark, drawn at `bounds`: its line's start is a stop of the item's first
+    /// row (rule V).
+    pub fn mark(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
+        self.push(bounds, range, HitKind::Mark(start));
+    }
+
+    pub fn row(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
+        self.push(bounds, range, HitKind::Row(start));
+    }
+
+    pub fn words(&self, layout: TextLayout, text: SharedString, map: Rc<Map>, range: SourceRange) {
+        self.push(layout.bounds(), range, HitKind::Words(layout, text, map));
+    }
+}
+
 struct Hit {
+    /// The row of the drawn block it is of.
+    #[expect(
+        dead_code,
+        reason = "issue 982: read once only the rows near the view are drawn"
+    )]
+    row: RowAt,
     bounds: Bounds<Pixels>,
     range: SourceRange,
     kind: HitKind,
@@ -430,6 +501,7 @@ impl Presses {
     /// coordinates, its line's top left): the inverse of `source_at_point` for drawn words.
     pub fn point_at_source(&self, at: SourceByte) -> Option<Point<Pixels>> {
         let hits = self.hits.borrow();
+        let hits = || hits.iter();
         let point = |hit: &Hit| match &hit.kind {
             HitKind::Words(layout, text, map) => {
                 let mut shown = map.shown(at)?.0.min(text.len());
@@ -442,14 +514,10 @@ impl Presses {
             _ => None,
         };
         // The words that hold the byte; else the words that end at it.
-        hits.iter()
+        hits()
             .filter(|hit| hit.range.start <= at && at < hit.range.end)
             .find_map(point)
-            .or_else(|| {
-                hits.iter()
-                    .filter(|hit| hit.range.end == at)
-                    .find_map(point)
-            })
+            .or_else(|| hits().filter(|hit| hit.range.end == at).find_map(point))
     }
 
     pub fn reset_control(&self) {
@@ -464,56 +532,6 @@ impl Presses {
 
     pub fn ignore(&self, bounds: Bounds<Pixels>) {
         self.ignored.borrow_mut().push(bounds);
-    }
-
-    /// A drawn block of source lines with no words (a blank run, a hidden block, a rule, a
-    /// figure): one row per line, each at its line's start (rule V: every drawn block gives its
-    /// rows to the document's one sequence of rows).
-    pub fn lines(&self, bounds: Bounds<Pixels>, range: SourceRange, lines: &[SourceByte]) {
-        let count = lines.len().max(1);
-        let height = bounds.size.height / count as f32;
-        for (n, start) in lines.iter().enumerate() {
-            let top = bounds.top() + height * n as f32;
-            let row = Bounds::new(point(bounds.left(), top), size(bounds.size.width, height));
-            self.row(row, range.clone(), *start);
-        }
-        if lines.is_empty() {
-            self.block(bounds, range);
-        }
-    }
-
-    pub fn block(&self, bounds: Bounds<Pixels>, range: SourceRange) {
-        self.hits.borrow_mut().push(Hit {
-            bounds,
-            range,
-            kind: HitKind::Block,
-        });
-    }
-
-    /// A list item's mark, drawn at `bounds`: its line's start is a stop of the item's first
-    /// row (rule V).
-    pub fn mark(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
-        self.hits.borrow_mut().push(Hit {
-            bounds,
-            range,
-            kind: HitKind::Mark(start),
-        });
-    }
-
-    pub fn row(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
-        self.hits.borrow_mut().push(Hit {
-            bounds,
-            range,
-            kind: HitKind::Row(start),
-        });
-    }
-
-    pub fn words(&self, layout: TextLayout, text: SharedString, map: Rc<Map>, range: SourceRange) {
-        self.hits.borrow_mut().push(Hit {
-            bounds: layout.bounds(),
-            range,
-            kind: HitKind::Words(layout, text, map),
-        });
     }
 
     /// Every row of the drawn document in the last layout, top to bottom (rule V).
