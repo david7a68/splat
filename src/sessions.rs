@@ -1768,9 +1768,15 @@ impl Draft {
         }
     }
 
-    /// Back to the file, and the draft's words are gone.
+    /// Back to the file, and the draft's words are gone. The note's body stays and takes the
+    /// file's words as a load (`NoteBody::loaded`): the typing history ends, and each view of
+    /// the note follows the reload by its logged change.
     pub fn reload(&mut self) -> Result<(), String> {
-        *self = Self::open(&self.path)?;
+        let mut fresh = Self::open(&self.path)?;
+        let words = fresh.body.as_str().to_owned();
+        std::mem::swap(&mut fresh.body, &mut self.body);
+        *self = fresh;
+        let _ = self.body.loaded(|body| body.replace(words));
         Ok(())
     }
 
@@ -1899,8 +1905,10 @@ impl Draft {
             note,
             act,
             properties,
-            file_before,
-            saved: None,
+            bytes: Box::new(ActBytes {
+                file_before,
+                saved: None,
+            }),
         };
         if write == Apply::WithTyping {
             return Ok(undo);
@@ -1910,7 +1918,7 @@ impl Draft {
         // failed save, or a file that changed or went between the check and the save.
         match &self.state {
             DraftState::Saved => {
-                undo.saved = self.saved_act(&undo.act, undo.file_before.clone());
+                undo.bytes.saved = self.saved_act(&undo.act, undo.bytes.file_before.clone());
                 Ok(undo)
             }
             DraftState::Failed(error) => Err(ActFault::NotSaved(error.clone(), undo)),
@@ -2041,10 +2049,16 @@ pub struct NoteUndo {
     /// The properties before and after the act, when the act changed them. Boxed, as most
     /// acts change only words.
     properties: Option<Box<(String, String)>>,
-    /// The file as Splat read it when the act began.
+    /// The file's bytes around the act (boxed: most of the record is words).
+    bytes: Box<ActBytes>,
+}
+
+/// A note act's file bytes: the file as Splat read it when the act began, and the bytes the save
+/// that wrote the fragment wrote (`Draft::saved_act`). One that waits in the draft (`saved:
+/// None`) is taken back from the draft alone.
+#[derive(Clone, Debug, PartialEq)]
+struct ActBytes {
     file_before: Option<String>,
-    /// The bytes the save that wrote the fragment wrote (`Draft::saved_act`). One that waits in
-    /// the draft (`None`) is taken back from the draft alone.
     saved: Option<SavedAct>,
 }
 
@@ -2065,7 +2079,7 @@ impl NoteUndo {
 
     /// Whether the act's fragment is in the file. One whose save failed waits in the draft.
     pub fn written(&self) -> bool {
-        self.saved.is_some()
+        self.bytes.saved.is_some()
     }
 
     /// Whether this Undo still applies to the note in this draft.
@@ -2097,8 +2111,8 @@ impl NoteUndo {
     /// An act of `Apply::Now` whose save failed: once a later save wrote the draft with the
     /// fragment, the fragment is written, and its Undo goes back through the checked path.
     pub fn follow_save(&mut self, draft: &Draft) {
-        if self.saved.is_none() && !draft.unsaved() && self.live(draft) {
-            self.saved = draft.saved_act(&self.act, self.file_before.clone());
+        if self.bytes.saved.is_none() && !draft.unsaved() && self.live(draft) {
+            self.bytes.saved = draft.saved_act(&self.act, self.bytes.file_before.clone());
         }
     }
 
@@ -2119,7 +2133,7 @@ impl NoteUndo {
                 (prefix.to_owned(), self.act.before().to_owned())
             })
         };
-        if let Some(saved) = &self.saved {
+        if let Some(saved) = &self.bytes.saved {
             // The act's Undo is an act's write too; nothing keeps an Undo of it.
             let (prefix, _) = back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
             let properties = self
@@ -2136,8 +2150,10 @@ impl NoteUndo {
                         note: self.note,
                         act,
                         properties,
-                        file_before: Some(saved.wrote.clone()),
-                        saved: None,
+                        bytes: Box::new(ActBytes {
+                            file_before: Some(saved.wrote.clone()),
+                            saved: None,
+                        }),
                     },
                 )),
                 // Other bytes in the file: the draft meets them as an act would (it follows the

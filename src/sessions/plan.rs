@@ -3235,7 +3235,9 @@ impl Sessions {
         };
         if let Err(fault) = result {
             let (failed, undo) = failed;
-            let what = if matches!(fault, ActFault::NotSaved(..)) {
+            // A write that is in the draft and waits for its save (an act's, or the note's own
+            // write: a tick) says so until a save writes it; never that it was not made.
+            let what = if matches!(fault, ActFault::NotSaved(..) | ActFault::KeptInDraft(_)) {
                 SceneFault::NotSaved
             } else {
                 let (cause, step) = kept::note_cause(&fault, undo);

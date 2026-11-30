@@ -110,6 +110,24 @@ struct Run {
 
 /// Every input to the note (`NoteState::input`): the one function every handler of the kit's
 /// element calls.
+/// Everything the painted geometry (the drawn rows, the text area's caret and rows) depends on,
+/// besides the words its stamp names: a move uses that geometry only while the model holds the
+/// same. One type, so a new dependency is one more field here, never a check forgotten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Painted {
+    seat: Option<Seat>,
+    selection: Option<Selection>,
+}
+
+impl Painted {
+    fn of(model: &NoteModel) -> Self {
+        Self {
+            seat: model.seat(),
+            selection: model.selection(),
+        }
+    }
+}
+
 /// The draft's revision the model's words are a copy of, and where they start in the note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cache {
@@ -186,8 +204,9 @@ pub struct NoteState {
     /// The words before the editor's own in the whole note (the Notes panel's part): a link
     /// resolves against the whole note.
     before: SharedString,
-    /// The seat when the drawn blocks were last laid out: the probe answers for it only.
-    painted: Option<Stamped<Option<Seat>>>,
+    /// What the frame on screen was painted for: the words (the stamp), the seat and the
+    /// selection. The probe and the text area's drawn caret answer for it only (`Painted`).
+    painted: Option<Stamped<Painted>>,
     /// The drawn blocks' source byte at a point (`Markdown::source_probe`).
     probe: SourceProbe,
     scroll: ScrollHandle,
@@ -333,9 +352,10 @@ impl NoteState {
         self.on_step = on_step;
         self.links = links;
         self.follow(snapshot, window, cx);
-        // The drawn blocks this frame lays out are those of this seat and these words.
+        // The drawn blocks this frame lays out are those of these words, this seat and this
+        // selection.
         let model = self.note.read();
-        self.painted = Some(model.stamp(model.seat()));
+        self.painted = Some(model.stamp(Painted::of(model)));
         // The bytes the hole in the drawn blocks takes: the seat's, and the empty line after its
         // last line ending, which the text area shows as its last row (an empty blank run at the
         // seat's end).
@@ -449,7 +469,7 @@ impl NoteState {
         }
         // The text area's change not yet taken goes to the model first: an edit made on the
         // words the model holds, which goes to the draft before the model takes others.
-        self.note.program(window, cx, |_| ());
+        self.note.take_only(window, cx);
         if self.note.has_edits() {
             self.defer_flush(window, cx);
             return;
@@ -793,55 +813,18 @@ impl NoteState {
                 .and_then(|goal| model.read(goal))
                 .copied()
                 .filter(|run| run.selection == selection && run.input + 1 == inputs);
-            let laid =
-                painted.as_ref().and_then(|painted| model.read(painted)) == Some(&Some(seat));
+            // The frame on screen: its drawn rows answer while it is of these words and this
+            // seat; the text area's drawn caret only while it is of this selection too. Else (a
+            // key since the paint) the model's position and fallbacks.
+            let painted = painted.as_ref().and_then(|painted| model.read(painted));
+            let laid = painted.is_some_and(|painted| painted.seat == Some(seat));
+            let caret_laid = painted == Some(&Painted::of(model));
             let up = toward == Toward::Start;
             let range = view.selection.range();
-            // Plain Up or Down with a selection starts from just outside it, with its own x.
+            // V1: the move starts from the head where it is drawn, with a selection too; a plain
+            // move from a selection starts a run (its own x) and leaves a caret.
             let collapse = !shift && !range.is_empty();
-            let from = if !collapse {
-                view.selection.head.get()
-            } else {
-                // As the text area does, in the whole note: Up from the grapheme before the one
-                // before the selection, Down from its end.
-                let source = model.source();
-                let range = selection.range();
-                let at = if up {
-                    before_grapheme(source, ceil_boundary(source, range.start.saturating_sub(1)))
-                } else {
-                    after_grapheme(source, floor_boundary(source, range.end.saturating_sub(1)))
-                };
-                match seat.seat(model.byte(at)) {
-                    Some(at) => at.get(),
-                    None => {
-                        // Outside the open block, in the drawn block above: of the drawn row
-                        // above that byte's row in the frame on screen, the stop nearest its x
-                        // (on the note's first row there is none: that byte). Not laid out for
-                        // these words: the end of the line above it, by the model's lines.
-                        let source = model.source();
-                        let drawn = laid.then(|| probe.point(at)).flatten();
-                        let line = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
-                        let above = model.byte(line.saturating_sub(1)).get();
-                        let target = drawn
-                            .map(|spot| {
-                                probe
-                                    .row_beside(spot.y, false, seat.range())
-                                    .and_then(|row| nearest_stop(model, &row, spot.x))
-                                    .unwrap_or(at)
-                            })
-                            .unwrap_or(above);
-                        model.set_selection(model.caret(target));
-                        let x = drawn.map_or(input.input_bounds().left(), |spot| spot.x);
-                        let selection = model.selection()?;
-                        return Some(model.stamp(Run {
-                            x,
-                            landed: None,
-                            selection,
-                            input: inputs,
-                        }));
-                    }
-                }
-            };
+            let from = view.selection.head.get();
             let landed_row = kept
                 .and_then(|run| run.landed)
                 .filter(|(head, at, _)| {
@@ -851,10 +834,25 @@ impl NoteState {
             let map = input.display_map();
             // The caret as the text area drew it (on a soft wrap it is on the row its key left it
             // on, its end or the next one's start), while the move starts from it.
-            let drawn = (!collapse && from == view.selection.head.get())
+            // Not for a plain move from a selection (no caret is drawn at a selection's head),
+            // and only while the frame was painted for this selection, or the drawn caret lies on
+            // the head's own row by the text area's layout (either side of a soft wrap).
+            let on_head_row = |caret: &gpui::Bounds<Pixels>| {
+                let row_top = |range: Range<usize>| input.range_to_bounds(&range).map(|b| b.top());
+                let before = text[..floor_boundary(&text, from)]
+                    .chars()
+                    .next_back()
+                    .map_or(0, char::len_utf8);
+                [row_top(from..from), row_top(from - before..from)]
+                    .into_iter()
+                    .flatten()
+                    .any(|top| (f32::from(top) - f32::from(caret.top())).abs() < 1.0)
+            };
+            let drawn = (!collapse)
                 .then(|| input.prepaint_caret_geometry())
                 .flatten()
-                .map(|caret| caret.cursor_bounds());
+                .map(|caret| caret.cursor_bounds())
+                .filter(|caret| caret_laid || on_head_row(caret));
             let drawn_row = drawn.and_then(|caret| {
                 let line = f32::from(input.line_height()?).max(1.0);
                 let rows = f32::from(caret.top() - input.input_bounds().top()) / line;
@@ -1041,34 +1039,6 @@ fn at_edge(model: &NoteModel, edge: Edge) -> bool {
         Test::Caret => range.is_empty() && at,
         Test::Head => at,
     }
-}
-
-/// The smallest character boundary of `text` at or after `at`.
-fn ceil_boundary(text: &str, at: usize) -> usize {
-    let mut at = at.min(text.len());
-    while !text.is_char_boundary(at) {
-        at += 1;
-    }
-    at
-}
-
-/// The grapheme boundary of `text` before `at` (0 at the start).
-fn before_grapheme(text: &str, at: usize) -> usize {
-    use unicode_segmentation::UnicodeSegmentation as _;
-    slice(text, 0..at)
-        .grapheme_indices(true)
-        .next_back()
-        .map_or(0, |(start, _)| start)
-}
-
-/// The grapheme boundary of `text` after `at` (its length at the end).
-fn after_grapheme(text: &str, at: usize) -> usize {
-    use unicode_segmentation::UnicodeSegmentation as _;
-    let at = floor_boundary(text, at);
-    text[at..]
-        .graphemes(true)
-        .next()
-        .map_or(text.len(), |grapheme| at + grapheme.len())
 }
 
 /// Rule V3 on a drawn row: of its stops that are positions the model allows (`NoteModel::byte`),

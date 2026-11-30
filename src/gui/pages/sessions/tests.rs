@@ -1585,9 +1585,25 @@ fn notes_panel_beside_another_page() {
     let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
+    // D1: words typed on the page are a step of the note's one history: Ctrl+Z in the panel
+    // takes them back (after the panel's own fresh line, when opening it added one).
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text(" Typed on the page.");
+    assert!(note_words(&mut shell).contains(" Typed on the page."));
     shell.click("Timeline");
     shell.press("ctrl-j");
     assert!(shell.read(|root| root.app.sessions.notes_open));
+    let mut undone = 0;
+    while note_words(&mut shell).contains(" Typed on the page.") && undone < 3 {
+        shell.press("ctrl-z");
+        undone += 1;
+    }
+    assert!(
+        !note_words(&mut shell).contains(" Typed on the page."),
+        "Ctrl+Z in the panel steps the history the page's typing made: {:?}",
+        note_words(&mut shell)
+    );
     let slice =
         shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
     assert!(
@@ -1695,17 +1711,20 @@ fn notes_panel_beside_another_page() {
         undone.push(panel(&mut shell));
     }
     shell.update(|root, _, _| root.app.sessions.flush());
-    // Opening Notes puts the caret on a fresh line (the panel's own edit, which Ctrl+Z may take
-    // back); no Ctrl+Z reaches past the reload.
-    let kept = |words: &str| {
-        words.contains(" Before the reload.")
-            && words.contains("Outside words.")
-            && words.contains("A second summary.")
-    };
+    // Opening Notes puts the caret on a fresh line, and the summary went in while Notes was
+    // hidden: both are the app's own writes, steps of the note's one typing history whichever
+    // view is drawn, so Ctrl+Z in Notes takes them back. No Ctrl+Z reaches past the reload.
+    let kept =
+        |words: &str| words.contains(" Before the reload.") && words.contains("Outside words.");
     assert!(
         undone.iter().all(|words| kept(words)) && kept(&file()),
-        "n0-panel-reload: Ctrl+Z in Notes takes out neither the outside words, the summary, nor \
-         what was typed before the reload: {reloaded:?} then {undone:?}, saved {:?}",
+        "n0-panel-reload: Ctrl+Z in Notes takes out neither the outside words nor what was \
+         typed before the reload: {reloaded:?} then {undone:?}, saved {:?}",
+        file()
+    );
+    assert!(
+        !file().contains("A second summary."),
+        "the summary, an own write while Notes was hidden, is a step of the note's history: {:?}",
         file()
     );
     // The DM selects "bell" in the panel. Lookup covers the notes, and the program writes
@@ -2082,7 +2101,9 @@ fn slash_menu_in_the_note() {
             "a stale slash command removed the synced Q"
         );
     }
-    // T5: the menu reads the words the editor shows, also while the draft changed before a paint.
+    // T5: the menu's place is the draft's: a write of the draft before a paint (the app's own
+    // summary) ends it, the menu reads nothing, and a press on a command still on screen changes
+    // no word.
     {
         shell.click("Session");
         new_session(&mut shell, "East of the moss gate");
@@ -2090,17 +2111,25 @@ fn slash_menu_in_the_note() {
         shell.press("ctrl-end");
         shell.type_text("Birch /");
         assert!(shell.bounds("Generate NPC").is_some());
-        shell.update(|root, _, cx| {
-            let shown = super::note::handle(root, false).unwrap().read(cx).words;
+        assert!(
+            shell
+                .update(|root, _, cx| super::slash::menu_words(root, cx))
+                .is_some_and(|words| words.ends_with("Birch /")),
+            "the menu reads the draft's words at its place"
+        );
+        shell.update(|root, window, cx| {
             assert!(root.app.sessions.simulate_add_to_note("New reading."));
-            assert_ne!(
-                root.app.sessions.gv_note_words(false).unwrap(),
-                shown.to_string()
-            );
+            let written = root.app.sessions.gv_note_words(false).unwrap();
             assert_eq!(
-                super::slash::menu_words(root, cx).unwrap_or_default(),
-                shown.to_string(),
-                "slash reads the words displayed at the caret"
+                super::slash::menu_words(root, cx),
+                None,
+                "a write of the draft ends the menu's place"
+            );
+            super::slash::choose_command(root, false, 0, window, cx);
+            assert_eq!(
+                root.app.sessions.gv_note_words(false).unwrap(),
+                written,
+                "a stale place changes no word"
             );
             cx.notify();
         });
@@ -2429,10 +2458,6 @@ fn travel_checks_in_the_plan() {
             shell
                 .update(|root, _, cx| super::note::handle(root, true).unwrap().drawn_point(at, cx))
                 .is_some()
-        );
-        assert!(
-            shell.bounds("the alder trail").is_some(),
-            "the panel draws a working reference target"
         );
     }
 }

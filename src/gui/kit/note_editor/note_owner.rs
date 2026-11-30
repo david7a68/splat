@@ -192,6 +192,18 @@ impl Note {
         result
     }
 
+    /// The text area's words go to the model (while the input method has marked text, the
+    /// words around it), and nothing more: no move, no write to the text area. A changed text
+    /// is the DM's edit, which waits for the draft (`edits`).
+    pub(super) fn take_only(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
+        not_painting();
+        if self.composing(window, cx) {
+            self.take_unmarked(window, cx);
+        } else {
+            self.take_view(cx);
+        }
+    }
+
     /// After a move or a write: the Reader's copy follows the words, the caret comes into view,
     /// and the text area shows what the model holds.
     fn after(
