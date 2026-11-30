@@ -466,7 +466,7 @@ struct LinkWrite {
     act: super::note_body::ActUndo,
     /// The bytes before the update and the bytes it wrote (`Draft::saved_act`): Undo puts back
     /// exactly the bytes from before.
-    saved: super::SavedAct,
+    saved: super::WriteUndo,
     bytes: String,
     id: Option<Uuid>,
 }
@@ -2067,6 +2067,7 @@ impl Sessions {
         {
             draft.save();
         }
+        self.plan_lines_follow_save();
     }
 
     pub fn folder_missing(&self) -> bool {
@@ -2599,7 +2600,7 @@ impl Sessions {
                 self.draft = Some(next.clone());
             }
             let bytes = next.file_text().unwrap_or_default().to_owned();
-            let Some(saved) = next.saved_act(&act, before.file_text().map(str::to_owned)) else {
+            let Some(saved) = next.saved_act(&act) else {
                 failed = Some("A note changed while it was written.".to_owned());
                 break;
             };
@@ -2723,8 +2724,7 @@ impl Sessions {
                 Some(mut current) => {
                     // The update's Undo: an act's write too, which ends the text history. It
                     // puts back the exact bytes, only while the file holds the bytes it wrote.
-                    let prefix = current.prefix.clone();
-                    match current.undo_saved_act(&write.saved, &write.act, prefix) {
+                    match current.undo_saved_act(&write.saved, &write.act) {
                         Ok((_back, _)) => {}
                         // Other bytes in the file (an outside edit, even of line endings only):
                         // the words go back in the draft, and its save keeps the file's bytes

@@ -26,6 +26,8 @@ use uuid::Uuid;
 
 /// How long after the DM's last key the words are saved.
 pub const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// The longest unsaved words wait, however the DM keeps typing (AGENTS.md: a minute at most).
+pub const SAVE_WITHIN: Duration = Duration::from_secs(30);
 
 /// Where a draft stands against its file.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +83,15 @@ pub struct FileDraft<F> {
     pub baseline: Option<String>,
     pub state: DraftState,
     pub last_edit: Option<Instant>,
+    /// The first edit not saved yet: a save is due within `SAVE_WITHIN` of it, however the DM
+    /// keeps typing (`deadline`).
+    pub first_edit: Option<Instant>,
+    /// The note the file is (its id in the bytes Splat first read): a read that finds another
+    /// note's bytes at the path is "this note is gone from this path" (`read_own`).
+    owner: Option<Uuid>,
+    /// The folder whose read-only state refuses a save as `write_note` does (the campaign's), when
+    /// the kind of note has one.
+    pub root: Option<PathBuf>,
     /// Changes when the words or the file change. No two drafts share one.
     pub revision: u64,
     /// The kind of note (`NoteFile`).
@@ -88,6 +99,9 @@ pub struct FileDraft<F> {
     /// While `Conflict`: the exact bytes of the file the draft met, read once when the save
     /// found them. The conflict view shows them, and Overwrite replaces only them.
     pub disk: Option<String>,
+    /// What the guarded writer did in this draft's last write (`write_guarded`): an act's Undo
+    /// is made from it (`last_write`), never from the draft's words.
+    wrote: Option<Wrote>,
     /// A test's failing disk: each write fails with this system error code (28 is a full disk),
     /// before anything is written or the baseline moves.
     #[cfg(any(test, feature = "test-support"))]
@@ -111,6 +125,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn of_text(path: &Path, file: F, text: String) -> Self {
         let (prefix, body) = file.split(&text).unwrap_or(("", &text));
         let (prefix, body) = (prefix.to_owned(), NoteBody::new(body));
+        let owner = file.note_id(path, &text);
         Self {
             path: path.to_owned(),
             prefix,
@@ -118,9 +133,13 @@ impl<F: NoteFile> FileDraft<F> {
             baseline: Some(text),
             state: DraftState::Clean,
             last_edit: None,
+            first_edit: None,
+            owner,
+            root: None,
             revision: next_revision(),
             file,
             disk: None,
+            wrote: None,
             #[cfg(any(test, feature = "test-support"))]
             failing_write: None,
         }
@@ -143,7 +162,9 @@ impl<F: NoteFile> FileDraft<F> {
         if !self.needs_attention() {
             self.state = DraftState::Unsaved;
         }
-        self.last_edit = Some(Instant::now());
+        let now = Instant::now();
+        self.first_edit.get_or_insert(now);
+        self.last_edit = Some(now);
         self.revision = next_revision();
     }
 
@@ -183,10 +204,29 @@ impl<F: NoteFile> FileDraft<F> {
     /// Whether the autosave timer saves this draft at `now`: words not yet tried, and the DM
     /// stopped `SAVE_AFTER` ago. Test builds save only when a test asks (`save_pending`).
     pub fn due_at(&self, now: Instant) -> bool {
-        self.state == DraftState::Unsaved
-            && self
-                .last_edit
-                .is_none_or(|at| now.duration_since(at) >= SAVE_AFTER)
+        self.state == DraftState::Unsaved && self.deadline().is_none_or(|due| now >= due)
+    }
+
+    /// When the unsaved words are due: `SAVE_AFTER` after the last edit, but never later than
+    /// `SAVE_WITHIN` after the first one, so typing with no pause still saves within the
+    /// minute. `None`: no edit is waiting.
+    pub fn deadline(&self) -> Option<Instant> {
+        let after_last = self.last_edit.map(|at| at + SAVE_AFTER);
+        let within_first = self.first_edit.map(|at| at + SAVE_WITHIN);
+        match (after_last, within_first) {
+            (Some(last), Some(first)) => Some(last.min(first)),
+            (one, other) => one.or(other),
+        }
+    }
+
+    /// The file's bytes when they are still this note's (`owner`): another note's bytes at the
+    /// path are no bytes of this draft, so no follow, save, reload or Overwrite takes them.
+    pub fn read_own(&self) -> Option<String> {
+        let bytes = fs::read_to_string(&self.path).ok()?;
+        match self.owner {
+            Some(owner) if self.file.note_id(&self.path, &bytes) != Some(owner) => None,
+            _ => Some(bytes),
+        }
     }
 
     /// Whether the autosave timer saves this draft: only words not yet tried. A failed write
@@ -201,7 +241,7 @@ impl<F: NoteFile> FileDraft<F> {
         if !matches!(self.state, DraftState::Unsaved | DraftState::Failed(_)) {
             return;
         }
-        let current = fs::read_to_string(&self.path).ok();
+        let current = self.read_own();
         if current != self.baseline {
             self.state = if current.is_none() {
                 DraftState::Missing
@@ -235,19 +275,22 @@ impl<F: NoteFile> FileDraft<F> {
         #[cfg(any(test, feature = "test-support"))]
         let written = match self.failing_write {
             Some(code) => Err(Refusal::Io(std::io::Error::from_raw_os_error(code))),
-            None => write_guarded(&self.path, expected, &text),
+            None => write_guarded(self.root.as_deref(), &self.path, expected, &text),
         };
         #[cfg(not(any(test, feature = "test-support")))]
-        let written = write_guarded(&self.path, expected, &text);
+        let written = write_guarded(self.root.as_deref(), &self.path, expected, &text);
         match written {
-            Ok(()) => {
+            Ok(wrote) => {
+                self.wrote = Some(wrote);
                 self.baseline = Some(text);
                 self.state = DraftState::Saved;
                 self.disk = None;
+                self.first_edit = None;
             }
-            // Other bytes since: the DM sees them and chooses again.
+            // Other bytes since: the DM sees them and chooses again (another note's bytes are
+            // this note gone from its path).
             Err(Refusal::Changed) => {
-                self.disk = fs::read_to_string(&self.path).ok();
+                self.disk = self.read_own();
                 self.state = if self.disk.is_some() {
                     DraftState::Conflict
                 } else {
@@ -270,7 +313,7 @@ impl<F: NoteFile> FileDraft<F> {
         let Some(shown) = self.disk.clone() else {
             // No conflict: the words go over the bytes Splat read, as a save does.
             if self.state == DraftState::Conflict {
-                self.disk = fs::read_to_string(&self.path).ok();
+                self.disk = self.read_own();
                 return false;
             }
             self.write();
@@ -286,7 +329,9 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// Back to the file: its head and its words (`NoteBody::loaded`, so no Undo spans it).
     pub fn reload(&mut self) -> Result<(), String> {
-        let text = fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
+        let text = self
+            .read_own()
+            .ok_or("This note is gone from its file. Nothing was reloaded.")?;
         let (prefix, words) = self.file.split(&text).unwrap_or(("", &text));
         self.prefix = prefix.to_owned();
         let words = words.to_owned();
@@ -295,6 +340,7 @@ impl<F: NoteFile> FileDraft<F> {
         self.disk = None;
         self.state = DraftState::Clean;
         self.last_edit = None;
+        self.first_edit = None;
         self.revision = next_revision();
         Ok(())
     }
@@ -305,7 +351,7 @@ impl<F: NoteFile> FileDraft<F> {
         if self.unsaved() {
             return;
         }
-        let current = fs::read_to_string(&self.path).ok();
+        let current = self.read_own();
         if current != self.baseline && current.is_some() {
             let state = self.state.clone();
             if self.reload().is_ok() {
@@ -325,6 +371,13 @@ impl<F: NoteFile> FileDraft<F> {
         self.follow_disk();
         match fs::read_to_string(&self.path) {
             Err(_) => Err(Refused::Missing),
+            // Another note's bytes at the path: not this note.
+            Ok(current)
+                if self.owner.is_some()
+                    && self.file.note_id(&self.path, &current) != self.owner =>
+            {
+                Err(Refused::OtherNote)
+            }
             // Unsaved words and a changed file: the conflict view decides first.
             Ok(current)
                 if Some(&current) != self.baseline.as_ref()
@@ -342,6 +395,138 @@ impl<F: NoteFile> FileDraft<F> {
     /// The note's ID in the words Splat last read from its file.
     pub fn note_id(&self) -> Option<Uuid> {
         self.file.note_id(&self.path, self.baseline.as_deref()?)
+    }
+
+    /// What the guarded writer did in the write that left the file as this draft knows it: the
+    /// one source of an act's Undo (`WriteUndo::of`). `None` when the draft last read the file
+    /// rather than wrote it.
+    pub fn last_write(&self) -> Option<&Wrote> {
+        self.wrote
+            .as_ref()
+            .filter(|wrote| Some(wrote.written.as_str()) == self.baseline.as_deref())
+    }
+
+    /// The one Undo of a write (`WriteUndo`), with this note's draft. It looks at the file, never
+    /// at the draft: only while the file holds exactly the bytes the write wrote, and only while
+    /// the draft holds no unsaved words (typed after the write, or waiting for a choice), the
+    /// file gets back exactly the bytes the write replaced, through the guarded writer. The draft
+    /// then holds those bytes; words the DM typed before the act, which its write carried, come
+    /// back as unsaved words and save as typed words do. The words come back as an act's write
+    /// (`NoteBody::act`), whose record is returned. A failed write leaves the words in the draft
+    /// and says why in its state.
+    pub fn undo_write(&mut self, undo: &WriteUndo) -> Result<ActUndo, UndoRefused> {
+        let current = self.read_own().ok_or(UndoRefused::Missing)?;
+        if current != undo.written {
+            return Err(UndoRefused::Changed);
+        }
+        if self.unsaved() {
+            return Err(UndoRefused::Unsaved);
+        }
+        let (prefix, words) = self.file.split(&undo.replaced).map_or_else(
+            || (String::new(), undo.replaced.clone()),
+            |(head, words)| (head.to_owned(), words.to_owned()),
+        );
+        // Typed words are back only when they are not the replaced bytes' own words.
+        let typed = undo.typed.clone().filter(|typed| {
+            crate::note_editor::normalise_line_endings(typed)
+                != crate::note_editor::normalise_line_endings(&words)
+        });
+        let back = self.body.act(|body| {
+            let _ = body.replace(words);
+        });
+        self.prefix = prefix;
+        self.edited();
+        self.write_over(Some(&undo.written), undo.replaced.clone());
+        if self.state == DraftState::Saved
+            && let Some(typed) = typed
+        {
+            let _ = self.body.loaded(|body| body.replace(typed));
+            self.edited();
+        }
+        Ok(back)
+    }
+}
+
+/// What the one guarded writer did (`write_guarded`, its only maker): the exact bytes it replaced
+/// (`None`: it made the file) and the exact bytes it wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrote {
+    replaced: Option<String>,
+    written: String,
+}
+
+impl Wrote {
+    /// The bytes the write replaced; `None` when it made the file.
+    pub fn replaced(&self) -> Option<&str> {
+        self.replaced.as_deref()
+    }
+
+    /// The bytes the write left in the file.
+    pub fn written(&self) -> &str {
+        &self.written
+    }
+}
+
+/// The Undo of one write: the one record of a saved act, for every World action and the session
+/// note's acts. Only `WriteUndo::of` makes one, from what the guarded writer did, so its bytes
+/// are the file's and never a draft's. Its Undo is `FileDraft::undo_write` with a draft, or
+/// `write_back` with none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WriteUndo {
+    replaced: String,
+    written: String,
+    /// The words the draft held before the act when the act's write carried unsaved words with
+    /// it: they come back as unsaved words after the Undo, so the Undo takes back the act only.
+    typed: Option<String>,
+}
+
+impl WriteUndo {
+    /// The Undo of `wrote`. `typed`: the draft's words before the act, when it held unsaved
+    /// words. `None` for a write that made its file (nothing to put back).
+    pub fn of(wrote: &Wrote, typed: Option<String>) -> Option<Self> {
+        Some(Self {
+            replaced: wrote.replaced.clone()?,
+            written: wrote.written.clone(),
+            typed,
+        })
+    }
+
+    /// The bytes the write replaced, which its Undo puts back.
+    pub fn replaced(&self) -> &str {
+        &self.replaced
+    }
+
+    /// The bytes the write left, which the file must hold for the Undo.
+    pub fn written(&self) -> &str {
+        &self.written
+    }
+
+    /// The Undo of a note with no draft: exactly the replaced bytes, only while the file holds
+    /// exactly the written bytes (the guarded writer compares).
+    pub fn write_back(&self, root: Option<&Path>, path: &Path) -> Result<Wrote, Refusal> {
+        write_guarded(root, path, Some(&self.written), &self.replaced)
+    }
+}
+
+/// Why a write's Undo did nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndoRefused {
+    /// The file is gone, or holds another note.
+    Missing,
+    /// The file holds other bytes than the write left.
+    Changed,
+    /// The note holds words that are not saved: they are not taken back.
+    Unsaved,
+}
+
+impl UndoRefused {
+    /// The reason, in the DM's words.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Missing => "This note is gone from its file. Nothing was changed.",
+            Self::Changed => "This note changed on disk since. Nothing was changed.",
+            Self::Unsaved => "This note has words that are not saved. Save them first, then undo.",
+        }
     }
 }
 
@@ -385,7 +570,12 @@ pub enum Refusal {
 /// note, a draft's save): only when the file and its folder can be written, only while the file
 /// holds `expected` (`None`: a new file, which must not be there), as a temporary file beside it
 /// and then a rename, and the folder synced.
-pub fn write_guarded(path: &Path, expected: Option<&str>, text: &str) -> Result<(), Refusal> {
+pub fn write_guarded(
+    root: Option<&Path>,
+    path: &Path,
+    expected: Option<&str>,
+    text: &str,
+) -> Result<Wrote, Refusal> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(Refusal::Io(std::io::Error::from_raw_os_error(code)));
@@ -397,6 +587,10 @@ pub fn write_guarded(path: &Path, expected: Option<&str>, text: &str) -> Result<
     // the cause (`FileFault`).
     if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
         return Err(Refusal::ReadOnly(crate::library::ReadOnly::File.reason()));
+    }
+    // The campaign folder, by `write_note`'s own rule (`ReadOnly::of`).
+    if let Some(read_only) = root.and_then(|root| crate::library::ReadOnly::of(root, path)) {
+        return Err(Refusal::ReadOnly(read_only.reason()));
     }
     let current = match fs::read_to_string(path) {
         Ok(text) => Some(text),
@@ -425,7 +619,11 @@ pub fn write_guarded(path: &Path, expected: Option<&str>, text: &str) -> Result<
     }
     #[cfg(any(test, feature = "test-support"))]
     WRITES.with(|writes| writes.set(writes.get() + 1));
-    splat_campaign::file_batch::sync_folder(parent).map_err(Refusal::Io)
+    splat_campaign::file_batch::sync_folder(parent).map_err(Refusal::Io)?;
+    Ok(Wrote {
+        replaced: current,
+        written: text.to_owned(),
+    })
 }
 
 /// Replace the file at `path` with `text`, whole: a temporary file beside it, then a rename.

@@ -1276,14 +1276,12 @@ fn set_world_field(
         Entry::parse(&entry.path, text)?;
         fields::patch(text, name, value)
     })?;
-    Ok(Change {
-        campaign: campaign.id,
-        path: entry.path.clone(),
-        before: written.before,
-        after: written.after,
-        word: "World value saved.".into(),
-        kind: ChangeKind::of_key(name),
-    })
+    written.change(
+        campaign.id,
+        &entry.path,
+        "World value saved.".into(),
+        ChangeKind::of_key(name),
+    )
 }
 
 /// What a Log line says about one changed value. A place and a group are links, so the line
@@ -1422,8 +1420,9 @@ pub struct Change {
     /// Lookup keeps its reader across a campaign change.
     campaign: Uuid,
     path: String,
-    before: String,
-    after: String,
+    /// What the guarded writer did: the bytes it replaced and wrote (`WriteUndo::of`, made only
+    /// from the writer's record).
+    undo: crate::note_draft::WriteUndo,
     word: String,
     kind: ChangeKind,
 }
@@ -1489,27 +1488,25 @@ impl Change {
         self.campaign == campaign.id && self.path == path
     }
 
-    /// Put the bytes from before the change back, through the one World write
-    /// (`texts::Texts::write`): only while the note is the bytes the change left, unsaved words
-    /// of its text included, so an Undo never takes back words typed after it.
+    /// Put back exactly the bytes the change replaced, through the one World Undo
+    /// (`texts::Texts::undo_write`): only while the file holds exactly the bytes the change
+    /// wrote, and never while the note holds unsaved words, so an Undo never takes back words
+    /// typed after it.
     pub fn undo(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<(), String> {
         if campaign.id != self.campaign {
             return Err("This change belongs to another campaign. Nothing was changed.".into());
         }
-        texts
-            .write(
-                campaign,
-                &self.path,
-                splat::content::note_id(&self.after),
-                |now| {
-                    if now == self.after {
-                        Ok(self.before.clone())
-                    } else {
-                        Err(crate::library::NOTE_CHANGED.as_str().into())
-                    }
-                },
-            )
-            .map(|_| ())
+        texts.undo_write(campaign, &self.path, &self.undo)
+    }
+
+    /// The file the change replaced, exactly.
+    pub fn before(&self) -> &str {
+        self.undo.replaced()
+    }
+
+    /// The file the change left, exactly.
+    pub fn after(&self) -> &str {
+        self.undo.written()
     }
 }
 
@@ -1787,26 +1784,20 @@ pub fn new_identity(
     let id = crate::hermetic::new_uuid();
     let mut noun = None;
     // A copy's repair: whichever note the file holds now gets a new identity.
-    let texts::Written { before, after } = texts.write(campaign, relative, None, |before| {
+    let written = texts.write(campaign, relative, None, |before| {
         noun = Some(IdentityNoun::of(&Entry::parse(relative, before)?));
         crate::content_workspace::new_note_identity(before, relative, id)
     })?;
     let noun = noun.ok_or("This note could not be read.")?;
+    let word = noun.result(
+        Path::new(relative)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .as_ref(),
+    );
     Ok((
-        Change {
-            campaign: campaign.id,
-            path: relative.into(),
-            before,
-            after,
-            word: noun.result(
-                Path::new(relative)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .as_ref(),
-            ),
-            kind: ChangeKind::Identity(noun),
-        },
+        written.change(campaign.id, relative, word, ChangeKind::Identity(noun))?,
         id,
     ))
 }
@@ -2325,11 +2316,23 @@ enum Slot {
     Discarded,
     /// An edit draft that a disk conflict's Reload replaced.
     Reloaded,
-    /// A world entry's text that a disk conflict's Reload replaced.
-    TextReloaded,
-    /// A world entry's text that `Discard draft` let go: one per campaign and note, so each
-    /// note's discard keeps its own Undo.
-    TextDiscarded(Uuid, Uuid),
+    /// A recovery of a world entry's text (`recovery`): one per kind, campaign and note, so
+    /// each note keeps its own Undo.
+    Recovery(Recovery, Uuid, Uuid),
+}
+
+/// What a recovery of a world entry's text did (`Slot::Recovery`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Recovery {
+    Discard,
+    Reload,
+    Overwrite,
+}
+
+/// The one slot of a recovery result: per kind, campaign and note. Every kind of recovery takes
+/// its slot here, so none shares one with another note's.
+fn recovery(kind: Recovery, campaign: Uuid, id: Uuid) -> Slot {
+    Slot::Recovery(kind, campaign, id)
 }
 
 impl design::results::Owner for Slot {
@@ -2357,6 +2360,8 @@ enum ReaderResult {
     TextReloaded(Uuid, Uuid),
     /// A world entry's text let go, whole, for its `Undo discard` (`texts::Texts::restore`).
     TextDiscarded(texts::Discarded),
+    /// `Overwrite with my draft` of a world entry's text (its campaign and note), with its Undo.
+    TextOverwritten(Uuid, Uuid, Change),
 }
 
 impl design::results::Kept for ReaderResult {
@@ -2374,10 +2379,11 @@ impl design::results::Kept for ReaderResult {
             Self::Identity(..) => Slot::Identity,
             Self::Discarded(..) => Slot::Discarded,
             Self::Reloaded(_) => Slot::Reloaded,
-            Self::TextReloaded(..) => Slot::TextReloaded,
+            Self::TextReloaded(campaign, id) => recovery(Recovery::Reload, *campaign, *id),
             Self::TextDiscarded(discarded) => {
-                Slot::TextDiscarded(discarded.campaign(), discarded.id())
+                recovery(Recovery::Discard, discarded.campaign(), discarded.id())
             }
+            Self::TextOverwritten(campaign, id, _) => recovery(Recovery::Overwrite, *campaign, *id),
         }
     }
 }
@@ -2460,9 +2466,11 @@ impl Reader {
     }
 
     /// `Overwrite with my draft` of a world entry's text wrote: its result, with its Undo.
-    pub fn text_overwritten(&mut self, change: Change) {
+    pub fn text_overwritten(&mut self, campaign: Uuid, id: Uuid, change: Change) {
         self.error = None;
-        self.held.results.record(ReaderResult::Change(change));
+        self.held
+            .results
+            .record(ReaderResult::TextOverwritten(campaign, id, change));
     }
 
     /// `Reload and lose my draft` of a world entry's text: its notice, with `Undo reload`.
@@ -2782,7 +2790,7 @@ impl Reader {
             });
         let value = edit::stored_value(index, value);
         let result = (|| {
-            let texts::Written { before, after } =
+            let written =
                 self.held
                     .texts
                     .write(campaign, &item.entry.path, Some(item.entry.id), |now| {
@@ -2799,14 +2807,12 @@ impl Reader {
                             None => patched,
                         })
                     })?;
-            Ok::<_, String>(Change {
-                campaign: campaign.id,
-                path: item.entry.path.clone(),
-                before,
-                after,
-                word: words,
-                kind: ChangeKind::of_key(key),
-            })
+            written.change(
+                campaign.id,
+                &item.entry.path,
+                words,
+                ChangeKind::of_key(key),
+            )
         })();
         let go = self.written(result, item.entry.id);
         if go.is_some() {
@@ -2826,20 +2832,18 @@ impl Reader {
             None => words.to_owned(),
         };
         let result = (|| {
-            let texts::Written { before, after } = self.held.texts.write(
+            let written = self.held.texts.write(
                 campaign,
                 &item.entry.path,
                 Some(item.entry.id),
                 |before| Ok(lines::add_log(before, &line)),
             )?;
-            Ok::<_, String>(Change {
-                campaign: campaign.id,
-                path: item.entry.path.clone(),
-                before,
-                after,
-                word: format!("Added to {}’s Log.", item.entry.name),
-                kind: ChangeKind::Log,
-            })
+            written.change(
+                campaign.id,
+                &item.entry.path,
+                format!("Added to {}’s Log.", item.entry.name),
+                ChangeKind::Log,
+            )
         })();
         let go = self.written(result, item.entry.id);
         if go.is_some() {
@@ -2987,7 +2991,6 @@ impl Reader {
         for slot in [
             Slot::Change,
             Slot::Reloaded,
-            Slot::TextReloaded,
             Slot::Discarded,
             Slot::FileRename,
             Slot::Name,
@@ -3001,7 +3004,9 @@ impl Reader {
                 // (the next Edit ends the Undo of its own entry).
                 ReaderResult::Discarded(..) => self.discarded_shows(campaign, id, index).is_some(),
                 // Drawn below, one per note.
-                ReaderResult::TextDiscarded(_) => false,
+                ReaderResult::TextDiscarded(_)
+                | ReaderResult::TextReloaded(..)
+                | ReaderResult::TextOverwritten(..) => false,
                 // Its own entry's open form, while the draft still holds what Undo restores.
                 ReaderResult::Reloaded(at) => {
                     *at == id
@@ -3010,10 +3015,6 @@ impl Reader {
                             .edits
                             .get(at)
                             .is_some_and(edit::EditDraft::was_reloaded)
-                }
-                // Its own entry's text, while its draft still holds what Undo restores.
-                ReaderResult::TextReloaded(owner, at) => {
-                    *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
                 }
                 _ if editing => false,
                 ReaderResult::Change(change) => change.shows_on(campaign, path),
@@ -3050,28 +3051,41 @@ impl Reader {
                         )),
                         UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
                     ),
-                    ReaderResult::TextDiscarded(_) => unreachable!("drawn below, per note"),
-                    ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
-                        Notice::new(crate::sentence!(
-                            "Reloaded from disk. Your previous text is kept until you type in it again."
-                        )),
-                        UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
-                    ),
+                    ReaderResult::TextDiscarded(_)
+                    | ReaderResult::TextReloaded(..)
+                    | ReaderResult::TextOverwritten(..) => unreachable!("drawn below, per note"),
                 }
             }));
         }
-        // Each discarded text keeps its own Undo, whatever note is open, in its own campaign.
+        // Each note's text recovery keeps its own Undo (`recovery`): a discard whatever note
+        // is open, a reload and an overwrite on their own note, in their own campaign.
         for shown in self.held.results.newest_first(&()) {
-            if let ReaderResult::TextDiscarded(discarded) = shown.value()
-                && discarded.campaign() == campaign.id
-            {
-                messages.kept(shown.outcome(frame, |result| match result {
-                    ReaderResult::TextDiscarded(discarded) => {
-                        discarded_outcome(discarded.name(), FooterAct::Undo)
-                    }
-                    _ => unreachable!("a text discard"),
-                }));
+            let shows = match shown.value() {
+                ReaderResult::TextDiscarded(discarded) => discarded.campaign() == campaign.id,
+                ReaderResult::TextReloaded(owner, at) => {
+                    *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
+                }
+                ReaderResult::TextOverwritten(owner, at, _) => *owner == campaign.id && *at == id,
+                _ => false,
+            };
+            if !shows {
+                continue;
             }
+            messages.kept(shown.outcome(frame, |result| match result {
+                ReaderResult::TextDiscarded(discarded) => {
+                    discarded_outcome(discarded.name(), FooterAct::Undo)
+                }
+                ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
+                    Notice::new(crate::sentence!(
+                        "Reloaded from disk. Your previous text is kept until you type in it again."
+                    )),
+                    UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
+                ),
+                ReaderResult::TextOverwritten(_, _, change) => Said::new(said(&change.word))
+                    .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
+                    .into(),
+                _ => unreachable!("a text recovery"),
+            }));
         }
         // The form closed because the note already held every change. Nothing to undo.
         if !editing
@@ -3105,8 +3119,10 @@ impl Reader {
             ReaderResult::FileRename(rename) => rename.undo(&texts, campaign),
             ReaderResult::Discarded(..)
             | ReaderResult::Reloaded(_)
-            | ReaderResult::TextReloaded(..)
-            | ReaderResult::TextDiscarded(_) => Ok(()),
+            | ReaderResult::TextReloaded(..) => Ok(()),
+            ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
+            // Consumed only when it can be made: the words never drop.
+            ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
         }) {
             Ok((ReaderResult::Discarded(id, draft), ())) => {
                 self.edits.insert(id, *draft);
@@ -3123,7 +3139,9 @@ impl Reader {
                 None
             }
             Ok((ReaderResult::TextDiscarded(discarded), ())) => {
-                self.held.texts.restore(discarded);
+                if let Err((_, reason)) = self.held.texts.restore(discarded) {
+                    self.error = Some(reason);
+                }
                 None
             }
             Ok((ReaderResult::Identity(_, change), ())) => {
@@ -3961,8 +3979,8 @@ mod tests {
             undo.undo_step("Rook copy").label(),
             "Undo separate Rook copy.md"
         );
-        assert_eq!(Entry::parse("copy.md", &undo.after).unwrap().id, id);
-        let repaired = Entry::parse("copy.md", &undo.after).unwrap();
+        assert_eq!(Entry::parse("copy.md", &undo.after()).unwrap().id, id);
+        let repaired = Entry::parse("copy.md", &undo.after()).unwrap();
         assert_eq!(repaired.name, "Rook copy");
         assert!(repaired.body.contains("# Rook copy\n"));
         undo.undo(&crate::world::texts::Texts::new(), &campaign)
@@ -3979,7 +3997,7 @@ mod tests {
         .unwrap();
         fs::write(
             dir.path().join("Rook copy.md"),
-            format!("{}\nExternal edit.", undo.after),
+            format!("{}\nExternal edit.", undo.after()),
         )
         .unwrap();
         assert!(
@@ -4240,16 +4258,20 @@ mod tests {
         create_entry(&campaign, "Rook", "npc").unwrap();
         let path = "NPCs/Rook.md";
         let before = fs::read_to_string(dir.path().join(path)).unwrap();
-        let after = fields::patch(&before, "in", "[[Ashfall Keep]]".into()).unwrap();
-        crate::test_support::write_note_fixture(dir.path(), path, Some(&before), &after).unwrap();
-        let change = Change {
-            campaign: campaign.id,
-            path: path.into(),
-            before: before.clone(),
-            after: after.clone(),
-            word: "Place changed.".into(),
-            kind: ChangeKind::Place,
-        };
+        // The change's Undo is made from what the writer did (`WriteUndo::of`), never by hand.
+        let change = crate::world::texts::Texts::new()
+            .write(&campaign, path, None, |now| {
+                fields::patch(now, "in", "[[Ashfall Keep]]".into())
+            })
+            .unwrap()
+            .change(
+                campaign.id,
+                path,
+                "Place changed.".into(),
+                ChangeKind::Place,
+            )
+            .unwrap();
+        let after = change.after().to_owned();
         // Lead ruling, round 24 review: a change belongs to its campaign. Another campaign with a
         // note at the same path neither shows it nor has it undone, and keeps its bytes.
         let other_dir = tempfile::tempdir().unwrap();
@@ -4284,6 +4306,106 @@ mod tests {
                 .contains("changed on disk")
         );
         assert_eq!(fs::read_to_string(dir.path().join(path)).unwrap(), external);
+
+        // Lead re-check of b09391df3, Y2: with the note's text open, the Undo still looks at the
+        // file and puts back exactly the bytes the writer replaced; unsaved words refuse it.
+        let notes = ["Reed Bay", "Amber Hull", "Coral Gate", "Salt Row"]
+            .map(|name| create_entry(&campaign, name, "npc").unwrap());
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = |id: Uuid| &index.items[index.position(id).unwrap()];
+        let file = |id: Uuid| campaign.path.join(&item(id).entry.path);
+        let mut reader = Reader::default();
+        let texts = reader.texts().clone();
+        let world = texts::Place::World;
+        // Typing that makes the words the change left again is not the file the change left.
+        let reed = notes[0];
+        texts.view(&campaign, item(reed), world).unwrap();
+        assert!(
+            reader
+                .add_log_line(&campaign, item(reed), "The ferry docks.")
+                .is_some()
+        );
+        let change = reader.last_change().unwrap();
+        let left = texts.words(campaign.id, reed).unwrap();
+        let outside = format!(
+            "{}A note from the east.
+",
+            change.after()
+        );
+        fs::write(file(reed), &outside).unwrap();
+        texts.poll(std::time::Instant::now());
+        texts.edited(campaign.id, reed, world, &left);
+        assert!(change.undo(&texts, &campaign).is_err());
+        assert_eq!(
+            fs::read_to_string(file(reed)).unwrap(),
+            outside,
+            "undo-reads-the-file"
+        );
+        // Words typed after the change and not saved refuse its Undo, and stay.
+        let salt = notes[3];
+        texts.view(&campaign, item(salt), world).unwrap();
+        assert!(
+            reader
+                .add_log_line(&campaign, item(salt), "The tide turns.")
+                .is_some()
+        );
+        let change = reader.last_change().unwrap();
+        let typed = texts.words(campaign.id, salt).unwrap() + "A gull cries.\n";
+        texts.edited(campaign.id, salt, world, &typed);
+        assert!(
+            change
+                .undo(&texts, &campaign)
+                .unwrap_err()
+                .contains("not saved"),
+            "undo-refuses-unsaved-words"
+        );
+        assert_eq!(fs::read_to_string(file(salt)).unwrap(), change.after());
+        assert_eq!(texts.words(campaign.id, salt).unwrap(), typed);
+        // A value change carries unsaved words over a CRLF file: the change is the bytes it
+        // wrote, its Undo the exact CRLF bytes, and the typed words come back unsaved.
+        let amber = notes[1];
+        let prior =
+            (fs::read_to_string(file(amber)).unwrap() + "A brass bell.\n").replace('\n', "\r\n");
+        fs::write(file(amber), &prior).unwrap();
+        texts.view(&campaign, item(amber), world).unwrap();
+        texts.edited(campaign.id, amber, world, "A brass bell.\nA blue sail.\n");
+        assert!(
+            reader
+                .change(&campaign, item(amber), &index, "status", "waiting".into())
+                .is_some()
+        );
+        let change = reader.last_change().unwrap();
+        assert_eq!(
+            fs::read_to_string(file(amber)).unwrap(),
+            change.after(),
+            "crlf-change-is-written"
+        );
+        change.undo(&texts, &campaign).expect("crlf-change-undo");
+        assert_eq!(
+            fs::read_to_string(file(amber)).unwrap(),
+            prior,
+            "crlf-change-exact-bytes"
+        );
+        assert_eq!(
+            texts.words(campaign.id, amber).unwrap(),
+            "A brass bell.\nA blue sail.\n",
+            "typed-words-come-back"
+        );
+        // Overwrite over a CRLF file: its Undo puts back the bytes the conflict view showed.
+        let coral = notes[2];
+        texts.view(&campaign, item(coral), world).unwrap();
+        texts.edited(campaign.id, coral, world, "My coral chart.");
+        let prior = (fs::read_to_string(file(coral)).unwrap() + "Their coral chart.\n")
+            .replace('\n', "\r\n");
+        fs::write(file(coral), &prior).unwrap();
+        texts.save_now(campaign.id, coral);
+        let change = texts.overwrite(&campaign, coral).unwrap();
+        change.undo(&texts, &campaign).expect("overwrite-undo");
+        assert_eq!(
+            fs::read_to_string(file(coral)).unwrap(),
+            prior,
+            "overwrite-exact-bytes"
+        );
     }
 
     /// The heart of the one-writer rule (`texts::Texts::write`): with words the DM typed in a
@@ -4368,7 +4490,7 @@ mod tests {
                 saved.contains("Keeps the north gate."),
                 "{writer}: the typed words: {saved}"
             );
-            assert_eq!(saved, change.after, "{writer}: the write is the change's");
+            assert_eq!(saved, change.after(), "{writer}: the write is the change's");
             assert_ne!(
                 saved.replace("Keeps the north gate.\n", ""),
                 on_disk,
@@ -4388,17 +4510,23 @@ mod tests {
                 texts.unsaved(campaign.id).is_empty(),
                 "{writer}: nothing waits"
             );
-            // Its Undo takes back the change alone.
+            // Its Undo takes back the change alone: the file gets exactly the bytes the write
+            // replaced, and the typed words it carried come back unsaved, then save.
             change.undo(&texts, &campaign).unwrap();
-            let undone = fs::read_to_string(&path).unwrap();
             assert_eq!(
-                undone,
-                format!("{on_disk}Keeps the north gate.\n"),
-                "{writer}: Undo keeps the words"
+                fs::read_to_string(&path).unwrap(),
+                on_disk,
+                "{writer}: exact bytes"
             );
             assert_eq!(
                 texts.words(campaign.id, hob).as_deref(),
                 Some(typed.as_str())
+            );
+            texts.save_now(campaign.id, hob);
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{on_disk}Keeps the north gate.\n"),
+                "{writer}: Undo keeps the words"
             );
             // Words typed after the change end its Undo: it refuses and writes nothing.
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -4505,6 +4633,127 @@ mod tests {
         assert!(
             separated.ends_with("Reed's words.") && separated.contains(&new.to_string()),
             "X5: the new identity and the typed words together: {separated}"
+        );
+
+        // Lead re-check of b09391df3, Y1: a text is bound to its note in every disk read of its
+        // draft. The campaign folder's read-only state refuses its save, as `write_note` does.
+        let notes = [
+            "Reed Bay",
+            "Amber Hull",
+            "Coral Gate",
+            "Salt Row",
+            "Tern Point",
+        ]
+        .map(|name| create_entry(&campaign, name, "npc").unwrap());
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = |id: Uuid| &index.items[index.position(id).unwrap()];
+        let file = |id: Uuid| campaign.path.join(&item(id).entry.path);
+        let stranger = |name: &str| {
+            frontmatter(Uuid::new_v4(), name, "npc").unwrap()
+                + &format!("\n# {name}\nA copper bell.\n")
+        };
+        let world = Place::World;
+        let [reed, amber, coral, salt, tern] = notes;
+        let kept = fs::read_to_string(file(reed)).unwrap();
+        texts.view(&campaign, item(reed), world).unwrap();
+        texts.edited(campaign.id, reed, world, "A note from the shore.");
+        let open = fs::metadata(&campaign.path).unwrap().permissions();
+        let mut locked = open.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&campaign.path, locked).unwrap();
+        texts.save_now(campaign.id, reed);
+        fs::set_permissions(&campaign.path, open).unwrap();
+        assert_eq!(
+            fs::read_to_string(file(reed)).unwrap(),
+            kept,
+            "Y1: read-only root"
+        );
+        // A clean draft does not follow another note's bytes at its path, so typing then
+        // saving writes nothing over that note.
+        texts.view(&campaign, item(amber), world).unwrap();
+        let other = stranger("Brass Hull");
+        fs::write(file(amber), &other).unwrap();
+        texts.poll(std::time::Instant::now());
+        texts.edited(campaign.id, amber, world, "A line meant for Amber Hull.");
+        texts.save_now(campaign.id, amber);
+        assert_eq!(
+            fs::read_to_string(file(amber)).unwrap(),
+            other,
+            "Y1: no follow"
+        );
+        // Unsaved words meet another note at the path: the note is gone from it, and
+        // Overwrite cannot write there.
+        texts.view(&campaign, item(coral), world).unwrap();
+        texts.edited(campaign.id, coral, world, "Saved for the gate.");
+        let other = stranger("Copper Gate");
+        fs::write(file(coral), &other).unwrap();
+        texts.save_now(campaign.id, coral);
+        assert_eq!(
+            texts.view(&campaign, item(coral), world).unwrap().state,
+            TextState::Missing,
+            "Y1: gone from its path"
+        );
+        assert!(texts.overwrite(&campaign, coral).is_err());
+        assert_eq!(
+            fs::read_to_string(file(coral)).unwrap(),
+            other,
+            "Y1: no overwrite"
+        );
+        // Y3: while a text is in conflict, nothing else writes its note. A Status change
+        // refuses with its reason, so no Log line is made from bytes the DM has not seen.
+        let mut reader = Reader {
+            played: Some("[[Northern Watch]]".into()),
+            day: Some(3),
+            ..Default::default()
+        };
+        reader.held.texts = texts.clone();
+        texts.view(&campaign, item(salt), world).unwrap();
+        texts.edited(campaign.id, salt, world, "My tide times.");
+        let outside = fields::patch(
+            &fs::read_to_string(file(salt)).unwrap(),
+            "status",
+            "sheltered".into(),
+        )
+        .unwrap()
+            + "The other map.";
+        fs::write(file(salt), &outside).unwrap();
+        texts.save_now(campaign.id, salt);
+        assert!(matches!(
+            texts.view(&campaign, item(salt), world).unwrap().state,
+            TextState::Conflict { .. }
+        ));
+        assert!(
+            reader
+                .change(&campaign, item(salt), &index, "status", "waiting".into())
+                .is_none()
+        );
+        assert_eq!(
+            fs::read_to_string(file(salt)).unwrap(),
+            outside,
+            "Y3: status refused"
+        );
+        assert_eq!(
+            texts.words(campaign.id, salt).as_deref(),
+            Some("My tide times.")
+        );
+        // A rename made elsewhere during a conflict: the head and the title line are read from
+        // the same bytes, so Overwrite keeps the new title.
+        texts.view(&campaign, item(tern), world).unwrap();
+        texts.edited(campaign.id, tern, world, "My tide times.");
+        let outside = fs::read_to_string(file(tern))
+            .unwrap()
+            .replace("Tern Point", "Tern Sound")
+            + "An outside line.";
+        fs::write(file(tern), &outside).unwrap();
+        texts.save_now(campaign.id, tern);
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let renamed = &index.items[index.position(tern).unwrap()];
+        texts.view(&campaign, renamed, world).unwrap();
+        texts.overwrite(&campaign, tern).unwrap();
+        let after = fs::read_to_string(file(tern)).unwrap();
+        assert!(
+            after.contains("# Tern Sound\nMy tide times."),
+            "Y3: the new title kept: {after}"
         );
     }
 
@@ -4647,6 +4896,42 @@ mod tests {
                 "X2: the words read back"
             );
         }
+        // Y3 ruling: the bytes alone cannot tell a typed `# Twin` first line from a title line
+        // that was there when the note was made, so today's rule stays: a first line that is the
+        // note's name after the front matter is its title line, and the text starts after it.
+        // No byte is lost; the line shows as the title.
+        let fence = format!("{}\n", fence_only(&fs::read_to_string(&twin_path).unwrap()));
+        fs::write(&twin_path, &fence).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(twin).unwrap()];
+        let texts = Reader::default().texts().clone();
+        texts.view(&campaign, item, Place::World).unwrap();
+        texts.edited(campaign.id, twin, Place::World, "# Twin\nMy tide times.");
+        texts.save_now(campaign.id, twin);
+        assert_eq!(
+            fs::read_to_string(&twin_path).unwrap(),
+            format!("{fence}# Twin\nMy tide times."),
+            "Y3: the bytes as typed"
+        );
+        let again = Reader::default().texts().clone();
+        assert_eq!(
+            again
+                .view(&campaign, item, Place::World)
+                .unwrap()
+                .words
+                .as_ref(),
+            "My tide times.",
+            "Y3: the typed name line is the title line"
+        );
+    }
+
+    /// The front matter of a note, with no line break after its closing fence.
+    fn fence_only(file: &str) -> String {
+        crate::session_notes::split_note(file)
+            .unwrap()
+            .0
+            .trim_end_matches('\n')
+            .to_owned()
     }
 
     #[test]

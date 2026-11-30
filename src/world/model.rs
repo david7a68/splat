@@ -200,7 +200,7 @@ impl Reader {
         let read = fs::read_to_string::<std::path::PathBuf>;
         if let Some(ReaderResult::Change(change)) = self.result(Slot::Change)
             && campaign.is_none_or(|campaign| {
-                read(campaign.path.join(&change.path)).ok().as_deref() != Some(&change.after)
+                read(campaign.path.join(&change.path)).ok().as_deref() != Some(change.after())
             })
         {
             self.end(Slot::Change);
@@ -446,7 +446,7 @@ impl Reader {
         stem: &str,
     ) -> Option<Go> {
         let result = (|| {
-            let super::texts::Written { before, after } = self.held.texts.write(
+            let written = self.held.texts.write(
                 campaign,
                 &item.entry.path,
                 Some(item.entry.id),
@@ -462,14 +462,12 @@ impl Reader {
                     ))
                 },
             )?;
-            Ok::<_, String>(Change {
-                campaign: campaign.id,
-                path: item.entry.path.clone(),
-                before,
-                after,
-                word: format!("Name changed to {stem}."),
-                kind: ChangeKind::Name,
-            })
+            written.change(
+                campaign.id,
+                &item.entry.path,
+                format!("Name changed to {stem}."),
+                ChangeKind::Name,
+            )
         })();
         match result {
             Ok(change) => {

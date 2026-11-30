@@ -666,7 +666,7 @@ fn text_conflict(
     let overwrite = act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
         let reader = host.reader(root);
         match reader.texts().overwrite(campaign, id) {
-            Ok(change) => reader.text_overwritten(change),
+            Ok(change) => reader.text_overwritten(campaign.id, id, change),
             Err(error) => reader.text_refused(error),
         }
     });

@@ -361,14 +361,9 @@ impl EditDraft {
                 Err(crate::library::NOTE_CHANGED.as_str().into())
             }
         })?;
-        Ok(Saved::Written(Change {
-            campaign: campaign.id,
-            path: self.path.clone(),
-            before: written.before,
-            after: written.after,
-            word: SAVED.into(),
-            kind: ChangeKind::Edit,
-        }))
+        written
+            .change(campaign.id, &self.path, SAVED.into(), ChangeKind::Edit)
+            .map(Saved::Written)
     }
 
     /// What Overwrite does to each field that differs between the draft and the note on disk.
@@ -2026,10 +2021,11 @@ mod tests {
         );
         assert!(after.contains("\n# Rook\n"));
         assert!(after.ends_with("Owes Nell a favour.\n"));
-        // What it undoes to: the note as it was, with the typed words, which Undo keeps.
+        // What it undoes to: exactly the bytes the write replaced. The typed words it carried
+        // come back unsaved after the Undo (`WriteUndo`), so Undo keeps them.
         assert_eq!(
-            (change.before.as_str(), change.word.as_str()),
-            (format!("{before}\nOwes Nell a favour.\n").as_str(), SAVED)
+            (change.before(), change.word.as_str()),
+            (before.as_str(), SAVED)
         );
         drop(texts);
 
@@ -2044,17 +2040,17 @@ mod tests {
             .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
             .unwrap()
             .change();
-        assert!(kept.after.ends_with("From Obsidian.\n") && kept.after.contains("dead"));
-        assert_eq!(kept.before, outside);
+        assert!(kept.after().ends_with("From Obsidian.\n") && kept.after().contains("dead"));
+        assert_eq!(kept.before(), outside);
         // X1: the file at the path now holds another note with the same values: the form is
         // bound to its note's id, so its Save writes nothing there.
-        let entry = Entry::parse("NPCs/Rook.md", &kept.after).unwrap();
+        let entry = Entry::parse("NPCs/Rook.md", &kept.after()).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
         draft.now.status = "waiting".into();
         let stranger = kept
-            .after
+            .after()
             .replace(&id.to_string(), &Uuid::new_v4().to_string());
-        assert_ne!(stranger, kept.after, "another note's id");
+        assert_ne!(stranger, kept.after(), "another note's id");
         fs::write(&path, &stranger).unwrap();
         assert!(
             draft
@@ -2067,12 +2063,12 @@ mod tests {
             stranger,
             "X1: its bytes kept"
         );
-        fs::write(&path, &kept.after).unwrap();
+        fs::write(&path, &kept.after()).unwrap();
         // A value changed on disk under the draft writes nothing: the DM chooses.
-        let entry = Entry::parse("NPCs/Rook.md", &kept.after).unwrap();
+        let entry = Entry::parse("NPCs/Rook.md", &kept.after()).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
         draft.now.status = "ready".into();
-        fs::write(&path, kept.after.replace("dead", "fled")).unwrap();
+        fs::write(&path, kept.after().replace("dead", "fled")).unwrap();
         assert!(
             draft
                 .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
@@ -2098,7 +2094,7 @@ mod tests {
         change
             .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), change.before);
+        assert_eq!(fs::read_to_string(&path).unwrap(), change.before());
     }
 }
 

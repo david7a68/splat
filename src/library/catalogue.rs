@@ -2632,6 +2632,20 @@ pub fn write_note(
     baseline: Option<&str>,
     text: &str,
 ) -> Result<Entry, String> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the same write, its bytes dropped"
+    )]
+    write_note_bytes(root, relative, baseline, text).map(|(entry, _)| entry)
+}
+
+/// `write_note`, with what the guarded writer did: the one source of a World act's Undo.
+pub fn write_note_bytes(
+    root: &Path,
+    relative: &str,
+    baseline: Option<&str>,
+    text: &str,
+) -> Result<(Entry, crate::note_draft::Wrote), String> {
     use crate::note_draft::{Refusal, write_guarded};
     let entry = Entry::parse(relative, text)?;
     let path = note_path(root, relative)?;
@@ -2641,16 +2655,19 @@ pub fn write_note(
     }
     // The one guarded writer (`note_draft::write_guarded`): the system's words name no file;
     // the DM reads which note and how to recover.
-    write_guarded(&path, baseline, text).map_err(|refusal| match refusal {
-        Refusal::ReadOnly(reason) => reason.to_owned(),
-        Refusal::Changed => NOTE_CHANGED.as_str().to_owned(),
-        Refusal::Exists => "A note with this name already exists. Choose another name.".to_owned(),
-        Refusal::Unreadable(error) => {
-            crate::world::file_fault::FileFault::read(relative, &error).message()
-        }
-        Refusal::Io(error) => crate::world::file_fault::write_error(relative)(error),
-    })?;
-    Ok(entry)
+    write_guarded(Some(root), &path, baseline, text)
+        .map_err(|refusal| match refusal {
+            Refusal::ReadOnly(reason) => reason.to_owned(),
+            Refusal::Changed => NOTE_CHANGED.as_str().to_owned(),
+            Refusal::Exists => {
+                "A note with this name already exists. Choose another name.".to_owned()
+            }
+            Refusal::Unreadable(error) => {
+                crate::world::file_fault::FileFault::read(relative, &error).message()
+            }
+            Refusal::Io(error) => crate::world::file_fault::write_error(relative)(error),
+        })
+        .map(|wrote| (entry, wrote))
 }
 
 /// A note that the folder reading reported a problem with. A file the system will not read keeps

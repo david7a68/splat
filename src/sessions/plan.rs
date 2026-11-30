@@ -2108,6 +2108,24 @@ impl Sessions {
     /// live ends for good (reopening a view never brings it back), unless its Undo was refused:
     /// that answer stays, with its Undo waiting, until its own events end it (the refused
     /// attempt's life is not its Undo's). A quiet frame compares no words.
+    /// The open draft was just saved: a plan line of its note whose own save failed is written
+    /// now, and its Undo is made from what this save's writer did (`NoteUndo::follow_save`),
+    /// before the draft can be dropped. Call it at the save.
+    pub(super) fn plan_lines_follow_save(&mut self) {
+        let Some(draft) = self.draft.as_ref() else {
+            return;
+        };
+        if self.travel.planned.is_empty() || draft.unsaved() {
+            return;
+        }
+        self.travel.planned.source_changed(|planned| {
+            if planned.path == draft.path && !planned.undo.written() {
+                planned.undo.follow_save(draft);
+            }
+            true
+        });
+    }
+
     pub(super) fn follow_plan_line(&mut self) {
         self.reconcile_plan_owners();
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);

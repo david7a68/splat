@@ -22,7 +22,7 @@
 //!   notes saved since the last reload wait until the DM leaves them (`Texts::poll`).
 use super::Change;
 use crate::lookup::Item;
-use crate::note_draft::{DraftState, FileDraft, NoteFile, Refused};
+use crate::note_draft::{DraftState, FileDraft, NoteFile, Refusal, Refused, WriteUndo};
 use crate::persistence::Campaign;
 use std::cell::RefCell;
 use std::path::Path;
@@ -69,8 +69,13 @@ pub struct WorldFile {
 }
 
 impl NoteFile for WorldFile {
+    /// The title line is the one that names the note in THESE bytes' front matter
+    /// (`splat_name`), never a name from the index or an older read: a rename made elsewhere
+    /// splits by its own name.
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
-        super::edit::split_text(text, &self.name)
+        let name = splat::content::Entry::parse("note.md", text)
+            .map_or_else(|_| self.name.clone(), |entry| entry.name);
+        super::edit::split_text(text, &name)
     }
 
     fn note_id(&self, _: &Path, text: &str) -> Option<Uuid> {
@@ -140,7 +145,9 @@ impl Text {
         let file = WorldFile {
             name: item.entry.name.clone(),
         };
-        let draft = FileDraft::of_text(&campaign.path.join(&item.entry.path), file, text);
+        let mut draft = FileDraft::of_text(&campaign.path.join(&item.entry.path), file, text);
+        // The campaign folder's read-only state refuses a save, as `write_note`'s does.
+        draft.root = Some(campaign.path.clone());
         Ok(Self {
             draft,
             campaign: campaign.id,
@@ -185,7 +192,8 @@ impl Text {
         if self.draft.state != DraftState::Missing {
             return;
         }
-        match std::fs::read_to_string(&self.draft.path).ok() {
+        // Only this note's bytes: another note at the path is not this note come back.
+        match self.draft.read_own() {
             None => {}
             Some(bytes) if Some(&bytes) == self.draft.baseline.as_ref() => {
                 self.draft.state = DraftState::Unsaved;
@@ -241,8 +249,14 @@ impl Text {
             return Ok(Written {
                 before: whole.clone(),
                 after: whole,
+                undo: None,
             });
         }
+        // Unsaved words the act carries come back as unsaved words after its Undo.
+        let typed = self
+            .draft
+            .unsaved()
+            .then(|| self.draft.body.as_str().to_owned());
         // A rename changes the title line: the head ends where the new name says.
         let name = splat::content::Entry::parse(&self.relative, &after)
             .map_or_else(|_| self.draft.file.name.clone(), |entry| entry.name);
@@ -263,9 +277,11 @@ impl Text {
         self.draft.save();
         if self.draft.state == DraftState::Saved {
             self.dropped = None;
+            let wrote = self.draft.last_write().ok_or(CHOOSE_FIRST)?;
             return Ok(Written {
                 before: self.draft.file.join(&before_head, act.before()),
-                after: self.draft.text(),
+                after: wrote.written().to_owned(),
+                undo: WriteUndo::of(wrote, typed),
             });
         }
         let failed = match &self.draft.state {
@@ -302,18 +318,38 @@ impl Discarded {
     }
 }
 
-/// What a write did: the whole file before and after (equal when the act changed nothing). An
-/// act's result and its Undo are built from it.
+/// What a write did: the whole text the act was made from and the file it left (equal when the
+/// act changed nothing), and the Undo made from what the guarded writer did (`None` when nothing
+/// was written).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     pub before: String,
     pub after: String,
+    pub undo: Option<WriteUndo>,
 }
 
 impl Written {
     /// The act changed the file.
     pub fn changed(&self) -> bool {
         self.before != self.after
+    }
+
+    /// The act's result and Undo. Its bytes are the writer's, so an act that wrote nothing has
+    /// none.
+    pub(crate) fn change(
+        self,
+        campaign: Uuid,
+        path: &str,
+        word: String,
+        kind: super::ChangeKind,
+    ) -> Result<super::Change, String> {
+        Ok(super::Change {
+            campaign,
+            path: path.to_owned(),
+            undo: self.undo.ok_or("Nothing changed.")?,
+            word,
+            kind,
+        })
     }
 }
 
@@ -589,12 +625,17 @@ impl Texts {
         match &text.draft.state {
             DraftState::Saved => {
                 text.stale = true;
-                let after = text.draft.text();
+                // The Undo is what the writer did: the shown bytes it replaced, the bytes it wrote.
+                let undo = text
+                    .draft
+                    .last_write()
+                    .filter(|wrote| wrote.replaced() == Some(before.as_str()))
+                    .and_then(|wrote| WriteUndo::of(wrote, None))
+                    .ok_or(CHANGED_AGAIN)?;
                 Ok(Change {
                     campaign: campaign.id,
                     path: text.relative.clone(),
-                    before,
-                    after,
+                    undo,
                     word: super::edit::SAVED.into(),
                     kind: super::ChangeKind::Edit,
                 })
@@ -745,12 +786,43 @@ impl Texts {
         Some(Discarded(Box::new(store.texts.remove(at))))
     }
 
-    /// `Undo discard`: the draft comes back as it was, unless the note has a draft again.
-    pub fn restore(&self, discarded: Discarded) {
+    /// Whether `Undo discard` of `discarded` can be made now: refused, with its reason, while
+    /// the note has a draft with words of its own (they are never dropped for the old ones).
+    pub fn can_restore(&self, discarded: &Discarded) -> Result<(), String> {
+        let mut store = self.store.borrow_mut();
+        match store.find(discarded.0.campaign, discarded.0.id) {
+            Some(text) if text.draft.unsaved() => Err(format!(
+                "{} has unsaved words now. Save or discard them first.",
+                discarded.0.draft.file.name
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// `Undo discard`: the draft comes back. Over a clean draft of the note (it was shown
+    /// again), the discarded words come in as unsaved words; over a draft with words of its own,
+    /// nothing changes and the discard comes back with the reason.
+    pub fn restore(&self, discarded: Discarded) -> Result<(), (Discarded, String)> {
         let mut store = self.store.borrow_mut();
         let Discarded(text) = discarded;
-        if store.find(text.campaign, text.id).is_none() {
-            store.texts.push(*text);
+        match store.find(text.campaign, text.id) {
+            None => {
+                store.texts.push(*text);
+                Ok(())
+            }
+            Some(open) if !open.draft.unsaved() => {
+                let words = text.draft.body.as_str().to_owned();
+                let _ = open.draft.body.own_words(words, None);
+                open.draft.edited();
+                Ok(())
+            }
+            Some(_) => {
+                let reason = format!(
+                    "{} has unsaved words now. Save or discard them first.",
+                    text.draft.file.name
+                );
+                Err((Discarded(text), reason))
+            }
         }
     }
 
@@ -777,6 +849,14 @@ impl Texts {
     ) -> Result<Written, String> {
         let other = || format!("{relative} now holds another note. Nothing was written.");
         let mut store = self.store.borrow_mut();
+        // While the note's text is in conflict, nothing else writes the note: the DM chooses
+        // first, so no act is made from bytes the DM has not seen.
+        if store
+            .at_path(campaign.id, relative)
+            .is_some_and(|text| text.draft.state == DraftState::Conflict)
+        {
+            return Err(CHOOSE_FIRST.to_owned());
+        }
         if let Some(text) = store.writing_at(campaign.id, relative) {
             if note.is_some_and(|note| note != text.id) {
                 return Err(other());
@@ -791,8 +871,11 @@ impl Texts {
             return Err(other());
         }
         let after = patch(&before)?;
+        let mut undo = None;
         if after != before {
-            crate::library::write_note(&campaign.path, relative, Some(&before), &after)?;
+            let (_, wrote) =
+                crate::library::write_note_bytes(&campaign.path, relative, Some(&before), &after)?;
+            undo = WriteUndo::of(&wrote, None);
             // A draft with no unsaved words takes the file's new words (`NoteBody::loaded`); one
             // in conflict shows the new bytes.
             if let Some(text) = self.store.borrow_mut().at_path(campaign.id, relative) {
@@ -802,7 +885,58 @@ impl Texts {
                 }
             }
         }
-        Ok(Written { before, after })
+        Ok(Written {
+            before,
+            after,
+            undo,
+        })
+    }
+
+    /// The one World Undo of a write (`Change::undo`): with the note's draft through
+    /// `FileDraft::undo_write`, else `WriteUndo::write_back`. Either way only while the file
+    /// holds exactly the bytes the write left, and the file gets back exactly the bytes it
+    /// replaced. A note whose text is in conflict, or holds unsaved words, refuses.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the one World Undo: a note with no draft"
+    )]
+    pub fn undo_write(
+        &self,
+        campaign: &Campaign,
+        relative: &str,
+        undo: &WriteUndo,
+    ) -> Result<(), String> {
+        let mut store = self.store.borrow_mut();
+        if let Some(text) = store.at_path(campaign.id, relative) {
+            if text.draft.state == DraftState::Conflict {
+                return Err(CHOOSE_FIRST.to_owned());
+            }
+            // The Undo is an act's write: the note's typing history ends here, and nothing
+            // keeps an Undo of the Undo.
+            let _undone = text
+                .draft
+                .undo_write(undo)
+                .map_err(|refused| refused.words().to_owned())?;
+            text.stale = true;
+            return match &text.draft.state {
+                DraftState::Failed(words) => Err(words.clone()),
+                _ => Ok(()),
+            };
+        }
+        drop(store);
+        let path = crate::library::note_path(&campaign.path, relative)?;
+        undo.write_back(Some(&campaign.path), &path)
+            .map(|_| ())
+            .map_err(|refusal| match refusal {
+                Refusal::ReadOnly(reason) => reason.to_owned(),
+                Refusal::Changed | Refusal::Exists => {
+                    crate::library::NOTE_CHANGED.as_str().to_owned()
+                }
+                Refusal::Unreadable(error) => {
+                    super::file_fault::FileFault::read(relative, &error).message()
+                }
+                Refusal::Io(error) => super::file_fault::write_error(relative)(error),
+            })
     }
 
     /// The whole text Splat holds for the note at `relative`: its draft's (the file's head and
@@ -864,8 +998,8 @@ mod tests {
     use proptest::prelude::*;
 
     /// A world entry's head as a DM's or a sync tool's file can end: the front matter, maybe a
-    /// title line, blank lines or none, a last line break or none.
-    fn head() -> impl Strategy<Value = (String, Uuid)> {
+    /// title line, blank lines or none, a last line break or none. The flag: it has a title.
+    fn head() -> impl Strategy<Value = (String, Uuid, bool)> {
         (
             any::<bool>(),
             0..3_usize,
@@ -887,26 +1021,61 @@ mod tests {
                 if crlf {
                     head = head.replace('\n', "\r\n");
                 }
-                (head, id)
+                (head, id, title)
             })
     }
 
-    /// Words as the editor holds them: they start with a word (a line break or a `#` line at
-    /// the start would be the head's), with `\n` endings.
+    /// Words as the DM can type them, with `\n` endings: they may start with blank lines, with a
+    /// heading that is the note's name (in any case) or another one, with `---` or a bare `#`.
     fn text() -> impl Strategy<Value = String> {
-        "([A-Za-z][A-Za-z .]{0,12}(\n[A-Za-z .-]{0,12}){0,3}\n?)?"
+        (
+            prop::sample::select(vec![
+                "",
+                "\n",
+                "\n\n",
+                "# Ash Cove\n",
+                "# ash cove\n",
+                "\n# Ash Cove\n",
+                "# Other Name\n",
+                "## Ash Cove\n",
+                "---\n",
+                "#\n",
+                "# \n",
+            ]),
+            "([A-Za-z][A-Za-z .]{0,12}(\n[A-Za-z .-]{0,12}){0,3}\n?)?",
+        )
+            .prop_map(|(start, words)| format!("{start}{words}"))
+    }
+
+    /// What `split` gives back of typed `words` (Y3 ruling: the bytes alone cannot tell a typed
+    /// title from one that was there): blank lines at the start are the head's, and so is a
+    /// first line that is the note's name when the head has no title line yet.
+    fn read_back(words: &str, titled: bool) -> &str {
+        let rest = words.trim_start_matches('\n');
+        let end = rest.find('\n').map_or(rest.len(), |at| at + 1);
+        let name = rest[..end]
+            .trim_end()
+            .strip_prefix("# ")
+            .is_some_and(|title| title.trim().eq_ignore_ascii_case("Ash Cove"));
+        if !titled && name {
+            rest[end..].trim_start_matches('\n')
+        } else {
+            rest
+        }
     }
 
     proptest! {
-        /// X2: the file kind's one `join` keeps the head's bytes as a whole prefix, `split` of
-        /// the result gives the words back, and the result still parses as the same entry.
+        /// X2: the file kind's one `join` keeps the head's bytes as a whole prefix and the words'
+        /// as a whole suffix, `split` of the result gives the words back by the title rule
+        /// (`read_back`), and the result still parses as the same entry.
         #[test]
-        fn join_keeps_the_head_and_split_gives_the_words_back((head, id) in head(), words in text()) {
+        fn join_keeps_the_head_and_split_gives_the_words_back((head, id, titled) in head(), words in text()) {
             let file = WorldFile { name: "Ash Cove".into() };
             let joined = file.join(&head, &words);
             prop_assert!(joined.starts_with(&head), "the head’s bytes: {joined:?}");
+            prop_assert!(joined.ends_with(&words), "the words’ bytes: {joined:?}");
             let (_, back) = file.split(&joined).expect("a world entry’s head");
-            prop_assert_eq!(back.replace("\r\n", "\n"), words.clone(), "the words: {:?}", joined);
+            prop_assert_eq!(back.replace("\r\n", "\n"), read_back(&words, titled), "the words: {:?}", joined);
             let entry = splat::content::Entry::parse("NPCs/Ash Cove.md", &joined)
                 .map_err(|error| TestCaseError::fail(format!("{error}: {joined:?}")))?;
             prop_assert_eq!(entry.id, id);
