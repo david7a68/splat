@@ -225,6 +225,17 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     // The caller's window moves to the note's start: the selection does not move.
     view.set_window(0);
     assert_eq!(view.selection().unwrap().head.get(), caret);
+    let mut blank = NoteModel::new("Old plan.\n\n## New\n");
+    for start in [10, blank.source().len(), 0] {
+        blank.set_window(start);
+        blank.set_selection(blank.select(0..usize::MAX, true));
+        assert_eq!(
+            blank.selection().unwrap().range(),
+            start..blank.source().len()
+        );
+        assert_eq!(blank.seat().unwrap().start().get(), start);
+        assert!(!blank.widen(super::super::Toward::Start));
+    }
 }
 
 /// A paste with line endings that reached the draft's own write: the selection it states moves
@@ -302,5 +313,67 @@ proptest! {
         prop_assert_eq!(applied.carried, moved_on);
         prop_assert_eq!(&followed.words, &carried.words);
         prop_assert!(carried.versions.replays(&carried.words));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 400,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// D1: an edit that reaches the draft late (its view's words are of an older revision) is
+    /// never dropped: whatever the writes between its base and its arrival (the DM's edits from
+    /// another view, own writes, acts and loads, Undo and Redo, more than the log keeps), its new
+    /// text is in the words afterwards exactly once, and the history replays to the words.
+    #[test]
+    fn a_late_edit_lands_exactly_once(
+        source in "[a-z \n]{0,30}",
+        place in (any::<usize>(), any::<usize>()),
+        writes in prop::collection::vec(write(), 0..80),
+    ) {
+        const MARK: &str = "⟦late⟧";
+        let mut doc = Doc::new(&source);
+        let base = doc.versions.revision();
+        let (a, b) = (floor(&doc.words, place.0), floor(&doc.words, place.1));
+        let (a, b) = (a.min(b), a.max(b));
+        let caret = Selection::of(a..a, false);
+        let late = Edit::Replace {
+            range: a..b,
+            text: MARK.to_owned(),
+            before: caret,
+            after: Selection::of(a + MARK.len()..a + MARK.len(), false),
+            joining: Joining::Continues,
+        };
+        for write in writes {
+            match write {
+                Write::Type(at, words) => edit_view(&mut doc, at, &words, false),
+                Write::Delete(at) => edit_view(&mut doc, at, "", true),
+                Write::Move(_) => {}
+                Write::Own(at, words, caret) => {
+                    let at = floor(&doc.words, at);
+                    let new = format!("{}{words}{}", &doc.words[..at], &doc.words[at..]);
+                    let end = at + words.len();
+                    doc.own(&new, caret.then_some((end..end, false)));
+                }
+                Write::Reset(at) => {
+                    let at = floor(&doc.words, at);
+                    let new = doc.words[..at].to_owned();
+                    doc.reset(&new);
+                }
+                Write::Undo => {
+                    doc.undo();
+                }
+                Write::Redo => {
+                    doc.redo();
+                }
+            }
+        }
+        let moved_on = base != doc.versions.revision();
+        let applied = doc.versions.edit(&mut doc.words, base, late);
+        prop_assert_eq!(applied.carried, moved_on);
+        prop_assert_eq!(doc.words.matches(MARK).count(), 1, "in {:?}", doc.words);
+        prop_assert!(doc.versions.replays(&doc.words));
     }
 }

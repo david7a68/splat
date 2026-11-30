@@ -91,6 +91,8 @@ pub struct Markdown {
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
     hole: Option<Hole>,
+    /// Blocks whose source starts before this byte are not drawn (`start`).
+    start: usize,
     written: bool,
     probe: Option<SourceProbe>,
     jump: Option<ScrollHandle>,
@@ -217,6 +219,7 @@ impl Markdown {
             on_press_source: None,
             on_task_press: None,
             hole: None,
+            start: 0,
             written: false,
             probe: None,
             jump: None,
@@ -310,6 +313,15 @@ impl Markdown {
             range,
             element: element.into_any_element(),
         });
+        self
+    }
+
+    /// Draw the document from source byte `at` on: the blocks whose source starts before it are
+    /// not drawn (a quote that holds drawn blocks still draws its bar). The parse, the link
+    /// definitions and every source byte the Reader gives or takes stay the whole source's, and
+    /// a moved start prepares nothing again (the note editor's window).
+    pub fn start(mut self, at: usize) -> Self {
+        self.start = at;
         self
     }
 
@@ -537,7 +549,40 @@ impl RenderOnce for Markdown {
                 .map(|hole| source::control(hole, presses.as_ref()));
             (Some(hole.range), Some(element.into_any_element()))
         });
+        // The blocks before the start: not drawn, except the start of a quote still open there.
+        let skipped: Vec<bool> = if self.start == 0 {
+            Vec::new()
+        } else {
+            let quote = |block: &Block| matches!(block, Block::QuoteStart | Block::QuoteEnd);
+            let first = (0..blocks.len())
+                .find(|&at| {
+                    !quote(&blocks[at])
+                        && draw
+                            .source_of(at)
+                            .is_some_and(|block| block.range.start.0 >= self.start)
+                })
+                .unwrap_or(blocks.len());
+            let mut skipped = vec![false; blocks.len()];
+            let mut open = Vec::new();
+            for (at, block) in blocks.iter().enumerate().take(first) {
+                match block {
+                    Block::QuoteStart => open.push(at),
+                    Block::QuoteEnd => {
+                        open.pop();
+                    }
+                    _ => {}
+                }
+                skipped[at] = true;
+            }
+            for at in open {
+                skipped[at] = false;
+            }
+            skipped
+        };
         for (at, block) in blocks.iter().enumerate() {
+            if skipped.get(at).copied().unwrap_or(false) {
+                continue;
+            }
             let source = draw.source_of(at);
             let start = source
                 .filter(|_| !matches!(block, Block::QuoteStart | Block::QuoteEnd))

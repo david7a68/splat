@@ -1638,21 +1638,35 @@ impl Sessions {
                     return;
                 };
                 let written = done.written.clone();
-                // The file as the Add left it: its exact bytes from before come back. Splat's own
-                // later write (another fight's rewards): this block alone leaves, through the act
-                // path. Any other change since (an outside edit, even of line endings only): the
-                // Undo refuses, and no byte changes.
-                let result = if done.undo.holds_file() {
+                let mut follower = None;
+                // The Undo runs only while every write of the file since the Add was another
+                // recorded act of this draft (`NoteUndo::chain_holds`): any other write (saved
+                // typing, a reload of outside bytes, Overwrite) ends it, and it refuses with no
+                // byte changed. The file as the Add left it: its exact bytes from before come
+                // back. After another act (another fight's rewards): this block alone leaves,
+                // with exactly the bytes its write added, through the act path.
+                let result = if !done.undo.chain_holds(draft) {
+                    Err(ActFault::LineChanged)
+                } else if done.undo.holds_file() {
                     done.undo.clone().undo(draft).map(|()| done.undo.clone())
-                } else if draft.file_unchanged() {
+                } else {
                     draft.apply(note, Apply::Now, |text| {
+                        follower = crate::sessions::rewards_follower(text, &written);
                         crate::sessions::remove_rewards(text, &written)
                     })
-                } else {
-                    Err(ActFault::LineChanged)
                 };
                 if matches!(result, Ok(_) | Err(ActFault::NotSaved(..))) {
                     rewards.done.remove(&(note, event.clone()));
+                    // The lead this block left before the next act's block is that act's now.
+                    if let Some(id) = follower
+                        && let Some(next) = rewards
+                            .done
+                            .iter_mut()
+                            .find(|((at, _), next)| *at == note && next.written.id == id)
+                            .map(|(_, next)| next)
+                    {
+                        next.written.inherit(&written);
+                    }
                 }
                 (event, result.map(drop))
             }
@@ -5412,30 +5426,83 @@ mod tests {
         let before_probe = read();
         let original = before_probe.trim_end_matches('\n').replace('\n', "\r\n");
         let mut failures = Vec::new();
-        for external_change in [false, true] {
-            fs::write(&note.path, &original).unwrap();
+        // Each case: the file before the act, an act (two for `typed`), then a change or none,
+        // then Undo. Only an unbroken chain of acts lets Undo change a byte.
+        for (external_change, followed, typed) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (false, false, true),
+        ] {
+            fs::write(&note.path, if followed { &before_probe } else { &original }).unwrap();
             page.do_rewards_act(
                 (RewardsAct::Add(a.clone(), bridge.id), None),
                 &mut book,
                 &plan,
             );
+            if typed {
+                page.do_rewards_act(
+                    (RewardsAct::Add(b.clone(), shrine.id), None),
+                    &mut book,
+                    &plan,
+                );
+            }
             let settings = crate::processing::settings::ProcessingSettings::default();
-            let undo = page
-                .gv_plan_footer(&settings, &mut book, &plan, None, false)
-                .iter()
-                .find(|line| line.words.contains("Rewards for “Bridge”"))
-                .and_then(crate::design::outcome::plain::PlainLine::press_undo)
-                .unwrap();
-            let expected = if external_change {
-                let synced = read().replace('\n', "\r\n");
+            let footer = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
+            let undo_of = |words: &str| {
+                footer
+                    .iter()
+                    .find(|line| line.words.contains(words))
+                    .and_then(crate::design::outcome::plain::PlainLine::press_undo)
+                    .unwrap()
+            };
+            let undo = undo_of("Rewards for “Bridge”");
+            let undo_b = typed.then(|| undo_of("Rewards for “Shrine”"));
+            let expected = if typed {
+                // A letter the DM types, saved: the file changed by another writer since both
+                // acts, so both Undos refuse and no byte changes.
+                let draft = page.draft.as_mut().unwrap();
+                draft.body.own(|body| body.push_str("Q"));
+                draft.edited();
+                draft.save();
+                read()
+            } else if external_change {
+                let synced = if followed {
+                    read().replace(
+                        "## What happened",
+                        "The gate stayed shut.\n\n## What happened",
+                    )
+                } else {
+                    read().replace('\n', "\r\n")
+                };
                 fs::write(&note.path, &synced).unwrap();
+                if followed {
+                    page.draft.as_mut().unwrap().follow_disk();
+                }
                 synced
             } else {
                 original.clone()
             };
             page.gv_plan_press(undo, &mut book, &plan);
+            if let Some(undo_b) = undo_b {
+                page.gv_plan_press(undo_b, &mut book, &plan);
+                let footer = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
+                assert!(
+                    footer
+                        .iter()
+                        .any(|line| line.words.contains(ActFault::LineChanged.words())),
+                    "a refused Undo says why: {:?}",
+                    footer.iter().map(|line| &line.words).collect::<Vec<_>>()
+                );
+            }
             if read() != expected {
-                failures.push(external_change);
+                failures.push((external_change, followed, typed));
+            }
+            if typed {
+                // Back to the file before the acts, for the steps below.
+                fs::write(&note.path, &before_probe).unwrap();
+                page.draft.as_mut().unwrap().follow_disk();
+                page.rewards.done.clear();
             }
         }
         assert!(

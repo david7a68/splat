@@ -8,8 +8,8 @@
 //! edits to the end of the event (`defer_flush`), since the caller is busy then. The editor's
 //! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
-use super::super::markdown::DrawnRow;
-use super::{NoteHandle, NoteProbe, NoteRead, OnEdit, OnStep, Shown};
+use super::super::markdown::{DrawnRow, SourceProbe};
+use super::{NoteHandle, NoteRead, OnEdit, OnStep};
 use crate::gui::theme::{Type, colors};
 use gpui::{
     Action, App, AppContext as _, Context, Div, Entity, EntityInputHandler as _, FocusHandle,
@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_component::input::{self as library, InputEvent, TextareaState};
 use note::Note;
-use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
+use splat_content_ui::note_editor::history::{self, BodyRevision, LoadId, Snapshot};
 use splat_content_ui::note_editor::{
     BlockKind, Follow, NoteByte, NoteModel, Seat, SeatByte, Selection, Stamped, Toward,
     floor_boundary, slice,
@@ -160,14 +160,14 @@ pub(super) struct Frame {
     pub ty: Type,
     /// The bytes of the note the hole in the drawn blocks takes.
     pub hole: Option<Range<usize>>,
-    /// The drawn words (the note from the window's start on), and where they start.
+    /// The whole note's words, and the window's start: the Reader draws from there on.
     pub words: SharedString,
-    pub shown: Shown,
+    pub start: usize,
     pub rules: std::rc::Rc<Vec<usize>>,
     pub press: Entity<LinkPress>,
     pub scroll: ScrollHandle,
     pub focus: FocusHandle,
-    pub probe: NoteProbe,
+    pub probe: SourceProbe,
     pub reveal: bool,
     pub watching: bool,
 }
@@ -182,6 +182,9 @@ pub struct NoteState {
     /// The draft's revision the model's words are a copy of: `None` before the first snapshot
     /// and after a refused edit (the next snapshot is taken whole).
     cache: Option<BodyRevision>,
+    /// The load whose window the model took (`frame`): the caller's window is taken once per
+    /// load; after it, the model moves the window with the words.
+    window_load: Option<LoadId>,
     /// The DM's edits go to the draft here (`NoteEditor::on_edit`).
     on_edit: Option<OnEdit>,
     /// Ctrl+Z and Ctrl+Y go to the draft here (`NoteEditor::on_step`).
@@ -197,14 +200,11 @@ pub struct NoteState {
     inputs: u64,
     /// The links' routing (`NoteEditor::on_note_link`, `document`).
     links: Links,
-    /// The drawn words (`Shown::words`), made again only when the words or the window change:
-    /// the model's revision and the window they were made at.
-    drawn_words: Option<(splat_content_ui::note_editor::Revision, Shown, SharedString)>,
     /// What the frame on screen was painted for: the words (the stamp), the seat and the
     /// selection. The probe and the text area's drawn caret answer for it only (`Painted`).
     painted: Option<Stamped<Painted>>,
     /// The drawn blocks' byte of the note at a point (`Markdown::source_probe`).
-    probe: NoteProbe,
+    probe: SourceProbe,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -245,6 +245,7 @@ impl NoteState {
             focus,
             press: cx.new(|_| LinkPress::default()),
             cache: None,
+            window_load: None,
             on_edit: None,
             on_step: None,
             flush_waits: false,
@@ -252,9 +253,8 @@ impl NoteState {
             goal: None,
             inputs: 0,
             links: Links::default(),
-            drawn_words: None,
             painted: None,
-            probe: NoteProbe::default(),
+            probe: SourceProbe::default(),
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -348,9 +348,11 @@ impl NoteState {
         self.on_step = on_step;
         self.links = links;
         self.follow(snapshot, window, cx);
-        // The caller's window, once the words are the draft's: a selection above it is clipped.
-        let model = self.note.read();
-        if model.window_for(start) != model.window() {
+        // The caller's window, once per load and once the model holds that load's words: a
+        // selection above it is clipped. After it the window is the model's, which moves it
+        // with the words; no later frame sets it.
+        if self.window_load != Some(snapshot.load) && self.cache == Some(snapshot.revision) {
+            self.window_load = Some(snapshot.load);
             self.note
                 .program(window, cx, |model| model.set_window(start));
         }
@@ -369,23 +371,14 @@ impl NoteState {
                 range
             }
         });
-        let shown = Shown::of(model);
-        let revision = model.revision();
-        let words = match &self.drawn_words {
-            Some((made, at, words)) if *made == revision && *at == shown => words.clone(),
-            _ => {
-                let words = shown.words(&self.note.words());
-                self.drawn_words = Some((revision, shown, words.clone()));
-                words
-            }
-        };
+        let start = model.window().get();
         Frame {
             input: self.note.input().clone(),
             focused: self.owns_keys(window, cx),
             ty: self.seat_type(),
             hole,
-            words,
-            shown,
+            words: self.note.words(),
+            start,
             rules: self.note.rules(),
             press: self.press.clone(),
             scroll: self.scroll.clone(),
@@ -784,7 +777,7 @@ impl NoteState {
 
     /// Up or Down, with Shift or not: Splat moves the caret, the text area never does. The
     /// target is the stop nearest the run's x on the row above or below: inside the open block,
-    /// the text area's row there; past its edge, the drawn row beside it (`NoteProbe::
+    /// the text area's row there; past its edge, the drawn row beside it (`SourceProbe::
     /// row_beside`); past the note's edge, the caret stays and the run keeps its x (Shift: the
     /// note's start or end).
     /// The run keeps one x from its first key. The move is made in this event, in one step,
@@ -1407,6 +1400,11 @@ impl NoteHandle {
     /// revision they are a copy of.
     pub fn read(&self, cx: &App) -> NoteRead {
         self.0.read(cx).read()
+    }
+
+    /// Where the editor's window on the note starts, a byte of the whole note.
+    pub fn window(&self, cx: &App) -> usize {
+        self.0.read(cx).note.read().window().get()
     }
 
     /// The caret, as a byte of the words shown (0 at rest).

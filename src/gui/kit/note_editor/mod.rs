@@ -13,10 +13,10 @@
 //! ```
 //!
 //! The editor's model always holds the whole note, and keeps its selection, seat and kept
-//! values in bytes of the whole note (`NoteByte`). A window (`NoteEditor::window`) only says
-//! where the shown part starts: the Reader draws from there on, and no selection reaches above
-//! it. The one conversion to bytes of what is drawn is `Shown`, where the editor hands words to
-//! the Reader (`document`) and reads the Reader's probe (`NoteProbe`).
+//! values in bytes of the whole note (`NoteByte`). A window only says where the shown part
+//! starts: the Reader parses the whole note and draws from there on (`Markdown::start`), and no
+//! selection reaches above it. One coordinate system from the draft to the Reader: nothing
+//! converts bytes.
 //!
 //! The caller's draft owns the note's words, their revision and their one typing history
 //! (`splat_content_ui::note_editor::history`). The editor's model keeps the words only as a cache
@@ -46,7 +46,7 @@
 //! caret, `focus` or Tab opens it; it never goes back to rest, so the seat stays open while
 //! the keyboard is elsewhere.
 use super::field::{self, LinkPress, Links};
-use super::markdown::{DrawnRow, Markdown, SourceProbe};
+use super::markdown::{Markdown, SourceProbe};
 use super::{button::element_name, target};
 use crate::gui::theme::{Type, TypeExt, colors};
 use gpui::{
@@ -61,7 +61,6 @@ use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapsh
 use splat_content_ui::note_editor::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Stamped, Toward, floor_boundary, slice,
 };
-use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -77,89 +76,6 @@ pub(crate) use moves::SET_VALUES;
 type OnEdit = Rc<dyn Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer>>;
 /// Ctrl+Z (`true`) or Ctrl+Y: the draft's step, and the note after it (`None`: no step).
 type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App) -> Option<Snapshot>>;
-
-/// The part of the note the Reader draws: the note's bytes from `start` on (the window's start).
-/// The one conversion between a byte of the note and a byte of what is drawn: only `document`
-/// (the words, the hole and the Reader's presses) and `NoteProbe` use it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Shown {
-    start: usize,
-}
-
-impl Shown {
-    pub(super) fn of(model: &NoteModel) -> Self {
-        Self {
-            start: model.window().get(),
-        }
-    }
-
-    /// Byte `at` of what is drawn, as a byte of the note.
-    fn note(self, at: usize) -> usize {
-        at + self.start
-    }
-
-    /// The note's bytes `range` as bytes of what is drawn (nothing above the window is drawn).
-    fn drawn(self, range: Range<usize>) -> Range<usize> {
-        range.start.saturating_sub(self.start)..range.end.saturating_sub(self.start)
-    }
-
-    /// The words the Reader draws: the note's from the window's start on.
-    pub(super) fn words(self, note: &SharedString) -> SharedString {
-        if self.start == 0 {
-            note.clone()
-        } else {
-            SharedString::from(slice(note, self.start..note.len()).to_owned())
-        }
-    }
-}
-
-/// The Reader's probe (`SourceProbe`) in bytes of the note: it answers for the layout `document`
-/// last handed it, with that layout's window.
-#[derive(Clone, Default)]
-pub(super) struct NoteProbe {
-    probe: SourceProbe,
-    shown: Rc<Cell<Shown>>,
-}
-
-impl NoteProbe {
-    /// The drawn row next to `edge`, below it with `down`, of the blocks outside `skip` (the
-    /// open block's bytes of the note), its stops in bytes of the note.
-    pub(super) fn row_beside(
-        &self,
-        edge: Pixels,
-        down: bool,
-        skip: Range<usize>,
-    ) -> Option<DrawnRow> {
-        let shown = self.shown.get();
-        self.probe
-            .row_beside(edge, down, shown.drawn(skip))
-            .map(|row| Self::of_note(shown, row))
-    }
-
-    /// Every drawn row, top to bottom, its stops in bytes of the note.
-    pub(super) fn rows(&self) -> Vec<DrawnRow> {
-        let shown = self.shown.get();
-        self.probe
-            .rows()
-            .into_iter()
-            .map(|row| Self::of_note(shown, row))
-            .collect()
-    }
-
-    /// Where the caret at byte `at` of the note is drawn.
-    #[cfg(test)]
-    pub(super) fn point(&self, at: usize) -> Option<Point<Pixels>> {
-        let shown = self.shown.get();
-        self.probe.point(shown.drawn(at..at).start)
-    }
-
-    fn of_note(shown: Shown, mut row: DrawnRow) -> DrawnRow {
-        for stop in &mut row.stops {
-            stop.0 = shown.note(stop.0);
-        }
-        row
-    }
-}
 
 /// The draft's answer to the DM's edit: what it did (`None`: no draft; the editor takes the note
 /// whole), and the note now (it may have moved further: an own write after the edit).
@@ -317,7 +233,7 @@ impl RenderOnce for NoteEditor {
             ty,
             hole: seat,
             words,
-            shown,
+            start: window_start,
             rules,
             press,
             scroll,
@@ -392,7 +308,7 @@ impl RenderOnce for NoteEditor {
         } else {
             document(
                 &self.id,
-                (words, shown),
+                (words, window_start),
                 seat,
                 area,
                 &self.links,
@@ -515,38 +431,38 @@ impl RenderOnce for NoteEditor {
     }
 }
 
-/// The note drawn as one document from the window's start: the Reader in written spacing, the
-/// seat's text area in the hole where its blocks would be. A press on a drawn word opens it
-/// there; a press on a task box toggles it; Up and Down ask it where a row's character lies
-/// (`NoteProbe`). `words` are the drawn words (`Shown::words`), `seat` bytes of the note: here,
-/// and only here, `shown` converts between the two.
+/// The note drawn as one document from the window's start (`start`): the Reader in written
+/// spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
+/// whole note, so every byte here is a byte of the note. A press on a drawn word opens it there;
+/// a press on a task box toggles it; Up and Down ask it where a row's character lies
+/// (`SourceProbe`).
 fn document(
     id: &ElementId,
-    (words, shown): (SharedString, Shown),
+    (words, start): (SharedString, usize),
     seat: Option<Range<usize>>,
     area: Option<AnyElement>,
     links: &Links,
     from: Option<uuid::Uuid>,
-    (state, probe, scroll): (&Entity<NoteState>, &NoteProbe, &ScrollHandle),
+    (state, probe, scroll): (&Entity<NoteState>, &SourceProbe, &ScrollHandle),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
     let (pressed, ticked) = (state.clone(), state.clone());
-    probe.shown.set(shown);
     let mut reader = Markdown::new(id, words)
+        .start(start)
         .written()
         .full_width()
         .document(from)
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
-        .source_probe(&probe.probe)
+        .source_probe(probe)
         .on_press_source(move |at, event, window, cx| {
             pressed.update(cx, |state, cx| {
-                state.input(moves::Input::PressDrawn(shown.note(at), event), window, cx)
+                state.input(moves::Input::PressDrawn(at, event), window, cx)
             });
         })
         .on_task_press(move |at, window, cx| {
             ticked.update(cx, |state, cx| {
-                state.input(moves::Input::Task(shown.note(at)), window, cx)
+                state.input(moves::Input::Task(at), window, cx)
             });
         });
     // A note link goes to the caller by the note it names (the Reader's typed routing); every
@@ -555,7 +471,7 @@ fn document(
         reader = reader.on_note(move |note, window, cx| on_note(note, window, cx));
     }
     match (seat, area) {
-        (Some(seat), Some(area)) => reader.hole(shown.drawn(seat), area),
+        (Some(seat), Some(area)) => reader.hole(seat, area),
         _ => reader,
     }
     .into_any_element()

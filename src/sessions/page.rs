@@ -727,9 +727,9 @@ pub struct Sessions {
     /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
     caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
-    /// Where the Notes panel's part of the open note starts, and the revision of the words it
-    /// was found in (`gv_note_snapshot`).
-    panel_start: Option<(splat_content_ui::note_editor::history::BodyRevision, usize)>,
+    /// Where the Notes panel's window on the open note starts, and the load of the words it was
+    /// found in (`gv_note_window`).
+    panel_start: Option<(splat_content_ui::note_editor::history::LoadId, usize)>,
     note_scroll_to_top: bool,
     last_check: Option<Instant>,
     last_scan: Option<Instant>,

@@ -30,6 +30,18 @@ impl BodyRevision {
     }
 }
 
+/// One load of a note's words from its file (a load, a reload, a discard): a view takes the
+/// things a load gives (the Notes panel's window) once per load. Only `Versions` makes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LoadId(u64);
+
+impl LoadId {
+    fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// One change of the words: bytes `at..at + old` became `new` bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -93,6 +105,8 @@ pub struct Snapshot {
     pub words: Arc<str>,
     pub revision: BodyRevision,
     pub log: Arc<[Logged]>,
+    /// The load these words come from (`Versions::loaded`).
+    pub load: LoadId,
 }
 
 impl Snapshot {
@@ -301,6 +315,7 @@ pub struct Versions {
     revision: BodyRevision,
     history: History,
     log: VecDeque<Logged>,
+    load: LoadId,
 }
 
 impl Default for Versions {
@@ -316,6 +331,18 @@ impl Versions {
             revision: BodyRevision::fresh(),
             history: History::default(),
             log: VecDeque::new(),
+            load: LoadId::fresh(),
+        }
+    }
+
+    /// The note as a view follows it: `words` (the words these versions are of), the revision,
+    /// the log and the load. The one maker of a `Snapshot`.
+    pub fn snapshot(&self, words: &str) -> Snapshot {
+        Snapshot {
+            words: words.into(),
+            revision: self.revision,
+            log: self.log(),
+            load: self.load,
         }
     }
 
@@ -556,6 +583,13 @@ impl Versions {
     /// An act's write or words from the file: the words become `new` (line endings
     /// normalised), the typing history ends, and a fresh revision is taken whether or not the
     /// words differ, so nothing kept from before reads any more.
+    /// Words from the file (a load, a reload, a discard): `reset`, and a new load.
+    pub fn loaded(&mut self, words: &mut String, new: &str) -> Change {
+        let change = self.reset(words, new);
+        self.load = LoadId::fresh();
+        change
+    }
+
     pub fn reset(&mut self, words: &mut String, new: &str) -> Change {
         let new = normalise_line_endings(new);
         let change = Change::between(words, &new);

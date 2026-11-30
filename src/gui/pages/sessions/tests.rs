@@ -36,6 +36,33 @@ fn note_words(shell: &mut Shell) -> String {
     shell.update(|root, _, _| root.app.sessions.gv_note_words(false).unwrap_or_default())
 }
 
+/// The open note's words as a load gives them: saved, then the file changed outside the app,
+/// and the disk check reloads it (a new load: a view takes its window again).
+fn load_note(shell: &mut Shell, words: &str) {
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let path = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .map(|note| note.path.clone())
+        })
+        .expect("the open note");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    let body = note_words(shell);
+    let prefix = file
+        .strip_suffix(body.as_str())
+        .expect("the file holds the saved words")
+        .to_owned();
+    std::fs::write(&path, format!("{prefix}{words}")).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(note_words(shell), words, "the disk check loaded the words");
+}
+
 /// The open note's words, as the DM's edit in the editor would leave them.
 fn set_note(shell: &mut Shell, words: &str) {
     shell.update(|root, _, cx| {
@@ -1645,8 +1672,10 @@ fn notes_panel_beside_another_page() {
             note.focus(window, cx);
         });
     };
-    let window_start =
-        |shell: &mut Shell| shell.update(|root, _, _| root.app.sessions.gv_note_window(true));
+    // The window the panel's editor holds (the page gives it once per load).
+    let window_start = |shell: &mut Shell| {
+        shell.update(|root, _, cx| super::note::handle(root, true).unwrap().window(cx))
+    };
     // In the heading: the first letter changes where the window starts (no `## What happened`
     // any more), the second still lands after it.
     let before = note_words(&mut shell);
@@ -1665,6 +1694,52 @@ fn notes_panel_beside_another_page() {
         note_words(&mut shell),
         before.replacen("## What happened", "## XYWhat happened", 1),
         "letters typed in the heading land together"
+    );
+    set_note(&mut shell, &before);
+    shell.settle();
+    let prefix = "Old plan.\n\n";
+    let panel = "## What happened\n\n- [ ] Fetch rope.\n\nLaurel.";
+    let sample = format!("{prefix}{panel}");
+    load_note(&mut shell, &sample);
+    shell.settle();
+    panel_caret(&mut shell, &|_| prefix.len());
+    shell.press("backspace shift-left shift-up");
+    assert_eq!(note_words(&mut shell), sample);
+    shell.update(|root, _, cx| {
+        let selection = super::note::handle(root, true).unwrap().read(cx).selection;
+        assert_eq!(selection, prefix.len()..prefix.len());
+    });
+    shell.press("ctrl-a");
+    shell.type_text("Reed.");
+    assert_eq!(note_words(&mut shell), format!("{prefix}Reed."));
+    set_note(&mut shell, &sample);
+    shell.settle();
+    panel_caret(&mut shell, &str::len);
+    shell.type_text(" /");
+    assert!(shell.bounds("Generate NPC").is_some());
+    shell.press("escape");
+    assert_eq!(note_words(&mut shell), format!("{sample} /"));
+    let task_box = shell.bounds("Open").expect("the unchecked task");
+    shell.click_at(task_box.center());
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{} /", sample.replacen("[ ]", "[x]", 1))
+    );
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), format!("{sample} /"));
+    let duplicate = format!("{before}\n## What happened\nThe lantern burned low.\n");
+    load_note(&mut shell, &duplicate);
+    shell.settle();
+    panel_caret(&mut shell, &|words| {
+        words.find("## What happened").unwrap() + 3
+    });
+    shell.type_text("X");
+    shell.settle();
+    shell.type_text("Y");
+    assert_eq!(
+        note_words(&mut shell),
+        duplicate.replacen("## What happened", "## XYWhat happened", 1),
+        "typing in the first of two headings keeps both letters together"
     );
     set_note(&mut shell, &before);
     shell.settle();
@@ -1722,7 +1797,7 @@ fn notes_panel_beside_another_page() {
         note.select(at..at + "Stray".len(), window, cx);
         note.focus(window, cx);
     });
-    let above = before.replacen("## What happened", "Ash and fir.\n\n## What happened", 1);
+    let above = format!("Ash and fir.\n\n{before}");
     set_note(&mut shell, &above);
     shell.settle();
     assert!(
@@ -2568,10 +2643,16 @@ fn travel_checks_in_the_plan() {
             note.focus(window, cx);
         });
         assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        let point = shell
+            .update(|root, _, cx| super::note::handle(root, true).unwrap().drawn_point(at, cx))
+            .expect("the source byte in the drawn reference");
+        shell.click_at(gpui::point(
+            point.x,
+            point.y + crate::gui::theme::Type::Prose.line() / 2.0,
+        ));
         assert!(
-            shell
-                .update(|root, _, cx| super::note::handle(root, true).unwrap().drawn_point(at, cx))
-                .is_some()
+            shell.read(|root| root.app.lookup.open),
+            "the drawn panel link follows its reference above the window"
         );
     }
 }

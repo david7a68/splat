@@ -191,11 +191,7 @@ pub(crate) struct TestDraft {
 
 impl TestDraft {
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            words: self.words.as_str().into(),
-            revision: self.versions.revision(),
-            log: self.versions.log(),
-        }
+        self.versions.snapshot(&self.words)
     }
 }
 
@@ -939,6 +935,33 @@ fn a_move_uses_a_hard_line_added_before_the_next_frame() {
     let old = "Alder.";
     let fresh = "reed\nreed\nreed\nreed";
     let pair = show(&mut shell, old);
+    let walk_words = "alder maple\nriver stone\nmossy lantern";
+    random_walk(
+        &pair,
+        &mut shell,
+        walk_words,
+        11,
+        &[Walk::Twice("down", "Q")],
+    )
+    .expect("one move plus a letter, with no earlier check to mask its failure");
+    for target in ["ü\t藍q", "é"] {
+        let text = format!("{target}\nΩ\t界s");
+        let head = text.find('s').unwrap();
+        let expected = target.find('q').unwrap_or(target.len());
+        pair.reset(&mut shell, Which::Note, old, 2..2, false);
+        let now = pair.write(|TestDraft { words, versions }| {
+            versions.own(words, &text, Some((head..head, false)));
+        });
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            note.follow(&now, window, cx);
+            note.input(cx)
+                .read(cx)
+                .focus_handle(cx)
+                .dispatch_action(&MoveUp, window, cx);
+            assert_eq!(note.caret(cx), expected);
+        });
+    }
     let mut errors = Vec::new();
     for column in [0, 2, 4] {
         let at = fresh.rfind('\n').unwrap() + 1 + column;

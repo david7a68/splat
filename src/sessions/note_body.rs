@@ -70,11 +70,7 @@ impl NoteBody {
     /// per revision.
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot
-            .get_or_init(|| Snapshot {
-                words: self.text.as_str().into(),
-                revision: self.versions.revision(),
-                log: self.versions.log(),
-            })
+            .get_or_init(|| self.versions.snapshot(self.text.as_str()))
             .clone()
     }
 
@@ -143,13 +139,19 @@ impl NoteBody {
         change
     }
 
-    /// A write that ends the typing history (an act, its Undo, words from the file).
-    fn reset<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
+    /// A write that ends the typing history (an act, its Undo, words from the file: `load`).
+    fn reset<R>(&mut self, load: bool, write: impl FnOnce(&mut TextDraft) -> R) -> R {
         let mut scratch = TextDraft::new(self.text.as_str().to_owned());
         let result = write(&mut scratch);
         let words = scratch.into_string();
         let versions = &mut self.versions;
-        let _ = self.text.edit(|text| versions.reset(text, &words));
+        let _ = self.text.edit(|text| {
+            if load {
+                versions.loaded(text, &words)
+            } else {
+                versions.reset(text, &words)
+            }
+        });
         self.wrote();
         result
     }
@@ -158,7 +160,7 @@ impl NoteBody {
     /// back (the only way to build it).
     pub fn act(&mut self, write: impl FnOnce(&mut TextDraft)) -> ActUndo {
         let before = self.text.as_str().to_owned();
-        self.reset(write);
+        self.reset(false, write);
         ActUndo {
             before,
             after: self.text.as_str().to_owned(),
@@ -172,15 +174,17 @@ impl NoteBody {
             return false;
         }
         let before = act.before.clone();
-        self.reset(move |text| {
+        self.reset(false, move |text| {
             let _ = text.replace(before);
         });
         true
     }
 
-    /// Words from the file (a load, a reload, a discard): the typing history ends, and no Undo.
+    /// Words from the file (a load, a reload, a discard): the typing history ends, no Undo, and
+    /// a new load (`Snapshot::load`: a view takes what a load gives, such as the Notes panel's
+    /// window, again).
     pub fn loaded<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
-        self.reset(write)
+        self.reset(true, write)
     }
 
     /// Ctrl+Z: the typing history's last step, with the selection it puts back.

@@ -1050,6 +1050,7 @@ under the element id, and made again only when the words, mode, document, link i
 | `.hole(range, element)` | Replace blocks that start in the source range with an element at their left edge |
 | `.written()` | Keep source line breaks and blank lines for the note editor |
 | `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
+| `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window) |
 | `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point and the drawn rows (`DrawnRow`) can be asked outside a mouse event (the note editor's Up and Down) |
 
 **Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
@@ -2868,9 +2869,14 @@ and opening it moves no other block. The frame's focus colour is the only sign o
 is at rest, fully drawn; an empty one says `Nothing written yet.` in Small muted words. Once open, a block
 stays open while the keyboard is elsewhere. Line endings are not words: the note reads a file's `\r\n` as
 `\n`, and so does text from outside where it enters (a paste, clipboard words typed beside the Notes panel,
-generated words), before any place is taken from it; a save writes `\n`. The Undo of a saved act puts back
-the file's exact bytes from before it (its line endings too), and refuses when the file holds other bytes
-since.
+generated words), before any place is taken from it; a save writes `\n`. The Undo of a saved act runs only
+while every write of the file since that act was another recorded act of the same note (so the Undo of
+one fight's rewards keeps another fight's): any other write (the DM's typing saved, a reload of words
+from outside, Overwrite) ends the Undo of every act before it, and it refuses with its reason and changes
+no byte. A read never counts as unchanged: the file must hold what Splat wrote. The Undo then puts back
+the file's exact bytes from before the act (its line endings too) while no act came after it; after
+another act it takes out exactly the bytes its own write added, as its record says (a lead it left
+before a following block becomes that block's act's), and nothing the DM typed.
 
 - The keys move through the note as through one text: Left, Right, Up, Down, the word keys, Backspace and
   Delete cross from one block into the next, and their Shift forms extend the selection across blocks. Home
@@ -3403,8 +3409,12 @@ Notes (Ctrl+J) opens the played session beside any page, using the same title, d
 is a window on the whole note: it shows the note from its `## What happened` on (the part before it, the title,
 the recap and the plan, stays as it is in the note and is whole on the Sessions page), with the caret on a fresh
 line below that heading. The editor holds the whole note and keeps its caret in bytes of the whole note; the
-window only says where the shown part starts. So when the window moves (the DM edits the heading, and the panel
-then shows the whole note; a write above the part), the caret stays on its words. The caret never goes above the
+window only says where the shown part starts. The window is found once, when the note is loaded (the panel
+opens on a note, another session, a reload or a discard); after that it moves with the words, as a caret
+does, and nothing finds the heading again while the DM types: an edit of the heading, a second
+`## What happened` or a write above the part moves nothing on screen, and the caret stays on its words. The
+Reader parses the whole note and draws it from the window on, so a link below the window resolves against a
+reference defined above it, drawn or in source. The caret never goes above the
 window: Up on its first row and Left at its first byte stay, and Ctrl+Home and Ctrl+A act on its start. A link
 resolves against the whole note, a reference above the window too. The panel's editor is its pane's editor region (`Messages::pane_editor`, layout step 11c, ruling M23): its frame grows with the text up to the room above the panel's footer, then the text scrolls inside it. Each write to the note has exactly one Undo owner, and the write's kind decides which (`NoteBody`): the note's own writes (a recording's summary, a picker's plan line, a scene's tick, a renamed group link, a fresh line, the DM's typing on the page or in the panel) are steps of the note's one text history, kept by the note's draft whether or not an editor is drawn, and Ctrl+Z takes them back in the page or in the panel alike; when the step Ctrl+Z takes back in the panel lies above the panel's window, the panel shows no change; an act with its own result line and `Undo …` (rewards, an event's link update, a removed scene, fight or group, a carried-over line) ends the text history and only its own Undo takes it back; words from the file (a load, a reload of an edit made outside the app, a discard) end the text history and have no Undo, so Ctrl+Z never takes out words that came from outside. Opening an older note closes the panel; it never
 follows the page. On Sessions, Ctrl+J goes to that page's editor. Lookup replaces Notes, which returns when

@@ -27,11 +27,7 @@ impl Doc {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            words: self.words.as_str().into(),
-            revision: self.versions.revision(),
-            log: self.versions.log(),
-        }
+        self.versions.snapshot(&self.words)
     }
 
     /// The model's edit goes to the draft, which must take it.
@@ -289,6 +285,11 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
             ("<!-- splat:check journey=j-1 at=12 sum=9f3a -->", Html),
             ("last", Paragraph),
         ]
+    );
+    assert_eq!(
+        texts(">"),
+        [(">", Blank)],
+        "the only line is an empty quote"
     );
     assert_eq!(texts(""), [("", Blank)], "an empty source is one blank run");
     assert_eq!(
