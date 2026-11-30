@@ -1782,6 +1782,82 @@ mod tests {
             links_of(&indexed("Cast [[Fireball]].")),
             [("Fireball".into(), LinkTarget::Note("Fireball".into()))]
         );
+        // The Markdown keys keep every link's target as the Reader reads it (`markdown_keys`):
+        // marks inside a link's words are fine; a key that would change a target does nothing.
+        {
+            use splat_content_ui::note_editor::history::Edit;
+            use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
+            let press = |source: &str, words: &str, key| {
+                let at = source.find(words).expect("the words");
+                match markdown_key(key, source, at..at + words.len(), false) {
+                    Some(Edit::Replace { range, text, .. }) => {
+                        let mut after = source.to_owned();
+                        after.replace_range(range, &text);
+                        Some(after)
+                    }
+                    _ => None,
+                }
+            };
+            let targets = |source: &str| {
+                links_of(&indexed(source))
+                    .into_iter()
+                    .map(|(_, target)| target)
+                    .collect::<Vec<_>>()
+            };
+            for (source, words, key, acts) in [
+                (
+                    "Cast [[Fireball]] now.",
+                    "Fireball",
+                    MarkdownKey::Strong,
+                    false,
+                ),
+                (
+                    "Cast [[Fireball|the blast]] now.",
+                    "blast",
+                    MarkdownKey::Strong,
+                    true,
+                ),
+                (
+                    "Cast [[Fireball]] now.",
+                    "[[Fireball]]",
+                    MarkdownKey::Strong,
+                    true,
+                ),
+                (
+                    "Cast **Fireball** now.",
+                    "Fireball",
+                    MarkdownKey::Emphasis,
+                    true,
+                ),
+                (
+                    "Read [the rules](https://example.com).",
+                    "rules",
+                    MarkdownKey::Strong,
+                    true,
+                ),
+                (
+                    "Read [the rules](https://example.com).",
+                    "rules](https",
+                    MarkdownKey::Strong,
+                    false,
+                ),
+                (
+                    "Read [the rules][r].\n\n[r]: https://example.com",
+                    "rules",
+                    MarkdownKey::Strong,
+                    true,
+                ),
+            ] {
+                let after = press(source, words, key);
+                assert_eq!(after.is_some(), acts, "{key:?} on {words:?} in {source:?}");
+                if let Some(after) = after {
+                    assert_eq!(targets(&after), targets(source), "{after:?}");
+                }
+            }
+            // Ctrl+B on a name the campaign knows makes it a link to Lookup: the strong marks'.
+            let named = press("Cast Fireball now.", "Fireball", MarkdownKey::Strong).expect("acts");
+            assert_eq!(targets(&named), [LinkTarget::Lookup("Fireball".into())]);
+        }
         for source in [
             "**[the clerk](splat-note:Docket)**",
             "[**the clerk**](splat-note:Docket)",

@@ -1109,6 +1109,30 @@ fn note_typing_saves_at_ctrl_s() {
     );
     shell.press("ctrl-z");
     assert_eq!(note_words(&mut shell), before_letter);
+    // Ctrl+B as the first key: the break goes before its pair. A second Ctrl+B takes the pair
+    // back and the break stays, as it does after a letter the DM deletes. Two Ctrl+Z give back
+    // the words.
+    step(&mut shell);
+    shell.press("ctrl-b");
+    let ford = "Wolves at the ford.";
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter.replacen(ford, "Wolves at the ford.\n\n****", 1),
+        "Ctrl+B after a step: the break, then the pair"
+    );
+    shell.press("ctrl-b");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter.replacen(ford, "Wolves at the ford.\n\n", 1),
+        "the second Ctrl+B takes the pair back; the break stays"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter,
+        "two Ctrl+Z give back the words"
+    );
     // Backspace as the first key is an edit, not typed words: it goes through unchanged, and
     // the pending break ends with it.
     step(&mut shell);
@@ -1132,6 +1156,84 @@ fn note_typing_saves_at_ctrl_s() {
         note_words(&mut shell),
         start,
         "a second Ctrl+Z takes back only what the DM typed"
+    );
+    // Issue 984 on the page: Enter makes the next item of a list, an empty box after a task,
+    // and ends the list on its empty item, each one Ctrl+Z. After a step of the run, Enter in a
+    // list goes on with it, and no break goes before it (A7).
+    shell.press("ctrl-end enter enter");
+    let fresh = note_words(&mut shell);
+    shell.type_text("- Rope");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{fresh}- Rope\n- "),
+        "Enter makes the next item"
+    );
+    shell.type_text("[x] Tar");
+    shell.press("enter");
+    shell.type_text("Oars");
+    let listed = format!("{fresh}- Rope\n- [x] Tar\n- [ ] Oars");
+    assert_eq!(
+        note_words(&mut shell),
+        listed,
+        "a task's next item has an empty box"
+    );
+    step(&mut shell);
+    shell.press("enter");
+    let next = format!("{listed}\n- [ ] ");
+    assert_eq!(
+        note_words(&mut shell),
+        next,
+        "after a step, Enter in a list makes its next item, with no break"
+    );
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{listed}\n"),
+        "Enter on the empty item ends the list"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        next,
+        "one Ctrl+Z gives the item back"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        listed,
+        "one Ctrl+Z takes the item back"
+    );
+    // Ctrl+B on a selection in a block that was drawn, then opened: strong marks around it,
+    // and one Ctrl+Z takes them back.
+    shell.press("ctrl-home");
+    let rope = listed.find("Rope").expect("the item");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.select(rope..rope + "Rope".len(), window, cx);
+        note.focus(window, cx);
+    });
+    shell.press("ctrl-b");
+    assert_eq!(
+        note_words(&mut shell),
+        listed.replacen("Rope", "**Rope**", 1),
+        "Ctrl+B puts strong marks around the selection"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        listed,
+        "one Ctrl+Z takes the marks back"
+    );
+    let mut undone = 0;
+    while note_words(&mut shell) != start && undone < 12 {
+        shell.press("ctrl-z");
+        undone += 1;
+    }
+    assert_eq!(
+        note_words(&mut shell),
+        start,
+        "Ctrl+Z goes back to the start"
     );
     shell.type_text("Wolves at the ford.");
     // After a step of the run, what is typed next is a new paragraph.
@@ -2086,6 +2188,23 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
+    // Issue 984 in the panel: Ctrl+B on a selection puts strong marks around it, and one
+    // Ctrl+Z takes them back.
+    let unmarked = note_words(&mut shell);
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        let at = note.read(cx).words.find("Stray words").unwrap();
+        note.select(at..at + "Stray".len(), window, cx);
+        note.focus(window, cx);
+    });
+    shell.press("ctrl-b");
+    assert!(
+        note_words(&mut shell).contains("**Stray** words"),
+        "Ctrl+B in the panel: {:?}",
+        note_words(&mut shell)
+    );
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), unmarked, "one Ctrl+Z in the panel");
     // The panel is a window on the whole note: its caret is a byte of the note, so a change of
     // where the window starts moves nothing. Each case: the caret placed, a letter, a repaint, a
     // second letter; both letters land together at the caret's words.
@@ -3868,6 +3987,19 @@ fn a_template_field_keeps_its_own_text_history() {
         travel,
         "n0-template-owner: Ctrl+Z in Travel gave it the words typed in Downtime"
     );
+    // Issue 984 in a template: Enter makes the next item of a list, one step of the field's
+    // own Undo.
+    shell.press("ctrl-end enter enter");
+    shell.type_text("- Oars");
+    let listed = words(&mut shell);
+    shell.press("enter");
+    assert_eq!(
+        words(&mut shell),
+        format!("{listed}\n- "),
+        "Enter makes the next item"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(words(&mut shell), listed, "one Ctrl+Z takes it back");
 }
 
 /// The note's column beside the plan (`session_note_frame`): a drag of its edge moves it, the

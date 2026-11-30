@@ -14,9 +14,11 @@
 use crate::gui::theme::{Type, colors};
 use crate::markdown_view::LinkTarget;
 use gpui::{HighlightStyle, StrikethroughStyle, px};
-use gpui_component::input::TextDecoration;
+use gpui_component::input::{self as library, TextDecoration, TextareaState};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use splat_content_ui::markdown_source::{Role, source_looks};
+use splat_content_ui::note_editor::history::Edit;
+use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
 use std::ops::Range;
 
 /// A source's decorations and the byte where each section heading ends.
@@ -159,4 +161,87 @@ mod tests {
         // One rule, under `## Tonight` (a title has none, as in the Reader).
         assert_eq!(style.rules, vec![text.find("\n\nThe").unwrap()]);
     }
+}
+
+gpui::actions!(
+    markdown_source,
+    [
+        /// Ctrl+B in Markdown source (the session note, a template): strong marks around the
+        /// words, or taken away (`markdown_keys`).
+        ToggleStrong,
+        /// Ctrl+I in Markdown source: emphasis marks around the words, or taken away.
+        ToggleEmphasis,
+    ]
+);
+
+/// The Markdown keys' bindings, in any text area; only Markdown source acts on them (the note
+/// editor's key table, and `keys` here for a plain source field). And Ctrl+Shift+Z, Redo in any
+/// text area, as Ctrl+Y is.
+pub(crate) fn bindings() -> [gpui::KeyBinding; 3] {
+    [
+        gpui::KeyBinding::new("ctrl-b", ToggleStrong, Some("Input")),
+        gpui::KeyBinding::new("ctrl-i", ToggleEmphasis, Some("Input")),
+        gpui::KeyBinding::new("ctrl-shift-z", library::Redo, Some("Input")),
+    ]
+}
+
+/// The Markdown keys in a plain source field (`TextEditor::markdown_source`): Enter, Ctrl+B and
+/// Ctrl+I go through the rules the note editor uses (`markdown_keys`), each as one replace that
+/// the text area's own Undo takes back as one step. Shift+Enter, Ctrl+Enter, and Enter where no
+/// rule applies act as before.
+pub(crate) fn keys(frame: gpui::Div, input: &gpui::Entity<TextareaState>) -> gpui::Div {
+    use gpui::InteractiveElement as _;
+    let (enter, strong, emphasis) = (input.clone(), input.clone(), input.clone());
+    frame
+        .capture_action(move |action: &library::Enter, window, cx| {
+            if !action.secondary && !action.shift && rewrite(&enter, MarkdownKey::Enter, window, cx)
+            {
+                cx.stop_propagation();
+            }
+        })
+        .capture_action(move |_: &ToggleStrong, window, cx| {
+            rewrite(&strong, MarkdownKey::Strong, window, cx);
+            cx.stop_propagation();
+        })
+        .capture_action(move |_: &ToggleEmphasis, window, cx| {
+            rewrite(&emphasis, MarkdownKey::Emphasis, window, cx);
+            cx.stop_propagation();
+        })
+}
+
+/// One Markdown key on a plain source field's text area: its rule's edit as one replace, then
+/// the selection the rule leaves. False, and nothing changes, when the rule does not apply, the
+/// field cannot be edited, or the input method holds marked text.
+fn rewrite(
+    input: &gpui::Entity<TextareaState>,
+    key: MarkdownKey,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> bool {
+    use gpui::EntityInputHandler as _;
+    input.update(cx, |input, cx| {
+        if !input.is_editable() || input.marked_text_range(window, cx).is_some() {
+            return false;
+        }
+        let words = input.value();
+        let (selection, reversed) = (input.selected_range(), input.is_selection_reversed());
+        let Some(Edit::Replace {
+            range, text, after, ..
+        }) = markdown_key(key, &words, selection.clone(), reversed)
+        else {
+            return false;
+        };
+        // Placing the selection where it is ends the text area's typing group: no typed letter
+        // before or after joins the key's step.
+        input.set_selected_range_with_direction(selection, reversed, cx);
+        let units = |at: usize| words[..at].encode_utf16().count();
+        input.replace_text_in_range(
+            Some(units(range.start)..units(range.end)),
+            &text,
+            window,
+            cx,
+        );
+        input.set_selected_range_with_direction(after.range(), after.reversed(), cx);
+        true
+    })
 }

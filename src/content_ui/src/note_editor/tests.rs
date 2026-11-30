@@ -139,7 +139,7 @@ const PIECES: &[&str] = &[
 const GAPS: &[&str] = &["\n", "\n\n", "\n\n\n", "\n \n", "\n\n\n\n"];
 
 /// A note: leading blank lines, pieces with gaps between, and a last newline or none.
-fn note() -> impl Strategy<Value = String> {
+pub(super) fn note() -> impl Strategy<Value = String> {
     (
         0..3usize,
         prop::collection::vec((0..PIECES.len(), 0..GAPS.len()), 0..12),
@@ -161,7 +161,7 @@ fn note() -> impl Strategy<Value = String> {
 }
 
 /// A character boundary of `text`, from a number.
-fn boundary(text: &str, pick: usize) -> usize {
+pub(super) fn boundary(text: &str, pick: usize) -> usize {
     let bounds: Vec<usize> = (0..=text.len())
         .filter(|at| text.is_char_boundary(*at))
         .collect();
@@ -613,6 +613,38 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     type_at(&mut doc, "h");
     assert_eq!(doc.steps().1, 0, "a new edit ends Redo");
     assert!(!doc.redo());
+    // A Markdown key (`markdown_keys`) is a step of its own: it joins no typing before it, no
+    // edit after it joins it, and its Undo gives back the words and the selection. The second
+    // Ctrl+B takes the empty pair away, a delete that a Backspace next to it could join.
+    let before_key = (doc.model.source().to_owned(), doc.model.selection());
+    let steps = doc.steps().0;
+    let strong = |doc: &mut Doc| {
+        let edit = doc
+            .model
+            .markdown_key(markdown_keys::MarkdownKey::Strong)
+            .expect("the key acts at the caret");
+        doc.hand(Taken::Edited(edit));
+    };
+    strong(&mut doc);
+    assert_eq!(
+        doc.steps().0,
+        steps + 1,
+        "a Markdown key after typing is a step of its own"
+    );
+    strong(&mut doc);
+    assert_eq!(doc.model.source(), before_key.0, "the empty pair went");
+    backspace(&mut doc);
+    assert_eq!(
+        doc.steps().0,
+        steps + 3,
+        "a delete after a Markdown key is a step of its own"
+    );
+    assert!(doc.undo() && doc.undo() && doc.undo());
+    assert_eq!(
+        (doc.model.source().to_owned(), doc.model.selection()),
+        before_key,
+        "Undo of the key gives back the words and the selection"
+    );
     // A program's own replace is one step that Undo takes back, the selection with it.
     let before = (doc.model.source().to_owned(), doc.model.selection());
     let words = format!("{}Ash.\n", doc.model.source());
