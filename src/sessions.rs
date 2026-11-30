@@ -3952,6 +3952,7 @@ mod tests {
         let swapped = SessionNote.join(prefix, c.after());
         fs::write(&third.path, &swapped).unwrap();
         replaced.follow_disk();
+        assert_eq!(replaced.body.as_str(), c.after());
         // Y1: the draft does not take another note's bytes for its own; the old note's Undo
         // expires at that poll, and writes nothing there.
         assert_eq!(replaced.owner(), Some(third.id));

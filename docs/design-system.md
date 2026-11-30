@@ -1983,11 +1983,12 @@ takes the step's selection. The words are saved 2 seconds after the DM stops, an
 word not saved, however the DM keeps typing (`FileDraft::deadline`), at Ctrl+S, on `Edit in Obsidian`, and when the DM leaves the note (another note, another
 page, Lookup closed); the search index reads them when the DM leaves the note, not at each save. Every World write to
 the note's file (a value, a Log line, a tick, a rename, the edit form's Save, an Undo) goes through
-`texts::Texts::write`, which takes the unsaved words with it in one write: Splat never makes its own disk conflict.
+`texts::Texts::write`: the unsaved words are saved first, as an ordinary save, and then the change is written over
+what that save wrote, so Splat never makes its own disk conflict. A failed save stops the change and says why.
 While the text is in conflict, no act writes the note: it refuses until the DM chooses. An act's Undo is made from
 what the guarded writer did (`note_draft::WriteUndo`, also the session note's): it looks at the file, never the
 draft, puts back exactly the bytes the act's write replaced, and refuses while the note has words not saved. Words
-typed before the act, which its write carried, come back as unsaved words and save as typed words do. When
+typed before the act were saved before its write, so the bytes its Undo puts back hold them. When
 the file changed on disk under unsaved words, the text's place shows `<name> changed on disk. Your draft is safe
 until you choose.` with `Overwrite with my draft` (the draft's words, the file's properties kept; its result
 `Changes saved.` has its Undo) and `Reload and lose my draft` (`Undo reload` while the DM has not typed again), then
@@ -2003,7 +2004,9 @@ words save again. Escape leaves the text (Lookup stays open). A moved note keeps
 the DM wrote them, whatever note is open: `The note for your unsaved text of <name> is gone from its folder. It was
 deleted or moved out of the campaign.` or `Your unsaved text of <name> waits: its note changed on disk and cannot be
 written now. Copy the text, or repair the note.`, with `Copy draft text` and `Discard draft`; `<name> draft discarded.`
-has `Undo discard of <name>`. A second copy of the note offers no editor; words typed before it are saved to the file
+has `Undo discard of <name>`, which puts the draft back whole, its words with the bytes they were based on: when
+the note's file came back with other bytes, the DM gets the conflict choice above. A second copy of the note offers no
+editor; words typed before it are saved to the file
 Splat read while it still holds the bytes Splat read. The close and campaign-switch guards count unsaved text, once.
 A line ending is not a word: the text is read with `\n` endings (`\r\n` and a lone `\r` too), and a note whose text
 the DM changes is saved with `\n` endings throughout, head and text; a note the DM only reads, or changes only by a

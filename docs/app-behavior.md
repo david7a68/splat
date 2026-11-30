@@ -94,7 +94,7 @@ This reference describes how Splat behaves across pages. The
   caret as Markdown. Splat saves it 2 seconds after the DM stops, at Ctrl+S, on
   `Edit in Obsidian` and when the DM leaves the note. Every World change to the
   note's file (a value, a Log line, a tick, a rename, the edit form's Save, an
-  Undo) writes the unsaved words with it, in one write. The edit form edits the
+  Undo) saves the unsaved words first, then writes the change. The edit form edits the
   values only.
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
