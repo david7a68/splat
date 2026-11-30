@@ -4761,6 +4761,18 @@ mod tests {
             "a plan line in a code block is refused"
         );
         assert_eq!(words, fenced);
+        // The same with the open code block inside the plan.
+        let inside = "## Plan for tonight\n\n```\nsignal\n";
+        let mut words = inside.to_owned();
+        assert_eq!(
+            insert_in_plan(&mut words, "- [[Hobb]]"),
+            Err(NotShown {
+                section: PLAN,
+                in_code: true
+            }),
+            "a plan line in a code block in the plan is refused"
+        );
+        assert_eq!(words, inside);
     }
 
     /// T12.10: a task line is a scene line, a plain or nested line is not, and a tick, a removal
