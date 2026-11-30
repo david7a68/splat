@@ -330,7 +330,11 @@ impl Presses {
         hits.iter()
             .filter(|hit| hit.range.start <= at && at < hit.range.end)
             .find_map(point)
-            .or_else(|| hits.iter().filter(|hit| hit.range.end == at).find_map(point))
+            .or_else(|| {
+                hits.iter()
+                    .filter(|hit| hit.range.end == at)
+                    .find_map(point)
+            })
     }
 
     pub fn reset_control(&self) {

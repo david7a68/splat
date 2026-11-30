@@ -8,9 +8,8 @@ use super::{NoteHandle, NoteRead, OnChange};
 use crate::gui::theme::{Type, colors};
 use gpui::{
     Action, App, AppContext as _, Context, Div, Entity, EntityInputHandler as _, FocusHandle,
-    Focusable as _,
-    InteractiveElement, Pixels, Point, ScrollHandle, SharedString, Subscription, Window, point,
-    prelude::*, px,
+    Focusable as _, InteractiveElement, Pixels, Point, ScrollHandle, SharedString, Subscription,
+    Window, point, prelude::*, px,
 };
 use gpui_component::input::{self as library, InputEvent, TextareaState};
 use note::Note;
@@ -182,7 +181,11 @@ pub struct NoteState {
 }
 
 impl NoteState {
-    pub(super) fn new(placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        placeholder: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, usize::MAX));
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
@@ -713,9 +716,15 @@ impl NoteState {
                         let drawn = laid.then(|| probe.point(at)).flatten();
                         let line = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
                         let above = line.saturating_sub(1);
+                        // On the note's first row there is no row above: the same row, at its
+                        // x, which is that point.
                         let target = drawn
                             .and_then(|spot| {
-                                probe.at(point(spot.x, spot.y - Type::Prose.line() / 2.0))
+                                let above =
+                                    probe.at(point(spot.x, spot.y - Type::Prose.line() / 2.0))?;
+                                let same_row =
+                                    probe.point(above).is_some_and(|there| there.y == spot.y);
+                                Some(if same_row { at } else { above })
                             })
                             .unwrap_or(above);
                         model.set_selection(model.caret(target));
@@ -751,9 +760,23 @@ impl NoteState {
             let row = landed_row
                 .or(drawn_row.filter(|row| *row < map.display_row_count()))
                 .unwrap_or_else(|| display_row(map, &text, from));
+            // The caret's x as the text area measures it: after the letter before it on its row
+            // (a blank that hangs past a soft wrap is measured where its glyph is, past the drawn
+            // caret), else where the caret is drawn.
+            let before = text[..floor_boundary(&text, from)]
+                .chars()
+                .next_back()
+                .filter(|letter| *letter != '\n')
+                .map(char::len_utf8);
+            let after_letter = before
+                .filter(|_| drawn_row.is_some_and(|row| display_row(map, &text, from - 1) == row))
+                .and_then(|len| input.range_to_bounds(&(from - len..from)))
+                .map(|letter| letter.right());
             let x = match kept {
                 Some(run) if !collapse => Some(run.x),
-                _ => drawn.map(|caret| caret.left()).or_else(|| byte_x(input, &text, from)),
+                _ => after_letter
+                    .or(drawn.map(|caret| caret.left()))
+                    .or_else(|| byte_x(input, &text, from)),
             }?;
             let rows = map.display_row_count();
             let next = if up {
@@ -1484,4 +1507,3 @@ impl NoteHandle {
         self.0.read(cx).note.input().clone()
     }
 }
-

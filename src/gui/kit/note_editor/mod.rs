@@ -49,9 +49,9 @@ use std::rc::Rc;
 mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
+use moves::NoteState;
 #[cfg(test)]
 pub(crate) use moves::SET_VALUES;
-use moves::NoteState;
 
 type OnChange = Rc<dyn Fn(&NoteRead, &mut Window, &mut App)>;
 
@@ -401,7 +401,9 @@ impl RenderOnce for NoteEditor {
         // A key ends the record a second press acts on.
         let keyed = state.clone();
         frame = frame.capture_key_down(move |_, window, cx| {
-            keyed.update(cx, |state, cx| state.input(moves::Input::KeyDown, window, cx));
+            keyed.update(cx, |state, cx| {
+                state.input(moves::Input::KeyDown, window, cx)
+            });
         });
         frame = moves::keys(frame, &state);
         let frame = target(frame, name);

@@ -1594,14 +1594,16 @@ impl Sessions {
             return;
         };
         let mut marks = std::mem::take(&mut self.rewards.marks);
-        marks.undo_by(ticket, |_| {
-            self.rewards_act(RewardsAct::Undo(event.clone()), book, session, plan);
-            if self.rewards.done.contains_key(&(note, event.clone())) {
-                Err(())
-            } else {
-                Ok(())
-            }
-        }).ok();
+        marks
+            .undo_by(ticket, |_| {
+                self.rewards_act(RewardsAct::Undo(event.clone()), book, session, plan);
+                if self.rewards.done.contains_key(&(note, event.clone())) {
+                    Err(())
+                } else {
+                    Ok(())
+                }
+            })
+            .ok();
         self.rewards.marks = marks;
     }
 
@@ -1877,31 +1879,34 @@ impl Sessions {
             .then_some(self.draft.as_mut())
             .flatten();
         let own_draft = draft.is_none();
-        self.travel.planned.undo_or_refuse(ticket, |planned| {
-            // Final review point 1: a line whose own save failed and that a later save of its
-            // note wrote is taken back from the file, by the checked path: the Undo learns that
-            // from the note's draft (the open one, or one read now) before it runs.
-            let mut undo = planned.undo.clone();
-            let result = if let Some(draft) = draft {
-                // A draft that waits for a move or a choice refuses through `undo` itself. R45:
-                // when the draft holds the reversal and only its save failed, the note no longer
-                // holds the line, so the refusal ends at once (`follow_plan_line`, below); the
-                // failed save is the note's own fault, which its warning says.
-                undo.follow_save(draft);
-                undo.undo(draft)
-            } else {
-                // R45: only the exact file the act recorded (its path, its session's id and the
-                // words the act left), through the note's checked path.
-                match crate::sessions::Draft::open(&planned.path) {
-                    Ok(mut other) => {
-                        undo.follow_save(&other);
-                        undo.undo(&mut other)
+        self.travel
+            .planned
+            .undo_or_refuse(ticket, |planned| {
+                // Final review point 1: a line whose own save failed and that a later save of its
+                // note wrote is taken back from the file, by the checked path: the Undo learns that
+                // from the note's draft (the open one, or one read now) before it runs.
+                let mut undo = planned.undo.clone();
+                let result = if let Some(draft) = draft {
+                    // A draft that waits for a move or a choice refuses through `undo` itself. R45:
+                    // when the draft holds the reversal and only its save failed, the note no longer
+                    // holds the line, so the refusal ends at once (`follow_plan_line`, below); the
+                    // failed save is the note's own fault, which its warning says.
+                    undo.follow_save(draft);
+                    undo.undo(draft)
+                } else {
+                    // R45: only the exact file the act recorded (its path, its session's id and the
+                    // words the act left), through the note's checked path.
+                    match crate::sessions::Draft::open(&planned.path) {
+                        Ok(mut other) => {
+                            undo.follow_save(&other);
+                            undo.undo(&mut other)
+                        }
+                        Err(_) => Err(ActFault::Missing),
                     }
-                    Err(_) => Err(ActFault::Missing),
-                }
-            };
-            result.map_err(|fault| planned.refusal(&fault, planned.path.exists()))
-        }).ok();
+                };
+                result.map_err(|fault| planned.refusal(&fault, planned.path.exists()))
+            })
+            .ok();
         self.travel.forget_look();
         if own_draft {
             // What the file holds now: a draft that could not save is dropped unpublished.
@@ -2649,7 +2654,9 @@ impl Sessions {
             return;
         };
         let mut marks = std::mem::take(&mut self.plan_marks);
-        marks.undo_by(ticket, |_| if undo(self) { Ok(()) } else { Err(()) }).ok();
+        marks
+            .undo_by(ticket, |_| if undo(self) { Ok(()) } else { Err(()) })
+            .ok();
         self.plan_marks = marks;
     }
 

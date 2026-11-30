@@ -11,9 +11,9 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     Styled, Window, div, px,
 };
-use theme::{L, M, RADIUS_LAYER, S, Type, XS, colors};
 use splat_content_ui::note_editor::slice;
 use std::ops::Range;
+use theme::{L, M, RADIUS_LAYER, S, Type, XS, colors};
 use uuid::Uuid;
 
 /// The menu's width (`MENU_WIDTH`).
@@ -279,7 +279,14 @@ fn choose_command(
     let mut now = words.clone();
     now.replace_range(range.clone(), "");
     root.app.sessions.gv_note_edited(in_panel, &now);
-    note::show(root, in_panel, &now, chars_before(&now, range.start), window, cx);
+    note::show(
+        root,
+        in_panel,
+        &now,
+        chars_before(&now, range.start),
+        window,
+        cx,
+    );
     // The result goes where the command was: a place kept from the read after this write.
     let Some(read) = note::editor_read(root, in_panel, cx) else {
         root.pages.sessions.note.slash = None;

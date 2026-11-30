@@ -1302,7 +1302,11 @@ fn plan_scene_add_and_tick() {
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.focus(window, cx));
     shell.press("ctrl-z");
-    assert_eq!(note_words(&mut shell), removed, "Ctrl+Z leaves an act's words to its own Undo");
+    assert_eq!(
+        note_words(&mut shell),
+        removed,
+        "Ctrl+Z leaves an act's words to its own Undo"
+    );
     // B: unrelated acts. A long rest is added, and a fight of tonight begins; the DM leaves
     // the page and comes back. A's `Undo remove` stays in reach (W6-D1).
     let events = shell.read(|root| root.app.timeline.events.len());
@@ -2372,9 +2376,17 @@ fn plan_fight_picker_search() {
     assert_ne!(note_words(&mut shell), before, "the picker wrote its line");
     shell.update(move |_, window, cx| note.focus(window, cx));
     shell.press("ctrl-z");
-    assert_eq!(note_words(&mut shell), before, "Ctrl+Z takes the picker's line back");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "Ctrl+Z takes the picker's line back"
+    );
     shell.press("ctrl-z");
-    assert_eq!(note_words(&mut shell), before_typing, "and then the typing before it");
+    assert_eq!(
+        note_words(&mut shell),
+        before_typing,
+        "and then the typing before it"
+    );
 }
 
 /// A group assembled in the plan: New group opens the group editor
@@ -3427,7 +3439,11 @@ fn the_note_editor_on_the_page() {
     // alone: the panel's Ctrl+Z takes back neither the update nor the typing before it.
     shell.press("ctrl-z");
     shell.press("ctrl-z");
-    assert_eq!(note_words(&mut shell), updated, "Ctrl+Z leaves the link update to its own Undo");
+    assert_eq!(
+        note_words(&mut shell),
+        updated,
+        "Ctrl+Z leaves the link update to its own Undo"
+    );
 }
 
 /// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a

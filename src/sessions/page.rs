@@ -2477,12 +2477,12 @@ impl Sessions {
             return;
         }
         let refused = self.undo_event_link_notes();
-        self
-            .link_updates
+        self.link_updates
             .undo_or_refuse(ticket, |update| match refused {
                 None => Ok(()),
                 Some(refused) => Err(refused.refusal(&update.title)),
-            }).ok();
+            })
+            .ok();
     }
 
     /// The link update's result with its Undo, from its store, for a pane's typed footer.
@@ -2610,7 +2610,11 @@ impl Sessions {
                 failed = Some(format!("{name} was not written. {why}"));
                 break;
             }
-            if self.draft.as_ref().is_some_and(|draft| draft.path == next.path) {
+            if self
+                .draft
+                .as_ref()
+                .is_some_and(|draft| draft.path == next.path)
+            {
                 // The act wrote a copy of the open note, which takes its place.
                 self.draft = Some(next.clone());
             }
@@ -3328,10 +3332,12 @@ impl Sessions {
                     self.draft.as_mut()
                 };
                 if let (Some(draft), Some(ticket)) = (draft, press.ticket) {
-                    self.dropped.undo_by(ticket, |_| {
-                        draft.undo_dropped();
-                        Ok::<(), ()>(())
-                    }).ok();
+                    self.dropped
+                        .undo_by(ticket, |_| {
+                            draft.undo_dropped();
+                            Ok::<(), ()>(())
+                        })
+                        .ok();
                 }
             }
             SessionAct::UndoDeleteTemplate => {
@@ -4275,10 +4281,12 @@ impl Sessions {
             SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),
             SessionAct::UndoDrop => {
                 if let (Some(draft), Some(ticket)) = (&mut self.draft, press.ticket) {
-                    self.dropped.undo_by(ticket, |_| {
-                        draft.undo_dropped();
-                        Ok::<(), ()>(())
-                    }).ok();
+                    self.dropped
+                        .undo_by(ticket, |_| {
+                            draft.undo_dropped();
+                            Ok::<(), ()>(())
+                        })
+                        .ok();
                 }
             }
             SessionAct::PlayTonight => self.play_this_one(),
