@@ -122,6 +122,21 @@ pub struct NoteEditor {
     before: SharedString,
     on_change: Option<OnChange>,
     document: Option<uuid::Uuid>,
+    /// The column the note is in, when it does not `fill` its own (`scroll_in`).
+    scroll: Option<ScrollHandle>,
+    /// The entry whose rolls the drawn blocks name (`entry`).
+    entry: Option<SharedString>,
+    /// The blocks the caller manages (`managed`).
+    managed: Option<splat_content_ui::note_editor::Managed>,
+}
+
+/// What the caller gives the editor's state each frame besides its words.
+pub(super) struct Given {
+    pub before: SharedString,
+    pub links: Links,
+    pub on_change: Option<OnChange>,
+    pub scroll: Option<ScrollHandle>,
+    pub managed: Option<splat_content_ui::note_editor::Managed>,
 }
 
 impl NoteEditor {
@@ -138,6 +153,9 @@ impl NoteEditor {
             before: SharedString::default(),
             on_change: None,
             document: None,
+            scroll: None,
+            entry: None,
+            managed: None,
         }
     }
 
@@ -196,6 +214,27 @@ impl NoteEditor {
         self.links.from = self.document;
         self
     }
+
+    /// The note sits in the caller's scroll column (a reader's pane) instead of filling its
+    /// own: the caret comes into that column's view, PageUp and PageDown scroll it, and a
+    /// typed jump to a heading scrolls it.
+    pub fn scroll_in(mut self, scroll: &ScrollHandle) -> Self {
+        self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// The entry the note is: a pressed dice number's roll names it.
+    pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
+        self.entry = Some(name.into());
+        self
+    }
+
+    /// The blocks the caller manages (`Markdown::managed`): each is one segment, which the
+    /// caret opens whole, and one muted line while it is drawn.
+    pub fn managed(mut self, managed: splat_content_ui::note_editor::Managed) -> Self {
+        self.managed = Some(managed);
+        self
+    }
 }
 
 impl RenderOnce for NoteEditor {
@@ -206,8 +245,14 @@ impl RenderOnce for NoteEditor {
                 NoteState::new(SharedString::default(), window, cx)
             }),
         };
-        let (value, load, on_change) = (self.value.clone(), self.load, self.on_change.clone());
-        let (before, links) = (self.before.clone(), self.links.clone());
+        let (value, load) = (self.value.clone(), self.load);
+        let given = Given {
+            before: self.before.clone(),
+            links: self.links.clone(),
+            on_change: self.on_change.clone(),
+            scroll: self.scroll.clone(),
+            managed: self.managed,
+        };
         let moves::Frame {
             input,
             focused,
@@ -221,9 +266,7 @@ impl RenderOnce for NoteEditor {
             probe,
             reveal,
             watching,
-        } = state.update(cx, |state, cx| {
-            state.frame(&value, load, before, links, on_change, window, cx)
-        });
+        } = state.update(cx, |state, cx| state.frame(&value, load, given, window, cx));
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();
         let area = seat.as_ref().map(|_| {
@@ -289,10 +332,9 @@ impl RenderOnce for NoteEditor {
             document(
                 &self.id,
                 words,
-                seat,
-                area,
+                (seat, area),
                 &self.links,
-                self.document,
+                (self.document, self.entry.clone(), self.managed),
                 (&state, &probe, &scroll),
             )
         };
@@ -417,10 +459,13 @@ impl RenderOnce for NoteEditor {
 fn document(
     id: &ElementId,
     words: SharedString,
-    seat: Option<Range<usize>>,
-    area: Option<AnyElement>,
+    (seat, area): (Option<Range<usize>>, Option<AnyElement>),
     links: &Links,
-    from: Option<uuid::Uuid>,
+    (from, entry, managed): (
+        Option<uuid::Uuid>,
+        Option<SharedString>,
+        Option<splat_content_ui::note_editor::Managed>,
+    ),
     (state, probe, scroll): (&Entity<NoteState>, &SourceProbe, &ScrollHandle),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
@@ -442,6 +487,12 @@ fn document(
                 state.input(moves::Input::Task(at), window, cx)
             });
         });
+    if let Some(entry) = entry {
+        reader = reader.entry(entry);
+    }
+    if let Some(managed) = managed {
+        reader = reader.managed(managed);
+    }
     // A note link goes to the caller by the note it names (the Reader's typed routing); every
     // other link keeps the Reader's own.
     if let Some(on_note) = links.on_note.clone() {

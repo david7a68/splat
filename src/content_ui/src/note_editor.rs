@@ -196,7 +196,14 @@ pub enum BlockKind {
     /// An HTML block or a comment.
     Html,
     Rule,
+    /// A block the caller manages (`Managed`): one segment, drawn as one line.
+    Managed,
 }
+
+/// Which top-level blocks the caller manages: given a block quote's or an HTML block's source,
+/// the words that name it (`Splat data`), or `None` for an ordinary block. A managed block is one
+/// segment, so the caret opens it whole, and the Reader draws it as one muted line.
+pub type Managed = fn(&str) -> Option<String>;
 
 /// One segment: `text` is its bytes; the newline after them (when another segment follows)
 /// separates it from the next and is in no segment's text.
@@ -246,14 +253,36 @@ struct Split {
     tasks: Vec<usize>,
 }
 
-fn split(source: &str) -> Split {
+fn split(source: &str, managed: Option<Managed>) -> Split {
     #[cfg(any(test, feature = "test-support"))]
     SPLITS.with(|splits| splits.set(splits.get() + 1));
     // Each leaf block's first byte and kind, and the blocks whose blank lines are their own.
     let mut leaves: Vec<(usize, BlockKind)> = Vec::new();
     let mut whole: Vec<Range<usize>> = Vec::new();
     let mut tasks = Vec::new();
+    // A managed block's end: the events inside it start no segment.
+    let mut skip_to = 0;
+    let mut quotes = 0_usize;
     for (event, range) in Parser::new_ext(source, READER_OPTIONS).into_offset_iter() {
+        if range.start < skip_to {
+            continue;
+        }
+        let top = quotes == 0;
+        match event {
+            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
+            Event::End(pulldown_cmark::TagEnd::BlockQuote(_)) => quotes = quotes.saturating_sub(1),
+            _ => {}
+        }
+        if top
+            && matches!(event, Event::Start(Tag::BlockQuote(_) | Tag::HtmlBlock))
+            && managed.is_some_and(|managed| managed(&source[range.clone()]).is_some())
+        {
+            whole.push(range.clone());
+            leaves.push((range.start, BlockKind::Managed));
+            skip_to = range.end;
+            quotes = 0;
+            continue;
+        }
         let kind = match event {
             Event::Start(Tag::Paragraph) => BlockKind::Paragraph,
             Event::Start(Tag::Heading { level, .. }) => BlockKind::Heading(heading_level(level)),
@@ -370,7 +399,12 @@ fn split(source: &str) -> Split {
 /// the last segment that starts at or before it. Each starts at a line start; the segments'
 /// texts joined by `\n` give the source again. An empty source is one empty segment.
 pub fn segments(source: &str) -> Vec<Segment> {
-    split(source).segments
+    split(source, None).segments
+}
+
+/// `segments`, with the blocks the caller manages each one segment (`Managed`).
+pub fn segments_with(source: &str, managed: Option<Managed>) -> Vec<Segment> {
+    split(source, managed).segments
 }
 
 fn heading_level(level: HeadingLevel) -> u8 {
@@ -705,13 +739,15 @@ pub struct NoteModel {
     load: u64,
     /// The last change of the words, and the revision it made (`carry`).
     last_change: Option<(Revision, Change)>,
+    /// The blocks the caller manages (`Managed`), each one segment.
+    managed: Option<Managed>,
 }
 
 impl NoteModel {
     /// `source`, at rest, no history.
     pub fn new(source: impl Into<String>) -> Self {
         let source = source.into();
-        let Split { segments, tasks } = split(&source);
+        let Split { segments, tasks } = split(&source, None);
         Self {
             source,
             segments,
@@ -721,6 +757,7 @@ impl NoteModel {
             revision: Revision::default(),
             load: 0,
             last_change: None,
+            managed: None,
         }
     }
 
@@ -782,10 +819,30 @@ impl NoteModel {
     /// The words changed: the segments follow, and the revision moves, so nothing kept from
     /// before reads any more.
     fn resplit(&mut self) {
-        let Split { segments, tasks } = split(&self.source);
+        let Split { segments, tasks } = split(&self.source, self.managed);
         self.segments = segments;
         self.tasks = tasks;
         self.revision.0 += 1;
+    }
+
+    /// The blocks the caller manages (`Managed`). A change splits the words again; the
+    /// selection stays, and the seat becomes the segments it touches.
+    pub fn set_managed(&mut self, managed: Option<Managed>) {
+        let same = match (self.managed, managed) {
+            (Some(was), Some(now)) => std::ptr::fn_addr_eq(was, now),
+            (was, now) => was.is_none() && now.is_none(),
+        };
+        if same {
+            return;
+        }
+        self.managed = managed;
+        self.resplit();
+        if let Mode::Open { selection, .. } = self.mode {
+            self.mode = Mode::Open {
+                selection,
+                seat: derived(&self.segments, selection),
+            };
+        }
     }
 
     pub fn revision(&self) -> Revision {

@@ -191,6 +191,36 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
             ("last", Paragraph),
         ]
     );
+    // A block the caller manages is one segment, whatever it holds: a Splat data call-out
+    // (its lines, a list and a blank quote line inside) and a Splat comment.
+    fn managed(block: &str) -> Option<String> {
+        block
+            .starts_with("> [!note]- Splat data")
+            .then(|| "Splat data".to_owned())
+            .or_else(|| {
+                block
+                    .starts_with("<!-- splat:")
+                    .then(|| "Splat rolls".to_owned())
+            })
+    }
+    let source = "Words.\n\n> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14\n\n> An ordinary quote.\n\n<!-- splat:rolls d20 -->\nlast";
+    let kinds: Vec<_> = segments_with(source, Some(managed))
+        .iter()
+        .map(|segment| (&source[segment.text.clone()], segment.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("Words.", Paragraph),
+            ("", Blank),
+            ("> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14", Managed),
+            ("", Blank),
+            ("> An ordinary quote.", Paragraph),
+            ("", Blank),
+            ("<!-- splat:rolls d20 -->", Managed),
+            ("last", Paragraph),
+        ]
+    );
     assert_eq!(texts(""), [("", Blank)], "an empty source is one blank run");
     assert_eq!(
         texts("a\n"),

@@ -95,6 +95,8 @@ pub struct Markdown {
     probe: Option<SourceProbe>,
     jump: Option<ScrollHandle>,
     entry: Option<SharedString>,
+    /// The blocks the caller manages (`managed`).
+    managed: Option<splat_content_ui::note_editor::Managed>,
 }
 
 struct Hole {
@@ -152,6 +154,7 @@ impl Markdown {
             on_task_press: None,
             hole: None,
             written: false,
+            managed: None,
             probe: None,
             jump: None,
             entry: None,
@@ -257,6 +260,14 @@ impl Markdown {
     /// The note as it is written: every source line keeps its line. For the note editor.
     pub fn written(mut self) -> Self {
         self.written = true;
+        self
+    }
+
+    /// The blocks the caller manages (a world entry's Splat data): in written spacing each is
+    /// one muted `Small` line, `⋯` and its name, whatever its length. Opening it in the note
+    /// editor shows its source, so it is the one block whose opening moves the blocks below.
+    pub fn managed(mut self, managed: splat_content_ui::note_editor::Managed) -> Self {
+        self.managed = Some(managed);
         self
     }
 
@@ -369,6 +380,9 @@ impl RenderOnce for Markdown {
             if track_source {
                 self.written.hash(&mut hasher);
             }
+            self.managed
+                .map(|managed| managed as *const () as usize)
+                .hash(&mut hasher);
             self.entries.hash(&mut hasher);
             self.document.hash(&mut hasher);
             index
@@ -389,6 +403,7 @@ impl RenderOnce for Markdown {
                     index: index.as_deref(),
                     from: self.document,
                     art: &art,
+                    managed: self.managed,
                     source: match (self.written, track_source) {
                         (true, _) => parse::Source::Written,
                         (false, true) => parse::Source::Tracked,
@@ -504,6 +519,22 @@ impl RenderOnce for Markdown {
                     });
                     Some(draw.source_block(at, body.into_any_element()))
                 }
+                Block::Managed(name) if !hidden => Some(
+                    draw.source_block(
+                        at,
+                        div()
+                            .w_full()
+                            .h(Type::Prose.line())
+                            .flex()
+                            .items_center()
+                            .child(super::text(
+                                Type::Small,
+                                colors().muted,
+                                format!("{} {name}", parse::COMMENT_MARK),
+                            ))
+                            .into_any_element(),
+                    ),
+                ),
                 Block::Rule if self.written && !hidden => Some(
                     draw.source_block(
                         at,
@@ -699,7 +730,10 @@ impl RenderOnce for Markdown {
 /// Tests: where each block of a written document starts in its source, and whether it is a
 /// blank run (quote marks, which claim no lines, left out).
 #[cfg(test)]
-pub(crate) fn written_starts(source: &str) -> Vec<(usize, bool)> {
+pub(crate) fn written_starts(
+    source: &str,
+    managed: Option<splat_content_ui::note_editor::Managed>,
+) -> Vec<(usize, bool)> {
     let art = |_: &str| None;
     let prepared = parse::prepare(
         source,
@@ -709,6 +743,7 @@ pub(crate) fn written_starts(source: &str) -> Vec<(usize, bool)> {
             from: None,
             source: parse::Source::Written,
             art: &art,
+            managed,
         },
     );
     prepared

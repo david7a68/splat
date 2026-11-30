@@ -176,7 +176,10 @@ pub struct NoteState {
     painted: Option<Stamped<Option<Seat>>>,
     /// The drawn blocks' source byte at a point (`Markdown::source_probe`).
     probe: SourceProbe,
+    /// The column the note scrolls in: its own, or the caller's (`NoteEditor::scroll_in`).
     scroll: ScrollHandle,
+    /// The blocks the caller manages, as the model last took them (`NoteEditor::managed`).
+    managed: Option<splat_content_ui::note_editor::Managed>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -225,6 +228,7 @@ impl NoteState {
             painted: None,
             probe: SourceProbe::default(),
             scroll: ScrollHandle::new(),
+            managed: None,
             _subscriptions: subscriptions,
         }
     }
@@ -298,20 +302,38 @@ impl NoteState {
     }
 
     /// The caller's words, its load and its routing for this frame, then what the frame draws.
-    #[expect(clippy::too_many_arguments, reason = "a frame's inputs, taken once")]
     pub(super) fn frame(
         &mut self,
         value: &SharedString,
         load: u64,
-        before: SharedString,
-        links: Links,
-        on_change: Option<OnChange>,
+        given: super::Given,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Frame {
+        let super::Given {
+            before,
+            links,
+            on_change,
+            scroll,
+            managed,
+        } = given;
         self.note.set_on_change(on_change);
         self.links = links;
         self.before = before;
+        if let Some(scroll) = scroll {
+            self.scroll = scroll;
+        }
+        // The caller's managed blocks are segments of the model: a change splits it again, as
+        // a program write (the DM's selection stays).
+        let same = match (self.managed, managed) {
+            (Some(was), Some(now)) => std::ptr::fn_addr_eq(was, now),
+            (was, now) => was.is_none() && now.is_none(),
+        };
+        if !same {
+            self.managed = managed;
+            self.note
+                .program(window, cx, |model| model.set_managed(managed));
+        }
         self.follow(value, load, window, cx);
         // The drawn blocks this frame lays out are those of this seat and these words.
         let model = self.note.read();
