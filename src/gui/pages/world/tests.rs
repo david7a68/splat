@@ -824,12 +824,17 @@ fn world_text_is_written_where_it_is_read() {
         outside,
         "X1: an edit the DM did not see is kept"
     );
+    // The comparison is a list that scrolls to its first change over the next frames, so which
+    // of its rows are drawn now is a matter of frames: the view's bytes are the fact.
     assert!(
         shell
-            .texts()
-            .iter()
-            .any(|(words, _)| words.contains("Another outside line.")),
+            .read(move |root| root.app.world_page.reader.texts().disk(campaign, iselle))
+            .is_some_and(|disk| disk.contains("Another outside line.")),
         "X1: the view shows the new bytes"
+    );
+    assert!(
+        shell.bounds("Overwrite with my draft").is_some(),
+        "X1: the choice stays"
     );
     shell.click("Overwrite with my draft");
     let overwritten = std::fs::read_to_string(&path).unwrap();

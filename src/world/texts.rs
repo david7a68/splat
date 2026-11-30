@@ -975,6 +975,15 @@ impl Texts {
         }
     }
 
+    /// The file's bytes the note's conflict view compares with (`FileDraft::disk`), for a check.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn disk(&self, campaign: Uuid, id: Uuid) -> Option<String> {
+        self.store
+            .borrow_mut()
+            .find(campaign, id)
+            .and_then(|text| text.draft.disk.clone())
+    }
+
     /// The draft's words of the note, for a check.
     #[cfg(any(test, feature = "test-support"))]
     pub fn words(&self, campaign: Uuid, id: Uuid) -> Option<String> {
