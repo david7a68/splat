@@ -2561,12 +2561,9 @@ impl Sessions {
         let mut failed = None;
         for (before, body) in changes {
             let mut next = before.clone();
-            // An act with its own result line and Undo: the text history ends here.
-            let act = next.body.act(|words| {
-                let _ = words.replace(body);
-            });
-            next.edited();
-            next.save();
+            // An act with its own result line and Undo, written as that act: the text history
+            // ends here, and so does the note's rewards record (`Draft::write_act`).
+            let act = next.write_act(body);
             if next.unsaved() {
                 let name = next
                     .path

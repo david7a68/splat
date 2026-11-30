@@ -167,6 +167,14 @@ impl NoteBody {
         }
     }
 
+    /// A rewards act's write (F7), or its Undo's: an act's write whose Undo is the draft's
+    /// rewards record (`Draft::undo_rewards`), so no `ActUndo` is built. The typing history ends.
+    pub fn rewards_act(&mut self, words: String) {
+        self.reset(false, move |text| {
+            let _ = text.replace(words);
+        });
+    }
+
     /// An act's Undo: the words before the act come back while the words are the ones it left.
     /// The typing history ends here too. False, and nothing changes, when the words differ.
     pub fn undo_act(&mut self, act: &ActUndo) -> bool {

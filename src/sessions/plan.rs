@@ -15,8 +15,9 @@ use crate::{
     encounters::PlanFight,
     lookup::ContentIndex,
     sessions::{
-        ActFault, Apply, NoteUndo, PlanLine, TaskLine, add_scene, change_line, each_linked_name,
-        insert_in_plan, linked_names, plain_links, plan_lines, ticked,
+        ActFault, Apply, NOT_SAVED, NoteUndo, PlanLine, RewardsFault, TaskLine, add_scene,
+        change_line, each_linked_name, insert_in_plan, linked_names, plain_links, plan_lines,
+        ticked,
     },
     timeline::{
         self, Book, checks,
@@ -1333,6 +1334,18 @@ type JourneyKey = (
 );
 
 const REWARDS_BLOCKED: &str = "Splat cannot read this fight’s run, so its rewards are not known.";
+/// Why `Undo add rewards` wrote nothing when the note's rewards record ended: another write of
+/// the file came after the Add (typing, another act, a reload).
+const REWARDS_UNDO_ENDED: &str = "The note changed after they were added.";
+
+/// Why an `Undo add rewards` wrote nothing.
+fn undo_refusal(fault: &RewardsFault) -> &'static str {
+    match fault {
+        RewardsFault::Act(ActFault::LineChanged) => REWARDS_UNDO_ENDED,
+        RewardsFault::Act(fault) => fault.words(),
+        RewardsFault::NotRead(why) => why,
+    }
+}
 
 /// What the DM pressed for a played fight: `Add rewards`, or `Undo rewards`, by its event.
 #[derive(Clone, Debug, PartialEq)]
@@ -1341,12 +1354,10 @@ pub enum RewardsAct {
     Undo(String),
 }
 
-/// One `Add rewards` that holds: the block as it left it, and the words of its result.
+/// One `Add rewards` that holds: the block as it left it, and the words of its result. Its Undo
+/// is the draft's rewards record (`Draft::undo_rewards`).
 struct RewardsDone {
-    written: crate::sessions::Rewarded,
-    /// The Add's own Undo (its saved bytes): while the file holds exactly what the Add wrote,
-    /// its Undo puts back the exact bytes from before.
-    undo: NoteUndo,
+    written: crate::sessions::RewardsBlock,
     /// `XP 400, as in your last rewards.`, or the words for no XP or a choice not known.
     choice: String,
     with_xp: bool,
@@ -1455,8 +1466,7 @@ impl Rewards {
         let fights = played_fights(book);
         let mut ended = Vec::new();
         self.done.retain(|(id, event), done| {
-            let holds = *id != note
-                || crate::sessions::remove_rewards(&draft.body, &done.written).is_some();
+            let holds = *id != note || crate::sessions::rewards_stand(&draft.body, &done.written);
             if !holds {
                 ended.push(RewardsOwner {
                     note: *id,
@@ -1584,7 +1594,8 @@ impl Sessions {
     /// patches one block and saves at once. The run, the earlier notes and the Timeline are read
     /// now. What it could not do shows under the fight's row.
     /// The footer's `Undo add rewards` by its line's `ticket`: a result replaced or ended since
-    /// is gone, and nothing changes; a refused Undo keeps its result and its line.
+    /// is gone, and nothing changes. A refused Undo ends its result too: the footer says why,
+    /// once, and offers it no more.
     fn undo_rewards(
         &mut self,
         ticket: design::results::Ticket,
@@ -1632,43 +1643,29 @@ impl Sessions {
             RewardsAct::Add(event, _) => fight_name(book, event),
         };
         let fault = |words: &str| format!("Rewards for “{fight}” not added. {words}");
-        let (event, result) = match act {
+        match act {
             RewardsAct::Undo(event) => {
-                let Some(done) = rewards.done.get(&(note, event.clone())) else {
+                if !rewards.done.contains_key(&(note, event.clone())) {
                     return;
-                };
-                let written = done.written.clone();
-                let mut follower = None;
-                // The Undo runs only while every write of the file since the Add was another
-                // recorded act of this draft (`NoteUndo::chain_holds`): any other write (saved
-                // typing, a reload of outside bytes, Overwrite) ends it, and it refuses with no
-                // byte changed. The file as the Add left it: its exact bytes from before come
-                // back. After another act (another fight's rewards): this block alone leaves,
-                // with exactly the bytes its write added, through the act path.
-                let result = if !done.undo.chain_holds(draft) {
-                    Err(ActFault::LineChanged)
-                } else if done.undo.holds_file() {
-                    done.undo.clone().undo(draft).map(|()| done.undo.clone())
-                } else {
-                    draft.apply(note, Apply::Now, |text| {
-                        follower = crate::sessions::rewards_follower(text, &written);
-                        crate::sessions::remove_rewards(text, &written)
-                    })
-                };
-                if matches!(result, Ok(_) | Err(ActFault::NotSaved(..))) {
-                    rewards.done.remove(&(note, event.clone()));
-                    // The lead this block left before the next act's block is that act's now.
-                    if let Some(id) = follower
-                        && let Some(next) = rewards
-                            .done
-                            .iter_mut()
-                            .find(|((at, _), next)| *at == note && next.written.id == id)
-                            .map(|(_, next)| next)
-                    {
-                        next.written.inherit(&written);
-                    }
                 }
-                (event, result.map(drop))
+                // The draft's rewards record writes the file without this block: exactly the
+                // bytes from before the first Add once no block is left, in any order. Any other
+                // write of the file since (typing, another act, a reload) ended the record, and
+                // the Undo refuses with no byte changed.
+                let result = draft.undo_rewards(note, &event);
+                // Done, or refused: either way the result and its Undo go. A refusal says why,
+                // once, in the footer (it ends with the note's next change).
+                rewards.done.remove(&(note, event.clone()));
+                let words = match result {
+                    Ok(None) => return,
+                    // The block left the draft; the note's own state says the save failed.
+                    Ok(Some(_)) => format!("Rewards for “{fight}” taken back. {NOT_SAVED}"),
+                    Err(fault) => format!(
+                        "Rewards for “{fight}” not taken back. {}",
+                        undo_refusal(&fault)
+                    ),
+                };
+                rewards.fault = Some((note, event, words, draft.revision(), Severity::NeedsFixing));
             }
             RewardsAct::Add(event, run) => {
                 let Some(at) = book.events.iter().position(|one| one.id == event) else {
@@ -1711,8 +1708,8 @@ impl Sessions {
                 );
                 let fights = played_fights(book);
                 let (xp, xp_sum, unknown) = found.xp_line();
-                let (mut made, mut refused) = (None, None);
-                let result = draft.apply(note, Apply::Now, |text| {
+                let mut made = None;
+                let result = draft.add_rewards(note, |text| {
                     // Put there on disk a moment ago: the row then says `In notes`.
                     if crate::sessions::listed_references(text).contains(&event) {
                         return None;
@@ -1722,71 +1719,61 @@ impl Sessions {
                     let with_xp =
                         crate::sessions::rewards_with_xp(notes, &|id| fights.contains(id));
                     let xp_shown = (with_xp != Some(false)).then_some(xp.as_str());
-                    let block = rewards_block(&reference, xp_shown, &found.loot);
-                    let (after, written, at) =
-                        match crate::sessions::add_rewards(text, &event, &block) {
-                            Ok(made) => made,
-                            Err(why) => {
-                                refused = Some(why);
-                                return None;
-                            }
-                        };
-                    // The note beside the plan shows the block's last line.
-                    let shown = after[..at + block.len() - 1].chars().count();
-                    made = Some((written, with_xp, shown));
-                    Some(after)
+                    let written = crate::sessions::RewardsBlock {
+                        id: event.clone(),
+                        block: rewards_block(&reference, xp_shown, &found.loot),
+                    };
+                    made = Some((written.clone(), with_xp));
+                    Some(written)
                 });
-                if let (
-                    Ok(undo) | Err(ActFault::NotSaved(_, undo)),
-                    Some((written, with_xp, shown)),
-                ) = (&result, made)
-                {
-                    let has_xp = with_xp != Some(false);
-                    rewards.done.insert(
-                        (note, event.clone()),
-                        RewardsDone {
-                            written,
-                            undo: undo.clone(),
-                            choice: rewards_choice(with_xp, xp_sum),
-                            with_xp: has_xp,
-                            not_rolled: found.not_rolled,
-                            unknown: unknown * u64::from(has_xp),
-                            fight: fight.clone(),
-                        },
-                    );
-                    rewards.marks.record(RewardsMark(RewardsOwner {
-                        note,
-                        event: event.clone(),
-                    }));
-                    let text = draft.body.as_str();
-                    let byte = text
-                        .char_indices()
-                        .nth(shown)
-                        .map_or(text.len(), |(byte, _)| byte);
-                    self.caret_to_show =
-                        draft.body.place_now(byte..byte).map(|place| (note, place));
-                }
-                if let Some(why) = refused {
+                let ((at, failed), (written, with_xp)) = match (result, made) {
+                    (Ok(wrote), Some(made)) => (wrote, made),
+                    (Err(refused), _) => {
+                        let why = match refused {
+                            RewardsFault::Act(fault) => fault.words(),
+                            RewardsFault::NotRead(why) => why,
+                        };
+                        rewards.fault = Some((
+                            note,
+                            event,
+                            fault(why),
+                            draft.revision(),
+                            Severity::NeedsFixing,
+                        ));
+                        return;
+                    }
+                    (Ok(_), None) => return,
+                };
+                let has_xp = with_xp != Some(false);
+                // The note beside the plan shows the block's last line.
+                let byte = at + written.block.len() - 1;
+                rewards.done.insert(
+                    (note, event.clone()),
+                    RewardsDone {
+                        written,
+                        choice: rewards_choice(with_xp, xp_sum),
+                        with_xp: has_xp,
+                        not_rolled: found.not_rolled,
+                        unknown: unknown * u64::from(has_xp),
+                        fight: fight.clone(),
+                    },
+                );
+                rewards.marks.record(RewardsMark(RewardsOwner {
+                    note,
+                    event: event.clone(),
+                }));
+                self.caret_to_show = draft.body.place_now(byte..byte).map(|place| (note, place));
+                // The block waits in the draft: the note's own state says the save failed.
+                if failed.is_some() {
                     rewards.fault = Some((
                         note,
                         event,
-                        fault(why),
+                        fault(NOT_SAVED),
                         draft.revision(),
                         Severity::NeedsFixing,
                     ));
-                    return;
                 }
-                (event, result.map(drop))
             }
-        };
-        if let Err(failed) = result {
-            rewards.fault = Some((
-                note,
-                event,
-                fault(failed.words()),
-                draft.revision(),
-                Severity::NeedsFixing,
-            ));
         }
     }
 }
@@ -5425,6 +5412,139 @@ mod tests {
         );
         let before_probe = read();
         let original = before_probe.trim_end_matches('\n').replace('\n', "\r\n");
+
+        // Rewards for A and B, then Undo in either order: the whole file is back, byte for
+        // byte, with the heading there, added, or right before the next heading, and on `\r\n`.
+        // An Add whose write failed and whose retry wrote it has an Undo that works too.
+        let settings = crate::processing::settings::ProcessingSettings::default();
+        let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
+            page.gv_plan_footer(&settings, book, &plan, None, false)
+                .iter()
+                .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
+                .and_then(crate::design::outcome::plain::PlainLine::press_undo)
+        };
+        let compact = before_probe.replace(
+            "## Loot and rewards\n\n## Open threads",
+            "## Loot and rewards\n## Open threads",
+        );
+        assert_ne!(compact, before_probe);
+        let no_heading = before_probe.replace("## Loot and rewards\n", "");
+        let mut discrepancies = Vec::new();
+        for (label, start, reverse, fail_add) in [
+            ("existing heading", &before_probe, false, false),
+            ("added heading", &no_heading, false, false),
+            ("adjacent headings", &compact, false, false),
+            ("CRLF, A then B", &original, false, false),
+            ("CRLF, B then A", &original, true, false),
+            ("failed Add, successful retry", &before_probe, false, true),
+        ] {
+            fs::write(&note.path, start).unwrap();
+            page.draft = Some(Draft::open(&note.path).unwrap());
+            page.rewards = Rewards::default();
+            if fail_add {
+                page.draft.as_mut().unwrap().failing_write = Some(28);
+            }
+            page.do_rewards_act(
+                (RewardsAct::Add(a.clone(), bridge.id), None),
+                &mut book,
+                &plan,
+            );
+            if fail_add {
+                let draft = page.draft.as_mut().unwrap();
+                assert!(draft.unsaved());
+                draft.failing_write = None;
+                draft.save();
+                assert!(!draft.unsaved());
+            } else {
+                page.do_rewards_act(
+                    (RewardsAct::Add(b.clone(), shrine.id), None),
+                    &mut book,
+                    &plan,
+                );
+            }
+            assert!(read().contains(&block_a));
+            let order = match (fail_add, reverse) {
+                (true, _) => vec!["Bridge"],
+                (false, true) => vec!["Shrine", "Bridge"],
+                (false, false) => vec!["Bridge", "Shrine"],
+            };
+            for fight in order {
+                page.save_pending();
+                let press = press_of(&mut page, &mut book, fight).unwrap();
+                page.gv_plan_press(press, &mut book, &plan);
+            }
+            if &read() != start {
+                discrepancies.push((label, read()));
+            }
+        }
+        assert!(
+            discrepancies.is_empty(),
+            "rewards Undo failed the exact byte round trip: {discrepancies:?}"
+        );
+        // An event-link update is a recorded act, and it ends the rewards record: A's Undo then
+        // refuses with no byte changed, says why once, and is offered no more.
+        let link_before = before_probe.replace(
+            "## What happened",
+            &format!("Following [[Timeline#^{b}|Slate ridge]].\n\n## What happened"),
+        );
+        fs::write(&note.path, &link_before).unwrap();
+        page.do_rewards_act(
+            (RewardsAct::Add(a.clone(), bridge.id), None),
+            &mut book,
+            &plan,
+        );
+        let draft = page.draft.as_ref().unwrap().clone();
+        let linked = draft.body.as_str().replace("Slate ridge", "Drift ridge");
+        page.update_event_link_notes(vec![(draft, linked)]);
+        assert!(page.updated_links.is_some());
+        let updated = read();
+        assert!(updated.contains("Drift ridge") && updated.contains(&block_a));
+        let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
+        page.gv_plan_press(undo, &mut book, &plan);
+        assert_eq!(read(), updated, "a refused Undo changes no byte");
+        let footer = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
+        let refused =
+            "Rewards for “Bridge” not taken back. The note changed after they were added.";
+        assert!(
+            footer.iter().any(|line| line.words.contains(refused)),
+            "a refused Undo says why: {:?}",
+            footer.iter().map(|line| &line.words).collect::<Vec<_>>()
+        );
+        assert!(
+            press_of(&mut page, &mut book, "Bridge").is_none(),
+            "a refused Undo is offered no more"
+        );
+        // A blank line typed and saved between the blocks ends both Undos.
+        fs::write(&note.path, &before_probe).unwrap();
+        page.do_rewards_act(
+            (RewardsAct::Add(a.clone(), bridge.id), None),
+            &mut book,
+            &plan,
+        );
+        page.do_rewards_act(
+            (RewardsAct::Add(b.clone(), shrine.id), None),
+            &mut book,
+            &plan,
+        );
+        let both = read();
+        assert!(both.contains(&format!("{block_a}{block_b}")));
+        let spaced = both.replace(&block_b, &format!("\n{block_b}"));
+        let draft = page.draft.as_mut().unwrap();
+        let words = draft
+            .body
+            .as_str()
+            .replace(&block_b, &format!("\n{block_b}"));
+        draft.body.own_words(words, None);
+        draft.edited();
+        page.save_pending();
+        assert_eq!(read(), spaced);
+        for fight in ["Bridge", "Shrine"] {
+            let press = press_of(&mut page, &mut book, fight).unwrap();
+            page.gv_plan_press(press, &mut book, &plan);
+            assert_eq!(read(), spaced, "the saved blank line ends both Undos");
+            assert!(press_of(&mut page, &mut book, fight).is_none());
+        }
+        page.rewards = Rewards::default();
         let mut failures = Vec::new();
         // Each case: the file before the act, an act (two for `typed`), then a change or none,
         // then Undo. Only an unbroken chain of acts lets Undo change a byte.
@@ -5490,7 +5610,7 @@ mod tests {
                 assert!(
                     footer
                         .iter()
-                        .any(|line| line.words.contains(ActFault::LineChanged.words())),
+                        .any(|line| line.words.contains(REWARDS_UNDO_ENDED)),
                     "a refused Undo says why: {:?}",
                     footer.iter().map(|line| &line.words).collect::<Vec<_>>()
                 );

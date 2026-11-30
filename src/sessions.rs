@@ -1462,14 +1462,14 @@ pub struct Draft {
     last_edit: Option<Instant>,
     /// Changes when the words or the file change. No two drafts share one.
     revision: u64,
-    /// The chain of recorded acts this draft wrote: a new value at every other write of the file
-    /// (saved typing, an own write, Overwrite, a new file) and at every read of it (a load, a
-    /// reload, a followed outside edit: a new draft). A saved act's Undo runs only while the
-    /// chain is the one its act was saved in (`NoteUndo::chain_holds`).
-    chain: u64,
-    /// The exact bytes a saved act's Undo was writing when the write failed: each retry writes
-    /// them, while the words are still theirs (`write`), until one succeeds.
-    retry_bytes: Option<String>,
+    /// The rewards acts (F7) of this draft since the file last held other bytes: the one owner
+    /// of their Undo. Only a rewards write sets it; every other write of the file, and every
+    /// read of it (a new draft), ends it.
+    rewards: Option<RewardsRecord>,
+    /// An act's write not made yet (it failed, or the file changed first): its exact bytes and
+    /// its writer. Each later save writes them, as that act, while the words are still theirs
+    /// (`write`), until one succeeds. Overwrite and a read of the file drop it.
+    waiting: Option<Waiting>,
     /// A test's failing disk: each write fails with this system error code (28 is a full disk),
     /// before anything is written or the baseline moves.
     #[cfg(any(test, feature = "test-support"))]
@@ -1516,8 +1516,8 @@ impl Draft {
             save_again_error: None,
             last_edit: None,
             revision: next_revision(),
-            chain: next_revision(),
-            retry_bytes: None,
+            rewards: None,
+            waiting: None,
             #[cfg(any(test, feature = "test-support"))]
             failing_write: None,
         })
@@ -1629,21 +1629,21 @@ impl Draft {
     fn write(&mut self, writer: Writer) {
         // The head's line endings too: a saved file is not mixed.
         let text = normalise_line_endings(&format!("{}{}", self.prefix, self.body)).into_owned();
-        // A saved act's Undo that failed: its exact bytes, while they are still these words.
-        // They stay until a write succeeds (`write_text`); other words drop them.
-        let text = match &self.retry_bytes {
-            Some(bytes) if *normalise_line_endings(bytes) == *text => bytes.clone(),
-            _ => {
-                self.retry_bytes = None;
-                text
+        // An act's write that failed: its exact bytes, as that act, while they are still these
+        // words. Other words drop it.
+        let (text, writer) = match self.waiting.take() {
+            Some(waiting) if *normalise_line_endings(&waiting.bytes) == *text => {
+                (waiting.bytes, waiting.writer)
             }
+            _ => (text, writer),
         };
         self.write_text(text, writer);
     }
 
     /// Write `text` as the whole file (a temporary file, then a rename): the one write of a
-    /// draft's file. The baseline becomes `text` when it is written. A write by any writer but
-    /// a recorded act starts a new chain of acts (`chain`).
+    /// draft's file. The baseline becomes `text` when it is written. A rewards write leaves its
+    /// record (`rewards`); every other write ends it. An act's write that fails waits
+    /// (`waiting`), and the next save that writes its words writes it.
     fn write_text(&mut self, text: String, writer: Writer) {
         #[cfg(any(test, feature = "test-support"))]
         let written = match self.failing_write {
@@ -1656,14 +1656,20 @@ impl Draft {
             Ok(()) => {
                 self.baseline = Some(text);
                 self.state = DraftState::Saved;
-                self.retry_bytes = None;
-                match writer {
-                    Writer::Act => {}
-                    Writer::Other => self.chain = next_revision(),
-                }
+                self.waiting = None;
+                self.rewards = match writer {
+                    Writer::Rewards(record) => Some(*record),
+                    Writer::Act | Writer::Other => None,
+                };
             }
             Err(error) => {
                 self.state = DraftState::Failed(not_saved(&error));
+                if !matches!(writer, Writer::Other) {
+                    self.waiting = Some(Waiting {
+                        bytes: text,
+                        writer,
+                    });
+                }
             }
         }
     }
@@ -1706,7 +1712,8 @@ impl Draft {
                 }
                 self.baseline = Some(text);
                 self.state = DraftState::Saved;
-                self.chain = next_revision();
+                self.rewards = None;
+                self.waiting = None;
             }
             Err(error) => self.refuse_save_again(not_saved(&error)),
         }
@@ -1786,6 +1793,8 @@ impl Draft {
         {
             self.prefix = prefix.to_owned();
         }
+        // The DM's choice writes the draft's words; it is no act's write.
+        self.waiting = None;
         self.write(Writer::Other);
     }
 
@@ -1989,7 +1998,6 @@ impl Draft {
         (!self.unsaved() && self.body.same_words(act.after())).then_some(SavedAct {
             before: file_before,
             wrote,
-            chain: self.chain,
         })
     }
 
@@ -2026,17 +2034,131 @@ impl Draft {
         });
         self.prefix = prefix;
         self.edited();
-        // An act's Undo is a recorded act's write: the other acts of the chain keep theirs.
-        self.write_text(text.clone(), Writer::Act);
-        let failed = match &self.state {
+        // An act's Undo is a recorded act's write: a failed one waits with its exact bytes.
+        self.write_text(text, Writer::Act);
+        Ok((back, self.save_failure()))
+    }
+
+    /// After a save: `None` when it wrote the file, else why not (empty when the file changed
+    /// or went before the write).
+    fn save_failure(&self) -> Option<String> {
+        match &self.state {
             DraftState::Saved => None,
             DraftState::Failed(error) => Some(error.clone()),
             _ => Some(String::new()),
-        };
-        if failed.is_some() {
-            self.retry_bytes = Some(text);
         }
-        Ok((back, failed))
+    }
+
+    /// A recorded act that replaces the note's words whole and saves at once, with no check of
+    /// its own (its caller checked the file): the event-link update. Its write is the act's
+    /// (`Writer::Act`) unless unsaved typing goes with it. The Undo that comes back is the act's.
+    pub fn write_act(&mut self, words: String) -> note_body::ActUndo {
+        let writer = if self.unsaved() {
+            Writer::Other
+        } else {
+            Writer::Act
+        };
+        let act = self.body.act(|body| {
+            let _ = body.replace(words);
+        });
+        self.edited();
+        self.save_as(writer);
+        act
+    }
+
+    /// The rewards record the next rewards act continues: the one whose write waits, while the
+    /// draft holds exactly its words; else the one written last, while the draft holds no
+    /// unsaved words. Any other write or a read of the file ended it (`write_text`, `open`).
+    fn rewards_now(&self) -> Option<&RewardsRecord> {
+        if let Some(Waiting {
+            bytes,
+            writer: Writer::Rewards(record),
+        }) = &self.waiting
+        {
+            let words = normalise_line_endings(bytes);
+            return (*words == *normalise_line_endings(&self.text())).then_some(&**record);
+        }
+        self.rewards.as_ref().filter(|_| !self.unsaved())
+    }
+
+    /// `Add rewards` (F7) for the session `note`, through the act's checks (`check_for_act`).
+    /// `block` gets the note's words and gives the fight's block, or `None` when its place is
+    /// gone. The file becomes [`rewards_file`] of the record's base and its live blocks with this
+    /// one last; a note with no record starts one from the file as it is now. The value is where
+    /// the new block starts in the words, and why the save failed when it did (the block then
+    /// waits in the draft, and the next save writes it as this act).
+    pub fn add_rewards(
+        &mut self,
+        note: Uuid,
+        block: impl FnOnce(&str) -> Option<RewardsBlock>,
+    ) -> Result<(usize, Option<String>), RewardsFault> {
+        self.check_for_act(note, Apply::Now)?;
+        let record = self
+            .rewards_now()
+            .cloned()
+            .unwrap_or_else(|| RewardsRecord {
+                // Unsaved words go with the act's write: the base holds them as a save writes them.
+                base: match &self.baseline {
+                    Some(file) if !self.unsaved() => file.clone(),
+                    _ => normalise_line_endings(&self.text()).into_owned(),
+                },
+                live: Vec::new(),
+            });
+        let block = block(&self.body).ok_or(ActFault::LineChanged)?;
+        let mut live = record.live;
+        live.push(block);
+        let (text, at) = rewards_file(&record.base, &live).map_err(RewardsFault::NotRead)?;
+        self.write_rewards(
+            text,
+            RewardsRecord {
+                base: record.base,
+                live,
+            },
+        );
+        Ok((at, self.save_failure()))
+    }
+
+    /// The Undo of `Add rewards` for the fight `id`: the file becomes [`rewards_file`] of the
+    /// record without that block, so it is exactly the base once no block is left, in any
+    /// order. It refuses with `LineChanged`, and changes nothing, when the record has no such
+    /// block: another write of the file came between (typing, another act, a reload).
+    pub fn undo_rewards(&mut self, note: Uuid, id: &str) -> Result<Option<String>, RewardsFault> {
+        self.check_for_act(note, Apply::Now)?;
+        let record = self
+            .rewards_now()
+            .filter(|record| record.live.iter().any(|block| block.id == id))
+            .cloned()
+            .ok_or(ActFault::LineChanged)?;
+        let live: Vec<_> = record
+            .live
+            .into_iter()
+            .filter(|block| block.id != id)
+            .collect();
+        let (text, _) = rewards_file(&record.base, &live).map_err(RewardsFault::NotRead)?;
+        self.write_rewards(
+            text,
+            RewardsRecord {
+                base: record.base,
+                live,
+            },
+        );
+        Ok(self.save_failure())
+    }
+
+    /// The one write of a rewards act: the draft takes `text` as an act whose Undo is the record
+    /// (`NoteBody::rewards_act`), and the file gets exactly `text`, with `record` as its record
+    /// once written.
+    fn write_rewards(&mut self, text: String, record: RewardsRecord) {
+        let (prefix, body) = split_note(&text).unwrap_or(("", &text));
+        let (prefix, body) = (prefix.to_owned(), body.to_owned());
+        self.body.rewards_act(body);
+        self.prefix = prefix;
+        self.edited();
+        self.waiting = Some(Waiting {
+            bytes: text,
+            writer: Writer::Rewards(Box::new(record)),
+        });
+        self.save_as(Writer::Act);
     }
 
     /// The note's ID in the words Splat last read from its file.
@@ -2125,43 +2247,61 @@ struct ActBytes {
 pub struct SavedAct {
     before: Option<String>,
     wrote: String,
-    /// The draft's chain of acts this save was part of (`Draft::chain`).
-    chain: u64,
 }
 
-/// Who writes a draft's file: a recorded act (its save, its Undo) or anything else.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Who writes a draft's file: a recorded act (its save, its Undo), a rewards act with the record
+/// its write leaves, or anything else (typing, Overwrite). Only a rewards write keeps a rewards
+/// record; an act's write that fails waits for the next save (`Draft::waiting`).
+#[derive(Clone, Debug)]
 enum Writer {
     Act,
+    Rewards(Box<RewardsRecord>),
     Other,
+}
+
+/// An act's write not made yet: its exact bytes and its writer (`Draft::waiting`).
+#[derive(Clone, Debug)]
+struct Waiting {
+    bytes: String,
+    writer: Writer,
+}
+
+/// The rewards acts (F7) of one draft since its file last held `base`: the one owner of their
+/// Undo. The file is [`rewards_file`]`(base, live)` after each of them.
+#[derive(Clone, Debug)]
+struct RewardsRecord {
+    /// The file's exact bytes before the first of these acts.
+    base: String,
+    /// The blocks these acts put in and that stand, in the order of their acts.
+    live: Vec<RewardsBlock>,
+}
+
+/// One rewards block that `Add rewards` wrote: the fight's Timeline ID and the block's lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RewardsBlock {
+    pub id: String,
+    pub block: String,
+}
+
+/// Why a rewards act wrote nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RewardsFault {
+    /// The act's checks refused it (`Draft::check_for_act`), or its block is gone.
+    Act(ActFault),
+    /// The note would not read the block as the fight's one block under the heading.
+    NotRead(&'static str),
+}
+
+impl From<ActFault> for RewardsFault {
+    fn from(fault: ActFault) -> Self {
+        Self::Act(fault)
+    }
 }
 
 impl NoteUndo {
     /// The words that the act left.
     pub fn after(&self) -> &str {
         self.act.after()
-    }
-
-    /// Whether the file holds exactly the bytes the act's save wrote (nothing changed it since:
-    /// Splat's own later write or an outside edit, even of line endings only).
-    pub fn holds_file(&self) -> bool {
-        self.bytes
-            .saved
-            .as_ref()
-            .is_some_and(|saved| fs::read_to_string(&self.path).ok().as_ref() == Some(&saved.wrote))
-    }
-
-    /// Whether every write of the file since this act's save was another recorded act of the
-    /// same draft (its chain holds), and the file still holds what the draft last wrote. A read
-    /// never counts: a reload starts a new chain. `false` for an act not yet written.
-    pub fn chain_holds(&self, draft: &Draft) -> bool {
-        self.owns(draft)
-            && self
-                .bytes
-                .saved
-                .as_ref()
-                .is_some_and(|saved| saved.chain == draft.chain)
-            && fs::read_to_string(&draft.path).ok() == draft.baseline
     }
 
     /// Whether the act's fragment is in the file. One whose save failed waits in the draft.
@@ -2440,17 +2580,6 @@ pub fn xp_in_note(text: &str, fight: &dyn Fn(&str) -> bool) -> (u64, usize) {
         })
 }
 
-/// A rewards block that `Add rewards` wrote, as it left it, so that its Undo takes back exactly
-/// it. `lead` is what the act put before the block: a line end, the heading, or nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rewarded {
-    pub id: String,
-    lead: String,
-    /// Whether `lead` holds the heading that the act added.
-    heading: bool,
-    block: String,
-}
-
 /// Why `Add rewards` wrote nothing: the block would be in a code block that is not closed.
 pub const REWARDS_IN_CODE: &str =
     "A code block in the note is not closed, so nothing was written. Close it, then add rewards.";
@@ -2462,11 +2591,7 @@ pub const REWARDS_NOT_READ: &str =
 /// or add that heading at the end of the note. `block` is whole lines, each ending in `\n`.
 /// The new words are read again first: unless they hold exactly this block, as the act's
 /// one block for the fight, under that heading, nothing is written and the reason is given.
-pub fn add_rewards(
-    text: &str,
-    id: &str,
-    block: &str,
-) -> Result<(String, Rewarded, usize), &'static str> {
+fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'static str> {
     let found = outline(text);
     let heading = found.headings.iter().find(|(_, range)| {
         text[range.clone()]
@@ -2503,13 +2628,7 @@ pub fn add_rewards(
         }
     };
     let after = format!("{}{lead}{block}{}", &text[..at], &text[at..]);
-    let written = Rewarded {
-        id: id.to_owned(),
-        heading: heading.is_none(),
-        lead,
-        block: block.to_owned(),
-    };
-    let block_at = at + written.lead.len();
+    let block_at = at + lead.len();
     let read = outline(&after);
     let mut matching = read.blocks.iter().filter(|found| found.id == id);
     let section = read.headings.iter().find(|(_, range)| {
@@ -2531,69 +2650,39 @@ pub fn add_rewards(
             REWARDS_NOT_READ
         });
     }
-    Ok((after, written, block_at))
+    Ok((after, block_at))
 }
 
-impl Rewarded {
-    /// The act's block before this one went, and left its lead (and the heading it added)
-    /// before this block (`rewards_follower`): those bytes are now this act's to take back.
-    pub fn inherit(&mut self, gone: &Rewarded) {
-        self.lead = format!("{}{}", gone.lead, self.lead);
-        self.heading |= gone.heading;
+/// The note's file while a record of rewards acts holds (`Draft::add_rewards`,
+/// `Draft::undo_rewards`): `base`, the file's exact bytes before the first act, with each live
+/// block put in by [`add_rewards`], in order; and where the last block starts in the words (after
+/// the properties). Exactly `base`'s bytes when no block is live. No byte is searched for or
+/// taken out: Undo in any order writes what this gives.
+pub fn rewards_file(base: &str, live: &[RewardsBlock]) -> Result<(String, usize), &'static str> {
+    if live.is_empty() {
+        return Ok((base.to_owned(), 0));
     }
+    let text = normalise_line_endings(base);
+    let (prefix, body) = split_note(&text).unwrap_or(("", &text));
+    let (mut body, mut at) = (body.to_owned(), 0);
+    for one in live {
+        (body, at) = add_rewards(&body, &one.id, &one.block)?;
+    }
+    Ok((format!("{prefix}{body}"), at))
 }
 
-/// The ID of the rewards block right after `written`'s block, on the next line, when Undo of
-/// `written` would leave its lead before it (`remove_rewards`); else `None`.
-pub fn rewards_follower(text: &str, written: &Rewarded) -> Option<String> {
-    let found = outline(text);
-    let block = found.blocks.iter().find(|block| block.id == written.id)?;
-    found
-        .blocks
-        .iter()
-        .find(|next| {
-            let line = text[..next.range.start].rfind('\n').map_or(0, |n| n + 1);
-            line == block.range.end && next.id != written.id
-        })
-        .map(|next| next.id.to_owned())
-}
-
-/// The note with the block taken back, while it is still the complete, unchanged list item
-/// that `Add rewards` wrote: the one block with its fight's ID holds exactly those lines, and
-/// no item, also after a blank line, joined it. The bytes from the start of its first line to
-/// the end of its last line must be the act's bytes: a quote mark or an indent before it
-/// makes them differ. Only bytes the act's write added leave, as its record says: the block,
-/// and the line ending, blank line or heading it put before the block, while nothing that they
-/// separate follows the block (then they stay with the block after it). No byte around them is
-/// guessed at: a line the DM typed next to the block stays. `None` when the block changed: then nothing is undone.
-pub fn remove_rewards(text: &str, written: &Rewarded) -> Option<String> {
+/// Whether the note's words hold `written` as `Add rewards` left it: the one block with its
+/// fight's ID is exactly its lines, from the start of its first line to the end of its last (a
+/// quote mark or an indent before it makes them differ), and no item, also after a blank line,
+/// joined it. Its result shows while it does.
+pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     let found = outline(text);
     let mut matching = found.blocks.iter().filter(|block| block.id == written.id);
-    let block = matching.next()?;
+    let Some(block) = matching.next() else {
+        return false;
+    };
     let line = text[..block.range.start].rfind('\n').map_or(0, |n| n + 1);
-    if matching.next().is_some() || text[line..block.range.end] != written.block {
-        return None;
-    }
-    let before = &text[..block.range.start];
-    // The lead goes with the block while nothing it separates follows: for an added heading,
-    // nothing else under it; else no line right after the block. A block that follows keeps
-    // the lead before it.
-    let lead = if written.heading {
-        text[block.range.end..found.section_end(block.range.end, text)]
-            .trim()
-            .is_empty()
-    } else {
-        text[block.range.end..]
-            .lines()
-            .next()
-            .is_none_or(|line| line.trim().is_empty())
-    };
-    let start = if lead && before.ends_with(&written.lead) {
-        block.range.start - written.lead.len()
-    } else {
-        block.range.start
-    };
-    Some(format!("{}{}", &text[..start], &text[block.range.end..]))
+    matching.next().is_none() && text[line..block.range.end] == written.block
 }
 
 #[cfg(test)]
@@ -2645,85 +2734,67 @@ mod tests {
     use super::*;
 
     /// F7: a block goes at the end of `## Loot and rewards`, or under that heading added at the
-    /// end; its Undo takes back exactly what the act wrote, also beside another act's change.
+    /// end. The file is the record's base with its live blocks put in (`rewards_file`), so Undo
+    /// in any order is exact, and the last one puts back the base's bytes, line endings too.
     #[test]
     fn a_rewards_block_and_its_undo_are_exact_fragments() {
         let a = "- [[Timeline#^t-a|Bridge]]\n  - XP 200 for 1 at 0 HP\n  - 30 gp\n";
         let b = "- [[Timeline#^t-b|Shrine]]\n  - Iron key\n";
+        let c = "- [[Timeline#^t-c|Salt path]]\n  - A wax seal\n";
+        let block = |id: &str, lines: &str| RewardsBlock {
+            id: id.to_owned(),
+            block: lines.to_owned(),
+        };
+        let (ra, rb, rc) = (block("t-a", a), block("t-b", b), block("t-c", c));
         let template =
             "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n## Open threads\n\n";
-        let (one, written, at) = add_rewards(template, "t-a", a).unwrap();
+        let (one, at) = rewards_file(template, std::slice::from_ref(&ra)).unwrap();
         assert_eq!(
             one,
             "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n- [[Timeline#^t-a|Bridge]]\n  - XP 200 for 1 at 0 HP\n  - 30 gp\n\n## Open threads\n\n"
         );
         assert_eq!(&one[at..at + a.len()], a);
         // The next block follows the first.
-        let (two, second, _) = add_rewards(&one, "t-b", b).unwrap();
+        let (two, at) = rewards_file(template, &[ra.clone(), rb.clone()]).unwrap();
         assert!(two.contains(&format!("\n\n{a}{b}\n## Open threads")));
-        let spaced = two.replace(b, &format!("\n{b}"));
-        assert_eq!(
-            remove_rewards(&spaced, &second).unwrap(),
-            spaced.replace(b, ""),
-            "Undo B keeps a blank line the DM typed between A and B"
-        );
-        // A: add, B: another act on another line, then Undo of A. B's change stays.
-        let other = two.replace("## What happened\n", "## What happened\n\nThe ford held.\n");
-        // A's lead stays before B, which follows it: B's record takes it over (as the plan's
-        // Undo does), so B's Undo then takes back exactly the bytes the two acts wrote.
-        assert_eq!(rewards_follower(&other, &written), Some(second.id.clone()));
-        let undone = remove_rewards(&other, &written).expect("the block stands");
-        let mut second = second.clone();
-        second.inherit(&written);
-        assert_eq!(
-            undone,
-            template
-                .replace("## What happened\n", "## What happened\n\nThe ford held.\n")
-                .replace(
-                    "## Loot and rewards\n\n",
-                    &format!("## Loot and rewards\n\n{b}\n")
-                )
-        );
-        assert_eq!(
-            remove_rewards(&undone, &second).unwrap(),
-            template.replace("## What happened\n", "## What happened\n\nThe ford held.\n")
-        );
-        // A block that the DM changed, or typed under, is no longer the act's: no Undo.
-        assert_eq!(
-            remove_rewards(&one.replace("30 gp", "40 gp"), &written),
-            None
-        );
-        assert_eq!(
-            remove_rewards(
-                &one.replace("  - 30 gp\n", "  - 30 gp\n  - A signet ring\n"),
-                &written
-            ),
-            None
-        );
-        // With no heading, the heading is added at the end, and Undo takes it back too, also
-        // from a note with no line end at its end.
+        assert_eq!(&two[at..at + b.len()], b);
+        // A block that the DM changed, or typed under, no longer stands as the act left it.
+        assert!(rewards_stand(&one, &ra));
+        assert!(!rewards_stand(&one.replace("30 gp", "40 gp"), &ra));
+        assert!(!rewards_stand(
+            &one.replace("  - 30 gp\n", "  - 30 gp\n  - A signet ring\n"),
+            &ra
+        ));
+        // With no heading, the heading is added at the end, also to a note with no line end at
+        // its end; a heading that is the note's last line, or a last line with no end, too.
         for note in [
             "# Session 3\n\nWords.\n",
             "# Session 3\n\nWords.",
             "",
             "# S\n\n",
         ] {
-            let (with, written, _) = add_rewards(note, "t-a", a).unwrap();
+            let (with, _) = rewards_file(note, std::slice::from_ref(&ra)).unwrap();
             assert!(
                 with.ends_with(&format!("{REWARDS_HEADING}\n\n{a}")),
                 "{with:?}"
             );
-            assert_eq!(remove_rewards(&with, &written).as_deref(), Some(note));
         }
-        // A heading that is the note's last line, and a section whose last line has no end.
         for note in [
             "# S\n\n## Loot and rewards",
             "# S\n\n## Loot and rewards\n\nTyped",
         ] {
-            let (with, written, _) = add_rewards(note, "t-a", a).unwrap();
+            let (with, _) = rewards_file(note, std::slice::from_ref(&ra)).unwrap();
             assert!(with.ends_with(&format!("\n{a}")), "{with:?}");
-            assert_eq!(remove_rewards(&with, &written).as_deref(), Some(note));
         }
+        // No block live: exactly the base's bytes, `\r\n` too; with a block, `\n` only.
+        let crlf = template.replace('\n', "\r\n");
+        assert_eq!(rewards_file(&crlf, &[]).unwrap().0, crlf);
+        assert!(
+            !rewards_file(&crlf, std::slice::from_ref(&rb))
+                .unwrap()
+                .0
+                .contains('\r')
+        );
         // The fights listed in a note, wherever the line is; a link in prose is not a list line.
         let listed = listed_references(
             "Words [[Timeline#^t-c|C]]\n## X\n  * [[Timeline#^t-b]]\n- [[Timeline#^t-a|A]] and more\n",
@@ -2732,7 +2803,7 @@ mod tests {
         // Text in a code fence is never a heading and never a block.
         let fenced =
             "# Session\n\n```markdown\n## Loot and rewards\n```\n\n## Open threads\n\nKeep this.\n";
-        let (with, _, _) = add_rewards(fenced, "t-a", a).unwrap();
+        let (with, _) = rewards_file(fenced, std::slice::from_ref(&ra)).unwrap();
         assert!(
             with.ends_with(&format!("\n{REWARDS_HEADING}\n\n{a}")),
             "a fenced heading is not the section: {with:?}"
@@ -2748,32 +2819,21 @@ mod tests {
         );
         assert!(listed_references(&callout).contains("t-a"), "{callout:?}");
         // An item that the DM typed under the block after a blank line is the block's, as
-        // CommonMark reads it: Undo takes back nothing.
-        let (alone, written, _) = add_rewards("# Session\n", "t-a", a).unwrap();
-        let child = format!("{alone}\n  - Varra's signet ring\n");
-        assert_eq!(remove_rewards(&child, &written), None, "{child:?}");
-        // Undo compares the bytes from the start of the block's first line to the end of its
-        // last line: a quote mark or an indent before a one-line block makes them differ.
-        let single = "- [[Timeline#^t-a|Bridge]]\n";
-        let (_, one_line, _) = add_rewards("# Session\n", "t-a", single).unwrap();
+        // CommonMark reads it: the block no longer stands.
+        let (alone, _) = rewards_file("# Session\n", std::slice::from_ref(&ra)).unwrap();
+        assert!(!rewards_stand(
+            &format!("{alone}\n  - Varra's signet ring\n"),
+            &ra
+        ));
+        // The bytes from the start of the block's first line to the end of its last line: a
+        // quote mark or an indent before a one-line block makes them differ.
+        let single = block("t-a", "- [[Timeline#^t-a|Bridge]]\n");
         for moved in [
-            format!("> {single}## Keep this heading\nKeep this.\n"),
-            format!("- Parent\n  {single}\nKeep this.\n"),
+            format!("> {}## Keep this heading\nKeep this.\n", single.block),
+            format!("- Parent\n  {}\nKeep this.\n", single.block),
         ] {
-            assert_eq!(remove_rewards(&moved, &one_line), None, "{moved:?}");
+            assert!(!rewards_stand(&moved, &single), "{moved:?}");
         }
-        // Rewards for A, then B, Undo A, Undo B: A's Undo leaves the heading it added before B,
-        // and B's record takes it over (as the plan's Undo does), so B's Undo takes it back
-        // too: the note is as it was before A.
-        let (two, second, _) = add_rewards(&alone, "t-b", &a.replace("t-a", "t-b")).unwrap();
-        assert_eq!(rewards_follower(&two, &written), Some(second.id.clone()));
-        let without_a = remove_rewards(&two, &written).unwrap();
-        let mut second = second.clone();
-        second.inherit(&written);
-        assert_eq!(
-            remove_rewards(&without_a, &second).as_deref(),
-            Some("# Session\n")
-        );
         // The act reads its new words again: a block that would not be the fight's block under
         // the heading is refused, with the reason when it is known.
         for (note, why) in [
@@ -2781,14 +2841,152 @@ mod tests {
             ("## Loot and rewards\n\n~~~\nopen\n", REWARDS_IN_CODE),
             ("# Session\n\n<!-- a draft\n", REWARDS_NOT_READ),
         ] {
-            assert_eq!(add_rewards(note, "t-a", a), Err(why), "{note:?}");
+            assert_eq!(
+                rewards_file(note, std::slice::from_ref(&ra)),
+                Err(why),
+                "{note:?}"
+            );
         }
-        // Words typed under the act's heading keep it: Undo takes back the block alone.
-        let words = format!("{alone}\nVarra's signet ring\n");
-        assert_eq!(
-            remove_rewards(&words, &written).as_deref(),
-            Some("# Session\n\n## Loot and rewards\n\n\nVarra's signet ring\n")
+
+        // Through the draft, each order of Undo, the whole file compared: with the heading,
+        // without it, and with the heading right before the next heading; on `\n` and `\r\n`.
+        let dir = tempfile::tempdir().unwrap();
+        let note = create_note(
+            dir.path(),
+            &NewNote {
+                number: 2,
+                title: "",
+                date: "2026-11-01",
+                campaign: "Marches",
+                template,
+            },
+        )
+        .unwrap();
+        let head = fs::read_to_string(&note.path).unwrap();
+        assert!(head.ends_with(template));
+        let head = &head[..head.len() - template.len()];
+        let compact = template.replace(
+            "## Loot and rewards\n\n## Open threads",
+            "## Loot and rewards\n## Open threads",
         );
+        enum Step<'s> {
+            Add(&'s RewardsBlock),
+            Undo(&'s RewardsBlock),
+        }
+        use Step::{Add, Undo};
+        let orders: [&[Step]; 3] = [
+            &[Add(&ra), Add(&rb), Undo(&ra), Undo(&rb)],
+            &[Add(&ra), Add(&rb), Undo(&rb), Undo(&ra)],
+            &[
+                Add(&ra),
+                Add(&rb),
+                Undo(&ra),
+                Add(&rc),
+                Undo(&rc),
+                Undo(&rb),
+            ],
+        ];
+        let open = |text: &str| {
+            fs::write(&note.path, text).unwrap();
+            Draft::open(&note.path).unwrap()
+        };
+        let read = || fs::read_to_string(&note.path).unwrap();
+        for body in [template, "# Fen watch\n", compact.as_str()] {
+            for ending in ["\n", "\r\n"] {
+                let original = format!("{head}{body}").replace('\n', ending);
+                for (number, order) in orders.iter().enumerate() {
+                    // The model: the blocks that stand, in the order of their Adds. After each
+                    // step the file is the original with them put in, and with none, the
+                    // original's bytes.
+                    let mut model: Vec<RewardsBlock> = Vec::new();
+                    let mut draft = open(&original);
+                    for (at, step) in order.iter().enumerate() {
+                        match step {
+                            Add(one) => {
+                                let made = draft.add_rewards(note.id, |_| Some((*one).clone()));
+                                assert!(matches!(made, Ok((_, None))), "{made:?}");
+                                model.push((*one).clone());
+                            }
+                            Undo(one) => {
+                                assert_eq!(draft.undo_rewards(note.id, &one.id), Ok(None));
+                                model.retain(|block| block.id != one.id);
+                            }
+                        }
+                        let expected = rewards_file(&original, &model).unwrap().0;
+                        assert_eq!(
+                            read(),
+                            expected,
+                            "order {number}, step {at}, {body:?}, {ending:?}"
+                        );
+                    }
+                    assert_eq!(read(), original, "order {number}, {body:?}, {ending:?}");
+                    assert_eq!(draft.file_text(), Some(original.as_str()));
+                }
+                // A typed and saved letter, or another act, ends the record: both Undos refuse,
+                // and no byte changes.
+                type Between = fn(&mut Draft, Uuid);
+                let cases: [(&str, Between); 3] = [
+                    ("typed and saved", |draft, _| {
+                        draft.body.own(|words| words.push_str("x"));
+                        draft.edited();
+                        draft.save();
+                    }),
+                    ("another act", |draft, id| {
+                        let words = draft.body.as_str().replace("# ", "# The ");
+                        assert!(draft.apply(id, Apply::Now, |_| Some(words)).is_ok());
+                    }),
+                    ("an event-link update", |draft, _| {
+                        let words = format!("{}Following.\n", draft.body.as_str());
+                        assert!(draft.write_act(words).after().ends_with("Following.\n"));
+                    }),
+                ];
+                for (what, between) in cases {
+                    let mut draft = open(&original);
+                    for one in [&ra, &rb] {
+                        draft.add_rewards(note.id, |_| Some(one.clone())).unwrap();
+                    }
+                    between(&mut draft, note.id);
+                    let after = read();
+                    assert_ne!(after, original, "{what}");
+                    for one in [&ra, &rb] {
+                        assert_eq!(
+                            draft.undo_rewards(note.id, &one.id),
+                            Err(RewardsFault::Act(ActFault::LineChanged)),
+                            "{what}"
+                        );
+                        assert_eq!(read(), after, "{what}");
+                    }
+                    // A new rewards act starts a new record from the file as it is now.
+                    draft.add_rewards(note.id, |_| Some(rc.clone())).unwrap();
+                    assert_eq!(draft.undo_rewards(note.id, &rc.id), Ok(None));
+                    assert_eq!(read(), after, "{what}");
+                }
+                // An Add whose write failed is written as that act by the retry: its Undo then
+                // puts back the exact bytes. One taken back while it waits is too.
+                for undo_first in [false, true] {
+                    let mut draft = open(&original);
+                    draft.failing_write = Some(28);
+                    let made = draft.add_rewards(note.id, |_| Some(ra.clone()));
+                    assert!(matches!(made, Ok((_, Some(_)))), "{made:?}");
+                    assert_eq!(read(), original);
+                    if undo_first {
+                        assert!(matches!(draft.undo_rewards(note.id, &ra.id), Ok(Some(_))));
+                    }
+                    draft.failing_write = None;
+                    draft.save();
+                    assert!(!draft.unsaved());
+                    assert_eq!(read().contains(a), !undo_first);
+                    if !undo_first {
+                        assert_eq!(
+                            draft.undo_rewards(note.id, &ra.id),
+                            Ok(None),
+                            "the retry wrote the Add as its act"
+                        );
+                    }
+                    assert_eq!(read(), original, "a retry is the act's write");
+                }
+            }
+        }
     }
 
     /// F7: XP has no switch. The newest block that Splat can read says whether the next one
@@ -3558,6 +3756,27 @@ mod tests {
             fs::read_to_string(&note.path).unwrap(),
             outside,
             "a retry restores the same bytes"
+        );
+
+        let typed_retry = draft
+            .apply(note.id, Apply::Now, add("- [[Amber bay]]"))
+            .unwrap();
+        draft.failing_write = Some(28);
+        assert!(matches!(
+            typed_retry.undo(&mut draft),
+            Err(ActFault::NotSaved(..))
+        ));
+        draft
+            .body
+            .own(|body| body.push_str("The reed raft held.\n"));
+        draft.edited();
+        draft.save();
+        assert!(matches!(draft.state, DraftState::Failed(_)));
+        draft.failing_write = None;
+        draft.save();
+        assert_eq!(
+            fs::read_to_string(&note.path).unwrap(),
+            format!("{}The reed raft held.\n", outside.replace("\r\n", "\n"))
         );
         assert!(!a.live(&draft), "an Undo acts once");
         assert!(
