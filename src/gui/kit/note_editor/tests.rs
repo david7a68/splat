@@ -868,6 +868,14 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
             pair.same_keys(&mut shell, form, at..at, &shifted);
         }
     }
+    // T2: a run holds only from the input after it: End where the caret already is (no move)
+    // ends it as in the plain editor, whose column follows the End.
+    pair.same_keys(
+        &mut shell,
+        "Birch grove\nBirch\nBirch grove",
+        9..9,
+        &[Keys("down"), Keys("end"), Keys("down")],
+    );
     let groves = "Birch grove\n\nBirch grove\n\nBirch grove";
     let mut there_and_back = vec![Keys("shift-down"); 4];
     there_and_back.extend(vec![Keys("shift-up"); 4]);
