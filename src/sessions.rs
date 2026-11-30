@@ -4626,6 +4626,14 @@ mod tests {
             let _ = parts_of(&body);
             // A scene and a plan line: written only where the plan's reader shows them.
             if let Ok(scened) = add_scene(&body, "A scene") {
+                // Independent of the plan's reader (which also lists task lines in a code
+                // block): the generator never makes this line, so its one place is the
+                // inserted scene, and that place is in no code block.
+                let at = scened.find("- [ ] A scene").unwrap();
+                proptest::prop_assert!(
+                    !headings(&scened).code.iter().any(|code| code.contains(&at)),
+                    "a scene written outside every code block"
+                );
                 proptest::prop_assert!(plan_lines(&scened).iter().any(
                     |line| matches!(line, PlanLine::Task(task) if task.words == "A scene")
                 ));

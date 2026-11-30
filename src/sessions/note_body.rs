@@ -126,6 +126,17 @@ impl NoteBody {
         applied
     }
 
+    /// The DM's edit as the page changed it before recording it (`Versions::edit_stating`): one
+    /// step of the typing history, which one Ctrl+Z takes back whole.
+    pub fn edit_stating(&mut self, base: BodyRevision, edit: Edit) -> Applied {
+        let versions = &mut self.versions;
+        let applied = self
+            .text
+            .edit(|words| versions.edit_stating(words, base, edit));
+        self.wrote();
+        applied
+    }
+
     /// The app's own write: one closed step of the typing history, which Ctrl+Z takes back. Each
     /// view keeps its selection against the change.
     pub fn own<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {

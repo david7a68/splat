@@ -1053,8 +1053,31 @@ fn note_typing_saves_at_ctrl_s() {
     new_session(&mut shell, TITLE);
     shell.click("Note text");
     shell.press("ctrl-end");
+    let start = note_words(&mut shell);
     shell.type_text("Wolves at the ford.");
     assert!(note_words(&mut shell).contains("Wolves at the ford."));
+    // One key after a step of the run is one Undo step, with the paragraph break the page adds
+    // for it; a second Ctrl+Z takes back only what the DM typed.
+    let before_letter = note_words(&mut shell);
+    shell.update(|root, _, cx| {
+        root.app.sessions.after_a_step_back_to_note(false);
+        cx.notify();
+    });
+    shell.type_text("O");
+    assert!(note_words(&mut shell).contains("Wolves at the ford.\n\nO"));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter,
+        "one Ctrl+Z takes back the letter and its break"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        start,
+        "a second Ctrl+Z takes back only what the DM typed"
+    );
+    shell.type_text("Wolves at the ford.");
     // After a step of the run, what is typed next is a new paragraph.
     shell.update(|root, _, cx| {
         root.app.sessions.after_a_step_back_to_note(false);
@@ -1224,6 +1247,50 @@ fn note_typing_saves_at_ctrl_s() {
             && file.contains("## What happened\n\nThe café was shut.qz\n"),
         "the committed letters are where the DM composed them, the outside line and the heading \
          stay: {file:?}"
+    );
+}
+
+/// A load of other words after a step of the run ends the new thought: the next letter is
+/// typed where the caret is, and one Ctrl+Z takes it back.
+#[test]
+fn a_load_after_a_run_step_ends_the_new_thought() {
+    let mut shell = Shell::new("load-after-run-step", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Mica");
+    load_note(&mut shell, "## What happened\n\nFerry.");
+    shell.update(|root, _, cx| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+        let run = root
+            .app
+            .encounters
+            .saved_runs()
+            .into_iter()
+            .find(|run| run.encounter == crate::fixtures::RUN)
+            .unwrap();
+        root.app.encounters.open_saved_run(&run.path, &campaign);
+        root.show_page(crate::Page::Run, cx);
+    });
+    shell.settle();
+    shell.press("ctrl-j");
+    shell.type_text("Finch");
+    shell.press("ctrl-s");
+    shell.click("Next turn");
+    let new = "## What happened";
+    load_note(&mut shell, new);
+    let note = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
+    assert_eq!(shell.update(|_, _, cx| note.caret(cx)), new.len());
+    shell.type_text("G");
+    shell.press("ctrl-s");
+    let typed = review_saved_body(&mut shell);
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    let undone = review_saved_body(&mut shell);
+    assert_eq!(
+        (typed, undone),
+        (format!("{new}G"), new.to_owned()),
+        "a load ends the new thought; one Ctrl+Z takes back the letter"
     );
 }
 
@@ -1723,9 +1790,14 @@ fn review_panel_after_group_rename() {
         cx.notify();
     });
     shell.settle();
-    let loaded = note_words(&mut shell);
-    assert!(loaded.contains("Ivory bell. The rope snapped."));
-    types_at_the_loaded_caret(&mut shell, &loaded, old);
+    // The expected words are the incoming file's, not the draft's: a load that drops words
+    // fails here.
+    types_at_the_loaded_caret(&mut shell, crate::sessions::body_of(&incoming), old);
+    assert_eq!(
+        std::fs::read_to_string(&moved).unwrap(),
+        incoming,
+        "after Undo the moved file holds the incoming bytes"
+    );
     // A sync leaves What happened as the note's last line, or right before the next heading.
     // The load writes nothing and asks for no save. The caret is the old caret's byte, clipped,
     // and the first word lands there (rule M1: in L2 it started a line of its own); one Ctrl+Z

@@ -708,8 +708,10 @@ pub struct Sessions {
     /// Words typed elsewhere that belong at the note's caret.
     words_for_note: String,
     words_new_line: bool,
-    /// A step of the run came between. The next word typed starts a line of its own.
-    break_before_words: bool,
+    /// A step of the run came between, in this session's note at this revision of its words:
+    /// the next word typed starts a line of its own. Any other write, a load or another session
+    /// ends it (`gv_note_edit` checks both).
+    break_before_words: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
     move_run_here: Option<(Uuid, String)>,
     /// The open run moved to another session, with `Undo move`.
     moves: design::Results<kept::Page, kept::Moved>,
@@ -3642,7 +3644,9 @@ impl Sessions {
     /// note until the DM types it, so a click alone leaves the note as it was.
     pub fn after_a_step_back_to_note(&mut self, notes_gave_way: bool) {
         self.return_focus_to_note();
-        self.break_before_words = self.refocus_note || notes_gave_way;
+        self.break_before_words = (self.refocus_note || notes_gave_way)
+            .then(|| Some((self.selected?, self.draft.as_ref()?.body.revision())))
+            .flatten();
     }
 
     pub fn return_focus_to_note(&mut self) {

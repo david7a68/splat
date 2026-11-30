@@ -1233,6 +1233,38 @@ pub struct ReadView {
     pub after: Vec<ReadPart>,
 }
 
+/// A DM's typed edit as the first words after a step of the run: typed at the end of a line of
+/// words, the edit puts a paragraph break before them, its caret after them. `None` when it
+/// is not typed there (it is recorded as typed).
+fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
+    let Edit::Replace {
+        range,
+        text,
+        before,
+        after,
+        joining,
+    } = edit
+    else {
+        return None;
+    };
+    let at = range.start;
+    let ends_words = range.is_empty()
+        && !text.is_empty()
+        && words.is_char_boundary(at)
+        && !words[..at].is_empty()
+        && !words[..at].ends_with('\n')
+        && words[at..].chars().next().is_none_or(|c| c == '\n');
+    // The break goes in at `at`, before the typed words: the caret after them moves with it.
+    let brk = splat_content_ui::note_editor::history::Change { at, old: 0, new: 2 };
+    ends_words.then(|| Edit::Replace {
+        range: range.clone(),
+        text: format!("\n\n{text}"),
+        before: *before,
+        after: brk.kept(*after),
+        joining: *joining,
+    })
+}
+
 impl Sessions {
     /// What a view of the note follows: the draft's snapshot (its words, revision and log).
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
@@ -1253,35 +1285,24 @@ impl Sessions {
 
     /// The DM's edit in a view of the note, in bytes of the whole note, from a view whose words
     /// are revision `base`: what the draft did (`None` with no draft). An edit from older words
-    /// is carried to the words now, never dropped. After a step of the run, the first
-    /// words typed at the end of a line of words start a paragraph of their own: the app's own
-    /// write after the edit, with the caret after the typed words.
+    /// is carried to the words now, never dropped. The one place a DM's edit reaches the draft,
+    /// one `edit` per key. After a step of the run (in this note, nothing written since), the
+    /// first words typed at the end of a line of words start a paragraph of their own: the edit
+    /// itself takes the break before its words (`new_thought`), so one Ctrl+Z takes back both.
     pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
         let draft = self.draft.as_mut()?;
-        let typed = edit.typed().is_some();
-        let length = edit.typed().map_or(0, str::len);
-        let applied = draft.body.edit(base, edit);
-        // Where the typed words went (a carried edit's place is the caret it left).
-        let at = draft
-            .body
-            .snapshot()
-            .log
-            .last()
-            .map_or(0, |logged| logged.change.at);
-        if std::mem::take(&mut self.break_before_words) && typed {
-            let words = draft.body.as_str();
-            let ends_words = !words[..at].is_empty()
-                && !words[..at].ends_with('\n')
-                && words[at + length..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| c == '\n');
-            if ends_words {
-                let now = format!("{}\n\n{}", &words[..at], &words[at..]);
-                let caret = at + 2 + length;
-                let _ = draft.body.own_words(now, Some((caret..caret, false)));
-            }
-        }
+        let now = draft.body.revision();
+        let step = self
+            .break_before_words
+            .take()
+            .is_some_and(|step| Some(step.0) == self.selected && step.1 == now && base == now);
+        let applied = match step
+            .then(|| new_thought(draft.body.as_str(), &edit))
+            .flatten()
+        {
+            Some(thought) => draft.body.edit_stating(base, thought),
+            None => draft.body.edit(base, edit),
+        };
         draft.edited();
         if let Some(session) = self.selected {
             self.mentions
@@ -1304,7 +1325,7 @@ impl Sessions {
         if stepped.is_none() {
             return false;
         }
-        self.break_before_words = false;
+        self.break_before_words = None;
         draft.edited();
         if let Some(session) = self.selected {
             self.mentions
@@ -1331,7 +1352,7 @@ impl Sessions {
                     .insert(session, crate::timeline::referenced_ids(&draft.body));
             }
         }
-        self.break_before_words = false;
+        self.break_before_words = None;
     }
 
     /// The open note's words set whole, as the DM's typing would leave them (tests): an own
@@ -1348,7 +1369,7 @@ impl Sessions {
                     .insert(session, crate::timeline::referenced_ids(&draft.body));
             }
         }
-        self.break_before_words = false;
+        self.break_before_words = None;
     }
 
     /// The bytes `range` of the note at revision `at` (a view's read), kept for a later event:
@@ -1401,7 +1422,7 @@ impl Sessions {
         // The DM asked for the keyboard (Ctrl+J, Write): this caret wins over a rewards jump.
         self.caret_to_show = None;
         let draft = self.draft.as_mut()?;
-        self.break_before_words = false;
+        self.break_before_words = None;
         let mut words = draft.body.as_str().to_owned();
         let (caret, _) = crate::sessions::fresh_line_in_note(&mut words);
         let byte = words
@@ -1441,7 +1462,7 @@ impl Sessions {
         self.refocus_note = false;
         let added = std::mem::take(&mut self.words_for_note);
         let new_line = std::mem::take(&mut self.words_new_line);
-        self.break_before_words = false;
+        self.break_before_words = None;
         let words = draft.body.as_str();
         let before = &words[..at];
         let ends_words = !before.is_empty()
@@ -1472,7 +1493,7 @@ impl Sessions {
     /// A correction key in the note (Backspace, Delete, an arrow, Home, End): the DM goes on with
     /// the same line, so no new paragraph waits.
     pub fn gv_correcting(&mut self) {
-        self.break_before_words = false;
+        self.break_before_words = None;
     }
 
     /// Words typed while no control had the keyboard, beside the Notes panel: they belong in
@@ -1484,7 +1505,7 @@ impl Sessions {
             .push_str(&splat_content_ui::note_editor::normalise_line_endings(
                 words,
             ));
-        self.words_new_line = self.break_before_words;
+        self.words_new_line = self.break_before_words.is_some();
         self.refocus_note = true;
     }
 

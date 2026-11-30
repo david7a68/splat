@@ -407,6 +407,24 @@ impl Versions {
     /// the mapping a view's selection takes), or clipped into the words where the log does not
     /// reach back, and applied there as a step of its own (`carried`).
     pub fn edit(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
+        self.edit_as(words, base, edit, false)
+    }
+
+    /// `edit`, for an edit the draft changed before it records it (the page's paragraph break
+    /// before a new thought): one step, as `edit`; the view did not type these words, so the
+    /// write states the selection it leaves and is answered as carried, and the view takes the
+    /// words from the snapshot.
+    pub fn edit_stating(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
+        self.edit_as(words, base, edit, true)
+    }
+
+    fn edit_as(
+        &mut self,
+        words: &mut String,
+        base: BodyRevision,
+        edit: Edit,
+        restated: bool,
+    ) -> Applied {
         let from = self.revision;
         let carried = base != self.revision;
         let first = carried
@@ -541,12 +559,12 @@ impl Versions {
             }
         };
         self.history.record(step);
-        let stated = (carried && joining != Joining::Task).then_some(after);
+        let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
         let revision = self.logged(change, stated);
         Applied {
             revision,
             from,
-            carried,
+            carried: carried || restated,
         }
     }
 
