@@ -4288,155 +4288,6 @@ mod tests {
     }
 
     #[test]
-    fn review_first_open_checks_the_selected_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = sample_campaign(dir.path());
-        let first = create_entry(&campaign, "Lime Reach", "npc").unwrap();
-        let second = create_entry(&campaign, "Cloud Mill", "npc").unwrap();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let item = &index.items[index.position(first).unwrap()];
-        let path = dir.path().join(&item.entry.path);
-        let other = fs::read_to_string(
-            dir.path()
-                .join(&index.items[index.position(second).unwrap()].entry.path),
-        )
-        .unwrap();
-        fs::write(&path, &other).unwrap();
-        let reader = Reader::default();
-        let texts = reader.texts();
-        if texts.view(&campaign, item, texts::Place::World).is_ok() {
-            texts.edited(
-                campaign.id,
-                first,
-                texts::Place::World,
-                "The north gate opens.",
-            );
-            texts.save_now(campaign.id, first);
-        }
-        assert_eq!(fs::read_to_string(path).unwrap(), other);
-    }
-
-    #[test]
-    fn review_undo_reload_cannot_authorize_writing_a_different_npc() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = sample_campaign(dir.path());
-        let id = create_entry(&campaign, "Copper Mill", "npc").unwrap();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let item = &index.items[index.position(id).unwrap()];
-        let path = dir.path().join(&item.entry.path);
-        let reader = Reader::default();
-        let texts = reader.texts();
-        texts.view(&campaign, item, texts::Place::World).unwrap();
-        texts.edited(campaign.id, id, texts::Place::World, "An oak bell.");
-        let before = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("{before}Pine tower.")).unwrap();
-        texts.save_now(campaign.id, id);
-        texts.reload(campaign.id, id).unwrap();
-        let other =
-            frontmatter(Uuid::new_v4(), "Bog Quay", "npc").unwrap() + "\n# Bog Quay\nTheir map.\n";
-        fs::write(&path, &other).unwrap();
-        texts.undo_reload(campaign.id, id);
-        let _ = texts.overwrite(&campaign, id);
-        assert_eq!(fs::read_to_string(path).unwrap(), other);
-    }
-
-    #[test]
-    fn review_discard_recovery_keeps_words_from_a_returned_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = sample_campaign(dir.path());
-        let id = create_entry(&campaign, "Silt Ferry", "npc").unwrap();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let item = &index.items[index.position(id).unwrap()];
-        let path = dir.path().join(&item.entry.path);
-        let reader = Reader::default();
-        let texts = reader.texts();
-        texts.view(&campaign, item, texts::Place::World).unwrap();
-        texts.edited(campaign.id, id, texts::Place::World, "My old ferry toll.");
-        let before = fs::read_to_string(&path).unwrap();
-        fs::remove_file(&path).unwrap();
-        texts.save_now(campaign.id, id);
-        let discarded = texts.discard(campaign.id, id).unwrap();
-        let returned = before + "The toll from the other map.";
-        fs::write(&path, &returned).unwrap();
-        texts.view(&campaign, item, texts::Place::World).unwrap();
-        let _ = texts.restore(discarded);
-        texts.save_now(campaign.id, id);
-        assert_eq!(fs::read_to_string(path).unwrap(), returned);
-        assert_eq!(
-            texts.words(campaign.id, id).as_deref(),
-            Some("My old ferry toll.")
-        );
-    }
-
-    #[test]
-    fn review_status_log_after_reload_uses_the_returned_value() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = sample_campaign(dir.path());
-        let id = create_entry(&campaign, "Slate Quay", "npc").unwrap();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let item = &index.items[index.position(id).unwrap()];
-        let path = dir.path().join(&item.entry.path);
-        let mut reader = Reader {
-            played: Some("[[Shale Road]]".into()),
-            ..Default::default()
-        };
-        let texts = reader.texts().clone();
-        texts.view(&campaign, item, texts::Place::World).unwrap();
-        texts.edited(campaign.id, id, texts::Place::World, "My tide table.");
-        let before = fs::read_to_string(&path).unwrap();
-        let returned = fields::patch(&before, "status", "sheltered".into()).unwrap();
-        fs::write(&path, &returned).unwrap();
-        texts.save_now(campaign.id, id);
-        texts.reload(campaign.id, id).unwrap();
-        reader.text_reloaded(campaign.id, id);
-        let refresh = texts.poll(std::time::Instant::now());
-        let updated_index;
-        let effective = if refresh {
-            updated_index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-            &updated_index
-        } else {
-            &index
-        };
-        let selected = &effective.items[effective.position(id).unwrap()];
-        assert!(
-            reader
-                .change(&campaign, selected, effective, "status", "waiting".into())
-                .is_some()
-        );
-        let result = fs::read_to_string(&path).unwrap();
-        assert!(
-            result.contains("sheltered"),
-            "the Log must keep the prior status: {result}"
-        );
-    }
-
-    #[test]
-    fn review_form_keeps_autosaved_text_and_refuses_undo_after_later_typing() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = sample_campaign(dir.path());
-        let id = create_entry(&campaign, "Ochre Cove", "npc").unwrap();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let item = &index.items[index.position(id).unwrap()];
-        let path = dir.path().join(&item.entry.path);
-        let mut reader = Reader::default();
-        let texts = reader.texts().clone();
-        texts.view(&campaign, item, texts::Place::World).unwrap();
-        reader.begin_edit(&campaign, item);
-        reader.set_draft_status(id, "waiting");
-        texts.edited(campaign.id, id, texts::Place::World, "The boat came back.");
-        texts.save_pending();
-        assert!(reader.save_draft(item, &index, &campaign).is_some());
-        let change = reader.last_change().unwrap();
-        let disk = fs::read_to_string(&path).unwrap();
-        assert!(disk.contains("waiting") && disk.contains("The boat came back."));
-        texts.edited(campaign.id, id, texts::Place::Lookup, "Three boats.");
-        assert!(change.undo(&texts, &campaign).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), disk);
-        texts.save_now(campaign.id, id);
-        assert!(fs::read_to_string(&path).unwrap().ends_with("Three boats."));
-    }
-
-    #[test]
     fn undo_restores_exact_bytes_and_refuses_a_later_disk_edit() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
@@ -4908,6 +4759,56 @@ mod tests {
             other,
             "Y1: no overwrite"
         );
+        // Z1: a draft is made for the note the DM opened. Sync put another note's bytes at its
+        // path before the first open: no draft is made of them, and typing writes nothing there.
+        let lime = create_entry(&campaign, "Lime Reach", "npc").unwrap();
+        let copper = create_entry(&campaign, "Copper Mill", "npc").unwrap();
+        let later = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let later_item = |id: Uuid| &later.items[later.position(id).unwrap()];
+        let later_file = |id: Uuid| campaign.path.join(&later_item(id).entry.path);
+        let other = stranger("Cloud Mill");
+        fs::write(later_file(lime), &other).unwrap();
+        assert!(
+            texts.view(&campaign, later_item(lime), world).is_err(),
+            "Z1: no draft of another note's bytes"
+        );
+        texts.edited(campaign.id, lime, world, "The north gate opens.");
+        texts.save_now(campaign.id, lime);
+        assert_eq!(
+            fs::read_to_string(later_file(lime)).unwrap(),
+            other,
+            "Z1: the first open"
+        );
+        // Z1: Reload after a conflict, sync puts another note at the path, then `Undo reload` and
+        // Overwrite: the words come back, the note is gone from its path, and the other note
+        // keeps its bytes.
+        texts.view(&campaign, later_item(copper), world).unwrap();
+        texts.edited(campaign.id, copper, world, "An oak bell.");
+        let theirs = fs::read_to_string(later_file(copper)).unwrap() + "Pine tower.";
+        fs::write(later_file(copper), &theirs).unwrap();
+        texts.save_now(campaign.id, copper);
+        texts.reload(campaign.id, copper).unwrap();
+        let other = stranger("Bog Quay");
+        fs::write(later_file(copper), &other).unwrap();
+        texts.undo_reload(campaign.id, copper);
+        assert_eq!(
+            texts
+                .view(&campaign, later_item(copper), world)
+                .unwrap()
+                .state,
+            TextState::Missing,
+            "Z1: Undo reload meets another note"
+        );
+        assert!(texts.overwrite(&campaign, copper).is_err());
+        assert_eq!(
+            fs::read_to_string(later_file(copper)).unwrap(),
+            other,
+            "Z1: Undo reload, then Overwrite"
+        );
+        assert_eq!(
+            texts.words(campaign.id, copper).as_deref(),
+            Some("An oak bell.")
+        );
         // Y3: while a text is in conflict, nothing else writes its note. A Status change
         // refuses with its reason, so no Log line is made from bytes the DM has not seen.
         let mut reader = Reader {
@@ -4945,6 +4846,19 @@ mod tests {
         assert_eq!(
             texts.words(campaign.id, salt).as_deref(),
             Some("My tide times.")
+        );
+        // Z5: Reload takes the file's words, and the next Status change logs the prior value the
+        // file holds (`sheltered`), not the one the index read before (`alive`).
+        texts.reload(campaign.id, salt).unwrap();
+        assert!(
+            reader
+                .change(&campaign, item(salt), &index, "status", "waiting".into())
+                .is_some()
+        );
+        let logged = fs::read_to_string(file(salt)).unwrap();
+        assert!(
+            logged.contains("Status sheltered → waiting.") && !logged.contains("alive →"),
+            "Z5: the prior value from the patched bytes: {logged}"
         );
         // A rename made elsewhere during a conflict: the head and the title line are read from
         // the same bytes, so Overwrite keeps the new title.

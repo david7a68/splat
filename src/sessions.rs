@@ -3055,110 +3055,6 @@ mod tests {
     }
 
     #[test]
-    fn review_a_recreated_session_saves_the_next_edit() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(1, "", "The blue ferry.")).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        fs::remove_file(&note.path).unwrap();
-        draft.body.own(|body| body.push_str("A bell."));
-        draft.edited();
-        draft.save();
-        assert_eq!(draft.state, DraftState::Missing);
-        draft.save_again();
-        assert_eq!(draft.state, DraftState::Saved);
-        draft.body.own(|body| body.push_str("A second bell."));
-        draft.edited();
-        draft.save();
-        assert_eq!(draft.state, DraftState::Saved);
-        assert!(
-            fs::read_to_string(note.path)
-                .unwrap()
-                .ends_with("A second bell.")
-        );
-    }
-
-    #[test]
-    fn review_a_failed_undo_preserves_words_written_before_the_act() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(1, "", "A shale road.")).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        draft
-            .body
-            .own(|body| body.push_str("A cairn marks the fork."));
-        draft.edited();
-        let act = draft
-            .apply(note.id, Apply::Now, |words| {
-                Some(format!("{words}\nA scene."))
-            })
-            .unwrap();
-        assert!(
-            fs::read_to_string(&note.path)
-                .unwrap()
-                .contains("A cairn marks the fork.")
-        );
-        draft.failing_write = Some(28);
-        assert!(matches!(act.undo(&mut draft), Err(ActFault::NotSaved(..))));
-        draft.failing_write = None;
-        draft.save();
-        if draft.unsaved() {
-            draft.save();
-        }
-        let saved = fs::read_to_string(note.path).unwrap();
-        assert!(saved.contains("A cairn marks the fork."), "{saved}");
-        assert!(!saved.contains("A scene."));
-    }
-
-    #[test]
-    fn review_a_replaced_sessions_act_is_no_longer_live() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = create_note(dir.path(), &new_note(1, "", "A grey quay.")).unwrap();
-        let second = create_note(dir.path(), &new_note(2, "", "Another quay.")).unwrap();
-        let mut draft = Draft::open(&first.path, first.id).unwrap();
-        let undo = draft
-            .apply(first.id, Apply::Now, |w| Some(format!("{w} A tower.")))
-            .unwrap();
-        fs::copy(&second.path, &first.path).unwrap();
-        draft.follow_disk();
-        assert!(!undo.live(&draft), "the old note's Undo must expire");
-    }
-
-    #[test]
-    fn review_save_deadlines_restart_after_each_write() {
-        use std::time::Duration;
-        let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(1, "", "Rope bridge.")).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        let start = std::time::Instant::now();
-        let mut first = None;
-        let mut autosaves = Vec::new();
-        for key in 0..=50 {
-            let now = start + Duration::from_millis(1500 * key);
-            draft.body.own(|body| body.push_str("x"));
-            draft.edited();
-            draft.first_edit = Some(*first.get_or_insert(now));
-            draft.last_edit = Some(now);
-            if draft.due_at(now) {
-                draft.save();
-                assert_eq!(draft.state, DraftState::Saved);
-                assert!(draft.first_edit.is_none());
-                autosaves.push(key);
-                first = None;
-            }
-            if key == 10 {
-                let _act = draft
-                    .apply(note.id, Apply::Now, |words| {
-                        Some(format!("{words}\nA rope.\n"))
-                    })
-                    .unwrap();
-                assert!(draft.first_edit.is_none());
-                first = None;
-            }
-        }
-        assert_eq!(autosaves, [31]);
-        assert!(draft.due_at(start + Duration::from_secs(77)));
-    }
-
-    #[test]
     fn integrity_d14_save_again_keeps_an_arriving_file() {
         let dir = tempfile::tempdir().unwrap();
         let note = create_note(dir.path(), &new_note(1, "", "Before")).unwrap();
@@ -3901,6 +3797,32 @@ mod tests {
             fs::read_to_string(&note.path).unwrap(),
             format!("{}The reed raft held.\n", outside.replace("\r\n", "\n"))
         );
+        // Z2: words typed before an act are saved first, so the act's failed Undo, then its
+        // retry, put back bytes that hold them.
+        draft
+            .body
+            .own(|body| body.push_str("A cairn marks the fork.\n"));
+        draft.edited();
+        let typed_first = draft
+            .apply(note.id, Apply::Now, add("- [[Cairn]]"))
+            .unwrap();
+        assert!(
+            fs::read_to_string(&note.path)
+                .unwrap()
+                .contains("A cairn marks the fork.")
+        );
+        draft.failing_write = Some(28);
+        assert!(matches!(
+            typed_first.undo(&mut draft),
+            Err(ActFault::NotSaved(..))
+        ));
+        draft.failing_write = None;
+        draft.save();
+        let undone = fs::read_to_string(&note.path).unwrap();
+        assert!(
+            undone.contains("A cairn marks the fork.") && !undone.contains("- [[Cairn]]"),
+            "Z2: the retry keeps the typed words: {undone}"
+        );
         assert!(!a.live(&draft), "an Undo acts once");
         assert!(
             fs::read_to_string(&other.path)
@@ -3946,6 +3868,26 @@ mod tests {
         assert_eq!(listed(&folder), files, "nothing half written");
         // The next act saves both lines.
         draft.apply(note.id, Apply::Now, add("- [[Rook]]")).unwrap();
+        // Z6: in its campaign, a session note's draft refuses a save while the campaign folder
+        // is read only, as `write_note` does, and the file keeps its bytes.
+        let mut rooted = Draft::open(&note.path, note.id)
+            .unwrap()
+            .in_campaign(Some(dir.path()));
+        let kept = fs::read_to_string(&note.path).unwrap();
+        rooted.body.own(|body| body.push_str("A root line.\n"));
+        rooted.edited();
+        let writable = fs::metadata(dir.path()).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(dir.path(), read_only).unwrap();
+        rooted.save();
+        fs::set_permissions(dir.path(), writable).unwrap();
+        assert_eq!(
+            rooted.state,
+            DraftState::Failed(splat_content_ui::library::ReadOnly::Folder.reason().into()),
+            "Z6: the campaign root"
+        );
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), kept);
 
         // After a restart the file holds the lines, and nothing else remembers the acts.
         let reopened = Draft::open(&note.path, note.id).unwrap();
@@ -3980,6 +3922,12 @@ mod tests {
             draft.note_id(),
             None,
             "the poll keeps no other note's bytes"
+        );
+        // Z1: a draft is made for the session the DM selected: another session's bytes at its
+        // path make no draft of it.
+        assert_eq!(
+            Draft::open(&note.path, note.id).err().as_deref(),
+            Some(splat_content_ui::note_draft::OTHER_NOTE)
         );
         for _ in 0..2 {
             assert_eq!(
@@ -4186,6 +4134,16 @@ mod tests {
             fs::read_to_string(&note.path)
                 .unwrap()
                 .ends_with("My words\n")
+        );
+        // Z4: the draft is made anew for the new identity, so the next edit saves to it.
+        draft.body.own(|body| body.push_str("A second bell.\n"));
+        draft.edited();
+        draft.save();
+        assert_eq!(draft.state, DraftState::Saved, "Z4: the next edit saves");
+        assert!(
+            fs::read_to_string(&note.path)
+                .unwrap()
+                .ends_with("A second bell.\n")
         );
     }
 

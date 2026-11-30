@@ -2064,6 +2064,42 @@ fn world_note_deleted() {
         words(&mut shell, ferry).is_some_and(|words| words.ends_with(" Ferry words.")),
         "Y4: the Undo after the note came back gives its words"
     );
+    // Z3: the file comes back with other words before the Undo: the draft comes back whole,
+    // with the bytes it was based on, so the save meets the returned words as a conflict, and
+    // the DM chooses with both in view.
+    std::fs::remove_file(&ferry_path).unwrap();
+    shell.update(move |root, _, _| root.app.world_page.press_note(gate_place));
+    shell.settle();
+    reload(&mut shell, None);
+    shell.settle();
+    for _ in 0..3 {
+        if shell.bounds(&undo_words(verb, "Ferrykeeper")).is_some() {
+            break;
+        }
+        shell.click("Discard draft");
+    }
+    let returned = format!("{ferry_file}The toll from the other map.\n");
+    std::fs::write(&ferry_path, &returned).unwrap();
+    reload(&mut shell, Some(ferry));
+    shell.update(move |root, _, _| root.app.world_page.press_note(ferry));
+    shell.settle();
+    shell.click(&undo_words(verb, "Ferrykeeper"));
+    shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
+    assert_eq!(
+        std::fs::read_to_string(&ferry_path).unwrap(),
+        returned,
+        "Z3: the returned words are not replaced"
+    );
+    assert!(
+        shell.bounds("Overwrite with my draft").is_some(),
+        "Z3: the conflict choice shows"
+    );
+    shell.click("Overwrite with my draft");
+    let chosen = std::fs::read_to_string(&ferry_path).unwrap();
+    assert!(
+        chosen.ends_with(" Ferry words.") && !chosen.contains("The toll from the other map."),
+        "Z3: Overwrite writes the chosen words: {chosen}"
+    );
     // Y4: a reload of a second note keeps the first note's `Undo reload`.
     let verb = crate::design::outcome::Verb::Reload;
     let tide = entry(&mut shell, "NPCs/Tidekeeper.md", "Tidekeeper", "npc", "");
