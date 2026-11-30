@@ -977,7 +977,11 @@ fn drags(shell: &mut Shell) {
     // D3: the pointer outside the text. Left of the column on the code block's row: that row's
     // start; right of it: its end; above the first row: the note's start; below the last row,
     // over the plain editor under the note: the note's end; the drag goes on through all.
-    let frame = shell.bounds("Note editor").expect("the frame");
+    // The column's view (the target "Note editor" can be the open block's text area).
+    let frame = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.scroll(cx).bounds()
+    });
     let code = drawn(shell, "let toll = 3;");
     let left = gpui::point(frame.left() - px(30.0), code.center().y);
     let head = at_point(shell, left);
@@ -1838,6 +1842,8 @@ enum Walk {
     OwnWrite(u64),
     /// New words from elsewhere (a new load) with a selection the number picks.
     Load(u64),
+    /// A drag the number picks, then a letter (`walk_drag`). Only the drag seeds have it.
+    Drag(u64),
 }
 
 const WALK_MOVES: &[&str] = &[
@@ -2024,6 +2030,169 @@ fn walk_press_end(
     shell.click_at(spot);
     landed[n] = Some(pair.state(shell, Which::Note).1.end);
     Ok(())
+}
+
+/// A drag (D1, D3, D7): in the note (whose run comes first), a press on a caret stop that
+/// `pick` chooses, moves through more chosen stops and points outside the text (left and right
+/// of the column, above it, and below it over the plain editor), and the release. The note's
+/// selection must be the bytes the editor's one answer for a point gives for the press and the
+/// last point, each read in the frame on screen just before, and no word may change. Then a
+/// letter replaces the selection. The plain editor takes the note's selection and the letter.
+fn walk_drag(
+    pair: &Pair,
+    shell: &mut Shell,
+    which: Which,
+    pick: u64,
+    synced: &Synced,
+    n: usize,
+) -> Result<(), String> {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    if which == Which::Plain {
+        let Some(Some((range, reversed))) = synced.borrow().get(n).cloned() else {
+            return Err("the drag's selection was not kept".to_owned());
+        };
+        let plain = pair.plain.clone();
+        shell.update(move |_, _, cx| plain.select_with_direction(range, reversed, cx));
+        shell.type_text("Q");
+        return Ok(());
+    }
+    let none = gpui::Modifiers::default();
+    let note = pair.note.clone();
+    let at_point = |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| {
+        let note = note.clone();
+        shell
+            .update(move |_, _, cx| note.byte_at_point(position, cx))
+            .ok_or_else(|| format!("no answer for the point {position:?}"))
+    };
+    // The column's view (the target "Note editor" can be the open block's text area).
+    let frame = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.scroll(cx).bounds()
+    });
+    let plain = shell.bounds("Plain editor").ok_or("no plain editor")?;
+    let line = Type::Prose.line() / 2.0;
+    // The caret stops in the column's view.
+    let stops: Vec<gpui::Point<gpui::Pixels>> = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.drawn_stops(cx))
+    }
+    .into_iter()
+    .map(|(_, x, top, _)| gpui::point(x + px(1.0), top + line))
+    .filter(|at| at.y > frame.top() && at.y < frame.bottom() && at.x < frame.right() - px(4.0))
+    .collect();
+    if stops.is_empty() {
+        let all = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| note.drawn_stops(cx))
+        };
+        return Err(format!(
+            "no caret stop in the view {frame:?}: {} stops, first {:?}, last {:?}",
+            all.len(),
+            all.first(),
+            all.last()
+        ));
+    }
+    let mut rng = Seeded(pick | 1);
+    let mut stop = || stops[(rng.next() % stops.len() as u64) as usize];
+    let press = stop();
+    let mut points = Vec::new();
+    let mut way = Seeded(pick.rotate_left(17) | 1);
+    for _ in 0..1 + way.next() % 3 {
+        let at = stop();
+        points.push(match way.next() % 6 {
+            0 => gpui::point(frame.left() - px(30.0), at.y),
+            1 => gpui::point(frame.right() + px(30.0), at.y),
+            2 => gpui::point(at.x, frame.top() - px(20.0)),
+            3 => gpui::point(plain.center().x, plain.top() + px(40.0)),
+            _ => at,
+        });
+    }
+    // The last point is past the slop, so the walk's drag is a drag.
+    let last = *points.last().expect("a point");
+    if (last.x - press.x).abs().max((last.y - press.y).abs()) <= px(4.0) {
+        points.push(gpui::point(press.x, press.y + line * 6.0));
+    }
+    let anchor = at_point(shell, press)?;
+    shell.mouse(Down, press, none);
+    // After the press (it commits marked letters where they are).
+    let words = pair.state(shell, Which::Note).0;
+    let mut head = anchor;
+    let pressed = pair.state(shell, Which::Note).1;
+    let offset = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).offset())
+    };
+    for at in points.iter().copied() {
+        head = at_point(shell, at)?;
+        shell.mouse(Move, at, none);
+    }
+    let moved = pair.state(shell, Which::Note).1;
+    shell.mouse(Up, *points.last().expect("a point"), none);
+    let (now, selection, reversed) = pair.state(shell, Which::Note);
+    if now != words {
+        return Err(format!("the drag changed the words to {now:?}"));
+    }
+    let wanted = (anchor.min(head)..anchor.max(head), head < anchor);
+    if (selection.clone(), reversed) != wanted {
+        return Err(format!(
+            "the drag from {press:?} through {points:?} selected {selection:?} (reversed: {reversed}), not {wanted:?}; after the press {pressed:?}, after the moves {moved:?}, scroll {offset:?}, {} bytes",
+            now.len()
+        ));
+    }
+    {
+        let mut synced = synced.borrow_mut();
+        synced.resize(n + 1, None);
+        synced[n] = Some((selection, reversed));
+    }
+    shell.type_text("Q");
+    Ok(())
+}
+
+/// The walk's steps with drags in a stream of their own (`Walk::Drag`): the steps of
+/// `walk_steps` are the same as for its seeds without drags, and a drag goes before about one in
+/// six of them. Not right after marked letters: the press commits them, and the bytes the drag
+/// is checked against are read before it (a press during a composition is K6's).
+fn walk_drag_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
+    let mut drags = Seeded(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+    let mut steps: Vec<Walk> = Vec::new();
+    for step in walk_steps(seed, count, plain) {
+        let marked = matches!(steps.last(), Some(Walk::Compose(_)));
+        if drags.next() % 6 == 0 && !marked {
+            steps.push(Walk::Drag(drags.next()));
+        }
+        steps.push(step);
+    }
+    steps
+}
+
+/// The drag seeds' walks, then one failure naming each seed that disagreed. Every walk has at
+/// least one drag.
+fn walk_drag_seeds(
+    pair: &Pair,
+    shell: &mut Shell,
+    forms: &[String; 2],
+    seeds: std::ops::Range<u64>,
+) {
+    let mut counts = WalkCounts::default();
+    let mut failed = Vec::new();
+    for seed in seeds.clone() {
+        let words = &forms[(seed % 2) as usize];
+        let steps = walk_drag_steps(seed, WALK_DRAG_LENGTH, false);
+        match random_walk(pair, shell, words, seed, &steps) {
+            Ok(walked) => counts += walked,
+            Err(fault) => failed.push(fault),
+        }
+    }
+    eprintln!(
+        "drag walk of {} seeds compared: {counts:?}",
+        seeds.end - seeds.start
+    );
+    assert!(counts.drags > 0, "the drag seeds made drags: {counts:?}");
+    assert!(
+        failed.is_empty(),
+        "the note editor and the plain editor agree on every drag seed:\n{}",
+        failed.join("\n")
+    );
 }
 
 /// A row's name: its block's source start and its line in the block.
@@ -2403,6 +2572,7 @@ struct WalkCounts {
     rule_v: usize,
     typed_after: usize,
     twice: usize,
+    drags: usize,
 }
 
 impl std::ops::AddAssign for WalkCounts {
@@ -2412,6 +2582,7 @@ impl std::ops::AddAssign for WalkCounts {
         self.rule_v += other.rule_v;
         self.typed_after += other.typed_after;
         self.twice += other.twice;
+        self.drags += other.drags;
     }
 }
 
@@ -2607,6 +2778,14 @@ fn random_walk(
                 }
                 Walk::PressEnd(pick) => walk_press_end(pair, shell, which, pick, &mut landed, n)
                     .map_err(|fault| format!("seed {seed}, step {n} ({step:?}): {fault}"))?,
+                Walk::Drag(pick) => {
+                    walk_drag(pair, shell, which, pick, &synced, n).map_err(|fault| {
+                        format!(
+                            "seed {seed}, step {n} ({step:?}), after {:?}: {fault}",
+                            &steps[n.saturating_sub(4)..n]
+                        )
+                    })?;
+                }
                 Walk::Twice(key, letter) => {
                     // The note's move is checked by rule V against the drawn document before it
                     // (the same independent reading as a vertical key's): the plain editor then
@@ -2781,6 +2960,7 @@ fn random_walk(
         match steps[n] {
             Walk::Compose(_) => counts.composed += 1,
             Walk::Twice(..) => counts.twice += 1,
+            Walk::Drag(_) => counts.drags += 1,
             _ => {}
         }
     }
@@ -2827,6 +3007,9 @@ fn walk_seeds(
 /// The walk's seeds: each failed once while the walk was built, and is kept as a fixed case.
 const WALK_SEEDS: std::ops::Range<u64> = 1..23;
 const WALK_LENGTH: usize = 150;
+/// The drag seeds (`walk_drag_steps`) and their length.
+const WALK_DRAG_SEEDS: std::ops::Range<u64> = 1..9;
+const WALK_DRAG_LENGTH: usize = 60;
 
 /// S8 on words with no markup, in both forms (the seed picks the form): every step agrees,
 /// Up and Down too.
@@ -2848,6 +3031,8 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
     let pair = show(&mut shell, NOTE);
     let forms = forms();
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, false);
+    // D1, D3 and D7: drags across every kind of block and outside the text.
+    walk_drag_seeds(&pair, &mut shell, &forms, WALK_DRAG_SEEDS);
 }
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
