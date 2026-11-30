@@ -1439,6 +1439,14 @@ mod tests {
             Source::read(&last, dir.path(), plan, &played(last.id)).unwrap()
         });
         let before = fs::read_to_string(&tonight.path).unwrap();
+        let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
+        let (written, added) = carry(&lower, &source).expect("carry into the custom plan");
+        assert!(!added.plan.is_empty());
+        let listed = crate::sessions::plan_lines(body_of(&written));
+        assert!(
+            !listed.is_empty(),
+            "Carry over reports added lines but Plan is empty"
+        );
         let mut draft = Draft::open(&tonight.path).unwrap();
         let mut offer = None;
         let undo = draft

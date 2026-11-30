@@ -6877,6 +6877,7 @@ dependencies = [
  "directories",
  "keyring",
  "libc",
+ "proptest",
  "pulldown-cmark",
  "reqwest",
  "serde",

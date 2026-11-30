@@ -46,6 +46,11 @@ Select **Read** or **Write** in the session note. At narrow widths the plan
 and note have separate tabs. Read view hides empty headings and plan links
 that already appear beside the note.
 
+Splat finds a section, such as **Plan for tonight** or **What happened**, by
+its heading at any level. A heading counts only where Read shows a heading: a
+`#` line in a code block, a quote or a list is not one. The section ends at the
+next heading of the same level or higher.
+
 In Write, the note looks as it does in Read, line for line. Click a word, or
 move to it with the arrow keys, and its paragraph, heading or list item shows
 its Markdown in place, ready to edit. The arrow keys move through the whole

@@ -948,10 +948,13 @@ impl NoteModel {
     /// program placed it, Undo put it back): it opens there. Every kept value ends (`Stamped`):
     /// the revision moves even when the words are the same. The window is not moved: it is read
     /// from the new words and the selection (`window`). A selection moved through the changes,
-    /// or stated by one, stays where it is. A selection of words taken whole has no meaning in
-    /// them: it is clipped to where the part starts in them (the window of the words alone).
+    /// or stated by one, stays where it is. Words taken whole that are the words held change no
+    /// selection. Other words taken whole were not the ones selected, so no selection is carried
+    /// onto them: it becomes a caret, at where the part starts in them (the window of the words
+    /// alone) in a view of a part, else at the old caret's byte, clipped into them.
     pub fn follow(&mut self, words: &str, follow: Follow<'_>) {
         let words = &*normalise_line_endings(words);
+        let same = words == self.source;
         let before = self.selection();
         let (after, stated) = match follow {
             Follow::Changes(changes) => {
@@ -968,7 +971,7 @@ impl NoteModel {
             Follow::Whole => (before, false),
         };
         self.last_change = None;
-        if words != self.source {
+        if !same {
             words.clone_into(&mut self.source);
             self.resplit();
             if let Follow::Changes([(change, _)]) = follow {
@@ -978,14 +981,19 @@ impl NoteModel {
             self.revision.0 += 1;
         }
         self.moved = true;
-        let floor = match follow {
-            Follow::Changes(_) => 0,
-            Follow::Whole => self.part.map_or(0, |part| part.start),
-        };
         let after = after.unwrap_or_default();
-        let after = Selection {
-            anchor: self.in_words(after.anchor.0.max(floor)),
-            head: self.in_words(after.head.0.max(floor)),
+        let after = match follow {
+            Follow::Whole if !same => {
+                let at = self.part.map_or(after.head.0, |part| part.start);
+                Selection {
+                    anchor: self.in_words(at),
+                    head: self.in_words(at),
+                }
+            }
+            _ => Selection {
+                anchor: self.in_words(after.anchor.0),
+                head: self.in_words(after.head.0),
+            },
         };
         self.go(if stated {
             ModeMove::Open(after)

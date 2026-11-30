@@ -34,3 +34,4 @@ pulldown-cmark = "0.13"
 splat-session-records = { path = "../session_records", features = ["test-support"] }
 splat-content-ui = { path = "../content_ui", features = ["test-support"] }
 splat-encounters-ui = { path = "../encounters_ui", features = ["test-support"] }
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }

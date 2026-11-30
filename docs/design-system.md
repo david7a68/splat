@@ -3125,7 +3125,8 @@ own width; the fit is
 worked out when the title or the width changes, not each frame. Else it is the last link of the opened row,
 `Log · Whole run · Timeline · Add rewards`, while that line has room for it; else the last line of the row's
 menu. No line is added, and no link or menu line of today moves. It writes one block at the end of
-`## Loot and rewards` (the heading goes at the end of a note that has none): a list line with the fight's
+the `Loot and rewards` section (`sessions::section`; the heading `## Loot and rewards` goes at the end of a note
+that has none): a list line with the fight's
 Timeline reference, then an XP line and the loot lines: the encounter's and each downed creature's, a roll's
 results in its place and a roll not made as `(not rolled)`, as `Copy loot` words them. XP has no switch: the
 newest rewards block that Splat can read, in this note and then in each earlier note, newest first, says whether
@@ -3159,7 +3160,7 @@ renamed, never a copy. A fragment that waits in the draft, unsaved, is taken bac
 `The note changed on disk. Choose in the note first.` Today's plan acts, a planned fight's line and Remove from
 tonight, join the draft as typed words do and save with them after the pause.
 
-A task line under `## Plan for tonight` that links no encounter and no group is a **scene**: a plan row in the
+A task line in the `Plan for tonight` section (`sessions::section`) that links no encounter and no group is a **scene**: a plan row in the
 note's order among the fights still to come, also a line that the DM typed before scenes existed. A nested or
 plain list line gets no row. Every plan row has one leading slot, `Type::Body` wide: a fight's caret, a group's
 icon, a scene's box. A scene's box is the theme's checkbox with a 24 px target that ends where the words start,
@@ -3419,8 +3420,14 @@ caret change, it is read again from them:
 
 - The part starts at the first heading of any level whose text is `What happened`. Marks and blanks around the
   text do not count, so `## What happened ` and `### What happened` match and `## What happened later` does
-  not. With no such heading, the part is the whole note. One rule (`sessions::section`) finds this heading for
-  the panel, the fresh line, the recap and carry-over's embed.
+  not. With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
+  the note itself, so a `#` line in a code block, a quote, a list item or an HTML block is not one, and a
+  setext heading (`What happened` over `---`) is. Its section ends at the next such heading of its level or
+  higher. One function (`sessions::section`, on `sessions::headings`) gives a section's heading and its words
+  together, for every feature that finds a section by its heading: the panel, the fresh line, the recap,
+  carry-over and its embed, the plan's lines and inserts, Read's plan summary and `Add rewards`. A feature
+  takes both ranges from that one call and does not search the words again. A draft reads its headings once
+  per change of its words (`NoteBody::headings`).
 - The window starts at the part, or at the caret's block when that is higher. So the caret is never outside
   the window, and a change of the window never moves the caret.
 - While the DM types in the heading and it stops matching, the panel shows the whole note, and the letters

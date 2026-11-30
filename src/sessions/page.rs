@@ -5,7 +5,7 @@ use super::{
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
     insert_in_plan, linked_names, list_notes, list_recordings, list_templates, new_recording_path,
     parts_of, plain_links, recording_title, rename_links, rename_links_in_file, save_folder,
-    section_text, unreadable_notes, update_details, without_empty_sections, without_own_heading,
+    unreadable_notes, update_details, without_empty_sections, without_own_heading,
 };
 use crate::design::Color;
 use crate::state_context::StateContext;
@@ -1043,25 +1043,31 @@ fn prose(section: &str) -> Option<String> {
 /// (`without_own_heading`); the line is never a heading, the recap of the session before, or
 /// the plan.
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
-    if let Some(words) = section_text(body, "What happened").and_then(|words| prose(&words)) {
+    // The note's headings, read once for every section below.
+    let found = super::headings(body);
+    if let Some(words) =
+        super::section_text_in(body, &found, "What happened").and_then(|words| prose(&words))
+    {
         return Some(words);
     }
     if let Some(words) = processed() {
         return Some(words);
     }
-    let mut heading = None;
-    body.lines()
+    // Skipped: the headings, and the recap's and the plan's sections.
+    let skipped: Vec<_> = ["Recap of last time", super::PLAN]
+        .into_iter()
+        .filter_map(|name| found.section(body, name))
+        .map(|section| section.words)
+        .collect();
+    let mut next = 0;
+    body.split_inclusive('\n')
         .filter(|line| {
-            if let Some(name) = line.strip_prefix("## ") {
-                heading = Some(name.trim().to_owned());
-                return false;
-            }
-            !line.starts_with('#')
-                && heading
-                    .as_deref()
-                    .is_none_or(|name| name != "Recap of last time" && name != "Plan for tonight")
+            let at = next;
+            next += line.len();
+            !found.holds(at) && !skipped.iter().any(|range| range.contains(&at))
         })
         .find_map(|line| {
+            let line = line.trim_end_matches(['\n', '\r']);
             let line = super::task_parts(line.trim()).map_or(line, |(_, words)| words);
             prose(line.trim_start_matches(['-', '*', '+', ' ']))
         })
@@ -1076,9 +1082,12 @@ fn compact_plan_for_reading(
     scenes: &[&str],
     beside: bool,
 ) -> String {
-    let Some(plan) = section_text(body, "Plan for tonight") else {
+    // The plan's heading and words, from one call: what is cut or replaced below is what was
+    // read here.
+    let Some(found) = super::section(body, super::PLAN) else {
         return body.to_owned();
     };
+    let plan = body[found.words.clone()].trim();
     // A line planned from a journey's check ends with its mark, which no reader shows.
     let lines: Vec<_> = plan
         .lines()
@@ -1155,29 +1164,29 @@ fn compact_plan_for_reading(
     } else {
         format!("{} and {last}, in the plan", counts.join(", "))
     };
-    let heading = body
-        .split_inclusive('\n')
-        .scan(0, |offset, line| {
-            let at = *offset;
-            *offset += line.len();
-            Some((at, line))
-        })
-        .find(|(_, line)| line.trim_end() == "## Plan for tonight")
-        .map_or(0, |(at, _)| at);
-    let start = heading + body[heading..].find(&plan).expect("the plan section");
+    // The plan's words without the blanks around them.
+    let under = &body[found.words.clone()];
+    let start = found.words.start + under.len() - under.trim_start().len();
+    let end = start + plan.len();
     let mut reading = body.to_owned();
     if beside {
-        reading.replace_range(heading..start + plan.len(), "");
+        reading.replace_range(found.heading.start..end, "");
     } else {
-        reading.replace_range(start..start + plan.len(), &words);
+        reading.replace_range(start..end, &words);
     }
     reading
 }
 
+/// Whether `body` has a line of words: not blank, not a heading's (`super::headings`), and not a
+/// lone list mark or rule.
 fn has_written_text(body: &str) -> bool {
-    body.lines().any(|line| {
+    let found = super::headings(body);
+    let mut next = 0;
+    body.split_inclusive('\n').any(|line| {
+        let at = next;
+        next += line.len();
         let line = line.trim();
-        !line.is_empty() && !line.starts_with('#') && !matches!(line, "-" | "*" | "---")
+        !line.is_empty() && !found.holds(at) && !matches!(line, "-" | "*" | "---")
     })
 }
 
@@ -4684,6 +4693,11 @@ impl Sessions {
         draft.save();
     }
 
+    /// The next poll scans the folder, as when its interval has passed (a note moved outside).
+    pub fn scan_folder_now(&mut self) {
+        self.last_scan = None;
+    }
+
     /// The next poll looks at the disk, as when its interval has passed.
     pub fn check_disk_now(&mut self) {
         self.last_check = None;
@@ -5605,6 +5619,18 @@ mod tests {
             Some("The heron slept."),
             "the recap finds the heading by the one rule"
         );
+        // A `#` line in a code block is no heading, so the section goes on past it; a setext
+        // heading is one.
+        let fenced = "## What happened\n\nA puzzle read:\n\n```\n# Read the dial\n```\n\nThe dial broke.\n\n## Open threads\nWho?\n";
+        let read = recap_preview(fenced, none).unwrap();
+        assert!(
+            read.contains("The dial broke.") && !read.contains("Who?"),
+            "{read}"
+        );
+        assert_eq!(
+            recap_preview("What happened\n---\nThe heron slept.\n", none).as_deref(),
+            Some("The heron slept.")
+        );
         // Row 16: `What happened` first, as carry-over reads it, then the processed recap.
         let both = "## Recap of last time\nWe won.\n\n## What happened\nWe ran.";
         assert_eq!(recap_preview(both, none).as_deref(), Some("We ran."));
@@ -5696,6 +5722,17 @@ mod tests {
         );
         assert_eq!(compact.matches("[[Bridge Ambush]]").count(), 2);
         assert!(compact.starts_with("## Recap of last time\n\n- [[Bridge Ambush]]"));
+        // Reading a repeated plan heading must keep the surrounding prose and find
+        // the same section that provided the links.
+        let headings = "Keep the ferry.\n\n### Plan for tonight\n- [[Bridge Ambush]]\n\n## Plan for tonight\nAsk the guard.\n";
+        let reading = compact_plan_for_reading(
+            headings,
+            &fights,
+            &[],
+            &plan::PlanModel::build(headings, &fights, &[], None).scene_lines(),
+            true,
+        );
+        assert!(reading.contains("Keep the ferry.") && reading.contains("Ask the guard."));
         let mixed = source.replace("- [[Bridge Ambush]]\n\n##", "- Ask the ferryman.\n\n##");
         assert_eq!(
             compact_plan_for_reading(

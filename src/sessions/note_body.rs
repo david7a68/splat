@@ -46,6 +46,8 @@ pub struct NoteBody {
     versions: Versions,
     /// The snapshot of this revision, made once when a view asks (`snapshot`).
     snapshot: OnceLock<Snapshot>,
+    /// The headings of this revision's words, read once when a feature asks (`headings`).
+    headings: OnceLock<std::sync::Arc<crate::sessions::Headings>>,
 }
 
 impl NoteBody {
@@ -55,6 +57,7 @@ impl NoteBody {
             text: TextDraft::new(String::new()),
             versions: Versions::new(),
             snapshot: OnceLock::new(),
+            headings: OnceLock::new(),
         };
         let text = text.into();
         let _ = body.loaded(move |draft| draft.replace(text));
@@ -103,6 +106,16 @@ impl NoteBody {
     /// After every write: the snapshot is of the old words.
     fn wrote(&mut self) {
         self.snapshot = OnceLock::new();
+        self.headings = OnceLock::new();
+    }
+
+    /// The headings of the words now (`crate::sessions::headings`): read once per revision, so
+    /// every feature that finds a section in the draft's words shares one parse.
+    pub fn headings(&self) -> std::sync::Arc<crate::sessions::Headings> {
+        std::sync::Arc::clone(
+            self.headings
+                .get_or_init(|| std::sync::Arc::new(crate::sessions::headings(self.as_str()))),
+        )
     }
 
     /// The DM's edit from a view whose words are revision `base` (see the module).
@@ -241,6 +254,7 @@ impl Clone for NoteBody {
             text: self.text.copy_as_new(),
             versions: self.versions.clone(),
             snapshot: self.snapshot.clone(),
+            headings: self.headings.clone(),
         }
     }
 }

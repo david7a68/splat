@@ -1101,41 +1101,144 @@ fn heading_of(line: &str) -> Option<(usize, &str)> {
     Some((level, text))
 }
 
-/// The section under a note's heading `name`: the first heading line, of any level, whose text
-/// is exactly `name` (`heading_of`), as Obsidian finds `![[note#name]]`. The one rule that finds
-/// a section by its heading (the Notes panel's part, the fresh line, an insert, the recap, an
-/// embed's words).
+/// One heading of a note, as the Reader's parse finds it (`READER_OPTIONS`): a block of the
+/// note itself. A `#` line in a code block, a quote, a list item or an HTML block is not one; a
+/// setext heading (`What happened` over `---`) is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    /// 1 to 6.
+    pub level: u8,
+    /// Its lines: from the start of its first line through the line ending of its last.
+    pub lines: Range<usize>,
+    /// Its text, without the marks and the blanks around it (`heading_of`).
+    pub text: Range<usize>,
+}
+
+/// A note's headings, in order: read once from the words they were made from (`headings`), and
+/// asked only with those words. A draft keeps them for its words' revision
+/// (`note_body::NoteBody::headings`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Headings {
+    list: Vec<Heading>,
+    /// The length of the words they were read from: a check that they are asked with them.
+    len: usize,
+}
+
+/// The headings of `body` (`Heading`). The one reading of a note's headings: every section,
+/// plan line, insert and summary finds its heading here.
+pub fn headings(body: &str) -> Headings {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let mut list = Vec::new();
+    let mut depth = 0usize;
+    for (event, range) in
+        Parser::new_ext(body, splat_content_ui::note_editor::READER_OPTIONS).into_offset_iter()
+    {
+        match event {
+            Event::Start(tag) => {
+                if let (0, Tag::Heading { level, .. }) = (depth, &tag)
+                    && let Some(heading) = heading_at(body, *level as u8, range)
+                {
+                    list.push(heading);
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Headings {
+        list,
+        len: body.len(),
+    }
+}
+
+/// The heading the parse found at `range` of `body`, by whole lines. `None` only if the range
+/// is not one of `body`'s.
+fn heading_at(body: &str, level: u8, range: Range<usize>) -> Option<Heading> {
+    let found = body.get(range.clone())?;
+    let start = body[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    let end = if found.ends_with('\n') {
+        range.end
+    } else {
+        body[range.end..]
+            .find('\n')
+            .map_or(body.len(), |at| range.end + at + 1)
+    };
+    let lines = &body[start..end];
+    let first = lines.split_inclusive('\n').next().unwrap_or("");
+    // An ATX heading is one line with its marks; a setext heading's text is over its rule.
+    let text = match heading_of(first) {
+        Some((_, text)) if first.trim_start().starts_with('#') => text,
+        _ => {
+            let rule = lines.trim_end_matches(['\n', '\r']);
+            let over = rule.rfind('\n').map_or("", |at| &rule[..at]);
+            over.trim()
+        }
+    };
+    // A heading with no text (`##`) has its empty text at its line's start.
+    let at = if text.is_empty() {
+        start
+    } else {
+        text.as_ptr() as usize - body.as_ptr() as usize
+    };
+    Some(Heading {
+        level,
+        lines: start..end,
+        text: at..at + text.len(),
+    })
+}
+
+impl Headings {
+    /// Each heading, in the note's order.
+    pub fn iter(&self) -> std::slice::Iter<'_, Heading> {
+        self.list.iter()
+    }
+
+    /// Whether byte `at` of the words is in a heading's lines.
+    pub fn holds(&self, at: usize) -> bool {
+        let after = self
+            .list
+            .partition_point(|heading| heading.lines.start <= at);
+        after > 0 && self.list[after - 1].lines.contains(&at)
+    }
+
+    /// The section under the heading `name` (`Section`), if `body` (the words these headings
+    /// were read from) has one.
+    pub fn section(&self, body: &str, name: &str) -> Option<Section> {
+        debug_assert_eq!(body.len(), self.len, "headings asked with other words");
+        let at = self
+            .list
+            .iter()
+            .position(|heading| body.get(heading.text.clone()) == Some(name))?;
+        let heading = &self.list[at];
+        let end = self.list[at + 1..]
+            .iter()
+            .find(|next| next.level <= heading.level)
+            .map_or(body.len(), |next| next.lines.start);
+        Some(Section {
+            heading: heading.lines.clone(),
+            words: heading.lines.end..end.max(heading.lines.end),
+        })
+    }
+}
+
+/// The section under a note's heading `name`: the first heading (`headings`), of any level,
+/// whose text is exactly `name`, as Obsidian finds `![[note#name]]`. Every feature that finds a
+/// section by its heading takes both ranges from one call: the Notes panel's part, the fresh
+/// line, an insert, the plan's lines, the recap, Read's plan summary, the rewards block, an
+/// embed's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
-    /// The heading's line, with its line ending.
+    /// The heading's lines, with the line ending of its last.
     pub heading: Range<usize>,
-    /// The words under it: from after the heading's line up to the next heading of its level
-    /// or higher, or the end.
+    /// The words under it: from after the heading up to the next heading of its level or
+    /// higher, or the end.
     pub words: Range<usize>,
 }
 
 /// The section under the heading `name` (`Section`), if the note has one.
 pub fn section(body: &str, name: &str) -> Option<Section> {
-    let mut at = 0;
-    let mut found: Option<(usize, Range<usize>)> = None;
-    for line in body.split_inclusive('\n') {
-        let next = at + line.len();
-        match (&found, heading_of(line)) {
-            (Some((level, heading)), Some((other, _))) if other <= *level => {
-                return Some(Section {
-                    heading: heading.clone(),
-                    words: heading.end..at,
-                });
-            }
-            (None, Some((level, text))) if text == name => found = Some((level, at..next)),
-            _ => {}
-        }
-        at = next;
-    }
-    found.map(|(_, heading)| Section {
-        words: heading.end..body.len(),
-        heading,
-    })
+    headings(body).section(body, name)
 }
 
 /// Where the Notes panel's part of a session note starts: its `What happened` heading
@@ -1187,17 +1290,16 @@ pub fn fresh_line_in_note(body: &mut String) -> (usize, bool) {
     (body[..kept + before].chars().count(), changed)
 }
 
-/// A text's headings, one level down, so that it sits inside a section of a note.
+/// A text's headings (`headings`), one level down, so that it sits inside a section of a note.
+/// A setext heading keeps its level: it has no deeper form.
 pub fn nested_in_note(text: &str) -> String {
-    text.split_inclusive('\n')
-        .map(|line| {
-            if line.starts_with('#') {
-                format!("#{line}")
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect()
+    let mut nested = text.to_owned();
+    for heading in headings(text).iter().rev() {
+        if text[heading.lines.clone()].starts_with('#') {
+            nested.insert(heading.lines.start, '#');
+        }
+    }
+    nested
 }
 
 /// A note for the Reader, without the heading and date the page already shows above it.
@@ -1227,26 +1329,42 @@ pub fn without_own_heading(body: &str, note: &Note) -> String {
 /// A note's headings with something under them, for reading. A template leaves headings the
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
-    let level = |line: &str| {
-        let hashes = line.chars().take_while(|c| *c == '#').count();
-        (hashes > 0 && line[hashes..].starts_with(' ')).then_some(hashes)
-    };
-    let mut lines: Vec<&str> = text.lines().collect();
-    // A heading whose only subheading was empty is empty too, so this goes until nothing changes.
-    loop {
-        let empty = (0..lines.len()).find(|&at| {
-            level(lines[at]).is_some_and(|own| {
-                lines[at + 1..]
-                    .iter()
-                    .find(|next| !next.trim().is_empty())
-                    .is_none_or(|next| level(next).is_some_and(|other| other <= own))
-            })
-        });
-        let Some(at) = empty else {
-            break;
-        };
-        lines.remove(at);
+    let found = headings(text);
+    let list: Vec<&Heading> = found.iter().collect();
+    // From the last heading up: a heading is empty when only blanks lie between it and the
+    // next heading, and the next heading kept is of its level or higher, or there is none. A
+    // heading whose only subheading was empty is empty too.
+    let mut removed = vec![false; list.len()];
+    let mut kept_level: Option<u8> = None;
+    for at in (0..list.len()).rev() {
+        let heading = list[at];
+        let next = list.get(at + 1).map_or(text.len(), |next| next.lines.start);
+        let blank = text[heading.lines.end..next].trim().is_empty();
+        if blank && kept_level.is_none_or(|level| level <= heading.level) {
+            removed[at] = true;
+        } else {
+            kept_level = Some(heading.level);
+        }
     }
+    let mut cut = list
+        .iter()
+        .zip(&removed)
+        .filter(|(_, removed)| **removed)
+        .map(|(heading, _)| heading.lines.clone())
+        .peekable();
+    let mut next = 0;
+    let lines: Vec<&str> = text
+        .split_inclusive('\n')
+        .filter(|line| {
+            let at = next;
+            next += line.len();
+            while cut.peek().is_some_and(|range| range.end <= at) {
+                cut.next();
+            }
+            !cut.peek().is_some_and(|range| range.contains(&at))
+        })
+        .map(|line| line.trim_end_matches(['\n', '\r']))
+        .collect();
     let mut kept = String::new();
     let mut blank = true;
     for line in lines {
@@ -1262,32 +1380,48 @@ pub fn without_empty_sections(text: &str) -> String {
 
 /// The words under the heading `heading` (`section`), when it has any.
 pub fn section_text(body: &str, heading: &str) -> Option<String> {
-    let words = section(body, heading)?.words;
+    section_text_in(body, &headings(body), heading)
+}
+
+/// The same, with the headings of `body` read before (`headings`).
+pub fn section_text_in(body: &str, headings: &Headings, heading: &str) -> Option<String> {
+    let words = headings.section(body, heading)?.words;
     let words = body[words].lines().collect::<Vec<_>>().join("\n");
     let words = words.trim();
     (!words.is_empty()).then(|| words.to_owned())
 }
 
-/// Add a line to a note's plan: under `Plan for tonight`, or where other words go.
+/// The heading of a session's plan.
+pub const PLAN: &str = "Plan for tonight";
+
+/// Add a line to a note's plan: at the end of its `Plan for tonight` section (`section`), or
+/// where other words go.
 pub fn insert_in_plan(body: &mut String, words: &str) {
-    const PLAN: &str = "## Plan for tonight";
-    let Some(at) = body
-        .match_indices(PLAN)
-        .find(|(at, _)| *at == 0 || body[..*at].ends_with('\n'))
-        .map(|(at, _)| at + PLAN.len())
-    else {
-        insert_in_note(body, words);
-        return;
-    };
-    let end = body[at..]
-        .find("\n## ")
-        .map_or(body.len(), |next| at + next);
-    let kept = body[..end].trim_end().len();
-    let rest = body[end..].to_owned();
+    match section(body, PLAN) {
+        Some(plan) => insert_in_section(body, &plan, words),
+        None => insert_in_note(body, words),
+    }
+}
+
+/// Add a line at the end of `section`, a section of `body`: after its last line, or under its
+/// heading after a blank line.
+fn insert_in_section(body: &mut String, section: &Section, words: &str) {
+    let kept = section.words.start + body[section.words.clone()].trim_end().len();
+    let rest = body[section.words.end..].to_owned();
     body.truncate(kept);
-    body.push_str(if kept == at { "\n\n" } else { "\n" });
+    if kept == section.words.start {
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push('\n');
+    } else {
+        body.push('\n');
+    }
     body.push_str(words.trim());
     body.push('\n');
+    if !rest.is_empty() {
+        body.push('\n');
+    }
     body.push_str(&rest);
 }
 
@@ -1328,17 +1462,21 @@ fn task_parts(line: &str) -> Option<(bool, &str)> {
     (!words.is_empty()).then_some((done, words))
 }
 
-/// The lines under `## Plan for tonight`, as `section_text` finds that section.
+/// The lines of a note's plan: the words of its `Plan for tonight` section (`section`).
 pub fn plan_lines(body: &str) -> Vec<PlanLine> {
-    let mut lines = body.lines().enumerate();
-    if lines
-        .find(|(_, line)| line.trim_end().strip_prefix("## ") == Some("Plan for tonight"))
-        .is_none()
-    {
+    plan_lines_in(body, &headings(body))
+}
+
+/// The same, with the headings of `body` read before (`headings`).
+pub fn plan_lines_in(body: &str, headings: &Headings) -> Vec<PlanLine> {
+    let Some(plan) = headings.section(body, PLAN) else {
         return Vec::new();
-    }
-    lines
-        .take_while(|(_, line)| !line.starts_with("## "))
+    };
+    let first = body[..plan.words.start].matches('\n').count();
+    body[plan.words]
+        .lines()
+        .enumerate()
+        .map(|(at, line)| (first + at, line))
         .filter(|(_, line)| !line.trim().is_empty())
         .map(|(at, line)| match task_parts(line.trim_end()) {
             Some((done, words)) => PlanLine::Task(TaskLine {
@@ -1362,12 +1500,9 @@ pub fn add_scene(body: &str, words: &str) -> String {
         "- [ ] {}",
         words.split_whitespace().collect::<Vec<_>>().join(" ")
     );
-    let has_plan = body
-        .lines()
-        .any(|text| text.trim_end().strip_prefix("## ") == Some("Plan for tonight"));
-    if has_plan {
+    if let Some(plan) = section(body, PLAN) {
         let mut out = body.to_owned();
-        insert_in_plan(&mut out, &line);
+        insert_in_section(&mut out, &plan, &line);
         return out;
     }
     let kept = body.trim_end();
@@ -1439,26 +1574,28 @@ pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, S
 
 /// A long text, divided at its time headings, so that each part can be read alone.
 pub fn parts_of(text: &str) -> Vec<(String, String)> {
-    let mut parts: Vec<(String, String)> = Vec::new();
-    for line in text.split_inclusive('\n') {
-        let heading = line.trim_end().strip_prefix("## ").filter(|time| {
-            time.len() == 8 && time.as_bytes()[2] == b':' && time.as_bytes()[5] == b':'
-        });
-        match (heading, parts.last_mut()) {
-            (Some(time), _) => parts.push((time.to_owned(), line.to_owned())),
-            (None, Some(last)) => last.1.push_str(line),
-            (None, None) => parts.push((String::new(), line.to_owned())),
-        }
+    let is_time =
+        |time: &str| time.len() == 8 && time.as_bytes()[2] == b':' && time.as_bytes()[5] == b':';
+    let found = headings(text);
+    let starts: Vec<(usize, &str)> = found
+        .iter()
+        .filter(|heading| heading.level == 2)
+        .map(|heading| (heading.lines.start, &text[heading.text.clone()]))
+        .filter(|(_, time)| is_time(time))
+        .collect();
+    if starts.is_empty() {
+        return vec![(String::new(), text.to_owned())];
     }
-    // Words before the first heading are read with it.
-    if parts.len() > 1 && parts[0].0.is_empty() {
-        let first = parts.remove(0);
-        parts[0].1.insert_str(0, &first.1);
-    }
-    if parts.is_empty() {
-        parts.push((String::new(), String::new()));
-    }
-    parts
+    starts
+        .iter()
+        .enumerate()
+        .map(|(at, (start, time))| {
+            // Words before the first heading are read with it.
+            let from = if at == 0 { 0 } else { *start };
+            let to = starts.get(at + 1).map_or(text.len(), |next| next.0);
+            ((*time).to_owned(), text[from..to].to_owned())
+        })
+        .collect()
 }
 
 /// A file's frontmatter removed, for reading. Text with none is returned as it is.
@@ -2123,7 +2260,16 @@ impl Draft {
             let words = normalise_line_endings(bytes);
             return (*words == *normalise_line_endings(&self.text())).then_some(&**record);
         }
-        self.rewards.as_ref().filter(|_| !self.unsaved())
+        self.rewards.as_ref().filter(|_| self.holds_file())
+    }
+
+    /// Whether the draft's words are the file's as Splat last read or wrote it, line endings
+    /// aside: compared, not taken from the state, which stays `Unsaved` after typing that was
+    /// undone. The rewards record reads it to continue and to choose its base bytes.
+    fn holds_file(&self) -> bool {
+        self.baseline.as_ref().is_some_and(|file| {
+            normalise_line_endings(file) == normalise_line_endings(&self.text())
+        })
     }
 
     /// `Add rewards` (F7) for the session `note`, through the act's checks (`check_for_act`).
@@ -2143,8 +2289,9 @@ impl Draft {
             .cloned()
             .unwrap_or_else(|| RewardsRecord {
                 // Unsaved words go with the act's write: the base holds them as a save writes them.
+                // Words that are the file's keep its exact bytes.
                 base: match &self.baseline {
-                    Some(file) if !self.unsaved() => file.clone(),
+                    Some(file) if self.holds_file() => file.clone(),
                     _ => normalise_line_endings(&self.text()).into_owned(),
                 },
                 live: Vec::new(),
@@ -2451,29 +2598,20 @@ impl NoteUndo {
     }
 }
 
-/// Where `Add rewards` puts a new block (F7). A block found under another heading counts too.
+/// Where `Add rewards` puts a new block (F7): the section under this heading (`section`). A
+/// block found under another heading counts too.
+pub const REWARDS: &str = "Loot and rewards";
+/// The heading `Add rewards` writes when the note has no `Loot and rewards` section.
 pub const REWARDS_HEADING: &str = "## Loot and rewards";
 
 /// A note as the rewards record reads it: its real Markdown blocks, read once by [`outline`].
 /// Text in a code fence is never a heading and never a block. A block inside a callout or a
 /// quote is a block, as the DM sees it.
 struct Outline<'a> {
-    /// Each heading outside a list and a quote: its level, and its range with its line end.
-    headings: Vec<(pulldown_cmark::HeadingLevel, std::ops::Range<usize>)>,
     /// Each rewards block, in the note's order.
     blocks: Vec<Block<'a>>,
     /// Each code block, with its fences.
     code: Vec<std::ops::Range<usize>>,
-}
-
-impl Outline<'_> {
-    /// Where the section that holds `at` ends: at the next heading of level 1 or 2.
-    fn section_end(&self, at: usize, text: &str) -> usize {
-        self.headings
-            .iter()
-            .find(|(level, range)| range.start >= at && *level <= pulldown_cmark::HeadingLevel::H2)
-            .map_or(text.len(), |(_, range)| range.start)
-    }
 }
 
 /// One rewards block: a list item whose words start with a Timeline reference,
@@ -2506,12 +2644,10 @@ fn outline(text: &str) -> Outline<'_> {
     }
     let line_at = |at: usize| text[at..].lines().next().unwrap_or("").trim();
     let mut out = Outline {
-        headings: Vec::new(),
         blocks: Vec::new(),
         code: Vec::new(),
     };
     let mut items: Vec<Open> = Vec::new();
-    let mut quotes = 0;
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         match event {
@@ -2522,11 +2658,6 @@ fn outline(text: &str) -> Outline<'_> {
             }),
             Event::Start(Tag::Paragraph) => {}
             Event::Start(Tag::CodeBlock(_)) => out.code.push(range),
-            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
-            Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
-            Event::Start(Tag::Heading { level, .. }) if items.is_empty() && quotes == 0 => {
-                out.headings.push((level, range));
-            }
             Event::End(TagEnd::Item) => {
                 let Some(item) = items.pop() else {
                     continue;
@@ -2632,25 +2763,18 @@ pub const REWARDS_IN_CODE: &str =
 pub const REWARDS_NOT_READ: &str =
     "The note would not show these rewards as a list, so nothing was written.";
 
-/// Put a block for the fight `id` at the end of `## Loot and rewards`, after its last line,
-/// or add that heading at the end of the note. `block` is whole lines, each ending in `\n`.
+/// Put a block for the fight `id` at the end of the `Loot and rewards` section (`section`),
+/// after its last line, or add that heading at the end of the note. `block` is whole lines, each ending in `\n`.
 /// The new words are read again first: unless they hold exactly this block, as the act's
 /// one block for the fight, under that heading, nothing is written and the reason is given.
 fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'static str> {
-    let found = outline(text);
-    let heading = found.headings.iter().find(|(_, range)| {
-        text[range.clone()]
-            .trim()
-            .eq_ignore_ascii_case(REWARDS_HEADING)
-    });
-    let (at, lead) = match heading {
-        Some((_, heading)) => {
-            // The section ends at the next heading of its level or higher.
-            let end = found.section_end(heading.end, text);
-            let words = text[heading.end..end].trim_end().len();
+    let (at, lead) = match section(text, REWARDS) {
+        Some(found) => {
+            let start = found.words.start;
+            let words = text[found.words].trim_end().len();
             let under_heading = words == 0;
             // After the line end of its last line, which can be the file's last, with none.
-            let at = heading.end + words;
+            let at = start + words;
             let at = if under_heading {
                 at
             } else {
@@ -2676,16 +2800,10 @@ fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'s
     let block_at = at + lead.len();
     let read = outline(&after);
     let mut matching = read.blocks.iter().filter(|found| found.id == id);
-    let section = read.headings.iter().find(|(_, range)| {
-        after[range.clone()]
-            .trim()
-            .eq_ignore_ascii_case(REWARDS_HEADING)
-    });
+    let under = section(&after, REWARDS);
     let ours = matching.next().is_some_and(|found| {
         found.range == (block_at..block_at + block.len())
-            && section.is_some_and(|(_, heading)| {
-                heading.end <= block_at && block_at < read.section_end(heading.end, &after)
-            })
+            && under.is_some_and(|under| under.words.contains(&block_at))
     }) && matching.next().is_none();
     if !ours {
         let in_code = read.code.iter().any(|code| code.contains(&block_at));
@@ -2940,6 +3058,52 @@ mod tests {
             Draft::open(&note.path).unwrap()
         };
         let read = || fs::read_to_string(&note.path).unwrap();
+        let current = format!("{head}{template}");
+        let mut typing = open(&current);
+        typing.body.own(|body| body.push_str("A kite landed.\n"));
+        typing.edited();
+        let typed = typing.text();
+        typing.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
+        typing.save(); // Nothing waits for autosave.
+        assert!(read().contains("A kite landed."));
+        assert_eq!(typing.undo_rewards(note.id, &ra.id), Ok(None));
+        assert_eq!(read(), typed);
+        for how in [Apply::WithTyping, Apply::Now] {
+            let mut draft = open(&current);
+            draft.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
+            draft
+                .apply_own(note.id, how, |body| Some(format!("{body}A reed bent.\n")))
+                .unwrap();
+            let disk = read();
+            let mine = draft.text();
+            assert!(mine.ends_with("A reed bent.\n"));
+            assert!(draft.undo_rewards(note.id, &ra.id).is_err());
+            assert_eq!(draft.text(), mine);
+            assert_eq!(read(), disk);
+            draft.save();
+            assert_eq!(read(), mine);
+            let mut reopened = Draft::open(&note.path).unwrap();
+            assert!(reopened.undo_rewards(note.id, &ra.id).is_err());
+            assert_eq!(read(), mine);
+        }
+        // A reverted edit leaves the same words on disk and in the draft.
+        let original = format!("{head}{template}").replace('\n', "\r\n");
+        let mut reverted = open(&original);
+        reverted.body.own(|body| body.push_str("Reed."));
+        reverted.edited();
+        reverted.body.undo().unwrap();
+        reverted.edited();
+        assert_eq!(
+            normalise_line_endings(&original),
+            normalise_line_endings(&reverted.text())
+        );
+        reverted.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
+        assert_eq!(reverted.undo_rewards(note.id, &ra.id), Ok(None));
+        assert_eq!(
+            read(),
+            original,
+            "Undo restores unchanged original line endings"
+        );
         for body in [template, "# Fen watch\n", compact.as_str()] {
             for ending in ["\n", "\r\n"] {
                 let original = format!("{head}{body}").replace('\n', ending);
@@ -4159,6 +4323,14 @@ mod tests {
 
     #[test]
     fn a_table_note_starts_on_a_fresh_line_under_what_happened() {
+        let example = "## What happened\n\nA puzzle read:\n\n```python\n# Read the dial\nturn = 2\n```\n\nThe dial broke.\n\n## Open threads\n";
+        let mut journal = example.to_owned();
+        let (caret, _) = fresh_line_in_note(&mut journal);
+        journal.insert_str(caret, "A kite rose.");
+        assert!(
+            journal.contains("The dial broke.\n\nA kite rose."),
+            "{journal}"
+        );
         let template = "# Title\n\n## What happened\n\n\n\n## Open threads\n\n";
         let mut body = template.to_owned();
         let (caret, changed) = fresh_line_in_note(&mut body);
@@ -4272,6 +4444,80 @@ mod tests {
             section_text("## What happened later\nA.\n", "What happened"),
             None
         );
+        // A heading is a block of the note's parse: not a `#` line in a code block, a quote or
+        // a list item. A setext heading is one.
+        let blocks = "## What happened\n\n```\n# Dial\n```\n    # Indented\n> # Quoted\n- # Listed\n\nA.\n\nOpen threads\n---\nB.\n";
+        assert_eq!(
+            section_text(blocks, "What happened").unwrap(),
+            "```\n# Dial\n```\n    # Indented\n> # Quoted\n- # Listed\n\nA."
+        );
+        assert_eq!(section_text(blocks, "Open threads").unwrap(), "B.");
+        assert_eq!(section_text(blocks, "Dial"), None);
+    }
+
+    use proptest::strategy::Strategy as _;
+
+    proptest::proptest! {
+        /// For any note: each heading and each section lies inside the note, on its character
+        /// boundaries; a section's words start where its heading ends; two sections of one
+        /// level do not overlap; and no lookup panics.
+        #[test]
+        fn sections_lie_inside_the_note(parts in proptest::collection::vec(
+            proptest::prop_oneof![
+                proptest::sample::select(vec![
+                    "# What happened", "## What happened", "### What happened ##", "## Plan for tonight",
+                    "## Plan for tonight ", "#", "##", "What happened", "---", "===", "```", "~~~",
+                    "    # Indented", "> # Quoted", "- # Listed", "1. ## Numbered", "<div>",
+                    "# Read the dial", "", "A kite rose.", "é", "\t# Tab", "#tag",
+                ]).prop_map(str::to_owned),
+                "[#=\\-` >ée\t]{0,6}",
+            ],
+            0..24,
+        ), ending in proptest::sample::select(vec!["\n", "\r\n"])) {
+            let body = parts.join(ending);
+            let found = headings(&body);
+            let mut last_end = 0;
+            for heading in found.iter() {
+                proptest::prop_assert!(heading.lines.start >= last_end);
+                proptest::prop_assert!(heading.lines.end <= body.len());
+                proptest::prop_assert!(body.get(heading.lines.clone()).is_some());
+                proptest::prop_assert!(body.get(heading.text.clone()).is_some());
+                proptest::prop_assert!(heading.lines.start <= heading.text.start);
+                proptest::prop_assert!(heading.text.end <= heading.lines.end);
+                last_end = heading.lines.end;
+            }
+            let mut sections: Vec<(u8, Section)> = Vec::new();
+            for heading in found.iter() {
+                let name = &body[heading.text.clone()];
+                let section = found.section(&body, name).expect("a heading names a section");
+                proptest::prop_assert!(body.get(section.heading.clone()).is_some());
+                proptest::prop_assert!(body.get(section.words.clone()).is_some());
+                proptest::prop_assert_eq!(section.heading.end, section.words.start);
+                let level = found
+                    .iter()
+                    .find(|other| other.lines == section.heading)
+                    .map(|other| other.level)
+                    .expect("its heading");
+                for (other_level, other) in &sections {
+                    if *other_level == level && other.heading != section.heading {
+                        proptest::prop_assert!(
+                            other.words.end <= section.heading.start
+                                || section.words.end <= other.heading.start
+                        );
+                    }
+                }
+                sections.push((level, section));
+            }
+            for name in ["What happened", "Plan for tonight", "Nothing"] {
+                let _ = section_text(&body, name);
+            }
+            let _ = (plan_lines(&body), without_empty_sections(&body), nested_in_note(&body));
+            let _ = (parts_of(&body), add_scene(&body, "A scene"));
+            let mut inserted = body.clone();
+            insert_in_plan(&mut inserted, "- [ ] A scene");
+            let mut fresh = body.clone();
+            let _ = fresh_line_in_note(&mut fresh);
+        }
     }
 
     #[test]

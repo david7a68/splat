@@ -316,6 +316,20 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         at_heading(&doc)..doc.words.len()
     );
     assert!(!behind.widen(super::super::Toward::Start));
+    // The old selection can be wholly below the new heading. No byte of it is
+    // meaningful in the replacement words when the view has missed the log.
+    let mut behind = doc.model.clone();
+    let end = doc.words.len();
+    behind.set_selection(behind.select(end - 12..end - 4, false));
+    let old = doc.at;
+    for _ in 0..=LOG {
+        doc.own(&format!("{}x", doc.words), None);
+    }
+    let snapshot = doc.snapshot();
+    assert_eq!(path(&snapshot, old), None);
+    behind.follow(&snapshot.words, Follow::Whole);
+    let part = at_heading(&doc);
+    assert_eq!(behind.selection().unwrap().range(), part..part);
 }
 
 /// A paste with line endings that reached the draft's own write: the selection it states moves

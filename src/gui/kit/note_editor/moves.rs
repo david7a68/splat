@@ -447,8 +447,8 @@ impl NoteState {
 
     /// The model follows the draft's note: nothing while it holds that revision; else by the
     /// logged changes (`history::path`: the selection moves through them, or takes the one a
-    /// write states), or whole when the log does not reach back (the selection clipped, a
-    /// pointer's record ended). Edits that wait go first.
+    /// write states), or whole when the log does not reach back (other words leave a caret and
+    /// no old selection, `NoteModel::follow`; a pointer's record ended). Edits that wait go first.
     fn follow(&mut self, now: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         let to = now.revision;
         if self.cache == Some(to) && !self.note.has_edits() {

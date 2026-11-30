@@ -16,8 +16,7 @@ use crate::{
     lookup::ContentIndex,
     sessions::{
         ActFault, Apply, NOT_SAVED, NoteUndo, PlanLine, RewardsFault, TaskLine, add_scene,
-        change_line, each_linked_name, insert_in_plan, linked_names, plain_links, plan_lines,
-        ticked,
+        change_line, each_linked_name, insert_in_plan, linked_names, plain_links, ticked,
     },
     timeline::{
         self, Book, checks,
@@ -156,16 +155,17 @@ fn unlink_group(body: &mut String, name: &str) {
 }
 
 fn unlink_planned_fight(body: &str, name: &str, occurrence: usize) -> String {
-    let mut in_plan = false;
+    // The plan's words (`section`): a link elsewhere in the note stays.
+    let plan =
+        crate::sessions::section(body, crate::sessions::PLAN).map_or(0..0, |plan| plan.words);
     let mut found = 0;
     let mut removed = false;
+    let mut next = 0;
     body.split_inclusive('\n')
         .filter_map(|line| {
-            let heading = line.trim();
-            if heading.starts_with("## ") {
-                in_plan = heading.eq_ignore_ascii_case("## Plan for tonight");
-            }
-            if !in_plan || removed {
+            let at = next;
+            next += line.len();
+            if !plan.contains(&at) || removed {
                 return Some(line.to_owned());
             }
             let mut start = 0;
@@ -411,7 +411,24 @@ impl PlanModel {
         groups: &[Arc<crate::encounter_run::RunGroup>],
         index: Option<&ContentIndex>,
     ) -> Self {
-        let lines = plan_lines(body)
+        Self::build_in(
+            body,
+            &crate::sessions::headings(body),
+            fights,
+            groups,
+            index,
+        )
+    }
+
+    /// The same, with the headings of `body` read before (`crate::sessions::headings`).
+    pub(super) fn build_in(
+        body: &str,
+        headings: &crate::sessions::Headings,
+        fights: &[PlanFight],
+        groups: &[Arc<crate::encounter_run::RunGroup>],
+        index: Option<&ContentIndex>,
+    ) -> Self {
+        let lines = crate::sessions::plan_lines_in(body, headings)
             .into_iter()
             .map(|line| {
                 let (names, task) = match line {
@@ -898,19 +915,15 @@ fn plan_links<'a>(
         }
     }
     let mut links = Vec::new();
-    let mut inside = false;
-    let mut start = 0;
-    for line in body.split_inclusive('\n') {
+    // The plan's words (`section`), by their lines.
+    let Some(plan) = crate::sessions::section(body, crate::sessions::PLAN) else {
+        return links;
+    };
+    let mut start = plan.words.start;
+    for line in body[plan.words].split_inclusive('\n') {
         let at = start;
         start += line.len();
         let text = line.trim_end_matches(['\n', '\r']);
-        if !inside {
-            inside = text.trim_end().strip_prefix("## ") == Some("Plan for tonight");
-            continue;
-        }
-        if text.starts_with("## ") {
-            break;
-        }
         for name in each_linked_name(text) {
             if let Some(fight) = fights
                 .iter()
@@ -3086,8 +3099,17 @@ impl Sessions {
         cache.reached += 1;
         if cache.key != Some(key) || cache.model.is_none() {
             cache.builds += 1;
-            let body = self.draft.as_ref().map_or("", |draft| draft.body.as_str());
-            let mut model = PlanModel::build(body, plan.fights, plan.groups, index);
+            let mut model = match &self.draft {
+                // The draft's headings, read once for its words (`NoteBody::headings`).
+                Some(draft) => PlanModel::build_in(
+                    draft.body.as_str(),
+                    &draft.body.headings(),
+                    plan.fights,
+                    plan.groups,
+                    index,
+                ),
+                None => PlanModel::build("", plan.fights, plan.groups, index),
+            };
             model.place_not_found(&mut cache.seen);
             cache.model = Some(Arc::new(model));
             cache.key = Some(key);
@@ -5429,6 +5451,35 @@ mod tests {
         );
         assert_ne!(compact, before_probe);
         let no_heading = before_probe.replace("## Loot and rewards\n", "");
+        fs::write(&note.path, &before_probe).unwrap();
+        page.draft = Some(Draft::open(&note.path).unwrap());
+        page.rewards = Rewards::default();
+        page.do_rewards_act(
+            (RewardsAct::Add(a.clone(), bridge.id), None),
+            &mut book,
+            &plan,
+        );
+        let after_a = read();
+        let draft = page.draft.as_mut().unwrap();
+        draft.body.own(|body| body.push_str("Reed."));
+        draft.edited();
+        draft.body.undo().unwrap();
+        draft.edited();
+        assert_eq!(read(), after_a);
+        assert_eq!(draft.text(), after_a);
+        page.do_rewards_act(
+            (RewardsAct::Add(b.clone(), shrine.id), None),
+            &mut book,
+            &plan,
+        );
+        let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
+        page.gv_plan_press(undo, &mut book, &plan);
+        let now = read();
+        assert!(now.contains(&block_b));
+        assert!(
+            !now.contains(&block_a),
+            "every save since A was a rewards write"
+        );
         let mut discrepancies = Vec::new();
         for (label, start, reverse, fail_add) in [
             ("existing heading", &before_probe, false, false),
