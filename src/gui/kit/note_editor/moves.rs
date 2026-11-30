@@ -8,8 +8,8 @@
 //! edits to the end of the event (`defer_flush`), since the caller is busy then. The editor's
 //! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
-use super::super::markdown::{DrawnRow, SourceProbe};
-use super::{NoteHandle, NoteRead, NoteSnapshot, OnEdit, OnStep};
+use super::super::markdown::DrawnRow;
+use super::{NoteHandle, NoteProbe, NoteRead, OnEdit, OnStep, Shown};
 use crate::gui::theme::{Type, colors};
 use gpui::{
     Action, App, AppContext as _, Context, Div, Entity, EntityInputHandler as _, FocusHandle,
@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_component::input::{self as library, InputEvent, TextareaState};
 use note::Note;
-use splat_content_ui::note_editor::history::{self, BodyRevision};
+use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::{
     BlockKind, Follow, NoteByte, NoteModel, Seat, SeatByte, Selection, Stamped, Toward,
     floor_boundary, slice,
@@ -117,6 +117,7 @@ struct Run {
 struct Painted {
     seat: Option<Seat>,
     selection: Option<Selection>,
+    window: NoteByte,
 }
 
 impl Painted {
@@ -124,15 +125,9 @@ impl Painted {
         Self {
             seat: model.seat(),
             selection: model.selection(),
+            window: model.window(),
         }
     }
-}
-
-/// The draft's revision the model's words are a copy of, and where they start in the note.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Cache {
-    revision: BodyRevision,
-    offset: usize,
 }
 
 pub(super) enum Input<'a> {
@@ -163,14 +158,16 @@ pub(super) struct Frame {
     pub input: Entity<TextareaState>,
     pub focused: bool,
     pub ty: Type,
-    /// The bytes the hole in the drawn blocks takes.
+    /// The bytes of the note the hole in the drawn blocks takes.
     pub hole: Option<Range<usize>>,
+    /// The drawn words (the note from the window's start on), and where they start.
     pub words: SharedString,
+    pub shown: Shown,
     pub rules: std::rc::Rc<Vec<usize>>,
     pub press: Entity<LinkPress>,
     pub scroll: ScrollHandle,
     pub focus: FocusHandle,
-    pub probe: SourceProbe,
+    pub probe: NoteProbe,
     pub reveal: bool,
     pub watching: bool,
 }
@@ -182,10 +179,9 @@ pub struct NoteState {
     /// The frame's own focus, so Tab reaches a note at rest.
     focus: FocusHandle,
     press: Entity<LinkPress>,
-    /// The draft's revision the model's words are a copy of, and where they start in the note:
-    /// `None` before the first snapshot and after a refused edit (the next snapshot is taken
-    /// whole).
-    cache: Option<Cache>,
+    /// The draft's revision the model's words are a copy of: `None` before the first snapshot
+    /// and after a refused edit (the next snapshot is taken whole).
+    cache: Option<BodyRevision>,
     /// The DM's edits go to the draft here (`NoteEditor::on_edit`).
     on_edit: Option<OnEdit>,
     /// Ctrl+Z and Ctrl+Y go to the draft here (`NoteEditor::on_step`).
@@ -201,14 +197,14 @@ pub struct NoteState {
     inputs: u64,
     /// The links' routing (`NoteEditor::on_note_link`, `document`).
     links: Links,
-    /// The words before the editor's own in the whole note (the Notes panel's part): a link
-    /// resolves against the whole note.
-    before: SharedString,
+    /// The drawn words (`Shown::words`), made again only when the words or the window change:
+    /// the model's revision and the window they were made at.
+    drawn_words: Option<(splat_content_ui::note_editor::Revision, Shown, SharedString)>,
     /// What the frame on screen was painted for: the words (the stamp), the seat and the
     /// selection. The probe and the text area's drawn caret answer for it only (`Painted`).
     painted: Option<Stamped<Painted>>,
-    /// The drawn blocks' source byte at a point (`Markdown::source_probe`).
-    probe: SourceProbe,
+    /// The drawn blocks' byte of the note at a point (`Markdown::source_probe`).
+    probe: NoteProbe,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -256,9 +252,9 @@ impl NoteState {
             goal: None,
             inputs: 0,
             links: Links::default(),
-            before: SharedString::default(),
+            drawn_words: None,
             painted: None,
-            probe: SourceProbe::default(),
+            probe: NoteProbe::default(),
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -339,10 +335,10 @@ impl NoteState {
         }
     }
 
-    /// The caller's snapshot and routing for this frame, then what the frame draws.
+    /// The caller's snapshot, window and routing for this frame, then what the frame draws.
     pub(super) fn frame(
         &mut self,
-        snapshot: &NoteSnapshot,
+        (snapshot, start): (&Snapshot, usize),
         links: Links,
         (on_edit, on_step): (Option<OnEdit>, Option<OnStep>),
         window: &mut Window,
@@ -352,8 +348,14 @@ impl NoteState {
         self.on_step = on_step;
         self.links = links;
         self.follow(snapshot, window, cx);
-        // The drawn blocks this frame lays out are those of these words, this seat and this
-        // selection.
+        // The caller's window, once the words are the draft's: a selection above it is clipped.
+        let model = self.note.read();
+        if model.window_for(start) != model.window() {
+            self.note
+                .program(window, cx, |model| model.set_window(start));
+        }
+        // The drawn blocks this frame lays out are those of these words, this seat, this
+        // selection and this window.
         let model = self.note.read();
         self.painted = Some(model.stamp(Painted::of(model)));
         // The bytes the hole in the drawn blocks takes: the seat's, and the empty line after its
@@ -367,12 +369,23 @@ impl NoteState {
                 range
             }
         });
+        let shown = Shown::of(model);
+        let revision = model.revision();
+        let words = match &self.drawn_words {
+            Some((made, at, words)) if *made == revision && *at == shown => words.clone(),
+            _ => {
+                let words = shown.words(&self.note.words());
+                self.drawn_words = Some((revision, shown, words.clone()));
+                words
+            }
+        };
         Frame {
             input: self.note.input().clone(),
             focused: self.owns_keys(window, cx),
             ty: self.seat_type(),
             hole,
-            words: self.note.words(),
+            words,
+            shown,
             rules: self.note.rules(),
             press: self.press.clone(),
             scroll: self.scroll.clone(),
@@ -383,8 +396,8 @@ impl NoteState {
         }
     }
 
-    /// The caller's read: the words shown and the selection, with the draft's revision they are
-    /// a copy of (`None` while an edit waits) and where they start in the note.
+    /// The caller's read: the whole note's words and the selection, with the draft's revision
+    /// they are a copy of (`None` while an edit waits).
     pub(super) fn read(&self) -> NoteRead {
         let model = self.note.read();
         let selection = model.selection().unwrap_or_default();
@@ -392,11 +405,7 @@ impl NoteState {
             words: self.note.words(),
             selection: selection.range(),
             reversed: selection.reversed(),
-            revision: self
-                .cache
-                .filter(|_| !self.note.has_edits())
-                .map(|cache| cache.revision),
-            offset: self.cache.map_or(0, |cache| cache.offset),
+            revision: self.cache.filter(|_| !self.note.has_edits()),
         }
     }
 
@@ -420,9 +429,9 @@ impl NoteState {
         // edit (the model's words are of no revision any more), the model follows the draft from
         // the revision that edit was applied on: the words come whole from the snapshot, and the
         // carried write states the caret it left.
-        let (mut base, mut follow_from, mut now) = (cache.revision, None, None);
+        let (mut base, mut follow_from, mut now) = (cache, None, None);
         for edit in edits {
-            let Some(answer) = on_edit(edit.shifted(cache.offset), base, window, cx) else {
+            let Some(answer) = on_edit(edit, base, window, cx) else {
                 self.cache = None;
                 return;
             };
@@ -434,10 +443,7 @@ impl NoteState {
             }
             now = Some(answer.now);
         }
-        self.cache = Some(Cache {
-            revision: follow_from.unwrap_or(base),
-            offset: cache.offset,
-        });
+        self.cache = Some(follow_from.unwrap_or(base));
         if let Some(now) = now {
             self.follow(&now, window, cx);
         }
@@ -460,16 +466,8 @@ impl NoteState {
     /// logged changes (`history::path`: the selection moves through them, or takes the one a
     /// write states), or whole when the log does not reach back (the selection clipped, a
     /// pointer's record ended). Edits that wait go first.
-    fn follow(&mut self, now: &NoteSnapshot, window: &mut Window, cx: &mut Context<Self>) {
-        let whole = &now.snapshot.words;
-        let offset = floor_boundary(whole, now.offset);
-        if self.before.len() != offset || !whole.starts_with(self.before.as_ref()) {
-            self.before = SharedString::from(whole[..offset].to_owned());
-        }
-        let to = Cache {
-            revision: now.snapshot.revision,
-            offset,
-        };
+    fn follow(&mut self, now: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        let to = now.revision;
         if self.cache == Some(to) && !self.note.has_edits() {
             return;
         }
@@ -480,14 +478,11 @@ impl NoteState {
             self.defer_flush(window, cx);
             return;
         }
-        let path = self
-            .cache
-            .and_then(|cache| history::path(&now.snapshot, cache.revision, cache.offset, offset));
-        let shown = &whole[offset..];
+        let path = self.cache.and_then(|cache| history::path(now, cache));
         let taken_whole = path.is_none();
         self.note.program(window, cx, |model| match &path {
-            Some(changes) => model.follow(shown, Follow::Changes(changes)),
-            None => model.follow(shown, Follow::Whole),
+            Some(changes) => model.follow(&now.words, Follow::Changes(changes)),
+            None => model.follow(&now.words, Follow::Whole),
         });
         self.cache = Some(to);
         if taken_whole {
@@ -501,10 +496,7 @@ impl NoteState {
     pub(super) fn whole_text(&self) -> (String, usize) {
         let model = self.note.read();
         let start = model.seat().map_or(0, |seat| seat.start().get());
-        (
-            format!("{}{}", self.before, model.source()),
-            self.before.len() + start,
-        )
+        (model.source().to_owned(), start)
     }
 
     /// After a paint: the caret's line comes into view. No move of the model happens here
@@ -779,11 +771,9 @@ impl NoteState {
     /// Ctrl+Enter: with the caret inside a link's source, follow it (as Ctrl+click does); else
     /// nothing, and no line is added. The link resolves against the whole note.
     fn follow_link_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.before.clone();
         let target = self.note.dm(window, cx, |model, _, _| {
             let head = model.selection()?.head.get();
-            let whole = format!("{before}{}", model.source());
-            super::super::markdown_source::link_at(&whole, before.len() + head)
+            super::super::markdown_source::link_at(model.source(), head)
         });
         if let Some(target) = target {
             let links = self.links.clone();
@@ -793,8 +783,9 @@ impl NoteState {
 
     /// Up or Down, with Shift or not: Splat moves the caret, the text area never does. The
     /// target is the stop nearest the run's x on the row above or below: inside the open block,
-    /// the text area's row there; past its edge, the drawn row beside it (`SourceProbe::
-    /// row_beside`); past the note's edge, the same row (Shift: the note's start or end).
+    /// the text area's row there; past its edge, the drawn row beside it (`NoteProbe::
+    /// row_beside`); past the note's edge, the caret stays and the run keeps its x (Shift: the
+    /// note's start or end).
     /// The run keeps one x from its first key. The move is made in this event, in one step,
     /// against the frame on screen (the text area's rows and the drawn blocks' rows are one
     /// space); when that frame is not of these words and this seat, a fallback the model can
@@ -948,10 +939,9 @@ impl NoteState {
                         (model.byte(at), None)
                     }
                     None if shift => (model.byte(if up { 0 } else { model.source().len() }), None),
-                    None => {
-                        let (at, _) = closest_on_row(input, map, &text, row, x);
-                        (seat.note(SeatByte::new(at)), Some(row))
-                    }
+                    // The note's first or last row: the caret stays at the head (a plain key
+                    // from a selection leaves a caret there), and the run keeps its x.
+                    None => (selection.head, Some(row)),
                 },
             };
             let next = if shift {
@@ -1047,8 +1037,9 @@ fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
     let head = floor_boundary(source, selection.head.get());
     let start = source[..head].rfind('\n').map_or(0, |newline| newline + 1);
     let column = source[start..head].chars().count();
+    // The window's first line is the first line there is (the window starts at a line start).
     let line = match toward {
-        Toward::Start => (start > 0).then(|| {
+        Toward::Start => (start > model.window().get()).then(|| {
             let end = start - 1;
             source[..end].rfind('\n').map_or(0, |newline| newline + 1)..end
         }),
@@ -1450,7 +1441,7 @@ impl NoteHandle {
 
     /// Follow the draft's note now rather than at the next draw: the same catch-up the editor
     /// makes when it is drawn with it.
-    pub fn follow(&self, now: &NoteSnapshot, window: &mut Window, cx: &mut App) {
+    pub fn follow(&self, now: &Snapshot, window: &mut Window, cx: &mut App) {
         self.0.update(cx, |state, cx| state.follow(now, window, cx));
     }
 

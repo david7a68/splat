@@ -125,7 +125,7 @@ fn a_view_behind_catches_up_by_changes() {
     let words = format!("{}Cedar.\n", doc.words);
     doc.own(&words, None);
     let snapshot = doc.snapshot();
-    let changes = path(&snapshot, at, 0, 0).expect("the log reaches the old revision");
+    let changes = path(&snapshot, at).expect("the log reaches the old revision");
     assert_eq!(changes.len(), 2);
     other.follow(&snapshot.words, Follow::Changes(&changes));
     let selection = other.selection().unwrap();
@@ -155,7 +155,7 @@ fn a_view_behind_catches_up_by_changes() {
     let selection = Selection::of(4..8, false);
     let synced = "The tall reed.";
     suffix.reset(synced);
-    let (change, _) = path(&suffix.snapshot(), base, 0, 0).unwrap()[0];
+    let (change, _) = path(&suffix.snapshot(), base).unwrap()[0];
     assert_eq!(&synced[change.kept(selection).range()], "reed");
     suffix.versions.edit(
         &mut suffix.words,
@@ -178,42 +178,53 @@ fn a_view_behind_catches_up_by_changes() {
         let words = format!("{}x", doc.words);
         doc.own(&words, None);
     }
-    assert_eq!(path(&doc.snapshot(), old, 0, 0), None);
+    assert_eq!(path(&doc.snapshot(), old), None);
 }
 
-/// The Notes panel's part starts `offset` bytes in: a change before it moves the part, one in it
-/// moves the selection, one across its start has no way.
+/// The Notes panel's window on the note: the model holds the whole note and the window's start,
+/// both in bytes of the note. A write above the window moves the window with the words, not the
+/// selection's meaning; the caret never goes above the window; a change across its start leaves
+/// the selection where it was.
 #[test]
-fn a_part_follows_by_its_offset() {
+fn a_window_follows_the_words_and_holds_the_caret() {
     let mut doc = Doc::new("Plan\n## What happened\nWolves came.\n");
     let start = doc.words.find("## What").unwrap();
     let at = doc.at;
-    let wolves = doc.words.find("Wolves").unwrap() - start;
-    let mut part = NoteModel::new(doc.words[start..].to_owned());
-    part.set_selection(part.caret(wolves));
-    // The plan grows above the part.
+    let mut view = NoteModel::new(doc.words.clone());
+    view.set_window(start);
+    assert_eq!(view.window().get(), start);
+    view.set_selection(view.caret(doc.words.find("Wolves").unwrap()));
+    // The plan grows above the window.
     let words = doc.words.replacen("Plan\n", "Plan and Ash\n", 1);
     doc.own(&words, None);
     let snapshot = doc.snapshot();
-    let new_start = snapshot.words.find("## What").unwrap();
-    let changes = path(&snapshot, at, start, new_start).expect("a change above moves the part");
-    part.follow(&snapshot.words[new_start..], Follow::Changes(&changes));
-    let caret = part.selection().unwrap().head.get();
+    let changes = path(&snapshot, at).expect("the log reaches back");
+    view.follow(&snapshot.words, Follow::Changes(&changes));
+    let caret = view.selection().unwrap().head.get();
     assert_eq!(
-        &part.source()[caret..caret + 6],
+        &view.source()[caret..caret + 6],
         "Wolves",
         "the caret stays on its words"
     );
     assert_eq!(
-        path(&snapshot, at, start, start),
-        None,
-        "a part that ends elsewhere"
+        view.window().get(),
+        snapshot.words.find("## What").unwrap(),
+        "the window moves with the words above it"
     );
-    // A change across the part's start.
+    // No byte above the window: a caret there is clipped to its start.
+    assert_eq!(view.caret(0).head, view.window());
+    // A change across the window's start: the selection stays on its words.
     let at = doc.at;
     let words = doc.words.replacen("Ash\n## What", "Ash ## When", 1);
     doc.own(&words, None);
-    assert_eq!(path(&doc.snapshot(), at, new_start, 0), None);
+    let snapshot = doc.snapshot();
+    let changes = path(&snapshot, at).expect("the log reaches back");
+    view.follow(&snapshot.words, Follow::Changes(&changes));
+    let caret = view.selection().unwrap().head.get();
+    assert_eq!(&view.source()[caret..caret + 6], "Wolves");
+    // The caller's window moves to the note's start: the selection does not move.
+    view.set_window(0);
+    assert_eq!(view.selection().unwrap().head.get(), caret);
 }
 
 /// A paste with line endings that reached the draft's own write: the selection it states moves
@@ -277,7 +288,7 @@ proptest! {
         let mut followed = Doc::new(&source);
         let base = followed.at;
         followed.own(&changed_words, None);
-        let kept = path(&followed.snapshot(), base, 0, 0).expect("the log reaches back")
+        let kept = path(&followed.snapshot(), base).expect("the log reaches back")
             .iter()
             .fold(Selection::of(selection.clone(), false), |selection, (change, _)| change.kept(selection));
         let at = followed.versions.revision();

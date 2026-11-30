@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Window, div,
 };
+use splat_content_ui::note_editor::history::Snapshot;
 use std::collections::HashMap;
 use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, XS, colors};
 use uuid::Uuid;
@@ -156,16 +157,12 @@ pub(super) fn bounds_at(
     at: usize,
     cx: &App,
 ) -> Option<gpui::Bounds<gpui::Pixels>> {
-    let handle = handle(root, in_panel)?;
-    let offset = handle.read(cx).offset;
-    handle.bounds_at(at.checked_sub(offset)?, cx)
+    handle(root, in_panel)?.bounds_at(at, cx)
 }
 
-/// What the note's editor at this place follows: the draft's snapshot, and where its part
-/// starts.
-fn snapshot(root: &mut SplatRoot, in_panel: bool) -> Option<kit::NoteSnapshot> {
-    let (snapshot, offset) = root.app.sessions.gv_note_snapshot(in_panel)?;
-    Some(kit::NoteSnapshot { snapshot, offset })
+/// What the note's editors follow: the draft's snapshot.
+fn snapshot(root: &SplatRoot) -> Option<Snapshot> {
+    root.app.sessions.gv_note_snapshot()
 }
 
 /// The draft's note in its editor now (a command's write), and the keyboard to it.
@@ -175,7 +172,7 @@ pub(super) fn show(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root, in_panel)) {
+    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root)) {
         handle.follow(&now, window, cx);
         handle.focus(window, cx);
     }
@@ -189,9 +186,9 @@ pub(super) fn place_caret(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root, in_panel)) {
+    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root)) {
         handle.follow(&now, window, cx);
-        handle.set_caret(at.saturating_sub(now.offset), window, cx);
+        handle.set_caret(at, window, cx);
         handle.focus(window, cx);
     }
 }
@@ -208,10 +205,9 @@ fn edited(
 ) -> Option<kit::EditAnswer> {
     let typed = edit.clone();
     let applied = root.app.sessions.gv_note_edit(base, edit);
-    let now = snapshot(root, in_panel)?;
-    if applied.is_some_and(|applied| !applied.carried && applied.revision == now.snapshot.revision)
-    {
-        super::slash::follow(root, in_panel, &typed, &now.snapshot);
+    let now = snapshot(root)?;
+    if applied.is_some_and(|applied| !applied.carried && applied.revision == now.revision) {
+        super::slash::follow(root, in_panel, &typed, &now);
     } else {
         root.pages.sessions.note.slash = None;
     }
@@ -284,7 +280,7 @@ pub(super) fn editor(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let session = root.app.sessions.gv_selected();
-    let Some(now) = snapshot(root, in_panel) else {
+    let Some(now) = snapshot(root) else {
         return kit::Message::new(kit::Tone::Error, "This note could not be opened.")
             .into_any_element();
     };
@@ -307,15 +303,15 @@ pub(super) fn editor(
     if root.app.sessions.gv_wants_focus() {
         handle.focus(window, cx);
         if let Some(caret) = root.app.sessions.gv_take_focus()
-            && let Some(now) = snapshot(root, in_panel)
+            && let Some(now) = snapshot(root)
         {
             handle.follow(&now, window, cx);
-            handle.set_caret(caret.saturating_sub(now.offset), window, cx);
+            handle.set_caret(caret, window, cx);
         }
         // The caret the editor shows, of the draft's words now (else the words wait).
         let caret = handle.read(cx).whole_caret();
         if root.app.sessions.gv_take_words(caret) == Some(true)
-            && let Some(now) = snapshot(root, in_panel)
+            && let Some(now) = snapshot(root)
         {
             handle.follow(&now, window, cx);
         }
@@ -342,9 +338,13 @@ pub(super) fn editor(
         "session-note-{}-{in_panel}",
         session.map_or_else(String::new, |id| id.to_string())
     )));
-    let now = snapshot(root, in_panel).unwrap_or(now);
+    let now = snapshot(root).unwrap_or(now);
+    // The Notes panel's window: the note from its `## What happened` on. Every byte the editor
+    // takes and gives stays a byte of the whole note.
+    let start = root.app.sessions.gv_note_window(in_panel);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let editor = kit::NoteEditor::new(id, now)
+        .window(start)
         .handle(&handle)
         .name("Note text")
         .fill()
@@ -364,7 +364,7 @@ pub(super) fn editor(
                         root.pages.sessions.note.slash = None;
                     }
                     cx.notify();
-                    snapshot(root, in_panel)
+                    snapshot(root)
                 })
                 .ok()
                 .flatten()

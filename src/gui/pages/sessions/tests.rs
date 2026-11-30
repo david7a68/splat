@@ -1634,23 +1634,117 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
-    // Editing the heading changes which part the panel shows. The next letter
-    // still belongs at the same place in the full note, also across two paints.
+    // The panel is a window on the whole note: its caret is a byte of the note, so a change of
+    // where the window starts moves nothing. Each case: the caret placed, a letter, a repaint, a
+    // second letter; both letters land together at the caret's words.
+    let panel_caret = |shell: &mut Shell, at: &dyn Fn(&str) -> usize| {
+        shell.update(|root, window, cx| {
+            let note = super::note::handle(root, true).unwrap();
+            let words = note.read(cx).words.to_string();
+            note.set_caret(at(&words), window, cx);
+            note.focus(window, cx);
+        });
+    };
+    let window_start =
+        |shell: &mut Shell| shell.update(|root, _, _| root.app.sessions.gv_note_window(true));
+    // In the heading: the first letter changes where the window starts (no `## What happened`
+    // any more), the second still lands after it.
     let before = note_words(&mut shell);
-    shell.update(|root, window, cx| {
-        let note = super::note::handle(root, true).unwrap();
-        assert!(note.read(cx).offset > 0);
-        assert!(note.read(cx).words.starts_with("## What happened"));
-        note.set_caret(3, window, cx);
-        note.focus(window, cx);
+    let heading = before.find("## What happened").unwrap();
+    assert!(
+        window_start(&mut shell) == heading && heading > 0,
+        "the window starts at the heading"
+    );
+    panel_caret(&mut shell, &|words| {
+        words.find("## What happened").unwrap() + 3
     });
     shell.type_text("X");
+    shell.settle();
     shell.type_text("Y");
     assert_eq!(
         note_words(&mut shell),
-        before.replacen("## What happened", "## XYWhat happened", 1)
+        before.replacen("## What happened", "## XYWhat happened", 1),
+        "letters typed in the heading land together"
     );
     set_note(&mut shell, &before);
+    shell.settle();
+    // At the very start of the window.
+    panel_caret(&mut shell, &|words| words.find("## What happened").unwrap());
+    shell.type_text("X");
+    shell.settle();
+    shell.type_text("Y");
+    assert_eq!(
+        note_words(&mut shell),
+        before.replacen("## What happened", "XY## What happened", 1),
+        "letters typed at the window's start land together"
+    );
+    set_note(&mut shell, &before);
+    shell.settle();
+    // The caret never goes above the window: Left and Up at its start stay, Ctrl+Home and
+    // Ctrl+A act on its start.
+    let panel_selection = |shell: &mut Shell| {
+        shell.update(|root, _, cx| super::note::handle(root, true).unwrap().read(cx).selection)
+    };
+    panel_caret(&mut shell, &|words| {
+        words.find("## What happened").unwrap() + 3
+    });
+    shell.press("ctrl-home");
+    assert_eq!(
+        panel_selection(&mut shell),
+        heading..heading,
+        "Ctrl+Home goes to the window's start"
+    );
+    for key in ["left", "up"] {
+        shell.press(key);
+        assert_eq!(
+            panel_selection(&mut shell),
+            heading..heading,
+            "{key} at the window's start stays"
+        );
+    }
+    shell.press("ctrl-a");
+    assert_eq!(
+        panel_selection(&mut shell),
+        heading..before.len(),
+        "Ctrl+A selects the window"
+    );
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "no key above changed a word"
+    );
+    // A write above the window, from the page, while the panel holds a selection: the window
+    // moves with the words, and the selection stays on its words.
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        let words = note.read(cx).words.to_string();
+        let at = words.find("Stray words").unwrap();
+        note.select(at..at + "Stray".len(), window, cx);
+        note.focus(window, cx);
+    });
+    let above = before.replacen("## What happened", "Ash and fir.\n\n## What happened", 1);
+    set_note(&mut shell, &above);
+    shell.settle();
+    assert!(
+        window_start(&mut shell) > heading,
+        "the window moved down with the words"
+    );
+    shell.update(|root, _, cx| {
+        let read = super::note::handle(root, true).unwrap().read(cx);
+        assert_eq!(
+            &read.words[read.selection.clone()],
+            "Stray",
+            "the panel's selection stays on its words after a write above the window"
+        );
+    });
+    shell.type_text("Q");
+    assert_eq!(
+        note_words(&mut shell),
+        above.replacen("Stray words", "Q words", 1),
+        "the next letter replaces the selected words"
+    );
+    set_note(&mut shell, &before);
+    shell.settle();
     // The note's own write (here the page's words) keeps the panel's typing history: Ctrl+Z
     // still takes something back.
     let words = note_words(&mut shell);
@@ -1755,8 +1849,9 @@ fn notes_panel_beside_another_page() {
         &words.replace("## What happened\n", "## What happened\n\nThe bell rang.\n"),
     );
     let bell = |root: &mut crate::gui::SplatRoot| {
-        let panel = root.app.sessions.gv_note_words(true).unwrap_or_default();
-        let at = panel.find("bell rang.").expect("the sentence");
+        // A byte of the whole note: the panel's editor takes and gives no other.
+        let words = root.app.sessions.gv_note_words(false).unwrap_or_default();
+        let at = words.find("bell rang.").expect("the sentence");
         at..at + "bell".len()
     };
     shell.update(|root, window, cx| {
@@ -2432,7 +2527,9 @@ fn travel_checks_in_the_plan() {
             let note = &root.pages.sessions.note.editors[&(session, true)];
             let read = note.read(cx);
             let at = read.words.find("alder trail").unwrap() + 2;
-            assert!(!read.words.contains("splat-note:Verori"));
+            // The reference lies above the panel's window: not drawn there.
+            let reference = read.words.find("splat-note:Verori").unwrap();
+            assert!(reference < root.app.sessions.gv_note_window(true));
             note.set_caret(at, window, cx);
             note.focus(window, cx);
         });

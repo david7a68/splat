@@ -307,15 +307,11 @@ pub(super) fn choose_command(
     root.app.sessions.gv_note_own(now, range.start);
     note::show(root, in_panel, window, cx);
     // The result goes where the command was: a place kept from the draft after this write.
-    let place = root
-        .app
-        .sessions
-        .gv_note_snapshot(in_panel)
-        .and_then(|(now, _)| {
-            root.app
-                .sessions
-                .gv_note_place(now.revision, range.start..range.start)
-        });
+    let place = root.app.sessions.gv_note_snapshot().and_then(|now| {
+        root.app
+            .sessions
+            .gv_note_place(now.revision, range.start..range.start)
+    });
     let Some(place) = place else {
         root.pages.sessions.note.slash = None;
         return;

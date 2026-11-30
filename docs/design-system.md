@@ -2856,8 +2856,11 @@ Notes are Markdown in the campaign folder. Store exactly what was typed so Obsid
 
 The session note's Write is one document (`NoteEditor`). Every block is drawn as the Reader draws it, in
 written spacing: each source line keeps its line, a blank line is a line of space, a comment is one muted
-mark. A line of only quote marks (`>`) is a blank line: in a quote it is a blank run of its own, a line of
-space inside the quote's border, and opens as its `>`. The block the caret or the selection is in (a
+mark. The parse decides which lines are blank, not their characters: a line in no paragraph, heading,
+table, code block or HTML block is blank when it holds only spaces and tabs, or when it holds quote marks
+(`>`) too and a block quote holds it. Such a line in a quote is a blank run of its own, a line of space
+inside the quote's border, and opens as its `>`; a `>` that no quote holds (in a list item's words, say)
+is a word of its block. The block the caret or the selection is in (a
 paragraph, a heading, one list item, a table, a code block, a blank run) shows as source in its place, in
 Reader faces: visible markup in the plain face and faint colour, headings in their own size. The open
 block has no box, fill or border: its words start at the drawn words' left edge and wrap at their width,
@@ -2875,8 +2878,9 @@ since.
   PageUp and PageDown scroll the note by its height less one line; the caret stays. Ctrl+Z and Ctrl+Y step
   through the whole note's edits, across blocks. Up and Down are Splat's own, inside a block and across,
   by rule V: what the DM sees is where the move starts and ends. V1: a move starts from the caret (or the
-  head) where it is drawn. V2: it ends on the row directly above or below that one in the drawn document,
-  or stays on the note's first or last row. The drawn document is one sequence of rows: the open block's
+  head) where it is drawn. V2: it ends on the row directly above or below that one in the drawn document;
+  on the note's first or last row the caret stays (a selection becomes a caret at its head) and the run
+  keeps its x, and with Shift the selection reaches the note's start or end. The drawn document is one sequence of rows: the open block's
   rows and every drawn block's rows. Every drawn block gives at least one row (`block_rows`, with no
   wildcard arm): words and a table give their own rows, a blank run, a hidden block and a rule give one
   row per source line, and a figure gives one row. V3: on that row the caret takes the stop nearest the
@@ -2894,9 +2898,10 @@ since.
   is drawn again). A plain Up or Down with a selection
   starts from its head too, and leaves a caret. A run keeps the x of its first key
   until another input, an edit or a press. No move waits for a paint: when the frame on screen is not of
-  the current words, seat and selection (another key since the paint), the move takes a fixed fallback at
-  once (in the open block its row by the model's lines; across its edge a blank run's nearest line start,
-  else the neighbour's near end). Ctrl+Enter with the caret inside a
+  the current words, seat, selection and window (another key or a write since the paint), the move takes
+  the model's hard lines at once: the line above or below in the source, at the same column in characters,
+  clipped to that line's end; on the first or last line the caret stays (Shift: the start or end). That
+  fallback keeps no x: the next key starts a run. Ctrl+Enter with the caret inside a
   link's source follows the link, as Ctrl+click does, and resolves it against the whole note (a reference
   defined in another block); elsewhere it does nothing and adds no line. The note's keys act only while the
   note's own input has the keyboard: a control inside a drawn block (a typed roll) keeps its own. Every key
@@ -2906,7 +2911,9 @@ since.
 - A press on a drawn word puts the caret at that character and opens its block; a drag from there selects
   inside that block. A second press at the same place selects the word, a third its line. Shift+press extends
   the selection to the pressed word. A press below the last block puts the caret at the end. A press on a
-  link follows it, as in Read; a press on a task box ticks it (one Undo step). The pointer is the text pointer
+  link follows it, as in Read; a press on a task box sets the box to the state the DM saw flipped (ticked
+  or not, one Undo step), and does nothing when the box is already so (a write or another view changed it
+  first). The pointer is the text pointer
   over the words and the hand over links and task boxes.
 - The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
 (at most 75 characters per line).
@@ -3393,8 +3400,13 @@ recording alerts at its top, and a choice that gains keyboard focus comes whole 
 ### Notes panel
 
 Notes (Ctrl+J) opens the played session beside any page, using the same title, date and save words. Its editor
-holds the note from its What happened on (the part before it, the title, the recap and the plan, stays as it is
-in the note and is whole on the Sessions page), with the caret on a fresh line below that heading. The panel's editor is its pane's editor region (`Messages::pane_editor`, layout step 11c, ruling M23): its frame grows with the text up to the room above the panel's footer, then the text scrolls inside it. Each write to the note has exactly one Undo owner, and the write's kind decides which (`NoteBody`): the note's own writes (a recording's summary, a picker's plan line, a scene's tick, a renamed group link, a fresh line, the DM's typing on the page or in the panel) are steps of the note's one text history, kept by the note's draft whether or not an editor is drawn, and Ctrl+Z takes them back in the page or in the panel alike; when the step Ctrl+Z takes back in the panel lies before the panel's part, the panel shows no change; an act with its own result line and `Undo …` (rewards, an event's link update, a removed scene, fight or group, a carried-over line) ends the text history and only its own Undo takes it back; words from the file (a load, a reload of an edit made outside the app, a discard) end the text history and have no Undo, so Ctrl+Z never takes out words that came from outside. Opening an older note closes the panel; it never
+is a window on the whole note: it shows the note from its `## What happened` on (the part before it, the title,
+the recap and the plan, stays as it is in the note and is whole on the Sessions page), with the caret on a fresh
+line below that heading. The editor holds the whole note and keeps its caret in bytes of the whole note; the
+window only says where the shown part starts. So when the window moves (the DM edits the heading, and the panel
+then shows the whole note; a write above the part), the caret stays on its words. The caret never goes above the
+window: Up on its first row and Left at its first byte stay, and Ctrl+Home and Ctrl+A act on its start. A link
+resolves against the whole note, a reference above the window too. The panel's editor is its pane's editor region (`Messages::pane_editor`, layout step 11c, ruling M23): its frame grows with the text up to the room above the panel's footer, then the text scrolls inside it. Each write to the note has exactly one Undo owner, and the write's kind decides which (`NoteBody`): the note's own writes (a recording's summary, a picker's plan line, a scene's tick, a renamed group link, a fresh line, the DM's typing on the page or in the panel) are steps of the note's one text history, kept by the note's draft whether or not an editor is drawn, and Ctrl+Z takes them back in the page or in the panel alike; when the step Ctrl+Z takes back in the panel lies above the panel's window, the panel shows no change; an act with its own result line and `Undo …` (rewards, an event's link update, a removed scene, fight or group, a carried-over line) ends the text history and only its own Undo takes it back; words from the file (a load, a reload of an edit made outside the app, a discard) end the text history and have no Undo, so Ctrl+Z never takes out words that came from outside. Opening an older note closes the panel; it never
 follows the page. On Sessions, Ctrl+J goes to that page's editor. Lookup replaces Notes, which returns when
 Lookup closes. A run-side task such as Conditions replaces Notes when both cannot fit. Escape closes Notes;
 Tab indents inside it and cannot reach Next turn.

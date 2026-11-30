@@ -107,49 +107,17 @@ impl Snapshot {
     }
 }
 
-/// A view's way to a snapshot: from its words (revision `at`, which start `offset` bytes into the
-/// note) to the snapshot's words from `to_offset` on. Each change in the view's bytes, with the
-/// selection it states (in the view's bytes). A change before the view's part moves the part
-/// (words put in right at its start are the part's); a
-/// change across its start, a log that does not reach `at`, or a part that does not end at
-/// `to_offset` has no way: `None`, and the view takes the words whole.
-pub fn path(
-    snapshot: &Snapshot,
-    at: BodyRevision,
-    offset: usize,
-    to_offset: usize,
-) -> Option<Vec<(Change, Option<Selection>)>> {
-    let mut offset = offset;
-    let mut changes = Vec::new();
-    for logged in snapshot.since(at)? {
-        let change = logged.change;
-        // A stated selection is in the words after the change: it moves back by the part's
-        // start after it.
-        let back = |selection: Selection, offset: usize| Selection {
-            anchor: NoteByte(selection.anchor.0.saturating_sub(offset)),
-            head: NoteByte(selection.head.0.saturating_sub(offset)),
-        };
-        if change.at >= offset {
-            // In the part (words put in right at its start too).
-            let change = Change {
-                at: change.at - offset,
-                ..change
-            };
-            changes.push((change, logged.selection.map(|it| back(it, offset))));
-        } else if change.at + change.old <= offset {
-            // Before the part: the part moves.
-            offset = offset + change.new - change.old;
-            let none = Change {
-                at: 0,
-                old: 0,
-                new: 0,
-            };
-            changes.push((none, logged.selection.map(|it| back(it, offset))));
-        } else {
-            return None;
-        }
-    }
-    (offset == to_offset).then_some(changes)
+/// A view's way to a snapshot: from its words (revision `at`) to the snapshot's words. Each
+/// change, with the selection it states. A log that does not reach `at` has no way: `None`, and
+/// the view takes the words whole.
+pub fn path(snapshot: &Snapshot, at: BodyRevision) -> Option<Vec<(Change, Option<Selection>)>> {
+    Some(
+        snapshot
+            .since(at)?
+            .iter()
+            .map(|logged| (logged.change, logged.selection))
+            .collect(),
+    )
 }
 
 /// How the DM's edit meets the step before it in the typing history.
@@ -181,31 +149,6 @@ pub enum Edit {
 }
 
 impl Edit {
-    /// The same edit `by` bytes later in the note (a view of a part of the note: the Notes
-    /// panel's, which starts `by` bytes in).
-    pub fn shifted(self, by: usize) -> Self {
-        let shift = |selection: Selection| Selection {
-            anchor: NoteByte(selection.anchor.0 + by),
-            head: NoteByte(selection.head.0 + by),
-        };
-        match self {
-            Self::Replace {
-                range,
-                text,
-                before,
-                after,
-                joining,
-            } => Self::Replace {
-                range: range.start + by..range.end + by,
-                text,
-                before: shift(before),
-                after: shift(after),
-                joining,
-            },
-            Self::SetTask { at, done } => Self::SetTask { at: at + by, done },
-        }
-    }
-
     /// The words typed when the edit put words in and took none out.
     pub fn typed(&self) -> Option<&str> {
         match self {

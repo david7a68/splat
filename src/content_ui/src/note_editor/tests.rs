@@ -70,7 +70,7 @@ impl Doc {
         if self.at == snapshot.revision {
             return;
         }
-        match history::path(&snapshot, self.at, 0, 0) {
+        match history::path(&snapshot, self.at) {
             Some(changes) => self
                 .model
                 .follow(&snapshot.words, Follow::Changes(&changes)),
@@ -310,6 +310,18 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
             ("> > b", Paragraph),
         ],
         "lines of quote marks"
+    );
+    // The parse decides, not the characters: a tight item's line of `>` lies in no paragraph
+    // and no quote, so it is the item's words; a quote's first line of `>` alone is blank.
+    assert_eq!(
+        texts("- Alder\n      >\n  reed\n- Fir\n\n>\n> Ash"),
+        [
+            ("- Alder\n      >\n  reed", Item),
+            ("- Fir", Item),
+            ("\n>", Blank),
+            ("> Ash", Paragraph),
+        ],
+        "a line of quote marks is blank only in a quote"
     );
     for source in [
         "",

@@ -1234,22 +1234,21 @@ pub struct ReadView {
 }
 
 impl Sessions {
-    /// What a view of the note follows: the draft's snapshot (its words, revision and log) and
-    /// where the view's part starts: the whole note on the page (0); in the Notes panel, its
-    /// `## What happened` on (`panel_start`).
-    pub fn gv_note_snapshot(&mut self, in_panel: bool) -> Option<(Snapshot, usize)> {
-        let snapshot = self.draft.as_ref()?.body.snapshot();
-        let offset = if in_panel {
-            self.panel_start(&snapshot)
-        } else {
-            0
-        };
-        Some((snapshot, offset))
+    /// What a view of the note follows: the draft's snapshot (its words, revision and log).
+    pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
+        Some(self.draft.as_ref()?.body.snapshot())
     }
 
-    /// Where the Notes panel's part of the note starts (lead, choice a): its `## What happened`,
-    /// else the note's start. Found once per revision of the words.
-    fn panel_start(&mut self, snapshot: &Snapshot) -> usize {
+    /// Where a view's window on the note starts, a byte of the whole note: the whole note on the
+    /// page (0); in the Notes panel, its `## What happened` on (lead, choice a), else the note's
+    /// start. Found once per revision of the words.
+    pub fn gv_note_window(&mut self, in_panel: bool) -> usize {
+        if !in_panel {
+            return 0;
+        }
+        let Some(snapshot) = self.gv_note_snapshot() else {
+            return 0;
+        };
         match self.panel_start {
             Some((revision, at)) if revision == snapshot.revision => at,
             _ => {
@@ -1260,11 +1259,12 @@ impl Sessions {
         }
     }
 
-    /// The note's words as its editor shows them: the whole note on the page; in the Notes panel,
-    /// its part from `## What happened` on.
+    /// The note's words as a view shows them, for tests: the whole note on the page; in the
+    /// Notes panel, from its window's start on.
     pub fn gv_note_words(&mut self, in_panel: bool) -> Option<String> {
-        let (snapshot, offset) = self.gv_note_snapshot(in_panel)?;
-        Some(snapshot.words[offset..].to_owned())
+        let start = self.gv_note_window(in_panel);
+        let words = self.gv_note_snapshot()?.words;
+        Some(words.get(start..).unwrap_or_default().to_owned())
     }
 
     /// The DM's edit in a view of the note, in bytes of the whole note, from a view whose words

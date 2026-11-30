@@ -16,7 +16,8 @@
 //!
 //! A segment is one leaf block's own lines (a paragraph, a heading, one list item's own lines,
 //! a table, a code block with its fences, an HTML block or comment, a rule), or a run of blank
-//! lines that lies in no table, code block or HTML block. Lines that start nothing join the
+//! lines that lies in no leaf block (a line of quote marks is blank only inside a block quote:
+//! the parse decides, not the characters). Lines that start nothing join the
 //! segment before them.
 //!
 //! Line endings are not words: every way words enter the model (`NoteModel::new`,
@@ -216,7 +217,8 @@ impl Seat {
 /// What a segment is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlockKind {
-    /// A run of blank lines (a line of only quote marks, `>`, is blank).
+    /// A run of blank lines: lines in no leaf block that hold only spaces and tabs, or only
+    /// quote marks (`>`) when a block quote contains them.
     Blank,
     Paragraph,
     /// A heading, its level 1 to 6.
@@ -282,14 +284,19 @@ struct Split {
 fn split(source: &str) -> Split {
     #[cfg(any(test, feature = "test-support"))]
     SPLITS.with(|splits| splits.set(splits.get() + 1));
-    // Each leaf block's first byte and kind, and the blocks that hold lines which look blank:
-    // a table's, a code block's or an HTML block's blank lines, a paragraph's lazy line (`>`
-    // indented four spaces) are their own.
+    // Each leaf block's first byte and kind; the leaf blocks' ranges, which hold every line in
+    // them (a table's, a code block's or an HTML block's blank lines, a paragraph's lazy line
+    // are their own); and the block quotes' ranges, in source order.
     let mut leaves: Vec<(usize, BlockKind)> = Vec::new();
     let mut holders: Vec<Range<usize>> = Vec::new();
+    let mut quotes: Vec<Range<usize>> = Vec::new();
     let mut tasks = Vec::new();
     for (event, range) in Parser::new_ext(source, READER_OPTIONS).into_offset_iter() {
         let kind = match event {
+            Event::Start(Tag::BlockQuote(_)) => {
+                quotes.push(range);
+                continue;
+            }
             Event::Start(Tag::Paragraph) => BlockKind::Paragraph,
             Event::Start(Tag::Heading { level, .. }) => BlockKind::Heading(heading_level(level)),
             Event::Start(Tag::Item) => BlockKind::Item,
@@ -303,11 +310,15 @@ fn split(source: &str) -> Split {
             }
             _ => continue,
         };
-        if matches!(
-            kind,
-            BlockKind::Table | BlockKind::Code | BlockKind::Html | BlockKind::Paragraph
-        ) {
-            holders.push(range.clone());
+        match kind {
+            BlockKind::Table
+            | BlockKind::Code
+            | BlockKind::Html
+            | BlockKind::Paragraph
+            | BlockKind::Heading(_) => holders.push(range.clone()),
+            // An item is no leaf (a tight item's lines are its own, and hold no blank line); a
+            // rule is one line that is never blank; a blank run is not a parsed block.
+            BlockKind::Item | BlockKind::Rule | BlockKind::Blank => {}
         }
         leaves.push((range.start, kind));
     }
@@ -336,22 +347,31 @@ fn split(source: &str) -> Split {
     }
     let mut runs: Vec<(usize, BlockKind)> = Vec::new();
     let mut holder = holders.iter().peekable();
+    // The quotes that start on the line or before it, and the furthest end among them: a quote
+    // contains the line when that end reaches the line's end (quotes come in start order).
+    let mut quote = quotes.iter().peekable();
+    let mut quoted_to = 0;
     let mut in_run = false;
     for (n, &start) in lines.iter().enumerate() {
         let end = lines.get(n + 1).map_or(source.len(), |next| next - 1);
         while holder.peek().is_some_and(|block| block.end <= start) {
             holder.next();
         }
-        // A block that starts on the line or goes on through it holds it.
+        while let Some(block) = quote.next_if(|block| block.start <= end) {
+            quoted_to = quoted_to.max(block.end);
+        }
+        // A leaf block that starts on the line or goes on through it holds it.
         let held = holder
             .peek()
             .is_some_and(|block| block.start <= end && start < block.end);
-        // A line of only spaces, tabs and quote marks is blank: in a quote, `>` alone is the
-        // blank line between two blocks, drawn as a line of space.
-        let blank = source[start..end]
-            .chars()
-            .all(|c| matches!(c, ' ' | '\t' | '>'))
-            && !held;
+        // The parse decides, not the characters alone: a line in no leaf block is blank when it
+        // holds only spaces and tabs, or when it holds quote marks too and a block quote
+        // contains it (`>` alone is the blank line between two of the quote's blocks). A `>`
+        // that a quote does not contain is a word.
+        let text = &source[start..end];
+        let spaces = text.chars().all(|c| matches!(c, ' ' | '\t'));
+        let marks = text.chars().all(|c| matches!(c, ' ' | '\t' | '>'));
+        let blank = !held && (spaces || (marks && quoted_to >= end));
         if blank && !in_run {
             runs.push((start, BlockKind::Blank));
         } else if !blank && in_run {
@@ -437,12 +457,13 @@ pub fn seat(source: &str, selection: Selection) -> Seat {
     derived(&segments(source), selection.clipped(source))
 }
 
-/// The seat with the next segment toward `toward`, if one lies there.
-fn widened(segments: &[Segment], seat: Seat, toward: Toward) -> Option<Seat> {
+/// The seat with the next segment toward `toward`, if one lies there (not before the window's
+/// first segment, `window`).
+fn widened(segments: &[Segment], seat: Seat, toward: Toward, window: usize) -> Option<Seat> {
     match toward {
         Toward::Start => {
             let first = owner(segments, seat.start.0);
-            (first > 0 && segments[first].text.start == seat.start.0).then(|| Seat {
+            (first > window && segments[first].text.start == seat.start.0).then(|| Seat {
                 start: NoteByte(segments[first - 1].text.start),
                 ..seat
             })
@@ -490,8 +511,9 @@ enum ModeMove {
 }
 
 impl Mode {
-    /// The one function for the mode's moves.
-    fn next(self, to: ModeMove, segments: &[Segment]) -> Mode {
+    /// The one function for the mode's moves. `window` is the index of the window's first
+    /// segment: the seat never widens before it.
+    fn next(self, to: ModeMove, segments: &[Segment], window: usize) -> Mode {
         let open = |selection: Selection| Mode::Open {
             selection,
             seat: derived(segments, selection),
@@ -506,7 +528,7 @@ impl Mode {
             },
             (Mode::Open { selection, seat }, ModeMove::Widen(toward)) => Mode::Open {
                 selection,
-                seat: widened(segments, seat, toward).unwrap_or(seat),
+                seat: widened(segments, seat, toward, window).unwrap_or(seat),
             },
             (Mode::Open { selection, .. }, ModeMove::Settle) => open(selection),
         }
@@ -605,6 +627,9 @@ pub struct NoteModel {
     segments: Vec<Segment>,
     tasks: Vec<usize>,
     mode: Mode,
+    /// Where the view's window on the note starts: the start of a segment. The note above it is
+    /// not shown, and no selection, seat or move reaches it (`byte` clips to it).
+    window: usize,
     revision: Revision,
     /// The last change of the words, and the revision it made (`carry`).
     last_change: Option<(Revision, Change)>,
@@ -626,6 +651,7 @@ impl NoteModel {
             segments,
             tasks,
             mode: Mode::AtRest,
+            window: 0,
             revision: Revision::default(),
             last_change: None,
             moved: false,
@@ -733,9 +759,10 @@ impl NoteModel {
     }
 
     /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
-    /// words and to a character boundary. The one way a plain number becomes a `NoteByte`.
+    /// words, to the window (`window`) and to a character boundary. The one way a plain number
+    /// becomes a `NoteByte`.
     pub fn byte(&self, at: usize) -> NoteByte {
-        let at = floor_boundary(&self.source, at);
+        let at = floor_boundary(&self.source, at).max(self.window);
         let segment = &self.segments[owner(&self.segments, at)];
         NoteByte(at.min(segment.text.end))
     }
@@ -763,7 +790,35 @@ impl NoteModel {
     }
 
     fn go(&mut self, to: ModeMove) {
-        self.mode = self.mode.next(to, &self.segments);
+        let window = owner(&self.segments, self.window);
+        self.mode = self.mode.next(to, &self.segments, window);
+    }
+
+    /// Where the window on the note starts: the view shows the note from here on.
+    pub fn window(&self) -> NoteByte {
+        NoteByte(self.window)
+    }
+
+    /// Where a window asked to start at byte `at` starts: the start of the segment that holds
+    /// it.
+    pub fn window_for(&self, at: usize) -> NoteByte {
+        let at = floor_boundary(&self.source, at);
+        NoteByte(self.segments[owner(&self.segments, at)].text.start)
+    }
+
+    /// The window starts at the segment that holds byte `at`. Nothing else moves: a selection
+    /// above the new start is clipped to it.
+    pub fn set_window(&mut self, at: usize) {
+        let start = self.window_for(at).0;
+        if start == self.window {
+            return;
+        }
+        self.window = start;
+        if let Some(selection) = self.selection()
+            && self.clip(selection) != selection
+        {
+            self.go(ModeMove::Place(self.clip(selection)));
+        }
     }
 
     /// The view reports its text and selection. When they equal what the model holds, nothing
@@ -842,10 +897,11 @@ impl NoteModel {
         self.go(ModeMove::Open(self.clip(selection)));
     }
 
-    /// Open at byte 0 when at rest (the note took the keyboard); else nothing changes.
+    /// Open at the window's start when at rest (the note took the keyboard); else nothing
+    /// changes.
     pub fn open(&mut self) {
         if self.mode == Mode::AtRest {
-            self.go(ModeMove::Open(Selection::default()));
+            self.go(ModeMove::Open(self.caret(self.window)));
         }
     }
 
@@ -857,6 +913,14 @@ impl NoteModel {
     pub fn follow(&mut self, words: &str, follow: Follow<'_>) {
         let words = &*normalise_line_endings(words);
         let before = self.selection();
+        // The window moves with the words, as a caret does (words put in at its start are the
+        // window's).
+        let window = match follow {
+            Follow::Changes(changes) => changes
+                .iter()
+                .fold(self.window, |at, (change, _)| change.covering(at..at).start),
+            Follow::Whole => self.window,
+        };
         let (after, stated) = match follow {
             Follow::Changes(changes) => {
                 changes
@@ -881,6 +945,8 @@ impl NoteModel {
         } else {
             self.revision.0 += 1;
         }
+        let window = floor_boundary(&self.source, window);
+        self.window = self.segments[owner(&self.segments, window)].text.start;
         self.moved = true;
         let after = self.clip(after.unwrap_or_default());
         self.go(if stated {
@@ -939,13 +1005,14 @@ impl NoteModel {
         Some(self.segments[owner(&self.segments, at)].kind)
     }
 
-    /// The segment just before the seat (`Start`) or just after it (`End`), if any.
+    /// The segment just before the seat (`Start`, in the window) or just after it (`End`), if
+    /// any.
     pub fn neighbour(&self, toward: Toward) -> Option<&Segment> {
         let seat = self.seat()?;
         match toward {
             Toward::Start => {
                 let first = owner(&self.segments, seat.start.0);
-                first.checked_sub(1).map(|at| &self.segments[at])
+                (first > owner(&self.segments, self.window)).then(|| &self.segments[first - 1])
             }
             Toward::End => self.segments.get(owner(&self.segments, seat.end.0) + 1),
         }
