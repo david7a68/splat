@@ -15,16 +15,18 @@
 //! `markdown_view::take_lookup_link`, `rolls::take_ask`, `roll_table::take_roll`. The context is
 //! the [`Host`] global, which `pages::reader::init` installs.
 //!
-//! What a document prepares (its parsed blocks, its tables' columns) is kept under its element id
-//! and made again only when its words, its mode, its document, the link index, the art or its
-//! width change: a quiet frame parses and measures nothing.
+//! What a document prepares (its parsed blocks and their rows, its tables' columns) is kept under
+//! its element id and made again only when its words, its mode, its document, the link index, the
+//! art or its width change: a quiet frame parses and measures nothing. The document draws one
+//! element for each row (`rows::Row`: the blocks of one segment of the note).
 mod parse;
+mod rows;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
 pub(crate) use parse::heading_type;
 mod words;
 #[cfg(test)]
-pub(crate) use words::MEASURES;
+pub(crate) use words::{LAYOUTS, MEASURES};
 mod source;
 mod table;
 mod viewer;
@@ -45,8 +47,8 @@ use gpui::{
     TextRun, UnderlineStyle, Window, canvas, div, img, point, prelude::*, px,
 };
 use parse::{Block, Look, Mode, Paragraph, Words};
+use rows::Row;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -310,8 +312,9 @@ impl Markdown {
         self
     }
 
-    /// The blocks whose source starts inside `range` are not drawn. `element` is drawn once in their
-    /// place, as wide as the document's column, at its left edge (inside a block quote: inside the quote).
+    /// The rows whose source starts inside `range` are not drawn. `element` is drawn once in their
+    /// place, as one row as wide as the document's column, at its left edge (inside a block
+    /// quote: inside the quote).
     pub fn hole(mut self, range: Range<usize>, element: impl IntoElement) -> Self {
         self.hole = Some(Hole {
             range,
@@ -383,12 +386,51 @@ impl Markdown {
     }
 }
 
+/// What a document's blocks were prepared from. A quiet frame compares it in O(1) while the
+/// caller keeps its words in one string (the note editor does), else with one pass over the
+/// bytes: nothing is hashed.
+#[derive(PartialEq)]
+struct PrepareKey {
+    words: PreparedWords,
+    mode: Mode,
+    /// What the blocks keep of their source.
+    source: parse::Source,
+    managed: Option<usize>,
+    entries: bool,
+    document: Option<uuid::Uuid>,
+    /// The link index's generation.
+    index: Option<u64>,
+    /// The art index's generation.
+    art: Option<u64>,
+}
+
+/// The words a document was prepared from, kept with its blocks. While they are kept no other
+/// string can take their address, and a `SharedString` never changes: words at the same address
+/// and of the same length are the same words. Words elsewhere are compared byte for byte, so a
+/// change is never missed.
+struct PreparedWords(SharedString);
+
+impl PreparedWords {
+    /// They are the very string `other` is.
+    fn identical(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0.as_ref(), other.0.as_ref())
+    }
+}
+
+impl PartialEq for PreparedWords {
+    fn eq(&self, other: &Self) -> bool {
+        self.identical(other) || self.0.as_ref() == other.0.as_ref()
+    }
+}
+
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
-    key: Option<u64>,
+    key: Option<PrepareKey>,
     blocks: Rc<Vec<Block>>,
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
+    /// The blocks by segment (`rows::Row`): the document draws one element for each.
+    rows: Rc<Vec<Row>>,
     /// The document's width in the last layout: it chooses the prose type and the tables'
     /// columns.
     width: Option<Pixels>,
@@ -454,28 +496,29 @@ impl RenderOnce for Markdown {
             || self.written
             // The start is found by source ranges.
             || self.start > 0;
-        let key = {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            self.source.hash(&mut hasher);
-            mode.hash(&mut hasher);
-            if track_source {
-                self.written.hash(&mut hasher);
-            }
-            self.managed
-                .map(|managed| managed as *const () as usize)
-                .hash(&mut hasher);
-            self.entries.hash(&mut hasher);
-            self.document.hash(&mut hasher);
-            index
-                .as_ref()
-                .map(|index| index.generation())
-                .hash(&mut hasher);
-            ctx.as_ref()
-                .and_then(crate::art::generation)
-                .hash(&mut hasher);
-            hasher.finish()
+        let parsed_source = match (self.written, track_source) {
+            (true, _) => parse::Source::Written,
+            (false, true) => parse::Source::Tracked,
+            (false, false) => parse::Source::Untracked,
         };
-        if kept.read(cx).key != Some(key) {
+        let key = PrepareKey {
+            words: PreparedWords(self.source.clone()),
+            mode,
+            source: parsed_source,
+            managed: self.managed.map(|managed| managed as *const () as usize),
+            entries: self.entries,
+            document: self.document,
+            index: index.as_ref().map(|index| index.generation()),
+            art: ctx.as_ref().and_then(crate::art::generation),
+        };
+        let (same, identical) = {
+            let kept = kept.read(cx).key.as_ref();
+            (
+                kept == Some(&key),
+                kept.is_some_and(|kept| kept.words.identical(&key.words)),
+            )
+        };
+        if !same {
             let art = |url: &str| ctx.as_ref().and_then(|ctx| crate::art::link_art(ctx, url));
             let mut prepared = parse::prepare(
                 &self.source,
@@ -485,11 +528,7 @@ impl RenderOnce for Markdown {
                     from: self.document,
                     art: &art,
                     managed: self.managed,
-                    source: match (self.written, track_source) {
-                        (true, _) => parse::Source::Written,
-                        (false, true) => parse::Source::Tracked,
-                        (false, false) => parse::Source::Untracked,
-                    },
+                    source: parsed_source,
                 },
             );
             short_links(&mut prepared.blocks, self.entries, window);
@@ -497,22 +536,44 @@ impl RenderOnce for Markdown {
                 kept.key = Some(key);
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.source = prepared.source.map(Rc::new);
+                kept.rows = Rc::new(prepared.rows);
                 kept.tables.clear();
                 kept.links.clear();
                 kept.words.clear();
                 kept.targets.clear();
             });
+        } else if !identical {
+            // The same words in another string: keep that one, so the next frame with it
+            // compares their addresses only.
+            kept.update(cx, |kept, _| kept.key = Some(key));
         }
         let blocks = kept.read(cx).blocks.clone();
+        let rows = kept.read(cx).rows.clone();
         let presses = on_press_source
             .as_ref()
             .map(|_| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
         }
+        // The width tables share: the whole document's in a wide reader, else the measure's.
+        let table_width = width.map(|width| {
+            if self.wide_tables {
+                width
+            } else {
+                width.min(self.measure.unwrap_or(width))
+            }
+        });
         let draw = Draw {
             id: self.id.clone(),
             mode,
+            written: self.written,
+            spacing: match mode {
+                Mode::Dense => px(3.0),
+                Mode::Row { .. } => px(0.0),
+                _ => LINE_GAP,
+            },
+            prose_measure: if self.wide_tables { self.measure } else { None },
+            table_width,
             document: self.document,
             on_link: self.on_link.clone(),
             on_task_press: self.on_task_press.clone(),
@@ -542,231 +603,66 @@ impl RenderOnce for Markdown {
             reader: Key::new("gpui_reader").with(format!("{:?}", self.id)),
             column: self.jump.clone(),
             presses: presses.clone(),
+            blocks: blocks.clone(),
+            rows: rows.clone(),
             source: kept.read(cx).source.clone(),
         };
-        // The width tables share: the whole document's in a wide reader, else the measure's.
-        let table_width = width.map(|width| {
-            if self.wide_tables {
-                width
-            } else {
-                width.min(self.measure.unwrap_or(width))
-            }
-        });
-        // The open quotes: each one's blocks, drawn inside its bar when it closes.
-        let mut stack: Vec<Vec<AnyElement>> = vec![Vec::new()];
-        let spacing = match mode {
-            Mode::Dense => px(3.0),
-            Mode::Row { .. } => px(0.0),
-            _ => LINE_GAP,
-        };
-        let prose_measure = if self.wide_tables { self.measure } else { None };
         // A hole wholly above the start is not drawn: nothing of it is shown.
         let above = |range: &Range<usize>| {
             range.end < self.start || (!range.is_empty() && range.end <= self.start)
         };
         let hole_shown = self.hole.filter(|hole| !above(&hole.range));
-        let (hole, mut replacement) = hole_shown.map_or((None, None), |hole| {
-            let element = div()
-                .w_full()
-                .child(hole.element)
-                .map(|hole| source::control(hole, presses.as_ref()));
-            (Some(hole.range), Some(element.into_any_element()))
-        });
-        // The blocks before the start: not drawn, except the start of a quote still open there.
-        let skipped: Vec<bool> = if self.start == 0 {
-            Vec::new()
+        // The rows before the start are not drawn. A quote that holds drawn rows still shows its
+        // bar: each row draws its own.
+        let first = if self.start == 0 {
+            0
         } else {
-            let quote = |block: &Block| matches!(block, Block::QuoteStart | Block::QuoteEnd);
-            let first = (0..blocks.len())
-                .find(|&at| {
-                    !quote(&blocks[at])
-                        && draw
-                            .source_of(at)
-                            .is_some_and(|block| block.range.start.0 >= self.start)
-                })
-                .unwrap_or(blocks.len());
-            let mut skipped = vec![false; blocks.len()];
-            let mut open = Vec::new();
-            for (at, block) in blocks.iter().enumerate().take(first) {
-                match block {
-                    Block::QuoteStart => open.push(at),
-                    Block::QuoteEnd => {
-                        open.pop();
-                    }
-                    _ => {}
-                }
-                skipped[at] = true;
-            }
-            for at in open {
-                skipped[at] = false;
-            }
-            skipped
+            rows::first_from(&rows, self.start)
         };
-        for (at, block) in blocks.iter().enumerate() {
-            if skipped.get(at).copied().unwrap_or(false) {
-                continue;
+        // The rows the hole takes the place of, of those drawn.
+        let (hole, covered, mut replacement) = match hole_shown {
+            Some(hole) => {
+                let covered = rows::in_range(&rows, &hole.range);
+                let element = div()
+                    .w_full()
+                    .child(hole.element)
+                    .map(|hole| source::control(hole, presses.as_ref()));
+                (
+                    Some(hole.range),
+                    covered.start.max(first)..covered.end.max(first),
+                    Some(element.into_any_element()),
+                )
             }
-            let source = draw.source_of(at);
-            let start = source
-                .filter(|_| !matches!(block, Block::QuoteStart | Block::QuoteEnd))
-                .map(|block| block.range.start.0);
-            let hidden = hole
-                .as_ref()
-                .zip(start)
-                .is_some_and(|(range, at)| in_hole(range, at));
-            if hole
-                .as_ref()
-                .zip(start)
-                .is_some_and(|(range, at)| at >= range.start)
+            None => (None, rows.len()..rows.len(), None),
+        };
+        let mut children = Vec::with_capacity(rows.len().saturating_sub(first) + 1);
+        let mut at = first;
+        while at < rows.len() {
+            if at == covered.start
                 && let Some(element) = replacement.take()
-                && let Some(open) = stack.last_mut()
             {
-                open.push(element);
-            }
-            let element: Option<AnyElement> = match block {
-                Block::Gap(gap) if !hidden => Some(super::gap(*gap).into_any_element()),
-                Block::Blank | Block::Hidden { .. } if !hidden => {
-                    let height =
-                        Type::Prose.line() * source.map_or(1, |block| block.line_count) as f32;
-                    let comment = matches!(block, Block::Hidden { comment: true });
-                    let body = div().w_full().h(height).when(comment, |body| {
-                        body.child(super::text(
-                            Type::Small,
-                            colors().muted,
-                            parse::COMMENT_MARK,
-                        ))
-                    });
-                    Some(draw.source_block(at, block, body.into_any_element()))
-                }
-                Block::Managed(name) if !hidden => Some(
-                    draw.source_block(
-                        at,
-                        block,
-                        div()
-                            .w_full()
-                            .h(Type::Prose.line())
-                            .flex()
-                            .items_center()
-                            .child(super::text(
-                                Type::Small,
-                                colors().muted,
-                                format!("{} {name}", parse::COMMENT_MARK),
-                            ))
-                            .into_any_element(),
-                    ),
-                ),
-                Block::Rule if self.written && !hidden => Some(
-                    draw.source_block(
-                        at,
-                        block,
-                        div()
-                            .flex()
-                            .items_center()
-                            .w_full()
-                            .h(Type::Prose.line())
-                            .when_some(prose_measure, |rule, measure| rule.max_w(measure))
-                            .child(super::rule())
-                            .into_any_element(),
-                    ),
-                ),
-                Block::Rule if !hidden => Some(
+                // One row in the place of the rows in the hole, in the quotes that hold the
+                // first of them. Those rows are drawn hidden: a linked paragraph keeps its
+                // links' boxes, a table its columns, at no height.
+                let hidden = rows[covered.clone()]
+                    .iter()
+                    .filter_map(|row| draw.row(row, true, window, cx))
+                    .collect::<Vec<_>>();
+                children.push(
                     div()
-                        .w_full()
-                        .when_some(prose_measure, |rule, measure| rule.max_w(measure))
-                        .pb(spacing)
-                        .child(draw.source_block(at, block, super::rule().into_any_element()))
-                        .into_any_element(),
-                ),
-                Block::Heading(words) if !hidden => self.jump.as_ref().and_then(|handle| {
-                    let wanted = ctx
-                        .as_ref()
-                        .is_some_and(|ctx| crate::markdown_view::wanted_heading(ctx, words));
-                    wanted.then(|| jump_here(handle.clone()).into_any_element())
-                }),
-                Block::QuoteStart => {
-                    stack.push(Vec::new());
-                    None
-                }
-                Block::QuoteEnd => {
-                    let inner = stack.pop().unwrap_or_default();
-                    Some(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .border_l(px(2.0))
-                            .border_color(colors().rule)
-                            .pl(L - px(2.0))
-                            .children(inner)
-                            .into_any_element(),
-                    )
-                }
-                Block::Paragraph(paragraph) => {
-                    // A plan row's words, and field rows' last line, end with no space: the row
-                    // around them owns the space after them.
-                    let own_spacing = !self.written
-                        && !matches!(mode, Mode::Row { .. })
-                        && (mode != Mode::Dense || at + 1 != blocks.len());
-                    if hidden && paragraph.links.is_empty() {
-                        continue;
-                    }
-                    let body = div()
                         .flex()
                         .flex_col()
-                        .when_some(prose_measure, |block, measure| block.max_w(measure))
-                        .child(draw.paragraph(at, paragraph, hidden, window, cx))
-                        .when(own_spacing, |block| {
-                            block.pb(spacing).child(super::gap(paragraph.after))
-                        })
-                        .when(self.written, |block| {
-                            let lines = source.map_or(1, |block| block.line_count);
-                            block.min_h(paragraph.words.line * lines as f32)
-                        })
-                        .when(paragraph.section_rule, |block| {
-                            block.relative().child(section_rule())
-                        });
-                    Some(if hidden {
-                        // Link boxes depend on width even when the hole hides their words.
-                        // Prepaint at the same width, with no height, paint or press targets.
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(0.0))
-                            .child(body.absolute().top_0().left_0().w_full().invisible())
-                            .into_any_element()
-                    } else {
-                        body.into_any_element()
-                    })
-                }
-                Block::Figures(paths, caption) if !hidden => {
-                    Some(draw.source_block(at, block, draw.figures(at, paths, caption, window, cx)))
-                }
-                Block::Table(table) => match table_width {
-                    Some(width) => {
-                        let laid = draw.laid_table(at, table, width, window, cx);
-                        (!hidden).then(|| draw.table(at, table, &laid, window, cx))
-                    }
-                    // The first frame has no width yet: the next one lays the table out.
-                    None => (!hidden).then(|| div().h(Type::Stat.line()).into_any_element()),
-                },
-                Block::Fields(rows) if !hidden => {
-                    Some(draw.source_block(at, block, fields(rows, table_width, spacing)))
-                }
-                _ => None,
-            };
-            if let Some(element) = element
-                && let Some(open) = stack.last_mut()
-            {
-                open.push(element);
+                        .child(quoted(element, rows[at].quotes))
+                        .children(hidden)
+                        .into_any_element(),
+                );
+                at = covered.end;
+                continue;
             }
+            children.extend(draw.row(&rows[at], false, window, cx));
+            at += 1;
         }
-        // An unclosed quote cannot happen in Markdown; keep its blocks if it does.
-        while stack.len() > 1 {
-            let inner = stack.pop().unwrap_or_default();
-            if let Some(open) = stack.last_mut() {
-                open.extend(inner);
-            }
-        }
-        let mut children = stack.pop().unwrap_or_default();
+        // A hole after every row (an empty seat at the note's end).
         children.extend(replacement);
         let measured = kept.clone();
         let mut document = div()
@@ -849,12 +745,12 @@ impl RenderOnce for Markdown {
 }
 
 /// Tests: where each block of a written document starts in its source, and whether it is a
-/// blank run (quote marks, which claim no lines, left out).
+/// blank run (quote marks, which claim no lines, left out); and where each of its rows starts.
 #[cfg(test)]
 pub(crate) fn written_starts(
     source: &str,
     managed: Option<splat_content_ui::note_editor::Managed>,
-) -> Vec<(usize, bool)> {
+) -> (Vec<(usize, bool)>, Vec<usize>) {
     let art = |_: &str| None;
     let prepared = parse::prepare(
         source,
@@ -867,13 +763,34 @@ pub(crate) fn written_starts(
             managed,
         },
     );
-    prepared
+    let rows = prepared
+        .rows
+        .iter()
+        .filter_map(|row| Some(row.source.as_ref()?.start))
+        .collect();
+    let blocks = prepared
         .blocks
         .iter()
         .zip(prepared.source.unwrap_or_default())
         .filter(|(block, _)| !matches!(block, Block::QuoteStart | Block::QuoteEnd))
         .filter_map(|(block, source)| Some((source?.range.start.0, matches!(block, Block::Blank))))
-        .collect()
+        .collect();
+    (blocks, rows)
+}
+
+/// `inner` in `quotes` block quotes: a bar at the left of each, as tall as `inner`. The bars of
+/// rows one under the other join, so a quote drawn row by row has one bar.
+fn quoted(inner: AnyElement, quotes: usize) -> AnyElement {
+    (0..quotes).fold(inner, |inner, _| {
+        div()
+            .flex()
+            .flex_col()
+            .border_l(px(2.0))
+            .border_color(colors().rule)
+            .pl(L - px(2.0))
+            .child(inner)
+            .into_any_element()
+    })
 }
 
 /// The gap between a section heading's last line and the rule under it, in the Reader and in
@@ -1128,6 +1045,14 @@ pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
 struct Draw {
     id: ElementId,
     mode: Mode,
+    /// The note as it is written (`Markdown::written`).
+    written: bool,
+    /// The space after a block that keeps its own.
+    spacing: Pixels,
+    /// The measure prose keeps while tables take the whole width (`Markdown::wide_tables`).
+    prose_measure: Option<Pixels>,
+    /// The width tables share, once the document has one.
+    table_width: Option<Pixels>,
     document: Option<uuid::Uuid>,
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
@@ -1141,6 +1066,8 @@ struct Draw {
     /// The scroll column the document is in (`Markdown::jump_in`).
     column: Option<ScrollHandle>,
     presses: Option<Rc<source::Presses>>,
+    blocks: Rc<Vec<Block>>,
+    rows: Rc<Vec<Row>>,
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
 }
 
@@ -1153,11 +1080,164 @@ impl Draw {
         self.source.as_ref()?.get(at)?.as_ref()
     }
 
+    /// One row: its blocks, in the block quotes that hold it, or nothing when none of its blocks
+    /// draws. A row of one element is that element. A row in a hole (`hidden`) draws no words,
+    /// but a linked paragraph keeps its links' boxes and a table its columns, at no height.
+    fn row(
+        &self,
+        row: &Row,
+        hidden: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let Row {
+            blocks,
+            source: _,
+            quotes,
+        } = row;
+        let mut elements = Vec::with_capacity(blocks.len());
+        for at in blocks.clone() {
+            let block = &self.blocks[at];
+            let source = self.source_of(at);
+            let element: Option<AnyElement> = match block {
+                Block::Gap(gap) if !hidden => Some(super::gap(*gap).into_any_element()),
+                Block::Blank | Block::Hidden { .. } if !hidden => {
+                    let height =
+                        Type::Prose.line() * source.map_or(1, |block| block.line_count) as f32;
+                    let comment = matches!(block, Block::Hidden { comment: true });
+                    let body = div().w_full().h(height).when(comment, |body| {
+                        body.child(super::text(
+                            Type::Small,
+                            colors().muted,
+                            parse::COMMENT_MARK,
+                        ))
+                    });
+                    Some(self.source_block(at, block, body.into_any_element()))
+                }
+                Block::Managed(name) if !hidden => Some(
+                    self.source_block(
+                        at,
+                        block,
+                        div()
+                            .w_full()
+                            .h(Type::Prose.line())
+                            .flex()
+                            .items_center()
+                            .child(super::text(
+                                Type::Small,
+                                colors().muted,
+                                format!("{} {name}", parse::COMMENT_MARK),
+                            ))
+                            .into_any_element(),
+                    ),
+                ),
+                Block::Rule if self.written && !hidden => Some(
+                    self.source_block(
+                        at,
+                        block,
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .h(Type::Prose.line())
+                            .when_some(self.prose_measure, |rule, measure| rule.max_w(measure))
+                            .child(super::rule())
+                            .into_any_element(),
+                    ),
+                ),
+                Block::Rule if !hidden => Some(
+                    div()
+                        .w_full()
+                        .when_some(self.prose_measure, |rule, measure| rule.max_w(measure))
+                        .pb(self.spacing)
+                        .child(self.source_block(at, block, super::rule().into_any_element()))
+                        .into_any_element(),
+                ),
+                Block::Heading(words) if !hidden => self.column.as_ref().and_then(|handle| {
+                    let wanted = self
+                        .ctx
+                        .as_ref()
+                        .is_some_and(|ctx| crate::markdown_view::wanted_heading(ctx, words));
+                    wanted.then(|| jump_here(handle.clone()).into_any_element())
+                }),
+                Block::Paragraph(paragraph) => {
+                    if hidden && paragraph.links.is_empty() {
+                        continue;
+                    }
+                    // A plan row's words, and field rows' last line, end with no space: the row
+                    // around them owns the space after them.
+                    let own_spacing = !self.written
+                        && !matches!(self.mode, Mode::Row { .. })
+                        && (self.mode != Mode::Dense || at + 1 != self.blocks.len());
+                    let body = div()
+                        .flex()
+                        .flex_col()
+                        .when_some(self.prose_measure, |block, measure| block.max_w(measure))
+                        .child(self.paragraph(at, paragraph, hidden, window, cx))
+                        .when(own_spacing, |block| {
+                            block.pb(self.spacing).child(super::gap(paragraph.after))
+                        })
+                        .when(self.written, |block| {
+                            let lines = source.map_or(1, |block| block.line_count);
+                            block.min_h(paragraph.words.line * lines as f32)
+                        })
+                        .when(paragraph.section_rule, |block| {
+                            block.relative().child(section_rule())
+                        });
+                    Some(if hidden {
+                        // Link boxes depend on width even when the hole hides their words.
+                        // Prepaint at the same width, with no height, paint or press targets.
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(0.0))
+                            .child(body.absolute().top_0().left_0().w_full().invisible())
+                            .into_any_element()
+                    } else {
+                        body.into_any_element()
+                    })
+                }
+                Block::Figures(paths, caption) if !hidden => {
+                    Some(self.source_block(at, block, self.figures(at, paths, caption, window, cx)))
+                }
+                Block::Table(table) => match self.table_width {
+                    Some(width) => {
+                        let laid = self.laid_table(at, table, width, window, cx);
+                        (!hidden).then(|| self.table(at, table, &laid, window, cx))
+                    }
+                    // The first frame has no width yet: the next one lays the table out.
+                    None => (!hidden).then(|| div().h(Type::Stat.line()).into_any_element()),
+                },
+                Block::Fields(rows) if !hidden => {
+                    Some(self.source_block(at, block, fields(rows, self.table_width, self.spacing)))
+                }
+                // A quote's marks lie between rows (`Row::quotes`); a hidden block draws nothing.
+                _ => None,
+            };
+            elements.extend(element);
+        }
+        let inner = match elements.len() {
+            0 => return None,
+            1 => elements.pop()?,
+            _ => div()
+                .flex()
+                .flex_col()
+                .children(elements)
+                .into_any_element(),
+        };
+        Some(quoted(inner, *quotes))
+    }
+
+    /// Where block `at` leaves its drawn geometry: under its row.
+    fn recorder(&self, at: usize) -> Option<source::Recorder> {
+        let presses = self.presses.clone()?;
+        Some(source::Recorder::new(presses, rows::row_of(&self.rows, at)))
+    }
+
     fn source_block(&self, at: usize, kind: &Block, element: AnyElement) -> AnyElement {
-        let Some((presses, block)) = self.presses.as_ref().zip(self.source_of(at)) else {
+        let Some((presses, block)) = self.recorder(at).zip(self.source_of(at)) else {
             return element;
         };
-        let presses = presses.clone();
         let range = block.range.clone();
         let lines = match block_rows(kind) {
             BlockRows::SourceLines => block.lines.clone(),
@@ -1228,8 +1308,7 @@ impl Draw {
         // Rule V: the mark is drawn, so its line's start is a stop of the item's first row, at
         // the mark's left edge.
         let mark_row = self
-            .presses
-            .clone()
+            .recorder(at)
             .zip(self.source_of(at).map(|block| block.range.clone()));
         let mark = paragraph.lead.as_ref().map(|lead| {
             let line = lead.line;
@@ -1286,9 +1365,8 @@ impl Draw {
         let styled = StyledText::new(text.clone()).with_runs(runs(words));
         let mut words_part =
             words::Words::new(self.child_id(format!("words-{at}")), text.clone(), styled);
-        if !hidden && let Some((presses, block)) = self.presses.as_ref().zip(self.source_of(at)) {
-            words_part =
-                words_part.source(presses.clone(), block.range.clone(), words.source.clone());
+        if !hidden && let Some((presses, block)) = self.recorder(at).zip(self.source_of(at)) {
+            words_part = words_part.source(presses, block.range.clone(), words.source.clone());
         }
         let block = div()
             .relative()
@@ -1624,12 +1702,13 @@ impl Draw {
                 crate::roll_table::matched_in(ctx, self.roll_reader(at), marker, &table.rows)
             })
         });
+        let recorder = self.recorder(at);
         let mut block = div().flex().flex_col().w_full().child(table::draw(
             self.child_id(format!("table-{at}")),
             table,
             laid,
             matched,
-            self.presses.as_ref().zip(self.source_of(at)),
+            recorder.as_ref().zip(self.source_of(at)),
         ));
         if let Some(marker) = &table.rolls {
             block = block.child(self.roll_control(at, table, marker, window, cx));

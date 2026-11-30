@@ -3470,6 +3470,24 @@ fn a_quiet_frame_does_nothing() {
         before,
         "a quiet frame: no split, no set_value, no prepare"
     );
+    // The Reader keys its blocks on the note's string, not a hash of it: a change through each
+    // door is drawn, each one at the same length.
+    let drawn =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    // The DM types a word in place of one, and the caret leaves the block.
+    let dawn = NOTE.find("dawn").unwrap();
+    pair.reset(&mut shell, Which::Note, NOTE, dawn..dawn + 4, false);
+    shell.type_text("dusk");
+    pair.note.set_caret_now(&mut shell, 0);
+    assert!(drawn(&mut shell, "at dusk"), "the typed word is drawn");
+    assert!(!drawn(&mut shell, "at dawn"));
+    // The app writes the note.
+    pair.own(&mut shell, &NOTE.replace("dawn", "dark"), 0);
+    assert!(drawn(&mut shell, "at dark"), "the app's write is drawn");
+    // A load.
+    pair.other_words(&mut shell, NOTE);
+    assert!(drawn(&mut shell, "at dawn"), "the loaded words are drawn");
+    assert!(!drawn(&mut shell, "at dark"));
     // A seat change always writes the text area, even into equal words: two equal list items
     // share no text-area history.
     let twins = "- a\n- a\n";
@@ -3519,6 +3537,23 @@ fn a_quiet_frame_does_nothing() {
             );
         });
     }
+    // What one quiet frame lays out in a note of 120 rows, the first open: the words of every
+    // other row, once. (Issue 982: this becomes a bound by the rows near the view.)
+    let long: String = (0..120)
+        .map(|n| format!("Birch {n} stands by the ford.\n\n"))
+        .collect();
+    let pair = show(&mut shell, &long);
+    pair.reset(&mut shell, Which::Note, &long, 0..0, false);
+    let layouts = |shell: &mut Shell, frames: u32| {
+        let before = crate::gui::kit::markdown::LAYOUTS.with(Cell::get);
+        shell.frame_cost(frames);
+        crate::gui::kit::markdown::LAYOUTS.with(Cell::get) - before
+    };
+    let frame = layouts(&mut shell, 2) - layouts(&mut shell, 1);
+    assert_eq!(
+        frame, 119,
+        "a quiet frame lays out the words of each row the Reader draws"
+    );
 }
 
 /// K9 and K10: the text area keeps the keyboard through a re-seat, and `bounds_at` gives the
@@ -3850,7 +3885,7 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
         )]);
     for (form, managed) in cases {
         let form2 = form.clone();
-        let starts =
+        let (starts, rows) =
             shell.update(move |_, _, _| crate::gui::kit::markdown::written_starts(&form2, managed));
         let segments = segments_with(&form, managed);
         let segment_at = |at: usize| {
@@ -3883,6 +3918,18 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
                 &form[segment.text.clone()]
             );
         }
+        // The Reader draws by rows: one segment is one row (a segment whose line opens a quote
+        // is a row on each side of the quote's mark, both at its start).
+        let mut row_starts = rows.clone();
+        row_starts.dedup();
+        assert_eq!(
+            row_starts,
+            segments
+                .iter()
+                .map(|segment| segment.text.start)
+                .collect::<Vec<_>>(),
+            "the Reader's rows are the segments of {form:?}: {rows:?}"
+        );
     }
 }
 

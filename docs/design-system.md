@@ -1037,6 +1037,10 @@ Each link has its own target over its words, placed where the last frame laid th
 (`kit::markdown::words`).
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
+The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note
+editor) costs a quiet frame no pass over them. The document draws by rows: a row is the blocks of one segment of
+the note (`note_editor::segments`: a paragraph, a heading, one list item, a table, a code block, a blank run),
+made with the blocks, and each row draws its own piece of the bars of the quotes that hold it.
 
 | Call | Use |
 | --- | --- |
@@ -1052,7 +1056,7 @@ under the element id, and made again only when the words, mode, document, link i
 | `markdown::jump_here(handle)` | A heading drawn outside a document (a note's or an entry's section): put it before the heading when `markdown_view::wanted_heading` says so |
 | `.on_link(f)` / `.on_target(f)` | Replace the reader's routing (a note's `splat-note:…`, a URL, a bold name / any `LinkTarget`) |
 | `.on_press_source(f)` | In Reader prose, a left press outside a control gives the caller the nearest character boundary in the source |
-| `.hole(range, element)` | Replace blocks that start in the source range with an element at their left edge |
+| `.hole(range, element)` | Replace the rows that start in the source range with an element at their left edge, as one row |
 | `.written()` | Keep source line breaks and blank lines for the note editor |
 | `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
 | `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window). It works alone; a hole wholly above the start draws nothing |

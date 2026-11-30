@@ -1,5 +1,6 @@
 //! Markdown made into the reader's blocks: the links resolved, the figures found, each
 //! paragraph's words styled. Nothing here lays out or draws; `super` draws the blocks.
+use super::rows::{self, Row};
 use super::source::{self, BlockSource, Lines, Map, ShownByte};
 use crate::gui::icons;
 use crate::gui::theme::{L, M, S, Type, XL, XS, colors};
@@ -410,12 +411,36 @@ thread_local! {
 pub(super) struct PreparedBlocks {
     pub blocks: Vec<Block>,
     pub source: Option<Vec<Option<BlockSource>>>,
+    /// The blocks by segment: what the document draws, one element each.
+    pub rows: Vec<Row>,
+}
+
+/// The blocks as the parse makes them, before they are put in rows.
+struct Parsed {
+    blocks: Vec<Block>,
+    source: Option<Vec<Option<BlockSource>>>,
+    /// The first byte of the line where each block starts (`rows::rows`).
+    lines: Vec<Option<usize>>,
+}
+
+impl Parsed {
+    fn rows(self) -> PreparedBlocks {
+        let rows = rows::rows(&self.blocks, &self.lines, self.source.as_deref());
+        PreparedBlocks {
+            blocks: self.blocks,
+            source: self.source,
+            rows,
+        }
+    }
 }
 
 struct Blocks {
-    prepared: PreparedBlocks,
+    prepared: Parsed,
     offsets: Option<Map>,
     lines: Option<Lines>,
+    /// The parsed words' lines, when the blocks keep no source: a block's row is found by
+    /// them.
+    parsed_lines: Option<Lines>,
     written: bool,
 }
 
@@ -440,6 +465,7 @@ impl Blocks {
                 }
             });
         self.prepared.blocks.push(block);
+        self.prepared.lines.push(None);
         if let Some(source) = &mut self.prepared.source {
             source.push(anchor);
         }
@@ -455,6 +481,10 @@ impl Blocks {
         at: Option<Range<usize>>,
         rows: Vec<source::SourceByte>,
     ) {
+        let parsed_line = at
+            .as_ref()
+            .zip(self.parsed_lines.as_ref())
+            .map(|(at, lines)| lines.line_start(at.start));
         let mapped = at
             .and_then(|at| self.mapped_lines(at))
             .map(|(range, line_count)| BlockSource {
@@ -468,6 +498,12 @@ impl Blocks {
                 rows,
             });
         self.prepared.blocks.push(block);
+        self.prepared.lines.push(
+            mapped
+                .as_ref()
+                .map(|mapped| mapped.range.start.0)
+                .or(parsed_line),
+        );
         if let Some(source) = &mut self.prepared.source {
             source.push(mapped);
         }
@@ -560,12 +596,14 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         }
     });
     let mut blocks = Blocks {
-        prepared: PreparedBlocks {
+        prepared: Parsed {
             blocks: Vec::new(),
             source: inputs.source.tracked().then(Vec::new),
+            lines: Vec::new(),
         },
         offsets,
         lines: inputs.source.tracked().then(|| Lines::new(markdown)),
+        parsed_lines: (!inputs.source.tracked()).then(|| Lines::new(&parsed)),
         written: inputs.source.written(),
     };
     let mark_look = Look::plain(prose, c.muted);
@@ -628,7 +666,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             span.end = span.end.max(range.end);
         }
         match event {
-            Event::Start(Tag::Paragraph) if inputs.source.tracked() => {
+            // Every block keeps its parsed bytes, for its row; only a tracked one maps them to
+            // its source.
+            Event::Start(Tag::Paragraph) => {
                 let start = target.span.as_ref().map_or(range.start, |span| span.start);
                 target.span = Some(start..range.end);
             }
@@ -816,7 +856,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 if !inputs.source.written() {
                     blocks.push_at(Block::Gap(gap), Some(range.clone()));
                 }
-                target.span = inputs.source.tracked().then_some(range);
+                target.span = Some(range);
                 heading = Some(level);
                 let role = heading_type(level, dense);
                 target.heading = inputs
@@ -854,7 +894,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         blocks.offsets.as_ref(),
                     );
                 }
-                target.span = inputs.source.tracked().then_some(range);
+                target.span = Some(range);
                 code = true;
             }
             Event::End(TagEnd::CodeBlock) => {
@@ -953,7 +993,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 if lists.len() > 1 {
                     gap_after_listed(&mut blocks.prepared.blocks, XS);
                 }
-                target.span = inputs.source.tracked().then_some(range.start..range.start);
+                target.span = Some(range.start..range.start);
                 let indent = row_indent(lists.len());
                 let marker = match lists.last_mut() {
                     Some(Some(number)) => {
@@ -1112,9 +1152,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     if inputs.source.written()
         && let Some(lines) = blocks.lines
     {
-        return fill_source_lines(blocks.prepared, markdown, &lines, inputs.managed);
+        return fill_source_lines(blocks.prepared, markdown, &lines, inputs.managed).rows();
     }
-    blocks.prepared
+    blocks.prepared.rows()
 }
 
 /// Blank lines and source-only lines get the space their source takes. Quote markers delimit
@@ -1124,14 +1164,15 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
 /// editor's segments (`note_editor::segments`): one rule for the editor's seat and the
 /// Reader's blocks, so a filler never spans two segments and a blank run is the editor's.
 fn fill_source_lines(
-    prepared: PreparedBlocks,
+    prepared: Parsed,
     text: &str,
     lines: &Lines,
     managed: Option<splat_content_ui::note_editor::Managed>,
-) -> PreparedBlocks {
+) -> Parsed {
     use splat_content_ui::note_editor::{BlockKind, segments_with};
     let mut blocks = Vec::new();
     let mut sources = Vec::new();
+    let mut starts = Vec::new();
     let mut covered = 0;
     let Some(original) = prepared.source else {
         return prepared;
@@ -1149,7 +1190,8 @@ fn fill_source_lines(
     let fill = |end: usize,
                 covered: &mut usize,
                 blocks: &mut Vec<Block>,
-                sources: &mut Vec<Option<BlockSource>>| {
+                sources: &mut Vec<Option<BlockSource>>,
+                starts: &mut Vec<Option<usize>>| {
         while *covered < end {
             let start = *covered;
             let segment = segment_of[start];
@@ -1164,6 +1206,7 @@ fn fill_source_lines(
                 Block::Hidden { comment: false }
             });
             let range = lines.bytes(start..*covered);
+            starts.push(Some(range.start.0));
             sources.push(Some(BlockSource {
                 lines: lines.starts_of(&range, *covered - start),
                 range,
@@ -1172,19 +1215,32 @@ fn fill_source_lines(
             }));
         }
     };
-    for (block, source) in prepared.blocks.into_iter().zip(original) {
+    for ((block, source), start) in prepared
+        .blocks
+        .into_iter()
+        .zip(original)
+        .zip(prepared.lines)
+    {
         if let Some(source) = &source {
             let first = lines.line(source.range.start);
-            fill(first, &mut covered, &mut blocks, &mut sources);
+            fill(first, &mut covered, &mut blocks, &mut sources, &mut starts);
             covered = covered.max(first + source.line_count);
         }
         blocks.push(block);
         sources.push(source);
+        starts.push(start);
     }
-    fill(lines.len(), &mut covered, &mut blocks, &mut sources);
-    PreparedBlocks {
+    fill(
+        lines.len(),
+        &mut covered,
+        &mut blocks,
+        &mut sources,
+        &mut starts,
+    );
+    Parsed {
         blocks,
         source: Some(sources),
+        lines: starts,
     }
 }
 
@@ -1340,6 +1396,7 @@ mod tests {
         let PreparedBlocks {
             blocks,
             source: origin,
+            ..
         } = tracked(source, false);
         assert_eq!(
             kinds(&blocks),
