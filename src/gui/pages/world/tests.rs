@@ -904,7 +904,7 @@ fn world_text_is_written_where_it_is_read() {
     let logged = std::fs::read_to_string(&path).unwrap();
     assert!(
         logged.contains("Typed once.") && logged.contains("Rode north."),
-        "5: the Log line and the typed words in one write: {logged}"
+        "5: the typed words are saved first, then the Log line is written: {logged}"
     );
     shell.click("Text");
     shell.press("ctrl-z");
@@ -915,23 +915,22 @@ fn world_text_is_written_where_it_is_read() {
         "6: Ctrl+Z does not take back the Log line"
     );
     shell.click("Undo add Log line");
-    // The file gets exactly the bytes the Log line's write replaced; the typed words that write
-    // carried come back unsaved, and save as typed words do.
-    assert!(
-        !std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("Typed once."),
-        "6: the Undo puts back the exact bytes"
-    );
-    assert!(
-        draft(&mut shell, iselle).is_some_and(|words| words.contains("Typed once.")),
-        "6: the typed words come back unsaved"
-    );
-    shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
+    // The file gets exactly the bytes the Log line's write replaced: the typed words were saved
+    // before it, so they are in those bytes, and nothing waits to be saved.
     let undone = std::fs::read_to_string(&path).unwrap();
     assert!(
         !undone.contains("Rode north.") && undone.contains("Typed once."),
         "6: the Log line's Undo keeps the typed words: {undone}"
+    );
+    assert!(
+        draft(&mut shell, iselle).is_some_and(|words| words.contains("Typed once.")),
+        "6: the typed words stay in the text"
+    );
+    shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        undone,
+        "6: the Undo's bytes are the saved words"
     );
     assert!(
         draft(&mut shell, iselle).is_some_and(|words| !words.contains("Rode north.")),
