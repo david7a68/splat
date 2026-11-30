@@ -3163,22 +3163,180 @@ fn a_quiet_frame_does_nothing() {
             );
         });
     }
-    // What one quiet frame lays out in a note of 120 rows, the first open: the words of every
-    // other row, once. (Issue 982: this becomes a bound by the rows near the view.)
-    let long: String = (0..120)
-        .map(|n| format!("Birch {n} stands by the ford.\n\n"))
-        .collect();
-    let pair = show(&mut shell, &long);
-    pair.reset(&mut shell, Which::Note, &long, 0..0, false);
-    let layouts = |shell: &mut Shell, frames: u32| {
-        let before = crate::gui::kit::markdown::LAYOUTS.with(Cell::get);
-        shell.frame_cost(frames);
-        crate::gui::kit::markdown::LAYOUTS.with(Cell::get) - before
+    // Issue 982: what a quiet frame and a typed key cost does not grow with the note. The cost
+    // fixture at about 100 KB and 300 KB (a link and a task in every scene: rows with Tab stops),
+    // the caret in the middle scene's heading.
+    let cost = |shell: &mut Shell, count: usize| {
+        let note = scenes(count);
+        let pair = show(shell, &note);
+        let at = note.find(&format!("## Scene {}\n", count / 2)).unwrap() + 3;
+        pair.reset(shell, Which::Note, &note, at..at, false);
+        let counts = || {
+            (
+                crate::gui::kit::markdown::LAYOUTS.with(Cell::get),
+                crate::gui::kit::markdown::ROWS_MEASURED.with(Cell::get),
+            )
+        };
+        let frames = |shell: &mut Shell, frames: u32| {
+            let before = counts();
+            shell.frame_cost(frames);
+            let after = counts();
+            (after.0 - before.0, after.1 - before.1)
+        };
+        let (two, one) = (frames(shell, 2), frames(shell, 1));
+        let quiet = (two.0 - one.0, two.1 - one.1);
+        let placed = crate::gui::kit::markdown::LAST_PLACED
+            .with(|last| last.borrow().as_ref().map(|placed| placed.rows.len()))
+            .expect("the note was placed");
+        let before = counts();
+        shell.type_text("x");
+        let after = counts();
+        let key = (after.0 - before.0, after.1 - before.1);
+        (quiet, placed, key)
     };
-    let frame = layouts(&mut shell, 2) - layouts(&mut shell, 1);
+    let (small, large) = (cost(&mut shell, 1000), cost(&mut shell, 3000));
+    eprintln!("issue 982 bound, (quiet (layouts, rows measured), placed rows, key (layouts, rows measured)): 100 KB {small:?}, 300 KB {large:?}");
     assert_eq!(
-        frame, 119,
-        "a quiet frame lays out the words of each row the Reader draws"
+        (small.0.1, large.0.1),
+        (0, 0),
+        "a quiet frame measures no row"
+    );
+    assert_eq!(
+        small.0.0, large.0.0,
+        "a quiet frame lays out as many words at 100 KB as at 300 KB"
+    );
+    assert!(
+        small.0.0 < 60,
+        "a quiet frame lays out the words of the rows near the view: {}",
+        small.0.0
+    );
+    assert_eq!(
+        small.1, large.1,
+        "a quiet frame places as many rows at 100 KB as at 300 KB"
+    );
+    assert_eq!(
+        small.2.0, large.2.0,
+        "a typed key lays out as many words at 100 KB as at 300 KB"
+    );
+    assert!(
+        small.2.0 < 400,
+        "a typed key lays out the words of the rows near the view: {}",
+        small.2.0
+    );
+    assert!(
+        small.2.1 <= 2 && large.2.1 <= 2,
+        "a typed key leaves the rows below it known: {} and {} rows measured",
+        small.2.1,
+        large.2.1
+    );
+}
+
+/// Issue 982, the measure pass: the document is as tall as every drawn row laid out alone at its
+/// width, after a load, a width change, an app's write in the middle and a typed key.
+#[test]
+fn the_rows_heights_are_their_laid_out_heights() {
+    use crate::gui::kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+    let mut shell = Shell::new("gpui-note-editor-heights", Seed::Campaign);
+    let note = scenes(40);
+    let pair = show(&mut shell, &note);
+    CHECK_EVERY_ROW.with(|check| check.set(true));
+    let check = |shell: &mut Shell, what: &str| {
+        shell.settle();
+        let placed = LAST_PLACED
+            .with(|last| last.borrow().clone())
+            .expect("the note was placed");
+        let fresh = placed.fresh.expect("every row laid out afresh");
+        assert!(
+            (placed.bounds.size.height - fresh).abs() < gpui::px(0.5),
+            "{what}: the document is {:?} tall, its rows laid out alone {fresh:?}",
+            placed.bounds.size.height
+        );
+    };
+    pair.reset(&mut shell, Which::Note, &note, 0..0, false);
+    check(&mut shell, "a load");
+    pair.other_words(&mut shell, &scenes(43));
+    check(&mut shell, "a load of other words");
+    NOTE_WIDTH.with(|kept| kept.set(380.0));
+    shell.update(|_, _, cx| cx.notify());
+    check(&mut shell, "a width change");
+    let middle = scenes(43).find("## Scene 21\n").unwrap();
+    let written = format!(
+        "{}A heron crossed the ford, and the long reeds bent under it.\n\n{}",
+        &scenes(43)[..middle],
+        &scenes(43)[middle..]
+    );
+    pair.own(&mut shell, &written, 0);
+    check(&mut shell, "an app's write in the middle");
+    shell.type_text("x");
+    check(&mut shell, "a typed key");
+    NOTE_WIDTH.with(|kept| kept.set(520.0));
+    CHECK_EVERY_ROW.with(|check| check.set(false));
+}
+
+/// Issue 982: scrolling moves no row. Down through a long note and back up in steps: each placed
+/// row keeps its place in the document, the document keeps its height, and a row on screen is
+/// drawn where its height places it.
+#[test]
+fn scrolling_moves_no_row() {
+    use crate::gui::kit::markdown::LAST_PLACED;
+    let mut shell = Shell::new("gpui-note-editor-scroll", Seed::Campaign);
+    let note = scenes(150);
+    let pair = show(&mut shell, &note);
+    pair.reset(&mut shell, Which::Note, &note, 0..0, false);
+    let placed = |shell: &mut Shell| {
+        shell.settle();
+        LAST_PLACED
+            .with(|last| last.borrow().clone())
+            .expect("the note was placed")
+    };
+    let first = placed(&mut shell);
+    let height = first.bounds.size.height;
+    let scroll = {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx))
+    };
+    let mut seen: std::collections::HashMap<usize, gpui::Pixels> = Default::default();
+    let mut placed_rows = std::collections::HashSet::new();
+    let mut drawn = 0;
+    for step in (0..40).chain((0..40).rev()) {
+        scroll.set_offset(gpui::point(px(0.0), -px(173.0) * step as f32));
+        let now = placed(&mut shell);
+        assert_eq!(
+            now.bounds.size.height, height,
+            "step {step}: the document keeps its height"
+        );
+        for (row, _, top) in &now.rows {
+            let at = *top - now.bounds.top();
+            let kept = *seen.entry(*row).or_insert(at);
+            assert_eq!(at, kept, "step {step}: row {row} keeps its place");
+            placed_rows.insert(*row);
+        }
+        // The first row on screen is drawn at its top.
+        let on_screen = now
+            .rows
+            .iter()
+            .filter(|(_, _, top)| *top >= now.visible.start && *top < now.visible.end);
+        for (row, source, top) in on_screen {
+            let note = pair.note.clone();
+            let Some(source) = *source else { continue };
+            let Some(spot) = shell.update(move |_, _, cx| note.drawn_point(source, cx)) else {
+                continue;
+            };
+            assert!(
+                (spot.y - *top).abs() < px(0.5),
+                "step {step}: row {row} is drawn at {:?}, its height places it at {top:?}",
+                spot.y
+            );
+            drawn += 1;
+            break;
+        }
+    }
+    assert!(drawn > 40, "rows on screen were checked: {drawn}");
+    assert!(
+        placed_rows.len() > first.rows.len() * 2,
+        "the walk placed rows the first frame did not: {} of {}",
+        placed_rows.len(),
+        first.rows.len()
     );
 }
 
