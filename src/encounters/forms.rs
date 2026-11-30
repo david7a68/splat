@@ -386,7 +386,11 @@ impl Encounters {
         let Some(active) = self.active.clone() else {
             return;
         };
-        match crate::world::new_identity(&active, path) {
+        // The app's one store of world texts: an open reader's unsaved words go with the write.
+        let Some(texts) = self.world_texts.clone() else {
+            return;
+        };
+        match crate::world::new_identity(&texts, &active, path) {
             Ok((change, note)) => {
                 note_identity_changed(ctx);
                 self.end_separation_failure(&active.path, path);

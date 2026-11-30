@@ -486,8 +486,9 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
         }
     }
     parts.sort_by_key(|part| *part as u8);
+    // The one join of a session note's head and words (`NoteFile::join`).
     let text = patch_fields(
-        &format!("{prefix}{body}"),
+        &splat_content_ui::note_draft::NoteFile::join(&crate::sessions::SessionNote, prefix, &body),
         &[
             ("carried_from", Some(Value::String(source.id.to_string()))),
             (
@@ -1410,7 +1411,7 @@ mod tests {
             selected: Some(tonight.id),
             notes: crate::sessions::list_notes(&dir),
             folder: Some(dir.clone()),
-            draft: Some(Draft::open(&tonight.path).unwrap()),
+            draft: Some(Draft::open(&tonight.path, tonight.id).unwrap()),
             reading_note: true,
             ..Sessions::default()
         };
@@ -1569,7 +1570,7 @@ mod tests {
                 "Carry over reports added lines but Plan is empty: {line}"
             );
         }
-        let mut draft = Draft::open(&tonight.path).unwrap();
+        let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
         let mut offer = None;
         let undo = draft
             .apply_with_properties(tonight.id, |text| {
@@ -1670,7 +1671,7 @@ mod tests {
         };
         let source = read(&Book::default());
         assert_eq!(source.processed(), Some("The wolves came at dusk."));
-        let mut draft = Draft::open(&tonight.path).unwrap();
+        let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
         let mut words = String::new();
         draft
             .apply_with_properties(tonight.id, |text| {
@@ -1786,7 +1787,7 @@ mod tests {
                 selected: Some(selected),
                 notes,
                 folder: Some(dir.path().to_owned()),
-                draft: Some(Draft::open(&path).unwrap()),
+                draft: Some(Draft::open(&path, selected).unwrap()),
                 ..Sessions::default()
             }
         };
@@ -2051,7 +2052,7 @@ mod tests {
         page.carries.end(tonight.id);
 
         // A restart: the note holds what the act wrote, and every part is done.
-        let mut draft = Draft::open(&tonight.path).unwrap();
+        let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
         with_plan(&fights, |plan| {
             let source = Source::read(&last, dir.path(), plan, &played(last.id)).unwrap();
             draft

@@ -21,5 +21,7 @@ disallowed-methods = [
     { path = "splat_design::design::outcome::check_choice", reason = "make choice words with `choice!`" },
     { path = "splat_design::design::outcome::ChoiceWords::__template", reason = "make choice words with `choice!`" },
     { path = "splat_design::design::outcome::Messages::answer", reason = "a footer message takes its place from its kind; the one answer to the DM's last act that leads the footer is a review decision (ruling Q-x)" },
+    { path = "splat_content_ui::library::write_note_bytes", reason = "the file of a world note is written through `world::texts::Texts::write`, which makes its Undo from these bytes" },
+    { path = "splat_content_ui::library::write_note", reason = "the file of a world note is written through `world::texts::Texts::write`, bound to its note and with its text's unsaved words; a writer of another kind of note (Library, Encounters, campaign content, a fixture) allows it in its own function" },
     { path = "splat_design::design::outcome::Messages::outcome_at", reason = "record the result in a `design::Results` store, make a `KeptLine` with `Shown::outcome` and use `Messages::kept`" },
 ]

@@ -950,6 +950,10 @@ impl GroupDraft {
         // keeps it for Undo remove.
         Ok(())
     }
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "an encounter or group note, not a world note"
+    )]
     pub(super) fn write(&mut self, campaign: &Campaign, text: &str) -> Result<(), String> {
         let path = note_path(&campaign.path, &self.path)?;
         fs::create_dir_all(path.parent().ok_or("Missing group folder")?)
@@ -2034,7 +2038,7 @@ mod tests {
     }
     fn creature(root: &std::path::Path, name: &str) -> Uuid {
         let id = Uuid::new_v4();
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             root,
             &format!("{name}.md"),
             None,
@@ -2415,7 +2419,7 @@ mod tests {
         draft.add(scout);
         draft.save(&campaign, &[]).unwrap();
         // Older files can share a name. Nothing saved through the app can.
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             dir.path(),
             "Patrol encounter.md",
             None,
@@ -2452,7 +2456,7 @@ mod tests {
         // A group keeps its own name through an edit.
         first.notes.replace("New words.");
         first.save(&campaign, &[]).unwrap();
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             dir.path(),
             "Ford.md",
             None,
@@ -2471,7 +2475,7 @@ mod tests {
         let scout = creature(dir.path(), "Scout");
         let encounter = |name: &str| {
             let id = Uuid::new_v4();
-            write_note(
+            splat_content_ui::test_support::write_note_fixture(
                 dir.path(),
                 &format!("{name}.md"),
                 None,
@@ -2555,7 +2559,7 @@ mod tests {
         let campaign = campaign(dir.path());
         let scout = creature(dir.path(), "Scout");
         let owner = Uuid::new_v4();
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             dir.path(),
             "Bridge.md",
             None,
@@ -2659,7 +2663,7 @@ mod tests {
         let campaign = campaign(dir.path());
         creature(dir.path(), "Scout");
         let id = Uuid::new_v4();
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             dir.path(),
             "Hero.md",
             None,
@@ -3133,7 +3137,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let id = Uuid::new_v4();
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             dir.path(),
             "Stray.md",
             None,
@@ -3173,7 +3177,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let campaign = campaign(dir.path());
-            write_note(dir.path(), "Stray.md", None, &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: encounter_group\nsplat_name: Stray\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{key: 'missing:goblin_boss'{extra}}}\n    count: 2\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
+            splat_content_ui::test_support::write_note_fixture(dir.path(), "Stray.md", None, &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: encounter_group\nsplat_name: Stray\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{key: 'missing:goblin_boss'{extra}}}\n    count: 2\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
             let snapshot = Snapshot::load(&campaign, &[]).unwrap();
             let group = &snapshot.groups[0];
             let problem = group.problem.as_ref().unwrap();
@@ -3190,7 +3194,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let id = Uuid::new_v4();
-        write_note(dir.path(), "Stray.md", None, &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: encounter_group\nsplat_name: Stray\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{id: {id}}}\n    overrides: {{name: Captain Varra}}\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
+        splat_content_ui::test_support::write_note_fixture(dir.path(), "Stray.md", None, &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: encounter_group\nsplat_name: Stray\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{id: {id}}}\n    overrides: {{name: Captain Varra}}\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let group = &snapshot.groups[0];
         assert!(
@@ -3210,7 +3214,7 @@ mod tests {
 
     fn encounter(root: &std::path::Path, name: &str) -> Uuid {
         let id = Uuid::new_v4();
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             root,
             &format!("{name}.md"),
             None,
@@ -3352,7 +3356,7 @@ mod tests {
         let campaign = campaign(dir.path());
         let scout = creature(dir.path(), "Scout");
         let arena = encounter(dir.path(), "Arena");
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             dir.path(),
             "Linked.md",
             None,
@@ -3761,7 +3765,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let id = Uuid::new_v4();
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             dir.path(),
             "Blank.md",
             None,

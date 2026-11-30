@@ -5,12 +5,22 @@
 - Open **World** to browse campaign notes. Press Ctrl+K to search from any page.
   Follow Markdown and Obsidian links in the reader. If several files match a
   link, choose one. If none match, Splat offers to create a note.
-- Use **Edit in Obsidian** to edit a file. Splat reads changes when you return.
-  For a typed entry, use **Edit** to change **Status**, **Stat block**, **In**,
-  **Part of** and the text. **Save changes** offers **Undo changes**.
-- If the file changed on disk, compare your draft with the disk version.
-  **Overwrite with my draft** applies your changed fields over the disk version.
-  **Reload and lose my draft** uses the disk version and offers **Undo reload**.
+- Write a typed entry's text where you read it, in World or in Lookup. Click a
+  line or press Tab to write; the line with the caret shows its Markdown. Splat
+  saves the text 2 seconds after you stop, when you press Ctrl+S, and when you
+  leave the note. Ctrl+Z undoes your typing.
+- Use **Edit in Obsidian** to edit a file. Splat saves your text first, and it
+  reads the changes when you return.
+- A read-only note is never changed: Splat keeps your words and says why.
+- For a typed entry, use **Edit** to change **Status**, **Stat block**, **In**
+  and **Part of**. **Save changes** offers **Undo changes**. Undo keeps the text
+  you typed.
+- If the file changed on disk while you had unsaved words, compare your draft
+  with the disk version. **Overwrite with my draft** saves your words and keeps
+  the values on disk; it offers Undo. If the file changed again while you
+  looked, Overwrite writes nothing and shows the new version. **Reload and lose my draft** uses the disk
+  version and offers **Undo reload**. The edit form compares only its values: it
+  waits for your choice only when a value changed on disk.
   If **Part of** is invalid, fix its group links in Obsidian. You can still save
   other fields.
 

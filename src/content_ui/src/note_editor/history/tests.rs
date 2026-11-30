@@ -125,7 +125,7 @@ fn a_view_behind_catches_up_by_changes() {
     let words = format!("{}Cedar.\n", doc.words);
     doc.own(&words, None);
     let snapshot = doc.snapshot();
-    let changes = path(&snapshot, at).expect("the log reaches the old revision");
+    let changes = path(&snapshot, at, None).expect("the log reaches the old revision");
     assert_eq!(changes.len(), 2);
     other.follow(&snapshot.words, Follow::Changes(&changes));
     let selection = other.selection().unwrap();
@@ -148,6 +148,32 @@ fn a_view_behind_catches_up_by_changes() {
     let applied = doc.versions.edit(&mut doc.words, at, edit);
     assert!(applied.carried);
     assert_eq!(doc.words, "Ash oldElm road\n\nBirch grove\nCedar.\n");
+    // Y6: a step (Ctrl+Z) states its selection only to the view that asked for it; another
+    // view's selection moves with the bytes the step changed, and stays on its words.
+    let before = doc.versions.revision();
+    let mut other = NoteModel::new(doc.words.clone());
+    let birch = doc.words.find("Birch").unwrap();
+    other.set_selection(other.select(birch..birch + 5, false));
+    assert!(doc.undo());
+    let snapshot = doc.snapshot();
+    let asked = path(&snapshot, before, Some(snapshot.revision)).unwrap();
+    assert!(
+        asked.iter().any(|(_, stated)| stated.is_some()),
+        "Y6: the asking view takes the step's selection"
+    );
+    let changes = path(&snapshot, before, None).unwrap();
+    assert!(
+        changes.iter().all(|(_, stated)| stated.is_none()),
+        "Y6: no stated selection for another view"
+    );
+    other.follow(&snapshot.words, Follow::Changes(&changes));
+    let selection = other.selection().unwrap();
+    assert_eq!(
+        &other.source()[selection.range()],
+        "Birch",
+        "Y6: its own words"
+    );
+    assert!(doc.redo());
     // A sync inserts words immediately before a selected word. Whether its new frame
     // arrived before the typing or just after it, the same selected letters are replaced.
     let mut suffix = Doc::new("The reed.");
@@ -155,7 +181,7 @@ fn a_view_behind_catches_up_by_changes() {
     let selection = Selection::of(4..8, false);
     let synced = "The tall reed.";
     suffix.reset(synced);
-    let (change, _) = path(&suffix.snapshot(), base).unwrap()[0];
+    let (change, _) = path(&suffix.snapshot(), base, None).unwrap()[0];
     assert_eq!(&synced[change.kept(selection).range()], "reed");
     suffix.versions.edit(
         &mut suffix.words,
@@ -178,7 +204,7 @@ fn a_view_behind_catches_up_by_changes() {
         let words = format!("{}x", doc.words);
         doc.own(&words, None);
     }
-    assert_eq!(path(&doc.snapshot(), old), None);
+    assert_eq!(path(&doc.snapshot(), old, None), None);
 }
 
 /// The Notes panel's rule in these tests: the first line that is exactly the heading.
@@ -241,7 +267,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     // The draft logs it as one change, from the first name to the last.
     let at = doc.at;
     doc.own(&renamed, None);
-    let changes = path(&doc.snapshot(), at).unwrap();
+    let changes = path(&doc.snapshot(), at, None).unwrap();
     assert_eq!(changes.len(), 1);
     assert!(
         changes[0].0.at < at_heading(&doc) && changes[0].0.at + changes[0].0.new > at_heading(&doc)
@@ -319,7 +345,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         let words = format!("x{}", doc.words);
         doc.own(&words, None);
     }
-    assert_eq!(path(&doc.snapshot(), old), None);
+    assert_eq!(path(&doc.snapshot(), old, None), None);
     let snapshot = doc.snapshot();
     behind.set_selection(behind.caret(plan.len()));
     behind.follow(&snapshot.words, Follow::Whole);
@@ -360,7 +386,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         doc.own(&format!("{}x", doc.words), None);
     }
     let snapshot = doc.snapshot();
-    assert_eq!(path(&snapshot, old), None);
+    assert_eq!(path(&snapshot, old, None), None);
     behind.follow(&snapshot.words, Follow::Whole);
     assert_eq!(
         behind.selection().unwrap().range(),
@@ -430,7 +456,7 @@ proptest! {
         let mut followed = Doc::new(&source);
         let base = followed.at;
         followed.own(&changed_words, None);
-        let kept = path(&followed.snapshot(), base).expect("the log reaches back")
+        let kept = path(&followed.snapshot(), base, None).expect("the log reaches back")
             .iter()
             .fold(Selection::of(selection.clone(), false), |selection, (change, _)| change.kept(selection));
         let at = followed.versions.revision();

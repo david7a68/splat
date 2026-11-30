@@ -35,6 +35,8 @@ pub mod markdown_source;
 pub mod markdown_view;
 #[path = "../../matching.rs"]
 pub mod matching;
+#[path = "../../note_draft.rs"]
+pub mod note_draft;
 #[path = "../../npc_generator.rs"]
 pub mod npc_generator;
 #[path = "../../persistence.rs"]

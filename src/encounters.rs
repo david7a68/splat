@@ -1648,6 +1648,10 @@ impl CreatureEditor {
             content::formats::patch_model(&text, &changes)
         }
     }
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "an encounter or group note, not a world note"
+    )]
     fn save(&mut self, root: &std::path::Path) -> Result<(), String> {
         self.recovery.check(
             root,
@@ -3136,6 +3140,10 @@ pub struct PlanKept {
 
 #[derive(Default)]
 pub struct Encounters {
+    /// The app's one store of world texts (`world::texts`), which the frame logic hands over:
+    /// a separated copy and its Undo write through it, so an open reader's unsaved words go
+    /// with them.
+    pub world_texts: Option<crate::world::texts::Texts>,
     active: Option<Campaign>,
     snapshot: Option<Snapshot>,
     /// The saved-run facts that the Session plan's and the Timeline's Add results read, with
@@ -5566,11 +5574,14 @@ impl Encounters {
         ticket: design::results::Ticket,
         active: &Campaign,
     ) {
+        let Some(texts) = self.world_texts.clone() else {
+            return;
+        };
         match self.separations.undo_by(ticket, |separation| {
             separation
                 .change
                 .0
-                .undo(active)
+                .undo(&texts, active)
                 .map(|()| separation.path.clone())
                 .map_err(|error| (separation.path.clone(), error))
         }) {
@@ -6706,7 +6717,7 @@ mod tests {
         } else {
             text
         };
-        write_note(root, &format!("{name}.md"), None, &text)
+        splat_content_ui::test_support::write_note_fixture(root, &format!("{name}.md"), None, &text)
             .unwrap()
             .id
     }
@@ -6733,7 +6744,13 @@ mod tests {
             )
             .unwrap()
         };
-        write_note(dir.path(), "Varra.md", None, &fixture("Captain Varra", "")).unwrap();
+        splat_content_ui::test_support::write_note_fixture(
+            dir.path(),
+            "Varra.md",
+            None,
+            &fixture("Captain Varra", ""),
+        )
+        .unwrap();
         let fresh = || Encounters {
             snapshot: Some(Snapshot::load(&active, &[]).unwrap()),
             active: Some(active.clone()),
@@ -6927,7 +6944,10 @@ mod tests {
         let campaign = campaign(dir.path());
         let stat = creature(dir.path(), "Guard", false);
         let text = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: world\nsplat_name: Rook Ambry\nsplat_world:\n  type: npc\n  creature: {{id: {stat}}}\n", Uuid::new_v4()), "").expect("schema-2 fixture");
-        let npc = write_note(dir.path(), "Rook.md", None, &text).unwrap().id;
+        let npc =
+            splat_content_ui::test_support::write_note_fixture(dir.path(), "Rook.md", None, &text)
+                .unwrap()
+                .id;
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         assert!(
             snapshot
@@ -6966,7 +6986,8 @@ mod tests {
         let active = campaign(dir.path());
         let stat = creature(dir.path(), "Guard", false);
         let text = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: world\nsplat_name: Rook Ambry\nsplat_world:\n  type: npc\n  creature: {{id: {stat}}}\n", Uuid::new_v4()), "").unwrap();
-        write_note(dir.path(), "Rook.md", None, &text).unwrap();
+        splat_content_ui::test_support::write_note_fixture(dir.path(), "Rook.md", None, &text)
+            .unwrap();
         let overrides = yaml("{name: Rook Ambry}").as_mapping().unwrap().clone();
         for copies in 0..=2 {
             if copies > 0 {
@@ -8189,7 +8210,7 @@ mod tests {
     }
     fn stat_creature(root: &std::path::Path, name: &str, hp: i64) -> Uuid {
         let id = Uuid::new_v4();
-        write_note(
+        splat_content_ui::test_support::write_note_fixture(
             root,
             &format!("{name}.md"),
             None,

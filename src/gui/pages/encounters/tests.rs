@@ -671,7 +671,7 @@ fn the_editors_at_the_smallest_window() {
             crate::hermetic::new_uuid()
         );
         let text = splat::content::formats::fixture("Notes/Barrow.md", &fields, "").unwrap();
-        crate::library::write_note(&campaign.path, "Notes/Barrow.md", None, &text).unwrap();
+        crate::test_support::write_note_fixture(&campaign.path, "Notes/Barrow.md", None, &text).unwrap();
         let modules = root.app.campaigns.modules().to_vec();
         root.app.encounters.refresh_now(&campaign, &modules);
     });
@@ -776,7 +776,7 @@ fn the_editors_at_the_smallest_window() {
             crate::hermetic::new_uuid()
         );
         let text = splat::content::formats::fixture("Notes/Zorp.md", &fields, "").unwrap();
-        crate::library::write_note(&campaign.path, "Notes/Zorp.md", None, &text).unwrap();
+        crate::test_support::write_note_fixture(&campaign.path, "Notes/Zorp.md", None, &text).unwrap();
         let modules = root.app.campaigns.modules().to_vec();
         root.app.encounters.refresh_now(&campaign, &modules);
     });
@@ -1666,7 +1666,8 @@ fn an_npc_is_found_and_added_by_its_name() {
     )
     .unwrap();
     std::fs::create_dir_all(campaign.path.join("NPCs")).unwrap();
-    crate::library::write_note(&campaign.path, "NPCs/Rook Ambry.md", None, &text).unwrap();
+    crate::test_support::write_note_fixture(&campaign.path, "NPCs/Rook Ambry.md", None, &text)
+        .unwrap();
     reload(&mut shell);
     shell.click("New encounter");
     shell.type_text("Rook's ambush");

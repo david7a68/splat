@@ -445,8 +445,9 @@ fn npc_in_lookup() {
     reload(&mut shell, north);
     shell.click("id:lookup-back");
     assert_eq!(shell.read(entry_name).as_deref(), Some("Rook Ambry"));
-    // The edit form in Lookup: a new Place and a new line of Text, then Save changes, and its
-    // Undo.
+    // The edit form in Lookup: a new Place, and a new line written in the text where it is
+    // read; then Save changes, which writes both, and its Undo, which takes back the place and
+    // keeps the typed words (they are the text's own).
     shell.click("Edit Rook Ambry");
     assert!(
         shell.bounds("Save changes").is_some(),
@@ -495,14 +496,13 @@ fn npc_in_lookup() {
     );
     shell.capture("npc-in-lookup__05-npc-edit-saved-in-lookup__1200x800");
     shell.click("Undo change to Rook Ambry");
+    let undone = std::fs::read_to_string(&path).unwrap();
     assert!(
-        !std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("Owes Nell a favour"),
-        "Undo takes the change back"
+        !undone.contains("North Gate") && undone.contains("Owes Nell a favour"),
+        "Undo takes the place back and keeps the typed words: {undone}"
     );
-    // Ctrl+S goes to the edit form whose fields have the keyboard, Lookup's before the page's
-    // The World page edits the Watch House, Lookup edits Rook; each has typed words.
+    // Ctrl+S goes to the text whose editor has the keyboard, Lookup's before the page's.
+    // The World page shows the Watch House, Lookup shows Rook; each has typed words.
     shell.press("escape");
     shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
     shell.click(&format!("id:world-note-{}", place.as_u128() as u64));
@@ -514,9 +514,9 @@ fn npc_in_lookup() {
     shell.type_text("Rook Ambry");
     assert_eq!(shell.read(entry_name).as_deref(), Some("Rook Ambry"));
     shell.click("Edit Rook Ambry");
-    // Two Text fields: the page's, then Lookup's.
+    // Two texts: the page's, then Lookup's.
     let texts = crate::gui::kit::probe::find_all("Text");
-    assert_eq!(texts.len(), 2, "both forms are open");
+    assert_eq!(texts.len(), 2, "both texts are drawn");
     shell.click_at(texts[1].center());
     shell.press("ctrl-end");
     shell.type_text(" Sleeps at the gate.");
@@ -533,7 +533,7 @@ fn npc_in_lookup() {
         std::fs::read_to_string(&path)
             .unwrap()
             .contains("Sleeps at the gate."),
-        "Ctrl+S in Lookup's form saves Lookup's note"
+        "Ctrl+S in Lookup's text saves Lookup's note"
     );
     assert!(
         !std::fs::read_to_string(&house)
@@ -542,8 +542,8 @@ fn npc_in_lookup() {
         "and not the page's"
     );
     assert!(
-        shell.read(|root| root.app.world_page.reader.has_unsaved_edits()),
-        "the page's form keeps its words"
+        shell.read(|root| root.app.world_page.reader.texts().any_unsaved()),
+        "the page's text keeps its words"
     );
 }
 

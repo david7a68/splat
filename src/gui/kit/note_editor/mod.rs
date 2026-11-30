@@ -136,6 +136,22 @@ pub struct NoteEditor {
     on_step: Option<OnStep>,
     on_move: Option<OnMove>,
     document: Option<uuid::Uuid>,
+    /// The column the note is in, when it does not `fill` its own (`scroll_in`).
+    scroll: Option<ScrollHandle>,
+    /// The entry whose rolls the drawn blocks name (`entry`).
+    entry: Option<SharedString>,
+    /// The blocks the caller manages (`managed`).
+    managed: Option<splat_content_ui::note_editor::Managed>,
+}
+
+/// What the caller gives the editor's state each frame besides its words.
+pub(super) struct Given {
+    pub links: Links,
+    pub on_edit: Option<OnEdit>,
+    pub on_step: Option<OnStep>,
+    pub on_move: Option<OnMove>,
+    pub scroll: Option<ScrollHandle>,
+    pub managed: Option<splat_content_ui::note_editor::Managed>,
 }
 
 impl NoteEditor {
@@ -151,6 +167,9 @@ impl NoteEditor {
             on_step: None,
             on_move: None,
             document: None,
+            scroll: None,
+            entry: None,
+            managed: None,
         }
     }
 
@@ -215,6 +234,27 @@ impl NoteEditor {
         self.links.from = self.document;
         self
     }
+
+    /// The note sits in the caller's scroll column (a reader's pane) instead of filling its
+    /// own: the caret comes into that column's view, PageUp and PageDown scroll it, and a
+    /// typed jump to a heading scrolls it.
+    pub fn scroll_in(mut self, scroll: &ScrollHandle) -> Self {
+        self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// The entry the note is: a pressed dice number's roll names it.
+    pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
+        self.entry = Some(name.into());
+        self
+    }
+
+    /// The blocks the caller manages (`Markdown::managed`): each is one segment, which the
+    /// caret opens whole, and one muted line while it is drawn.
+    pub fn managed(mut self, managed: splat_content_ui::note_editor::Managed) -> Self {
+        self.managed = Some(managed);
+        self
+    }
 }
 
 impl RenderOnce for NoteEditor {
@@ -225,12 +265,14 @@ impl RenderOnce for NoteEditor {
                 NoteState::new(SharedString::default(), None, window, cx)
             }),
         };
-        let callbacks = (
-            self.on_edit.clone(),
-            self.on_step.clone(),
-            self.on_move.clone(),
-        );
-        let links = self.links.clone();
+        let given = Given {
+            links: self.links.clone(),
+            on_edit: self.on_edit.clone(),
+            on_step: self.on_step.clone(),
+            on_move: self.on_move.clone(),
+            scroll: self.scroll.clone(),
+            managed: self.managed,
+        };
         let snapshot = self.snapshot.clone();
         let moves::Frame {
             input,
@@ -246,9 +288,7 @@ impl RenderOnce for NoteEditor {
             probe,
             reveal,
             watching,
-        } = state.update(cx, |state, cx| {
-            state.frame(&snapshot, links, callbacks, window, cx)
-        });
+        } = state.update(cx, |state, cx| state.frame(&snapshot, given, window, cx));
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();
         let area = seat.as_ref().map(|_| {
@@ -317,14 +357,18 @@ impl RenderOnce for NoteEditor {
                 seat,
                 area,
                 &self.links,
-                self.document,
+                (self.document, self.entry.clone(), self.managed),
                 (&state, &probe, &scroll),
             )
         };
+        // In the caller's page (`scroll_in`) the note is part of the page: no box, no fill, its
+        // words at the page's text edge, and no room below its last block.
+        let in_page = self.scroll.is_some() && !self.fill;
         // The room below the last block: a press puts the caret at the note's end.
         let below = {
             let state = state.clone();
-            div().flex_1().min_h(Type::Prose.line()).on_mouse_down(
+            let room = if in_page { px(0.0) } else { Type::Prose.line() };
+            div().flex_1().min_h(room).on_mouse_down(
                 gpui::MouseButton::Left,
                 move |event, window, cx| {
                     state.update(cx, |state, cx| {
@@ -333,9 +377,14 @@ impl RenderOnce for NoteEditor {
                 },
             )
         };
-        // At least as tall as the column was last laid out, so the room below the last block
-        // takes a press.
-        let room = scroll.bounds().size.height;
+        // Filling its column, at least as tall as the column was last laid out, so the room
+        // below the last block takes a press. In the caller's column (`scroll_in`) the column
+        // holds more than the note: the note is as tall as its words and one line below them.
+        let room = if self.fill {
+            scroll.bounds().size.height
+        } else {
+            px(0.0)
+        };
         let column = div()
             .min_h(room)
             .flex()
@@ -412,14 +461,18 @@ impl RenderOnce for NoteEditor {
         };
         // The frame is a Tab stop at rest; once open, Tab goes to the text area and the drawn
         // links in their order, not back through the frame.
-        let mut frame = field::frame(focused, Type::Prose.line())
-            .key_context("NoteEditor")
-            .track_focus(&focus.clone().tab_stop(at_rest))
-            .items_start()
-            .w_full()
-            .ty(Type::Prose)
-            .text_color(colors().text)
-            .child(column);
+        let mut frame = if in_page {
+            page_frame(focused)
+        } else {
+            field::frame(focused, Type::Prose.line())
+        }
+        .key_context("NoteEditor")
+        .track_focus(&focus.clone().tab_stop(at_rest))
+        .items_start()
+        .w_full()
+        .ty(Type::Prose)
+        .text_color(colors().text)
+        .child(column);
         if self.fill {
             frame = frame.h_full();
         }
@@ -436,6 +489,30 @@ impl RenderOnce for NoteEditor {
     }
 }
 
+/// The frame of a note that is part of the caller's page: nothing at rest, so its words keep the
+/// page's text edge; with the keyboard, a focus ring around the words that takes no room.
+fn page_frame(focused: bool) -> Div {
+    use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, XS};
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .min_h(Type::Prose.line())
+        .when(focused, |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top(-XS)
+                    .bottom(-XS)
+                    .left(-XS)
+                    .right(-XS)
+                    .rounded(RADIUS_CONTROL)
+                    .border(FOCUS_WIDTH)
+                    .border_color(colors().focus),
+            )
+        })
+}
+
 /// The note drawn as one document from the window's start (`start`): the Reader in written
 /// spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
 /// whole note, so every byte here is a byte of the note. A press on a drawn word opens it there;
@@ -447,7 +524,11 @@ fn document(
     seat: Option<Range<usize>>,
     area: Option<AnyElement>,
     links: &Links,
-    from: Option<uuid::Uuid>,
+    (from, entry, managed): (
+        Option<uuid::Uuid>,
+        Option<SharedString>,
+        Option<splat_content_ui::note_editor::Managed>,
+    ),
     (state, probe, scroll): (&Entity<NoteState>, &SourceProbe, &ScrollHandle),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
@@ -470,6 +551,12 @@ fn document(
                 state.input(moves::Input::Task(at), window, cx)
             });
         });
+    if let Some(entry) = entry {
+        reader = reader.entry(entry);
+    }
+    if let Some(managed) = managed {
+        reader = reader.managed(managed);
+    }
     // A note link goes to the caller by the note it names (the Reader's typed routing); every
     // other link keeps the Reader's own.
     if let Some(on_note) = links.on_note.clone() {

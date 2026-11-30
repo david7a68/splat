@@ -1449,6 +1449,10 @@ impl Library {
     }
 
     /// The copy's Undo (`DependencyUndo`): the link goes back and the copy goes.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a Library note, not a world note"
+    )]
     fn undo_dependency(&mut self, at: usize) -> Result<(), String> {
         let Some(DependencyUndo {
             root,
@@ -2168,7 +2172,15 @@ impl Library {
             ReaderAct::Make => {
                 if let (Owner::Campaign(campaign), Some(entry)) = (&note.owner, &note.entry) {
                     let campaign = campaign.clone();
-                    match crate::world::make_npc_note(&campaign, entry) {
+                    let Some(texts) = self.world_texts.clone() else {
+                        self.error = Some(
+                            "World is not ready yet. Nothing was made. Try again."
+                                .to_owned()
+                                .into(),
+                        );
+                        return;
+                    };
+                    match crate::world::make_npc_note(&texts, &campaign, entry) {
                         Ok(id) => {
                             self.stale = true;
                             self.content_changed = Some(campaign.path.clone());
@@ -2847,6 +2859,10 @@ impl Library {
     }
 
     /// Create entry (`new_entry`'s create).
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a Library note, not a world note"
+    )]
     pub fn create_entry(&mut self, campaigns: &Campaigns) {
         if self.dirty() || self.new_name.trim().is_empty() || self.loaded.is_none() {
             return;

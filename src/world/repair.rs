@@ -11,7 +11,6 @@ use crate::{
             UndoStep, Verb,
         },
     },
-    library::write_note,
     persistence::Campaign,
 };
 use uuid::Uuid;
@@ -299,6 +298,7 @@ impl Repair {
     /// Overwrite saved. `refused`: Save's own check refuses the draft.
     fn choose(
         &mut self,
+        texts: &super::texts::Texts,
         campaign: &Campaign,
         choice: design::DiskConflictChoice,
         disk: String,
@@ -325,19 +325,21 @@ impl Repair {
                 self.undos.owner_changed(&self.owner());
                 false
             }
-            design::DiskConflictChoice::Overwrite => self.save(campaign),
+            design::DiskConflictChoice::Overwrite => self.save(texts, campaign),
         }
     }
 
-    fn save(&mut self, campaign: &Campaign) -> bool {
+    fn save(&mut self, texts: &super::texts::Texts, campaign: &Campaign) -> bool {
         let result = match refusal(campaign, &self.path, &self.draft) {
             (Some(reason), _) => Err(reason),
-            (None, _) => write_note(
-                &campaign.path,
-                &self.path,
-                Some(&self.baseline),
-                &self.draft,
-            ),
+            // The one World write: a file Splat cannot read has no identity to bind to.
+            (None, _) => texts.write(campaign, &self.path, None, |now| {
+                if now == self.baseline.as_str() {
+                    Ok(self.draft.as_str().to_owned())
+                } else {
+                    Err(crate::library::NOTE_CHANGED.as_str().into())
+                }
+            }),
         };
         match result {
             Ok(_) => {
@@ -414,9 +416,9 @@ impl Repair {
     }
 
     /// `Save repaired note`. True when it saved.
-    pub fn press_save(&mut self, campaign: &Campaign) -> bool {
+    pub fn press_save(&mut self, texts: &super::texts::Texts, campaign: &Campaign) -> bool {
         let (problem, _) = refusal(campaign, &self.path, &self.draft);
-        problem.is_none() && self.dirty() && self.save(campaign)
+        problem.is_none() && self.dirty() && self.save(texts, campaign)
     }
 
     /// `Discard`: the draft goes back to the file, with its Undo.
@@ -432,6 +434,7 @@ impl Repair {
     /// The choice after the file changed under the draft. True when an Overwrite saved.
     pub fn press_choice(
         &mut self,
+        texts: &super::texts::Texts,
         campaign: &Campaign,
         choice: design::DiskConflictChoice,
     ) -> bool {
@@ -439,7 +442,7 @@ impl Repair {
             return false;
         };
         let (problem, _) = refusal(campaign, &self.path, &self.draft);
-        self.choose(campaign, choice, disk, problem.is_some())
+        self.choose(texts, campaign, choice, disk, problem.is_some())
     }
 
     /// A footer press: the Undo of Discard or Reload, by its ticket.
@@ -544,7 +547,10 @@ mod tests {
             let mut repair = Repair::open(&campaign, "Broken.md").unwrap();
             repair.draft.push_str("\nMy unsent text.\n");
             let draft = repair.draft.as_str().to_owned();
-            assert!(!repair.save(&campaign), "{value}");
+            assert!(
+                !repair.save(&crate::world::texts::Texts::new(), &campaign),
+                "{value}"
+            );
             assert_eq!(repair.draft.as_str(), draft);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
@@ -625,7 +631,10 @@ mod tests {
                     && !words.contains("Unsaved"),
                 "review-refused-state-{attempt}\n{words}"
             );
-            assert!(!repair.save(&campaign), "review-refused-save-{attempt}");
+            assert!(
+                !repair.save(&crate::world::texts::Texts::new(), &campaign),
+                "review-refused-save-{attempt}"
+            );
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
                 before,
@@ -641,15 +650,19 @@ mod tests {
         // place of `Unsaved` until the draft changes. The expected reason is the one the write
         // gives, which refuses before it writes anything.
         let failed_save = |repair: &mut Repair, case: &str| {
-            let expected =
-                crate::library::write_note(&campaign.path, "Broken.md", Some(before), &draft)
-                    .unwrap_err();
+            // The repair writes through the one World write (`texts::Texts::write`).
+            let expected = crate::world::texts::Texts::new()
+                .write(&campaign, "Broken.md", None, |_| Ok(draft.clone()))
+                .unwrap_err();
             let (_, words) = painted(repair, &campaign, false);
             assert!(
                 words.contains("Unsaved") && !words.contains("Not saved"),
                 "recheck-{case}-before\n{words}"
             );
-            assert!(!repair.save(&campaign), "recheck-{case}-save");
+            assert!(
+                !repair.save(&crate::world::texts::Texts::new(), &campaign),
+                "recheck-{case}-save"
+            );
             let (primary, words) = painted(repair, &campaign, false);
             assert!(!primary, "recheck-{case}-primary");
             assert!(
@@ -728,7 +741,13 @@ mod tests {
             .disk
             .clone()
             .expect("the outside write shows the disk choices");
-        assert!(!repair.choose(&campaign, design::DiskConflictChoice::Reload, disk, false));
+        assert!(!repair.choose(
+            &crate::world::texts::Texts::new(),
+            &campaign,
+            design::DiskConflictChoice::Reload,
+            disk,
+            false
+        ));
         assert_eq!(repair.draft.as_str(), draft);
         let (_, words) = painted(&mut repair, &campaign, false);
         assert!(
@@ -756,12 +775,15 @@ mod tests {
                 && words.contains("Use a relative note path within the package."),
             "recheck-path\n{words}"
         );
-        assert!(!outside.save(&campaign), "recheck-path-save");
+        assert!(
+            !outside.save(&crate::world::texts::Texts::new(), &campaign),
+            "recheck-path-save"
+        );
         assert!(
             !temp.path().parent().unwrap().join("Outside.md").exists(),
             "recheck-path-bytes"
         );
-        assert!(repair.save(&campaign));
+        assert!(repair.save(&crate::world::texts::Texts::new(), &campaign));
         assert!(!repair.dirty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), draft);
         // The lookalike: a readable unchanged draft says `No changes`, not Invalid.
