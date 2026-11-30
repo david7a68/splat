@@ -175,11 +175,13 @@ gpui::actions!(
 );
 
 /// The Markdown keys' bindings, in any text area; only Markdown source acts on them (the note
-/// editor's key table, and `keys` here for a plain source field).
-pub(crate) fn bindings() -> [gpui::KeyBinding; 2] {
+/// editor's key table, and `keys` here for a plain source field). And Ctrl+Shift+Z, Redo in any
+/// text area, as Ctrl+Y is.
+pub(crate) fn bindings() -> [gpui::KeyBinding; 3] {
     [
         gpui::KeyBinding::new("ctrl-b", ToggleStrong, Some("Input")),
         gpui::KeyBinding::new("ctrl-i", ToggleEmphasis, Some("Input")),
+        gpui::KeyBinding::new("ctrl-shift-z", library::Redo, Some("Input")),
     ]
 }
 

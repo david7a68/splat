@@ -5,15 +5,22 @@
 //! (`NoteModel::markdown_key`) and the plain Markdown source field call the same function, so the
 //! two editors cannot disagree.
 //!
-//! The Reader's parse decides, never a text pattern (`Reading`): which list item or quote holds
-//! the caret, its parent item, and whether the caret is in code, HTML, a table or a comment. A key
-//! acts only where the Reader agrees with its result: Enter where the list gets one more item (an
-//! empty item: one fewer, or it moves out one level) and no block before the caret's line changes
-//! kind; a mark key where the same key on its result gives back the words.
+//! The parse decides, never a text pattern (`Reading`): which list item or quote holds the
+//! caret, its parent item, and whether the caret is in code, HTML, a table or a comment. The one
+//! claim: **a key changes the Reader's outline by the delta it declares and by nothing else, or it
+//! does not act.** The outline is every block, link, image, code span, inline HTML, hard break,
+//! task box and link definition, with the words and their emphasis (`Reading`); each rule states
+//! its delta as a value (`Delta`), and `unchanged_but` compares the outlines before and after.
 use super::history::{Edit, Joining};
 use super::{READER_OPTIONS, Selection, floor_boundary};
-use pulldown_cmark::{Event, Parser, TagEnd};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use std::collections::HashMap;
 use std::ops::Range;
+
+/// The outline's parse: the Reader's options, and `[[links]]` read as links where they stand.
+/// The Reader rewrites them into links with the campaign's index before its own parse; this
+/// option reads them in the same places and changes no block (a test holds it).
+pub const OUTLINE_OPTIONS: Options = READER_OPTIONS.union(Options::ENABLE_WIKILINKS);
 
 /// A key that rewrites the Markdown around the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,11 +62,23 @@ pub fn markdown_key(
 /// A rule's result: the bytes `range` become the text, and the selection after it.
 type Rewrite = (Range<usize>, String, Range<usize>);
 
-/// A block's kind as the Reader reads it (with a heading's level and a list's numbering).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What an element of the outline is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Kind {
+    /// A block (with a heading's level and a list's numbering), a table's part, a link or an
+    /// image.
     Tag(TagEnd),
     Rule,
+    /// A code span.
+    Code,
+    /// Inline HTML or a comment.
+    Html,
+    /// A hard line break.
+    Break,
+    /// A task box, done or not.
+    Task(bool),
+    /// A link reference definition.
+    Definition,
 }
 
 const ITEM: Kind = Kind::Tag(TagEnd::Item);
@@ -84,8 +103,9 @@ impl Kind {
     }
 }
 
-/// The block-level tags (the parse's inline tags and a table's rows are inside these).
-const fn block_tag(end: TagEnd) -> bool {
+/// The tags the outline holds as elements; emphasis, strong and strikethrough are the words'
+/// style (`Run`).
+const fn element_tag(end: TagEnd) -> bool {
     matches!(
         end,
         TagEnd::Paragraph
@@ -96,55 +116,174 @@ const fn block_tag(end: TagEnd) -> bool {
             | TagEnd::List(_)
             | TagEnd::Item
             | TagEnd::Table
+            | TagEnd::TableHead
+            | TagEnd::TableRow
+            | TagEnd::TableCell
+            | TagEnd::Link
+            | TagEnd::Image
     )
 }
 
-/// One block of the parse.
+/// A word's style, one bit each: emphasis, strong, strikethrough (4), code.
+const EMPHASIS: u8 = 1;
+const STRONG: u8 = 2;
+const CODE: u8 = 8;
+
+/// One element of the outline.
 #[derive(Clone, Debug)]
-struct Block {
-    /// A list item's marker, a quote's `>`, or where the parse starts any other block. (The
+struct Node {
+    /// A list item's marker, a quote's `>`, or where the parse starts any other element. (The
     /// parse's range of an item or a quote can start at the blanks or quote marks before its
     /// marker, or at the line break before those.)
     start: usize,
+    /// After its last byte that is not blank.
     end: usize,
+    /// Where the parse ends it, with the blanks after its words; a block, at least the end of its
+    /// last line.
+    reach: usize,
     kind: Kind,
-    /// The block it is in.
+    /// The element it is in.
     parent: Option<usize>,
+    /// A link's or an image's type and destination; a definition's label and destination.
+    what: Option<String>,
 }
 
-/// The Reader's parse of the words (`READER_OPTIONS`): what every rule here reads.
+/// A word of the outline (blanks are no words): its bytes, its style and the element it is in.
+type Run = (usize, usize, u8, Option<usize>);
+
+/// The Reader's parse of the words (`OUTLINE_OPTIONS`): what every rule here reads, and the
+/// outline a key must change by its delta alone.
 struct Reading<'a> {
     words: &'a str,
-    /// Every block, each before the blocks in it.
-    blocks: Vec<Block>,
-    /// Inline HTML and comments: no rule changes them.
-    inline_html: Vec<Range<usize>>,
-    /// Each task box (`[ ]`, `[x]`).
-    tasks: Vec<Range<usize>>,
+    /// Every element, each before the elements in it.
+    nodes: Vec<Node>,
+    /// Every word, in order.
+    runs: Vec<Run>,
 }
 
 impl<'a> Reading<'a> {
     fn of(words: &'a str) -> Self {
-        let mut blocks: Vec<Block> = Vec::new();
-        let mut inline_html = Vec::new();
-        let mut tasks = Vec::new();
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut runs = Vec::new();
         let mut open: Vec<usize> = Vec::new();
-        for (event, range) in Parser::new_ext(words, READER_OPTIONS).into_offset_iter() {
-            let kind = match event {
-                Event::Start(tag) if block_tag(tag.to_end()) => Kind::Tag(tag.to_end()),
-                Event::End(end) if block_tag(end) => {
-                    open.pop();
+        // How deep in emphasis, strong and strikethrough the parse is.
+        let mut depth = [0_usize; 3];
+        let style = |depth: &[usize; 3]| {
+            (0..3).fold(
+                0,
+                |style, n| if depth[n] > 0 { style | 1 << n } else { style },
+            )
+        };
+        let words_of =
+            |range: Range<usize>, style: u8, parent: Option<usize>, runs: &mut Vec<Run>| {
+                let mut from = None;
+                let last = (range.len(), ' ');
+                for (at, c) in words[range.clone()].char_indices().chain([last]) {
+                    let at = range.start + at;
+                    match (c.is_whitespace(), from) {
+                        (false, None) => from = Some(at),
+                        (true, Some(start)) => {
+                            runs.push((start, at, style, parent));
+                            from = None;
+                        }
+                        _ => {}
+                    }
+                }
+            };
+        let mut parse = Parser::new_ext(words, OUTLINE_OPTIONS).into_offset_iter();
+        // A tight list's item holds its words with no paragraph, a loose one's in a paragraph:
+        // the reading gives a tight item's words a paragraph of their own, so a list reads the
+        // same tight or loose, as the Reader shows its words the same way. The paragraph open
+        // here, and the furthest byte of its words.
+        let mut tight: Option<(usize, usize)> = None;
+        for (event, range) in parse.by_ref() {
+            let inline = match &event {
+                Event::Start(tag) => matches!(
+                    tag.to_end(),
+                    TagEnd::Emphasis
+                        | TagEnd::Strong
+                        | TagEnd::Strikethrough
+                        | TagEnd::Link
+                        | TagEnd::Image
+                ),
+                Event::End(_) | Event::Rule | Event::Html(_) => false,
+                _ => true,
+            };
+            if let Some((paragraph, reach)) = tight
+                && open.last() == Some(&paragraph)
+                && !inline
+                && !matches!(&event, Event::End(end) if !element_tag(*end))
+            {
+                // A block starts, or the item ends: the item's words end here.
+                let start = nodes[paragraph].start;
+                nodes[paragraph].end = start.max(start + words[start..reach].trim_end().len());
+                nodes[paragraph].reach = reach.max(line_end(words, nodes[paragraph].end));
+                open.pop();
+                tight = None;
+            }
+            if inline && tight.is_none() && open.last().is_some_and(|&i| nodes[i].kind == ITEM) {
+                nodes.push(Node {
+                    start: range.start,
+                    end: range.start,
+                    reach: range.start,
+                    kind: PARAGRAPH,
+                    parent: open.last().copied(),
+                    what: None,
+                });
+                open.push(nodes.len() - 1);
+                tight = Some((nodes.len() - 1, range.end));
+            }
+            if let Some((_, reach)) = &mut tight {
+                *reach = (*reach).max(range.end);
+            }
+            let (kind, what) = match event {
+                Event::Start(tag) => {
+                    let end = tag.to_end();
+                    let styled = [TagEnd::Emphasis, TagEnd::Strong, TagEnd::Strikethrough];
+                    if let Some(n) = styled.iter().position(|styled| *styled == end) {
+                        depth[n] += 1;
+                        continue;
+                    }
+                    if !element_tag(end) {
+                        continue;
+                    }
+                    let what = match tag {
+                        Tag::Link {
+                            link_type,
+                            dest_url,
+                            ..
+                        }
+                        | Tag::Image {
+                            link_type,
+                            dest_url,
+                            ..
+                        } => Some(format!("{link_type:?} {dest_url}")),
+                        _ => None,
+                    };
+                    (Kind::Tag(end), what)
+                }
+                Event::End(end) => {
+                    let styled = [TagEnd::Emphasis, TagEnd::Strong, TagEnd::Strikethrough];
+                    if let Some(n) = styled.iter().position(|styled| *styled == end) {
+                        depth[n] = depth[n].saturating_sub(1);
+                    } else if element_tag(end) {
+                        open.pop();
+                    }
                     continue;
                 }
-                Event::Rule => Kind::Rule,
-                Event::InlineHtml(_) => {
-                    inline_html.push(range);
+                Event::Text(_) => {
+                    words_of(range, style(&depth), open.last().copied(), &mut runs);
                     continue;
                 }
-                Event::TaskListMarker(_) => {
-                    tasks.push(range);
-                    continue;
+                Event::Code(_) => {
+                    let parent = open.last().copied();
+                    words_of(range.clone(), style(&depth) | CODE, parent, &mut runs);
+                    (Kind::Code, None)
                 }
+                Event::Rule => (Kind::Rule, None),
+                Event::InlineHtml(_) => (Kind::Html, None),
+                Event::HardBreak => (Kind::Break, None),
+                Event::TaskListMarker(done) => (Kind::Task(done), None),
                 _ => continue,
             };
             let skip: &[u8] = if kind == ITEM {
@@ -159,74 +298,85 @@ impl<'a> Reading<'a> {
                     .iter()
                     .take_while(|byte| skip.contains(byte))
                     .count();
-            blocks.push(Block {
+            // An element ends at its last byte that is not blank: the blank lines after it are
+            // the parse's to give to it or to the next one.
+            let end = start.max(range.start + words[range.clone()].trim_end().len());
+            // A block reaches to the end of its last line (the blanks there are its).
+            let inline = matches!(
+                kind,
+                Kind::Tag(TagEnd::Link | TagEnd::Image) | Kind::Code | Kind::Html | Kind::Break
+            ) || matches!(kind, Kind::Task(_));
+            let reach = if inline {
+                range.end
+            } else {
+                range.end.max(line_end(words, end))
+            };
+            nodes.push(Node {
                 start,
-                end: range.end,
+                end,
+                reach,
                 kind,
                 parent: open.last().copied(),
+                what,
             });
-            if kind != Kind::Rule {
-                open.push(blocks.len() - 1);
+            if matches!(kind, Kind::Tag(_)) {
+                open.push(nodes.len() - 1);
             }
         }
-        Self {
-            words,
-            blocks,
-            inline_html,
-            tasks,
+        for (label, definition) in parse.reference_definitions().iter() {
+            nodes.push(Node {
+                start: definition.span.start,
+                end: definition.span.end,
+                reach: definition.span.end,
+                kind: Kind::Definition,
+                parent: None,
+                what: Some(format!("{label} {}", definition.dest)),
+            });
         }
+        Self { words, nodes, runs }
     }
 
     /// Whether bytes `range` touch source no rule may change. A caret is in a code block, an
     /// HTML block or a table where a letter typed there would be: from its first byte to the end
     /// of its last line (a fence not closed yet runs to the end of the words, so its last line is
-    /// the one the DM is typing).
+    /// the one the DM is typing); and inside inline HTML or a comment.
     fn verbatim(&self, range: &Range<usize>) -> bool {
         let words = self.words;
-        let mut blocks = self.blocks.iter().filter(|b| b.kind.verbatim());
+        let mut inline = self.nodes.iter().filter(|n| n.kind == Kind::Html);
+        let mut blocks = self.nodes.iter().filter(|n| n.kind.verbatim());
         if !range.is_empty() {
-            let overlaps = |held: Range<usize>| held.start < range.end && range.start < held.end;
-            return self.inline_html.iter().any(|held| overlaps(held.clone()))
-                || blocks.any(|b| overlaps(b.start..b.end));
+            let overlaps = |n: &Node| n.start < range.end && range.start < n.end;
+            return inline.any(overlaps) || blocks.any(overlaps);
         }
         let at = range.start;
         let line_start = at == 0 || words[..at].ends_with('\n');
-        self.inline_html
-            .iter()
-            .any(|held| held.start < at && at < held.end)
-            || blocks.any(|b| b.start <= at && (at < b.end || (at == b.end && !line_start)))
+        inline.any(|n| n.start < at && at < n.end)
+            || blocks.any(|n| n.start <= at && (at < n.end || (at == n.end && !line_start)))
     }
 
-    /// Whether block `b` holds a part of the line `line`: it starts on the line or before it, and
-    /// goes on past the line's start.
-    const fn holds(b: &Block, line: &Range<usize>) -> bool {
+    /// Whether element `b` holds a part of the line `line`: it starts on the line or before it,
+    /// and goes on past the line's start.
+    const fn holds(b: &Node, line: &Range<usize>) -> bool {
         b.start <= line.end && b.end > line.start
-    }
-
-    /// The innermost block that holds byte `at`.
-    fn deepest(&self, at: usize) -> Option<usize> {
-        self.blocks
-            .iter()
-            .rposition(|b| b.start <= at && at < b.end)
     }
 
     /// The list item or quote that block `i` is in.
     fn container_around(&self, i: usize) -> Option<usize> {
-        let mut at = self.blocks[i].parent;
+        let mut at = self.nodes[i].parent;
         while let Some(parent) = at {
-            if self.blocks[parent].kind.container() {
+            if self.nodes[parent].kind.container() {
                 return Some(parent);
             }
-            at = self.blocks[parent].parent;
+            at = self.nodes[parent].parent;
         }
         None
     }
 
     /// The list item that list item `i` is nested in.
     fn parent_item(&self, i: usize) -> Option<usize> {
-        let list = self.blocks[i].parent?;
-        let parent = self.blocks[list].parent?;
-        (self.blocks[parent].kind == ITEM).then_some(parent)
+        let list = self.nodes[i].parent?;
+        let parent = self.nodes[list].parent?;
+        (self.nodes[parent].kind == ITEM).then_some(parent)
     }
 
     /// The marks of the line that starts at `line`: those of the innermost list item or quote
@@ -234,11 +384,11 @@ impl<'a> Reading<'a> {
     fn line_marks(&self, line: usize, quotes_only: bool) -> Option<(usize, Marks)> {
         let span = line..line_end(self.words, line);
         let mut at = self
-            .blocks
+            .nodes
             .iter()
             .rposition(|b| b.kind.container() && Self::holds(b, &span));
         while let Some(i) = at {
-            let kind = self.blocks[i].kind;
+            let kind = self.nodes[i].kind;
             if (kind.quote() || !quotes_only)
                 && let Some(marks) = self.marks(i, &span)
             {
@@ -252,7 +402,7 @@ impl<'a> Reading<'a> {
     /// The marks of list item or quote `i` on the line `line`: an item's on its first line, a
     /// quote's `>` at its depth on any line that has it.
     fn marks(&self, i: usize, line: &Range<usize>) -> Option<Marks> {
-        let (words, b) = (self.words, &self.blocks[i]);
+        let (words, b) = (self.words, &self.nodes[i]);
         let bytes = words.as_bytes();
         let blanks = |mut at: usize| {
             while at < line.end && blank(bytes[at]) {
@@ -283,9 +433,9 @@ impl<'a> Reading<'a> {
             };
             let gap = blanks(after);
             let task = self
-                .tasks
+                .nodes
                 .iter()
-                .find(|task| task.start == gap)
+                .find(|n| matches!(n.kind, Kind::Task(_)) && n.start == gap)
                 .map(|task| task.start..blanks(task.end));
             return Some(Marks {
                 end: task.as_ref().map_or(gap, |task| task.end),
@@ -304,7 +454,7 @@ impl<'a> Reading<'a> {
             let depth = 1 + std::iter::successors(self.container_around(i), |&at| {
                 self.container_around(at)
             })
-            .filter(|&at| self.blocks[at].kind.quote())
+            .filter(|&at| self.nodes[at].kind.quote())
             .count();
             let mut at = line.start;
             let mut seen = 0;
@@ -328,70 +478,13 @@ impl<'a> Reading<'a> {
         })
     }
 
-    /// The kinds of the blocks that start before byte `line`, in order. A paragraph in a list
-    /// item is the item's (a loose list has one where a tight list has none).
-    fn shape_before(&self, line: usize) -> Vec<(usize, Kind)> {
-        self.blocks
-            .iter()
-            .filter(|b| {
-                b.start < line
-                    && !(b.kind == PARAGRAPH
-                        && b.parent
-                            .is_some_and(|parent| self.blocks[parent].kind == ITEM))
-            })
-            .map(|b| (b.start, b.kind))
-            .collect()
-    }
-
     /// The block here that is block `i` of `before`: the same start and kind (the words before
     /// it are the same in both).
     fn same(&self, before: &Reading, i: usize) -> Option<usize> {
-        let b = &before.blocks[i];
-        self.blocks
+        let b = &before.nodes[i];
+        self.nodes
             .iter()
             .position(|new| new.start == b.start && new.kind == b.kind)
-    }
-
-    /// The items of list `list`.
-    fn items_of(&self, list: usize) -> impl Iterator<Item = &Block> {
-        self.blocks
-            .iter()
-            .filter(move |b| b.parent == Some(list) && b.kind == ITEM)
-    }
-
-    /// Whether list `list` of `before` has exactly one item more here, and one of its items
-    /// starts on the line that starts at `line`.
-    fn list_grew(&self, before: &Reading, list: usize, line: usize) -> bool {
-        self.same(before, list).is_some_and(|new| {
-            self.items_of(new).count() == before.items_of(list).count() + 1
-                && self
-                    .items_of(new)
-                    .any(|item| line_start(self.words, item.start) == line)
-        })
-    }
-
-    fn items(&self) -> usize {
-        self.blocks.iter().filter(|b| b.kind == ITEM).count()
-    }
-
-    /// The line number of each list item on a line after line `line`, with how many lists it
-    /// is in.
-    fn items_after(&self, line: usize) -> Vec<(usize, usize)> {
-        let breaks: Vec<usize> = self.words.match_indices('\n').map(|(at, _)| at).collect();
-        let lists = |mut at: Option<usize>| {
-            let mut lists = 0;
-            while let Some(i) = at {
-                lists += usize::from(matches!(self.blocks[i].kind, Kind::Tag(TagEnd::List(_))));
-                at = self.blocks[i].parent;
-            }
-            lists
-        };
-        self.blocks
-            .iter()
-            .filter(|b| b.kind == ITEM)
-            .map(|b| (breaks.partition_point(|at| *at < b.start), lists(b.parent)))
-            .filter(|(number, _)| *number > line)
-            .collect()
     }
 
     /// Where the words of the line that starts at `line` begin: after its list item's or quote's
@@ -401,7 +494,7 @@ impl<'a> Reading<'a> {
         let at = self
             .line_marks(line, false)
             .map_or(line, |(_, marks)| marks.end);
-        let heading = self.blocks.iter().any(|b| {
+        let heading = self.nodes.iter().any(|b| {
             matches!(b.kind, Kind::Tag(TagEnd::Heading(_))) && (line..=end).contains(&b.start)
         });
         let rest = &self.words.as_bytes()[at..end];
@@ -419,14 +512,6 @@ impl<'a> Reading<'a> {
         } else {
             at
         }
-    }
-
-    /// Whether the parse reads the line that holds byte `at` as a rule.
-    fn rule_on_line(&self, at: usize) -> bool {
-        let line = line_start(self.words, at)..line_end(self.words, at);
-        self.blocks
-            .iter()
-            .any(|b| b.kind == Kind::Rule && Self::holds(b, &line))
     }
 }
 
@@ -493,10 +578,11 @@ const fn or_space(blanks: &str) -> &str {
 /// and the new line starts with the same marks (the next number, an empty task box); on a line
 /// with no words after them, the marks are taken away, or a nested item moves out one level.
 ///
-/// The Reader must agree with the result, else `None` (the native line break): the list that
-/// held the caret's item has one more item, on the new line (an empty item: one item fewer, or
-/// one more in its parent's list, on the caret's line); a quote holds the new line (an empty
-/// quote line: no longer); and every block that starts before the caret's line keeps its kind.
+/// The outline changes by the rule's delta alone (`unchanged_but`), else `None` (the native line
+/// break): going on, one new item on the new line in the caret's item's list, with the words
+/// after the caret in it (a quote: no new element, and the quote holds the new line); on an empty
+/// item, that item goes, or it is one level out, in its parent item's list (an empty quote line:
+/// the quote no longer holds the line).
 fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
     let words = reading.words;
     let start = line_start(words, selection.start);
@@ -508,7 +594,7 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
     if selection.start < marks.end {
         return None;
     }
-    let item = reading.blocks[holder].kind == ITEM;
+    let item = reading.nodes[holder].kind == ITEM;
     let empty = words[marks.end..selection.start].trim().is_empty()
         && words[selection.end..end].trim().is_empty();
     let parent = (empty && item)
@@ -517,7 +603,7 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
     let rewrite: Rewrite = if empty {
         let text = match parent {
             Some(parent) => {
-                let at = reading.blocks[parent].start;
+                let at = reading.nodes[parent].start;
                 let lead = reading
                     .marks(parent, &(line_start(words, at)..line_end(words, at)))?
                     .lead;
@@ -533,62 +619,112 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
         let caret = selection.start + text.len();
         (selection.clone(), text, caret..caret)
     };
-    let mut new = words.to_owned();
-    new.replace_range(rewrite.0.clone(), &rewrite.1);
-    let after = Reading::of(&new);
-    let next_line = selection.start + 1;
-    // One item more, the same or one fewer: no words after the caret become items of their own.
-    let (was, now) = (reading.items(), after.items());
-    let agrees = match (empty, item, parent) {
+    let (range, text) = (&rewrite.0, &rewrite.1);
+    let mut delta = Delta::edit(range.clone(), text.len());
+    // The new item's elements: the item (`New(0)`), and its paragraph (`New(1)`) with its task
+    // box and its words in it, when it has either.
+    let new_item =
+        |delta: &mut Delta, at: usize, list: usize, task: Option<bool>, words: Option<usize>| {
+            delta.new.push((ITEM, at, Parent::Before(list)));
+            let task_at = at + marks.lead.len() - (reading.nodes[holder].start - start);
+            let paragraph = task.map(|_| task_at).or(words);
+            if let Some(paragraph) = paragraph {
+                delta.new.push((PARAGRAPH, paragraph, Parent::New(0)));
+            }
+            if let Some(done) = task {
+                delta.new.push((Kind::Task(done), task_at, Parent::New(1)));
+            }
+        };
+    match (empty, item, parent) {
         (false, true, _) => {
-            now == was + 1 && after.list_grew(reading, reading.blocks[holder].parent?, next_line)
-        }
-        (false, false, _) => {
-            now == was
-                && after.same(reading, holder).is_some_and(|quote| {
-                    Reading::holds(&after.blocks[quote], &(next_line..next_line))
-                })
+            // The selection's own elements go with it; the new item takes the caret's item's
+            // place in its list and the words after the caret, into its paragraph. The words'
+            // paragraph before goes when no word of it is left before the caret.
+            let item_at = range.start + 1 + (reading.nodes[holder].start - start);
+            delta.gone = (reading.nodes.iter().enumerate())
+                .filter(|(_, n)| !range.is_empty() && range.start <= n.start && n.end <= range.end)
+                .map(|(i, _)| i)
+                .collect();
+            let rest = &words[range.end..end];
+            let first = (!rest.trim().is_empty())
+                .then(|| range.start + text.len() + (rest.len() - rest.trim_start().len()));
+            let list = reading.nodes[holder].parent?;
+            new_item(
+                &mut delta,
+                item_at,
+                list,
+                marks.task.as_ref().map(|_| false),
+                first,
+            );
+            let paragraph = reading.nodes.iter().position(|n| {
+                n.kind == PARAGRAPH
+                    && n.parent == Some(holder)
+                    && n.start <= range.end
+                    && range.start <= n.reach
+            });
+            if let Some(paragraph) = paragraph {
+                if reading.nodes[paragraph].start >= range.start {
+                    delta.gone.push(paragraph);
+                }
+                if first.is_some() {
+                    delta.adopt = Some((range.end..end, paragraph, 1));
+                }
+            }
         }
         (true, true, Some(parent)) => {
-            now == was && after.list_grew(reading, reading.blocks[parent].parent?, start)
-        }
-        (true, true, None) => {
-            now + 1 == was
-                && !after
-                    .blocks
+            // The item one level out: a child of its parent item's list, its task box kept.
+            let at = reading.nodes[parent].start;
+            delta.gone = vec![holder];
+            let item_at = start + (at - line_start(words, at));
+            let done = marks.task.as_ref().map(|task| {
+                reading
+                    .nodes
                     .iter()
-                    .any(|b| b.kind == ITEM && line_start(&new, b.start) == start)
+                    .any(|n| n.start == task.start && n.kind == Kind::Task(true))
+            });
+            let list = reading.nodes[parent].parent?;
+            // The task box after the parent's marks: where the item's own marks would put it.
+            let lead = text.len() - marks.task.as_ref().map_or(0, |task| task.len());
+            delta.new.push((ITEM, item_at, Parent::Before(list)));
+            if let Some(done) = done {
+                delta.new.push((PARAGRAPH, start + lead, Parent::New(0)));
+                delta
+                    .new
+                    .push((Kind::Task(done), start + lead, Parent::New(1)));
+            }
         }
-        (true, false, _) => {
-            now == was
-                && after
-                    .same(reading, holder)
-                    .is_none_or(|quote| !Reading::holds(&after.blocks[quote], &(start..start)))
+        (true, true, None) => delta.gone = vec![holder],
+        (_, false, _) => {}
+    }
+    let mut new = words.to_owned();
+    new.replace_range(range.clone(), text);
+    let after = Reading::of(&new);
+    // A quote holds the new line, or, emptied, no longer holds the caret's line.
+    let quote = || after.same(reading, holder).map(|quote| &after.nodes[quote]);
+    let quoted = match (item, empty) {
+        (true, _) => true,
+        (false, false) => {
+            quote().is_some_and(|quote| Reading::holds(quote, &(range.start + 1..range.start + 1)))
         }
+        (false, true) => quote().is_none_or(|quote| !Reading::holds(quote, &(start..start))),
     };
-    // The items below keep their depth: no words after the caret move into the new item.
-    let line = words[..start].matches('\n').count();
-    let added = usize::from(!empty);
-    let below: Vec<_> = (reading.items_after(line).into_iter())
-        .map(|(number, lists)| (number + added, lists))
-        .collect();
-    (agrees
-        && after.items_after(line + added) == below
-        && after.shape_before(start) == reading.shape_before(start))
-    .then_some(rewrite)
+    (quoted && unchanged_but(reading, &after, &delta)).then_some(rewrite)
 }
 
-/// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection in one block (`toggle_marks`). The key acts
-/// only where pressing it again gives back the words (`toggle_marks` on its result), so twice is
-/// always the words before: an edit that would change what a line is (a `*` taken from a line's
-/// start that leaves a list marker, a pair the parse reads as code or a comment) cannot be taken
-/// back so, and is refused.
+/// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection (`toggle_marks`). The key acts only where
+/// the outline changes by its delta alone (`unchanged_but`: the words gain or lose the one
+/// style, and no element changes), and where pressing it again gives back the words
+/// (`toggle_marks` on its result), so twice is always the words before.
 fn toggle(reading: &Reading, selection: Range<usize>, mark: usize) -> Option<Rewrite> {
     let words = reading.words;
-    let (range, text, after) = toggle_marks(reading, selection.clone(), mark)?;
+    let ((range, text, after), delta) = toggle_marks(reading, selection.clone(), mark)?;
     let mut new = words.to_owned();
     new.replace_range(range.clone(), &text);
-    let (back_range, back_text, _) = toggle_marks(&Reading::of(&new), after.clone(), mark)?;
+    let reading_after = Reading::of(&new);
+    if !unchanged_but(reading, &reading_after, &delta) {
+        return None;
+    }
+    let ((back_range, back_text, _), _) = toggle_marks(&reading_after, after.clone(), mark)?;
     let mut back = new.clone();
     back.replace_range(back_range, &back_text);
     if back != words {
@@ -604,7 +740,11 @@ fn on_stars(reading: &Reading, at: usize) -> bool {
 }
 
 /// The marks' edit for `toggle` (`*` runs, see `wrapped`).
-fn toggle_marks(reading: &Reading, selection: Range<usize>, mark: usize) -> Option<Rewrite> {
+fn toggle_marks(
+    reading: &Reading,
+    selection: Range<usize>,
+    mark: usize,
+) -> Option<(Rewrite, Delta)> {
     let words = reading.words;
     if reading.verbatim(&selection) {
         return None;
@@ -612,11 +752,8 @@ fn toggle_marks(reading: &Reading, selection: Range<usize>, mark: usize) -> Opti
     if selection.is_empty() {
         // A line of stars alone is a rule or an empty item to the parse, and the keys' own
         // pairs make such lines (`****` on an empty line): with the caret on those stars, the
-        // key acts on them as anywhere. Elsewhere on a rule it does nothing.
+        // key acts on them as anywhere.
         let stars = on_stars(reading, selection.start);
-        if !stars && reading.rule_on_line(selection.start) {
-            return None;
-        }
         return pair(reading, selection.start, mark, stars);
     }
     // The words the marks go around: no blanks at their ends, and no line's marks.
@@ -647,14 +784,6 @@ fn toggle_marks(reading: &Reading, selection: Range<usize>, mark: usize) -> Opti
         }
     }
     if from >= to {
-        return None;
-    }
-    // The words are in one paragraph, heading or list item's own text, as the parse reads it.
-    let block = reading.deepest(from)?;
-    let kind = reading.blocks[block].kind;
-    if reading.deepest(to - 1) != Some(block)
-        || !(kind == PARAGRAPH || kind == ITEM || matches!(kind, Kind::Tag(TagEnd::Heading(_))))
-    {
         return None;
     }
     // The `*` runs at each end: from the words outward and inward.
@@ -700,7 +829,10 @@ fn toggle_marks(reading: &Reading, selection: Range<usize>, mark: usize) -> Opti
                 p - 2 * mark
             }
         };
-        Some((a - mark..b + mark, inner.to_owned(), ends(&map)))
+        let mut delta = Delta::edit(a - mark..b + mark, inner.len());
+        delta.kept = Some((a..b, a - mark));
+        delta.style = Some((a..b, style_of(mark), false));
+        Some(((a - mark..b + mark, inner.to_owned(), ends(&map)), delta))
     } else {
         // The marks go next to the words; a selection end at the words stays with them.
         let map = |p: usize| {
@@ -713,8 +845,16 @@ fn toggle_marks(reading: &Reading, selection: Range<usize>, mark: usize) -> Opti
             }
         };
         let marks = "*".repeat(mark);
-        Some((a..b, format!("{marks}{inner}{marks}"), ends(&map)))
+        let mut delta = Delta::edit(a..b, inner.len() + 2 * mark);
+        delta.kept = Some((a..b, a + mark));
+        delta.style = Some((a..b, style_of(mark), true));
+        Some(((a..b, format!("{marks}{inner}{marks}"), ends(&map)), delta))
     }
+}
+
+/// The style a mark key's marks give: emphasis for one star, strong for two.
+const fn style_of(mark: usize) -> u8 {
+    if mark == 1 { EMPHASIS } else { STRONG }
 }
 
 /// Whether a run of `run` stars on each side holds `mark` (one star for emphasis, two for
@@ -741,7 +881,7 @@ fn star_line(reading: &Reading, at: usize) -> bool {
 /// Ctrl+B or Ctrl+I with no selection: a pair of marks with the caret between them; with the
 /// caret between an empty pair, the pair goes. Not inside a line's marks, except with the caret
 /// on a line of stars alone (`stars`, see `toggle`).
-fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<Rewrite> {
+fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<(Rewrite, Delta)> {
     let words = reading.words;
     if !stars && at < reading.words_start(line_start(words, at)) {
         return None;
@@ -754,13 +894,379 @@ fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<Rewrit
     while star(after) {
         after += 1;
     }
+    // The pair is no element of the parse: its own bytes, and a rule or a paragraph of stars
+    // alone that they make on their line, are the rule's own (`Own`).
     if wrapped((at - before).min(after - at), mark) {
         let caret = at - mark;
-        Some((at - mark..at + mark, String::new(), caret..caret))
+        let mut delta = Delta::edit(at - mark..at + mark, 0);
+        delta.own = Some(Own::Before(at - mark..at + mark));
+        Some(((at - mark..at + mark, String::new(), caret..caret), delta))
     } else {
         let caret = at + mark;
-        Some((at..at, "*".repeat(2 * mark), caret..caret))
+        let mut delta = Delta::edit(at..at, 2 * mark);
+        delta.own = Some(Own::After(at..at + 2 * mark));
+        Some(((at..at, "*".repeat(2 * mark), caret..caret), delta))
     }
+}
+
+/// Where an element a rule makes sits: in an element of the words before, or in one the rule
+/// makes (its place in `Delta::new`).
+#[derive(Clone, Copy, Debug)]
+enum Parent {
+    Before(usize),
+    New(usize),
+}
+
+/// A pair's own bytes (`pair`), in the words after it is put in or before it is taken away: they
+/// and a rule or a paragraph of stars alone that they make on their line are not compared.
+#[derive(Clone, Debug)]
+enum Own {
+    After(Range<usize>),
+    Before(Range<usize>),
+}
+
+/// The change a rule declares in the outline, as a value: nothing else may change.
+#[derive(Clone, Debug, Default)]
+struct Delta {
+    /// The edit: these bytes of the words before become `len` bytes.
+    range: Range<usize>,
+    len: usize,
+    /// Bytes of `range` that stay, and where they start after the edit (a mark key's words).
+    kept: Option<(Range<usize>, usize)>,
+    /// Elements the rule takes away, with the elements in them.
+    gone: Vec<usize>,
+    /// Elements the rule makes: their kind, start after the edit and parent.
+    new: Vec<(Kind, usize, Parent)>,
+    /// The elements before that start in these bytes and sit in element `.1` move into the new
+    /// element `.2` (the words after the caret, into the new item).
+    adopt: Option<(Range<usize>, usize, usize)>,
+    /// The words in these bytes before gain (`true`) or lose this style.
+    style: Option<(Range<usize>, u8, bool)>,
+    own: Option<Own>,
+}
+
+impl Delta {
+    fn edit(range: Range<usize>, len: usize) -> Self {
+        Self {
+            range,
+            len,
+            ..Self::default()
+        }
+    }
+
+    /// Where byte `at` of the words before is after the edit, as an element's start or (`end`)
+    /// its end; `None` inside the edited bytes that do not stay. A block that starts where the
+    /// edit does stays there (marks go inside it); a word or an inline element moves with them.
+    fn place(&self, at: usize, end: bool, block: bool) -> Option<usize> {
+        let range = &self.range;
+        if block && !end && at == range.start {
+            return Some(at);
+        }
+        if let Some((kept, to)) = &self.kept {
+            let inside = if end {
+                kept.start < at && at <= kept.end
+            } else {
+                kept.start <= at && at < kept.end
+            };
+            if inside {
+                return Some(at - kept.start + to);
+            }
+        }
+        if at < range.start || (end && at == range.start) {
+            Some(at)
+        } else if at >= range.end {
+            Some(at + self.len - range.len())
+        } else {
+            None
+        }
+    }
+}
+
+/// The element node `i` is in.
+fn parent_of(reading: &Reading, i: usize) -> Option<usize> {
+    reading.nodes[i].parent
+}
+
+/// Whether node `i` is a pair's own: a rule or a paragraph on the pair's line that holds stars
+/// alone.
+fn own(reading: &Reading, i: usize, pair: &Range<usize>) -> bool {
+    let (words, node) = (reading.words, &reading.nodes[i]);
+    let line = line_start(words, pair.start)..line_end(words, pair.start);
+    let rest = words.get(node.start..line.end).unwrap_or_default().trim();
+    (node.kind == Kind::Rule || node.kind == PARAGRAPH)
+        && line.start <= node.start
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b == b'*' || blank(b))
+}
+
+/// One element as `unchanged_but` compares it: start, end (`None` where the rule may move it),
+/// kind, destination, and its parent's start and kind.
+type Entry = (
+    usize,
+    Option<usize>,
+    Kind,
+    Option<String>,
+    Option<(usize, Kind)>,
+);
+
+/// The entries of an outline: each element with its place (`None`: not compared; a list's place
+/// is its first item's), and the elements the rule makes.
+fn entries(
+    reading: &Reading,
+    place: &dyn Fn(usize) -> Option<(usize, Option<usize>)>,
+    parent: &dyn Fn(usize) -> Option<Parent>,
+    new: &[(Kind, usize, Parent)],
+) -> (Vec<Entry>, Vec<Option<usize>>) {
+    let nodes = &reading.nodes;
+    let mut starts: Vec<Option<usize>> = (0..nodes.len())
+        .map(|i| {
+            let list = matches!(nodes[i].kind, Kind::Tag(TagEnd::List(_)));
+            (!list).then(|| place(i).map(|(start, _)| start)).flatten()
+        })
+        .collect();
+    // A list starts where its first item does, so it is the same list when its first item goes.
+    for (i, node) in nodes.iter().enumerate() {
+        if node.kind == ITEM
+            && let (Some(start), Some(Parent::Before(list))) = (starts[i], parent(i))
+        {
+            starts[list] = Some(starts[list].map_or(start, |first: usize| first.min(start)));
+        }
+    }
+    for (kind, start, at) in new {
+        if *kind == ITEM
+            && let Parent::Before(list) = at
+        {
+            starts[*list] = Some(starts[*list].map_or(*start, |first: usize| first.min(*start)));
+        }
+    }
+    let key = |at: Parent| match at {
+        Parent::Before(i) => starts[i].map(|start| (start, nodes[i].kind)),
+        Parent::New(k) => Some((new[k].1, new[k].0)),
+    };
+    let mut entries: Vec<Entry> = (0..nodes.len())
+        .filter_map(|i| {
+            let start = starts[i]?;
+            let end = place(i).map_or(Some(nodes[i].end), |(_, end)| end);
+            let parent = parent(i).and_then(key);
+            Some((start, end, nodes[i].kind, nodes[i].what.clone(), parent))
+        })
+        .collect();
+    entries.extend(
+        new.iter()
+            .map(|(kind, start, at)| (*start, None, *kind, None, key(*at))),
+    );
+    (entries, starts)
+}
+
+/// An element's key in an outline (its start there, and its kind): what an entry or a word
+/// names as its parent.
+fn key_of(
+    reading: &Reading,
+    starts: &[Option<usize>],
+    new: &[(Kind, usize, Parent)],
+    at: Parent,
+) -> Option<(usize, Kind)> {
+    match at {
+        Parent::Before(i) => starts[i].map(|start| (start, reading.nodes[i].kind)),
+        Parent::New(k) => Some((new[k].1, new[k].0)),
+    }
+}
+
+/// The one comparison: whether the outline `after` is the outline `before` changed by `delta`
+/// and by nothing else. Every element keeps its kind, destination and parent and moves with the
+/// edit; its end moves only when the edit is in it or at its end. Every word keeps its style,
+/// but for the delta's.
+fn unchanged_but(before: &Reading, after: &Reading, delta: &Delta) -> bool {
+    let range = &delta.range;
+    // An element the rule moves into a new one (`Delta::adopt`).
+    let adopted = |i: usize| {
+        delta.adopt.as_ref().is_some_and(|(bytes, from, _)| {
+            bytes.contains(&before.nodes[i].start) && before.nodes[i].parent == Some(*from)
+        })
+    };
+    let gone = |mut at: Option<usize>| {
+        while let Some(i) = at {
+            if delta.gone.contains(&i) {
+                return true;
+            }
+            if adopted(i) {
+                return false;
+            }
+            at = before.nodes[i].parent;
+        }
+        false
+    };
+    // A line of stars alone that the pair makes from a blank line, or leaves blank, is its own.
+    let own_before =
+        |i: usize| matches!(&delta.own, Some(Own::Before(pair)) if own(before, i, pair));
+    let own_after = |i: usize| matches!(&delta.own, Some(Own::After(pair)) if own(after, i, pair));
+    // Each element before that stays: where it is after the edit. One that starts in the edited
+    // bytes and is not the delta's cannot be placed: the rule does not act.
+    let place_before = |i: usize| {
+        let node = &before.nodes[i];
+        if gone(Some(i)) || own_before(i) {
+            return None;
+        }
+        let list = matches!(node.kind, Kind::Tag(TagEnd::List(_)));
+        let block = !matches!(
+            node.kind,
+            Kind::Tag(TagEnd::Link | TagEnd::Image) | Kind::Code | Kind::Html | Kind::Break
+        );
+        let start = if list {
+            Some(node.start)
+        } else {
+            delta.place(node.start, false, block)
+        };
+        // A list is where its items are: its ends are theirs.
+        let free = list || (node.start <= range.start && node.reach >= range.start);
+        let end = if free {
+            Some(None)
+        } else {
+            delta.place(node.end, true, block).map(Some)
+        };
+        start.zip(end)
+    };
+    if (0..before.nodes.len())
+        .any(|i| !gone(Some(i)) && !own_before(i) && place_before(i).is_none())
+    {
+        return false;
+    }
+    let parent_before = |i: usize| {
+        if let Some((bytes, from, to)) = &delta.adopt
+            && bytes.contains(&before.nodes[i].start)
+            && parent_of(before, i) == Some(*from)
+        {
+            return Some(Parent::New(*to));
+        }
+        parent_of(before, i).map(Parent::Before)
+    };
+    let (mut expected, starts_before) = entries(before, &place_before, &parent_before, &delta.new);
+    let place_after = |i: usize| {
+        let node = &after.nodes[i];
+        let list = matches!(node.kind, Kind::Tag(TagEnd::List(_)));
+        let end = (!list).then_some(node.end);
+        (!own_after(i)).then_some((node.start, end))
+    };
+    let parent_after = |i: usize| parent_of(after, i).map(Parent::Before);
+    let (mut actual, starts_after) = entries(after, &place_after, &parent_after, &[]);
+    // An end the rule may move is not compared.
+    let mut free: HashMap<Entry, usize> = HashMap::new();
+    for entry in expected.iter().filter(|entry| entry.1.is_none()) {
+        *free.entry(entry.clone()).or_default() += 1;
+    }
+    for entry in &mut actual {
+        let mut key = entry.clone();
+        key.1 = None;
+        if let Some(count) = free.get_mut(&key).filter(|count| **count > 0) {
+            *count -= 1;
+            entry.1 = None;
+        }
+    }
+    expected.sort_unstable();
+    actual.sort_unstable();
+    // A word's parent, as the comparison names it: the words after the caret go into the new
+    // item with the elements there (`Delta::adopt`).
+    let word_before = |start: usize, parent: Option<usize>| {
+        let parent = parent?;
+        let at = match &delta.adopt {
+            Some((bytes, from, to)) if bytes.contains(&start) && parent == *from => {
+                Parent::New(*to)
+            }
+            _ => Parent::Before(parent),
+        };
+        key_of(before, &starts_before, &delta.new, at)
+    };
+    let word_after = |_: usize, parent: Option<usize>| {
+        key_of(after, &starts_after, &[], Parent::Before(parent?))
+    };
+    expected == actual && words_but(before, after, delta, &word_before, &word_after)
+}
+
+/// A word as the comparison reads it: its bytes, its style and its parent's key.
+type Word = (usize, usize, u8, Option<(usize, Kind)>);
+
+/// Where a word is: its parent's key in its outline, from the word's start and its parent.
+type WordParent<'a> = dyn Fn(usize, Option<usize>) -> Option<(usize, Kind)> + 'a;
+
+/// Whether every word after is a word before, moved with the edit, with its style but for the
+/// delta's (the words of a mark key gain or lose its style), and no word comes or goes but those
+/// the edit takes away.
+fn words_but(
+    before: &Reading,
+    after: &Reading,
+    delta: &Delta,
+    parent_before: &WordParent,
+    parent_after: &WordParent,
+) -> bool {
+    let range = &delta.range;
+    let mut cuts = vec![range.start, range.end];
+    if let Some((kept, _)) = &delta.kept {
+        cuts.extend([kept.start, kept.end]);
+    }
+    let mut expected = Vec::new();
+    // The words the style goes on or comes off: none is no change the Reader shows (marks on
+    // words it does not show, as in a second definition of one label).
+    let mut styled = 0;
+    for &(start, end, style, parent) in &before.runs {
+        let mut points: Vec<usize> = cuts
+            .iter()
+            .copied()
+            .filter(|cut| start < *cut && *cut < end)
+            .collect();
+        points.sort_unstable();
+        points.dedup();
+        let mut from = start;
+        for to in points.into_iter().chain([end]) {
+            let place = |at, end| delta.place(at, end, false);
+            if from < to
+                && let (Some(a), Some(b)) = (place(from, false), place(to, true))
+            {
+                let style = match &delta.style {
+                    Some((words, flag, on)) if words.start <= from && to <= words.end => {
+                        // Each word gains the style, or loses it: a word that has it already
+                        // (or still would) is no change the Reader shows.
+                        if (style & flag != 0) == *on {
+                            return false;
+                        }
+                        styled += 1;
+                        style ^ flag
+                    }
+                    _ => style,
+                };
+                expected.push((a, b, style, parent_before(from, parent)));
+            }
+            from = to;
+        }
+    }
+    let mut actual = Vec::new();
+    for &(start, end, style, parent) in &after.runs {
+        let parent = parent_after(start, parent);
+        match &delta.own {
+            Some(Own::After(pair)) if start < pair.end && pair.start < end => {
+                if start < pair.start {
+                    actual.push((start, pair.start, style, parent));
+                }
+                if pair.end < end {
+                    actual.push((pair.end, end, style, parent));
+                }
+            }
+            _ => actual.push((start, end, style, parent)),
+        }
+    }
+    (delta.style.is_none() || styled > 0) && merged(expected) == merged(actual)
+}
+
+/// Words in order, the parts of one word with one style as one (the parse can split a word).
+fn merged(mut runs: Vec<Word>) -> Vec<Word> {
+    runs.sort_unstable();
+    let mut out: Vec<Word> = Vec::with_capacity(runs.len());
+    for run in runs {
+        match out.last_mut() {
+            Some(last) if last.1 == run.0 && last.2 == run.2 && last.3 == run.3 => last.1 = run.1,
+            _ => out.push(run),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

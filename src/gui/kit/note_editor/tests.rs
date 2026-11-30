@@ -1551,7 +1551,8 @@ impl Walk {
     }
 }
 
-/// How many steps of each kind the walk compared (`Walk::count`), over all its seeds.
+/// How many steps of each kind the walk compared with the plain editor (`Walk::count`, at the
+/// comparison in `random_walk`), over all its seeds.
 #[derive(Clone, Copy, Debug, Default)]
 struct StepCounts {
     key: usize,
@@ -1568,6 +1569,41 @@ struct StepCounts {
     load: usize,
     list_enter: usize,
     mark_key: usize,
+}
+
+impl std::ops::AddAssign for StepCounts {
+    fn add_assign(&mut self, other: Self) {
+        let Self {
+            key,
+            typed,
+            paste,
+            compose,
+            commit,
+            press,
+            press_end,
+            twice,
+            tab_away,
+            tab_away_composing,
+            own_write,
+            load,
+            list_enter,
+            mark_key,
+        } = other;
+        self.key += key;
+        self.typed += typed;
+        self.paste += paste;
+        self.compose += compose;
+        self.commit += commit;
+        self.press += press;
+        self.press_end += press_end;
+        self.twice += twice;
+        self.tab_away += tab_away;
+        self.tab_away_composing += tab_away_composing;
+        self.own_write += own_write;
+        self.load += load;
+        self.list_enter += list_enter;
+        self.mark_key += mark_key;
+    }
 }
 
 impl StepCounts {
@@ -2216,6 +2252,8 @@ struct WalkCounts {
     rule_v: usize,
     typed_after: usize,
     twice: usize,
+    /// Each kind of step whose result was compared with the plain editor's.
+    kinds: StepCounts,
 }
 
 impl std::ops::AddAssign for WalkCounts {
@@ -2225,6 +2263,7 @@ impl std::ops::AddAssign for WalkCounts {
         self.rule_v += other.rule_v;
         self.typed_after += other.typed_after;
         self.twice += other.twice;
+        self.kinds += other.kinds;
     }
 }
 
@@ -2603,6 +2642,8 @@ fn random_walk(
         if note.is_some() {
             counts.plain += 1;
         }
+        let after_compose = n > 0 && matches!(steps[n - 1], Walk::Compose(_));
+        steps[n].count(&mut counts.kinds, after_compose);
         match steps[n] {
             Walk::Compose(_) => counts.composed += 1,
             Walk::Twice(..) => counts.twice += 1,
@@ -2621,7 +2662,6 @@ fn walk_seeds(
     vertical: bool,
 ) {
     let mut counts = WalkCounts::default();
-    let mut kinds = StepCounts::default();
     let mut walks = 0;
     let failed: Vec<String> = seeds
         .filter_map(|seed| {
@@ -2631,23 +2671,19 @@ fn walk_seeds(
             match random_walk(pair, shell, words, seed, &steps) {
                 Ok(walked) => {
                     counts += walked;
-                    for (n, step) in steps.iter().enumerate() {
-                        let after_compose = n > 0 && matches!(steps[n - 1], Walk::Compose(_));
-                        step.count(&mut kinds, after_compose);
-                    }
                     None
                 }
                 Err(fault) => Some(fault),
             }
         })
         .collect();
-    eprintln!("walk of {walks} seeds compared: {counts:?}, {kinds:?}");
+    eprintln!("walk of {walks} seeds compared: {counts:?}");
     assert!(
         failed.is_empty(),
         "the note editor and the plain editor agree on every seed:\n{}",
         failed.join("\n")
     );
-    let short = kinds.short(vertical);
+    let short = counts.kinds.short(vertical);
     assert!(
         short.is_empty(),
         "each kind of step ran at least its floor: {short:#?}"
@@ -3069,7 +3105,7 @@ fn undo_goes_back_across_blocks() {
         shell.press("ctrl-z");
         assert_eq!(
             pair.state(&mut shell, which),
-            (strong, count + 2..count + 7, true),
+            (strong.clone(), count + 2..count + 7, true),
             "{which:?}: one Ctrl+Z takes back the emphasis"
         );
         shell.press("ctrl-z");
@@ -3077,6 +3113,12 @@ fn undo_goes_back_across_blocks() {
             pair.state(&mut shell, which),
             (words.to_owned(), count..count + 5, true),
             "{which:?}: one Ctrl+Z takes back the strong marks"
+        );
+        shell.press("ctrl-shift-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (strong.clone(), count + 2..count + 7, true),
+            "{which:?}: Ctrl+Shift+Z gives the strong marks back"
         );
         // The keys act where the Reader agrees (`markdown_keys` holds the full table): a tab
         // indented list goes on; Enter in a fence not closed yet, or where an empty item would

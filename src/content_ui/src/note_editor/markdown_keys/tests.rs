@@ -238,7 +238,8 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         ("- [x] done‸", Some("- [x] done\n- [ ] ‸")),
         ("- [X] do‸ne", Some("- [X] do\n- [ ] ‸ne")),
         ("> quote‸", Some("> quote\n> ‸")),
-        ("> a‸\n> b", Some("> a\n> ‸\n> b")),
+        // A new quote line in a paragraph would split it in two: the native break.
+        ("> a‸\n> b", None),
         ("> # Title‸", Some("> # Title\n> ‸")),
         ("> - [ ] task‸", Some("> - [ ] task\n> - [ ] ‸")),
         ("> > deep‸", Some("> > deep\n> > ‸")),
@@ -312,14 +313,77 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         ("<div>\n- one‸\n</div>", None),
         ("<!-- - one‸ -->", None),
         ("- a <!-- ‸ --> b", None),
+        // The reviews' probes (PR 993, two rounds): every concrete input, with what the key does.
+        ("99) 塔‸\n", Some("99) 塔\n100) ‸\n")),
+        ("99) «塔»\n", Some("‸\n")),
+        ("- ash\n  + birch\n    * ‸", None),
+        ("- ash\n\t+ birch\n\t\t* ‸", None),
+        ("- ash\n\t+ birch‸", Some("- ash\n\t+ birch\n\t+ ‸")),
+        ("- Elm\n  North path.\n\n    + Gate\n    + ‸", Some("- Elm\n  North path.\n\n    + Gate\n- ‸")),
+        ("- ```‸", None),
+        ("- ```\n  - ‸", None),
+        (">moss‸", Some(">moss\n>‸")),
+        ("- ash\n  > - [X] é‸", Some("- ash\n  > - [X] é\n  > - [ ] ‸")),
+        ("‸- reed", None),
+        ("-word‸", None),
+        ("1.word‸", None),
+        ("--‸", None),
+        ("* * *‸", None),
+        ("Reed\n  2. stem‸", None),
+        ("- [« ] r»eed", None),
+        ("- r«eed\n- o»ak", None),
+        ("- reed‸\n---", Some("- reed\n- ‸\n---")),
+        ("Pond\n- ‸fish", None),
+        ("Pond\n1. ‸fish", None),
+        ("- [x] fish‸", Some("- [x] fish\n- [ ] ‸")),
+        ("- item\n  - ‸", None),
+        ("999999999. reed‸", None),
+        ("9. Watch‸\n\n       ferry toll", None),
+        ("- Gate‸\n  ---", None),
+        ("- Gate‸\n  ===", None),
+        ("- Marked‸\n  [ford]: road.md\n\n[ford]", None),
+        ("- Camp‸\n  | Bridge | Ford |\n  |---|---|", None),
+        ("- Gate ‸# Tower", None),
+        ("- > ‸\n- next", None),
+        ("- Write ‸```rust\n- Stone", None),
+        ("> guard‸\n---", Some("> guard\n> ‸\n---")),
+        ("- First\n\n  second‸\n\n- End", None),
+        ("- First  ‸\n  second", None),
+        ("- ‸# Gate", None),
+        ("- Ford‸\n  # Gate", None),
+        ("- Ford‸\n  > Open", None),
+        ("- Ford‸\n  ```\n  hi\n  ```", None),
+        ("- \t\tBridge‸", None),
+        ("- item\n  > [!note]‸", Some("- item\n  > [!note]\n  > ‸")),
+        ("9) «drag»on\n10) next", Some("9) \n10) ‸on\n10) next")),
+        ("- Map‸\n  [x] Done", None),
+        ("- Map‸\n  [ ] Next", None),
+        ("- Map‸\n  [map]: camp\n\nSee [map]", None),
+        ("- Watch‸\n\n    Bring a **torch**.", None),
+        ("1. Watch‸\n\n    Bring a **torch**.", None),
+        ("- Ford‸\n\n    # Gate", None),
+        ("- Camp‸\n\n    | Road | Cost |\n    |---|---|", None),
+        ("- Campsite‸\n\n    [map]: https://example.org/camp\n\nSee [map].", None),
+        ("- Mark ‸[x] Searched", None),
+        ("- Map‸\n\n      pay 2 gp", None),
+        ("- abc‸[x] done", None),
+        ("- sign ‸```\n  # Tower", None),
+        ("## What happened\n\n- [[Bridge]]‸\n\n## Open threads\n", Some("## What happened\n\n- [[Bridge]]\n- ‸\n\n## Open threads\n")),
+        ("- Light‸\n  ---", None),
+        ("- [ ] reed‸", Some("- [ ] reed\n- [ ] ‸")),
+        ("- one‸ two", Some("- one\n- ‸ two")),
+        ("- a\n\n- b‸", Some("- a\n\n- b\n- ‸")),
+        ("- a\n\n- ‸", Some("- a\n\n‸")),
     ];
-    for (before, after) in table {
-        assert_eq!(
-            press(MarkdownKey::Enter, before).as_deref(),
-            *after,
-            "Enter on {before:?}"
-        );
-    }
+    let faults: Vec<String> = table
+        .iter()
+        .filter_map(|(before, after)| {
+            let got = press(MarkdownKey::Enter, before);
+            (got.as_deref() != *after)
+                .then(|| format!("Enter on {before:?}: {got:?}, not {after:?}"))
+        })
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
 }
 
 /// B: Ctrl+B (`Strong`) and Ctrl+I (`Emphasis`). `None`: the key does nothing.
@@ -365,10 +429,11 @@ fn strong_and_emphasis_toggle_around_the_words() {
         (Strong, "«**»", None),
         (Strong, "a «** b»", None),
         (Strong, "**«- **»", None),
-        // A lone star under words is words to the parse, not a list marker.
-        (Emphasis, "Ünï \n*‸**", Some("Ünï \n‸*")),
-        (Emphasis, "‸*", Some("*‸**")),
-        (Emphasis, "Ünï \n‸*", Some("Ünï \n*‸**")),
+        // A lone star is words or an empty item, three stars a rule: a pair there would turn one
+        // into the other, which the Reader shows, so the key does nothing.
+        (Emphasis, "Ünï \n*‸**", None),
+        (Emphasis, "‸*", None),
+        (Emphasis, "Ünï \n‸*", None),
         // B5: more than one block, code, a table, HTML, a comment.
         (Strong, "«a\n\nb»", None),
         (Strong, "- «a\n- b»", None),
@@ -395,20 +460,69 @@ fn strong_and_emphasis_toggle_around_the_words() {
         (Strong, "- ```\n  ‸", None),
         (Emphasis, "```\n«code»", None),
         (Strong, "---‸", None),
-        // An empty pair alone on its line is a rule to the parse; its key still takes it.
+        // An empty pair alone on its line is a rule to the parse; its key still takes it. A pair
+        // that would make an item a rule (`* ****`), or a rule longer, does nothing.
         (Strong, "**‸**", Some("‸")),
-        (Emphasis, "*‸**", Some("‸*")),
-        (Emphasis, "**‸**", Some("***‸***")),
-        (Strong, "* ‸", Some("* **‸**")),
+        (Emphasis, "*‸**", None),
+        (Emphasis, "**‸**", None),
+        (Strong, "* ‸", None),
         (Emphasis, "*** ‸", None),
+        // The reviews' probes (PR 993, two rounds): links keep their destinations, a setext
+        // heading stays one, code and tables stay as they are.
+        (Strong, "[the «ford»](ferry.md)", Some("[the **«ford»**](ferry.md)")),
+        (Strong, "[the «ford](ferry».md)", None),
+        (Strong, "«[the ford](ferry.md)»", Some("**«[the ford](ferry.md)»**")),
+        (Strong, "[[«Ford»|Stone Bridge]]", None),
+        (Strong, "[[Ford|«Stone Bridge»]]", Some("[[Ford|**«Stone Bridge»**]]")),
+        (Strong, "- «Map\n\n  Second paragraph»", None),
+        (Emphasis, "> first\n> «second»", Some("> first\n> *«second»*")),
+        (Strong, "«Gate\n---»", None),
+        (Strong, "«Gate\n===»", None),
+        (Strong, "# «Gate»", Some("# **«Gate»**")),
+        (Emphasis, "| «Gate» | A |\n|---|---|", None),
+        (Strong, "- «Guard»\n  - Map", Some("- **«Guard»**\n  - Map")),
+        (Strong, "- «Guard\n  - Map»", None),
+        (Strong, "- Pond\n  «red fox»", Some("- Pond\n  **«red fox»**")),
+        (Strong, "| [[Fireball|Blast]] | Cost |\n| «---» | --- |\n| Ace | two |", Some("| [[Fireball|Blast]] | Cost |\n| **«---»** | --- |\n| Ace | two |")),
+        (Strong, "[[«Fireball»]]", None),
+        (Strong, "«[[Fireball]]»", Some("**«[[Fireball]]»**")),
+        (Strong, "[[Fireball|«Blast»]]", Some("[[Fireball|**«Blast»**]]")),
+        (Strong, "![[«map».png]]", None),
+        (Strong, "«Reed».", Some("**«Reed»**.")),
+        (Emphasis, "«Reed».", Some("*«Reed»*.")),
+        (Strong, "‘«reed»’", Some("‘**«reed»**’")),
+        (Strong, "«é »at noon", Some("**«é** »at noon")),
+        (Strong, "* «fern»", Some("* **«fern»**")),
+        (Strong, "## «Ash»", Some("## **«Ash»**")),
+        (Emphasis, "> «oak».", Some("> *«oak»*.")),
+        (Strong, "(«ash»),", Some("(**«ash»**),")),
+        (Strong, "«moss»'s root", Some("**«moss»**'s root")),
+        (Emphasis, "«moss»'s root", Some("*«moss»*'s root")),
+        (Emphasis, "## «夏»", Some("## *«夏»*")),
+        (Strong, "- «é», reed", Some("- **«é»**, reed")),
+        (Emphasis, "a «reed, »ash", Some("a *«reed,* »ash")),
+        (Strong, "Dusk\n\n```\n- «reed»\n```", None),
+        (Emphasis, "<div>\n- «reed»\n</div>", None),
+        (Emphasis, "| «a» | b |\n|---|---|", None),
+        (Emphasis, "A <!-- «reed» --> oak", None),
+        (Strong, "- r«eed\n- o»ak", None),
+        (Strong, "a `«co»de` b", None),
+        (Strong, "a «`code` b»", Some("a **«`code` b»**")),
+        (Strong, "<https://«x».org>", None),
+        (Strong, "See [«map»].\n\n[map]: camp", None),
+        (Strong, "‸", Some("**‸**")),
+        (Emphasis, "‸", Some("*‸*")),
+        (Strong, "a ‸b", Some("a **‸**b")),
     ];
-    for (key, before, after) in table {
-        assert_eq!(
-            press(*key, before).as_deref(),
-            *after,
-            "{key:?} on {before:?}"
-        );
-    }
+    let faults: Vec<String> = table
+        .iter()
+        .filter_map(|(key, before, after)| {
+            let got = press(*key, before);
+            (got.as_deref() != *after)
+                .then(|| format!("{key:?} on {before:?}: {got:?}, not {after:?}"))
+        })
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
 }
 
 /// The edit `key` makes on `words` and `selection`, applied: the words and the selection after.
@@ -472,27 +586,246 @@ fn listy() -> impl Strategy<Value = String> {
         "\n",
         "\n",
         "\n\n",
+        // Links of every kind, setext underlines, code, tables and definitions below an item.
+        "[[A|b]]",
+        "[[a]]",
+        "![[x]]",
+        "[t][r]",
+        "\n\n[r]: u",
+        "[the ford](ferry.md)",
+        "<https://x.org>",
+        "[^n]",
+        "\n\n[^n]: note",
+        "\n---",
+        "\n===",
+        "\n    x",
+        "\n\n    x",
+        "> [!note]",
+        "`c d`",
+        "\n| A | B |\n|---|---|",
+        "\n\n  Second paragraph.",
     ];
     prop::collection::vec(0..TOKENS.len(), 0..18)
         .prop_map(|picks| picks.into_iter().map(|pick| TOKENS[pick]).collect())
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(4096))]
+/// Layouts the reviews of PR 993 built: a lead, a marker, words and what follows them.
+fn layouts() -> impl Strategy<Value = String> {
+    let leads = [
+        "",
+        "A map.\n",
+        "- First\n\n",
+        "> ",
+        "- First\n\t",
+        "- First\n  > ",
+    ];
+    let markers = ["- ", "* ", "5. ", "9) ", "- [x] ", "> ", ">", ""];
+    let words = [
+        "Élf 漢字",
+        "[ford][ref]",
+        "[[Ford|bridge]]",
+        "[^trip]",
+        "`1.`",
+        "# Ferry",
+        "line  ",
+        "a # tower",
+        "²",
+        "[the ford](ferry.md)",
+        "a **torch** b",
+    ];
+    let follows = [
+        "",
+        "\n",
+        "\n\n- Next",
+        "\n\n  Second paragraph.",
+        "\n\n    Bring a **torch**.",
+        "\n  ---",
+        "\n  ===",
+        "\n---",
+        "\n# Gate",
+        "\n\n[ref]: ferry.md",
+        "\n\n[^trip]: note",
+        "\n\n   ```\n   map\n   ```",
+        "\n  | A | B |\n  |---|---|\n  | 1 | 2 |",
+        "\n\n    | Road | Cost |\n    |---|---|",
+    ];
+    (
+        prop::sample::select(leads.to_vec()),
+        prop::sample::select(markers.to_vec()),
+        prop::sample::select(words.to_vec()),
+        prop::sample::select(follows.to_vec()),
+    )
+        .prop_map(|(lead, marker, words, follow)| format!("{lead}{marker}{words}{follow}"))
+}
 
-    /// B3: Ctrl+B or Ctrl+I twice gives back the exact words; and the exact selection when the
-    /// first press put the marks in.
+/// A selection end from a number: any character boundary, or (`aimed`) one at a byte where
+/// markup is (a link's brackets and target, a table's bars, a setext underline, a code span).
+fn spot(source: &str, pick: usize, aimed: bool) -> usize {
+    let marks: Vec<usize> = source
+        .char_indices()
+        .filter(|(_, c)| "[]()|-=`*!>\n".contains(*c))
+        .map(|(at, _)| at)
+        .collect();
+    if aimed && !marks.is_empty() {
+        marks[pick % marks.len()]
+    } else {
+        boundary(source, pick)
+    }
+}
+
+/// The Reader's HTML of `words`, from the parse with the outline's options.
+fn html(words: &str) -> String {
+    let mut out = String::new();
+    pulldown_cmark::html::push_html(
+        &mut out,
+        pulldown_cmark::Parser::new_ext(words, OUTLINE_OPTIONS),
+    );
+    out
+}
+
+/// `html` with `tags` taken out, and blanks. A paragraph right in a list item is taken out
+/// too: a tight and a loose list differ by it, and the Reader shows their words the same way
+/// (the one difference the outline does not hold either).
+fn without(html: &str, tags: &[&str]) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    let mut open: Vec<(String, bool)> = Vec::new();
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let end = rest[at..].find('>').map_or(rest.len(), |end| at + end + 1);
+        let tag = &rest[at..end];
+        let closing = tag.starts_with("</");
+        let name = tag.trim_start_matches(['<', '/']);
+        let name = &name[..name.find([' ', '>', '/']).unwrap_or(name.len())];
+        let lone = tag.ends_with("/>") || matches!(name, "hr" | "br" | "input" | "img");
+        let in_item = open.last().is_some_and(|(open, _)| open == "li");
+        let dropped = if closing {
+            open.pop().is_some_and(|(_, dropped)| dropped)
+        } else {
+            let dropped = name == "p" && in_item;
+            if !lone {
+                open.push((name.to_owned(), dropped));
+            }
+            dropped
+        };
+        if !tags.contains(&name) && !dropped {
+            out.push_str(tag);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out.retain(|c| !c.is_whitespace());
+    out
+}
+
+/// The text outside the tags of `html`, without its stars.
+fn without_stars(html: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in html.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            '*' if !inside => continue,
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The oracle of a mark key, from the Reader's HTML and apart from the rule's own reading: with
+/// the key's tags, `<hr />`, empty paragraphs and the stars of the words taken out, the HTML
+/// before and after is the same, and the key's tag is there once more (marks put in), once less
+/// (taken away), or as often (a pair: the marks are no element).
+fn marks_agree(
+    key: MarkdownKey,
+    before: &str,
+    selection: &Range<usize>,
+    after: &str,
+) -> Result<(), String> {
+    let tag = if key == MarkdownKey::Strong {
+        "strong"
+    } else {
+        "em"
+    };
+    // A pair's own stars are words, and they can split an emphasis around them: with no
+    // selection both kinds of marks are taken out.
+    let tags: &[&str] = if selection.is_empty() {
+        &["strong", "em", "hr"]
+    } else {
+        &[tag, "hr"]
+    };
+    let rest = |words: &str| without(&without_stars(&html(words)), tags).replace("<p></p>", "");
+    if rest(before) != rest(after) {
+        return Err(format!(
+            "{key:?} on {before:?} changed more than its marks: {:?} became {:?}",
+            html(before),
+            html(after)
+        ));
+    }
+    let count = |words: &str| html(words).matches(&format!("<{tag}>")).count();
+    let (was, now) = (count(before), count(after));
+    let expected = if selection.is_empty() {
+        was
+    } else if after.len() > before.len() {
+        was + 1
+    } else {
+        was.wrapping_sub(1)
+    };
+    if now != expected {
+        return Err(format!(
+            "{key:?} on {before:?}: {now} <{tag}> after, {was} before: {:?}",
+            html(after)
+        ));
+    }
+    Ok(())
+}
+
+/// The oracle of Enter, from the Reader's HTML: with the lists' and quotes' tags, paragraphs and
+/// task boxes taken out, the HTML before and after is the same (no paragraph became code, a
+/// heading or a table, no link changed); `reader_agrees` checks the items.
+fn enter_agrees(before: &str, after: &str) -> Result<(), String> {
+    let structure = ["ul", "ol", "li", "p", "blockquote", "input"];
+    if without(&html(before), &structure) != without(&html(after), &structure) {
+        return Err(format!(
+            "Enter on {before:?} changed more than its lists: {:?} became {:?}",
+            html(before),
+            html(after)
+        ));
+    }
+    Ok(())
+}
+
+/// How many cases each property runs: `MARKDOWN_KEYS_CASES`, else 4,096.
+fn cases() -> u32 {
+    std::env::var("MARKDOWN_KEYS_CASES")
+        .ok()
+        .and_then(|cases| cases.parse().ok())
+        .unwrap_or(4096)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// B3 and the one claim: Ctrl+B or Ctrl+I gives `None`, or its result changes the Reader's
+    /// HTML by its marks alone (`marks_agree`); twice gives back the exact words, and the exact
+    /// selection when the first press put the marks in.
     #[test]
     fn a_mark_key_twice_gives_back_the_words(
-        source in prop_oneof![note(), starry(), listy()],
+        source in prop_oneof![note(), starry(), listy(), layouts()],
         picks in (any::<usize>(), any::<usize>()),
+        aimed in any::<bool>(),
         reversed in any::<bool>(),
         strong in any::<bool>(),
     ) {
         let key = if strong { MarkdownKey::Strong } else { MarkdownKey::Emphasis };
-        let (a, b) = (boundary(&source, picks.0), boundary(&source, picks.1));
+        let (a, b) = (spot(&source, picks.0, aimed), spot(&source, picks.1, aimed));
         let selection = a.min(b)..a.max(b);
         if let Some((once, edit)) = apply(key, &source, selection.clone(), reversed) {
+            if let Err(fault) = marks_agree(key, &source, &selection, &once) {
+                prop_assert!(false, "{}", fault);
+            }
             let after = edit.after().expect("a replace states its selection");
             prop_assert!(once.is_char_boundary(after.anchor.get()));
             prop_assert!(once.is_char_boundary(after.head.get()));
@@ -511,14 +844,20 @@ proptest! {
         }
     }
 
-    /// A: Enter changes only the caret's line, and acts only where the Reader agrees: for every
-    /// caret, Enter is the native line break (`None`), or the Reader shows one more item in the
-    /// same list at the same depth (an empty item: one fewer, or one level out), and no block
-    /// before the caret's line changed kind (`reader_agrees`).
+    /// A and the one claim: for every caret, Enter is the native line break (`None`), or it
+    /// changes only the caret's line, the Reader's HTML by its lists alone (`enter_agrees`), and
+    /// its items by one item in the same list at the same depth (an empty item: one fewer, or one
+    /// level out; `reader_agrees`); the caret is after the new line's marks, or at the end of the
+    /// emptied line.
     #[test]
-    fn enter_changes_only_the_carets_line(source in prop_oneof![note(), listy()], pick in any::<usize>()) {
-        let at = boundary(&source, pick);
+    fn enter_changes_only_the_carets_line(
+        source in prop_oneof![note(), listy(), layouts()],
+        pick in any::<usize>(),
+        aimed in any::<bool>(),
+    ) {
+        let at = spot(&source, pick, aimed);
         if let Some((after, edit)) = apply(MarkdownKey::Enter, &source, at..at, false) {
+            let caret = edit.after().expect("a replace states its selection").range();
             let Edit::Replace { range, text, .. } = edit else { unreachable!() };
             let (start, end) = (line_start(&source, at), line_end(&source, at));
             prop_assert!(start <= range.start && range.end <= end, "inside the caret's line");
@@ -529,9 +868,38 @@ proptest! {
             } else {
                 prop_assert_eq!(range.clone(), start..end, "A2 rewrites the caret's line");
             }
+            let mark_end = range.start + text.len();
+            prop_assert_eq!(caret, mark_end..mark_end, "the caret is after the marks Enter wrote");
+            if let Err(fault) = enter_agrees(&source, &after) {
+                prop_assert!(false, "{}", fault);
+            }
             if let Err(fault) = reader_agrees(&source, at..at, range, &text, &after) {
                 prop_assert!(false, "{}", fault);
             }
         }
     }
+
+    /// The wikilink option of the outline's parse reads `[[links]]` and changes no block: the
+    /// blocks are the Reader's options' blocks (but in a table, issue 994).
+    #[test]
+    fn the_wikilink_option_changes_no_block(source in prop_oneof![note(), starry(), listy(), layouts()]) {
+        use pulldown_cmark::{Event, Parser};
+        let blocks = |options| {
+            Parser::new_ext(&source, options)
+                .into_offset_iter()
+                .filter_map(|(event, range)| match event {
+                    Event::Start(tag) if !matches!(
+                        tag.to_end(),
+                        TagEnd::Link | TagEnd::Image | TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough
+                    ) => Some((Some(tag.to_end()), range)),
+                    Event::Rule => Some((None, range)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        if !source.contains('|') {
+            prop_assert_eq!(blocks(READER_OPTIONS), blocks(OUTLINE_OPTIONS));
+        }
+    }
 }
+
