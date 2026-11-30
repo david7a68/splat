@@ -313,6 +313,8 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         ("<div>\n- one‸\n</div>", None),
         ("<!-- - one‸ -->", None),
         ("- a <!-- ‸ --> b", None),
+        // A paragraph below that would become code: words alone, so only the blocks tell.
+        ("- Watch‸\n\n    Bring a torch.", None),
         // The reviews' probes (PR 993, two rounds): every concrete input, with what the key does.
         ("99) 塔‸\n", Some("99) 塔\n100) ‸\n")),
         ("99) «塔»\n", Some("‸\n")),
