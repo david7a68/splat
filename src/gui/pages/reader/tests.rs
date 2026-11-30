@@ -1065,9 +1065,11 @@ fn a_typed_jump_scrolls_to_its_heading() {
             "Words on a line.\n\n".to_owned()
         }
     };
+    // Issue 982: long enough that the heading's row is not built before the jump.
     let long = format!(
-        "{}\n\n## Later that night\n\nThe end.\n",
-        (0..60).map(line).collect::<String>()
+        "{}\n\n## Later that night\n\nThe end.\n\n{}",
+        (0..200).map(line).collect::<String>(),
+        "Words after the end.\n\n".repeat(40)
     );
     let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
         kit::markdown("long", long.clone())
@@ -1075,6 +1077,16 @@ fn a_typed_jump_scrolls_to_its_heading() {
             .into_any_element()
     });
     assert_eq!(scroll.offset().y, px(0.0));
+    let heading_drawn = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("Later that night"))
+    };
+    assert!(
+        !heading_drawn(&mut shell),
+        "the heading's row is not built before the jump"
+    );
     let prepares = crate::gui::kit::markdown::PREPARES.with(std::cell::Cell::get);
     shell.update(|root, _, cx| {
         crate::markdown_view::want_heading(&root.ctx, Some("Later that night".into()));
@@ -1085,6 +1097,17 @@ fn a_typed_jump_scrolls_to_its_heading() {
         scroll.offset().y < px(-200.0),
         "the column scrolled down to the heading: {:?}",
         scroll.offset()
+    );
+    let heading = shell
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text.contains("Later that night"))
+        .map(|(_, bounds)| bounds)
+        .expect("the heading is drawn after the jump");
+    assert!(
+        (heading.top() - scroll.bounds().top()).abs() < px(1.0),
+        "the heading is at the column's top: {heading:?} in {:?}",
+        scroll.bounds()
     );
     // The jump and the scroll draw the note again; its links are not resolved again.
     assert_eq!(
@@ -1130,4 +1153,112 @@ fn a_typed_jump_scrolls_to_its_heading() {
             "{name} is in view going back"
         );
     }
+}
+
+/// Issue 982: a long document builds only the rows near its view, and the rows that hold the
+/// Tab stops the keyboard can reach next. Tab from the control before it reaches its first link,
+/// far above the view; Tab goes on along links each more than a view apart; the link with the
+/// keyboard stays when the DM scrolls it far away, and Tab goes on from it; Shift+Tab from the
+/// control after it reaches its last link.
+#[test]
+fn tab_reaches_links_far_from_the_view() {
+    use gpui::{InteractiveElement, StatefulInteractiveElement};
+    let mut shell = Shell::new("markdown-far-tab", Seed::Empty);
+    // A link every 60 lines, each more than a view (and a band of views) from the next.
+    let long: String = (0..240)
+        .map(|n| {
+            if n % 60 == 30 {
+                format!("[Ford {n}](https://example.com/{n}) on a line.\n\n")
+            } else {
+                "Words on a line.\n\n".to_owned()
+            }
+        })
+        .collect();
+    let scroll = gpui::ScrollHandle::new();
+    let column = scroll.clone();
+    let preview: Preview = Rc::new(move |_, _, _| {
+        div()
+            .size_full()
+            .bg(colors().page)
+            .p(L)
+            .flex()
+            .flex_col()
+            .gap(L)
+            .child(kit::Button::secondary("before", "Before"))
+            .child(
+                div()
+                    .id("reader-column")
+                    .w(READER_MEASURE)
+                    .h(px(400.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&column)
+                    .child(
+                        kit::markdown("far", long.clone())
+                            .jump_in(&column)
+                            .into_any_element(),
+                    ),
+            )
+            .child(kit::Button::secondary("after", "After"))
+            .into_any_element()
+    });
+    shell.update(|root, _, cx| {
+        root.pages.reader.preview = Some(preview);
+        cx.notify();
+    });
+    shell.settle();
+    let focused = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(kit::markdown::FOCUSED))
+    };
+    let in_view = |shell: &mut Shell, name: &str| {
+        let column = scroll.bounds();
+        let link = shell.bounds(name).expect("the focused link is drawn");
+        assert!(
+            link.top() >= column.top() && link.bottom() <= column.bottom(),
+            "{name} is in view: {link:?} in {column:?}"
+        );
+    };
+    // At the document's end: the first link is far above the view, a middle one is not built.
+    scroll.set_offset(gpui::point(px(0.0), px(-100_000.0)));
+    shell.settle();
+    assert!(
+        shell.bounds("Ford 90").is_none(),
+        "a link row far from the view and from the keyboard is not built"
+    );
+    shell.click("Before");
+    shell.press("tab");
+    let first = focused().expect("Tab from the control before the document reached a link");
+    assert_eq!(first, format!("{}Ford 30", kit::markdown::FOCUSED));
+    in_view(&mut shell, &first);
+    // Along links each more than a view apart, one press at a time.
+    for name in ["Ford 90", "Ford 150"] {
+        shell.press("tab");
+        let now = focused().expect("Tab stays on the document's links");
+        assert_eq!(now, format!("{}{name}", kit::markdown::FOCUSED));
+        in_view(&mut shell, &now);
+    }
+    // The DM scrolls the link with the keyboard far out of view: it keeps the keyboard, and Tab
+    // goes on from it.
+    scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+    shell.settle();
+    assert_eq!(
+        focused(),
+        Some(format!("{}Ford 150", kit::markdown::FOCUSED)),
+        "the link keeps the keyboard out of view"
+    );
+    shell.press("tab");
+    assert_eq!(
+        focused(),
+        Some(format!("{}Ford 210", kit::markdown::FOCUSED)),
+        "Tab goes on from the link out of view"
+    );
+    // Shift+Tab from the control after the document reaches its last link.
+    scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+    shell.settle();
+    shell.click("After");
+    shell.press("shift-tab");
+    let last = focused().expect("Shift+Tab from the control after reached a link");
+    assert_eq!(last, format!("{}Ford 210", kit::markdown::FOCUSED));
+    in_view(&mut shell, &last);
 }

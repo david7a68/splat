@@ -3008,7 +3008,8 @@ fn a_composition_ends_where_it_is_before_a_move() {
 #[test]
 fn the_caret_comes_into_view() {
     let mut shell = Shell::new("gpui-note-editor-view", Seed::Campaign);
-    let long: String = (0..60)
+    // Issue 982: long enough that the row of line 50 is not placed before the caret goes there.
+    let long: String = (0..400)
         .map(|n| format!("Line {n} of the long note.\n\n"))
         .collect();
     let pair = show(&mut shell, &long);
@@ -3020,14 +3021,20 @@ fn the_caret_comes_into_view() {
             .expect("the caret is drawn");
         caret.top() >= frame.top() && caret.bottom() <= frame.bottom()
     };
-    let far = long.find("Line 50").unwrap();
+    let far = long.find("Line 350").unwrap();
+    let placed = crate::gui::kit::markdown::LAST_PLACED.with(|last| {
+        last.borrow().as_ref().is_some_and(|placed| {
+            placed.rows.iter().any(|(_, source, _)| *source == Some(far))
+        })
+    });
+    assert!(!placed, "the far line's row is not placed before the caret goes there");
     pair.reset(&mut shell, Which::Note, &long, far..far, false);
     assert!(
         in_view(&mut shell),
         "set_caret far below brought the caret into view"
     );
     let open = pair.open_text(&mut shell);
-    assert_eq!(open, "Line 50 of the long note.");
+    assert_eq!(open, "Line 350 of the long note.");
     for _ in 0..12 {
         shell.press("down");
         assert!(in_view(&mut shell), "Down kept the caret in view");
@@ -3488,22 +3495,26 @@ fn opening_a_block_moves_nothing_else() {
     let mut moved = Vec::new();
     // Each note's marks: each block's words, found by their first words in what the Reader
     // drew. Every tested block has one after it; blocks from the last mark on are not tested.
-    let notes: [(&str, &[&str]); 2] = [
-        (
-            NOTE,
-            &[
-                "Tonight",
-                "The party left",
-                "Pay the ferryman",
-                "Feed the horses",
-                "Oats from",
-                "Water them",
-                "The river",
-                "Later",
-                "A long paragraph",
-                "The end of the night",
-            ],
-        ),
+    const NOTE_MARKS: &[&str] = &[
+        "Tonight",
+        "The party left",
+        "Pay the ferryman",
+        "Feed the horses",
+        "Oats from",
+        "Water them",
+        "The river",
+        "Later",
+        "A long paragraph",
+        "The end of the night",
+    ];
+    // Issue 982: the fixture again below 200 lines, opened from the note's top, so each block
+    // opens in a row that is not placed when it opens.
+    let filler: String = (0..200)
+        .map(|n| format!("Filler line {n}.\n\n"))
+        .collect();
+    let long = format!("{filler}{NOTE}");
+    let notes: [(&str, &[&str], usize); 3] = [
+        (NOTE, NOTE_MARKS, 0),
         (
             QUOTE_NOTE,
             &[
@@ -3516,9 +3527,11 @@ fn opening_a_block_moves_nothing_else() {
                 "Tolls",
                 "After the callout",
             ],
+            0,
         ),
+        (&long, NOTE_MARKS, filler.len()),
     ];
-    for (words, marks) in notes {
+    for (words, marks, from) in notes {
         let last = marks[marks.len() - 1];
         // At the usual width and at a narrow one, where every wrap of the open block must agree.
         for width in [520.0, 300.0] {
@@ -3552,7 +3565,8 @@ fn opening_a_block_moves_nothing_else() {
                 .iter()
                 .map(|mark| (words.find(mark).unwrap(), None))
                 .collect();
-            for step in 0..12 {
+            let steps = if from > 0 { 60 } else { 12 };
+            for step in 0..steps {
                 let note = pair.note.clone();
                 shell.update(move |_, _, cx| {
                     let scroll = note.scroll(cx);
@@ -3575,6 +3589,7 @@ fn opening_a_block_moves_nothing_else() {
                     BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item | BlockKind::Blank
                 ) || words[segment.text.clone()].starts_with("![[")
                     || segment.text.start >= words.find(last).unwrap()
+                    || segment.text.start < from
                     // Exempt (ruled): a block whose shown inline markup can wrap a line differently.
                     || (words[segment.text.clone()].contains(['*', '`', '[', '_', '~'])
                         && !words[segment.text.clone()].trim_start().starts_with("- ["))
@@ -3582,6 +3597,26 @@ fn opening_a_block_moves_nothing_else() {
                     continue;
                 }
                 let at = segment.text.start;
+                if from > 0 {
+                    // From the note's top: the block is not placed when it opens.
+                    let note = pair.note.clone();
+                    shell.update(move |_, _, cx| {
+                        note.scroll(cx).set_offset(gpui::point(px(0.0), px(0.0)));
+                        cx.refresh_windows();
+                    });
+                    shell.settle();
+                    // Not in the band built for the view (a row with a Tab stop the keyboard
+                    // can reach is built where it lies).
+                    let near = crate::gui::kit::markdown::LAST_PLACED.with(|last| {
+                        last.borrow().as_ref().is_some_and(|placed| {
+                            let view = placed.visible.end - placed.visible.start;
+                            placed.rows.iter().any(|(_, source, top)| {
+                                *source == Some(at) && *top < placed.visible.end + view
+                            })
+                        })
+                    });
+                    assert!(!near, "the block at {at} is near the view before it opens");
+                }
                 pair.reset(&mut shell, Which::Note, words, at..at, false);
                 // The next block's mark in the middle of the frame (where it was at rest, if nothing
                 // moved), so it can be measured.
@@ -3796,6 +3831,52 @@ fn typing_cost_report() {
             keys[keys.len() / 2],
             keys[0],
             keys[keys.len() - 1]
+        );
+    }
+}
+
+/// Issue 982, Tab from the open block: in a long note, Tab goes to the drawn link below the open
+/// block and Shift+Tab to the one above, both far outside the rows built for the view (the rows
+/// placed for the keyboard are drawn in row order, so GPUI's Tab order is the note's).
+#[test]
+fn tab_from_the_open_block_reaches_the_links_beside_it() {
+    use crate::gui::kit::markdown::{FOCUSED, LAST_PLACED};
+    let mut shell = Shell::new("gpui-note-editor-far-tab", Seed::Campaign);
+    let note: String = (0..600)
+        .map(|n| {
+            if n % 180 == 20 {
+                format!("[Ford {n}](https://example.com/{n}) on a line.\n\n")
+            } else {
+                format!("Words on line {n}.\n\n")
+            }
+        })
+        .collect();
+    let pair = show(&mut shell, &note);
+    let at = note.find("Words on line 290.").unwrap();
+    let focused = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(FOCUSED))
+    };
+    for (key, link) in [("tab", "Ford 380"), ("shift-tab", "Ford 200")] {
+        pair.reset(&mut shell, Which::Note, &note, at..at, false);
+        let (visible, view) = LAST_PLACED
+            .with(|last| {
+                last.borrow()
+                    .as_ref()
+                    .map(|placed| (placed.visible.clone(), placed.visible.end - placed.visible.start))
+            })
+            .expect("the note was placed");
+        let place = shell.bounds(link).expect("the link beside the open block is drawn");
+        assert!(
+            place.top() > visible.end + view * 2.0 || place.bottom() < visible.start - view * 2.0,
+            "{link} lies far outside the rows built for the view: {place:?}, view {visible:?}"
+        );
+        shell.press(key);
+        assert_eq!(
+            focused(),
+            Some(format!("{FOCUSED}{link}")),
+            "{key} from the open block goes to the link beside it"
         );
     }
 }
