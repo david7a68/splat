@@ -4687,12 +4687,20 @@ mod tests {
         );
         let writes = || crate::note_draft::WRITES.with(std::cell::Cell::get);
         let before = writes();
-        let (_, new) = new_identity(&texts, &campaign, &item.entry.path).unwrap();
+        let (separate, new) = new_identity(&texts, &campaign, &item.entry.path).unwrap();
         assert_eq!(writes() - before, 2, "X5: the words, then the identity");
         let separated = fs::read_to_string(dir.path().join(&item.entry.path)).unwrap();
         assert!(
             separated.ends_with("Reed's words.") && separated.contains(&new.to_string()),
             "X5: the new identity and the typed words together: {separated}"
+        );
+        // Its Undo puts back the saved words with the old identity, though the open text's draft
+        // is for the old note and holds no bytes of the file now.
+        separate.undo(&texts, &campaign).expect("X5: the identity's Undo");
+        assert_eq!(
+            fs::read_to_string(dir.path().join(&item.entry.path)).unwrap(),
+            separate.before(),
+            "X5: the identity's Undo puts back the bytes"
         );
 
         // Lead re-check of b09391df3, Y1: a text is bound to its note in every disk read of its

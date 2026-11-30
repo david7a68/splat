@@ -799,7 +799,12 @@ impl Texts {
         undo: &WriteUndo,
     ) -> Result<(), String> {
         let mut store = self.store.borrow_mut();
-        if let Some(text) = store.at_path(campaign.id, relative) {
+        // Only a draft that holds bytes of the file: one whose note left the path (another note,
+        // or this one under a new identity, is there now) is not this file's.
+        if let Some(text) = store
+            .at_path(campaign.id, relative)
+            .filter(|text| text.draft.file_text().is_some())
+        {
             if text.draft.state == DraftState::Conflict {
                 return Err(CHOOSE_FIRST.to_owned());
             }
