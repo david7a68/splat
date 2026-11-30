@@ -2968,32 +2968,34 @@ moves the blocks below it.
   composition ends first, its text kept where it was typed, and the model takes the text area's words.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
 - Markdown keys, in the session note and in a template alike: each rule is one function of the words
-  and the selection (`markdown_keys`), and both editors call it. The Reader's parse decides what a
-  line's marks are, never a text pattern: the marks of the innermost list item or quote whose marks
-  are on the line (an item's marker, the blanks before it and a task box on its first line; a quote's
-  `>` on each line that has it). Enter with the caret after a line's marks, on a line with words,
-  splits the line at the caret (a selection on the line goes first), and the new line starts with the
-  same blanks and marks: the same bullet, the next number, an empty task box. The numbers below stay
-  as they are. Enter on a line with marks and no words takes the marks away, and the caret stays on the
-  empty line; a nested item moves out one level instead, to the blanks and marker of its parent item
-  in the parse. Enter acts only where the Reader agrees with its result: the list has one more item,
-  on the new line, at the same depth (an empty item: one item fewer, or one more in the parent's
-  list), and no block before the caret's line changes kind. Everywhere else Enter is a plain line
-  break, as Shift+Enter always is: with the caret in front of or inside the marks; in code (a fence
-  not closed yet runs to the end of the note), a table, HTML or a comment; on an empty item that the
-  Reader reads as a heading's underline or as words; and where the new line would turn the words
-  above into a heading. Ctrl+B puts `**` around the selection and Ctrl+I
-  puts `*`. When those marks are already there (just outside the selection, or its first and last
-  characters), the key takes them away. `*` and `**` are not confused: Ctrl+I on `**word**` gives
-  `***word***`. Blanks at the selection's ends and a line's marks stay outside the marks, and the
-  selection stays on its words. With no selection the key puts in a pair, the caret between; between
-  an empty pair, it takes the pair away. A selection over more than one block of the parse (two list
-  items, nested ones too), or in code, a table, HTML or a comment: the key does nothing. So does a key
-  that the same key could not take back,
-  or that would change what a line is (marks next to a blank, a `*` that would leave a list
-  marker, a pair the parse would read as code or a comment). Each key is one Undo step, and Undo gives back the words
-  and the selection from before it. While the input method holds marked text, Enter acts as before,
-  and Ctrl+B and Ctrl+I do nothing: the composition goes on.
+  and the selection (`markdown_keys`), and both editors call it. The one claim: **a Markdown key
+  changes the Reader's outline by the delta it declares and by nothing else, or it does not act.**
+  The outline comes from the parse (the Reader's options, with `[[links]]` read as links): every
+  block, table part, link and image with its target, code span, inline HTML, hard break, task box
+  and link definition, and every word with its emphasis and the element it is in. A tight list and
+  a loose one have the same outline. The parse decides what a line's marks are, never a text
+  pattern. Enter with the caret after the marks of a list item or quote, on a line with words,
+  splits the line at the caret (a selection on the line goes first), and the new line starts with
+  the same blanks and marks: the same bullet, the next number, an empty task box; its delta is one
+  new item in the same list, with the words after the caret (a quote: no new element). On a line
+  with marks and no words, Enter takes the marks away (delta: that item goes), or a nested item
+  moves out one level, to its parent item's marker (delta: the item is now in the parent's list).
+  Everywhere else Enter is a plain line break, as Shift+Enter always is: in code (a fence not
+  closed yet runs to the end of the note), a table, HTML or a comment, and wherever its result
+  would change more than its delta (a paragraph below that would become code, words above that
+  would become a heading, a quote paragraph that would split in two). Ctrl+B puts `**` around the
+  selection and Ctrl+I puts `*`; when those marks are already there, the key takes them away. The
+  delta: every word in the selection gains (or loses) the one emphasis, and nothing else changes,
+  so marks that would change a link's target, end a heading or touch words the Reader does not
+  show do nothing. `*` and `**` are not confused: Ctrl+I on `**word**` gives `***word***`. Blanks
+  at the selection's ends and a line's marks stay outside the marks, and the selection stays on
+  its words. With no selection the key puts in a pair, the caret between; between an empty pair,
+  it takes the pair away. The pair is no element of the parse: its own stars, and a rule or a
+  paragraph of stars alone that it makes on a blank line, are its own; anything else it would
+  change makes the key do nothing. The same key again gives back the words. Each key is one Undo
+  step, and Undo gives back the words and the selection from before it. While the input method
+  holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition goes
+  on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - A press on a drawn word puts the caret at that character and opens its block; a drag from there selects
   inside that block. A second press at the same place selects the word, a third its line. Shift+press extends

@@ -3134,6 +3134,29 @@ fn undo_goes_back_across_blocks() {
                 "ctrl-b",
                 "- ash\n\t+ birch",
             ),
+            // Marks that would change a link's target or end a heading do nothing; marks
+            // inside a link's words keep its target.
+            (
+                "[[Fireball|Blast]]",
+                "Blast",
+                "ctrl-b",
+                "[[Fireball|**Blast**]]",
+            ),
+            ("[[Fireball]]", "Fireball", "ctrl-b", "[[Fireball]]"),
+            (
+                "[the ford](ferry.md)",
+                "ford](ferry",
+                "ctrl-i",
+                "[the ford](ferry.md)",
+            ),
+            ("Gate\n---", "Gate\n---", "ctrl-b", "Gate\n---"),
+            // Enter in an item does not turn the paragraph below it into code.
+            (
+                "- Watch\n\n    Bring a **torch**.",
+                "\n\n    Bring",
+                "enter",
+                "- Watch\n\n\n    Bring a **torch**.",
+            ),
         ] {
             let from = if selected.is_empty() {
                 before.len()
