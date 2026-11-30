@@ -969,7 +969,10 @@ fn a_move_uses_a_hard_line_added_before_the_next_frame() {
             errors.push((column, rapid, settled));
         }
     }
-    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(
+        errors.is_empty(),
+        "a move before the next frame lands where the settled move does: {errors:#?}"
+    );
 }
 
 /// K2 and K5: the same keys give the same words and selection as the plain source editor.
