@@ -2074,6 +2074,10 @@ fn world_note_deleted() {
     }
     shell.update(move |root, _, _| root.app.world_page.press_note(tide));
     shell.settle();
+    assert!(
+        shell.bounds(&undo_words(verb, "Tidekeeper")).is_some(),
+        "Y4: the first note's Undo reload is offered after the second note's reload"
+    );
     shell.click(&undo_words(verb, "Tidekeeper"));
     assert!(
         words(&mut shell, tide).is_some_and(|words| words.ends_with(" Mine.")),
