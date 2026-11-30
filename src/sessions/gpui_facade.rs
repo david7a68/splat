@@ -1505,7 +1505,11 @@ impl Sessions {
             .push_str(&splat_content_ui::note_editor::normalise_line_endings(
                 words,
             ));
-        self.words_new_line = self.break_before_words.is_some();
+        // A new thought only in the note and the words of its step (`gv_note_edit`).
+        let now = self.draft.as_ref().map(|draft| draft.body.revision());
+        self.words_new_line = self
+            .break_before_words
+            .is_some_and(|step| Some(step.0) == self.selected && Some(step.1) == now);
         self.refocus_note = true;
     }
 
