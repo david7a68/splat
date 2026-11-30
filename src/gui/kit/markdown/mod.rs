@@ -17,12 +17,16 @@
 //!
 //! What a document prepares (its parsed blocks and their rows, its tables' columns) is kept under
 //! its element id and made again only when its words, its mode, its document, the link index, the
-//! art or its width change: a quiet frame parses and measures nothing. The document draws one
-//! element for each row (`rows::Row`: the blocks of one segment of the note).
+//! art or its width change: a quiet frame parses and measures nothing. The document places its
+//! rows itself (`rows::Row`: the blocks of one segment of the note): it knows each row's height,
+//! and builds only the rows near the visible part (`placed`).
 mod parse;
+mod placed;
 mod rows;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
+#[cfg(test)]
+pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED};
 pub(crate) use parse::heading_type;
 mod words;
 #[cfg(test)]
@@ -429,8 +433,13 @@ struct Prepared {
     key: Option<PrepareKey>,
     blocks: Rc<Vec<Block>>,
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
-    /// The blocks by segment (`rows::Row`): the document draws one element for each.
+    /// The blocks by segment (`rows::Row`): the document places them (`placed`).
     rows: Rc<Vec<Row>>,
+    /// Each row's height, for one measure key (`placed::Heights`).
+    heights: Rc<std::cell::RefCell<placed::Heights>>,
+    /// Each heading's row and how far below the row's top a typed jump to it lands, by its
+    /// words in lower case: the first of equal ones.
+    headings: Rc<HashMap<String, (usize, Pixels)>>,
     /// The document's width in the last layout: it chooses the prose type and the tables'
     /// columns.
     width: Option<Pixels>,
@@ -496,6 +505,7 @@ impl RenderOnce for Markdown {
             || self.written
             // The start is found by source ranges.
             || self.start > 0;
+        let art = ctx.as_ref().and_then(crate::art::generation);
         let parsed_source = match (self.written, track_source) {
             (true, _) => parse::Source::Written,
             (false, true) => parse::Source::Tracked,
@@ -509,7 +519,7 @@ impl RenderOnce for Markdown {
             entries: self.entries,
             document: self.document,
             index: index.as_ref().map(|index| index.generation()),
-            art: ctx.as_ref().and_then(crate::art::generation),
+            art,
         };
         let (same, identical) = {
             let kept = kept.read(cx).key.as_ref();
@@ -532,7 +542,22 @@ impl RenderOnce for Markdown {
                 },
             );
             short_links(&mut prepared.blocks, self.entries, window);
+            let headings = headings(&prepared.rows, &prepared.blocks);
             kept.update(cx, |kept, _| {
+                let old = rows::Document {
+                    rows: &kept.rows,
+                    blocks: &kept.blocks,
+                    sources: kept.source.as_deref().map(Vec::as_slice),
+                };
+                let new = rows::Document {
+                    rows: &prepared.rows,
+                    blocks: &prepared.blocks,
+                    sources: prepared.source.as_deref(),
+                };
+                kept.heights
+                    .borrow_mut()
+                    .carry(prepared.rows.len(), |a, b| rows::same(old, a, new, b));
+                kept.headings = Rc::new(headings);
                 kept.key = Some(key);
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.source = prepared.source.map(Rc::new);
@@ -563,7 +588,7 @@ impl RenderOnce for Markdown {
                 width.min(self.measure.unwrap_or(width))
             }
         });
-        let draw = Draw {
+        let draw = Rc::new(Draw {
             id: self.id.clone(),
             mode,
             written: self.written,
@@ -606,7 +631,7 @@ impl RenderOnce for Markdown {
             blocks: blocks.clone(),
             rows: rows.clone(),
             source: kept.read(cx).source.clone(),
-        };
+        });
         // A hole wholly above the start is not drawn: nothing of it is shown.
         let above = |range: &Range<usize>| {
             range.end < self.start || (!range.is_empty() && range.end <= self.start)
@@ -620,7 +645,7 @@ impl RenderOnce for Markdown {
             rows::first_from(&rows, self.start)
         };
         // The rows the hole takes the place of, of those drawn.
-        let (hole, covered, mut replacement) = match hole_shown {
+        let (hole, hole_row) = match hole_shown {
             Some(hole) => {
                 let covered = rows::in_range(&rows, &hole.range);
                 let element = div()
@@ -629,69 +654,69 @@ impl RenderOnce for Markdown {
                     .map(|hole| source::control(hole, presses.as_ref()));
                 (
                     Some(hole.range),
-                    covered.start.max(first)..covered.end.max(first),
-                    Some(element.into_any_element()),
+                    Some(placed::HoleRow {
+                        covered: covered.start.max(first)..covered.end.max(first),
+                        element: element.into_any_element(),
+                    }),
                 )
             }
-            None => (None, rows.len()..rows.len(), None),
+            None => (None, None),
         };
-        let mut children = Vec::with_capacity(rows.len().saturating_sub(first) + 1);
-        let mut at = first;
-        while at < rows.len() {
-            if at == covered.start
-                && let Some(element) = replacement.take()
-            {
-                // One row in the place of the rows in the hole, in the quotes that hold the
-                // first of them. Those rows are drawn hidden: a linked paragraph keeps its
-                // links' boxes, a table its columns, at no height.
-                let hidden = rows[covered.clone()]
-                    .iter()
-                    .filter_map(|row| draw.row(row, true, window, cx))
-                    .collect::<Vec<_>>();
-                children.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(quoted(element, rows[at].quotes))
-                        .children(hidden)
-                        .into_any_element(),
-                );
-                at = covered.end;
-                continue;
-            }
-            children.extend(draw.row(&rows[at], false, window, cx));
-            at += 1;
-        }
-        // A hole after every row (an empty seat at the note's end).
-        children.extend(replacement);
+        // What a row's height depends on besides its blocks, once the document has a width.
+        let measure = width.map(|width| placed::MeasureKey {
+            width,
+            mode,
+            written: self.written,
+            table_width,
+            prose_measure: draw.prose_measure,
+            art,
+        });
+        // A typed jump to one of the drawn headings: its row's top comes from the heights.
+        let jump = self
+            .jump
+            .clone()
+            .filter(|_| measure.is_some())
+            .zip(ctx.as_ref())
+            .and_then(|(column, ctx)| {
+                let wanted = crate::markdown_view::wanted(ctx)?;
+                let (row, below) = *kept
+                    .read(cx)
+                    .headings
+                    .get(&wanted.to_ascii_lowercase())?;
+                let covered = hole_row
+                    .as_ref()
+                    .is_some_and(|hole| hole.covered.contains(&row));
+                (row >= first && !covered && crate::markdown_view::wanted_heading(ctx, &wanted))
+                    .then_some(placed::Jump {
+                        column,
+                        row,
+                        below,
+                    })
+            });
         let measured = kept.clone();
-        let mut document = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .w_full()
-            .children(children)
-            .child(
-                // The document's width, for the next frame's prose type and table columns.
-                canvas(
-                    move |bounds: Bounds<Pixels>, window, cx| {
-                        let width = bounds.size.width;
-                        let changed = measured
-                            .read(cx)
-                            .width
-                            .is_none_or(|old| (old - width).abs() > px(0.5));
-                        if changed {
-                            measured.update(cx, |kept, _| kept.width = Some(width));
-                            window.on_next_frame(|window, _| window.refresh());
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            );
+        let placed = placed::PlacedRows {
+            id: draw.child_id("rows".to_owned()),
+            draw: draw.clone(),
+            rows: rows.clone(),
+            heights: kept.read(cx).heights.clone(),
+            first,
+            hole: hole_row,
+            key: measure,
+            presses: presses.clone(),
+            jump,
+            // The document's width, for the next frame's prose type, table columns and heights.
+            width: Rc::new(move |width: Pixels, window: &mut Window, cx: &mut App| {
+                let changed = measured
+                    .read(cx)
+                    .width
+                    .is_none_or(|old| (old - width).abs() > px(0.5));
+                if changed {
+                    measured.update(cx, |kept, _| kept.width = Some(width));
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            }),
+        };
+        let mut document = div().relative().flex().flex_col().w_full().child(placed);
         if !self.wide_tables
             && let Some(measure) = self.measure
         {
@@ -807,22 +832,48 @@ fn section_rule() -> impl IntoElement {
 
 /// An empty mark where a typed jump lands: as it is laid out, its column scrolls it to its top.
 /// A reader that draws a heading outside a document (an entry's section, a note's section) puts
-/// one before it when `markdown_view::wanted_heading` says the jump is for that heading.
+/// one before it when `markdown_view::wanted_heading` says the jump is for that heading. A
+/// document's own headings land by its rows' heights (`placed::Jump`).
 pub fn jump_here(handle: ScrollHandle) -> impl IntoElement {
     canvas(
-        move |bounds: Bounds<Pixels>, window, _| {
-            let column = handle.bounds();
-            let offset = handle.offset();
-            let below = bounds.top() - column.top();
-            if below.abs() > px(0.5) {
-                handle.set_offset(point(offset.x, offset.y - below));
-                window.on_next_frame(|window, _| window.refresh());
-            }
-        },
+        move |bounds: Bounds<Pixels>, window, _| scroll_to(&handle, bounds.top(), window),
         |_, _, _, _| {},
     )
     .w_full()
     .h(px(0.0))
+}
+
+/// A typed jump: the column scrolls so that window y `top` is at its top. The one way a jump
+/// lands.
+fn scroll_to(handle: &ScrollHandle, top: Pixels, window: &mut Window) {
+    let column = handle.bounds();
+    let offset = handle.offset();
+    let below = top - column.top();
+    if below.abs() > px(0.5) {
+        handle.set_offset(point(offset.x, offset.y - below));
+        window.on_next_frame(|window, _| window.refresh());
+    }
+}
+
+/// Each heading's row and how far below the row's top its jump lands (the gaps drawn before it
+/// in the row), by its words in lower case; the first of equal ones.
+fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, (usize, Pixels)> {
+    let mut headings = HashMap::new();
+    for (at, row) in rows.iter().enumerate() {
+        let mut below = px(0.0);
+        for block in &blocks[row.blocks.clone()] {
+            match block {
+                Block::Gap(gap) => below += *gap,
+                Block::Heading(words) => {
+                    headings
+                        .entry(words.trim().to_ascii_lowercase())
+                        .or_insert((at, below));
+                }
+                _ => {}
+            }
+        }
+    }
+    headings
 }
 
 /// Give each short link at least `XL` of width, so its press target
@@ -1080,6 +1131,19 @@ impl Draw {
         self.source.as_ref()?.get(at)?.as_ref()
     }
 
+    /// Whether a figure of `row` is still loading: its height is not final yet.
+    fn figures_loading(&self, row: &Row, window: &mut Window, cx: &mut App) -> bool {
+        self.blocks[row.blocks.clone()].iter().any(|block| match block {
+            Block::Figures(paths, _) => paths.iter().any(|path| {
+                let resource = gpui::Resource::Path(path.as_path().into());
+                window
+                    .get_asset::<gpui::ImgResourceLoader>(&resource, cx)
+                    .is_none()
+            }),
+            _ => false,
+        })
+    }
+
     /// One row: its blocks, in the block quotes that hold it, or nothing when none of its blocks
     /// draws. A row of one element is that element. A row in a hole (`hidden`) draws no words,
     /// but a linked paragraph keeps its links' boxes and a table its columns, at no height.
@@ -1153,13 +1217,7 @@ impl Draw {
                         .child(self.source_block(at, block, super::rule().into_any_element()))
                         .into_any_element(),
                 ),
-                Block::Heading(words) if !hidden => self.column.as_ref().and_then(|handle| {
-                    let wanted = self
-                        .ctx
-                        .as_ref()
-                        .is_some_and(|ctx| crate::markdown_view::wanted_heading(ctx, words));
-                    wanted.then(|| jump_here(handle.clone()).into_any_element())
-                }),
+                // A typed jump to a heading lands by the rows' heights (`placed::Jump`).
                 Block::Paragraph(paragraph) => {
                     if hidden && paragraph.links.is_empty() {
                         continue;

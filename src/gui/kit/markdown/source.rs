@@ -1,4 +1,5 @@
 //! Source positions for a Reader that reports presses.
+use super::placed::Placement;
 use super::rows::RowAt;
 use gpui::{
     Bounds, InteractiveElement, IntoElement, MouseDownEvent, Pixels, Point, SharedString, Styled,
@@ -309,13 +310,16 @@ pub(super) struct BlockSource {
 }
 
 /// The geometry from the drawn frame, used only by an opt-in reader, in the order it was drawn.
-/// Each drawn block's is kept with its row (`Recorder`), so the rows that were not drawn have
-/// none.
+/// Each drawn block's is kept with its row (`Recorder`). Only the rows placed in the frame
+/// (`placed::Placed`) have geometry: a question about a row that is not placed is answered
+/// `None`, never with a row that is.
 #[derive(Default)]
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
     control: Cell<bool>,
     ignored: RefCell<Vec<Bounds<Pixels>>>,
+    /// Which slots the frame placed, and where.
+    placement: RefCell<Option<Placement>>,
 }
 
 /// Where one row's drawn blocks leave their geometry: the document's `Presses`, under that row.
@@ -376,10 +380,6 @@ impl Recorder {
 
 struct Hit {
     /// The row of the drawn block it is of.
-    #[expect(
-        dead_code,
-        reason = "issue 982: read once only the rows near the view are drawn"
-    )]
     row: RowAt,
     bounds: Bounds<Pixels>,
     range: SourceRange,
@@ -534,6 +534,11 @@ impl Presses {
         self.ignored.borrow_mut().push(bounds);
     }
 
+    /// The frame placed these slots: the questions below answer for them only.
+    pub fn place(&self, placement: Placement) {
+        *self.placement.borrow_mut() = Some(placement);
+    }
+
     /// Every row of the drawn document in the last layout, top to bottom (rule V).
     pub fn rows(&self) -> Vec<DrawnRow> {
         let mut rows: Vec<DrawnRow> = self.hits.borrow().iter().flat_map(Hit::rows).collect();
@@ -548,6 +553,13 @@ impl Presses {
     /// one. Blocks are laid out in rows nearest first, until none can hold a nearer row.
     pub fn row_beside(&self, edge: Pixels, down: bool, skip: SourceRange) -> Option<DrawnRow> {
         let hits = self.hits.borrow();
+        // Only the rows placed next to the hole without a gap: a row further on was placed for
+        // the view, and a row between was not placed.
+        let beside = self
+            .placement
+            .borrow()
+            .as_ref()
+            .map(|placement| placement.beside_hole(down));
         let slack = 0.5;
         // How far past the edge a row or a block's nearest part is (below zero: not past it).
         let past =
@@ -564,6 +576,7 @@ impl Presses {
         };
         let mut nearest: Vec<(f32, &Hit)> = hits
             .iter()
+            .filter(|hit| beside.as_ref().is_none_or(|beside| beside.contains(&hit.row)))
             .filter(|hit| !inside(hit) && reaches(hit))
             .map(|hit| (past(hit.bounds.top(), hit.bounds.bottom()).max(0.0), hit))
             .collect();
@@ -622,7 +635,11 @@ impl Presses {
     /// The source byte the drawn words nearest `position` were made from, outside a mouse event
     /// (a control under the point does not stop it): what a vertical move asks. With `line`, a
     /// point left of a block's words (a list item's mark) gives that line's start.
+    /// A point in a row that is not placed gives `None`: the caller asks about a point it sees.
     pub fn source_at_point(&self, position: Point<Pixels>, line: bool) -> Option<SourceByte> {
+        if let Some(placement) = self.placement.borrow().as_ref() {
+            placement.placed_at(position.y)?;
+        }
         let hits = self.hits.borrow();
         let mut above = None;
         let mut first = None;

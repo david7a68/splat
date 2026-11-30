@@ -228,6 +228,87 @@ pub(crate) enum Block {
     Fields(Vec<Vec<String>>),
 }
 
+impl Words {
+    /// The same words drawn the same way: their source places aside.
+    fn drawn_eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.looks == other.looks && self.line == other.line
+    }
+}
+
+impl Paragraph {
+    fn drawn_eq(&self, other: &Self) -> bool {
+        let Self {
+            words,
+            links,
+            lead,
+            task,
+            task_source: _,
+            depth,
+            after,
+            size,
+            section_rule,
+        } = self;
+        words.drawn_eq(&other.words)
+            && *links == other.links
+            && match (lead, &other.lead) {
+                (Some(lead), Some(other)) => lead.drawn_eq(other),
+                (None, None) => true,
+                _ => false,
+            }
+            && *task == other.task
+            && *depth == other.depth
+            && *after == other.after
+            && *size == other.size
+            && *section_rule == other.section_rule
+    }
+}
+
+impl Block {
+    /// The same block drawn the same way, wherever its source lies: an edit above a block moves
+    /// its source bytes and changes nothing it draws (`placed::Heights::carry`). Total over the
+    /// kinds: a new kind does not compile until it says.
+    pub(super) fn drawn_eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Block::Gap(a), Block::Gap(b)) => a == b,
+            (Block::Blank, Block::Blank)
+            | (Block::Rule, Block::Rule)
+            | (Block::QuoteStart, Block::QuoteStart)
+            | (Block::QuoteEnd, Block::QuoteEnd) => true,
+            (Block::Hidden { comment: a }, Block::Hidden { comment: b }) => a == b,
+            (Block::Managed(a), Block::Managed(b)) | (Block::Heading(a), Block::Heading(b)) => {
+                a == b
+            }
+            (Block::Figures(a, caption), Block::Figures(b, other)) => a == b && caption == other,
+            (Block::Paragraph(a), Block::Paragraph(b)) => a.drawn_eq(b),
+            (Block::Table(a), Block::Table(b)) => {
+                let Table {
+                    rows,
+                    columns,
+                    compact,
+                    rolls,
+                } = &**a;
+                *rows == b.rows && *columns == b.columns && *compact == b.compact && *rolls == b.rolls
+            }
+            (Block::Fields(a), Block::Fields(b)) => a == b,
+            (
+                Block::Gap(_)
+                | Block::Blank
+                | Block::Hidden { .. }
+                | Block::Managed(_)
+                | Block::Rule
+                | Block::Heading(_)
+                | Block::Figures(..)
+                | Block::Paragraph(_)
+                | Block::QuoteStart
+                | Block::QuoteEnd
+                | Block::Table(_)
+                | Block::Fields(_),
+                _,
+            ) => false,
+        }
+    }
+}
+
 /// How a document's words are set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Mode {

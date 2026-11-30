@@ -34,6 +34,12 @@ pub fn want_heading(ctx: &StateContext, heading: Option<String>) {
     ctx.put(WANTED_HEADING, heading);
 }
 
+/// The heading a draw was asked to show, if any: a reader finds it among its own headings
+/// before it takes it (`wanted_heading`).
+pub fn wanted(ctx: &StateContext) -> Option<String> {
+    ctx.get(WANTED_HEADING)
+}
+
 /// True once, for the heading a draw was asked to show.
 pub fn wanted_heading(ctx: &StateContext, heading: &str) -> bool {
     let wanted = ctx.get(WANTED_HEADING);

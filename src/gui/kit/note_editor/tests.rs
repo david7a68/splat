@@ -3559,23 +3559,32 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
     }
 }
 
-/// C: the cost of one typed key, from the key to the settled frame, for the fixture and an
-/// invented note of about 100 KB, with its parts timed on their own: the segment split, the
+/// An invented long note of `count` scenes (about 100 bytes each), three rows each: a heading,
+/// a paragraph with links, a task.
+fn scenes(count: usize) -> String {
+    (0..count)
+        .map(|n| {
+            format!(
+                "## Scene {n}\n\nThe party met **Mara {n}** at the [[Old Mill]] and spoke of the *river*.\n- [ ] Ask about toll {n}\n"
+            )
+        })
+        .collect()
+}
+
+/// C: the cost of one typed key, from the key to the settled frame, for the fixture and
+/// invented notes of about 100 KB and 300 KB, with its parts timed on their own: the segment split, the
 /// Reader's prepare of the whole note, and the seat's source styles. Layout and drawing are the
 /// rest. A report, not a check.
 #[test]
 #[ignore = "a timing report, not a check: run by hand"]
 fn typing_cost_report() {
     use std::time::{Duration, Instant};
-    let big: String = (0..1000)
-        .map(|n| {
-            format!(
-                "## Scene {n}\n\nThe party met **Mara {n}** at the [[Old Mill]] and spoke of the *river*.\n- [ ] Ask about toll {n}\n"
-            )
-        })
-        .collect();
     let mut shell = Shell::new("gpui-note-editor-cost", Seed::Campaign);
-    for (name, note) in [("fixture", NOTE.to_owned()), ("100 KB", big)] {
+    for (name, note) in [
+        ("fixture", NOTE.to_owned()),
+        ("100 KB", scenes(1000)),
+        ("300 KB", scenes(3000)),
+    ] {
         let pair = show(&mut shell, &note);
         let at = note.len() / 2;
         let at = (at..note.len())

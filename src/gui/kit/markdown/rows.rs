@@ -98,6 +98,34 @@ pub(super) fn rows(
     rows
 }
 
+/// A document's rows with the blocks and block sources they index.
+#[derive(Clone, Copy)]
+pub(super) struct Document<'a> {
+    pub rows: &'a [Row],
+    pub blocks: &'a [Block],
+    pub sources: Option<&'a [Option<BlockSource>]>,
+}
+
+/// Row `a` of `old` draws as row `b` of `new` does, at one measure key: the same blocks drawn
+/// the same way (`Block::drawn_eq`), each over as many source lines, in as many quotes, and
+/// both the document's last or neither (field rows end with no space). Their source places may
+/// differ: a row below an edit keeps its height.
+pub(super) fn same(old: Document<'_>, a: usize, new: Document<'_>, b: usize) -> bool {
+    let (one, other) = (&old.rows[a], &new.rows[b]);
+    let lines = |document: Document<'_>, at: usize| {
+        document
+            .sources
+            .and_then(|sources| sources.get(at)?.as_ref())
+            .map(|source| source.line_count)
+    };
+    one.quotes == other.quotes
+        && one.blocks.len() == other.blocks.len()
+        && (one.blocks.end == old.blocks.len()) == (other.blocks.end == new.blocks.len())
+        && one.blocks.clone().zip(other.blocks.clone()).all(|(x, y)| {
+            old.blocks[x].drawn_eq(&new.blocks[y]) && lines(old, x) == lines(new, y)
+        })
+}
+
 /// The first of `rows` whose source starts at or after byte `at`: every row before it starts
 /// before `at`. Rows with no source (an untracked document) count as starting at 0.
 pub(super) fn first_from(rows: &[Row], at: usize) -> usize {
