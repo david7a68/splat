@@ -892,30 +892,38 @@ fn moves_between_blocks_keep_the_row_before_the_next_frame() {
     use gpui::EntityInputHandler as _;
     use gpui_component::input::{MoveToEnd, MoveUp};
     let mut shell = Shell::new("note-editor-quick-moves", Seed::Campaign);
-    let words = "# Alder\nReeds bent across the whole ford.\n# Fir";
-    let pair = show(&mut shell, words);
-    pair.reset(&mut shell, Which::Note, words, 0..0, false);
-    shell.press("ctrl-end up");
-    shell.type_text("Q");
-    let settled = pair.state(&mut shell, Which::Note).0;
-    pair.reset(&mut shell, Which::Note, words, 0..0, false);
-    let note = pair.note.clone();
-    shell.update(move |_, window, cx| {
-        let input = note.input(cx);
-        let focus = input.read(cx).focus_handle(cx);
-        focus.dispatch_action(&MoveToEnd, window, cx);
-        assert_eq!(note.caret(cx), words.len());
-        focus.dispatch_action(&MoveUp, window, cx);
-        input.update(cx, |input, cx| {
-            input.replace_text_in_range(None, "Q", window, cx)
-        });
-    });
-    let rapid = pair.state(&mut shell, Which::Note).0;
-    let fallback = words.replace("ford.", "ford.Q");
-    assert!(
-        rapid == settled || rapid == fallback,
-        "the unpainted block keeps the adjacent row"
+    let short = "# Alder\nReeds bent across the whole ford.\n# Fir";
+    // Issue 982: the same at the end of a long note, whose rows there are not placed before
+    // the caret goes there.
+    let long = format!(
+        "{}{short}",
+        (0..300).map(|n| format!("Filler {n}.\n\n")).collect::<String>()
     );
+    for words in [short, long.as_str()] {
+        let pair = show(&mut shell, words);
+        pair.reset(&mut shell, Which::Note, words, 0..0, false);
+        shell.press("ctrl-end up");
+        shell.type_text("Q");
+        let settled = pair.state(&mut shell, Which::Note).0;
+        pair.reset(&mut shell, Which::Note, words, 0..0, false);
+        let (note, end) = (pair.note.clone(), words.len());
+        shell.update(move |_, window, cx| {
+            let input = note.input(cx);
+            let focus = input.read(cx).focus_handle(cx);
+            focus.dispatch_action(&MoveToEnd, window, cx);
+            assert_eq!(note.caret(cx), end);
+            focus.dispatch_action(&MoveUp, window, cx);
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "Q", window, cx)
+            });
+        });
+        let rapid = pair.state(&mut shell, Which::Note).0;
+        let fallback = words.replace("ford.", "ford.Q");
+        assert!(
+            rapid == settled || rapid == fallback,
+            "the unpainted block keeps the adjacent row"
+        );
+    }
 }
 
 #[test]
@@ -3450,6 +3458,14 @@ fn scrolling_moves_no_row() {
         }
     }
     assert!(drawn > 40, "rows on screen were checked: {drawn}");
+    // The long note scrolled to its middle and to its end.
+    let lowest = scroll.max_offset().y;
+    scroll.set_offset(gpui::point(px(0.0), -lowest / 2.0));
+    shell.settle();
+    shell.capture("note-editor-long__01-scrolled-to-the-middle__1200x800");
+    scroll.set_offset(gpui::point(px(0.0), -lowest));
+    shell.settle();
+    shell.capture("note-editor-long__02-scrolled-to-the-end__1200x800");
     assert!(
         placed_rows.len() > first.rows.len() * 2,
         "the walk placed rows the first frame did not: {} of {}",
