@@ -828,8 +828,7 @@ The GPUI app does not yet meet these rules:
   (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the prose size
   (bold), and code keeps the prose face (inline code on its fill). A `splat:` mark stays whole (faint) and
   does not fold to `⋯` off the caret's line: gpui-component's editor cannot hide text safely.
-- The session note (`NoteEditor`): a drag selects only inside the block it started in; a table opens whole,
-  in `Mono`; the note's Read summary and expanded embeds are Read's only (Write draws the note as written).
+- The session note (`NoteEditor`): a table opens whole, in `Mono`; the note's Read summary and expanded embeds are Read's only (Write draws the note as written).
   A long note (about 100 KB) costs well over a frame per key: every frame lays out every drawn block. On the
   session page, Tab does not stop at a drawn link; move the caret into it and press Ctrl+Enter. Up and Down
   follow rule V, so on a soft-wrapped row they can land one stop away from a plain text field's, which
@@ -2967,13 +2966,26 @@ moves the blocks below it.
   the note handles is one row of its key table, and each acts as the DM's move: an input method's
   composition ends first, its text kept where it was typed, and the model takes the text area's words.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
-- A press on a drawn word puts the caret at that character and opens its block; a drag from there selects
-  inside that block. A second press at the same place selects the word, a third its line. Shift+press extends
-  the selection to the pressed word. A press below the last block puts the caret at the end. A press on a
-  link follows it, as in Read; a press on a task box sets the box to the state the DM saw flipped (ticked
-  or not, one Undo step), and does nothing when the box is already so (a write or another view changed it
-  first). The pointer is the text pointer
-  over the words and the hand over links and task boxes.
+- A press on a drawn word puts the caret at that character and opens its block. A second press at the same
+  place selects the word, a third its line. Shift+press extends the selection to the pressed word. A press
+  below the last block puts the caret at the end. A press and release on a link follows it, as in Read; on a
+  task box it sets the box to the state the DM saw at the press flipped (ticked or not, one Undo step), and
+  does nothing when the box is already so (a write or another view changed it first); on a Roll button it
+  rolls. The pointer is the text pointer over the words and the hand over links and task boxes.
+- A drag selects as in any text editor, across blocks: the editor owns every drag, in the drawn blocks and in
+  the open source alike (the text area never starts its own). The anchor is the pressed character, the head
+  the character under the pointer in any block, and every block the selection touches opens as source;
+  moving back makes the selection smaller and draws a block again. Outside the text, left or right of a row
+  is its start or end, above the first row shown the start of what the editor shows (the Notes panel's
+  window), below the last row the note's end; the drag goes on over the rest of the window and ends at the
+  release, wherever it is. Held above or below the column, the column scrolls toward the pointer, as fast as a
+  text field's own drag. A press that moves no more than 3 px is a press; past that, a press on a link, a
+  task box or a Roll button is a drag that selects, and the control does not act. Shift+press then a drag
+  goes on from the selection's anchor; a second or third press then a drag selects by character from the
+  first press's byte. The selection after the release is one Shift and the arrows make (copy, replace in one
+  Undo step, collapse). A load of the file, or an edit by the keyboard or the app, ends a drag. The head is
+  worked out at each pointer move and scroll tick from the frame on screen; a frame with the pointer at rest
+  works out nothing.
 - The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
 (at most 75 characters per line).
 Write keeps the same left-aligned READER_MEASURE as Read (at most 75 characters per line), inside a

@@ -944,6 +944,8 @@ fn drags(shell: &mut Shell) {
         seat(shell).is_some_and(|open| open.end >= head),
         "the table and the code block are source"
     );
+    // A selection across four blocks, held: each touched block is source, selected.
+    shell.capture("note-editor__01-drag-across-blocks__1200x800");
     // Quiet frames with the button held and the pointer at rest: nothing is worked out again.
     let pointed = super::POINTED.with(Cell::get);
     for _ in 0..3 {
