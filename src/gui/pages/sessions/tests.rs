@@ -1082,7 +1082,10 @@ fn note_typing_saves_at_ctrl_s() {
     step(&mut shell);
     shell.type_then_press_unsettled("Pine", "ctrl-s");
     let pine = note_words(&mut shell);
-    assert!(pine.contains("Wolves at the ford.\n\nPine"), "{pine:?}");
+    assert!(
+        pine.contains("Wolves at the ford.\n\nPine"),
+        "the break goes before a word typed after a step: {pine:?}"
+    );
     shell.press("ctrl-z");
     assert_eq!(
         note_words(&mut shell),
