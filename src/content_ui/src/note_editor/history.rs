@@ -1,0 +1,733 @@
+//! One note's words over time. The draft owns them (`NoteBody`), with a [`Versions`]: a revision
+//! that names each state of the words, a short log of the changes between them, and the one
+//! typing history that Ctrl+Z and Ctrl+Y step through, whichever view is drawn or none.
+//!
+//! A view of the note (the page's editor, the Notes panel's) keeps its copy of the words only as
+//! a cache at a revision. It follows the draft by the log ([`Snapshot::since`]): its selection
+//! moves through each logged change ([`Change::kept`]), or takes the selection a write states.
+//! No view compares texts to guess what happened, and nothing but the draft records history.
+//!
+//! Every write takes a fresh revision, unique in the process, so two states of any notes never
+//! share one: a view that holds a revision holds exactly those words.
+use super::{NoteByte, Selection, common, floor_boundary, normalise_line_endings, normalised_at};
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How many changes the log keeps: a view further behind takes the words whole.
+const LOG: usize = 64;
+
+/// One state of one note's words. Only a write makes one ([`Versions`]); none is made from a
+/// number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BodyRevision(u64);
+
+impl BodyRevision {
+    fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// One load of a note's words from its file (a load, a reload, a discard): a view takes the
+/// things a load gives (the Notes panel's window) once per load. Only `Versions` makes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LoadId(u64);
+
+impl LoadId {
+    fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// One change of the words: bytes `at..at + old` became `new` bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub at: usize,
+    pub old: usize,
+    pub new: usize,
+}
+
+impl Change {
+    /// A range of the words before the change, in the words after it: the one mapping, for a
+    /// view's selection and for an edit carried to the draft alike. Kept when it ends at or
+    /// before the change (an end that words are put in at stays before them, and so does a caret);
+    /// moved with the words when it starts at or after the change's end (a start that words are
+    /// put in at goes after them), so it keeps covering the same words; a caret at the change's
+    /// end when the change touches its inside. So it is never a range the DM did not make.
+    pub fn covering(self, range: Range<usize>) -> Range<usize> {
+        let (old_end, new_end) = (self.at + self.old, self.at + self.new);
+        if range.end <= self.at {
+            range
+        } else if range.start >= old_end {
+            range.start - old_end + new_end..range.end - old_end + new_end
+        } else {
+            new_end..new_end
+        }
+    }
+
+    /// The DM's selection before the change, in the words after it (`covering`); a selection
+    /// the change cut keeps no direction.
+    pub fn kept(self, selection: Selection) -> Selection {
+        let range = selection.range();
+        let covered = self.covering(range.clone());
+        let reversed = selection.reversed() && covered.len() == range.len();
+        Selection::of(covered, reversed)
+    }
+
+    /// The change between `old` and `new`: their common prefix and suffix stay.
+    fn between(old: &str, new: &str) -> Self {
+        let (prefix, suffix) = common(old, new, usize::MAX);
+        Self {
+            at: prefix,
+            old: old.len() - prefix - suffix,
+            new: new.len() - prefix - suffix,
+        }
+    }
+}
+
+/// One write in the log: from revision `from` to `to`, the change it made, and the selection
+/// it leaves when it states one (Undo's, an own write's caret). A view at `from` moves its
+/// selection through the change, or takes the stated one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Logged {
+    pub from: BodyRevision,
+    /// The load of the words at `from`. A write that loads other words from the file is logged
+    /// with the load before it, so a view's way from `from` never crosses a load (`since`).
+    pub from_load: LoadId,
+    pub to: BodyRevision,
+    pub change: Change,
+    pub selection: Option<Selection>,
+}
+
+/// The note as a view follows it: its words, their revision and the log that leads to them.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    pub words: Arc<str>,
+    pub revision: BodyRevision,
+    pub log: Arc<[Logged]>,
+    /// The load these words come from (`Versions::loaded`).
+    pub load: LoadId,
+}
+
+impl Snapshot {
+    /// The writes from `revision` to these words, in order: none at this revision; `None` when
+    /// `revision` is older than the log, of other words, or of another load (the view then takes
+    /// the words whole). A load is not an edit: no selection is moved through one, whatever the
+    /// log holds. The one way a view gets a path (`path`).
+    pub fn since(&self, revision: BodyRevision) -> Option<&[Logged]> {
+        if revision == self.revision {
+            return Some(&[]);
+        }
+        let first = self.log.iter().position(|logged| logged.from == revision)?;
+        (self.log[first].from_load == self.load).then(|| &self.log[first..])
+    }
+}
+
+/// A view's way to a snapshot: from its words (revision `at`) to the snapshot's words. Each
+/// change, with the selection it states. A log that does not reach `at` has no way: `None`, and
+/// the view takes the words whole.
+pub fn path(snapshot: &Snapshot, at: BodyRevision) -> Option<Vec<(Change, Option<Selection>)>> {
+    Some(
+        snapshot
+            .since(at)?
+            .iter()
+            .map(|logged| (logged.change, logged.selection))
+            .collect(),
+    )
+}
+
+/// How the DM's edit meets the step before it in the typing history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Joining {
+    /// It may join the last step (typing on at its end, deleting next to it).
+    Continues,
+    /// The caret moved since the last edit: a step of its own, which the next edit may join.
+    AfterMove,
+    /// A task box pressed: one byte, a step of its own, and the selection stays.
+    Task,
+    /// The first key after a step of the run, with the paragraph break the page put before it
+    /// (`sessions` `new_thought`): a typing group of its own, as after a move, that the next
+    /// letters join, as if the DM had typed that key alone.
+    NewThought,
+}
+
+/// The DM's edit from a view, in bytes of the whole note: an operation with its meaning, so the
+/// draft can carry it to newer words (`Versions::edit`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Edit {
+    /// The bytes `range` become `text`; `before` and `after` are the selections around it.
+    Replace {
+        range: Range<usize>,
+        text: String,
+        before: Selection,
+        after: Selection,
+        joining: Joining,
+    },
+    /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
+    /// when it already is, or no box is there, nothing changes. The selection stays.
+    SetTask { at: usize, done: bool },
+}
+
+impl Edit {
+    /// The words typed when the edit put words in and took none out.
+    pub fn typed(&self) -> Option<&str> {
+        match self {
+            Self::Replace { range, text, .. } if range.is_empty() && !text.is_empty() => Some(text),
+            Self::Replace { .. } | Self::SetTask { .. } => None,
+        }
+    }
+
+    /// The selection the edit leaves, when it states one.
+    pub fn after(&self) -> Option<Selection> {
+        match self {
+            Self::Replace { after, .. } => Some(*after),
+            Self::SetTask { .. } => None,
+        }
+    }
+}
+
+/// What the draft did with the DM's edit: the revision it made, the revision it was made on,
+/// and whether the edit was carried (its view's words were of an older revision: the edit's range
+/// moved through the changes since, or was clipped into the words where the log does not reach
+/// back). A view whose edit was carried follows the draft from `from`: the edit's write states
+/// the selection it leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub revision: BodyRevision,
+    pub from: BodyRevision,
+    pub carried: bool,
+}
+
+/// What Undo or Redo did: the new revision, the change, and the selection it puts back (`None`:
+/// the selection keeps its place against the change).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stepped {
+    pub revision: BodyRevision,
+    pub change: Change,
+    pub selection: Option<Selection>,
+}
+
+/// One step of the typing history: bytes `at..at + old.len()` were `old` and became `new`.
+/// `before` and `after` are the selections around it; `None` where the step leaves the
+/// selection where it is (a task box pressed, a write with no caret).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Step {
+    at: usize,
+    old: String,
+    new: String,
+    before: Option<Selection>,
+    after: Option<Selection>,
+    /// What the next edit may join.
+    open: Open,
+}
+
+/// Which edit may still join a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    /// Typing that goes on at its end.
+    Typing,
+    /// A delete next to it: the next character back (Backspace) or forward (Delete).
+    Deleting,
+    /// Nothing: a newline, a write by the program, or a caret move after it.
+    Closed,
+}
+
+/// The typing history: Undo goes back through `done`, Redo forward through `undone`.
+#[derive(Clone, Debug, Default)]
+struct History {
+    done: Vec<Step>,
+    undone: Vec<Step>,
+}
+
+impl History {
+    /// Record an edit, joining the last step when the rule allows.
+    fn record(&mut self, step: Step) {
+        self.undone.clear();
+        if let Some(last) = self.done.last_mut()
+            && let Some(joined) = join(last, &step)
+        {
+            *last = joined;
+            return;
+        }
+        self.done.push(step);
+    }
+
+    /// No edit joins the last step any more (a caret move, a write by the program).
+    fn close(&mut self) {
+        if let Some(last) = self.done.last_mut() {
+            last.open = Open::Closed;
+        }
+    }
+}
+
+/// How an edit may be joined and joins: typing and deleting only, never a newline.
+fn open_of(old: &str, new: &str) -> Open {
+    if new.contains('\n') {
+        Open::Closed
+    } else if !new.is_empty() {
+        Open::Typing
+    } else if !old.contains('\n') {
+        Open::Deleting
+    } else {
+        Open::Closed
+    }
+}
+
+/// `last` and `next` as one step, when `next` goes on from `last`: typing at its end, or a
+/// delete of the bytes right before or after it.
+fn join(last: &Step, next: &Step) -> Option<Step> {
+    if last.after != next.before {
+        return None;
+    }
+    match (last.open, next.open) {
+        (Open::Typing, Open::Typing)
+            if next.old.is_empty() && next.at == last.at + last.new.len() =>
+        {
+            Some(Step {
+                new: format!("{}{}", last.new, next.new),
+                after: next.after,
+                ..last.clone()
+            })
+        }
+        (Open::Deleting, Open::Deleting) if next.at + next.old.len() == last.at => Some(Step {
+            at: next.at,
+            old: format!("{}{}", next.old, last.old),
+            after: next.after,
+            ..last.clone()
+        }),
+        (Open::Deleting, Open::Deleting) if next.at == last.at => Some(Step {
+            old: format!("{}{}", last.old, next.old),
+            after: next.after,
+            ..last.clone()
+        }),
+        _ => None,
+    }
+}
+
+/// Whether `words` holds `text` at `at`.
+fn holds(words: &str, at: usize, text: &str) -> bool {
+    words.get(at..at + text.len()) == Some(text)
+}
+
+/// A selection given in bytes, clipped into `words` (each end on a character boundary).
+fn clip(words: &str, selection: Selection) -> Selection {
+    selection.clipped(words)
+}
+
+/// One note's revision, log and typing history (see the module). The words themselves are the
+/// caller's (`NoteBody`'s draft): each write takes them as `&mut String`.
+#[derive(Clone, Debug)]
+pub struct Versions {
+    revision: BodyRevision,
+    history: History,
+    log: VecDeque<Logged>,
+    load: LoadId,
+}
+
+impl Default for Versions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Versions {
+    /// A fresh revision, an empty history and log.
+    pub fn new() -> Self {
+        Self {
+            revision: BodyRevision::fresh(),
+            history: History::default(),
+            log: VecDeque::new(),
+            load: LoadId::fresh(),
+        }
+    }
+
+    /// The note as a view follows it: `words` (the words these versions are of), the revision,
+    /// the log and the load. The one maker of a `Snapshot`.
+    pub fn snapshot(&self, words: &str) -> Snapshot {
+        Snapshot {
+            words: words.into(),
+            revision: self.revision,
+            log: self.log(),
+            load: self.load,
+        }
+    }
+
+    /// The words' revision now.
+    pub fn revision(&self) -> BodyRevision {
+        self.revision
+    }
+
+    /// The log, oldest first.
+    pub fn log(&self) -> Arc<[Logged]> {
+        self.log.iter().copied().collect()
+    }
+
+    /// How many steps Undo and Redo can take.
+    pub fn steps(&self) -> (usize, usize) {
+        (self.history.done.len(), self.history.undone.len())
+    }
+
+    /// A range of the words at revision `at`, kept for a later event: `Some` only while `at` is
+    /// the revision now and the range lies on character boundaries of `words`.
+    pub fn place(&self, words: &str, at: BodyRevision, range: Range<usize>) -> Option<Place> {
+        (at == self.revision
+            && range.start <= range.end
+            && words.is_char_boundary(range.start)
+            && words.is_char_boundary(range.end))
+        .then_some(Place {
+            range,
+            revision: at,
+        })
+    }
+
+    /// A kept place, while the words are the revision it was kept at.
+    pub fn read(&self, place: &Place) -> Option<Range<usize>> {
+        (place.revision == self.revision).then(|| place.range.clone())
+    }
+
+    /// A change of the words: a fresh revision, logged with the selection it states.
+    fn logged(&mut self, change: Change, selection: Option<Selection>) -> BodyRevision {
+        let to = BodyRevision::fresh();
+        if self.log.len() == LOG {
+            self.log.pop_front();
+        }
+        self.log.push_back(Logged {
+            from: self.revision,
+            from_load: self.load,
+            to,
+            change,
+            selection,
+        });
+        self.revision = to;
+        to
+    }
+
+    /// The DM's edit from a view whose words are revision `base`: one step of the typing
+    /// history by the joining rule. The DM's words are never dropped: an edit from an older
+    /// revision is carried to the words now through the logged changes since (`Change::covering`,
+    /// the mapping a view's selection takes), or clipped into the words where the log does not
+    /// reach back, and applied there as a step of its own (`carried`).
+    pub fn edit(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
+        self.edit_as(words, base, edit, false)
+    }
+
+    /// `edit`, for an edit the draft changed before it records it (the page's paragraph break
+    /// before a new thought): one step, as `edit`; the view did not type these words, so the
+    /// write states the selection it leaves and is answered as carried, and the view takes the
+    /// words from the snapshot.
+    pub fn edit_stating(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
+        self.edit_as(words, base, edit, true)
+    }
+
+    fn edit_as(
+        &mut self,
+        words: &mut String,
+        base: BodyRevision,
+        edit: Edit,
+        restated: bool,
+    ) -> Applied {
+        let from = self.revision;
+        let carried = base != self.revision;
+        let first = carried
+            .then(|| self.log.iter().position(|logged| logged.from == base))
+            .flatten();
+        let changes: Vec<Change> = first.map_or_else(Vec::new, |first| {
+            self.log
+                .iter()
+                .skip(first)
+                .map(|logged| logged.change)
+                .collect()
+        });
+        let carry = |range: Range<usize>| {
+            let range = changes
+                .iter()
+                .fold(range, |range, change| change.covering(range));
+            let end = floor_boundary(words, range.end);
+            floor_boundary(words, range.start).min(end)..end
+        };
+        let carry_selection = |selection: Selection| {
+            let range = carry(selection.range());
+            Selection::of(range, selection.reversed())
+        };
+        let (range, text, before, after, joining) = match edit {
+            Edit::Replace {
+                range,
+                text,
+                before,
+                after,
+                joining,
+            } => {
+                let range = carry(range);
+                if carried {
+                    let end = range.start + text.len();
+                    let caret = Selection::of(end..end, false);
+                    (
+                        range,
+                        text,
+                        carry_selection(before),
+                        caret,
+                        Joining::AfterMove,
+                    )
+                } else {
+                    (range, text, before, after, joining)
+                }
+            }
+            Edit::SetTask { at, done } => {
+                let at = carry(at..at).start;
+                let state = words.get(at..at + 3);
+                let new = match (state, done) {
+                    (Some("[ ]"), true) => "x",
+                    (Some("[x]" | "[X]"), false) => " ",
+                    _ => {
+                        return Applied {
+                            revision: from,
+                            from,
+                            carried,
+                        };
+                    }
+                };
+                if !super::split(words).tasks.contains(&at) {
+                    return Applied {
+                        revision: from,
+                        from,
+                        carried,
+                    };
+                }
+                let selection = Selection::default();
+                (
+                    at + 1..at + 2,
+                    new.to_owned(),
+                    selection,
+                    selection,
+                    Joining::Task,
+                )
+            }
+        };
+        // The last guard: a view's words hold no `\r`; one that did has the selection after the
+        // edit moved through the shorter text.
+        let (new, after) = match normalise_line_endings(&text) {
+            std::borrow::Cow::Borrowed(_) => (text, after),
+            std::borrow::Cow::Owned(normal) => {
+                let end = range.start + text.len();
+                let map = |byte: NoteByte| {
+                    NoteByte(if byte.0 <= range.start {
+                        byte.0
+                    } else if byte.0 >= end {
+                        byte.0 - text.len() + normal.len()
+                    } else {
+                        range.start + normalised_at(&text, byte.0 - range.start)
+                    })
+                };
+                let after = Selection {
+                    anchor: map(after.anchor),
+                    head: map(after.head),
+                };
+                (normal, after)
+            }
+        };
+        let old = words[range.clone()].to_owned();
+        let change = Change {
+            at: range.start,
+            old: old.len(),
+            new: new.len(),
+        };
+        words.replace_range(range.clone(), &new);
+        let after = clip(words, after);
+        let step = match joining {
+            Joining::Task => {
+                self.history.close();
+                Step {
+                    at: range.start,
+                    old,
+                    new,
+                    before: None,
+                    after: None,
+                    open: Open::Closed,
+                }
+            }
+            joining => {
+                if matches!(joining, Joining::AfterMove | Joining::NewThought) {
+                    self.history.close();
+                }
+                // The break the page put before a new thought is no line the DM typed: the
+                // group stays open for the letters after it.
+                let typed = match joining {
+                    Joining::NewThought => new.strip_prefix("\n\n").unwrap_or(&new),
+                    _ => &new,
+                };
+                Step {
+                    open: open_of(&old, typed),
+                    at: range.start,
+                    old,
+                    new,
+                    before: Some(before),
+                    after: Some(after),
+                }
+            }
+        };
+        self.history.record(step);
+        let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
+        let revision = self.logged(change, stated);
+        Applied {
+            revision,
+            from,
+            carried: carried || restated,
+        }
+    }
+
+    /// The app's own write: the words become `new` (line endings normalised; a selection given
+    /// moves through that), one closed step of the typing history, and `after` the selection it
+    /// leaves (`None`: each view keeps its place against the change). `None`, and nothing
+    /// changes, when the words are the same.
+    pub fn own(
+        &mut self,
+        words: &mut String,
+        new: &str,
+        after: Option<(Range<usize>, bool)>,
+    ) -> Option<Change> {
+        let after = after.map(|(range, reversed)| {
+            let at = |byte: usize| normalised_at(new, byte);
+            Selection::of(at(range.start)..at(range.end), reversed)
+        });
+        let new = normalise_line_endings(new);
+        let change = Change::between(words, &new);
+        if change.old == 0 && change.new == 0 {
+            return None;
+        }
+        let old = words[change.at..change.at + change.old].to_owned();
+        let new_part = new[change.at..change.at + change.new].to_owned();
+        *words = new.into_owned();
+        let after = after.map(|after| clip(words, after));
+        self.history.close();
+        self.history.record(Step {
+            at: change.at,
+            old,
+            new: new_part,
+            before: None,
+            after,
+            open: Open::Closed,
+        });
+        self.logged(change, after);
+        Some(change)
+    }
+
+    /// An act's write or words from the file: the words become `new` (line endings
+    /// normalised), the typing history ends, and a fresh revision is taken whether or not the
+    /// words differ, so nothing kept from before reads any more.
+    /// Words from the file (a load, a reload, a discard): `reset`, and a new load. The change is
+    /// logged with the load before it: the draft carries a DM's edit made on the older words
+    /// through it (`edit`), so typed words are not dropped, but no view moves a selection
+    /// through it (`Snapshot::since`).
+    pub fn loaded(&mut self, words: &mut String, new: &str) -> Change {
+        let change = self.reset(words, new);
+        self.load = LoadId::fresh();
+        change
+    }
+
+    pub fn reset(&mut self, words: &mut String, new: &str) -> Change {
+        let new = normalise_line_endings(new);
+        let change = Change::between(words, &new);
+        if change.old != 0 || change.new != 0 {
+            *words = new.into_owned();
+        }
+        self.history = History::default();
+        self.logged(change, None);
+        change
+    }
+
+    /// Undo the last step: its exact bytes and the selection before it. `None` with none (or
+    /// when the words no longer hold its bytes: then the history ends).
+    pub fn undo(&mut self, words: &mut String) -> Option<Stepped> {
+        let step = self.history.done.pop()?;
+        if !holds(words, step.at, &step.new) {
+            self.history = History::default();
+            return None;
+        }
+        words.replace_range(step.at..step.at + step.new.len(), &step.old);
+        let change = Change {
+            at: step.at,
+            old: step.new.len(),
+            new: step.old.len(),
+        };
+        let selection = step.before.map(|selection| clip(words, selection));
+        let revision = self.logged(change, selection);
+        self.history.undone.push(Step {
+            open: Open::Closed,
+            ..step
+        });
+        Some(Stepped {
+            revision,
+            change,
+            selection,
+        })
+    }
+
+    /// Redo the step Undo took back last: its bytes and the selection after it.
+    pub fn redo(&mut self, words: &mut String) -> Option<Stepped> {
+        let step = self.history.undone.pop()?;
+        if !holds(words, step.at, &step.old) {
+            self.history = History::default();
+            return None;
+        }
+        words.replace_range(step.at..step.at + step.old.len(), &step.new);
+        let change = Change {
+            at: step.at,
+            old: step.old.len(),
+            new: step.new.len(),
+        };
+        let selection = step.after.map(|selection| clip(words, selection));
+        let revision = self.logged(change, selection);
+        self.history.done.push(step);
+        Some(Stepped {
+            revision,
+            change,
+            selection,
+        })
+    }
+
+    /// Whether the history's steps replay to `words`: each done step, undone from the last, finds
+    /// its new bytes in place, and each undone step, redone from the last undone, finds its old
+    /// bytes in place.
+    pub fn replays(&self, words: &str) -> bool {
+        let mut back = words.to_owned();
+        let undo_all = self.history.done.iter().rev().all(|step| {
+            let fits = holds(&back, step.at, &step.new);
+            if fits {
+                back.replace_range(step.at..step.at + step.new.len(), &step.old);
+            }
+            fits
+        });
+        let mut on = words.to_owned();
+        let redo_all = self.history.undone.iter().rev().all(|step| {
+            let fits = holds(&on, step.at, &step.old);
+            if fits {
+                on.replace_range(step.at..step.at + step.old.len(), &step.new);
+            }
+            fits
+        });
+        undo_all && redo_all
+    }
+}
+
+/// A range of the note kept from one event to a later one (the `/` menu's place, a jump's
+/// caret): made only by [`Versions::place`] for the revision it was taken at, and read back
+/// ([`Versions::read`]) only while the words are that revision. So a write, a reload or another
+/// note ends it, and a stale one changes nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    range: Range<usize>,
+    revision: BodyRevision,
+}
+
+/// The selection `range` (caret at its start when `reversed`), clipped into `words`: the one way
+/// code outside the model makes a selection of a note's bytes.
+pub fn selection_in(words: &str, range: Range<usize>, reversed: bool) -> Selection {
+    let clip = |at: usize| floor_boundary(words, at);
+    Selection::of(clip(range.start)..clip(range.end), reversed)
+}
+
+#[cfg(test)]
+mod tests;

@@ -10,6 +10,7 @@ use crate::design::outcome::{PaneFrame, Press, plain};
 use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
+use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Place, Snapshot};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -1232,84 +1233,159 @@ pub struct ReadView {
     pub after: Vec<ReadPart>,
 }
 
+/// The rule of the first key after a step of the run: after a step of the run, the DM's next
+/// words in that note start a paragraph of their own. When the first key typed is at the end of
+/// a line that has words, the page puts a blank line before it. That break is part of the DM's
+/// typing: it is in the same Undo step as the words typed with it (`Joining::NewThought`), and
+/// Undo removes it with them. A key that is itself a line break needs none. `None`: the edit is
+/// recorded as typed.
+fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
+    let Edit::Replace {
+        range,
+        text,
+        before,
+        after,
+        joining: _,
+    } = edit
+    else {
+        return None;
+    };
+    let at = range.start;
+    let ends_words = range.is_empty()
+        && !text.is_empty()
+        && !text.starts_with('\n')
+        && words.is_char_boundary(at)
+        && !words[..at].is_empty()
+        && !words[..at].ends_with('\n')
+        && words[at..].chars().next().is_none_or(|c| c == '\n');
+    // The break goes in at `at`, before the typed words: the caret after them moves with it.
+    let brk = splat_content_ui::note_editor::history::Change { at, old: 0, new: 2 };
+    ends_words.then(|| Edit::Replace {
+        range: range.clone(),
+        text: format!("\n\n{text}"),
+        before: *before,
+        after: brk.kept(*after),
+        joining: splat_content_ui::note_editor::history::Joining::NewThought,
+    })
+}
+
 impl Sessions {
-    /// The note's words as its editor shows them: the whole note on the page; in the Notes panel,
-    /// its slice from `## What happened` on (`PanelSlice`).
-    pub fn gv_note_words(&mut self, in_panel: bool) -> Option<String> {
-        let draft = self.draft.as_mut()?;
-        if !in_panel {
-            return Some(draft.body.as_str().to_owned());
-        }
-        let now = draft.body.key();
-        let session = self.selected;
-        match self
-            .panel_slice
-            .as_mut()
-            .filter(|slice| slice.session == session)
-        {
-            Some(slice) if slice.body == now => {}
-            Some(slice) => {
-                let text = draft.body.as_str();
-                let (prefix, tail) = text.split_at(super::PanelSlice::start(text));
-                if !slice.tail.same_words(tail) {
-                    let _ = slice.tail.replace(tail.to_owned());
-                }
-                prefix.clone_into(&mut slice.prefix);
-                slice.body = now;
-            }
-            None => self.panel_slice = Some(super::PanelSlice::of(session, &draft.body)),
-        }
-        draft.mark_followed();
-        self.panel_slice
-            .as_ref()
-            .map(|slice| slice.tail.as_str().to_owned())
+    /// What a view of the note follows: the draft's snapshot (its words, revision and log).
+    pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
+        Some(self.draft.as_ref()?.body.snapshot())
     }
 
-    /// Whether the note's change since the Notes panel last held it was only its own writes (an
-    /// act, an insert, the DM's typing on the page): the panel's editor keeps its Undo history.
-    /// Ask before `gv_note_words`, which marks the panel's hold.
-    pub fn gv_note_own_write(&self) -> bool {
-        self.draft
-            .as_ref()
-            .is_some_and(super::Draft::own_since_followed)
-    }
-
-    /// The DM's edit in the note's editor: its whole words after it.
-    pub fn gv_note_edited(&mut self, in_panel: bool, words: &str) {
-        let Some(draft) = &mut self.draft else {
-            return;
-        };
-        if in_panel {
-            let Some(slice) = self
-                .panel_slice
-                .as_mut()
-                .filter(|slice| slice.session == self.selected)
-            else {
-                return;
-            };
-            if slice.tail.same_words(words) {
-                return;
-            }
-            let _ = slice.tail.replace(words.to_owned());
-            let _ = draft
-                .body
-                .replace(format!("{}{}", slice.prefix, slice.tail.as_str()));
-            slice.body = draft.body.key();
-            draft.mark_followed();
+    /// The note's words, for tests: the whole note; with `part`, from where the part starts in
+    /// them (`notes_part_start`: what the Notes panel shows while its caret is in the part).
+    pub fn gv_note_words(&mut self, part: bool) -> Option<String> {
+        let words = self.gv_note_snapshot()?.words;
+        let start = if part {
+            crate::sessions::notes_part_start(&words)
         } else {
-            if draft.body.same_words(words) {
-                return;
-            }
-            let before = draft.body.key();
-            let _ = draft.body.replace(words.to_owned());
-            draft.own_write(before);
-        }
+            0
+        };
+        Some(words[start..].to_owned())
+    }
+
+    /// The DM's edit in a view of the note, in bytes of the whole note, from a view whose words
+    /// are revision `base`: what the draft did (`None` with no draft). An edit from older words
+    /// is carried to the words now, never dropped. The one place a DM's edit reaches the draft,
+    /// one `edit` per key. After a step of the run (in this note, nothing written since), the
+    /// first words typed at the end of a line of words start a paragraph of their own: the edit
+    /// itself takes the break before its words (`new_thought`), so one Ctrl+Z takes back both.
+    pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
+        let draft = self.draft.as_mut()?;
+        let now = draft.body.revision();
+        let step = self
+            .break_before_words
+            .take()
+            .is_some_and(|step| Some(step.0) == self.selected && step.1 == now && base == now);
+        let applied = match step
+            .then(|| new_thought(draft.body.as_str(), &edit))
+            .flatten()
+        {
+            Some(thought) => draft.body.edit_stating(base, thought),
+            None => draft.body.edit(base, edit),
+        };
         draft.edited();
         if let Some(session) = self.selected {
             self.mentions
                 .insert(session, crate::timeline::referenced_ids(&draft.body));
         }
-        self.break_before_words = false;
+        Some(applied)
+    }
+
+    /// Ctrl+Z (`back`) or Ctrl+Y in a view of the note: a step of the note's one typing history,
+    /// whichever view asks. False when there was none.
+    pub fn gv_note_step(&mut self, back: bool) -> bool {
+        let Some(draft) = self.draft.as_mut() else {
+            return false;
+        };
+        let stepped = if back {
+            draft.body.undo()
+        } else {
+            draft.body.redo()
+        };
+        if stepped.is_none() {
+            return false;
+        }
+        self.break_before_words = None;
+        draft.edited();
+        if let Some(session) = self.selected {
+            self.mentions
+                .insert(session, crate::timeline::referenced_ids(&draft.body));
+        }
+        true
+    }
+
+    /// The app's own write of the whole note, in bytes of the whole note, the caret after it at
+    /// `caret` (the `/` menu's command and link). The words come from a place read now
+    /// (`gv_note_place_read`).
+    pub fn gv_note_own(&mut self, words: String, caret: usize) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        if draft
+            .body
+            .own_words(words, Some((caret..caret, false)))
+            .is_some()
+        {
+            draft.edited();
+            if let Some(session) = self.selected {
+                self.mentions
+                    .insert(session, crate::timeline::referenced_ids(&draft.body));
+            }
+        }
+        self.break_before_words = None;
+    }
+
+    /// The open note's words set whole, as the DM's typing would leave them (tests): an own
+    /// write, which the draft saves after its pause as it saves typing.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn gv_note_set(&mut self, words: &str) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        if draft.body.own_words(words, None).is_some() {
+            draft.edited();
+            if let Some(session) = self.selected {
+                self.mentions
+                    .insert(session, crate::timeline::referenced_ids(&draft.body));
+            }
+        }
+        self.break_before_words = None;
+    }
+
+    /// The bytes `range` of the note at revision `at` (a view's read), kept for a later event:
+    /// `None` unless they are the draft's words now.
+    pub fn gv_note_place(&self, at: BodyRevision, range: std::ops::Range<usize>) -> Option<Place> {
+        self.draft.as_ref()?.body.place(at, range)
+    }
+
+    /// A kept place of the note, with the words now: `None` when the words changed since.
+    pub fn gv_note_place_read(&self, place: &Place) -> Option<(std::ops::Range<usize>, Snapshot)> {
+        let body = &self.draft.as_ref()?.body;
+        Some((body.read(place)?, body.snapshot()))
     }
 
     /// Ctrl+S in the note: save now.
@@ -1322,67 +1398,76 @@ impl Sessions {
     }
 
     /// A place another act wrote to (the plan's rewards), for the page's note editor to bring
-    /// into view, focus or not, once: a byte offset in its words. `None` when nothing waits, in
-    /// the Notes panel, and when the note changed since the write.
+    /// into view, focus or not, once: a byte of the whole note. `None` when nothing waits, in
+    /// the Notes panel, and when the note changed since the write (the place is the draft's,
+    /// `Place`).
     pub fn gv_take_caret_to_show(&mut self, in_panel: bool) -> Option<usize> {
         // The jump is the page's note editor's, beside the plan that wrote it. The Notes panel
         // never takes it: the DM types there where they left off.
         if in_panel {
             return None;
         }
-        let (session, revision, chars) = self.caret_to_show.take()?;
+        let (session, place) = self.caret_to_show.take()?;
         let draft = self.draft.as_ref()?;
         // Its own note, as the write left it: else the place is another's, or gone.
-        if Some(session) != self.selected || draft.revision() != revision {
+        if Some(session) != self.selected {
             return None;
         }
-        let text = draft.body.as_str();
-        let byte = text
-            .char_indices()
-            .nth(chars)
-            .map_or(text.len(), |(byte, _)| byte);
-        Some(byte)
+        Some(draft.body.read(&place)?.start)
     }
 
     /// The note asked for the keyboard (a new session, `Write`, the Notes panel): a fresh line at
-    /// the end of `What happened`, and the caret there, as a byte offset of the editor's words.
-    pub fn gv_take_focus(&mut self, in_panel: bool) -> Option<usize> {
+    /// the end of `What happened`, and the caret there, as a byte of the whole note (the app's
+    /// own write states it, so the view follows with it).
+    pub fn gv_take_focus(&mut self) -> Option<usize> {
         if !std::mem::take(&mut self.focus_notes) {
             return None;
         }
         // The DM asked for the keyboard (Ctrl+J, Write): this caret wins over a rewards jump.
         self.caret_to_show = None;
         let draft = self.draft.as_mut()?;
-        self.break_before_words = false;
-        let (caret, changed) = draft.body.edit(crate::sessions::fresh_line_in_note);
-        if changed {
-            draft.edited();
-        }
-        let text = draft.body.as_str();
-        let byte = text
+        self.break_before_words = None;
+        let mut words = draft.body.as_str().to_owned();
+        let (caret, _) = crate::sessions::fresh_line_in_note(&mut words);
+        let byte = words
             .char_indices()
             .nth(caret)
-            .map_or(text.len(), |(byte, _)| byte);
-        if in_panel {
-            let start = super::PanelSlice::start(text);
-            return Some(byte.saturating_sub(start));
+            .map_or(words.len(), |(byte, _)| byte);
+        if draft
+            .body
+            .own_words(words, Some((byte..byte, false)))
+            .is_some()
+        {
+            draft.edited();
         }
         Some(byte)
     }
 
-    /// Words typed elsewhere that belong at the note's caret (`words_for_note`), with the editor's
-    /// caret: the new words and the caret after them, or `None` when nothing waits.
-    pub fn gv_take_words(&mut self, words: &str, caret: usize) -> Option<(String, usize)> {
-        if !std::mem::take(&mut self.refocus_note) {
+    /// Words typed elsewhere that belong at the note's caret (`words_for_note`), put in at the
+    /// caret a view read at revision `at` (a byte of the whole note): the app's own write, with
+    /// the caret after them. `None` when nothing waits; `Some(false)` when the read is not of the
+    /// draft's words now (nothing changes, and the words wait for the next frame); `Some(true)`
+    /// when the request was taken.
+    pub fn gv_take_words(&mut self, at: Option<(BodyRevision, usize)>) -> Option<bool> {
+        if !self.refocus_note {
             return None;
         }
+        if self.words_for_note.is_empty() {
+            self.refocus_note = false;
+            self.words_new_line = false;
+            return Some(true);
+        }
+        let draft = self.draft.as_mut()?;
+        let Some(caret) = at.and_then(|(revision, caret)| draft.body.place(revision, caret..caret))
+        else {
+            return Some(false);
+        };
+        let at = draft.body.read(&caret)?.start;
+        self.refocus_note = false;
         let added = std::mem::take(&mut self.words_for_note);
         let new_line = std::mem::take(&mut self.words_new_line);
-        if added.is_empty() {
-            return Some((words.to_owned(), caret));
-        }
-        self.break_before_words = false;
-        let at = caret.min(words.len());
+        self.break_before_words = None;
+        let words = draft.body.as_str();
         let before = &words[..at];
         let ends_words = !before.is_empty()
             && !before.ends_with('\n')
@@ -1394,59 +1479,41 @@ impl Sessions {
         };
         let mut text = words.to_owned();
         text.insert_str(at, &added);
-        Some((text, at + added.len()))
-    }
-
-    /// After a step of the run, what the DM types next is a new thought (`after_a_step_back_to_note`):
-    /// the first typed words after the end of a line of words start a paragraph of their own.
-    /// `before` and `words` are the editor's words around one edit, and `caret` its caret after
-    /// it, as byte offsets. The words with the break and the caret after them, or `None` when the
-    /// edit was not typing at the end of a line of words, or no break waits.
-    pub fn gv_new_thought(
-        &mut self,
-        before: &str,
-        words: &str,
-        caret: usize,
-    ) -> Option<(String, usize)> {
-        if !self.break_before_words || words.len() <= before.len() {
-            return None;
-        }
-        // The edit put words in at the caret and took none out.
-        let start = caret.checked_sub(words.len() - before.len())?;
-        if !words.is_char_boundary(start)
-            || !words.is_char_boundary(caret)
-            || !before.is_char_boundary(start)
-            || words[..start] != before[..start]
-            || words[caret..] != before[start..]
+        let caret = at + added.len();
+        if draft
+            .body
+            .own_words(text, Some((caret..caret, false)))
+            .is_some()
         {
-            return None;
+            draft.edited();
+            if let Some(session) = self.selected {
+                self.mentions
+                    .insert(session, crate::timeline::referenced_ids(&draft.body));
+            }
         }
-        let ends_words = !before[..start].is_empty()
-            && !before[..start].ends_with('\n')
-            && before[start..].chars().next().is_none_or(|c| c == '\n');
-        if !ends_words {
-            return None;
-        }
-        let now = format!(
-            "{}\n\n{}{}",
-            &before[..start],
-            &words[start..caret],
-            &before[start..]
-        );
-        Some((now, caret + 2))
+        Some(true)
     }
 
-    /// A correction key in the note (Backspace, Delete, an arrow, Home, End): the DM goes on with
-    /// the same line, so no new paragraph waits.
-    pub fn gv_correcting(&mut self) {
-        self.break_before_words = false;
+    /// The DM moved the note's caret (a key or a press, `NoteEditor::on_move`): a new thought
+    /// that waits after a step of the run ends there. A move before the step ends nothing.
+    pub fn gv_caret_moved(&mut self) {
+        self.break_before_words = None;
     }
 
     /// Words typed while no control had the keyboard, beside the Notes panel: they belong in
     /// the note (a stray click leaves the keyboard on nothing).
     pub fn gv_stray_words(&mut self, words: &str) {
-        self.words_for_note.push_str(words);
-        self.words_new_line = self.break_before_words;
+        // Text from outside enters the note's code here: its line endings become `\n` before
+        // any length or place is taken from it.
+        self.words_for_note
+            .push_str(&splat_content_ui::note_editor::normalise_line_endings(
+                words,
+            ));
+        // A new thought only in the note and the words of its step (`gv_note_edit`).
+        let now = self.draft.as_ref().map(|draft| draft.body.revision());
+        self.words_new_line = self
+            .break_before_words
+            .is_some_and(|step| Some(step.0) == self.selected && Some(step.1) == now);
         self.refocus_note = true;
     }
 
@@ -3168,7 +3235,7 @@ impl Sessions {
         if let Some(draft) = &mut self.template_draft
             && !draft.body.same_words(words)
         {
-            let _ = draft.body.replace(words.to_owned());
+            let _ = draft.body.own(|body| body.replace(words.to_owned()));
             draft.edited();
             self.deleted_templates.owner_changed(&super::kept::Page {
                 root: self.folder.clone().unwrap_or_default(),

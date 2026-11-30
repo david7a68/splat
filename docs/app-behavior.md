@@ -26,6 +26,9 @@ This reference describes how Splat behaves across pages. The
 - Read and Write share a left-aligned text measure of at most 75 characters.
   Read hides empty headings and links already shown in the plan. Stored line
   breaks and the visible words of links stay intact.
+- The session note's Write draws the note as Read does, line for line, and
+  shows the block with the caret as Markdown in its place. The keys and the
+  mouse move through the whole note; Undo covers the whole note.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a

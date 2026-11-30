@@ -5,10 +5,9 @@ use super::{
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
     insert_in_plan, linked_names, list_notes, list_recordings, list_templates, new_recording_path,
     parts_of, plain_links, recording_title, rename_links, rename_links_in_file, save_folder,
-    section_text, unreadable_notes, update_details, without_empty_sections, without_own_heading,
+    unreadable_notes, update_details, without_empty_sections, without_own_heading,
 };
 use crate::design::Color;
-use crate::design::text_draft::TextDraft;
 use crate::state_context::StateContext;
 use crate::{
     credentials::{self, KeySlot},
@@ -463,7 +462,11 @@ pub enum Played {
 /// session id it held right after the write. Undo writes only into that same file.
 struct LinkWrite {
     before: Draft,
-    after: String,
+    /// The words the update took and left in this note (its Undo's record).
+    act: super::note_body::ActUndo,
+    /// The bytes before the update and the bytes it wrote (`Draft::saved_act`): Undo puts back
+    /// exactly the bytes from before.
+    saved: super::SavedAct,
     bytes: String,
     id: Option<Uuid>,
 }
@@ -620,7 +623,7 @@ pub struct Sessions {
     /// How often the owner's note was looked for, which only a change may cause.
     #[cfg(any(test, feature = "test-support"))]
     removal_scans: usize,
-    removed_group: Option<(Option<Uuid>, usize, String, String, f32, String)>,
+    removed_group: Option<(Option<Uuid>, usize, super::note_body::ActUndo, f32, String)>,
     /// The plan's scenes: the Scene field and the results of scene acts.
     scenes: plan::Scenes,
     /// The rewards record (F7): each `Add rewards` result by its note and fight.
@@ -705,8 +708,10 @@ pub struct Sessions {
     /// Words typed elsewhere that belong at the note's caret.
     words_for_note: String,
     words_new_line: bool,
-    /// A step of the run came between. The next word typed starts a line of its own.
-    break_before_words: bool,
+    /// A step of the run came between, in this session's note at this revision of its words:
+    /// the next word typed starts a line of its own. Any other write, a load or another session
+    /// ends it (`gv_note_edit` checks both).
+    break_before_words: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
     move_run_here: Option<(Uuid, String)>,
     /// The open run moved to another session, with `Undo move`.
     moves: design::Results<kept::Page, kept::Moved>,
@@ -723,9 +728,7 @@ pub struct Sessions {
     /// editor to show once: the session it was written in and the draft's revision after the
     /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
-    caret_to_show: Option<(Uuid, u64, usize)>,
-    /// The Notes panel's slice of the open note (`PanelSlice`).
-    panel_slice: Option<PanelSlice>,
+    caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
     note_scroll_to_top: bool,
     last_check: Option<Instant>,
     last_scan: Option<Instant>,
@@ -1042,25 +1045,31 @@ fn prose(section: &str) -> Option<String> {
 /// (`without_own_heading`); the line is never a heading, the recap of the session before, or
 /// the plan.
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
-    if let Some(words) = section_text(body, "What happened").and_then(|words| prose(&words)) {
+    // The note's headings, read once for every section below.
+    let found = super::headings(body);
+    if let Some(words) =
+        super::section_text_in(body, &found, "What happened").and_then(|words| prose(&words))
+    {
         return Some(words);
     }
     if let Some(words) = processed() {
         return Some(words);
     }
-    let mut heading = None;
-    body.lines()
+    // Skipped: the headings, and the recap's and the plan's sections.
+    let skipped: Vec<_> = ["Recap of last time", super::PLAN]
+        .into_iter()
+        .filter_map(|name| found.section(body, name))
+        .map(|section| section.words)
+        .collect();
+    let mut next = 0;
+    body.split_inclusive('\n')
         .filter(|line| {
-            if let Some(name) = line.strip_prefix("## ") {
-                heading = Some(name.trim().to_owned());
-                return false;
-            }
-            !line.starts_with('#')
-                && heading
-                    .as_deref()
-                    .is_none_or(|name| name != "Recap of last time" && name != "Plan for tonight")
+            let at = next;
+            next += line.len();
+            !found.holds(at) && !skipped.iter().any(|range| range.contains(&at))
         })
         .find_map(|line| {
+            let line = line.trim_end_matches(['\n', '\r']);
             let line = super::task_parts(line.trim()).map_or(line, |(_, words)| words);
             prose(line.trim_start_matches(['-', '*', '+', ' ']))
         })
@@ -1068,16 +1077,31 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
 
 /// Keep plan links in the file, but do not repeat fights, groups and scenes in Read. `scenes`
 /// are the scenes' whole lines, as the plan model found them.
-fn compact_plan_for_reading(
+pub(super) fn compact_plan_for_reading(
     body: &str,
     fights: &[PlanFight],
     groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
     scenes: &[&str],
     beside: bool,
 ) -> String {
-    let Some(plan) = section_text(body, "Plan for tonight") else {
-        return body.to_owned();
+    compact_plan(body, fights, groups, scenes, beside).0
+}
+
+/// The same, with the range of the summary it put in place of the plan's words (none beside
+/// the plan, or when the plan stays as it is): Read takes the summary from there.
+pub(super) fn compact_plan(
+    body: &str,
+    fights: &[PlanFight],
+    groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
+    scenes: &[&str],
+    beside: bool,
+) -> (String, Option<std::ops::Range<usize>>) {
+    // The plan's heading and words, from one call: what is cut or replaced below is what was
+    // read here.
+    let Some(found) = super::section(body, super::PLAN) else {
+        return (body.to_owned(), None);
     };
+    let plan = body[found.words.clone()].trim();
     // A line planned from a journey's check ends with its mark, which no reader shows.
     let lines: Vec<_> = plan
         .lines()
@@ -1109,7 +1133,7 @@ fn compact_plan_for_reading(
             })
         });
     if !only_planned_links {
-        return body.to_owned();
+        return (body.to_owned(), None);
     }
     let fight_count = lines
         .iter()
@@ -1128,7 +1152,7 @@ fn compact_plan_for_reading(
         })
         .count();
     // The working plan lists a linked group once, even when its link is repeated.
-    let group_count = linked_names(&plan)
+    let group_count = linked_names(plan)
         .iter()
         .filter(|name| {
             groups
@@ -1154,29 +1178,29 @@ fn compact_plan_for_reading(
     } else {
         format!("{} and {last}, in the plan", counts.join(", "))
     };
-    let heading = body
-        .split_inclusive('\n')
-        .scan(0, |offset, line| {
-            let at = *offset;
-            *offset += line.len();
-            Some((at, line))
-        })
-        .find(|(_, line)| line.trim_end() == "## Plan for tonight")
-        .map_or(0, |(at, _)| at);
-    let start = heading + body[heading..].find(&plan).expect("the plan section");
+    // The plan's words without the blanks around them.
+    let under = &body[found.words.clone()];
+    let start = found.words.start + under.len() - under.trim_start().len();
+    let end = start + plan.len();
     let mut reading = body.to_owned();
     if beside {
-        reading.replace_range(heading..start + plan.len(), "");
-    } else {
-        reading.replace_range(start..start + plan.len(), &words);
+        reading.replace_range(found.heading.start..end, "");
+        return (reading, None);
     }
-    reading
+    reading.replace_range(start..end, &words);
+    (reading, Some(start..start + words.len()))
 }
 
+/// Whether `body` has a line of words: not blank, not a heading's (`super::headings`), and not a
+/// lone list mark or rule.
 fn has_written_text(body: &str) -> bool {
-    body.lines().any(|line| {
+    let found = super::headings(body);
+    let mut next = 0;
+    body.split_inclusive('\n').any(|line| {
+        let at = next;
+        next += line.len();
         let line = line.trim();
-        !line.is_empty() && !line.starts_with('#') && !matches!(line, "-" | "*" | "---")
+        !line.is_empty() && !found.holds(at) && !matches!(line, "-" | "*" | "---")
     })
 }
 
@@ -1224,35 +1248,6 @@ fn dated_before_today(note: &Note, today: &str) -> Option<String> {
             note.date
         )
     })
-}
-
-/// The Notes panel's slice of the open note (lead, choice a): the note from its `## What
-/// happened` on, which the panel's editor edits; the part before it stays as it is in the note
-/// (whole on the Sessions page). Kept with the note's key it was cut from, so a quiet frame
-/// cuts nothing, and written back as `prefix` and the slice when the slice changes.
-struct PanelSlice {
-    session: Option<Uuid>,
-    body: design::text_draft::DraftKey,
-    prefix: String,
-    tail: TextDraft,
-}
-
-impl PanelSlice {
-    /// Where the panel's part of the note starts: its `## What happened`, else the note's start.
-    fn start(text: &str) -> usize {
-        text.find("## What happened").unwrap_or(0)
-    }
-
-    fn of(session: Option<Uuid>, body: &TextDraft) -> Self {
-        let text = body.as_str();
-        let at = Self::start(text);
-        Self {
-            session,
-            body: body.key(),
-            prefix: text[..at].to_owned(),
-            tail: TextDraft::new(&text[at..]),
-        }
-    }
 }
 
 /// Session numbers can repeat after a missing note is saved as a new file.
@@ -1860,9 +1855,9 @@ impl Sessions {
                 _ => None,
             };
             if let Some(words) = words {
-                let _ = super::replace_file(&path.with_extension("state.txt"), &words);
+                super::replace_file(&path.with_extension("state.txt"), &words).ok();
             } else {
-                let _ = fs::remove_file(path.with_extension("state.txt"));
+                fs::remove_file(path.with_extension("state.txt")).ok();
             }
         }
         let label = self
@@ -2476,12 +2471,12 @@ impl Sessions {
             return;
         }
         let refused = self.undo_event_link_notes();
-        let _ = self
-            .link_updates
+        self.link_updates
             .undo_or_refuse(ticket, |update| match refused {
                 None => Ok(()),
                 Some(refused) => Err(refused.refusal(&update.title)),
-            });
+            })
+            .ok();
     }
 
     /// The link update's result with its Undo, from its store, for a pane's typed footer.
@@ -2589,9 +2584,9 @@ impl Sessions {
         let mut failed = None;
         for (before, body) in changes {
             let mut next = before.clone();
-            let _ = next.body.replace(body);
-            next.edited();
-            next.save();
+            // An act with its own result line and Undo, written as that act: the text history
+            // ends here, and so does the note's rewards record (`Draft::write_act`).
+            let act = next.write_act(body);
             if next.unsaved() {
                 let name = next
                     .path
@@ -2606,18 +2601,24 @@ impl Sessions {
                 failed = Some(format!("{name} was not written. {why}"));
                 break;
             }
-            if let Some(open) = self.draft.as_ref().filter(|draft| draft.path == next.path) {
-                // The act wrote a copy of the open note: the Notes panel follows it as the note's
-                // own write.
-                let mut copy = next.clone();
-                copy.take_over_from(open, before.body.as_str());
-                self.draft = Some(copy);
+            if self
+                .draft
+                .as_ref()
+                .is_some_and(|draft| draft.path == next.path)
+            {
+                // The act wrote a copy of the open note, which takes its place.
+                self.draft = Some(next.clone());
             }
             let bytes = next.file_text().unwrap_or_default().to_owned();
+            let Some(saved) = next.saved_act(&act, before.file_text().map(str::to_owned)) else {
+                failed = Some("A note changed while it was written.".to_owned());
+                break;
+            };
             written.push(LinkWrite {
                 id: super::note_identity(&next.path, &bytes),
                 before,
-                after: next.body.as_str().to_owned(),
+                act,
+                saved,
                 bytes,
             });
             #[cfg(any(test, feature = "test-support"))]
@@ -2723,7 +2724,7 @@ impl Sessions {
                         Recovery::First(Step::Check(File::SessionNote)),
                     ))
                 }
-                Some(draft) if !same_file(&draft) || !draft.body.same_words(&write.after) => {
+                Some(draft) if !same_file(&draft) || !draft.body.same_words(write.act.after()) => {
                     let within = write.within();
                     Some((
                         Cause::EditedSince(within.clone()),
@@ -2731,9 +2732,21 @@ impl Sessions {
                     ))
                 }
                 Some(mut current) => {
-                    let _ = current.body.replace(write.before.body.as_str());
-                    current.edited();
-                    current.save();
+                    // The update's Undo: an act's write too, which ends the text history. It
+                    // puts back the exact bytes, only while the file holds the bytes it wrote.
+                    let prefix = current.prefix.clone();
+                    match current.undo_saved_act(&write.saved, &write.act, prefix) {
+                        Ok((_back, _)) => {}
+                        // Other bytes in the file (an outside edit, even of line endings only):
+                        // the words go back in the draft, and its save keeps the file's bytes
+                        // (a conflict).
+                        Err(_) => {
+                            if current.body.undo_act(&write.act) {
+                                current.edited();
+                                current.save();
+                            }
+                        }
+                    }
                     // A save that did not finish says why in the draft's state.
                     let why = current.unsaved().then(|| {
                         by_state(&current).unwrap_or((
@@ -2741,14 +2754,12 @@ impl Sessions {
                             Recovery::First(Step::Check(File::SessionNote)),
                         ))
                     });
-                    if let Some(open) = self
+                    if self
                         .draft
                         .as_ref()
-                        .filter(|draft| draft.path == current.path)
+                        .is_some_and(|draft| draft.path == current.path)
                     {
-                        // The Undo wrote a copy of the open note that held the update's words:
-                        // the Notes panel follows it as the note's own write.
-                        current.take_over_from(open, &write.after);
+                        // The Undo wrote a copy of the open note, which takes its place.
                         self.draft = Some(current);
                     }
                     why
@@ -3042,13 +3053,13 @@ impl Sessions {
         };
         let path = live.recorder.stop();
         if let Some(words) = stopped {
-            let _ = super::replace_file(&path.with_extension("state.txt"), &words);
+            super::replace_file(&path.with_extension("state.txt"), &words).ok();
         }
         let has_audio =
             crate::recording::Layout::read(&path).is_ok_and(|layout| layout.data_length > 0);
         if !has_audio {
             // An empty file is not a recording, and it must not look like one.
-            let _ = fs::remove_file(&path);
+            fs::remove_file(&path).ok();
         }
         if tell && has_audio {
             self.saved_at = Some((
@@ -3168,7 +3179,7 @@ impl Sessions {
         );
         let (speech_key, llm_key) = settings.held_keys();
         self.end_notice();
-        let _ = fs::remove_file(recording.with_extension("state.txt"));
+        fs::remove_file(recording.with_extension("state.txt")).ok();
         self.processed_session = None;
         self.processed_recording = None;
         self.job_done = false;
@@ -3328,10 +3339,12 @@ impl Sessions {
                     self.draft.as_mut()
                 };
                 if let (Some(draft), Some(ticket)) = (draft, press.ticket) {
-                    let _ = self.dropped.undo_by(ticket, |_| {
-                        draft.undo_dropped();
-                        Ok::<(), ()>(())
-                    });
+                    self.dropped
+                        .undo_by(ticket, |_| {
+                            draft.undo_dropped();
+                            Ok::<(), ()>(())
+                        })
+                        .ok();
                 }
             }
             SessionAct::UndoDeleteTemplate => {
@@ -3612,16 +3625,18 @@ impl Sessions {
         let Some(draft) = &mut self.draft else {
             return false;
         };
-        let before = draft.body.key();
-        draft.body.edit(|body| insert_in_note(body, words));
-        draft.own_write(before);
+        draft
+            .body
+            .own(|body| body.edit(|body| insert_in_note(body, words)));
         draft.edited();
         true
     }
 
     /// Words the DM typed in the run's Amount, going on with the note.
     pub fn words_for_note(&mut self, words: String) {
-        self.words_for_note = words;
+        // Text from outside enters the note's code here: its line endings become `\n` first.
+        self.words_for_note =
+            splat_content_ui::note_editor::normalise_line_endings(&words).into_owned();
         self.words_new_line = true;
     }
 
@@ -3629,7 +3644,9 @@ impl Sessions {
     /// note until the DM types it, so a click alone leaves the note as it was.
     pub fn after_a_step_back_to_note(&mut self, notes_gave_way: bool) {
         self.return_focus_to_note();
-        self.break_before_words = self.refocus_note || notes_gave_way;
+        self.break_before_words = (self.refocus_note || notes_gave_way)
+            .then(|| Some((self.selected?, self.draft.as_ref()?.body.revision())))
+            .flatten();
     }
 
     pub fn return_focus_to_note(&mut self) {
@@ -3776,13 +3793,24 @@ impl Sessions {
             return;
         };
         let line = format!("- [[{name}]]");
-        let _ = draft.apply(session, Apply::WithTyping, |words| {
+        // A picker's line: no result line, no Undo of its own. The note's own write: Ctrl+Z takes
+        // it back. Read back (`insert_in_plan`): a line that would not show in the plan is not
+        // written, and the page says why.
+        let mut not_shown = None;
+        let result = draft.apply_own(session, Apply::WithTyping, |words| {
             let mut words = words.to_owned();
-            insert_in_plan(&mut words, &line);
+            insert_in_plan(&mut words, &line)
+                .map_err(|why| not_shown = Some(why))
+                .ok()?;
             Some(words)
         });
         self.mentions
             .insert(session, timeline::referenced_ids(&draft.body));
+        if let Err(fault @ crate::sessions::ActFault::NotShown(_)) =
+            crate::sessions::with_shown(result, not_shown)
+        {
+            self.say(Tone::Warning, fault.words().to_owned(), None);
+        }
     }
 
     /// A saved group has a new name. Every note's link to it follows, so that no plan loses it.
@@ -3807,9 +3835,9 @@ impl Sessions {
             }
         }
         if let (Some(draft), Some(session)) = (&mut self.draft, self.selected) {
-            let before = draft.body.key();
-            let renamed = draft.body.edit(|body| rename_links(body, old, new));
-            draft.own_write(before);
+            let renamed = draft
+                .body
+                .own(|body| body.edit(|body| rename_links(body, old, new)));
             if renamed {
                 draft.edited();
                 self.mentions
@@ -4271,10 +4299,12 @@ impl Sessions {
             SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),
             SessionAct::UndoDrop => {
                 if let (Some(draft), Some(ticket)) = (&mut self.draft, press.ticket) {
-                    let _ = self.dropped.undo_by(ticket, |_| {
-                        draft.undo_dropped();
-                        Ok::<(), ()>(())
-                    });
+                    self.dropped
+                        .undo_by(ticket, |_| {
+                            draft.undo_dropped();
+                            Ok::<(), ()>(())
+                        })
+                        .ok();
                 }
             }
             SessionAct::PlayTonight => self.play_this_one(),
@@ -4679,9 +4709,16 @@ impl Sessions {
     pub fn simulate_conflict(&mut self) {
         self.simulate_disk_change();
         let draft = self.draft.as_mut().expect("an open note");
-        draft.body.push_str("\nTyped before the outside edit.\n");
+        draft
+            .body
+            .own(|body| body.push_str("\nTyped before the outside edit.\n"));
         draft.edited();
         draft.save();
+    }
+
+    /// The next poll scans the folder, as when its interval has passed (a note moved outside).
+    pub fn scan_folder_now(&mut self) {
+        self.last_scan = None;
     }
 
     /// The next poll looks at the disk, as when its interval has passed.
@@ -4875,7 +4912,7 @@ mod tests {
         }
         assert_eq!(sessions.removal_scans, scans, "unchanged polls do no work");
         let draft = sessions.draft.as_mut().unwrap();
-        draft.body.push_str("B’s words.\n");
+        draft.body.own(|body| body.push_str("B’s words.\n"));
         draft.edited();
         sessions.end_removal_on_note_edit(&mut book);
         assert_eq!(
@@ -4908,7 +4945,7 @@ mod tests {
             "opening A is not an edit"
         );
         let draft = sessions.draft.as_mut().unwrap();
-        draft.body.push_str("[[Bridge Ambush]]\n");
+        draft.body.own(|body| body.push_str("[[Bridge Ambush]]\n"));
         draft.edited();
         sessions.end_removal_on_note_edit(&mut book);
         assert!(book.removed().is_none(), "an edit to A ends it");
@@ -5588,6 +5625,35 @@ mod tests {
             recap_preview("## What happened\n- [[Bridge]]\n", none),
             None
         );
+        // One rule for the heading: a blank after its text is the same heading, so the Notes
+        // panel and the recap both take the first.
+        let doubled = "## What happened \nThe heron slept.\n\n## What happened\nThe kite flew.\n";
+        let start = crate::sessions::notes_part_start(doubled);
+        assert_eq!(start, 0);
+        assert_eq!(
+            recap_preview(doubled, none).as_deref(),
+            Some("The heron slept.")
+        );
+        let deeper =
+            "Plan.\n\n### What happened ###\nThe heron slept.\n\n## What happened later\nNo.\n";
+        assert_eq!(crate::sessions::notes_part_start(deeper), "Plan.\n\n".len());
+        assert_eq!(
+            recap_preview(deeper, none).as_deref(),
+            Some("The heron slept."),
+            "the recap finds the heading by the one rule"
+        );
+        // A `#` line in a code block is no heading, so the section goes on past it; a setext
+        // heading is one.
+        let fenced = "## What happened\n\nA puzzle read:\n\n```\n# Read the dial\n```\n\nThe dial broke.\n\n## Open threads\nWho?\n";
+        let read = recap_preview(fenced, none).unwrap();
+        assert!(
+            read.contains("The dial broke.") && !read.contains("Who?"),
+            "{read}"
+        );
+        assert_eq!(
+            recap_preview("What happened\n---\nThe heron slept.\n", none).as_deref(),
+            Some("The heron slept.")
+        );
         // Row 16: `What happened` first, as carry-over reads it, then the processed recap.
         let both = "## Recap of last time\nWe won.\n\n## What happened\nWe ran.";
         assert_eq!(recap_preview(both, none).as_deref(), Some("We ran."));
@@ -5679,6 +5745,17 @@ mod tests {
         );
         assert_eq!(compact.matches("[[Bridge Ambush]]").count(), 2);
         assert!(compact.starts_with("## Recap of last time\n\n- [[Bridge Ambush]]"));
+        // Reading a repeated plan heading must keep the surrounding prose and find
+        // the same section that provided the links.
+        let headings = "Keep the ferry.\n\n### Plan for tonight\n- [[Bridge Ambush]]\n\n## Plan for tonight\nAsk the guard.\n";
+        let reading = compact_plan_for_reading(
+            headings,
+            &fights,
+            &[],
+            &plan::PlanModel::build(headings, &fights, &[], None).scene_lines(),
+            true,
+        );
+        assert!(reading.contains("Keep the ferry.") && reading.contains("Ask the guard."));
         let mixed = source.replace("- [[Bridge Ambush]]\n\n##", "- Ask the ferryman.\n\n##");
         assert_eq!(
             compact_plan_for_reading(
@@ -6220,7 +6297,11 @@ mod tests {
         // An edit of the note ends a kept move.
         page.move_run_to_session(&mut book, run, new);
         assert!(!page.moves.is_empty());
-        page.draft.as_mut().unwrap().body.push_str("A note.");
+        page.draft
+            .as_mut()
+            .unwrap()
+            .body
+            .own(|body| body.push_str("A note."));
         page.expire_move(&book);
         assert!(page.moves.is_empty());
         // So does a change to the Timeline.

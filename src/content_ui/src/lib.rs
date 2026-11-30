@@ -53,6 +53,7 @@ pub mod world;
 pub mod content_actions;
 #[path = "../../design/content.rs"]
 pub mod design;
+pub mod note_editor;
 pub mod roster;
 pub mod session_notes;
 

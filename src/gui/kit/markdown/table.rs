@@ -188,11 +188,15 @@ pub(crate) fn lay_out(table: &Table, available: Pixels, window: &Window) -> Laid
 }
 
 /// The table, drawn from its layout. `matched` is the rolled row (0 is the header).
-pub(crate) fn draw(
+pub(super) fn draw(
     id: ElementId,
     table: &Table,
     laid: &Laid,
     matched: Option<usize>,
+    source: Option<(
+        &std::rc::Rc<super::source::Presses>,
+        &super::source::BlockSource,
+    )>,
 ) -> AnyElement {
     let c = colors();
     if laid.widths.is_empty() {
@@ -249,6 +253,17 @@ pub(crate) fn draw(
             .border_b(HAIRLINE_WIDTH)
             .border_color(c.hairline)
             .when(matched == Some(row) && row > 0, |line| line.bg(c.selected))
+            .when_some(source, |line, (presses, block)| {
+                let Some(start) = block.rows.get(row).copied() else {
+                    return line;
+                };
+                let presses = presses.clone();
+                let range = block.range.clone();
+                line.relative()
+                    .child(super::source::position(move |bounds| {
+                        presses.row(bounds, range.clone(), start);
+                    }))
+            })
             .children(positions.map(|position| cell(row, position)))
     };
     let count = laid.widths.len();

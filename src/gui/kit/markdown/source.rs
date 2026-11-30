@@ -1,0 +1,734 @@
+//! Source positions for a Reader that reports presses.
+use gpui::{
+    Bounds, InteractiveElement, IntoElement, MouseDownEvent, Pixels, Point, SharedString, Styled,
+    TextLayout, canvas, point, px, size,
+};
+use std::cell::{Cell, RefCell};
+use std::ops::Range;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct SourceByte(pub usize);
+
+#[derive(Clone, Copy)]
+pub(super) struct ShownByte(pub usize);
+
+pub(super) type SourceRange = Range<SourceByte>;
+
+#[derive(Clone, Debug)]
+pub(super) struct Stretch {
+    pub shown: Range<usize>,
+    pub source: SourceRange,
+    pub exact: bool,
+}
+
+/// Stretches in drawing order. Where syntax is hidden, the two sides of a caret can have
+/// different source positions.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Map {
+    pub stretches: Vec<Stretch>,
+    len: usize,
+}
+
+impl Map {
+    pub fn push(&mut self, len: usize, source: SourceRange, exact: bool) {
+        if len == 0 {
+            return;
+        }
+        let start = self.len;
+        self.len += len;
+        if let Some(last) = self.stretches.last_mut()
+            && exact
+            && last.exact
+            && last.source.end == source.start
+        {
+            last.shown.end = self.len;
+            last.source.end = source.end;
+        } else {
+            self.stretches.push(Stretch {
+                shown: start..self.len,
+                source,
+                exact,
+            });
+        }
+    }
+
+    pub fn at(&self, ShownByte(at): ShownByte, left: bool) -> Option<SourceByte> {
+        let next = self.stretches.partition_point(|stretch| {
+            stretch.shown.end < at || (!left && stretch.shown.end == at)
+        });
+        let stretch = self.stretches.get(next).or_else(|| self.stretches.last())?;
+        let offset = at.clamp(stretch.shown.start, stretch.shown.end) - stretch.shown.start;
+        Some(if stretch.exact {
+            SourceByte(stretch.source.start.0 + offset)
+        } else if offset * 2 < stretch.shown.len() {
+            stretch.source.start
+        } else {
+            stretch.source.end
+        })
+    }
+
+    /// The shown byte at source byte `at`, inside an exact stretch; at a stretch that is not
+    /// exact (a mark drawn as something else), its start.
+    pub fn shown(&self, SourceByte(at): SourceByte) -> Option<ShownByte> {
+        let stretch = self
+            .stretches
+            .iter()
+            .find(|stretch| stretch.source.start.0 <= at && at <= stretch.source.end.0)?;
+        Some(ShownByte(if stretch.exact {
+            stretch.shown.start + (at - stretch.source.start.0).min(stretch.shown.len())
+        } else {
+            stretch.shown.start
+        }))
+    }
+
+    pub fn range(&self, range: Range<usize>) -> SourceRange {
+        let start = self
+            .at(ShownByte(range.start), false)
+            .unwrap_or(SourceByte(0));
+        let end = self.at(ShownByte(range.end), true).unwrap_or(start);
+        start..end.max(start)
+    }
+
+    pub fn copy(&mut self, from: &Self, range: Range<usize>) {
+        let first = from
+            .stretches
+            .partition_point(|stretch| stretch.shown.end <= range.start);
+        for stretch in &from.stretches[first..] {
+            if stretch.shown.start >= range.end {
+                break;
+            }
+            let start = stretch.shown.start.max(range.start);
+            let end = stretch.shown.end.min(range.end);
+            let source = if stretch.exact {
+                SourceByte(stretch.source.start.0 + start - stretch.shown.start)
+                    ..SourceByte(stretch.source.start.0 + end - stretch.shown.start)
+            } else {
+                stretch.source.clone()
+            };
+            self.push(end - start, source, stretch.exact);
+        }
+    }
+
+    pub fn slice(&self, range: Range<usize>) -> Self {
+        let mut part = Self::default();
+        part.copy(self, range);
+        part
+    }
+
+    pub fn insert(&mut self, at: usize, len: usize) {
+        let mut mapped = self.slice(0..at);
+        if let Some(anchor) = self.at(ShownByte(at), true) {
+            mapped.push(len, anchor..anchor, false);
+        }
+        mapped.copy(self, at..self.len);
+        *self = mapped;
+    }
+}
+
+/// A map being copied with edits, in order. All ranges passed to it are in its input.
+struct Edit<'a> {
+    from: &'a Map,
+    to: Map,
+    copied: usize,
+}
+
+impl<'a> Edit<'a> {
+    fn new(from: &'a Map) -> Self {
+        Self {
+            from,
+            to: Map::default(),
+            copied: 0,
+        }
+    }
+
+    fn copy_to(&mut self, end: usize) {
+        self.to.copy(self.from, self.copied..end);
+        self.copied = end;
+    }
+
+    fn replace(&mut self, range: Range<usize>, bytes: usize) {
+        self.copy_to(range.start);
+        self.to.push(bytes, self.from.range(range.clone()), false);
+        self.copied = range.end;
+    }
+
+    fn finish(mut self) -> Map {
+        self.copy_to(self.from.len);
+        self.to
+    }
+}
+
+/// The map from a rewritten text back to its source of `len` bytes, from the rewrite's own
+/// records (`ContentIndex::reader_markdown_recorded`): each replacement, in source order, is its
+/// source bytes and the length of what took their place. Every other byte was copied as it is.
+pub(super) fn replaced_map(len: usize, replaced: &[(Range<usize>, usize)]) -> Map {
+    let mut identity = Map::default();
+    identity.push(len, SourceByte(0)..SourceByte(len), true);
+    let mut edit = Edit::new(&identity);
+    for (source, bytes) in replaced {
+        edit.replace(source.clone(), *bytes);
+    }
+    edit.finish()
+}
+
+pub(super) fn without_delimiters(map: &Map, deleted: Vec<usize>) -> Map {
+    let mut edit = Edit::new(map);
+    for at in deleted {
+        edit.replace(at..at + 1, 0);
+    }
+    edit.finish()
+}
+
+/// Pulldown gives an owned code span when it replaces line breaks with spaces and
+/// removes the next line's container prefixes. Match the copied parts of each line.
+pub(super) fn code_span(
+    map: &mut Map,
+    shown: &str,
+    parsed: &str,
+    range: Range<usize>,
+    source: &Map,
+) {
+    let raw = &parsed[range.clone()];
+    let open = raw.len() - raw.trim_start_matches('`').len();
+    let close = raw.len() - raw.trim_end_matches('`').len();
+    let Some(body) = raw.get(open..raw.len() - close) else {
+        map.push(shown.len(), source.range(range), false);
+        return;
+    };
+    let trims = body.starts_with(' ') && body.ends_with(' ') && !shown.bytes().all(|c| c == b' ');
+    let trim = usize::from(trims);
+    let body = &body[trim..body.len() - trim];
+    let mut at = range.start + open + trim;
+    let mut rest = shown;
+    let mut mapped = Map::default();
+    for (line, part) in body.split_inclusive(['\r', '\n']).enumerate() {
+        let words = part.trim_end_matches(['\r', '\n']);
+        // Only a continuation can lose a list indent or a quote mark. Keep the longest
+        // suffix that fits before the space which replaces its newline.
+        let matched = (0..=words.len())
+            .take_while(|&skip| {
+                skip == 0 || matches!(words.as_bytes()[skip - 1], b' ' | b'\t' | b'>')
+            })
+            .find_map(|skip| {
+                let copied = &words[skip..];
+                let after = rest.strip_prefix(copied)?;
+                if words.len() != part.len() {
+                    after.strip_prefix(' ').map(|after| (skip, after))
+                } else {
+                    after.is_empty().then_some((skip, after))
+                }
+            })
+            .filter(|(skip, _)| line > 0 || *skip == 0);
+        let Some((skip, after)) = matched else {
+            map.push(shown.len(), source.range(range), false);
+            return;
+        };
+        mapped.copy(source, at + skip..at + words.len());
+        if words.len() != part.len() {
+            mapped.push(1, source.range(at + words.len()..at + part.len()), false);
+        }
+        rest = after;
+        at += part.len();
+    }
+    if rest.is_empty() {
+        map.copy(&mapped, 0..mapped.len);
+    } else {
+        map.push(shown.len(), source.range(range), false);
+    }
+}
+
+/// Boundaries of the original source lines. Keep the last empty line after a newline.
+pub(super) struct Lines {
+    starts: Vec<usize>,
+    end: usize,
+}
+
+impl Lines {
+    pub fn new(source: &str) -> Self {
+        let starts = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        Self {
+            starts,
+            end: source.len(),
+        }
+    }
+
+    pub fn line(&self, at: SourceByte) -> usize {
+        self.starts.partition_point(|&start| start <= at.0) - 1
+    }
+
+    pub fn start_at(&self, at: SourceByte) -> SourceByte {
+        SourceByte(self.starts[self.line(at)])
+    }
+
+    pub fn len(&self) -> usize {
+        self.starts.len()
+    }
+
+    /// The starts of the source lines from the one holding `range.start`, `count` of them.
+    pub fn starts_of(&self, range: &SourceRange, count: usize) -> Vec<SourceByte> {
+        let first = self.line(range.start);
+        (first..first + count)
+            .filter_map(|line| self.starts.get(line).copied().map(SourceByte))
+            .collect()
+    }
+
+    pub fn bytes(&self, lines: Range<usize>) -> SourceRange {
+        let at = |line| SourceByte(self.starts.get(line).copied().unwrap_or(self.end));
+        at(lines.start)..at(lines.end)
+    }
+
+    pub fn whole(&self, range: SourceRange) -> (SourceRange, usize) {
+        let first = self.line(range.start);
+        let last = self.line(range.start.max(SourceByte(range.end.0.saturating_sub(1))));
+        let end = self.starts.get(last + 1).copied().unwrap_or(self.end);
+        (
+            SourceByte(self.starts[first])..SourceByte(end),
+            last + 1 - first,
+        )
+    }
+}
+
+/// A block's source, in whole lines, with the starts of its rows if it is a table.
+#[derive(Clone, Debug)]
+pub(super) struct BlockSource {
+    pub range: SourceRange,
+    pub line_count: usize,
+    pub rows: Vec<SourceByte>,
+    /// The start of each of its source lines.
+    pub lines: Vec<SourceByte>,
+}
+
+/// The geometry from the drawn frame, used only by an opt-in reader.
+#[derive(Default)]
+pub(super) struct Presses {
+    hits: RefCell<Vec<Hit>>,
+    control: Cell<bool>,
+    ignored: RefCell<Vec<Bounds<Pixels>>>,
+}
+
+struct Hit {
+    bounds: Bounds<Pixels>,
+    range: SourceRange,
+    kind: HitKind,
+}
+
+enum HitKind {
+    Block,
+    Row(SourceByte),
+    /// A list item's mark: a stop of the item's first row for Up and Down (rule V), its line's
+    /// start; no press target.
+    Mark(SourceByte),
+    Words(TextLayout, SharedString, Rc<Map>),
+}
+
+/// One row of the drawn document (rule V), as the last layout placed it: its top and bottom in
+/// window coordinates, and its caret stops left to right (a source byte and the x the caret is
+/// drawn at). A byte on a soft wrap is a stop of the row it starts: a row that goes on after a
+/// wrap ends before it. A row with no words has one stop, its source start. Bytes the Reader
+/// does not draw (a line's hidden blanks, a list item's mark) are no stop.
+#[derive(Clone, Debug)]
+pub(super) struct DrawnRow {
+    pub top: Pixels,
+    pub bottom: Pixels,
+    pub stops: Vec<(SourceByte, Pixels)>,
+}
+
+impl Hit {
+    /// Its rows: a source line's or a block drawn as one give one row; words give a row per
+    /// laid-out row.
+    fn rows(&self) -> Vec<DrawnRow> {
+        let one = |start: SourceByte| {
+            vec![DrawnRow {
+                top: self.bounds.top(),
+                bottom: self.bounds.bottom(),
+                stops: vec![(start, self.bounds.left())],
+            }]
+        };
+        match &self.kind {
+            HitKind::Block => one(self.range.start),
+            HitKind::Row(start) | HitKind::Mark(start) => one(*start),
+            HitKind::Words(layout, text, map) => word_rows(layout, text, map, &self.range),
+        }
+    }
+}
+
+/// The rows of drawn words: for each laid-out row, every shown position on it from its start to
+/// its end, as the source bytes on the two sides of it (they differ where syntax is hidden).
+fn word_rows(layout: &TextLayout, text: &str, map: &Map, range: &SourceRange) -> Vec<DrawnRow> {
+    let origin = layout.bounds().origin;
+    let height = layout.line_height();
+    let source_of = |shown: usize, left: bool| {
+        map.at(ShownByte(shown), left)
+            .unwrap_or(range.start)
+            .clamp(range.start, range.end)
+    };
+    let mut rows = Vec::new();
+    let mut top = origin.y;
+    let mut start = 0;
+    for line in layout.line_layouts().iter() {
+        let len = line.len().min(text.len().saturating_sub(start));
+        let words = &text[start..start + len];
+        let ends = line
+            .wrap_boundaries()
+            .iter()
+            .map(|wrap| line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index)
+            .chain([len]);
+        let mut row_start = 0;
+        for (n, row_end) in ends.enumerate() {
+            let mut stops: Vec<(SourceByte, Pixels)> = Vec::new();
+            // A row that goes on after a soft wrap ends before the wrap: a caret at the wrap
+            // is the next row's (the open block draws it there).
+            let last = if row_end < len {
+                row_end.saturating_sub(1)
+            } else {
+                row_end
+            };
+            for shown in (row_start..=last.max(row_start)).filter(|at| words.is_char_boundary(*at))
+            {
+                // A row's start is at its left edge (GPUI places a wrap's index at the end of
+                // the row before).
+                let x = if shown == row_start {
+                    px(0.0)
+                } else {
+                    line.position_for_index(shown, height)
+                        .map_or(px(0.0), |spot| spot.x)
+                };
+                for left in [true, false] {
+                    let at = source_of(start + shown, left);
+                    if !stops.iter().any(|stop| stop.0 == at) {
+                        stops.push((at, origin.x + x));
+                    }
+                }
+            }
+            let row_top = top + height * n as f32;
+            rows.push(DrawnRow {
+                top: row_top,
+                bottom: row_top + height,
+                stops,
+            });
+            row_start = row_end;
+        }
+        top += line.size(height).height;
+        start += len + 1;
+    }
+    if rows.is_empty() {
+        // Words with no letters still give their row.
+        rows.push(DrawnRow {
+            top: origin.y,
+            bottom: origin.y + height,
+            stops: vec![(range.start, origin.x)],
+        });
+    }
+    rows
+}
+
+impl Presses {
+    /// Where the caret at source byte `at` is drawn, as the last layout placed it (window
+    /// coordinates, its line's top left): the inverse of `source_at_point` for drawn words.
+    pub fn point_at_source(&self, at: SourceByte) -> Option<Point<Pixels>> {
+        let hits = self.hits.borrow();
+        let point = |hit: &Hit| match &hit.kind {
+            HitKind::Words(layout, text, map) => {
+                let mut shown = map.shown(at)?.0.min(text.len());
+                while !text.is_char_boundary(shown) {
+                    shown -= 1;
+                }
+                layout.position_for_index(shown)
+            }
+            HitKind::Row(start) if *start == at => Some(hit.bounds.origin),
+            _ => None,
+        };
+        // The words that hold the byte; else the words that end at it.
+        hits.iter()
+            .filter(|hit| hit.range.start <= at && at < hit.range.end)
+            .find_map(point)
+            .or_else(|| {
+                hits.iter()
+                    .filter(|hit| hit.range.end == at)
+                    .find_map(point)
+            })
+    }
+
+    pub fn reset_control(&self) {
+        self.control.set(false);
+    }
+
+    pub fn control(&self, event: &MouseDownEvent) {
+        if event.button == gpui::MouseButton::Left {
+            self.control.set(true);
+        }
+    }
+
+    pub fn ignore(&self, bounds: Bounds<Pixels>) {
+        self.ignored.borrow_mut().push(bounds);
+    }
+
+    /// A drawn block of source lines with no words (a blank run, a hidden block, a rule, a
+    /// figure): one row per line, each at its line's start (rule V: every drawn block gives its
+    /// rows to the document's one sequence of rows).
+    pub fn lines(&self, bounds: Bounds<Pixels>, range: SourceRange, lines: &[SourceByte]) {
+        let count = lines.len().max(1);
+        let height = bounds.size.height / count as f32;
+        for (n, start) in lines.iter().enumerate() {
+            let top = bounds.top() + height * n as f32;
+            let row = Bounds::new(point(bounds.left(), top), size(bounds.size.width, height));
+            self.row(row, range.clone(), *start);
+        }
+        if lines.is_empty() {
+            self.block(bounds, range);
+        }
+    }
+
+    pub fn block(&self, bounds: Bounds<Pixels>, range: SourceRange) {
+        self.hits.borrow_mut().push(Hit {
+            bounds,
+            range,
+            kind: HitKind::Block,
+        });
+    }
+
+    /// A list item's mark, drawn at `bounds`: its line's start is a stop of the item's first
+    /// row (rule V).
+    pub fn mark(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
+        self.hits.borrow_mut().push(Hit {
+            bounds,
+            range,
+            kind: HitKind::Mark(start),
+        });
+    }
+
+    pub fn row(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
+        self.hits.borrow_mut().push(Hit {
+            bounds,
+            range,
+            kind: HitKind::Row(start),
+        });
+    }
+
+    pub fn words(&self, layout: TextLayout, text: SharedString, map: Rc<Map>, range: SourceRange) {
+        self.hits.borrow_mut().push(Hit {
+            bounds: layout.bounds(),
+            range,
+            kind: HitKind::Words(layout, text, map),
+        });
+    }
+
+    /// Every row of the drawn document in the last layout, top to bottom (rule V).
+    pub fn rows(&self) -> Vec<DrawnRow> {
+        let mut rows: Vec<DrawnRow> = self.hits.borrow().iter().flat_map(Hit::rows).collect();
+        rows.sort_by(|a, b| f32::from(a.top).total_cmp(&f32::from(b.top)));
+        rows
+    }
+
+    /// The drawn row next to `edge` (a y in window coordinates) toward the document's end with
+    /// `down`, else toward its start, of the blocks outside `skip` (the open block's bytes):
+    /// with `down` the first row whose top is at or below `edge`, else the last whose bottom is
+    /// at or above it; of two as near, one with words or a source line before a block drawn as
+    /// one. Blocks are laid out in rows nearest first, until none can hold a nearer row.
+    pub fn row_beside(&self, edge: Pixels, down: bool, skip: SourceRange) -> Option<DrawnRow> {
+        let hits = self.hits.borrow();
+        let slack = 0.5;
+        // How far past the edge a row or a block's nearest part is (below zero: not past it).
+        let past =
+            |top: Pixels, bottom: Pixels| f32::from(if down { top - edge } else { edge - bottom });
+        let inside = |hit: &Hit| {
+            !skip.is_empty() && skip.start <= hit.range.start && hit.range.end <= skip.end
+        };
+        let reaches = |hit: &Hit| {
+            if down {
+                hit.bounds.bottom() > edge + px(slack)
+            } else {
+                hit.bounds.top() < edge - px(slack)
+            }
+        };
+        let mut nearest: Vec<(f32, &Hit)> = hits
+            .iter()
+            .filter(|hit| !inside(hit) && reaches(hit))
+            .map(|hit| (past(hit.bounds.top(), hit.bounds.bottom()).max(0.0), hit))
+            .collect();
+        nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Every row past the edge from the blocks that can hold the nearest, with how far it is.
+        let mut found: Vec<(f32, bool, DrawnRow)> = Vec::new();
+        let mut near = f32::MAX;
+        for (bound, hit) in nearest {
+            if bound > near + slack {
+                break;
+            }
+            let block = matches!(hit.kind, HitKind::Block);
+            for row in hit.rows() {
+                let far = past(row.top, row.bottom);
+                if far >= -slack {
+                    near = near.min(far);
+                    found.push((far, block, row));
+                }
+            }
+        }
+        // The nearest row: what is drawn at its height (an item's mark and its words) is one
+        // row; a block drawn as one counts only when nothing else is there.
+        found.retain(|(far, ..)| *far <= near + slack);
+        if found.iter().any(|(_, block, _)| !block) {
+            found.retain(|(_, block, _)| !block);
+        }
+        let mut rows = found.into_iter().map(|(.., row)| row);
+        let mut row = rows.next()?;
+        for other in rows {
+            row.top = row.top.min(other.top);
+            row.bottom = row.bottom.max(other.bottom);
+            row.stops.extend(other.stops);
+        }
+        row.stops.sort_by(|a, b| {
+            f32::from(a.1)
+                .total_cmp(&f32::from(b.1))
+                .then(a.0.cmp(&b.0))
+        });
+        row.stops.dedup_by_key(|stop| stop.0);
+        Some(row)
+    }
+
+    pub fn source_at(&self, position: Point<Pixels>) -> Option<SourceByte> {
+        if self.control.replace(false)
+            || self
+                .ignored
+                .borrow()
+                .iter()
+                .any(|bounds| bounds.contains(&position))
+        {
+            return None;
+        }
+        self.source_at_point(position, false)
+    }
+
+    /// The source byte the drawn words nearest `position` were made from, outside a mouse event
+    /// (a control under the point does not stop it): what a vertical move asks. With `line`, a
+    /// point left of a block's words (a list item's mark) gives that line's start.
+    pub fn source_at_point(&self, position: Point<Pixels>, line: bool) -> Option<SourceByte> {
+        let hits = self.hits.borrow();
+        let mut above = None;
+        let mut first = None;
+        for hit in hits.iter() {
+            first = Some(first.map_or(hit.range.start, |at: SourceByte| at.min(hit.range.start)));
+            if position.y < hit.bounds.top() {
+                continue;
+            }
+            if position.y < hit.bounds.bottom() {
+                match &hit.kind {
+                    // Left of a block's words (a list item's mark): its line's start.
+                    HitKind::Words(layout, ..) if line && position.x < layout.bounds().left() => {
+                        return Some(hit.range.start);
+                    }
+                    HitKind::Words(layout, text, map) => {
+                        let (shown, left) = closest(layout, text, position);
+                        return Some(
+                            map.at(shown, left)
+                                .unwrap_or(hit.range.start)
+                                .clamp(hit.range.start, hit.range.end),
+                        );
+                    }
+                    HitKind::Row(start) => return Some(*start),
+                    // A press on an item's mark goes to its words.
+                    HitKind::Mark(_) => {}
+                    HitKind::Block => above = Some((hit.bounds.bottom(), hit.range.start)),
+                }
+            } else if above.is_none_or(|(bottom, _)| bottom <= hit.bounds.bottom()) {
+                above = Some((hit.bounds.bottom(), hit.range.end));
+            }
+        }
+        above.map(|(_, at)| at).or(first).or(Some(SourceByte(0)))
+    }
+}
+
+fn closest(layout: &TextLayout, text: &str, position: Point<Pixels>) -> (ShownByte, bool) {
+    let mut relative = position - layout.bounds().origin;
+    let height = layout.line_height();
+    let lines = layout.line_layouts();
+    let mut start = 0;
+    for (at, line) in lines.iter().enumerate() {
+        let line_height = line.size(height).height;
+        if relative.y < line_height || at + 1 == lines.len() {
+            relative.y = relative
+                .y
+                .clamp(px(0.0), (line_height - px(0.5)).max(px(0.0)));
+            let (index, left) =
+                closest_on_line(line, &text[start..start + line.len()], relative, height);
+            return (ShownByte(start + index), left);
+        }
+        relative -= point(px(0.0), line_height);
+        start += line.len() + 1;
+    }
+    (ShownByte(0), false)
+}
+
+/// GPUI's closest-index query gives the end for most hits on the last glyph. Use its
+/// hit index and the drawn glyph edges to choose the nearer side, including at a wrap.
+fn closest_on_line(
+    line: &gpui::WrappedLineLayout,
+    text: &str,
+    position: Point<Pixels>,
+    height: Pixels,
+) -> (usize, bool) {
+    let raw = match line.index_for_position(position, height) {
+        Ok(raw) => raw,
+        Err(edge) => return (text.floor_char_boundary(edge), position.x >= px(0.0)),
+    };
+    let raw = text.floor_char_boundary(raw);
+    let row = (position.y / height) as usize;
+    let boundaries = line.wrap_boundaries();
+    let boundary = |row: usize| {
+        boundaries
+            .get(row)
+            .map(|wrap| line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index)
+    };
+    let row_start = row.checked_sub(1).and_then(boundary).unwrap_or(0);
+    let row_end = boundary(row).unwrap_or(text.len());
+    let left = if raw == row_start {
+        px(0.0)
+    } else {
+        line.position_for_index(raw, height)
+            .map_or(position.x, |at| at.x)
+    };
+    let end = line
+        .runs()
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .filter(|glyph| glyph.index > raw)
+        .map(|glyph| glyph.index)
+        .min()
+        .unwrap_or(row_end)
+        .min(row_end);
+    let end = text.floor_char_boundary(end);
+    let right = line.position_for_index(end, height).map_or(left, |at| at.x);
+    if raw >= end || right <= left {
+        let index = line
+            .closest_index_for_position(position, height)
+            .unwrap_or_else(|edge| edge);
+        return (text.floor_char_boundary(index), raw != index);
+    }
+    let glyph = &text[raw..end];
+    let step =
+        ((position.x - left) / (right - left) * glyph.chars().count() as f32).round() as usize;
+    let nearest = glyph
+        .char_indices()
+        .nth(step)
+        .map_or(end, |(at, _)| raw + at);
+    (nearest, nearest == end)
+}
+
+/// `element` as a control of the document: a left press on it gives no source byte.
+pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Presses>>) -> E {
+    match presses.cloned() {
+        Some(presses) => element.capture_any_mouse_down(move |event, _, _| presses.control(event)),
+        None => element,
+    }
+}
+
+/// Record an existing box without taking space or mouse input.
+pub(super) fn position(record: impl Fn(Bounds<Pixels>) + 'static) -> impl IntoElement {
+    canvas(move |bounds, _, _| record(bounds), |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}

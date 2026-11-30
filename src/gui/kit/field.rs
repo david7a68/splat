@@ -42,10 +42,8 @@ pub struct FieldState<S: 'static> {
     markdown: bool,
     /// Where each section heading of the source ends (its rule goes under that line).
     rules: Rc<Vec<usize>>,
-    /// A link that Ctrl+press found under the pointer, followed if the release is a click there.
-    /// The words changing, focus leaving, and the pointer moving past `CLICK_SLOP` or out of the
-    /// editor drop it (`press_watch`).
-    pressed: Option<(gpui::Point<gpui::Pixels>, super::markdown::LinkTarget)>,
+    /// A link that Ctrl+press found under the pointer (`LinkPress`).
+    press: Entity<LinkPress>,
     /// The field has taken the caller's words once (`follow`).
     shown: bool,
     _changes: Subscription,
@@ -79,7 +77,7 @@ macro_rules! field_state {
                     |this: &mut Self, input, event: &InputEvent, window, cx| {
                         if matches!(event, InputEvent::Blur) {
                             // A press belongs to the gesture: focus left (a dialog opened).
-                            this.pressed = None;
+                            this.press.update(cx, LinkPress::drop);
                             if let Some(on_blur) = this.on_blur.clone() {
                                 on_blur(window, cx);
                             }
@@ -93,7 +91,7 @@ macro_rules! field_state {
                             return;
                         }
                         this.last = now.clone();
-                        this.pressed = None;
+                        this.press.update(cx, LinkPress::drop);
                         this.restyle(&now, cx);
                         if let Some(on_change) = this.on_change.clone() {
                             on_change(&now, window, cx);
@@ -107,7 +105,7 @@ macro_rules! field_state {
                     on_blur: None,
                     markdown: false,
                     rules: Rc::default(),
-                    pressed: None,
+                    press: cx.new(|_| LinkPress::default()),
                     shown: false,
                     _changes: changes,
                 }
@@ -118,10 +116,11 @@ macro_rules! field_state {
                 if !self.markdown {
                     return;
                 }
-                let style = super::markdown_source::style(words);
-                self.rules = Rc::new(style.rules);
-                self.input
-                    .update(cx, |input, cx| input.decorate(style.decorations, cx));
+                self.rules = self.input.update(cx, |input, cx| {
+                    let style = super::markdown_source::style(words);
+                    input.decorate(style.decorations, cx);
+                    Rc::new(style.rules)
+                });
             }
 
             /// Take the caller's value: words the program changed replace the field's.
@@ -145,7 +144,7 @@ macro_rules! field_state {
                     let keep = own && self.shown;
                     self.last = value.clone();
                     // A press belongs to the words it was made on.
-                    self.pressed = None;
+                    self.press.update(cx, LinkPress::drop);
                     self.shown = true;
                     let value = value.clone();
                     self.input.update(cx, |input, cx| {
@@ -454,12 +453,24 @@ pub struct TextEditor {
 }
 
 /// What Ctrl+click on a link in a text editor does (`TextEditor::follow_links`).
-#[derive(Clone)]
-struct Links {
+#[derive(Clone, Default)]
+pub(super) struct Links {
     /// The note being edited, for a link relative to it.
-    from: Option<uuid::Uuid>,
+    pub(super) from: Option<uuid::Uuid>,
     /// The caller's own way to open a note link; else the Reader's (Lookup opens it).
-    on_note: Option<OnChange>,
+    pub(super) on_note: Option<OnChange>,
+}
+
+/// A link that Ctrl+press found under the pointer in a Markdown source field, followed if the
+/// release is a click there. The words changing, focus leaving, and the pointer moving past
+/// `CLICK_SLOP` or out of the field drop it (`press_watch`).
+#[derive(Default)]
+pub(super) struct LinkPress(Option<(gpui::Point<gpui::Pixels>, super::markdown::LinkTarget)>);
+
+impl LinkPress {
+    pub(super) fn drop(&mut self, _: &mut Context<Self>) {
+        self.0 = None;
+    }
 }
 
 /// A text editor's state that the caller keeps (`TextEditor::handle`), so the caller can read and
@@ -542,6 +553,12 @@ impl EditorHandle {
         self.1.update(cx, |input, cx| {
             input.replace_text_in_range(None, text, window, cx);
         });
+    }
+
+    /// The text area (tests).
+    #[cfg(test)]
+    pub(crate) fn input(&self) -> Entity<TextareaState> {
+        self.1.clone()
     }
 
     /// Where the character at byte `at` was last drawn, in window coordinates (its line's
@@ -786,40 +803,14 @@ impl RenderOnce for TextEditor {
             frame = frame.h_full();
         }
         if let Some(links) = self.links.clone() {
-            // A completed click with Ctrl (Cmd) held follows a link. The press finds the link; the
-            // release follows it only if the pointer never went past `CLICK_SLOP` from the press
-            // nor left the editor (`press_watch` sees every move in the window). The click limit is
-            // a distance, not a change of character: a press that moves 1 px over a letter's edge
-            // is still a click.
-            let (down, up) = (state.clone(), state.clone());
-            let down_input = input.clone();
-            frame = frame
-                .relative()
-                .child(press_watch(state.clone()))
-                .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-                    // Shift and Alt with the key are the input's own selection gestures (extend;
-                    // add a caret, or a block selection): they never follow a link.
-                    let keys = event.modifiers;
-                    let link = (keys.secondary(cx) && !keys.shift && !keys.alt)
-                        .then(|| link_at_point(&down_input, event.position, window, cx))
-                        .flatten();
-                    down.update(cx, |state, _| {
-                        state.pressed = link.map(|target| (event.position, target));
-                    });
-                })
-                .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
-                    let Some((at, target)) = up.update(cx, |state, _| state.pressed.take()) else {
-                        return;
-                    };
-                    if event.modifiers.secondary(cx) && !past_slop(at, event.position) {
-                        follow_link(target, &links, window, cx);
-                    }
-                });
+            frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
         }
         if self.markdown {
-            frame = frame
-                .relative()
-                .child(section_rules(input, state.read(cx).rules.clone()));
+            frame = frame.relative().child(section_rules(
+                input,
+                state.read(cx).rules.clone(),
+                gpui::px(0.0),
+            ));
         }
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
@@ -834,39 +825,75 @@ fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> b
     (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
 }
 
+/// Ctrl+click on a link in the Markdown source of `input`, inside `frame`: a completed click with
+/// Ctrl (Cmd) held follows the link. The press finds the link; the release follows it only if the
+/// pointer never went past `CLICK_SLOP` from the press nor left the field (`press_watch` sees every
+/// move in the window). The click limit is a distance, not a change of character: a press that
+/// moves 1 px over a letter's edge is still a click. A text editor's and the note editor's.
+pub(super) fn follow_links_in(
+    frame: Div,
+    input: &Entity<TextareaState>,
+    press: &Entity<LinkPress>,
+    links: Links,
+    whole: Option<WholeText>,
+) -> Div {
+    let (down, up) = (press.clone(), press.clone());
+    let down_input = input.clone();
+    frame
+        .relative()
+        .child(press_watch(press.clone()))
+        .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+            // Shift and Alt with the key are the input's own selection gestures (extend; add a
+            // caret, or a block selection): they never follow a link.
+            let keys = event.modifiers;
+            let link = (keys.secondary(cx) && !keys.shift && !keys.alt)
+                .then(|| link_at_point(&down_input, whole.as_ref(), event.position, window, cx))
+                .flatten();
+            down.update(cx, |press, _| {
+                press.0 = link.map(|target| (event.position, target));
+            });
+        })
+        .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
+            let Some((at, target)) = up.update(cx, |press, _| press.0.take()) else {
+                return;
+            };
+            if event.modifiers.secondary(cx) && !past_slop(at, event.position) {
+                follow_link(target, &links, window, cx);
+            }
+        })
+}
+
 /// Watches the whole window while a Ctrl+press on a link is held (an element's own move and
 /// release handlers see only the pointer over it): a move past `CLICK_SLOP`, a move out of the
 /// editor, the pointer leaving the window and a release outside the editor each drop the press, so
 /// a drag out and back opens nothing.
-fn press_watch(state: Entity<FieldState<TextareaState>>) -> impl IntoElement {
+fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let moves = state.clone();
             window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
                 let gone = phase.capture()
-                    && moves.read(cx).pressed.as_ref().is_some_and(|(at, _)| {
+                    && moves.read(cx).0.as_ref().is_some_and(|(at, _)| {
                         !bounds.contains(&event.position) || past_slop(*at, event.position)
                     });
                 if gone {
-                    moves.update(cx, |state, _| state.pressed = None);
+                    moves.update(cx, LinkPress::drop);
                 }
             });
             // The pointer left the window: the input ends its own drag there, and a return to the
             // press point must not pass for a click.
             let exits = state.clone();
             window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
-                if phase.capture() && exits.read(cx).pressed.is_some() {
-                    exits.update(cx, |state, _| state.pressed = None);
+                if phase.capture() && exits.read(cx).0.is_some() {
+                    exits.update(cx, LinkPress::drop);
                 }
             });
             let ups = state.clone();
             window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-                if phase.capture()
-                    && !bounds.contains(&event.position)
-                    && ups.read(cx).pressed.is_some()
+                if phase.capture() && !bounds.contains(&event.position) && ups.read(cx).0.is_some()
                 {
-                    ups.update(cx, |state, _| state.pressed = None);
+                    ups.update(cx, LinkPress::drop);
                 }
             });
         },
@@ -877,9 +904,14 @@ fn press_watch(state: Entity<FieldState<TextareaState>>) -> impl IntoElement {
     .size_full()
 }
 
+/// The whole text a field's words are part of, and where they start in it: a link resolves
+/// against it (a reference link defined in another block of a note).
+pub(super) type WholeText = Rc<dyn Fn(&App) -> (String, usize)>;
+
 /// The link whose characters are under the pointer at `position`, if any.
 fn link_at_point(
     input: &Entity<TextareaState>,
+    whole: Option<&WholeText>,
     position: gpui::Point<gpui::Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -896,13 +928,19 @@ fn link_at_point(
         units += letter.len_utf16();
         here.then_some(byte)
     })?;
-    super::markdown_source::link_at(&words, byte)
+    match whole {
+        Some(whole) => {
+            let (text, start) = whole(cx);
+            super::markdown_source::link_at(&text, start + byte)
+        }
+        None => super::markdown_source::link_at(&words, byte),
+    }
 }
 
 /// Follow a link clicked in the words: a note link opens (the caller's way, else in Lookup), a web
 /// link opens the browser. A link that names nothing, a dice link and anything else do nothing: the
 /// source is not where rolls are made, and a roll there would land in another reader's result.
-fn follow_link(
+pub(super) fn follow_link(
     target: super::markdown::LinkTarget,
     links: &Links,
     window: &mut Window,
@@ -943,12 +981,22 @@ fn follow_link(
 /// The rule under each section heading of a Markdown source, as the Reader draws it: a hairline
 /// in the rule colour `RULE_GAP` under the heading's last line, across the text. Only headings in
 /// view have a place (`range_to_bounds`), so a frame paints only those.
-fn section_rules(input: Entity<TextareaState>, rules: Rc<Vec<usize>>) -> impl IntoElement {
-    /// The gap between a heading's line and its rule in Markdown source.
-    const RULE_GAP: gpui::Pixels = gpui::px(3.0);
+///
+/// `below` is the room under the field where a rule may still be drawn: a note's open heading is
+/// one line high, and its rule lies under that line, where the Reader draws it.
+pub(super) fn section_rules(
+    input: Entity<TextareaState>,
+    rules: Rc<Vec<usize>>,
+    below: gpui::Pixels,
+) -> impl IntoElement {
+    const RULE_GAP: gpui::Pixels = super::markdown::SECTION_RULE_GAP;
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
+            let bounds = gpui::Bounds::new(
+                bounds.origin,
+                gpui::size(bounds.size.width, bounds.size.height + below),
+            );
             let input = input.read(cx);
             let Some(text) = input.text_bounds() else {
                 return;
@@ -982,7 +1030,7 @@ fn section_rules(input: Entity<TextareaState>, rules: Rc<Vec<usize>>) -> impl In
 
 /// The well and edge every input shows: the well colour, a 3:1 field edge, and the focus colour
 /// at 2 px while it has the keyboard.
-fn frame(focused: bool, height: gpui::Pixels) -> Div {
+pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
     let c = colors();
     div()
         .flex()

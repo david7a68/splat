@@ -36,10 +36,37 @@ fn note_words(shell: &mut Shell) -> String {
     shell.update(|root, _, _| root.app.sessions.gv_note_words(false).unwrap_or_default())
 }
 
+/// The open note's words as a load gives them: saved, then the file changed outside the app,
+/// and the disk check reloads it (a new load: a view takes its window again).
+fn load_note(shell: &mut Shell, words: &str) {
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let path = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .map(|note| note.path.clone())
+        })
+        .expect("the open note");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    let body = note_words(shell);
+    let prefix = file
+        .strip_suffix(body.as_str())
+        .expect("the file holds the saved words")
+        .to_owned();
+    std::fs::write(&path, format!("{prefix}{words}")).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(note_words(shell), words, "the disk check loaded the words");
+}
+
 /// The open note's words, as the DM's edit in the editor would leave them.
 fn set_note(shell: &mut Shell, words: &str) {
     shell.update(|root, _, cx| {
-        root.app.sessions.gv_note_edited(false, words);
+        root.app.sessions.gv_note_set(words);
         cx.notify();
     });
 }
@@ -229,6 +256,10 @@ fn session_notes_small_window() {
     new_session(&mut shell, TITLE);
     capture(&mut shell, "session-notes__04-session-write__960x640");
     shell.click("Note");
+    // E: the note in Write at this size, a block of each kind open.
+    capture_note_blocks(&mut shell, "960x640");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(0, window, cx));
     capture(
         &mut shell,
         "session-notes__04-session-write-note-tab__960x640",
@@ -328,7 +359,7 @@ fn plain_evening_states() {
             .note
             .editors
             .get(&(session, false))
-            .map(|handle| handle.selection(cx))
+            .map(|handle| handle.read(cx).selection)
     });
     let caret = caret.expect("the note's editor").end;
     let block = &words[heading..caret];
@@ -338,6 +369,25 @@ fn plain_evening_states() {
             && block.contains(&format!("|{fight}]]"))
             && words[caret..].starts_with('\n'),
         "the caret {caret} ends the block's last line under the heading at {heading}: {block:?}"
+    );
+    // B4: the request to show the caret opened that block and brought it into view.
+    let note = note_handle(&mut shell);
+    let (open, bounds) = shell.update(move |_, _, cx| {
+        (
+            note.model(cx, |model| model.seat().map(|seat| seat.range())),
+            note.caret_bounds(cx),
+        )
+    });
+    let open = open.expect("the block is open");
+    assert!(
+        open.contains(&(caret - 1)),
+        "the rewards block is open: {open:?}"
+    );
+    let frame = shell.bounds("Note text").expect("the note's frame");
+    let bounds = bounds.expect("the caret is drawn");
+    assert!(
+        bounds.top() >= frame.top() && bounds.bottom() <= frame.bottom(),
+        "the caret {bounds:?} is in view in {frame:?}"
     );
     new_session(&mut shell, "The Shrine");
     assert!(
@@ -907,6 +957,94 @@ fn form_creates_cancels_and_edits() {
     );
 }
 
+/// Line endings are not words: a note file with `\r\n` reads as its `\n` twin and draws the same
+/// document; reading and walking it ask for no save and leave its bytes; one typed letter saves
+/// the whole file, head too, with `\n`; a paste with `\r\n` puts no `\r` in the words.
+#[test]
+fn a_crlf_note_reads_as_its_twin_and_saves_with_lf() {
+    let mut shell = Shell::new("session-note-crlf", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let path = shell
+        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .expect("a note");
+    let drawn = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            let session = root.app.sessions.gv_selected();
+            let handle = root
+                .pages
+                .sessions
+                .note
+                .editors
+                .get(&(session, false))
+                .cloned();
+            handle.expect("the note's editor").drawn_stops(cx)
+        })
+    };
+    let clean = |shell: &mut Shell| {
+        shell.read(|root| {
+            matches!(
+                root.app.sessions.gv_draft_state(),
+                Some(crate::sessions::DraftState::Clean)
+            )
+        })
+    };
+    // The new note's words are saved first: the draft holds what the file holds.
+    shell.click("Note text");
+    shell.press("ctrl-s");
+    let lf = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(lf.contains('\n') && !lf.contains('\r') && !lf.contains('Q'));
+    let (lf_words, lf_drawn) = (note_words(&mut shell), drawn(&mut shell));
+    // The same note with `\r\n`, from outside Splat: the clean draft follows it.
+    let crlf = lf.replace('\n', "\r\n");
+    std::fs::write(&path, &crlf).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(
+        note_words(&mut shell),
+        lf_words,
+        "the words read as the twin's"
+    );
+    assert_eq!(drawn(&mut shell), lf_drawn, "the same drawn document");
+    let state = shell.read(|root| root.app.sessions.gv_draft_state().cloned());
+    assert!(clean(&mut shell), "loading asks for no save: {state:?}");
+    // A walk through the note, and time for an autosave: no save, the file's bytes stay.
+    shell.click("Note text");
+    shell.press("ctrl-home down down up right end ctrl-end");
+    shell.wait(std::time::Duration::from_secs(5));
+    assert!(clean(&mut shell), "a walk asks for no save");
+    assert_eq!(
+        std::fs::read(&path).expect("the note's file"),
+        crlf.as_bytes(),
+        "the file's bytes are as they were"
+    );
+    // One letter: the whole file is written with `\n`, its head too.
+    shell.type_text("Q");
+    shell.press("ctrl-s");
+    let saved = std::fs::read_to_string(&path).expect("the note's file");
+    assert!(!saved.contains('\r'), "saved with \\n: {saved:?}");
+    assert_eq!(
+        saved.replace('Q', ""),
+        lf,
+        "the twin's words and the letter"
+    );
+    // A paste with `\r\n`.
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "Ford\r\nMill\rTower".into(),
+        ));
+    });
+    shell.press("ctrl-v");
+    let words = note_words(&mut shell);
+    assert!(
+        words.contains("Ford\nMill\nTower") && !words.contains('\r'),
+        "a paste puts no \\r in the words: {words:?}"
+    );
+}
+
 /// Words typed into the note save at Ctrl+S, and reach the file.
 #[test]
 fn note_typing_saves_at_ctrl_s() {
@@ -915,8 +1053,87 @@ fn note_typing_saves_at_ctrl_s() {
     new_session(&mut shell, TITLE);
     shell.click("Note text");
     shell.press("ctrl-end");
+    let start = note_words(&mut shell);
     shell.type_text("Wolves at the ford.");
     assert!(note_words(&mut shell).contains("Wolves at the ford."));
+    // One key after a step of the run is one Undo step, with the paragraph break the page adds
+    // for it; a second Ctrl+Z takes back only what the DM typed.
+    let before_letter = note_words(&mut shell);
+    shell.update(|root, _, cx| {
+        root.app.sessions.after_a_step_back_to_note(false);
+        cx.notify();
+    });
+    shell.type_text("O");
+    assert!(note_words(&mut shell).contains("Wolves at the ford.\n\nO"));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter,
+        "one Ctrl+Z takes back the letter and its break"
+    );
+    // A word typed without a pause: the break and the whole word are one Undo step, and
+    // Ctrl+Y gives both back.
+    let step = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            root.app.sessions.after_a_step_back_to_note(false);
+            cx.notify();
+        });
+    };
+    step(&mut shell);
+    shell.type_then_press_unsettled("Pine", "ctrl-s");
+    let pine = note_words(&mut shell);
+    assert!(
+        pine.contains("Wolves at the ford.\n\nPine"),
+        "the break goes before a word typed after a step: {pine:?}"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter,
+        "one Ctrl+Z takes back a word and its break"
+    );
+    shell.press("ctrl-y");
+    assert_eq!(
+        note_words(&mut shell),
+        pine,
+        "Ctrl+Y gives back the word with its break"
+    );
+    shell.press("ctrl-z");
+    // Enter as the first key is its own line break: nothing goes before it.
+    step(&mut shell);
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter.replace("Wolves at the ford.", "Wolves at the ford.\n"),
+        "Enter after a step adds one line"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before_letter);
+    // Backspace as the first key is an edit, not typed words: it goes through unchanged, and
+    // the pending break ends with it.
+    step(&mut shell);
+    shell.press("backspace");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter.replace("Wolves at the ford.", "Wolves at the ford"),
+        "Backspace after a step deletes one character"
+    );
+    shell.type_text(".");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter,
+        "the break ended with the Backspace"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before_letter);
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        start,
+        "a second Ctrl+Z takes back only what the DM typed"
+    );
+    shell.type_text("Wolves at the ford.");
     // After a step of the run, what is typed next is a new paragraph.
     shell.update(|root, _, cx| {
         root.app.sessions.after_a_step_back_to_note(false);
@@ -1006,7 +1223,7 @@ fn note_typing_saves_at_ctrl_s() {
     let body = note_words(&mut shell);
     let from = body.find("ower at noon").expect("the sentence");
     let to = body.find(" at noon.").expect("the sentence") + " at noon".len();
-    shell.update(|root, _, cx| {
+    shell.update(|root, window, cx| {
         let session = root.app.sessions.gv_selected();
         let handle = root
             .pages
@@ -1016,7 +1233,7 @@ fn note_typing_saves_at_ctrl_s() {
             .get(&(session, false))
             .cloned();
         let handle = handle.expect("the note's editor");
-        handle.select(from..to, cx);
+        handle.select(from..to, window, cx);
     });
     let file = std::fs::read_to_string(&path).expect("the note's file");
     std::fs::write(&path, file.replace("red tower", "mill")).expect("the outside edit");
@@ -1051,7 +1268,7 @@ fn note_typing_saves_at_ctrl_s() {
             .get(&(session, false))
             .cloned();
         let handle = handle.expect("the note's editor");
-        handle.set_caret(at, cx);
+        handle.set_caret(at, window, cx);
         handle.compose("qz", window, cx);
     });
     let file = std::fs::read_to_string(&path).expect("the note's file");
@@ -1086,6 +1303,111 @@ fn note_typing_saves_at_ctrl_s() {
             && file.contains("## What happened\n\nThe café was shut.qz\n"),
         "the committed letters are where the DM composed them, the outside line and the heading \
          stay: {file:?}"
+    );
+}
+
+/// A load of other words after a step of the run ends the new thought: the next letter is
+/// typed where the caret is, and one Ctrl+Z takes it back.
+#[test]
+fn a_load_after_a_run_step_ends_the_new_thought() {
+    let mut shell = Shell::new("load-after-run-step", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Mica");
+    load_note(&mut shell, "## What happened\n\nFerry.");
+    shell.update(|root, _, cx| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+        let run = root
+            .app
+            .encounters
+            .saved_runs()
+            .into_iter()
+            .find(|run| run.encounter == crate::fixtures::RUN)
+            .unwrap();
+        root.app.encounters.open_saved_run(&run.path, &campaign);
+        root.show_page(crate::Page::Run, cx);
+    });
+    shell.settle();
+    shell.press("ctrl-j");
+    shell.type_text("Finch");
+    shell.press("ctrl-s");
+    // A press at the drawn byte `at` of the panel's note.
+    let press_at = |shell: &mut Shell, at: usize| {
+        let point = shell.update(|root, _, cx| {
+            super::note::handle(root, true)
+                .unwrap()
+                .drawn_stops(cx)
+                .into_iter()
+                .find(|(byte, ..)| *byte == at)
+                .map(|(_, x, y, _)| gpui::point(x, y + px(5.)))
+                .unwrap()
+        });
+        shell.click_at(point);
+    };
+    // A caret the DM moved BEFORE the step ends nothing: the step's break waits for the next
+    // key. The caret placed by a press, by an arrow, or by Ctrl+J (on its fresh line, which has
+    // no words, so no break goes before the key).
+    let finch = note_words(&mut shell);
+    let after_ferry = finch.find("Ferry.").unwrap() + "Ferry.".len();
+    press_at(&mut shell, after_ferry);
+    shell.click("Next turn");
+    shell.type_text("X");
+    assert_eq!(
+        note_words(&mut shell),
+        finch.replacen("Ferry.", "Ferry.\n\nX", 1),
+        "a press before the step keeps the step's break"
+    );
+    shell.press("ctrl-z");
+    let after_finch = finch.find("Finch").unwrap() + "Finch".len();
+    press_at(&mut shell, after_finch);
+    shell.press("left right");
+    shell.click("Next turn");
+    shell.type_text("X");
+    assert_eq!(
+        note_words(&mut shell),
+        finch.replacen("Finch", "Finch\n\nX", 1),
+        "an arrow before the step keeps the step's break"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-j");
+    shell.press("ctrl-j");
+    let fresh = note_words(&mut shell);
+    let caret = panel_caret_byte(&mut shell);
+    shell.click("Next turn");
+    shell.type_text("X");
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{}X{}", &fresh[..caret], &fresh[caret..]),
+        "after Ctrl+J the key goes on its fresh line"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    shell.click("Next turn");
+    // A press at the end of another line AFTER the step ends the pending break: the letter goes
+    // where the caret is drawn.
+    let at = note_words(&mut shell).find("Ferry.").unwrap() + "Ferry.".len();
+    press_at(&mut shell, at);
+    shell.type_text("X");
+    assert!(
+        note_words(&mut shell).contains("Ferry.X"),
+        "a press ends the pending break: {:?}",
+        note_words(&mut shell)
+    );
+    let new = "## What happened";
+    load_note(&mut shell, new);
+    let note = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
+    assert_eq!(shell.update(|_, _, cx| note.caret(cx)), new.len());
+    shell.type_text("G");
+    shell.press("ctrl-s");
+    let typed = review_saved_body(&mut shell);
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    let undone = review_saved_body(&mut shell);
+    assert_eq!(
+        (typed, undone),
+        (format!("{new}G"), new.to_owned()),
+        "a load ends the new thought; one Ctrl+Z takes back the letter"
     );
 }
 
@@ -1145,7 +1467,9 @@ fn plan_add_and_undo() {
         "the footer's Undo takes the added event back"
     );
     // A run list read again at once (a plan's Delete or its Undo reads it before the next
-    // poll) reaches the plan in the same frame: its kept copy is not the old list.
+    // poll) reaches the plan in the same frame: its kept copy is not the old list. The saved
+    // runs are read with the campaign's fights, so they are read first.
+    wait_for_fights(&mut shell);
     shell.update(|root, _, _| {
         let campaign = root
             .app
@@ -1233,6 +1557,38 @@ fn plan_scene_add_and_tick() {
     // A tick is its own Undo.
     tick(&mut shell);
     assert_eq!(read(), outside, "a second tick takes the first back");
+    // B9: a press on the box in the drawn note changes the same byte, saves as any edit does, the
+    // plan shows it, and Ctrl+Z puts the byte back.
+    // Both boxes are named Open: press the one on the scene's line.
+    let line = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.contains("Meet the ferryman"))
+        .map(|(_, bounds)| bounds)
+        .expect("the scene's line, drawn");
+    let column = shell.bounds("Open").expect("a drawn box");
+    shell.click_at(gpui::point(
+        column.center().x,
+        line.top() + column.size.height / 2.0,
+    ));
+    assert!(note_words(&mut shell).contains("- [x] Meet the ferryman"));
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name == "Done: Meet the ferryman"),
+        "the plan shows the box done"
+    );
+    shell.press("ctrl-s");
+    assert_eq!(read(), ticked, "the same words as the plan's own tick");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert!(
+        note_words(&mut shell).contains("- [ ] Meet the ferryman"),
+        "Ctrl+Z put the byte back"
+    );
+    shell.press("ctrl-s");
+    assert_eq!(read(), outside);
     // A: `Remove from tonight` takes the scene's line out of the note file at once.
     shell.click("More actions for Meet the ferryman");
     shell.click("Remove from tonight");
@@ -1240,6 +1596,17 @@ fn plan_scene_add_and_tick() {
         read(),
         outside.replace("- [ ] Meet the ferryman\n", ""),
         "the removed scene's line, and only it, left the note"
+    );
+    // T4: an act with its result line and `Undo remove` owns its Undo alone: Ctrl+Z in the note
+    // takes back neither the removal nor anything before it.
+    let removed = note_words(&mut shell);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        removed,
+        "Ctrl+Z leaves an act's words to its own Undo"
     );
     // B: unrelated acts. A long rest is added, and a fight of tonight begins; the DM leaves
     // the page and comes back. A's `Undo remove` stays in reach (W6-D1).
@@ -1340,6 +1707,11 @@ fn plan_scene_add_and_tick() {
     shell.click("Try to save again");
     let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
     assert_eq!(read(), ticked, "the save holds the tick");
+    assert!(
+        !shown(&mut shell, "was not ticked"),
+        "a saved tick still shows a refusal: {:?}",
+        shell.texts()
+    );
     // Unsaved typed words and a changed file: the act changes nothing and says why.
     let typed = format!("{}Words being typed.\n", note_words(&mut shell));
     set_note(&mut shell, &typed);
@@ -1419,6 +1791,234 @@ fn template_delete_and_undo() {
     );
 }
 
+fn review_saved_body(shell: &mut Shell) -> String {
+    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let file = std::fs::read_to_string(path).unwrap();
+    let saved = crate::sessions::body_of(&file).to_owned();
+    assert_eq!(saved, note_words(shell));
+    saved
+}
+
+/// Undo in the page restores the heading and the Notes panel's protection of the plan.
+#[test]
+fn review_panel_after_whole_page_undo() {
+    let mut shell = Shell::new("panel-page-undo-probe", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let prefix = "## Plan for tonight\n\nKeep the ferry.\n\n";
+    let before = format!("{prefix}## What happened\n\nA bell rang.\n\n");
+    load_note(&mut shell, &before);
+    shell.click("Note text");
+    shell.press("ctrl-a backspace");
+    assert_eq!(note_words(&mut shell), "");
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before);
+    // A sync writes a new sentence in front of the selected one, at the same path; both start
+    // with the same words. A load is not an edit: no selection goes through it, so the next
+    // word lands at the old caret's byte and leaves the new sentence whole.
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, false).unwrap();
+        let at = note.read(cx).words.find("bell").unwrap();
+        note.select(at..at + "bell".len(), window, cx);
+        note.focus(window, cx);
+    });
+    let incoming = before.replace("A bell rang.", "A bell tolled.\nA bell rang.");
+    load_note(&mut shell, &incoming);
+    shell.type_text("Reed");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        incoming.replacen("bell", "bellReed", 1),
+        "no selection goes through a load (page)"
+    );
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.press("ctrl-a");
+    shell.type_text("A heron flew.");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        format!("{prefix}A heron flew.")
+    );
+    // The same in the Notes panel.
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        let at = note.read(cx).words.find("heron").unwrap();
+        note.select(at..at + "heron".len(), window, cx);
+        note.focus(window, cx);
+    });
+    let incoming = note_words(&mut shell).replace("A heron flew.", "A heron dived.\nA heron flew.");
+    load_note(&mut shell, &incoming);
+    shell.type_text("Reed");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        incoming.replacen("heron", "heronReed", 1),
+        "no selection goes through a load (panel)"
+    );
+}
+
+/// Renaming a group used above and below the journal must leave new play notes in the journal.
+#[test]
+fn review_panel_after_group_rename() {
+    let mut shell = Shell::new("panel-group-rename-probe", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let before = "## Plan for tonight\n\n- [[Oar crew]]\n\n## What happened\n\nA bell rang.\n\n\n\n## Open threads\n\nAsk [[Oar crew]].\n";
+    load_note(&mut shell, before);
+    shell.click("Timeline");
+    shell.update(|root, _, cx| {
+        root.app.sessions.rename_links("Oar crew", "Reed crew");
+        cx.notify();
+    });
+    shell.settle();
+    let renamed = before.replace("Oar crew", "Reed crew");
+    assert_eq!(note_words(&mut shell), renamed);
+    shell.press("ctrl-j");
+    shell.type_text("A heron flew.");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        renamed.replace("A bell rang.\n\n", "A bell rang.\n\nA heron flew.")
+    );
+    // A sync moves the file, adds a plan line and changes the selected words: the panel takes
+    // the new words whole, and no selection made on the old words is carried onto them. The
+    // caret is the old caret's byte, clipped (rule M1: it was moved under the heading in K1).
+    let old = shell.update(|root, window, cx| {
+        let handle = super::note::handle(root, true).unwrap();
+        let at = handle.read(cx).words.find("heron").unwrap();
+        handle.select(at..at + "heron".len(), window, cx);
+        handle.focus(window, cx);
+        at + "heron".len()
+    });
+    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let incoming = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("A heron flew.", "Ivory bell. The rope snapped.")
+        .replace(
+            "- [[Reed crew]]\n",
+            "- [[Reed crew]]\n- Bring a lantern, a coil of rope, chalk and bread for the walk north.\n",
+        );
+    let moved = path.with_file_name("Field journal.md");
+    std::fs::rename(&path, &moved).unwrap();
+    std::fs::write(&moved, &incoming).unwrap();
+    shell.update(|root, _, cx| {
+        root.app.sessions.scan_folder_now();
+        cx.notify();
+    });
+    shell.settle();
+    // The expected words are the incoming file's, not the draft's: a load that drops words
+    // fails here.
+    types_at_the_loaded_caret(&mut shell, crate::sessions::body_of(&incoming), old);
+    assert_eq!(
+        std::fs::read_to_string(&moved).unwrap(),
+        incoming,
+        "after Undo the moved file holds the incoming bytes"
+    );
+    // A sync leaves What happened as the note's last line, or right before the next heading.
+    // The load writes nothing and asks for no save. The caret is the old caret's byte, clipped,
+    // and the first word lands there (rule M1: in L2 it started a line of its own); one Ctrl+Z
+    // gives back the loaded bytes. A second sync that changes only a property moves nothing.
+    for tail in ["", "\n## Open threads\n"] {
+        // As the DM leaves it: a fresh line under What happened (Ctrl+J closes the panel and
+        // opens it again on that line), saved.
+        load_note(
+            &mut shell,
+            "## What happened\n\nA bell rang.\n\n\n\n## Open threads\n",
+        );
+        shell.press("ctrl-j");
+        shell.press("ctrl-j");
+        shell.press("ctrl-s");
+        let old = panel_caret_byte(&mut shell);
+        let plan = "Follow the stream to the second footbridge. ".repeat(12);
+        let incoming = format!("## Plan for tonight\n\n{plan}\n\n## What happened{tail}");
+        load_note(&mut shell, &incoming);
+        let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+        let unsaved = shell.read(|root| {
+            matches!(
+                root.app.sessions.gv_draft_state(),
+                Some(crate::sessions::DraftState::Unsaved)
+            )
+        });
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            file.ends_with(&incoming) && !unsaved,
+            "a load writes nothing and asks for no save"
+        );
+        std::fs::write(&path, file.replacen("---\n", "---\ncolor: green\n", 1)).unwrap();
+        shell.update(|root, _, cx| {
+            root.app.sessions.check_disk_now();
+            cx.notify();
+        });
+        shell.settle();
+        types_at_the_loaded_caret(&mut shell, &incoming, old);
+    }
+}
+
+/// The Notes panel's caret, a byte of the whole note.
+fn panel_caret_byte(shell: &mut Shell) -> usize {
+    shell.update(|root, _, cx| {
+        let read = super::note::handle(root, true).unwrap().read(cx);
+        if read.reversed {
+            read.selection.start
+        } else {
+            read.selection.end
+        }
+    })
+}
+
+/// On the page: after a load, a click at the drawn caret and a letter extend the heading the
+/// caret is drawn after; nothing gives the letter a line of its own.
+#[test]
+fn page_click_after_a_load_types_at_the_drawn_caret() {
+    let mut shell = Shell::new("page-click-after-load", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Moss");
+    let before = "Old ending.";
+    load_note(&mut shell, before);
+    let note = note_handle(&mut shell);
+    shell.update(|_, window, cx| {
+        note.set_caret(before.len(), window, cx);
+        note.focus(window, cx);
+    });
+    let after = "## Reed";
+    load_note(&mut shell, after);
+    let at = shell.update(|_, _, cx| note.drawn_caret(cx).unwrap().center());
+    shell.click_at(at);
+    assert_eq!(shell.update(|_, _, cx| note.caret(cx)), after.len());
+    shell.type_text("s");
+    shell.press("ctrl-s");
+    assert_eq!(review_saved_body(&mut shell), "## Reeds");
+}
+
+/// After a load of `loaded`: the caret is `old`, clipped into the words; a word typed lands
+/// there; one Ctrl+Z gives back the loaded bytes.
+fn types_at_the_loaded_caret(shell: &mut Shell, loaded: &str, old: usize) {
+    let at = (0..=old.min(loaded.len()))
+        .rev()
+        .find(|at| loaded.is_char_boundary(*at))
+        .unwrap_or(0);
+    assert_eq!(
+        panel_caret_byte(shell),
+        at,
+        "after a load the caret is its old byte, clipped"
+    );
+    shell.type_text("Wren");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(shell),
+        format!("{}Wren{}", &loaded[..at], &loaded[at..]),
+        "the word lands at the caret"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(shell),
+        loaded,
+        "one Ctrl+Z gives back the loaded bytes"
+    );
+}
+
 /// Ctrl+J opens the notes panel beside another page, with the note's slice from What happened;
 /// its close icon closes it.
 #[test]
@@ -1426,9 +2026,25 @@ fn notes_panel_beside_another_page() {
     let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
+    // D1: words typed on the page are a step of the note's one history: Ctrl+Z in the panel
+    // takes them back (after the panel's own fresh line, when opening it added one).
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text(" Typed on the page.");
+    assert!(note_words(&mut shell).contains(" Typed on the page."));
     shell.click("Timeline");
     shell.press("ctrl-j");
     assert!(shell.read(|root| root.app.sessions.notes_open));
+    let mut undone = 0;
+    while note_words(&mut shell).contains(" Typed on the page.") && undone < 3 {
+        shell.press("ctrl-z");
+        undone += 1;
+    }
+    assert!(
+        !note_words(&mut shell).contains(" Typed on the page."),
+        "Ctrl+Z in the panel steps the history the page's typing made: {:?}",
+        note_words(&mut shell)
+    );
     let slice =
         shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
     assert!(
@@ -1445,6 +2061,252 @@ fn notes_panel_beside_another_page() {
         slice.contains("Stray words"),
         "words typed on nothing go in the note: {slice:?}"
     );
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        let at = note.read(cx).words.find("Stray words").unwrap();
+        note.set_caret(at, window, cx);
+        window.focus(&root.focus, cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Fir\r\nAsh".into()));
+    });
+    shell.press("ctrl-v");
+    shell.type_text("Q");
+    assert!(
+        note_words(&mut shell).contains("Fir\nAshQStray words"),
+        "the next letter belongs at the end of the pasted words: {:?}",
+        note_words(&mut shell)
+    );
+    // The panel is a window on the whole note: its caret is a byte of the note, so a change of
+    // where the window starts moves nothing. Each case: the caret placed, a letter, a repaint, a
+    // second letter; both letters land together at the caret's words.
+    let panel_caret = |shell: &mut Shell, at: &dyn Fn(&str) -> usize| {
+        shell.update(|root, window, cx| {
+            let note = super::note::handle(root, true).unwrap();
+            let words = note.read(cx).words.to_string();
+            note.set_caret(at(&words), window, cx);
+            note.focus(window, cx);
+        });
+    };
+    // Where the panel's window starts: read from the words and the panel's selection.
+    let window_start = |shell: &mut Shell| {
+        shell.update(|root, _, cx| super::note::handle(root, true).unwrap().window(cx))
+    };
+
+    let old_words = note_words(&mut shell);
+    let mut heading_errors = Vec::new();
+    for (sample, expected) in [
+        ("Early plans.\n\n# Reed\n", 0),
+        (
+            "Early plans.\n\n## What happened later\n\nThe marsh froze.\n",
+            0,
+        ),
+        (
+            "Early plans.\n\n## What happened later\n\n## What happened\n\nLow tide.\n",
+            "Early plans.\n\n## What happened later\n\n".len(),
+        ),
+        (
+            "First plan.\n\nA second plan.\n\n## What happened\n\nTide.\n",
+            "First plan.\n\nA second plan.\n\n".len(),
+        ),
+        // A blank after the heading's text, or another level, is the same heading: the first.
+        (
+            "Early plans.\n\n## What happened \n\nA kite.\n\n## What happened\n\nB.\n",
+            "Early plans.\n\n".len(),
+        ),
+        (
+            "Early plans.\n\n### What happened\n\nA kite.\n",
+            "Early plans.\n\n".len(),
+        ),
+    ] {
+        load_note(&mut shell, sample);
+        // After a load the caret is its old byte, clipped (rule M1), and a caret above the
+        // part widens the window: the part is read with the caret in it, at the note's end.
+        shell.update(|root, window, cx| {
+            let handle = super::note::handle(root, true).unwrap();
+            handle.select(sample.len()..sample.len(), window, cx);
+        });
+        let actual = window_start(&mut shell);
+        if actual != expected {
+            heading_errors.push((sample, expected, actual));
+        }
+    }
+    load_note(&mut shell, &old_words);
+    // Hide the panel, then edit the prefix on the page until its old revision leaves the log.
+    let load = shell.read(|root| root.app.sessions.gv_note_snapshot().unwrap().load);
+    shell.press("ctrl-j");
+    shell.click("Session");
+    shell.click("Note text");
+    shell.press("ctrl-home");
+    shell.type_text(&"fern ".repeat(18));
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_note_snapshot().unwrap().load),
+        load
+    );
+    let latest = note_words(&mut shell);
+    let heading_now = latest.find("## What happened").unwrap();
+    shell.press("ctrl-home ctrl-a");
+    let panel_selection =
+        shell.update(|root, _, cx| super::note::handle(root, true).unwrap().read(cx).selection);
+    assert!(
+        heading_errors.is_empty() && panel_selection == (heading_now..latest.len()),
+        "loaded heading errors: {heading_errors:?}; reopened selection {panel_selection:?}, expected {heading_now}..{}",
+        latest.len()
+    );
+    // In the heading: the first letter changes where the window starts (no `## What happened`
+    // any more), the second still lands after it.
+    let before = note_words(&mut shell);
+    let heading = before.find("## What happened").unwrap();
+    assert!(
+        window_start(&mut shell) == heading && heading > 0,
+        "the window starts at the heading"
+    );
+    panel_caret(&mut shell, &|words| {
+        words.find("## What happened").unwrap() + 3
+    });
+    shell.type_text("X");
+    shell.settle();
+    shell.type_text("Y");
+    assert_eq!(
+        note_words(&mut shell),
+        before.replacen("## What happened", "## XYWhat happened", 1),
+        "letters typed in the heading land together"
+    );
+    assert_eq!(
+        window_start(&mut shell),
+        0,
+        "while no heading matches, the panel shows the whole note"
+    );
+    set_note(&mut shell, &before);
+    shell.settle();
+    let prefix = "Old plan.\n\n";
+    let panel = "## What happened\n\n- [ ] Fetch rope.\n\nLaurel.";
+    let sample = format!("{prefix}{panel}");
+    load_note(&mut shell, &sample);
+    shell.settle();
+    panel_caret(&mut shell, &|_| prefix.len());
+    shell.press("backspace shift-left shift-up");
+    assert_eq!(note_words(&mut shell), sample);
+    shell.update(|root, _, cx| {
+        let selection = super::note::handle(root, true).unwrap().read(cx).selection;
+        assert_eq!(selection, prefix.len()..prefix.len());
+    });
+    shell.press("ctrl-a");
+    shell.type_text("Reed.");
+    assert_eq!(note_words(&mut shell), format!("{prefix}Reed."));
+    set_note(&mut shell, &sample);
+    shell.settle();
+    panel_caret(&mut shell, &str::len);
+    shell.type_text(" /");
+    assert!(shell.bounds("Generate NPC").is_some());
+    shell.press("escape");
+    assert_eq!(note_words(&mut shell), format!("{sample} /"));
+    let task_box = shell.bounds("Open").expect("the unchecked task");
+    shell.click_at(task_box.center());
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{} /", sample.replacen("[ ]", "[x]", 1))
+    );
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), format!("{sample} /"));
+    let duplicate = format!("{before}\n## What happened\nThe lantern burned low.\n");
+    load_note(&mut shell, &duplicate);
+    shell.settle();
+    panel_caret(&mut shell, &|words| {
+        words.find("## What happened").unwrap() + 3
+    });
+    shell.type_text("X");
+    shell.settle();
+    shell.type_text("Y");
+    assert_eq!(
+        note_words(&mut shell),
+        duplicate.replacen("## What happened", "## XYWhat happened", 1),
+        "typing in the first of two headings keeps both letters together"
+    );
+    assert_eq!(
+        window_start(&mut shell),
+        heading,
+        "the panel shows from the first heading while the caret is in it"
+    );
+    set_note(&mut shell, &before);
+    shell.settle();
+    // At the very start of the window.
+    panel_caret(&mut shell, &|words| words.find("## What happened").unwrap());
+    shell.type_text("X");
+    shell.settle();
+    shell.type_text("Y");
+    assert_eq!(
+        note_words(&mut shell),
+        before.replacen("## What happened", "XY## What happened", 1),
+        "letters typed at the window's start land together"
+    );
+    set_note(&mut shell, &before);
+    shell.settle();
+    // The caret never goes above the window: Left and Up at its start stay, Ctrl+Home and
+    // Ctrl+A act on its start.
+    let panel_selection = |shell: &mut Shell| {
+        shell.update(|root, _, cx| super::note::handle(root, true).unwrap().read(cx).selection)
+    };
+    panel_caret(&mut shell, &|words| {
+        words.find("## What happened").unwrap() + 3
+    });
+    shell.press("ctrl-home");
+    assert_eq!(
+        panel_selection(&mut shell),
+        heading..heading,
+        "Ctrl+Home goes to the window's start"
+    );
+    for key in ["left", "up"] {
+        shell.press(key);
+        assert_eq!(
+            panel_selection(&mut shell),
+            heading..heading,
+            "{key} at the window's start stays"
+        );
+    }
+    shell.press("ctrl-a");
+    assert_eq!(
+        panel_selection(&mut shell),
+        heading..before.len(),
+        "Ctrl+A selects the window"
+    );
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "no key above changed a word"
+    );
+    // A write above the window, from the page, while the panel holds a selection: the window
+    // moves with the words, and the selection stays on its words.
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        let words = note.read(cx).words.to_string();
+        let at = words.find("Stray words").unwrap();
+        note.select(at..at + "Stray".len(), window, cx);
+        note.focus(window, cx);
+    });
+    let above = format!("Ash and fir.\n\n{before}");
+    set_note(&mut shell, &above);
+    shell.settle();
+    assert!(
+        window_start(&mut shell) > heading,
+        "the window moved down with the words"
+    );
+    shell.update(|root, _, cx| {
+        let read = super::note::handle(root, true).unwrap().read(cx);
+        assert_eq!(
+            &read.words[read.selection.clone()],
+            "Stray",
+            "the panel's selection stays on its words after a write above the window"
+        );
+    });
+    shell.type_text("Q");
+    assert_eq!(
+        note_words(&mut shell),
+        above.replacen("Stray words", "Q words", 1),
+        "the next letter replaces the selected words"
+    );
+    set_note(&mut shell, &before);
+    shell.settle();
     // The note's own write (here the page's words) keeps the panel's typing history: Ctrl+Z
     // still takes something back.
     let words = note_words(&mut shell);
@@ -1458,6 +2320,23 @@ fn notes_panel_beside_another_page() {
     assert_ne!(
         after, before,
         "the panel's Undo history stays under the own write"
+    );
+    // The recording summary is the note's own write too: the panel's history stays under it.
+    assert!(shell.update(|root, _, _| root.app.sessions.simulate_add_to_note("A first summary.")));
+    shell.settle();
+    let before =
+        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    assert!(
+        before.contains("A first summary."),
+        "the panel shows the summary: {before:?} of {:?}",
+        note_words(&mut shell)
+    );
+    shell.press("ctrl-z");
+    let after =
+        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    assert_ne!(
+        after, before,
+        "the panel's Undo history stays under the summary"
     );
     // Typed and saved, Notes hidden; an outside edit of the note's end, which the disk check
     // reloads; the app's summary before Notes draws again. The reload ends the panel's Undo: Ctrl+Z
@@ -1509,17 +2388,20 @@ fn notes_panel_beside_another_page() {
         undone.push(panel(&mut shell));
     }
     shell.update(|root, _, _| root.app.sessions.flush());
-    // Opening Notes puts the caret on a fresh line (the panel's own edit, which Ctrl+Z may take
-    // back); no Ctrl+Z reaches past the reload.
-    let kept = |words: &str| {
-        words.contains(" Before the reload.")
-            && words.contains("Outside words.")
-            && words.contains("A second summary.")
-    };
+    // Opening Notes puts the caret on a fresh line, and the summary went in while Notes was
+    // hidden: both are the app's own writes, steps of the note's one typing history whichever
+    // view is drawn, so Ctrl+Z in Notes takes them back. No Ctrl+Z reaches past the reload.
+    let kept =
+        |words: &str| words.contains(" Before the reload.") && words.contains("Outside words.");
     assert!(
         undone.iter().all(|words| kept(words)) && kept(&file()),
-        "n0-panel-reload: Ctrl+Z in Notes takes out neither the outside words, the summary, nor \
-         what was typed before the reload: {reloaded:?} then {undone:?}, saved {:?}",
+        "n0-panel-reload: Ctrl+Z in Notes takes out neither the outside words nor what was \
+         typed before the reload: {reloaded:?} then {undone:?}, saved {:?}",
+        file()
+    );
+    assert!(
+        !file().contains("A second summary."),
+        "the summary, an own write while Notes was hidden, is a step of the note's history: {:?}",
         file()
     );
     // The DM selects "bell" in the panel. Lookup covers the notes, and the program writes
@@ -1533,8 +2415,9 @@ fn notes_panel_beside_another_page() {
         &words.replace("## What happened\n", "## What happened\n\nThe bell rang.\n"),
     );
     let bell = |root: &mut crate::gui::SplatRoot| {
-        let panel = root.app.sessions.gv_note_words(true).unwrap_or_default();
-        let at = panel.find("bell rang.").expect("the sentence");
+        // A byte of the whole note: the panel's editor takes and gives no other.
+        let words = root.app.sessions.gv_note_words(false).unwrap_or_default();
+        let at = words.find("bell rang.").expect("the sentence");
         at..at + "bell".len()
     };
     shell.update(|root, window, cx| {
@@ -1549,7 +2432,7 @@ fn notes_panel_beside_another_page() {
             .cloned();
         let handle = handle.expect("the panel's editor");
         handle.focus(window, cx);
-        handle.select(range, cx);
+        handle.select(range, window, cx);
     });
     shell.press("ctrl-k");
     assert!(
@@ -1573,7 +2456,7 @@ fn notes_panel_beside_another_page() {
             .editors
             .get(&(session, true))
             .cloned();
-        let selected = handle.expect("the panel's editor").selected(cx).0;
+        let selected = handle.expect("the panel's editor").read(cx).selection;
         (selected, bell(root))
     });
     assert_eq!(
@@ -1734,6 +2617,17 @@ fn slash_menu_in_the_note() {
         words.ends_with("and/ [[Cinder Wolf]] today"),
         "the chosen entry's link takes the / place: {words:?}"
     );
+    // Ctrl+Z takes back the typing, then the link; Redo puts both back.
+    shell.press("ctrl-z");
+    shell.press("ctrl-z");
+    assert!(
+        !note_words(&mut shell).contains("[[Cinder Wolf]]"),
+        "Ctrl+Z took the link out: {:?}",
+        note_words(&mut shell)
+    );
+    shell.press("ctrl-y");
+    shell.press("ctrl-y");
+    assert_eq!(note_words(&mut shell), words, "Redo put them back");
     // Escape after a command goes back to the note with no link.
     shell.type_text(" /se");
     shell.press("enter");
@@ -1829,6 +2723,150 @@ fn slash_menu_in_the_note() {
             .map(|words| &words[words.len().saturating_sub(20)..])
             .collect::<Vec<_>>()
     );
+    // S1: marked letters after the `/`, before a letter of several bytes: the menu reads the
+    // words and the caret of one read of the editor, so the committed letters land at the caret.
+    new_session(&mut shell, "The long thaw");
+    set_note(&mut shell, "Roll 🎲 here.");
+    let note = note_handle(&mut shell);
+    let handle = note.clone();
+    shell.update(move |_, window, cx| {
+        handle.set_caret(5, window, cx);
+        handle.focus(window, cx);
+    });
+    shell.type_text("/");
+    assert!(shell.bounds("Generate NPC").is_some());
+    shell.update(move |_, window, cx| note.compose("か", window, cx));
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.commit("か", window, cx));
+    assert_eq!(note_words(&mut shell), "Roll /か🎲 here.");
+    // T1: an outside edit replaces the `/`: the menu closes and the file keeps the outside words.
+    {
+        shell.click("Session");
+        new_session(&mut shell, "The amber watch");
+        set_note(&mut shell, "Beacon ");
+        let note = note_handle(&mut shell);
+        shell.update(move |_, window, cx| {
+            note.set_caret(7, window, cx);
+            note.focus(window, cx);
+        });
+        shell.type_text("/");
+        assert!(shell.bounds("Generate NPC").is_some());
+        shell.press("ctrl-s");
+        let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(file.contains("Beacon /"));
+        std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
+        shell.update(|root, window, cx| {
+            root.app.sessions.check_disk_now();
+            root.frame_logic(window, cx);
+            assert_eq!(root.app.sessions.gv_note_words(false).unwrap(), "Beacon Q");
+            // The click from the frame still on screen, before the next render.
+            super::slash::choose_command(root, false, 0, window, cx);
+            cx.notify();
+        });
+        shell.press("ctrl-s");
+        assert!(
+            std::fs::read_to_string(&path).unwrap().contains("Beacon Q"),
+            "the menu saved the old frame over a reload"
+        );
+        assert_eq!(note_words(&mut shell), "Beacon Q");
+        if shell.bounds("Generate NPC").is_some() {
+            shell.click("Generate NPC");
+        }
+        shell.press("ctrl-s");
+        assert!(
+            std::fs::read_to_string(path).unwrap().contains("Beacon Q"),
+            "a stale slash command removed the synced Q"
+        );
+    }
+    // T5: the menu's place is the draft's: a write of the draft before a paint (the app's own
+    // summary) ends it, the menu reads nothing, and a press on a command still on screen changes
+    // no word.
+    {
+        shell.click("Session");
+        new_session(&mut shell, "East of the moss gate");
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.type_text("Birch /");
+        assert!(shell.bounds("Generate NPC").is_some());
+        assert!(
+            shell
+                .update(|root, _, cx| super::slash::menu_words(root, cx))
+                .is_some_and(|words| words.ends_with("Birch /")),
+            "the menu reads the draft's words at its place"
+        );
+        shell.update(|root, window, cx| {
+            assert!(root.app.sessions.simulate_add_to_note("New reading."));
+            let written = root.app.sessions.gv_note_words(false).unwrap();
+            assert_eq!(
+                super::slash::menu_words(root, cx),
+                None,
+                "a write of the draft ends the menu's place"
+            );
+            super::slash::choose_command(root, false, 0, window, cx);
+            assert_eq!(
+                root.app.sessions.gv_note_words(false).unwrap(),
+                written,
+                "a stale place changes no word"
+            );
+            cx.notify();
+        });
+    }
+    // After a step of the run, `/` as the first key at the end of a line of words: the page puts
+    // its blank line before it, the menu opens under the slash, and one Ctrl+Z takes back the
+    // slash with its break.
+    {
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.type_text("Ferns.");
+        let before = note_words(&mut shell);
+        shell.update(|root, _, cx| {
+            root.app.sessions.after_a_step_back_to_note(false);
+            cx.notify();
+        });
+        shell.type_text("/");
+        assert!(note_words(&mut shell).ends_with("Ferns.\n\n/"));
+        let slash = shell
+            .update(|root, _, cx| {
+                let words = root.app.sessions.gv_note_words(false).unwrap_or_default();
+                super::note::bounds_at(root, false, words.rfind('/').unwrap(), cx)
+            })
+            .expect("the / was drawn");
+        let menu = shell.bounds("Generate NPC");
+        assert!(
+            menu.is_some_and(|menu| menu.top() >= slash.bottom()),
+            "a slash as the first key after a step opens its menu under it"
+        );
+        // A link chosen there goes in after the break. Ctrl+Z takes back the link; the next puts
+        // back the `/` that choosing Search took out (the command's own step, as on any line);
+        // the last takes back the slash with its break.
+        shell.click("Search");
+        shell.type_text("cinder wolf");
+        shell.press("enter");
+        let linked = note_words(&mut shell);
+        assert!(
+            linked.ends_with("Ferns.\n\n[[Cinder Wolf]]"),
+            "the link goes in after the break: {linked:?}"
+        );
+        shell.press("ctrl-z");
+        let unlinked = note_words(&mut shell);
+        assert!(
+            !unlinked.contains("Ferns.\n\n[[Cinder Wolf]]") && unlinked.starts_with(&before),
+            "Ctrl+Z takes back the link: {unlinked:?}"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            note_words(&mut shell),
+            format!("{before}\n\n/"),
+            "the next Ctrl+Z puts back the slash the command took out"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            note_words(&mut shell),
+            before,
+            "the last Ctrl+Z takes back the slash with its break"
+        );
+    }
 }
 
 /// The event `id` as the Timeline holds it.
@@ -1995,6 +3033,174 @@ fn travel_checks_in_the_plan() {
         &mut shell,
         "travel-checks-plan__04-plan-answer-in-session-plan__1200x800",
     );
+    // R7: a drawn note link, aliased or not, opens its note in Lookup by mouse, in Write and in
+    // Read; a web link does not go to Lookup. (The keyboard does not reach the note column's
+    // links on this page yet: a known gap.)
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    set_note(
+        &mut shell,
+        "First line.\n\nVisit [[Verori|the rookery]], then [[Verori]] or [the site](https://example.com).\n\nLast line.",
+    );
+    // The caret in the last line, so the links are drawn before the open block.
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(usize::MAX, window, cx));
+    let open = |shell: &mut Shell| shell.read(|root| root.app.lookup.open);
+    let close = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            root.app.lookup.open = false;
+            cx.notify();
+        });
+    };
+    for words in ["the rookery", "Verori"] {
+        shell.click(words);
+        assert!(
+            open(&mut shell),
+            "Write: a press on {words:?} opens its note"
+        );
+        close(&mut shell);
+    }
+    shell.click("the site");
+    assert!(!open(&mut shell), "a web link does not go to Lookup");
+    shell.click("id:session-read-toggle");
+    shell.click("the rookery");
+    assert!(open(&mut shell), "Read: a press on the link opens its note");
+    close(&mut shell);
+    shell.click("the site");
+    assert!(!open(&mut shell), "Read: a web link does not go to Lookup");
+    shell.click("id:session-read-toggle");
+    // S6: a reference link whose definition is in another block works drawn, by Ctrl+click in
+    // its source, and by Ctrl+Enter with the caret in it; Ctrl+Enter elsewhere does nothing and
+    // adds no line.
+    new_session(&mut shell, "Evening at the pine gate");
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    let words = "First line.\n\nFollow [the moss trail][gate].\n\n[gate]: <splat-note:Verori>\n\nLast line.";
+    set_note(&mut shell, words);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(0, window, cx));
+    let close = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            root.app.lookup.open = false;
+            cx.notify();
+        });
+    };
+    shell.click("the moss trail");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the drawn reference link works"
+    );
+    close(&mut shell);
+    let at = words.find("moss trail").unwrap() + 2;
+    let note = note_handle(&mut shell);
+    let for_focus = note.clone();
+    shell.update(move |_, window, cx| {
+        for_focus.set_caret(at, window, cx);
+        for_focus.focus(window, cx);
+    });
+    let spot = shell
+        .update(move |_, _, cx| note.bounds_at(at, cx))
+        .unwrap();
+    shell.click_at_with(
+        spot.center(),
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the same link works by Ctrl+click in source"
+    );
+    close(&mut shell);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.set_caret(at, window, cx);
+        note.focus(window, cx);
+    });
+    shell.press("ctrl-enter");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Ctrl+Enter in the link's source follows it"
+    );
+    close(&mut shell);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.set_caret(2, window, cx);
+        note.focus(window, cx);
+    });
+    shell.press("ctrl-enter");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+Enter outside a link follows nothing"
+    );
+    assert_eq!(note_words(&mut shell), words, "Ctrl+Enter adds no line");
+    // T5: in the Notes panel, Ctrl+Enter resolves a link against the whole note (its reference above What happened).
+    {
+        shell.click("Session");
+        new_session(&mut shell, "The alder gate");
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        let words =
+            "[gate]: <splat-note:Verori>\n\n## What happened\n\nFollow [the alder trail][gate].";
+        set_note(&mut shell, words);
+        shell.click("Timeline");
+        shell.press("ctrl-j");
+        shell.update(|root, window, cx| {
+            let session = root.app.sessions.gv_selected();
+            let note = &root.pages.sessions.note.editors[&(session, true)];
+            let read = note.read(cx);
+            let at = read.words.find("alder trail").unwrap() + 2;
+            // The reference lies above the panel's window: not drawn there.
+            let reference = read.words.find("splat-note:Verori").unwrap();
+            assert!(reference < note.window(cx));
+            note.set_caret(at, window, cx);
+            note.focus(window, cx);
+        });
+        shell.press("ctrl-enter");
+        assert!(
+            shell.read(|root| root.app.lookup.open),
+            "panel link resolves against its session note"
+        );
+        close(&mut shell);
+        assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        let at = shell.update(|root, window, cx| {
+            let note = super::note::handle(root, true).unwrap();
+            let at = note.read(cx).words.find("alder trail").unwrap() + 2;
+            note.set_caret(at, window, cx);
+            note.focus(window, cx);
+            at
+        });
+        let target = shell
+            .update(|root, _, cx| super::note::handle(root, true).unwrap().bounds_at(at, cx))
+            .unwrap();
+        shell.click_at_with(
+            target.center(),
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            shell.read(|root| root.app.lookup.open),
+            "Ctrl+click follows the panel source link"
+        );
+        close(&mut shell);
+        shell.update(|root, window, cx| {
+            let note = super::note::handle(root, true).unwrap();
+            note.set_caret(0, window, cx);
+            note.focus(window, cx);
+        });
+        assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        let point = shell
+            .update(|root, _, cx| super::note::handle(root, true).unwrap().drawn_point(at, cx))
+            .expect("the source byte in the drawn reference");
+        shell.click_at(gpui::point(
+            point.x,
+            point.y + crate::gui::theme::Type::Prose.line() / 2.0,
+        ));
+        assert!(
+            shell.read(|root| root.app.lookup.open),
+            "the drawn panel link follows its reference above the window"
+        );
+    }
 }
 
 /// The first target whose name starts with `prefix`.
@@ -2073,6 +3279,52 @@ fn plan_fight_picker_search() {
     assert!(
         shell.bounds("Plan Bridge Ambush").is_some(),
         "the search emptied"
+    );
+    shell.press("escape");
+    // T4: a picker's line has no result line and no Undo of its own: it is the note's own write,
+    // so Ctrl+Z takes it back, and then the typing before it.
+    let before_typing = note_words(&mut shell);
+    let note = note_handle(&mut shell);
+    let focus = note.clone();
+    shell.update(move |_, window, cx| {
+        focus.set_caret(0, window, cx);
+        focus.focus(window, cx);
+    });
+    shell.type_text("Birch ");
+    let before = note_words(&mut shell);
+    shell.click("id:plan-add-fight-button");
+    shell.click("Plan Bridge Ambush");
+    assert_ne!(note_words(&mut shell), before, "the picker wrote its line");
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "Ctrl+Z takes the picker's line back"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before_typing,
+        "and then the typing before it"
+    );
+    shell.click("Read");
+    shell.click("id:plan-add-fight-button");
+    shell.click("Plan Bridge Ambush");
+    let first = note_words(&mut shell);
+    shell.click("id:plan-add-fight-button");
+    shell.type_text("fight 8");
+    shell.click("Plan Fight 8");
+    let second = note_words(&mut shell);
+    assert_ne!(first, second);
+    shell.click("Write");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        first,
+        "Undo of Fight 8 keeps the prior pick"
     );
 }
 
@@ -2758,4 +4010,461 @@ fn note_tab_title_line_ends_at_the_note() {
         (record.right() - note.right()).abs() <= px(2.0),
         "Record {record:?} ends where the note {note:?} does"
     );
+}
+
+/// The note's editor of the open session on the page.
+fn note_handle(shell: &mut Shell) -> crate::gui::kit::NoteHandle {
+    shell
+        .update(|root, _, _| {
+            let session = root.app.sessions.gv_selected();
+            root.pages
+                .sessions
+                .note
+                .editors
+                .get(&(session, false))
+                .cloned()
+        })
+        .expect("the note's editor")
+}
+
+#[test]
+fn a_composition_stays_in_its_session_when_last_time_opens() {
+    let mut shell = Shell::new("session-note-composition-owner", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Alder at dawn");
+    let first = note_words(&mut shell);
+    shell.press("ctrl-s");
+    new_session(&mut shell, "Birch at noon");
+    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.focus(window, cx);
+        note.compose("楓", window, cx);
+    });
+    shell.click("id:last-time-link");
+    assert_eq!(
+        note_words(&mut shell),
+        first,
+        "the previous session keeps its words"
+    );
+    assert!(
+        std::fs::read_to_string(&path).unwrap().contains("楓"),
+        "leaving the field commits its letters to the session it was editing"
+    );
+}
+
+/// The session note in the note editor: Write puts the caret under `What happened`; a walk with
+/// Down and Up asks for no save and changes no byte of the file; a write into a block that is
+/// not open is drawn at once; Read and back keeps the caret and the open block; after `Reload`
+/// of an outside edit, Ctrl+Z does nothing; after a restart the note is at rest, fully drawn.
+#[test]
+fn the_note_editor_on_the_page() {
+    let mut shell = Shell::new("session-note-editor", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let path = shell
+        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .expect("the note's file");
+    shell.press("ctrl-s");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    // B6: Write gives the note the keyboard with the caret under `What happened`, as before.
+    shell.click("Read");
+    shell.click("Write");
+    let words = note_words(&mut shell);
+    let note = note_handle(&mut shell);
+    let caret = shell.update(move |_, _, cx| note.caret(cx));
+    let under = words.find("## What happened\n").expect("the heading") + "## What happened\n".len();
+    assert!(
+        (under..under + 2).contains(&caret),
+        "Write put the caret under What happened: {caret} for {under}"
+    );
+    // B7: a walk through the whole note and back asks for no save and changes no byte.
+    let saved = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(drawn, _)| drawn.contains("Notes saved"))
+    };
+    assert!(saved(&mut shell), "Notes saved shows before the walk");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.set_caret(0, window, cx);
+        note.focus(window, cx);
+    });
+    for _ in 0..words.lines().count() + 2 {
+        shell.press("down");
+    }
+    for _ in 0..words.lines().count() + 2 {
+        shell.press("up");
+    }
+    assert_eq!(note_words(&mut shell), words, "the walk changed no word");
+    assert!(saved(&mut shell), "Notes saved stays");
+    shell.wait(std::time::Duration::from_secs(3));
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("the note's file"),
+        file,
+        "the file's bytes are the same"
+    );
+    // B4: a write into a block that is not open is drawn at once.
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(2, window, cx));
+    set_note(
+        &mut shell,
+        &words.replace(
+            "## Open threads\n",
+            "## Open threads\n\nWho lit the beacon?\n",
+        ),
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(drawn, _)| drawn.contains("Who lit the beacon?")),
+        "the written line is drawn"
+    );
+    // B10: Read and back keeps the caret and the open block.
+    let at = note_words(&mut shell).find("Who lit").expect("the line") + 4;
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(at, window, cx));
+    shell.click("id:session-read-toggle");
+    shell.click("id:session-read-toggle");
+    let note = note_handle(&mut shell);
+    let (caret, open) = shell.update(move |_, _, cx| {
+        (
+            note.caret(cx),
+            note.model(cx, |model| model.view().map(|view| view.text.to_owned())),
+        )
+    });
+    assert_eq!(caret, at, "Read and back kept the caret");
+    assert_eq!(
+        open.as_deref(),
+        Some("Who lit the beacon?"),
+        "and the open block"
+    );
+    // B5: after Reload of an outside edit, Ctrl+Z does nothing.
+    shell.press("ctrl-s");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.type_text("Q");
+    let outside = std::fs::read_to_string(&path)
+        .expect("the note's file")
+        .replace("Who lit the beacon?", "Rain all week.");
+    std::fs::write(&path, &outside).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    // The save finds the file changed: the DM chooses.
+    shell.press("ctrl-s");
+    shell.click("Reload and lose my draft");
+    let reloaded = note_words(&mut shell);
+    assert!(
+        reloaded.contains("Rain all week."),
+        "the reload took the file"
+    );
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        reloaded,
+        "Ctrl+Z did nothing after Reload"
+    );
+    // F1: on the page's frame, a paragraph with no markup breaks at the same words open and
+    // drawn at every width of the sweep.
+    let paragraph = "A long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standing stones and the inn where the cook keeps a ledger of every traveller who ever paid in silver.";
+    let swept = note_words(&mut shell).replace(
+        "## What happened\n",
+        &format!("## What happened\n\n{paragraph}\n"),
+    );
+    set_note(&mut shell, &swept);
+    let start = swept.find(paragraph).expect("the paragraph");
+    let note = note_handle(&mut shell);
+    let mut differ = Vec::new();
+    for width in crate::gui::kit::note_editor::tests::sweep_widths() {
+        shell.update(move |_, _, cx| {
+            crate::gui::kit::edge::set_column_width("session_note_frame", Some(width), cx);
+            cx.notify();
+        });
+        if let Err(error) = crate::gui::kit::note_editor::tests::wrap_breaks(
+            &mut shell,
+            &note,
+            &swept,
+            start..start + paragraph.len(),
+            "A long paragraph",
+        ) {
+            let drawn = shell.bounds("Note text").map(|frame| frame.size.width);
+            differ.push(format!("at {width} px (frame {drawn:?}): {error}"));
+        }
+    }
+    shell.update(|_, _, cx| {
+        crate::gui::kit::edge::set_column_width("session_note_frame", None, cx);
+        cx.notify();
+    });
+    assert!(
+        differ.is_empty(),
+        "on the page, the open paragraph breaks where the drawn one does:\n{}",
+        differ.join("\n")
+    );
+    set_note(&mut shell, &swept.replace(&format!("{paragraph}\n"), ""));
+    // E: captures of the note in Write.
+    capture_note_blocks(&mut shell, "1200x800");
+    // B8: with the campaign's link index the Reader rewrites wiki links before it parses; a
+    // press after a link still lands on the pressed word's byte.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    let lines = [
+        "[[Verori]] then the gate",
+        "[[Verori|the home country]] then the river",
+        "[[Nowhere at all]] then the hills",
+    ];
+    let words = format!("{reloaded}\n{}\n", lines.join("\n\n"));
+    set_note(&mut shell, &words);
+    shell.settle();
+    assert!(
+        shell.texts().iter().any(
+            |(drawn, _)| drawn.contains("the home country then the river") && !drawn.contains('|')
+        ),
+        "the Reader rewrote the links: {:?}",
+        shell
+            .texts()
+            .iter()
+            .map(|(drawn, _)| drawn.clone())
+            .collect::<Vec<_>>()
+    );
+    // Each press is made on a drawn line: the caret first goes to the note's start, which
+    // closes the line a press before opened.
+    let away = |shell: &mut Shell| {
+        let note = note_handle(shell);
+        shell.update(move |_, window, cx| note.set_caret(0, window, cx));
+    };
+    for line in lines {
+        away(&mut shell);
+        // What the Reader draws: the link's words, then the rest.
+        let label = line[2..line.find("]]").expect("the link")]
+            .rsplit('|')
+            .next()
+            .expect("words");
+        let shown = format!("{label}{}", &line[line.find("]]").expect("the link") + 2..]);
+        let (drawn, bounds) = shell
+            .texts()
+            .into_iter()
+            .find(|(drawn, _)| drawn.ends_with(&shown))
+            .unwrap_or_else(|| panic!("{shown:?} is drawn"));
+        shell.click_at(gpui::point(bounds.right() - px(1.0), bounds.center().y));
+        let end = words.find(line).expect("the line") + line.len();
+        let note = note_handle(&mut shell);
+        let caret = shell.update(move |_, _, cx| note.caret(cx));
+        assert_eq!(
+            caret, end,
+            "a press at the end of {line:?} lands on its last byte"
+        );
+        away(&mut shell);
+        // A press on the first letter of the word right after the link, measured in the
+        // Reader's faces (a link to nothing starts with its warning icon).
+        let before = drawn[..drawn.find("then").expect("then")].to_owned();
+        let width = shell.update(move |_, window, _| drawn_width(window, &before));
+        shell.click_at(gpui::point(
+            bounds.left() + width - px(1.0),
+            bounds.center().y,
+        ));
+        let then = words.find(line).expect("the line") + line.find("then").expect("then");
+        let note = note_handle(&mut shell);
+        let caret = shell.update(move |_, _, cx| note.caret(cx));
+        assert_eq!(
+            caret, then,
+            "a press on `then` after {line:?} lands on its first byte"
+        );
+    }
+    // B6: after a restart the note is at rest, fully drawn.
+    shell.press("ctrl-s");
+    let mut shell = shell.reopen("session-note-editor");
+    shell.click("Session");
+    let note = note_handle(&mut shell);
+    assert!(
+        shell.update(move |_, _, cx| note.model(cx, |model| model.view().is_none())),
+        "the note opens at rest"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(drawn, _)| drawn.contains("Rain all week.")),
+        "fully drawn"
+    );
+    capture(&mut shell, "session-note-write__01-at-rest__1200x800");
+    // R4: the history belongs to one load of the draft. In the Notes panel, an outside edit above
+    // its slice (the slice's words unchanged) is a new load: Ctrl+Z reaches nothing before it.
+    let path = shell
+        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .expect("the note's file");
+    let outside_above = |shell: &mut Shell, line: &str| {
+        let source = std::fs::read_to_string(&path).expect("the note's file");
+        let outside = source.replace("## What happened", &format!("{line}\n\n## What happened"));
+        assert_ne!(outside, source);
+        std::fs::write(&path, &outside).expect("the outside edit");
+        shell.update(|root, _, cx| {
+            root.app.sessions.check_disk_now();
+            cx.notify();
+        });
+        assert!(
+            note_words(shell).contains(line),
+            "the note followed the file"
+        );
+    };
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.type_text("Bird tracks");
+    shell.press("ctrl-s");
+    shell.press("ctrl-j");
+    outside_above(&mut shell, "Before the panel.");
+    shell.press("ctrl-j");
+    for _ in 0..4 {
+        shell.press("ctrl-z");
+    }
+    assert!(
+        note_words(&mut shell).contains("Bird tracks"),
+        "panel Undo stopped at the outside reload"
+    );
+    shell.press("ctrl-j");
+    // The same on the page.
+    shell.click("Session");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.type_text("Owl");
+    shell.press("ctrl-s");
+    outside_above(&mut shell, "Before the page.");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    for _ in 0..4 {
+        shell.press("ctrl-z");
+    }
+    assert!(
+        note_words(&mut shell).contains("Owl"),
+        "page Undo stopped at the outside reload"
+    );
+    // A, an unrelated B, Undo of A: B stays (each session's note has its own history).
+    shell.type_text("A1");
+    shell.press("ctrl-s");
+    new_session(&mut shell, "Second");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.type_text("B2");
+    shell.press("ctrl-s");
+    let second = note_words(&mut shell);
+    let row = |words: &str| {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.contains(words) && !name.starts_with("id:"))
+            .unwrap_or_else(|| panic!("a row for {words:?}"))
+    };
+    shell.click(&row("Ash on the Road"));
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    shell.click(&row("Second"));
+    assert_eq!(note_words(&mut shell), second, "B's words stayed");
+    // T4: in the Notes panel, an event's link update is an act with its own Undo.
+    new_session(&mut shell, "Pine gate");
+    let event = shell.update(|root, _, _| {
+        root.app.timeline.add(
+            crate::timeline::Kind::LongRest,
+            root.app.sessions.gv_selected(),
+        )
+    });
+    set_note(
+        &mut shell,
+        &format!("## What happened\n\n[[Timeline#^{event}|Long rest]]\n"),
+    );
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.type_text("Moss");
+    shell.press("ctrl-s");
+    let before = note_words(&mut shell);
+    assert!(before.contains("Moss") && before.contains("|Long rest]]"));
+    shell.update(|root, _, cx| {
+        let app = &mut root.app;
+        let book = &mut app.timeline;
+        book.events
+            .iter_mut()
+            .find(|e| e.id == event)
+            .unwrap()
+            .title = "Gate watch".into();
+        book.touch();
+        let offer = app
+            .sessions
+            .event_link_offer(book, &event)
+            .expect("rename offer");
+        app.sessions.accept_event_link_offer(offer, book);
+        cx.notify();
+    });
+    let updated = note_words(&mut shell);
+    assert!(updated.contains("|Gate watch]]"));
+    // T4: the update has its own result line and Undo, so it owns the Undo of these words
+    // alone: the panel's Ctrl+Z takes back neither the update nor the typing before it.
+    shell.press("ctrl-z");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        updated,
+        "Ctrl+Z leaves the link update to its own Undo"
+    );
+}
+
+/// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a
+/// warning icon at their start.
+fn drawn_width(window: &mut gpui::Window, words: &str) -> gpui::Pixels {
+    use crate::gui::theme::Type;
+    let icon = crate::gui::icons::WARN;
+    let run = |len: usize, family: &'static str| gpui::TextRun {
+        len,
+        font: gpui::Font {
+            family: family.into(),
+            features: gpui::FontFeatures::default(),
+            fallbacks: None,
+            weight: if family == crate::gui::icons::FAMILY {
+                gpui::FontWeight::NORMAL
+            } else {
+                Type::Prose.weight()
+            },
+            style: gpui::FontStyle::Normal,
+        },
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let runs = match words.strip_prefix(icon) {
+        Some(rest) => vec![
+            run(icon.len(), crate::gui::icons::FAMILY),
+            run(rest.len(), Type::Prose.family()),
+        ],
+        None => vec![run(words.len(), Type::Prose.family())],
+    };
+    window
+        .text_system()
+        .shape_line(words.to_owned().into(), Type::Prose.size(), &runs, None)
+        .width
+}
+
+/// Captures of the session note in Write at `size` (as `1200x800`) with a paragraph, a heading,
+/// a list item and a table open.
+fn capture_note_blocks(shell: &mut Shell, size: &str) {
+    let words = note_words(shell).replace(
+        "## What happened\n",
+        "## What happened\n\nThe party crossed the ford at dusk and met a ferryman who asked for **three silver** and a song.\n\n- [ ] Pay the toll\n- [x] Water the horses\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n",
+    );
+    set_note(shell, &words);
+    shell.press("ctrl-s");
+    let shell_at = |shell: &mut Shell, name: &str, at: Option<usize>| {
+        if let Some(at) = at {
+            let note = note_handle(shell);
+            shell.update(move |_, window, cx| note.set_caret(at, window, cx));
+        }
+        capture(shell, &format!("session-note-write__{name}__{size}"));
+    };
+    shell_at(shell, "02-paragraph-open", words.find("crossed the ford"));
+    shell_at(shell, "03-heading-open", words.find("What happened"));
+    shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
+    shell_at(shell, "05-table-open", words.find("| Wolf"));
 }

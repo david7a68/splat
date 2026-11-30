@@ -65,14 +65,11 @@ fn carried(text: &str) -> Carried {
         .unwrap_or_default()
 }
 
-/// The lines under `## heading` that hold words, up to the next heading of that level.
+/// The lines under the heading `heading` that hold words (`crate::sessions::section`).
 fn section_lines<'a>(body: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
-    let mut lines = body.lines();
-    let found = lines
-        .find(|line| line.trim_end().strip_prefix("## ") == Some(heading))
-        .is_some();
-    lines
-        .take_while(move |line| found && !line.starts_with("## "))
+    let words = crate::sessions::section(body, heading).map_or(0..0, |section| section.words);
+    body[words]
+        .lines()
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty())
 }
@@ -359,28 +356,17 @@ impl Offer {
     }
 }
 
-/// The byte range of the words under `## heading`: from after the heading's line to the next
-/// heading of that level, or the end.
+/// The byte range of the words under the heading `heading` (`crate::sessions::section`).
 fn section_span(body: &str, heading: &str) -> Option<(usize, usize)> {
-    let mut at = 0;
-    let mut start = None;
-    for line in body.split_inclusive('\n') {
-        let next = at + line.len();
-        let text = line.trim_end();
-        if let Some(start) = start {
-            if text.starts_with("## ") {
-                return Some((start, at));
-            }
-        } else if text.strip_prefix("## ") == Some(heading) {
-            start = Some(next);
-        }
-        at = next;
-    }
-    start.map(|start| (start, body.len()))
+    crate::sessions::section(body, heading).map(|section| (section.words.start, section.words.end))
 }
 
+/// One write of a carry into the proposed words: the bytes it replaced, how long its words are,
+/// and where the carried block is in them.
+type Put = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
+
 /// Put `block` below what a heading holds, or add the heading at the end of the note.
-fn add_below(body: &mut String, heading: &str, block: &str) {
+fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
     match section_span(body, heading) {
         Some((start, end)) => {
             let kept = start + body[start..end].trim_end().len();
@@ -396,42 +382,94 @@ fn add_below(body: &mut String, heading: &str, block: &str) {
             } else {
                 "\n"
             };
-            body.replace_range(kept..end, &format!("{start_gap}{gap}{block}{tail}"));
+            let new = format!("{start_gap}{gap}{block}{tail}");
+            let at = kept + start_gap.len() + gap.len();
+            body.replace_range(kept..end, &new);
+            (kept..end, new.len(), at..at + block.len())
         }
         None => {
-            let kept = body.trim_end().len();
+            let (kept, old) = (body.trim_end().len(), body.len());
             body.truncate(kept);
             let gap = if kept == 0 { "" } else { "\n\n" };
-            body.push_str(&format!("{gap}## {heading}\n\n{block}\n"));
+            let head = format!("{gap}## {heading}\n\n");
+            let new = format!("{head}{block}\n");
+            body.push_str(&new);
+            let at = kept + head.len();
+            (kept..old, new.len(), at..at + block.len())
         }
     }
 }
 
+/// The carried blocks placed so far, by section, after one more write `put` of a block into
+/// `section`: a block after the bytes it replaced moves with them.
+fn placed_after(
+    placed: &mut Vec<(&'static str, std::ops::Range<usize>)>,
+    section: &'static str,
+    put: Put,
+) {
+    let (replaced, len, at) = put;
+    for (_, range) in placed.iter_mut() {
+        if range.start >= replaced.end {
+            let shift = |at: usize| at + len - replaced.len();
+            *range = shift(range.start)..shift(range.end);
+        }
+    }
+    placed.push((section, at));
+}
+
+/// Why `carry` gives no words.
+#[derive(Debug, PartialEq)]
+pub(super) enum Uncarried {
+    /// Nothing is left to carry, or the note's properties cannot be written.
+    Nothing,
+    /// Read back, a carried line would not show in its section (`inserted_in`).
+    NotShown(crate::sessions::NotShown),
+}
+
 /// This note's whole text with what is left to carry from `source`, and what the act added.
-/// `None` when nothing is left, or the note's properties cannot be written.
-pub(super) fn carry(text: &str, source: &Source) -> Option<(String, Offer)> {
-    let offer = Offer::of(text, source)?;
+/// The one maker of a carry's write. Its last step reads the new words back as the app will
+/// (`inserted_in`): each carried line must stand in the section it was meant for, or nothing is
+/// written and no part is marked carried.
+pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Uncarried> {
+    let offer = Offer::of(text, source).ok_or(Uncarried::Nothing)?;
     let (prefix, body) = split_note(text).unwrap_or(("", text));
     let mut body = body.to_owned();
+    let mut placed = Vec::new();
     match offer.recap {
-        Recap::Embed => add_below(&mut body, RECAP, &embed_line(source)),
-        Recap::Draft => add_below(
-            &mut body,
-            RECAP,
-            &draft_block(source.processed.as_deref().unwrap_or_default()),
-        ),
+        Recap::Embed => {
+            let put = add_below(&mut body, RECAP, &embed_line(source));
+            placed_after(&mut placed, RECAP, put);
+        }
+        Recap::Draft => {
+            let block = draft_block(source.processed.as_deref().unwrap_or_default());
+            let put = add_below(&mut body, RECAP, &block);
+            placed_after(&mut placed, RECAP, put);
+        }
         Recap::Swap => {
-            let (start, end) = section_span(&body, RECAP)?;
+            let (start, end) = section_span(&body, RECAP).ok_or(Uncarried::Nothing)?;
             let tail = if end < body.len() { "\n\n" } else { "\n" };
-            body.replace_range(start..end, &format!("\n{}{tail}", embed_line(source)));
+            let embed = embed_line(source);
+            let new = format!("\n{embed}{tail}");
+            body.replace_range(start..end, &new);
+            placed_after(
+                &mut placed,
+                RECAP,
+                (start..end, new.len(), start + 1..start + 1 + embed.len()),
+            );
         }
         Recap::Done | Recap::Kept | Recap::Later => {}
     }
     if !offer.plan.is_empty() {
-        add_below(&mut body, PLAN, &offer.plan.join("\n"));
+        let put = add_below(&mut body, PLAN, &offer.plan.join("\n"));
+        placed_after(&mut placed, PLAN, put);
     }
     if !offer.threads.is_empty() {
-        add_below(&mut body, THREADS, &offer.threads.join("\n"));
+        let put = add_below(&mut body, THREADS, &offer.threads.join("\n"));
+        placed_after(&mut placed, THREADS, put);
+    }
+    // Read back: each carried block's span stands in its section (`inserted_in`).
+    for (section, range) in placed {
+        crate::sessions::inserted_in(&body, section, range).map_err(Uncarried::NotShown)?;
     }
     let mut parts = carried(text).carried_parts;
     parts.retain(|part| *part != Part::Other);
@@ -463,8 +501,8 @@ pub(super) fn carry(text: &str, source: &Source) -> Option<(String, Offer)> {
             ),
         ],
     )
-    .ok()?;
-    Some((text, offer))
+    .map_err(|_| Uncarried::Nothing)?;
+    Ok((text, offer))
 }
 
 /// The result of the last note act of this feature on one session, kept by that session's ID:
@@ -755,11 +793,19 @@ impl Sessions {
             return;
         };
         let mut offer = None;
-        let result = draft.apply_with_properties(session, |text| {
-            let (text, done) = carry(text, &source)?;
-            offer = Some(done);
-            Some(text)
+        let mut not_shown = None;
+        let result = draft.apply_with_properties(session, |text| match carry(text, &source) {
+            Ok((text, done)) => {
+                offer = Some(done);
+                Some(text)
+            }
+            Err(Uncarried::NotShown(why)) => {
+                not_shown = Some(why);
+                None
+            }
+            Err(Uncarried::Nothing) => None,
         });
+        let result = crate::sessions::with_shown(result, not_shown);
         let seen = draft.revision();
         let outcome = match result {
             Ok(undo) | Err(ActFault::NotSaved(_, undo)) => Outcome::Done {
@@ -882,6 +928,8 @@ impl Sessions {
 
 /// The mark that stands for an embed line while Read prepares the note's words.
 const EMBED_MARK: char = '\u{E000}';
+/// The mark that stands for the plan's summary while Read prepares the note's words.
+const SUMMARY_MARK: &str = "\u{E000}\u{E000}";
 
 /// One line of the open note that is an embed of a session note's heading, as Read draws it.
 #[derive(Clone, Debug)]
@@ -1116,7 +1164,8 @@ impl Sessions {
         {
             self.carries.read_counts.work += 1;
         }
-        let body = self.note_body();
+        // The note's own marks out: the marks below stand for what Read draws on its own.
+        let body = self.note_body().replace(EMBED_MARK, "");
         let embeds = self.embeds(&body, index, book);
         let marked = if embeds.is_empty() {
             body
@@ -1133,26 +1182,29 @@ impl Sessions {
                 })
                 .collect()
         };
-        let compact = super::compact_plan_for_reading(
+        let (mut compact, summary_at) = super::compact_plan(
             &marked,
             plan.fights,
             plan.groups,
             &model.scene_lines(),
             beside,
         );
-        let summary = (!beside && compact != marked)
-            .then(|| section_text(&compact, "Plan for tonight"))
-            .flatten();
+        let written = super::has_written_text(&compact);
+        // The summary's place, from the range the compacting gave: a mark stands there while the
+        // words are prepared, and Read splits at it. The note's own marks were taken out first,
+        // so the text holds this mark once.
+        let summary = summary_at.map(|range| {
+            let words = compact[range.clone()].trim().to_owned();
+            compact.replace_range(range, SUMMARY_MARK);
+            words
+        });
         let text = super::words_to_read(&compact, book);
-        let (before, after, summary) = match summary
-            .as_ref()
-            .and_then(|summary| text.split_once(summary.as_str()))
-        {
-            Some((before, after)) => (chunks(before), chunks(after), summary),
-            None => (chunks(&text), Vec::new(), None),
+        let (before, after, summary) = match text.split_once(SUMMARY_MARK) {
+            Some((before, after)) if summary.is_some() => (chunks(before), chunks(after), summary),
+            _ => (chunks(&text), Vec::new(), None),
         };
         let prepared = Arc::new(Prepared {
-            written: super::has_written_text(&compact),
+            written,
             summary,
             before,
             after,
@@ -1457,16 +1509,85 @@ mod tests {
             Source::read(&last, dir.path(), plan, &played(last.id)).unwrap()
         });
         let before = fs::read_to_string(&tonight.path).unwrap();
+        // A DM has started a fenced note in the recap of a standard session and not closed it:
+        // every carried line would be code. Carry over reads its words back and writes nothing.
+        let standard_note = note(
+            dir.path(),
+            3,
+            "River watch",
+            crate::sessions::BUILT_IN_TEMPLATES[0].1,
+        );
+        let standard = fs::read_to_string(standard_note.path).unwrap().replace(
+            "## Recap of last time\n",
+            "## Recap of last time\n\n```\nNorth signal\n",
+        );
+        assert!(
+            matches!(
+                carry(&standard, &source),
+                Err(Uncarried::NotShown(crate::sessions::NotShown {
+                    in_code: true,
+                    ..
+                }))
+            ),
+            "Carry over checks that its lines show"
+        );
+        // A closed code block in the last session's open threads is carried whole: its own
+        // fence is part of the carried words, not an open one before them.
+        let template = crate::sessions::BUILT_IN_TEMPLATES[0].1;
+        let pond = note(
+            dir.path(),
+            7,
+            "Pond",
+            &format!("{template}- Read the inscription.\n\n```\nWest gate\n```\n"),
+        );
+        let reeds = note(dir.path(), 8, "Reeds", template);
+        let from_pond = with_plan(&[], |plan| {
+            Source::read(&pond, dir.path(), plan, &Book::default()).unwrap()
+        });
+        let (written, _) = carry(&fs::read_to_string(reeds.path).unwrap(), &from_pond)
+            .expect("a closed code block in Open threads carries");
+        assert!(
+            written.contains("Read the inscription.") && written.contains("```\nWest gate\n```"),
+            "a closed code block in Open threads carries whole: {written}"
+        );
+        // A plan heading of another level: each carried line is in Plan, by its words.
+        let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
+        let (written, added) = carry(&lower, &source).expect("carry into the custom plan");
+        assert!(!added.plan.is_empty());
+        let listed = crate::sessions::plan_lines(body_of(&written));
+        let texts: Vec<&str> = section_lines(body_of(&written), PLAN).collect();
+        for line in &added.plan {
+            let names = crate::sessions::each_linked_name(line);
+            // The line's whole text is in the plan, and the plan's reader lists it.
+            assert!(
+                texts.contains(&line.as_str())
+                    && listed.iter().any(|row| match row {
+                        crate::sessions::PlanLine::Task(task) => task.line == *line,
+                        crate::sessions::PlanLine::Links(links) =>
+                            !names.is_empty() && *links == names,
+                    }),
+                "Carry over reports added lines but Plan is empty: {line}"
+            );
+        }
         let mut draft = Draft::open(&tonight.path).unwrap();
         let mut offer = None;
         let undo = draft
             .apply_with_properties(tonight.id, |text| {
-                let (text, done) = carry(text, &source)?;
+                let (text, done) = carry(text, &source).ok()?;
                 offer = Some(done);
                 Some(text)
             })
             .unwrap();
         let after = fs::read_to_string(&tonight.path).unwrap();
+        // Where the Notes panel's part starts (read from the words), and the heading.
+        let panel = |draft: &Draft| {
+            let now = draft.body.snapshot();
+            (
+                crate::sessions::notes_part_start(&now.words),
+                now.words.find("## What happened\n").unwrap(),
+            )
+        };
+        let carried_part = panel(&draft);
         let link = last.link();
         assert!(after.contains(&format!(
             "## Recap of last time\n\n![[{link}#What happened]]\n\n## Plan for tonight\n\n\
@@ -1490,6 +1611,12 @@ mod tests {
         // Undo puts back the exact bytes: no properties, no lines.
         undo.undo(&mut draft).unwrap();
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), before);
+        let restored_part = panel(&draft);
+        assert_eq!(
+            (carried_part.0, restored_part.0),
+            (carried_part.1, restored_part.1),
+            "the same heading remains visible after Carry over and Undo"
+        );
         assert!(!before.contains("carried_"));
 
         // The DM's own recap is kept, and a line this note has, with or without its box, is not
@@ -1547,7 +1674,7 @@ mod tests {
         let mut words = String::new();
         draft
             .apply_with_properties(tonight.id, |text| {
-                let (text, offer) = carry(text, &source)?;
+                let (text, offer) = carry(text, &source).ok()?;
                 words = offer.result(&source);
                 Some(text)
             })
@@ -1571,7 +1698,7 @@ mod tests {
         let source = read(&Book::default());
         let undo = draft
             .apply_with_properties(tonight.id, |text| {
-                let (text, offer) = carry(text, &source)?;
+                let (text, offer) = carry(text, &source).ok()?;
                 words = offer.result(&source);
                 Some(text)
             })
@@ -1797,7 +1924,7 @@ mod tests {
 
         // Unsaved words meet a changed file: nothing is written, and the line says why.
         let draft = page.draft.as_mut().unwrap();
-        draft.body.push_str("Typed.\n");
+        draft.body.own(|body| body.push_str("Typed.\n"));
         draft.edited();
         let changed = outside.replace("From Obsidian.", "Changed in Obsidian.");
         fs::write(&tonight.path, &changed).unwrap();
@@ -1928,7 +2055,7 @@ mod tests {
         with_plan(&fights, |plan| {
             let source = Source::read(&last, dir.path(), plan, &played(last.id)).unwrap();
             draft
-                .apply_with_properties(tonight.id, |text| carry(text, &source).map(|(t, _)| t))
+                .apply_with_properties(tonight.id, |text| carry(text, &source).ok().map(|(t, _)| t))
                 .unwrap();
         });
         let written = read();

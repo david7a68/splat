@@ -1,14 +1,16 @@
 //! The session's note: words to write in an
 //! editor that saves a moment after the DM stops (and at Ctrl+S), or the same words to read;
 //! and, while the file changed on disk, the draft beside the file (`grouped_draft_comparison`).
-//! The editor keeps one GPUI state per session and place (page or panel), so its caret and its
-//! typing history are that note's.
+//! The editor keeps one GPUI state per session and place (page or panel), so each keeps its own
+//! caret; the words and their one typing history are the draft's (`NoteBody`), whichever place
+//! is drawn: Ctrl+Z in the panel steps the same history as on the page.
 use super::with_plan;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Window, div,
 };
+use splat_content_ui::note_editor::history::Snapshot;
 use std::collections::HashMap;
 use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, XS, colors};
 use uuid::Uuid;
@@ -16,7 +18,7 @@ use uuid::Uuid;
 /// The note editors' GPUI state, by session and place (`true`: the Notes panel).
 #[derive(Default)]
 pub(crate) struct State {
-    pub(super) editors: HashMap<(Option<Uuid>, bool), kit::EditorHandle>,
+    pub(super) editors: HashMap<(Option<Uuid>, bool), kit::NoteHandle>,
     /// The `/` menu, while it is open (`slash`).
     pub(super) slash: Option<super::slash::Open>,
     /// The `/` menu's keys (`slash::init`).
@@ -25,10 +27,12 @@ pub(crate) struct State {
     slash_focus: Option<gpui::FocusHandle>,
     /// The plan column's place in the focus tree: a plan control has the keyboard inside it.
     plan_focus: Option<gpui::FocusHandle>,
+    /// The Read view's column: its links are Tab stops that come into its view.
+    read_scroll: gpui::ScrollHandle,
 }
 
 /// The editor of the open note at this place, if it was drawn.
-fn handle(root: &SplatRoot, in_panel: bool) -> Option<kit::EditorHandle> {
+pub(super) fn handle(root: &SplatRoot, in_panel: bool) -> Option<kit::NoteHandle> {
     let session = root.app.sessions.gv_selected();
     root.pages
         .sessions
@@ -75,33 +79,16 @@ pub(super) fn has_keyboard(root: &SplatRoot, in_panel: bool, window: &Window, cx
         && root.focus.contains_focused(window, cx)
 }
 
-/// The note's keys that are not the `/` menu's (`slash::init`'s interceptor):
-/// - a correction key in the note means the DM goes on with the same line, so no new paragraph
-///   waits (`gv_new_thought`);
-/// - beside the Notes panel, words typed or pasted while no control has the keyboard belong in
-///   the note: a stray click leaves the keyboard on nothing while the DM's eyes are on the table.
+/// The note's keys that are not the `/` menu's (`slash::init`'s interceptor): beside the Notes
+/// panel, words typed or pasted while no control has the keyboard belong in the note: a stray
+/// click leaves the keyboard on nothing while the DM's eyes are on the table. (A caret the DM
+/// moves, by a key or a press, ends a pending new thought: the editor's `on_move`.)
 pub(super) fn keys(
     root: &mut SplatRoot,
     keystroke: &gpui::Keystroke,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    const CORRECTING: [&str; 8] = [
-        "backspace",
-        "delete",
-        "left",
-        "right",
-        "up",
-        "down",
-        "home",
-        "end",
-    ];
-    if CORRECTING.contains(&keystroke.key.as_str())
-        && (has_keyboard(root, false, window, cx) || has_keyboard(root, true, window, cx))
-    {
-        root.app.sessions.gv_correcting();
-        return;
-    }
     let panel_drawn = root.app.sessions.notes_open && root.app.page != crate::Page::Sessions;
     let on_nothing = window
         .focused(cx)
@@ -145,7 +132,8 @@ fn page_keyboard(root: &SplatRoot) -> Vec<gpui::FocusHandle> {
         .collect()
 }
 
-/// Where the note editor last drew the character at byte `at`, in window coordinates.
+/// Where the note editor last drew the character at byte `at` of the whole note, in window
+/// coordinates.
 pub(super) fn bounds_at(
     root: &SplatRoot,
     in_panel: bool,
@@ -155,33 +143,25 @@ pub(super) fn bounds_at(
     handle(root, in_panel)?.bounds_at(at, cx)
 }
 
-/// The note editor's caret, as a byte offset of its words.
-pub(super) fn caret(root: &SplatRoot, in_panel: bool, cx: &App) -> Option<usize> {
-    Some(handle(root, in_panel)?.caret(cx))
+/// What the note's editors follow: the draft's snapshot.
+fn snapshot(root: &SplatRoot) -> Option<Snapshot> {
+    root.app.sessions.gv_note_snapshot()
 }
 
-/// Show the note's new words in its editor now, with the caret at character `at`, and give it
-/// the keyboard (a command's link, the menu closed).
+/// The draft's note in its editor now (a command's write), and the keyboard to it.
 pub(super) fn show(
     root: &mut SplatRoot,
     in_panel: bool,
-    words: &str,
-    at: usize,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let Some(handle) = handle(root, in_panel) {
-        handle.show_words(words.to_owned(), window, cx);
-        let byte = words
-            .char_indices()
-            .nth(at)
-            .map_or(words.len(), |(byte, _)| byte);
-        handle.set_caret(byte, cx);
+    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root)) {
+        handle.follow(&now, window, cx);
         handle.focus(window, cx);
     }
 }
 
-/// Back to the note with the caret at character `at`.
+/// Back to the note with the caret at byte `at` of the whole note.
 pub(super) fn place_caret(
     root: &mut SplatRoot,
     in_panel: bool,
@@ -189,12 +169,42 @@ pub(super) fn place_caret(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let words = root
-        .app
-        .sessions
-        .gv_note_words(in_panel)
-        .unwrap_or_default();
-    show(root, in_panel, &words, at, window, cx);
+    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root)) {
+        handle.follow(&now, window, cx);
+        handle.set_caret(at, window, cx);
+        handle.focus(window, cx);
+    }
+}
+
+/// The DM's edit in the editor at this place, in bytes of the whole note, from words of
+/// revision `base`: the draft takes it (or refuses it, when it moved on) and answers in the same
+/// call; the `/` menu follows it. It never calls the editor's handle (the editor is updating).
+fn edited(
+    root: &mut SplatRoot,
+    in_panel: bool,
+    edit: splat_content_ui::note_editor::history::Edit,
+    base: splat_content_ui::note_editor::history::BodyRevision,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::EditAnswer> {
+    let typed = edit.clone();
+    let applied = root.app.sessions.gv_note_edit(base, edit);
+    let now = snapshot(root)?;
+    // The menu follows what the draft accepted: the DM's typed words, and the caret the edit
+    // left, or the one the draft's write states when it carried or changed the edit.
+    let caret = applied
+        .filter(|applied| applied.revision == now.revision)
+        .and_then(|applied| match applied.carried {
+            true => now.log.last().and_then(|logged| logged.selection),
+            false => typed.after(),
+        });
+    match caret {
+        Some(caret) => {
+            super::slash::follow(root, in_panel, typed.typed(), caret.head.get(), &now);
+        }
+        None => root.pages.sessions.note.slash = None,
+    }
+    cx.notify();
+    Some(kit::EditAnswer { applied, now })
 }
 
 pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
@@ -262,10 +272,7 @@ pub(super) fn editor(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let session = root.app.sessions.gv_selected();
-    // In the panel, a change made by the note's own writes keeps the DM's Undo history; a
-    // reload or a discard ends it. Asked before the words, which mark the panel's hold.
-    let own_write = in_panel && root.app.sessions.gv_note_own_write();
-    let Some(words) = root.app.sessions.gv_note_words(in_panel) else {
+    let Some(now) = snapshot(root) else {
         return kit::Message::new(kit::Tone::Error, "This note could not be opened.")
             .into_any_element();
     };
@@ -278,59 +285,42 @@ pub(super) fn editor(
     let handle = state
         .editors
         .entry((session, in_panel))
-        .or_insert_with(|| kit::EditorHandle::new("", window, cx))
+        .or_insert_with(|| {
+            // The Notes panel shows the note's part: from its `What happened` heading on, as the
+            // words now give it (`notes_part_start`), or from the caret's block while that is
+            // higher. Every byte the editor takes and gives stays a byte of the whole note.
+            if in_panel {
+                kit::NoteHandle::part("", crate::sessions::notes_part_start, window, cx)
+            } else {
+                kit::NoteHandle::new("", window, cx)
+            }
+        })
         .clone();
-    // A program write changed the words the editor shows (rewards, a scene, the page's words
-    // in the panel, a reload after an outside edit): take them in now and keep the DM's
-    // selection as `kept_selection` places it (the field's own replace would reset it). The
-    // DM's own keys never come here: their words are the field's already. The selection
-    // belongs to the input's live words, which hold an input method's marked text (a
-    // composition, no change event yet) or a change whose event has not come: those are the
-    // old words it is placed against, never the field's last ones.
-    let shown = handle.shown_words(cx);
-    if !shown.is_empty() && shown.as_ref() != words.as_str() {
-        let live = handle.words(cx);
-        let (selected, reversed) = handle.selected(cx);
-        let (kept, reversed) = kept_selection(&live, &words, selected, reversed);
-        if own_write {
-            handle.show_words(words.clone(), window, cx);
-        } else {
-            handle.show_other_words(words.clone(), window, cx);
-        }
-        handle.select_with_direction(kept, reversed, cx);
-    }
+    // The draft's note, now: the editor follows it (by its logged changes, the DM's selection
+    // with them) before the reads below. The same catch-up the editor makes when it is drawn.
+    handle.follow(&now, window, cx);
     // A request for the keyboard: a fresh line under What happened, or words typed elsewhere
-    // put in at the caret.
-    let mut words = words;
+    // put in at the caret. Each is the draft's own write; the editor follows it.
     if root.app.sessions.gv_wants_focus() {
-        handle.show_words(words.clone(), window, cx);
         handle.focus(window, cx);
-        if let Some(caret) = root.app.sessions.gv_take_focus(in_panel) {
-            if let Some(now) = root.app.sessions.gv_note_words(in_panel) {
-                words = now;
-            }
-            handle.show_words(words.clone(), window, cx);
-            handle.set_caret(caret, cx);
+        if let Some(caret) = root.app.sessions.gv_take_focus()
+            && let Some(now) = snapshot(root)
+        {
+            handle.follow(&now, window, cx);
+            handle.set_caret(caret, window, cx);
         }
-        let caret = handle.caret(cx);
-        if let Some((now, moved)) = root.app.sessions.gv_take_words(&words, caret) {
-            // Words typed elsewhere go in at the caret. With none, the DM's selection stays as
-            // it is (the notes came back after Lookup).
-            if now != words || moved != caret {
-                if now != words {
-                    root.app.sessions.gv_note_edited(in_panel, &now);
-                    words = now;
-                }
-                handle.show_words(words.clone(), window, cx);
-                handle.set_caret(moved, cx);
-            }
+        // The caret the editor shows, of the draft's words now (else the words wait).
+        let caret = handle.read(cx).whole_caret();
+        if root.app.sessions.gv_take_words(caret) == Some(true)
+            && let Some(now) = snapshot(root)
+        {
+            handle.follow(&now, window, cx);
         }
     }
     // A place the plan wrote to (rewards under `Loot and rewards`) comes into view, focus or
-    // not: the editor brings its caret into view.
+    // not: the editor brings its caret into view. The place is read against the draft.
     if let Some(caret) = root.app.sessions.gv_take_caret_to_show(in_panel) {
-        handle.show_words(words.clone(), window, cx);
-        handle.set_caret(caret, cx);
+        handle.set_caret(caret, window, cx);
     }
     let focused = handle.focused(window, cx);
     // Elsewhere is a plan control: not the note's own `/` search field, the tabs or a control
@@ -349,43 +339,36 @@ pub(super) fn editor(
         "session-note-{}-{in_panel}",
         session.map_or_else(String::new, |id| id.to_string())
     )));
-    let editor = kit::TextEditor::new(id, words)
+    let now = snapshot(root).unwrap_or(now);
+    let (on_edit, on_step, on_move) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+    let editor = kit::NoteEditor::new(id, now)
         .handle(&handle)
         .name("Note text")
-        .text_type(Type::Prose)
-        .markdown_source()
         .fill()
-        .own_write(own_write)
-        .on_note_link(cx.listener(|root, target: &str, _, cx| {
-            root.app.sessions.gv_open_link(target);
-            cx.notify();
-        }))
-        .on_change(cx.listener(move |root, words: &str, window, cx| {
-            let before = root
-                .app
-                .sessions
-                .gv_note_words(in_panel)
-                .unwrap_or_default();
-            let caret = caret(root, in_panel, cx).unwrap_or(words.len());
-            // After a step of the run, the first words typed at the end of a line start a new
-            // paragraph.
-            if let Some((now, caret)) = root.app.sessions.gv_new_thought(&before, words, caret) {
-                root.app.sessions.gv_note_edited(in_panel, &now);
-                // The editor is inside its own change event: show the words after it.
-                cx.defer_in(window, move |root, window, cx| {
-                    if let Some(handle) = self::handle(root, in_panel) {
-                        handle.show_words(now, window, cx);
-                        handle.set_caret(caret, cx);
+        .on_note_link(follow_link(cx))
+        .on_edit(move |edit, base, _, cx| {
+            on_edit
+                .update(cx, |root, cx| edited(root, in_panel, edit, base, cx))
+                .ok()
+                .flatten()
+        })
+        .on_move(move |_, cx| {
+            let _ = on_move.update(cx, |root, _| root.app.sessions.gv_caret_moved());
+        })
+        .on_step(move |back, _, cx| {
+            on_step
+                .update(cx, |root, cx| {
+                    let stepped = root.app.sessions.gv_note_step(back);
+                    // The `/` menu's place is of the words before the step.
+                    if stepped {
+                        root.pages.sessions.note.slash = None;
                     }
                     cx.notify();
-                });
-                cx.notify();
-                return;
-            }
-            root.app.sessions.gv_note_edited(in_panel, words);
-            super::slash::follow(root, in_panel, &before, words, caret);
-            cx.notify();
-        }));
+                    snapshot(root)
+                })
+                .ok()
+                .flatten()
+        });
     let menu = super::slash::render(root, in_panel, cx);
     div()
         .key_context("SessionNote")
@@ -403,50 +386,14 @@ pub(super) fn editor(
         .into_any_element()
 }
 
-/// The DM's selection in `old` (byte offsets, the caret at its start when `reversed`), as it
-/// stands in `new` after the program replaced the words. The change is the part between the
-/// longest common prefix and the longest common suffix (on character boundaries, not
-/// overlapping). A selection that ends at or before the change is unchanged; one that starts at
-/// or after it moves by the change's length; one that touches it becomes a caret at the change's
-/// end in `new`. So it is always inside `new`, on character boundaries, and never a range the DM
-/// did not make.
-pub(super) fn kept_selection(
-    old: &str,
-    new: &str,
-    selection: std::ops::Range<usize>,
-    reversed: bool,
-) -> (std::ops::Range<usize>, bool) {
-    let shortest = old.len().min(new.len());
-    let mut prefix = old
-        .bytes()
-        .zip(new.bytes())
-        .take_while(|(a, b)| a == b)
-        .count();
-    while !(old.is_char_boundary(prefix) && new.is_char_boundary(prefix)) {
-        prefix -= 1;
-    }
-    let mut suffix = old
-        .bytes()
-        .rev()
-        .zip(new.bytes().rev())
-        .take_while(|(a, b)| a == b)
-        .count()
-        .min(shortest - prefix);
-    while !(old.is_char_boundary(old.len() - suffix) && new.is_char_boundary(new.len() - suffix)) {
-        suffix -= 1;
-    }
-    let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
-    let (start, end) = (
-        selection.start.min(selection.end),
-        selection.end.max(selection.start),
-    );
-    if end <= prefix {
-        (start..end, reversed)
-    } else if start >= old_end {
-        (start - old_end + new_end..end - old_end + new_end, reversed)
-    } else {
-        (new_end..new_end, false)
-    }
+/// A pressed note link, by the note it names (the Reader's typed routing, `on_note`): the one
+/// routing for Read and for the editor's drawn blocks and source, so they cannot differ. Every
+/// other link keeps the Reader's own (a web link opens the browser).
+fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut App) + 'static {
+    cx.listener(|root, target: &str, _, cx| {
+        root.app.sessions.gv_open_link(target);
+        cx.notify();
+    })
 }
 
 /// The note's Read view: its words as prose, `Nothing written yet.` with `Write` when empty.
@@ -479,14 +426,15 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
                 ),
         );
     } else {
-        column = column.children(parts(view.before, "before", cx));
+        let scroll = root.pages.sessions.note.read_scroll.clone();
+        column = column.children(parts(view.before, "before", &scroll, cx));
         if let Some(summary) = view.summary {
             column = column
                 .child(kit::text(Type::Small, c.muted, summary))
-                .children(parts(view.after, "after", cx));
+                .children(parts(view.after, "after", &scroll, cx));
         }
     }
-    kit::scroll_column(
+    kit::scroll::scroll_column_with(
         ElementId::Name(SharedString::from(format!(
             "session-reader-{}",
             root.app
@@ -494,6 +442,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
                 .gv_selected()
                 .map_or_else(String::new, |id| id.to_string())
         ))),
+        &root.pages.sessions.note.read_scroll,
         column,
     )
     .into_any_element()
@@ -502,6 +451,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
 fn parts(
     parts: Vec<crate::sessions::page::gpui_facade::ReadPart>,
     place: &str,
+    scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     use crate::sessions::page::gpui_facade::ReadPart;
@@ -511,16 +461,14 @@ fn parts(
         .enumerate()
         .map(|(at, part)| {
             let id = format!("session-read-{place}-{at}");
-            let link = cx.listener(|root, target: &str, _, cx| {
-                root.app.sessions.gv_open_link(target);
-                cx.notify();
-            });
+            let link = follow_link(cx);
             match part {
                 // The frame sets the measure (`frame_width`): the words fill it.
                 ReadPart::Words(words) => {
                     kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
                         .full_width()
-                        .on_link(link)
+                        .jump_in(scroll)
+                        .on_note(link)
                         .into_any_element()
                 }
                 ReadPart::Embed { from, label, words } => div()
@@ -547,7 +495,8 @@ fn parts(
                     .child(
                         kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
                             .full_width()
-                            .on_link(link),
+                            .jump_in(scroll)
+                            .on_note(link),
                     )
                     .into_any_element(),
                 ReadPart::Gone(words) => kit::Message::new(kit::Tone::Warning, words)
@@ -578,61 +527,4 @@ pub(super) fn conflict(
         .size_full()
         .child(kit::DraftComparison::new(id, draft, disk))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod kept_selection_tests {
-    use super::kept_selection;
-    use proptest::prelude::*;
-
-    /// A char boundary of `text` from a raw number.
-    fn boundary(text: &str, raw: usize) -> usize {
-        let places: Vec<usize> = text
-            .char_indices()
-            .map(|(at, _)| at)
-            .chain(std::iter::once(text.len()))
-            .collect();
-        places[raw % places.len()]
-    }
-
-    proptest! {
-        /// Over any one replaced part and any selection: the kept selection is inside the new
-        /// words, on character boundaries, never longer than the DM's, and one that kept its
-        /// length reads the same words as before.
-        #[test]
-        fn a_kept_selection_is_one_the_dm_made(
-            old in "[a-zé€ \n]{0,40}",
-            put in "[a-zé€ \n]{0,10}",
-            cut in (0usize..64, 0usize..64),
-            chosen in (0usize..64, 0usize..64),
-            reversed in any::<bool>(),
-        ) {
-            let (a, b) = (boundary(&old, cut.0), boundary(&old, cut.1));
-            let (from, to) = (a.min(b), a.max(b));
-            let new = format!("{}{put}{}", &old[..from], &old[to..]);
-            let (s, e) = (boundary(&old, chosen.0), boundary(&old, chosen.1));
-            let selection = s.min(e)..s.max(e);
-            let (kept, _) = kept_selection(&old, &new, selection.clone(), reversed);
-            prop_assert!(kept.start <= kept.end && kept.end <= new.len());
-            prop_assert!(new.is_char_boundary(kept.start) && new.is_char_boundary(kept.end));
-            prop_assert!(kept.len() <= selection.len());
-            if !kept.is_empty() {
-                prop_assert_eq!(kept.len(), selection.len());
-                prop_assert_eq!(&new[kept.clone()], &old[selection.clone()]);
-            }
-        }
-    }
-
-    /// The report's "red tower": a selection from inside "tower" through "noon", and "red
-    /// tower" replaced by "mill", is a caret at the change's end, never a range from the start.
-    #[test]
-    fn a_selection_the_change_touches_becomes_a_caret_at_its_end() {
-        let old = "# Café\n\nThe scout reached the red tower at noon.\n";
-        let new = old.replace("red tower", "mill");
-        let start = old.find("ower").unwrap();
-        let end = old.find(" at noon").unwrap() + " at noon".len();
-        let (kept, reversed) = kept_selection(old, &new, start..end, true);
-        let at = new.find(" at noon").unwrap();
-        assert_eq!((kept, reversed), (at..at, false));
-    }
 }
