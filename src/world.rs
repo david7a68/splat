@@ -4586,6 +4586,8 @@ mod tests {
         // is not saved early, not dropped, and keeps its typing history.
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
+        // A draw draws the note with the keyboard, as the app's frame does.
+        texts.begin_draw();
         let view = texts.view(&campaign, item, Place::World).unwrap();
         texts.writing(campaign.id, hob);
         texts.edited(campaign.id, hob, Place::World, &format!("{}y", view.words));
