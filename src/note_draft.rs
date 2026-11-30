@@ -219,12 +219,14 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
-    /// The file's bytes when they are still this note's (`owner`): another note's bytes at the
-    /// path are no bytes of this draft, so no follow, save, reload or Overwrite takes them.
+    /// The file's bytes when they are still this note's (`owner`): bytes with another note's id
+    /// at the path are no bytes of this draft, so no follow, save, reload or Overwrite takes them.
     pub fn read_own(&self) -> Option<String> {
         let bytes = fs::read_to_string(&self.path).ok()?;
-        match self.owner {
-            Some(owner) if self.file.note_id(&self.path, &bytes) != Some(owner) => None,
+        // Bytes whose id cannot be read are not shown to be another note: they stay this
+        // note's, changed (a note that does not parse is an ordinary state).
+        match (self.owner, self.file.note_id(&self.path, &bytes)) {
+            (Some(owner), Some(other)) if other != owner => None,
             _ => Some(bytes),
         }
     }

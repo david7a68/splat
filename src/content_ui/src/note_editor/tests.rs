@@ -70,7 +70,8 @@ impl Doc {
         if self.at == snapshot.revision {
             return;
         }
-        match history::path(&snapshot, self.at, 0, 0) {
+        // The model's one view asks for every step it takes.
+        match history::path(&snapshot, self.at, 0, 0, Some(snapshot.revision)) {
             Some(changes) => self
                 .model
                 .follow(&snapshot.words, Follow::Changes(&changes)),

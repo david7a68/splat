@@ -1966,15 +1966,22 @@ A world entry the DM can edit (`world::edit::editable`: the campaign's own entry
 as one document where it is read, in World's reader and in Lookup's (`NoteEditor` with `scroll_in`, `world::texts`):
 the Reader's written spacing always, so the note keeps its shape when the caret enters; the block with the caret as
 Markdown in its place; `##` headings as the Reader's written section headings. It shows the words after the
-properties and the title line (`edit::split_text`), and never writes those. A package or Library entry, a plain
+properties and the title line (`edit::split_text`), and never writes those. The bytes alone cannot tell a typed
+first line `# <name>` from a title line made with the note, so a first line that is the note's name, after the
+properties, is the title line when the note is read again; blank lines at the start of the words are the head's. No
+byte is lost. A package or Library entry, a plain
 note, a second copy and a note that cannot be read keep the drawn reader. The note open in World and in Lookup is one
 text with two editors and one history: Ctrl+Z and Ctrl+Y in either step the note's one history, and the
-other editor follows the change and keeps its caret on the same words. The words are saved 2
-seconds after the DM stops, at Ctrl+S, on `Edit in Obsidian`, and when the DM leaves the note (another note, another
+other editor follows the change and keeps its caret on the same words: only the editor that asked for the step
+takes the step's selection. The words are saved 2 seconds after the DM stops, and at most 30 seconds after the first
+word not saved, however the DM keeps typing (`FileDraft::deadline`), at Ctrl+S, on `Edit in Obsidian`, and when the DM leaves the note (another note, another
 page, Lookup closed); the search index reads them when the DM leaves the note, not at each save. Every World write to
 the note's file (a value, a Log line, a tick, a rename, the edit form's Save, an Undo) goes through
-`texts::Texts::write`, which takes the unsaved words with it in one write: Splat never makes its own disk conflict,
-and an act's Undo keeps the typed words. A value's Undo ends when the DM types in the text: the file changed. When
+`texts::Texts::write`, which takes the unsaved words with it in one write: Splat never makes its own disk conflict.
+While the text is in conflict, no act writes the note: it refuses until the DM chooses. An act's Undo is made from
+what the guarded writer did (`note_draft::WriteUndo`, also the session note's): it looks at the file, never the
+draft, puts back exactly the bytes the act's write replaced, and refuses while the note has words not saved. Words
+typed before the act, which its write carried, come back as unsaved words and save as typed words do. When
 the file changed on disk under unsaved words, the text's place shows `<name> changed on disk. Your draft is safe
 until you choose.` with `Overwrite with my draft` (the draft's words, the file's properties kept; its result
 `Changes saved.` has its Undo) and `Reload and lose my draft` (`Undo reload` while the DM has not typed again), then

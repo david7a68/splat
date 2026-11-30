@@ -125,7 +125,7 @@ fn a_view_behind_catches_up_by_changes() {
     let words = format!("{}Cedar.\n", doc.words);
     doc.own(&words, None);
     let snapshot = doc.snapshot();
-    let changes = path(&snapshot, at, 0, 0).expect("the log reaches the old revision");
+    let changes = path(&snapshot, at, 0, 0, None).expect("the log reaches the old revision");
     assert_eq!(changes.len(), 2);
     other.follow(&snapshot.words, Follow::Changes(&changes));
     let selection = other.selection().unwrap();
@@ -149,13 +149,38 @@ fn a_view_behind_catches_up_by_changes() {
     let applied = doc.versions.edit(&mut doc.words, at, edit);
     assert!(applied.carried);
     assert_eq!(doc.words, "ElmAsh old road\n\nBirch grove\nCedar.\n");
+    // Y6: a step (Ctrl+Z) states its selection only to the view that asked for it; another
+    // view's selection moves with the bytes the step changed, and stays on its words.
+    let before = doc.versions.revision();
+    let mut other = NoteModel::new(doc.words.clone());
+    let birch = doc.words.find("Birch").unwrap();
+    other.set_selection(other.select(birch..birch + 5, false));
+    assert!(doc.undo());
+    let snapshot = doc.snapshot();
+    let asked = path(&snapshot, before, 0, 0, Some(snapshot.revision)).unwrap();
+    assert!(
+        asked.iter().any(|(_, stated)| stated.is_some()),
+        "Y6: the asking view takes the step's selection"
+    );
+    let changes = path(&snapshot, before, 0, 0, None).unwrap();
+    assert!(
+        changes.iter().all(|(_, stated)| stated.is_none()),
+        "Y6: no stated selection for another view"
+    );
+    other.follow(&snapshot.words, Follow::Changes(&changes));
+    let selection = other.selection().unwrap();
+    assert_eq!(
+        &other.source()[selection.range()],
+        "Birch",
+        "Y6: its own words"
+    );
     // Further behind than the log: no way, so the words come whole.
     let old = doc.at;
     for _ in 0..=LOG {
         let words = format!("{}x", doc.words);
         doc.own(&words, None);
     }
-    assert_eq!(path(&doc.snapshot(), old, 0, 0), None);
+    assert_eq!(path(&doc.snapshot(), old, 0, 0, None), None);
 }
 
 /// The Notes panel's part starts `offset` bytes in: a change before it moves the part, one in it
@@ -173,7 +198,8 @@ fn a_part_follows_by_its_offset() {
     doc.own(&words, None);
     let snapshot = doc.snapshot();
     let new_start = snapshot.words.find("## What").unwrap();
-    let changes = path(&snapshot, at, start, new_start).expect("a change above moves the part");
+    let changes =
+        path(&snapshot, at, start, new_start, None).expect("a change above moves the part");
     part.follow(&snapshot.words[new_start..], Follow::Changes(&changes));
     let caret = part.selection().unwrap().head.get();
     assert_eq!(
@@ -182,7 +208,7 @@ fn a_part_follows_by_its_offset() {
         "the caret stays on its words"
     );
     assert_eq!(
-        path(&snapshot, at, start, start),
+        path(&snapshot, at, start, start, None),
         None,
         "a part that ends elsewhere"
     );
@@ -190,7 +216,7 @@ fn a_part_follows_by_its_offset() {
     let at = doc.at;
     let words = doc.words.replacen("Ash\n## What", "Ash ## When", 1);
     doc.own(&words, None);
-    assert_eq!(path(&doc.snapshot(), at, new_start, 0), None);
+    assert_eq!(path(&doc.snapshot(), at, new_start, 0, None), None);
 }
 
 /// A paste with line endings that reached the draft's own write: the selection it states moves

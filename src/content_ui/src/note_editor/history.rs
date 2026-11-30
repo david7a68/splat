@@ -82,13 +82,16 @@ impl Change {
 
 /// One write in the log: from revision `from` to `to`, the change it made, and the selection
 /// it leaves when it states one (Undo's, an own write's caret). A view at `from` moves its
-/// selection through the change, or takes the stated one.
+/// selection through the change, or takes the stated one. A step's selection (Ctrl+Z, Ctrl+Y)
+/// is the asking view's only (`path`): another view of the note keeps its own selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Logged {
     pub from: BodyRevision,
     pub to: BodyRevision,
     pub change: Change,
     pub selection: Option<Selection>,
+    /// A step of the typing history (Undo or Redo).
+    pub step: bool,
 }
 
 /// The note as a view follows it: its words, their revision and the log that leads to them.
@@ -117,16 +120,26 @@ impl Snapshot {
 /// (words put in right at its start are the part's); a
 /// change across its start, a log that does not reach `at`, or a part that does not end at
 /// `to_offset` has no way: `None`, and the view takes the words whole.
+///
+/// `asked`: the step this view asked for (its Ctrl+Z or Ctrl+Y). Only that step's selection is
+/// stated to the view; through any other step its own selection moves with the changed bytes.
 pub fn path(
     snapshot: &Snapshot,
     at: BodyRevision,
     offset: usize,
     to_offset: usize,
+    asked: Option<BodyRevision>,
 ) -> Option<Vec<(Change, Option<Selection>)>> {
     let mut offset = offset;
     let mut changes = Vec::new();
     for logged in snapshot.since(at)? {
         let change = logged.change;
+        let logged = Logged {
+            selection: logged
+                .selection
+                .filter(|_| !logged.step || asked == Some(logged.to)),
+            ..*logged
+        };
         // A stated selection is in the words after the change: it moves back by the part's
         // start after it.
         let back = |selection: Selection, offset: usize| Selection {
@@ -384,6 +397,16 @@ impl Versions {
 
     /// A change of the words: a fresh revision, logged with the selection it states.
     fn logged(&mut self, change: Change, selection: Option<Selection>) -> BodyRevision {
+        self.log_change(change, selection, false)
+    }
+
+    /// `logged`, for a write that is or is not a step of the typing history.
+    fn log_change(
+        &mut self,
+        change: Change,
+        selection: Option<Selection>,
+        step: bool,
+    ) -> BodyRevision {
         let to = BodyRevision::fresh();
         if self.log.len() == LOG {
             self.log.pop_front();
@@ -393,6 +416,7 @@ impl Versions {
             to,
             change,
             selection,
+            step,
         });
         self.revision = to;
         to
@@ -587,7 +611,7 @@ impl Versions {
             new: step.old.len(),
         };
         let selection = step.before.map(|selection| clip(words, selection));
-        let revision = self.logged(change, selection);
+        let revision = self.log_change(change, selection, true);
         self.history.undone.push(Step {
             open: Open::Closed,
             ..step
@@ -613,7 +637,7 @@ impl Versions {
             new: step.new.len(),
         };
         let selection = step.after.map(|selection| clip(words, selection));
-        let revision = self.logged(change, selection);
+        let revision = self.log_change(change, selection, true);
         self.history.done.push(step);
         Some(Stepped {
             revision,

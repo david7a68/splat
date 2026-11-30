@@ -910,6 +910,19 @@ fn world_text_is_written_where_it_is_read() {
         "6: Ctrl+Z does not take back the Log line"
     );
     shell.click("Undo add Log line");
+    // The file gets exactly the bytes the Log line's write replaced; the typed words that write
+    // carried come back unsaved, and save as typed words do.
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Typed once."),
+        "6: the Undo puts back the exact bytes"
+    );
+    assert!(
+        draft(&mut shell, iselle).is_some_and(|words| words.contains("Typed once.")),
+        "6: the typed words come back unsaved"
+    );
+    shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
     let undone = std::fs::read_to_string(&path).unwrap();
     assert!(
         !undone.contains("Rode north.") && undone.contains("Typed once."),
@@ -1522,12 +1535,34 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         world_words.ends_with(" Holds the bridge."),
         "7: World's editor shows Lookup's words: {world_words:?}"
     );
+    // Y6: a selection at the other end of Lookup's editor. Undo in World states its selection
+    // to World only; Lookup's moves only through the bytes the step changed.
+    let (_, lookup_text) = editors(&mut shell);
+    shell.click_at(lookup_text.center());
+    shell.press("ctrl-home");
+    shell.press("shift-right");
+    let lookup_selection = |shell: &mut Shell| {
+        shell.update(|root, window, cx| {
+            root.pages
+                .lookup
+                .jump
+                .editor(campaign.id, faction, window, cx)
+                .read(cx)
+                .selection
+        })
+    };
+    assert_eq!(lookup_selection(&mut shell), 0..1);
     let (world_text, _) = editors(&mut shell);
     shell.click_at(world_text.center());
     shell.press("ctrl-z");
     assert!(
         words(&mut shell).is_some_and(|words| !words.contains("Holds the bridge.")),
         "7: Ctrl+Z in World steps the note's one history"
+    );
+    assert_eq!(
+        lookup_selection(&mut shell),
+        0..1,
+        "Y6: Undo in World keeps Lookup’s selection on its unchanged words"
     );
     let lookup_words = shell.update(|root, window, cx| {
         root.pages
@@ -1991,6 +2026,58 @@ fn world_note_deleted() {
             "Your unsaved text of Keep Warden waits: its note changed on disk and cannot be written now."
         )),
         "10: an unreadable note's words wait"
+    );
+    // Y4: a discard, then the file comes back and its note is shown again with a clean text,
+    // and only then the Undo: the words come in as unsaved words of that text.
+    let verb = crate::design::outcome::Verb::Discard;
+    let ferry = entry(&mut shell, "NPCs/Ferrykeeper.md", "Ferrykeeper", "npc", "");
+    reload(&mut shell, Some(ferry));
+    type_in(&mut shell, ferry, " Ferry words.");
+    let ferry_path = root(&mut shell).join("NPCs/Ferrykeeper.md");
+    let ferry_file = std::fs::read_to_string(&ferry_path).unwrap();
+    std::fs::remove_file(&ferry_path).unwrap();
+    shell.update(move |root, _, _| root.app.world_page.press_note(gate_place));
+    shell.settle();
+    reload(&mut shell, None);
+    shell.settle();
+    // Each waiting note's notice in turn, until Ferrykeeper's draft is discarded.
+    for _ in 0..3 {
+        if shell.bounds(&undo_words(verb, "Ferrykeeper")).is_some() {
+            break;
+        }
+        shell.click("Discard draft");
+    }
+    std::fs::write(&ferry_path, &ferry_file).unwrap();
+    reload(&mut shell, Some(ferry));
+    shell.update(move |root, _, _| root.app.world_page.press_note(ferry));
+    shell.settle();
+    shell.click(&undo_words(verb, "Ferrykeeper"));
+    let words = move |shell: &mut Shell, id: Uuid| {
+        shell.read(move |root| root.app.world_page.reader.texts().words(campaign, id))
+    };
+    assert!(
+        words(&mut shell, ferry).is_some_and(|words| words.ends_with(" Ferry words.")),
+        "Y4: the Undo after the note came back gives its words"
+    );
+    // Y4: a reload of a second note keeps the first note's `Undo reload`.
+    let verb = crate::design::outcome::Verb::Reload;
+    let tide = entry(&mut shell, "NPCs/Tidekeeper.md", "Tidekeeper", "npc", "");
+    let lamp = entry(&mut shell, "NPCs/Lampkeeper.md", "Lampkeeper", "npc", "");
+    reload(&mut shell, None);
+    for (id, path) in [(tide, "NPCs/Tidekeeper.md"), (lamp, "NPCs/Lampkeeper.md")] {
+        type_in(&mut shell, id, " Mine.");
+        let file = root(&mut shell).join(path);
+        let outside = std::fs::read_to_string(&file).unwrap() + "Theirs.\n";
+        std::fs::write(&file, outside).unwrap();
+        shell.press("ctrl-s");
+        shell.click("Reload and lose my draft");
+    }
+    shell.update(move |root, _, _| root.app.world_page.press_note(tide));
+    shell.settle();
+    shell.click(&undo_words(verb, "Tidekeeper"));
+    assert!(
+        words(&mut shell, tide).is_some_and(|words| words.ends_with(" Mine.")),
+        "Y4: the first note's Undo reload stays through the second's reload"
     );
 }
 

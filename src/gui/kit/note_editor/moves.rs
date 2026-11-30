@@ -190,6 +190,9 @@ pub struct NoteState {
     on_edit: Option<OnEdit>,
     /// Ctrl+Z and Ctrl+Y go to the draft here (`NoteEditor::on_step`).
     on_step: Option<OnStep>,
+    /// The step this view just asked for, until it follows it: only the asking view takes a
+    /// step's selection (`history::path`).
+    asked: Option<BodyRevision>,
     /// A flush waits for the end of the event (`defer_flush`).
     flush_waits: bool,
     /// The mouse on the note: a held press, or the record a second press acts on.
@@ -254,6 +257,7 @@ impl NoteState {
             cache: None,
             on_edit: None,
             on_step: None,
+            asked: None,
             flush_waits: false,
             pointer: Pointer::Idle,
             goal: None,
@@ -504,9 +508,15 @@ impl NoteState {
             self.defer_flush(window, cx);
             return;
         }
-        let path = self
-            .cache
-            .and_then(|cache| history::path(&now.snapshot, cache.revision, cache.offset, offset));
+        let path = self.cache.and_then(|cache| {
+            history::path(
+                &now.snapshot,
+                cache.revision,
+                cache.offset,
+                offset,
+                self.asked.take(),
+            )
+        });
         let shown = &whole[offset..];
         let taken_whole = path.is_none();
         self.note.program(window, cx, |model| match &path {
@@ -764,6 +774,8 @@ impl NoteState {
                 self.flush(window, cx);
                 let now = self.on_step.clone().and_then(|step| step(back, window, cx));
                 if let Some(now) = now {
+                    // This view asked: it shows the step's selection (`history::path`).
+                    self.asked = Some(now.snapshot.revision);
                     self.follow(&now, window, cx);
                 }
                 true
