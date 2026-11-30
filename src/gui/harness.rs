@@ -481,6 +481,18 @@ impl Shell {
     /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), leaves the window
     /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
     pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
+        self.mouse_unsettled(part, at, modifiers);
+        self.settle();
+    }
+
+    /// As `mouse`, with no frame drawn after it: the next part of the press comes before the
+    /// window draws again (a quick flick).
+    pub(crate) fn mouse_unsettled(
+        &mut self,
+        part: MouseInput,
+        at: Point<Pixels>,
+        modifiers: Modifiers,
+    ) {
         let input = match part {
             MouseInput::Down => PlatformInput::MouseDown(MouseDownEvent {
                 button: MouseButton::Left,
@@ -511,7 +523,7 @@ impl Shell {
                 window.dispatch_event(input, cx);
             })
             .expect("the window");
-        self.settle();
+        self.cx.run_until_parked();
     }
 
     /// The `count`th press of a quick series (a double press is 2) at `at`: the button goes down

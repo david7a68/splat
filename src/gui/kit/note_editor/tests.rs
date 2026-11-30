@@ -1093,6 +1093,16 @@ fn drags(shell: &mut Shell) {
         (anchor..head, false),
         "D5: a drag from the box selects"
     );
+    // D5: away and back onto the box, and the release there, with no frame between (the box
+    // is still drawn where the press was): the release is the drag's, and the box does not act.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box");
+    shell.mouse(Down, task.center(), none);
+    shell.mouse_unsettled(Move, away, none);
+    shell.mouse_unsettled(Move, task.center() + gpui::point(px(4.0), px(0.0)), none);
+    shell.mouse_unsettled(Up, task.center(), none);
+    shell.settle();
+    selection(shell);
     // D5: a press on a link that moves past the slop selects (the World reader's case checks
     // that its note link is not followed).
     pair.reset(
@@ -1184,7 +1194,7 @@ fn drags(shell: &mut Shell) {
         shell.update(move |_, _, cx| note.scroll(cx).offset().y)
     };
     let top = offset(shell);
-    shell.wait(std::time::Duration::from_millis(300));
+    shell.wait(std::time::Duration::from_millis(100));
     let scrolled = offset(shell);
     assert!(
         scrolled < top,
@@ -1321,7 +1331,7 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
         shell.update(move |_, _, cx| note.scroll(cx).offset().y)
     };
     let (top, held) = (offset(shell), read(shell).1);
-    shell.wait(std::time::Duration::from_millis(300));
+    shell.wait(std::time::Duration::from_millis(100));
     let (scrolled, now) = (offset(shell), read(shell).1);
     assert!(
         scrolled < top,
