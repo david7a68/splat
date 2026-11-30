@@ -1240,23 +1240,12 @@ impl Sessions {
     }
 
     /// Where a view's window on the note starts, a byte of the whole note: the whole note on the
-    /// page (0); in the Notes panel, its `## What happened` on (lead, choice a), else the note's
-    /// start. Found once per load of the note (the first time a view asks); the editor takes it
-    /// once per load too, and then moves it with the words itself.
-    pub fn gv_note_window(&mut self, in_panel: bool) -> usize {
-        if !in_panel {
-            return 0;
-        }
-        let Some(snapshot) = self.gv_note_snapshot() else {
-            return 0;
-        };
-        match self.panel_start {
-            Some((load, at)) if load == snapshot.load => at,
-            _ => {
-                let at = snapshot.words.find("## What happened").unwrap_or(0);
-                self.panel_start = Some((snapshot.load, at));
-                at
-            }
+    /// page (0); in the Notes panel, the draft's part (`Snapshot::part`: set at each load by
+    /// `notes_part_start`, moved by every change).
+    pub fn gv_note_window(&self, in_panel: bool) -> usize {
+        match (in_panel, self.gv_note_snapshot()) {
+            (true, Some(snapshot)) => snapshot.part,
+            _ => 0,
         }
     }
 

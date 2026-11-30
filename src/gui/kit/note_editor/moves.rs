@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_component::input::{self as library, InputEvent, TextareaState};
 use note::Note;
-use splat_content_ui::note_editor::history::{self, BodyRevision, LoadId, Snapshot};
+use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::{
     BlockKind, Follow, NoteByte, NoteModel, Seat, SeatByte, Selection, Stamped, Toward,
     floor_boundary, slice,
@@ -182,9 +182,9 @@ pub struct NoteState {
     /// The draft's revision the model's words are a copy of: `None` before the first snapshot
     /// and after a refused edit (the next snapshot is taken whole).
     cache: Option<BodyRevision>,
-    /// The load whose window the model took (`frame`): the caller's window is taken once per
-    /// load; after it, the model moves the window with the words.
-    window_load: Option<LoadId>,
+    /// The view shows the draft's part (`NoteEditor::part`): its window is `Snapshot::part` at
+    /// each follow, else 0.
+    part: bool,
     /// The DM's edits go to the draft here (`NoteEditor::on_edit`).
     on_edit: Option<OnEdit>,
     /// Ctrl+Z and Ctrl+Y go to the draft here (`NoteEditor::on_step`).
@@ -245,7 +245,7 @@ impl NoteState {
             focus,
             press: cx.new(|_| LinkPress::default()),
             cache: None,
-            window_load: None,
+            part: false,
             on_edit: None,
             on_step: None,
             flush_waits: false,
@@ -338,7 +338,7 @@ impl NoteState {
     /// The caller's snapshot, window and routing for this frame, then what the frame draws.
     pub(super) fn frame(
         &mut self,
-        (snapshot, start): (&Snapshot, usize),
+        (snapshot, part): (&Snapshot, bool),
         links: Links,
         (on_edit, on_step): (Option<OnEdit>, Option<OnStep>),
         window: &mut Window,
@@ -347,15 +347,8 @@ impl NoteState {
         self.on_edit = on_edit;
         self.on_step = on_step;
         self.links = links;
+        self.part = part;
         self.follow(snapshot, window, cx);
-        // The caller's window, once per load and once the model holds that load's words: a
-        // selection above it is clipped. After it the window is the model's, which moves it
-        // with the words; no later frame sets it.
-        if self.window_load != Some(snapshot.load) && self.cache == Some(snapshot.revision) {
-            self.window_load = Some(snapshot.load);
-            self.note
-                .program(window, cx, |model| model.set_window(start));
-        }
         // The drawn blocks this frame lays out are those of these words, this seat, this
         // selection and this window.
         let model = self.note.read();
@@ -462,7 +455,11 @@ impl NoteState {
     /// pointer's record ended). Edits that wait go first.
     fn follow(&mut self, now: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         let to = now.revision;
-        if self.cache == Some(to) && !self.note.has_edits() {
+        // The window is the draft's: the part at this revision, or the note's start.
+        let start = if self.part { now.part } else { 0 };
+        let model = self.note.read();
+        let same_window = model.window_for(start) == model.window();
+        if self.cache == Some(to) && same_window && !self.note.has_edits() {
             return;
         }
         // The text area's change not yet taken goes to the model first: an edit made on the
@@ -475,8 +472,8 @@ impl NoteState {
         let path = self.cache.and_then(|cache| history::path(now, cache));
         let taken_whole = path.is_none();
         self.note.program(window, cx, |model| match &path {
-            Some(changes) => model.follow(&now.words, Follow::Changes(changes)),
-            None => model.follow(&now.words, Follow::Whole),
+            Some(changes) => model.follow(&now.words, Follow::Changes(changes), start),
+            None => model.follow(&now.words, Follow::Whole, start),
         });
         self.cache = Some(to);
         if taken_whole {

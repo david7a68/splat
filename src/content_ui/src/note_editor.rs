@@ -806,21 +806,6 @@ impl NoteModel {
         NoteByte(self.segments[owner(&self.segments, at)].text.start)
     }
 
-    /// The window starts at the segment that holds byte `at`. Nothing else moves: a selection
-    /// above the new start is clipped to it.
-    pub fn set_window(&mut self, at: usize) {
-        let start = self.window_for(at).0;
-        if start == self.window {
-            return;
-        }
-        self.window = start;
-        if let Some(selection) = self.selection()
-            && self.clip(selection) != selection
-        {
-            self.go(ModeMove::Place(self.clip(selection)));
-        }
-    }
-
     /// The view reports its text and selection. When they equal what the model holds, nothing
     /// happens; a change of the text is an edit of the seat, which comes back for the draft to
     /// take (`Taken::Edited`); a change of the selection alone is a caret move. At rest there is
@@ -909,18 +894,12 @@ impl NoteModel {
     /// selection moves through each change, or takes the one a change states, or is clipped
     /// (`Follow::Whole`). A note at rest stays at rest, unless a change states a selection (the
     /// program placed it, Undo put it back): it opens there. Every kept value ends (`Stamped`):
-    /// the revision moves even when the words are the same.
-    pub fn follow(&mut self, words: &str, follow: Follow<'_>) {
+    /// the revision moves even when the words are the same. `window` is where the view's window
+    /// starts in these words (the draft's `Snapshot::part`, or 0): the model keeps no window of
+    /// its own, and a selection above it is clipped to it.
+    pub fn follow(&mut self, words: &str, follow: Follow<'_>, window: usize) {
         let words = &*normalise_line_endings(words);
         let before = self.selection();
-        // The window moves with the words, as a caret does (words put in at its start are the
-        // window's).
-        let window = match follow {
-            Follow::Changes(changes) => changes
-                .iter()
-                .fold(self.window, |at, (change, _)| change.covering(at..at).start),
-            Follow::Whole => self.window,
-        };
         let (after, stated) = match follow {
             Follow::Changes(changes) => {
                 changes

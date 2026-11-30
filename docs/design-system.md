@@ -1050,7 +1050,7 @@ under the element id, and made again only when the words, mode, document, link i
 | `.hole(range, element)` | Replace blocks that start in the source range with an element at their left edge |
 | `.written()` | Keep source line breaks and blank lines for the note editor |
 | `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
-| `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window) |
+| `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window). It works alone; a hole wholly above the start draws nothing |
 | `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point and the drawn rows (`DrawnRow`) can be asked outside a mouse event (the note editor's Up and Down) |
 
 **Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
@@ -3409,10 +3409,14 @@ Notes (Ctrl+J) opens the played session beside any page, using the same title, d
 is a window on the whole note: it shows the note from its `## What happened` on (the part before it, the title,
 the recap and the plan, stays as it is in the note and is whole on the Sessions page), with the caret on a fresh
 line below that heading. The editor holds the whole note and keeps its caret in bytes of the whole note; the
-window only says where the shown part starts. The window is found once, when the note is loaded (the panel
-opens on a note, another session, a reload or a discard); after that it moves with the words, as a caret
-does, and nothing finds the heading again while the DM types: an edit of the heading, a second
-`## What happened` or a write above the part moves nothing on screen, and the caret stays on its words. The
+window only says where the shown part starts. Where the part starts is a fact about the note, so the note's
+draft keeps it: each load (a note opened, another session, a reload or a discard) sets it at the first
+heading line that is exactly `## What happened` (the same rule that places the fresh line), else at the
+note's start; every change moves it as the change is made, whether or not the panel is shown (words put in
+exactly at its start are the part's). The panel takes it from the draft each time it follows, and keeps no
+window of its own, so typing on the page while the panel is closed cannot leave it behind. Nothing finds the
+heading again while the DM types: an edit of the heading, a second `## What happened` or a write above the
+part moves nothing on screen, and the caret stays on its words. The
 Reader parses the whole note and draws it from the window on, so a link below the window resolves against a
 reference defined above it, drawn or in source. The caret never goes above the
 window: Up on its first row and Left at its first byte stay, and Ctrl+Home and Ctrl+A act on its start. A link

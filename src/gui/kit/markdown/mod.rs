@@ -439,7 +439,9 @@ impl RenderOnce for Markdown {
         let track_source = on_press_source.is_some()
             || self.on_task_press.is_some()
             || self.hole.is_some()
-            || self.written;
+            || self.written
+            // The start is found by source ranges.
+            || self.start > 0;
         let key = {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             self.source.hash(&mut hasher);
@@ -542,7 +544,12 @@ impl RenderOnce for Markdown {
             _ => LINE_GAP,
         };
         let prose_measure = if self.wide_tables { self.measure } else { None };
-        let (hole, mut replacement) = self.hole.map_or((None, None), |hole| {
+        // A hole wholly above the start is not drawn: nothing of it is shown.
+        let above = |range: &Range<usize>| {
+            range.end < self.start || (!range.is_empty() && range.end <= self.start)
+        };
+        let hole_shown = self.hole.filter(|hole| !above(&hole.range));
+        let (hole, mut replacement) = hole_shown.map_or((None, None), |hole| {
             let element = div()
                 .w_full()
                 .child(hole.element)

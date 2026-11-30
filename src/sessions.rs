@@ -1076,8 +1076,9 @@ pub fn delete_recording(path: &Path) -> Result<(), String> {
 /// The heading a note's events and summaries belong under, if the note has it.
 const WHAT_HAPPENED: &str = "## What happened";
 
-/// Where a note's `What happened` section ends, if it has one.
-fn what_happened_end(body: &str) -> Option<usize> {
+/// Where the first line that is exactly the `What happened` heading starts, if the note has one:
+/// the one rule for that heading (the fresh line, an insert, the Notes panel's part).
+fn what_happened_heading(body: &str) -> Option<usize> {
     body.match_indices(WHAT_HAPPENED)
         .find(|(at, _)| {
             (*at == 0 || body[..*at].ends_with('\n'))
@@ -1086,7 +1087,19 @@ fn what_happened_end(body: &str) -> Option<usize> {
                     .next()
                     .is_none_or(|c| c == '\n' || c == '\r')
         })
-        .map(|(at, _)| at + WHAT_HAPPENED.len())
+        .map(|(at, _)| at)
+}
+
+/// Where the Notes panel's part of a session note starts: its `What happened` heading
+/// (`what_happened_heading`), else the note's start.
+pub fn notes_part_start(body: &str) -> usize {
+    what_happened_heading(body).unwrap_or(0)
+}
+
+/// Where a note's `What happened` section ends, if it has one.
+fn what_happened_end(body: &str) -> Option<usize> {
+    what_happened_heading(body)
+        .map(|at| at + WHAT_HAPPENED.len())
         .map(|start| {
             body[start..]
                 .find("\n## ")

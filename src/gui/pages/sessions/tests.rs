@@ -1676,6 +1676,54 @@ fn notes_panel_beside_another_page() {
     let window_start = |shell: &mut Shell| {
         shell.update(|root, _, cx| super::note::handle(root, true).unwrap().window(cx))
     };
+
+    let old_words = note_words(&mut shell);
+    let mut heading_errors = Vec::new();
+    for (sample, expected) in [
+        ("Early plans.\n\n# Reed\n", 0),
+        (
+            "Early plans.\n\n## What happened later\n\nThe marsh froze.\n",
+            0,
+        ),
+        (
+            "Early plans.\n\n## What happened later\n\n## What happened\n\nLow tide.\n",
+            "Early plans.\n\n## What happened later\n\n".len(),
+        ),
+        (
+            "First plan.\n\nA second plan.\n\n## What happened\n\nTide.\n",
+            "First plan.\n\nA second plan.\n\n".len(),
+        ),
+    ] {
+        load_note(&mut shell, sample);
+        let actual = window_start(&mut shell);
+        if actual != expected {
+            heading_errors.push((sample, expected, actual));
+        }
+    }
+    load_note(&mut shell, &old_words);
+    // Hide the panel, then edit the prefix on the page until its old revision leaves the log.
+    let load = shell.read(|root| root.app.sessions.gv_note_snapshot().unwrap().load);
+    shell.press("ctrl-j");
+    shell.click("Session");
+    shell.click("Note text");
+    shell.press("ctrl-home");
+    shell.type_text(&"fern ".repeat(18));
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_note_snapshot().unwrap().load),
+        load
+    );
+    let latest = note_words(&mut shell);
+    let heading_now = latest.find("## What happened").unwrap();
+    shell.press("ctrl-home ctrl-a");
+    let panel_selection =
+        shell.update(|root, _, cx| super::note::handle(root, true).unwrap().read(cx).selection);
+    assert!(
+        heading_errors.is_empty() && panel_selection == (heading_now..latest.len()),
+        "loaded heading errors: {heading_errors:?}; reopened selection {panel_selection:?}, expected {heading_now}..{}",
+        latest.len()
+    );
     // In the heading: the first letter changes where the window starts (no `## What happened`
     // any more), the second still lands after it.
     let before = note_words(&mut shell);
@@ -1818,7 +1866,9 @@ fn notes_panel_beside_another_page() {
         above.replacen("Stray words", "Q words", 1),
         "the next letter replaces the selected words"
     );
-    set_note(&mut shell, &before);
+    // Back to the note as it was: a load (one change over nearly the whole note would carry the
+    // part's start to its end).
+    load_note(&mut shell, &before);
     shell.settle();
     // The note's own write (here the page's words) keeps the panel's typing history: Ctrl+Z
     // still takes something back.
@@ -1839,7 +1889,11 @@ fn notes_panel_beside_another_page() {
     shell.settle();
     let before =
         shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
-    assert!(before.contains("A first summary."));
+    assert!(
+        before.contains("A first summary."),
+        "the panel shows the summary: {before:?} of {:?}",
+        note_words(&mut shell)
+    );
     shell.press("ctrl-z");
     let after =
         shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
@@ -2594,7 +2648,8 @@ fn travel_checks_in_the_plan() {
         shell.update(|root, _, _| root.app.lookup.wait_for_load());
         let words =
             "[gate]: <splat-note:Verori>\n\n## What happened\n\nFollow [the alder trail][gate].";
-        set_note(&mut shell, words);
+        // A different note: a load, which sets the panel's part.
+        load_note(&mut shell, words);
         shell.click("Timeline");
         shell.press("ctrl-j");
         shell.update(|root, window, cx| {

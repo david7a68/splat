@@ -339,12 +339,13 @@ pub(super) fn editor(
         session.map_or_else(String::new, |id| id.to_string())
     )));
     let now = snapshot(root).unwrap_or(now);
-    // The Notes panel's window: the note from its `## What happened` on. Every byte the editor
-    // takes and gives stays a byte of the whole note.
-    let start = root.app.sessions.gv_note_window(in_panel);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
-    let editor = kit::NoteEditor::new(id, now)
-        .window(start)
+    let editor = kit::NoteEditor::new(id, now);
+    // The Notes panel shows the draft's part: the note from its `## What happened` on, as the
+    // draft keeps it (`Snapshot::part`). Every byte the editor takes and gives stays a byte of
+    // the whole note.
+    let editor = if in_panel { editor.part() } else { editor };
+    let editor = editor
         .handle(&handle)
         .name("Note text")
         .fill()

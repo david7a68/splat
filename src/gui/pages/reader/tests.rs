@@ -527,6 +527,81 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
         before,
         "moving the hole does no preparation or measurement"
     );
+
+    let last = SOURCE.find("Last words.").unwrap();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        kit::markdown("start-plain", SOURCE)
+            .start(last)
+            .into_any_element()
+    });
+    let plain_last_visible = text(&mut shell, "Last words.").is_some();
+    let plain_prefix_hidden = text(&mut shell, "Some linked words").is_none();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        kit::markdown("start-with-hole", SOURCE)
+            .written()
+            .start(last)
+            .hole(
+                0..SOURCE.find('\n').unwrap(),
+                kit::text(Type::Prose, colors().text, "Hidden source"),
+            )
+            .into_any_element()
+    });
+    assert!(text(&mut shell, "Last words.").is_some());
+    let prefix_hole_hidden = text(&mut shell, "Hidden source").is_none();
+    const PARTS: &str = "- [ ] Climb\n- Rope\n\n| Stone | Twig |\n|---|---|\n| One | Two |\n\n```\nChalk\n```\n\n> First fir\n>\n> Second fir\n\n- [ ] Land\n\nEnd here.";
+    let window = Rc::new(std::cell::Cell::new(0));
+    let rendered = window.clone();
+    let probe = kit::markdown::SourceProbe::default();
+    let drawn = probe.clone();
+    let task = Rc::new(std::cell::Cell::new(None));
+    let ticked = task.clone();
+    let press = Rc::new(std::cell::Cell::new(None));
+    let clicked = press.clone();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        let ticked = ticked.clone();
+        let clicked = clicked.clone();
+        kit::markdown("start-interior", PARTS)
+            .written()
+            .start(rendered.get())
+            .source_probe(&drawn)
+            .on_task_press(move |at, _, _| ticked.set(Some(at)))
+            .on_press_source(move |at, _, _, _| clicked.set(Some(at)))
+            .into_any_element()
+    });
+    let last_at = PARTS.find("End here").unwrap();
+    let warm = work();
+    let quote_indent = text(&mut shell, "Second fir").unwrap().left();
+    assert!(quote_indent > text(&mut shell, "End here.").unwrap().left());
+    for part in ["Climb", "One", "Chalk", "First fir", "> Second fir"] {
+        let start = PARTS.find(part).unwrap();
+        window.set(start);
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+        assert!(
+            probe.point(4).is_none(),
+            "hidden task has no hit target at {part}"
+        );
+        assert!(
+            probe.point(last_at + 1).is_some(),
+            "later paragraph still has a source hit at {part}"
+        );
+        assert_eq!(text(&mut shell, "Second fir").unwrap().left(), quote_indent);
+        assert_eq!(
+            work(),
+            warm,
+            "changing only the start must reuse warm layouts"
+        );
+    }
+    let pos = probe.point(last_at + 2).unwrap();
+    shell.click_at(gpui::point(pos.x, pos.y + Type::Prose.line() / 2.0));
+    assert_eq!(press.get(), Some(last_at + 2));
+    shell.click("Open");
+    assert_eq!(task.get(), PARTS.rfind("[ ]"));
+    assert_eq!(
+        (plain_last_visible, plain_prefix_hidden, prefix_hole_hidden),
+        (true, true, true),
+        "plain start must show the suffix, and a hole wholly above start must disappear"
+    );
 }
 
 #[test]

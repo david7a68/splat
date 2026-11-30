@@ -5,7 +5,7 @@
 //!
 //! ```ignore
 //! kit::NoteEditor::new(("note", id), draft.snapshot())
-//!     .window(start)                       // where the shown part starts (default 0)
+//!     .part()                              // the Notes panel: show the draft's part
 //!     .handle(&handle)                     // the caller's state (`NoteHandle`)
 //!     .fill()
 //!     .on_edit(|edit, base, _, cx| /* the draft takes it: */ Some(answer))
@@ -127,7 +127,7 @@ pub struct NoteHandle(Entity<NoteState>);
 pub struct NoteEditor {
     id: ElementId,
     snapshot: Snapshot,
-    window: usize,
+    part: bool,
     handle: Option<NoteHandle>,
     name: Option<SharedString>,
     fill: bool,
@@ -142,7 +142,7 @@ impl NoteEditor {
         Self {
             id: id.into(),
             snapshot,
-            window: 0,
+            part: false,
             handle: None,
             name: None,
             fill: false,
@@ -153,12 +153,13 @@ impl NoteEditor {
         }
     }
 
-    /// Show the note from byte `start` of the whole note on (the start of the segment that holds
-    /// it): the Notes panel's window. The caret never goes above it: Up on its first row, Left at
-    /// its first byte, Ctrl+Home and Ctrl+A act on its start. Every byte the editor takes and
-    /// gives is still a byte of the whole note.
-    pub fn window(mut self, start: usize) -> Self {
-        self.window = start;
+    /// Show the note from the draft's part on (`Snapshot::part`, where the Notes panel's part
+    /// starts at that revision; the draft moves it with every change). The editor keeps no
+    /// window of its own: it takes the part at each follow. The caret never goes above it: Up
+    /// on its first row, Left at its first byte, Ctrl+Home and Ctrl+A act on its start. Every
+    /// byte the editor takes and gives is still a byte of the whole note.
+    pub fn part(mut self) -> Self {
+        self.part = true;
         self
     }
 
@@ -226,7 +227,7 @@ impl RenderOnce for NoteEditor {
         };
         let (on_edit, on_step) = (self.on_edit.clone(), self.on_step.clone());
         let links = self.links.clone();
-        let (snapshot, start) = (self.snapshot.clone(), self.window);
+        let (snapshot, part) = (self.snapshot.clone(), self.part);
         let moves::Frame {
             input,
             focused,
@@ -242,7 +243,7 @@ impl RenderOnce for NoteEditor {
             reveal,
             watching,
         } = state.update(cx, |state, cx| {
-            state.frame((&snapshot, start), links, (on_edit, on_step), window, cx)
+            state.frame((&snapshot, part), links, (on_edit, on_step), window, cx)
         });
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();

@@ -69,8 +69,8 @@ impl Doc {
         match history::path(&snapshot, self.at) {
             Some(changes) => self
                 .model
-                .follow(&snapshot.words, Follow::Changes(&changes)),
-            None => self.model.follow(&snapshot.words, Follow::Whole),
+                .follow(&snapshot.words, Follow::Changes(&changes), 0),
+            None => self.model.follow(&snapshot.words, Follow::Whole, 0),
         }
         self.at = snapshot.revision;
     }
