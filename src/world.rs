@@ -4696,7 +4696,9 @@ mod tests {
         );
         // Its Undo puts back the saved words with the old identity, though the open text's draft
         // is for the old note and holds no bytes of the file now.
-        separate.undo(&texts, &campaign).expect("X5: the identity's Undo");
+        separate
+            .undo(&texts, &campaign)
+            .expect("X5: the identity's Undo");
         assert_eq!(
             fs::read_to_string(dir.path().join(&item.entry.path)).unwrap(),
             separate.before(),
