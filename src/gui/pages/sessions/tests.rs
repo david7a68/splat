@@ -1696,12 +1696,8 @@ fn review_panel_after_group_rename() {
             && after.contains("chalk and bread for the walk north.\n"),
         "the old selection replaced new words: {after}"
     );
-    let heading = after
-        .find("\n## What happened\n")
-        .expect("the heading line stays whole");
-    let wren = after.find("Wren").unwrap();
     assert!(
-        heading < wren && wren < after.find("A bell rang.").unwrap(),
+        after.contains("\n## What happened\nWren\nA bell rang."),
         "the next word goes under the heading: {after}"
     );
 }
