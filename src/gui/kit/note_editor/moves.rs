@@ -400,7 +400,8 @@ impl NoteState {
     /// they are a copy of (`None` while an edit waits).
     pub(super) fn read(&self) -> NoteRead {
         let model = self.note.read();
-        let selection = model.selection().unwrap_or_default();
+        // At rest, the caret at the window's start.
+        let selection = model.selection().unwrap_or_else(|| model.caret(0));
         NoteRead {
             words: self.note.words(),
             selection: selection.range(),
@@ -1450,6 +1451,10 @@ impl NoteHandle {
     pub fn bounds_at(&self, at: usize, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         let state = self.0.read(cx);
         let model = state.note.read();
+        // A byte above the window is drawn nowhere.
+        if at < model.window().get() {
+            return None;
+        }
         let at = model.seat()?.seat(model.byte(at))?;
         state
             .note
