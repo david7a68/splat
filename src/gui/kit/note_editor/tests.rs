@@ -1199,6 +1199,107 @@ fn drags(shell: &mut Shell) {
     assert_eq!(offset(shell), released, "D4: the release stops the scroll");
 }
 
+/// D1, D2 and D4 on a page's note editor (`note`), in its host's scroll: a press on the drawn
+/// words `from` and a drag onto the drawn words `to` (a later block) select from the pressed
+/// character to the one under the pointer, and open the blocks between; back over `from`'s block,
+/// the selection is smaller and `to`'s block is drawn again; held below the host's column, the
+/// column scrolls toward the pointer and the head follows (the note must be taller than its
+/// column); the release stops it. Each head is the editor's one answer for the point, read in the
+/// frame on screen before the move. Words come from `words`, the note's words.
+pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from: &str, to: &str) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let at_point = |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| {
+        let note = note.clone();
+        shell
+            .update(move |_, _, cx| note.byte_at_point(position, cx))
+            .expect("the frame on screen answers")
+    };
+    let read = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let read = note.read(cx);
+            let seat = note.model(cx, |model| model.seat().map(|seat| seat.range()));
+            (read.words.to_string(), read.selection, read.reversed, seat)
+        })
+    };
+    let column = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).bounds())
+    };
+    // The words drawn in this editor's column (World and Lookup can show one note).
+    let drawn = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(drawn, bounds)| drawn.contains(words) && column.contains(&bounds.center()))
+            .map(|(_, bounds)| bounds)
+            .unwrap_or_else(|| panic!("{words:?} is drawn in the column {column:?}"))
+    };
+    let start = drawn(shell, from);
+    let start = gpui::point(start.left() + px(4.0), start.center().y);
+    let anchor = at_point(shell, start);
+    shell.mouse(Down, start, none);
+    let over = drawn(shell, to);
+    let over = gpui::point(over.left() + px(10.0), over.center().y);
+    let head = at_point(shell, over);
+    shell.mouse(Move, over, none);
+    let (now, selection, reversed, seat) = read(shell);
+    assert_eq!(now, words, "a drag changes no word");
+    assert_eq!(
+        (selection, reversed),
+        (anchor..head, false),
+        "D1: to the pointer"
+    );
+    let block = words.find(to).expect("the later words");
+    assert!(
+        head >= block,
+        "D1: the head in the later block: {head} for {block}"
+    );
+    assert!(
+        seat.as_ref()
+            .is_some_and(|seat| seat.start <= anchor && seat.end >= head),
+        "D1: the blocks the selection touches are source: {seat:?}"
+    );
+    // D2: back onto the first block's words (source now): smaller, the later block drawn again.
+    let back = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.bounds_at(anchor + 2, cx))
+    }
+    .expect("the pressed block is source");
+    let back = gpui::point(back.left(), back.center().y);
+    let head = at_point(shell, back);
+    shell.mouse(Move, back, none);
+    let (_, selection, reversed, seat) = read(shell);
+    assert_eq!((selection, reversed), (anchor..head, false), "D2: smaller");
+    assert!(
+        seat.as_ref().is_some_and(|seat| seat.end <= block),
+        "D2: the later block is drawn again: {seat:?}"
+    );
+    // D4: held below the column, the column scrolls toward the pointer and the head follows.
+    let below = gpui::point(back.x, column.bottom() + px(30.0));
+    shell.mouse(Move, below, none);
+    let offset = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).offset().y)
+    };
+    let (top, held) = (offset(shell), read(shell).1);
+    shell.wait(std::time::Duration::from_millis(300));
+    let (scrolled, now) = (offset(shell), read(shell).1);
+    assert!(
+        scrolled < top,
+        "D4: the column scrolled: {top:?} to {scrolled:?}"
+    );
+    assert!(
+        now.start == held.start && now.end > held.end,
+        "D4: the head followed: {held:?} to {now:?}"
+    );
+    shell.mouse(Up, below, none);
+    let released = offset(shell);
+    shell.wait(std::time::Duration::from_millis(300));
+    assert_eq!(offset(shell), released, "D4: the release stops the scroll");
+}
+
 /// Where the Reader drew words that hold `words`.
 fn drawn(shell: &mut Shell, words: &str) -> gpui::Bounds<gpui::Pixels> {
     shell

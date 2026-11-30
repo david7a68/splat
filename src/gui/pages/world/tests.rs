@@ -1586,6 +1586,50 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         words(&mut shell).is_some_and(|words| words.ends_with(" Holds the bridge.")),
         "7: Ctrl+Y gives it back"
     );
+    // D1, D2 and D4 in Lookup's editor and in World's (its pane's column, `scroll_in`), on words
+    // long enough to scroll (invented words).
+    let lines: String = (1..=40)
+        .map(|n| format!("\n\nLantern line {n} of the bridge watch."))
+        .collect();
+    let added = format!("\n\nThe ferryman waits by the reeds.\n\nGulls circle the mast.{lines}");
+    let (_, lookup_text) = editors(&mut shell);
+    shell.click_at(lookup_text.center());
+    shell.press("ctrl-end");
+    shell.update(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(added)));
+    shell.press("ctrl-v");
+    let long = words(&mut shell).expect("the note's words");
+    assert!(long.contains("Gulls circle"), "the words went in");
+    let editor = |shell: &mut Shell, lookup: bool| {
+        shell.update(move |root, window, cx| {
+            let jump = if lookup {
+                &mut root.pages.lookup.jump
+            } else {
+                &mut root.pages.world.jump
+            };
+            let note = jump.editor(campaign.id, faction, window, cx);
+            note.set_caret(0, window, cx);
+            note
+        })
+    };
+    let note = editor(&mut shell, true);
+    shell.settle();
+    crate::gui::kit::note_editor::tests::page_drag(
+        &mut shell,
+        &note,
+        &long,
+        "The ferryman waits",
+        "Gulls circle",
+    );
+    shell.update(|root, _, _| root.app.lookup.close());
+    let note = editor(&mut shell, false);
+    shell.settle();
+    crate::gui::kit::note_editor::tests::page_drag(
+        &mut shell,
+        &note,
+        &long,
+        "The ferryman waits",
+        "Gulls circle",
+    );
 }
 
 /// An NPC's optional links stored null, empty or blank: the reader hides an unset place and keeps

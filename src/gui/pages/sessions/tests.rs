@@ -36,6 +36,24 @@ fn note_words(shell: &mut Shell) -> String {
     shell.update(|root, _, _| root.app.sessions.gv_note_words(false).unwrap_or_default())
 }
 
+/// `words` with two short paragraphs and forty lines more under `What happened`: taller than
+/// any column, so a drag can scroll it (invented words).
+fn long_note(words: &str) -> String {
+    let lines: String = (1..=40)
+        .map(|n| format!("Lantern line {n} of the night watch.\n\n"))
+        .collect();
+    words.replacen(
+        "## What happened\n",
+        &format!("## What happened\n\nThe ferryman waits by the reeds.\n\nGulls circle the mast.\n\n{lines}"),
+        1,
+    )
+}
+
+/// Where the Notes panel's window on `words` starts: its `What happened` heading.
+fn window_start(words: &str) -> usize {
+    words.find("## What happened").expect("the heading")
+}
+
 /// The open note's words as a load gives them: saved, then the file changed outside the app,
 /// and the disk check reloads it (a new load: a view takes its window again).
 fn load_note(shell: &mut Shell, words: &str) {
@@ -2063,6 +2081,54 @@ fn notes_panel_beside_another_page() {
         "the panel holds the note from What happened: {slice:?}"
     );
     capture(&mut shell, "session-notes__38-notes-panel__1200x800");
+    // D1, D2 and D4 in the panel's own column; D9: the panel shows a window of the note, and a
+    // drag above its first row selects to the window's start, never above it.
+    let before = note_words(&mut shell);
+    let long = long_note(&before);
+    set_note(&mut shell, &long);
+    let panel = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
+    let start = window_start(&long);
+    let reset = panel.clone();
+    shell.update(move |_, window, cx| reset.set_caret(start, window, cx));
+    crate::gui::kit::note_editor::tests::page_drag(
+        &mut shell,
+        &panel,
+        &long,
+        "The ferryman waits",
+        "Gulls circle",
+    );
+    let reset = panel.clone();
+    shell.update(move |_, window, cx| reset.set_caret(start, window, cx));
+    let column = shell.update({
+        let panel = panel.clone();
+        move |_, _, cx| panel.scroll(cx).bounds()
+    });
+    let words = shell
+        .texts()
+        .into_iter()
+        .find(|(drawn, bounds)| drawn.contains("Gulls circle") && column.contains(&bounds.center()))
+        .expect("drawn in the panel")
+        .1;
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let press = gpui::point(words.left() + gpui::px(4.0), words.center().y);
+    let anchor = shell
+        .update({
+            let panel = panel.clone();
+            move |_, _, cx| panel.byte_at_point(press, cx)
+        })
+        .expect("an answer");
+    let none = gpui::Modifiers::default();
+    shell.mouse(Down, press, none);
+    let above = gpui::point(press.x, column.top() - gpui::px(20.0));
+    shell.mouse(Move, above, none);
+    shell.mouse(Up, above, none);
+    let read = shell.update(move |_, _, cx| panel.read(cx));
+    assert_eq!(
+        (read.selection, read.reversed),
+        (start..anchor, true),
+        "D9: above the panel's first row is its window's start"
+    );
+    set_note(&mut shell, &before);
     // A stray click leaves the keyboard on nothing: what the DM types still goes in the note.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.type_text("Stray words");
@@ -4181,6 +4247,21 @@ fn the_note_editor_on_the_page() {
         reloaded,
         "Ctrl+Z did nothing after Reload"
     );
+    // D1, D2 and D4 in the session note on the page, in its own column.
+    let before = note_words(&mut shell);
+    let long = long_note(&before);
+    set_note(&mut shell, &long);
+    let note = note_handle(&mut shell);
+    let top = note.clone();
+    shell.update(move |_, window, cx| top.set_caret(0, window, cx));
+    crate::gui::kit::note_editor::tests::page_drag(
+        &mut shell,
+        &note,
+        &long,
+        "The ferryman waits",
+        "Gulls circle",
+    );
+    set_note(&mut shell, &before);
     // F1: on the page's frame, a paragraph with no markup breaks at the same words open and
     // drawn at every width of the sweep.
     let paragraph = "A long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standing stones and the inn where the cook keeps a ledger of every traveller who ever paid in silver.";
