@@ -3,7 +3,7 @@
 //! the open block, a task box, a blur, a focus. The model and the text area (`Note`) are private
 //! to this module, so no handler can reach them another way.
 use super::super::field::{self, LinkPress, Links};
-use super::super::markdown::SourceProbe;
+use super::super::markdown::{DrawnRow, SourceProbe};
 use super::{NoteHandle, NoteRead, OnChange};
 use crate::gui::theme::{Type, colors};
 use gpui::{
@@ -661,9 +661,9 @@ impl NoteState {
     }
 
     /// Up or Down, with Shift or not: Splat moves the caret, the text area never does. The
-    /// target is the byte at the run's x on the row above or below: inside the open block, the
-    /// text area's row there; past its edge, the drawn block beside (`SourceProbe`), or a blank
-    /// run's nearest line; past the note's edge, the same row (Shift: the note's start or end).
+    /// target is the stop nearest the run's x on the row above or below: inside the open block,
+    /// the text area's row there; past its edge, the drawn row beside it (`SourceProbe::
+    /// row_beside`); past the note's edge, the same row (Shift: the note's start or end).
     /// The run keeps one x from its first key. The move is made in this event, in one step,
     /// against the frame on screen (the text area's rows and the drawn blocks' rows are one
     /// space); when that frame is not of these words and this seat, a fallback the model can
@@ -678,7 +678,7 @@ impl NoteState {
         let input = self.note.input().clone();
         let (probe, painted, goal, inputs) =
             (self.probe.clone(), self.painted, self.goal, self.inputs);
-        let run = self.note.dm(window, cx, |model, window, cx| {
+        let run = self.note.dm(window, cx, |model, _, cx| {
             let (selection, seat, view) = (model.selection()?, model.seat()?, model.view()?);
             let text = view.text.to_owned();
             let input = input.read(cx);
@@ -709,22 +709,20 @@ impl NoteState {
                 match seat.seat(model.byte(at)) {
                     Some(at) => at.get(),
                     None => {
-                        // Outside the open block, in the drawn block above: the row above that
-                        // point, at its x, in the frame on screen. Not laid out for these words:
-                        // the end of the line above it, by the model's lines.
+                        // Outside the open block, in the drawn block above: of the drawn row
+                        // above that byte's row in the frame on screen, the stop nearest its x
+                        // (on the note's first row there is none: that byte). Not laid out for
+                        // these words: the end of the line above it, by the model's lines.
                         let source = model.source();
                         let drawn = laid.then(|| probe.point(at)).flatten();
                         let line = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
-                        let above = line.saturating_sub(1);
-                        // On the note's first row there is no row above: the same row, at its
-                        // x, which is that point.
+                        let above = model.byte(line.saturating_sub(1)).get();
                         let target = drawn
-                            .and_then(|spot| {
-                                let above =
-                                    probe.at(point(spot.x, spot.y - Type::Prose.line() / 2.0))?;
-                                let same_row =
-                                    probe.point(above).is_some_and(|there| there.y == spot.y);
-                                Some(if same_row { at } else { above })
+                            .map(|spot| {
+                                probe
+                                    .row_beside(spot.y, false, seat.range())
+                                    .and_then(|row| nearest_stop(model, &row, spot.x))
+                                    .unwrap_or(at)
                             })
                             .unwrap_or(above);
                         model.set_selection(model.caret(target));
@@ -791,103 +789,40 @@ impl NoteState {
                 }
                 None => match model.neighbour(toward).cloned() {
                     Some(beside) => {
-                        let near_end = if up {
-                            beside.text.end
-                        } else {
-                            beside.text.start
-                        };
-                        // Half a line past the open block's first or last row (an empty
-                        // block has no row bounds: its text area's).
-                        let half = Type::Prose.line() / 2.0;
+                        // The open block's first or last row, as the text area drew it (an
+                        // empty block has no row bounds: its text area's).
                         let area = input.input_bounds();
-                        let edge_y = Some(if up {
+                        let edge = if up {
                             input
                                 .range_to_bounds(&(0..0))
                                 .map_or(area.top(), |first| first.top())
-                                - half
                         } else {
                             input
                                 .range_to_bounds(&(text.len()..text.len()))
                                 .map_or(area.bottom(), |last| last.bottom())
-                                + half
-                        });
-                        let at = match (beside.kind, edge_y) {
-                            (BlockKind::Blank, _) => {
-                                blank_line_at(model.source(), near_end, x - area.left(), window)
-                            }
-                            (_, Some(y)) if laid => probe
-                                .at(point(x, y))
-                                .filter(|at| beside.text.start <= *at && *at <= beside.text.end)
-                                .map(|at| {
-                                    // At the text's left edge, a line's start: the blanks a
-                                    // drawn line does not show come before its first letter.
-                                    let source = model.source();
-                                    let at = floor_boundary(source, at);
-                                    let line =
-                                        source[..at].rfind('\n').map_or(0, |newline| newline + 1);
-                                    // The blanks a drawn line does not show at its start.
-                                    let line_end = source[line..]
-                                        .find(['\r', '\n'])
-                                        .map_or(source.len(), |found| line + found);
-                                    let words_start = line_end
-                                        - source[line..line_end]
-                                            .trim_start_matches([' ', '\t'])
-                                            .len();
-                                    let first_row = words_start > line
-                                        && probe
-                                            .point(words_start)
-                                            .zip(probe.point(at))
-                                            .is_some_and(|(words, here)| words.y == here.y);
-                                    let end = source[at..]
-                                        .find(['\r', '\n'])
-                                        .map_or(source.len(), |found| at + found);
-                                    let trailing = at < end
-                                        && source[at..end]
-                                            .chars()
-                                            .all(|letter| letter == ' ' || letter == '\t');
-                                    if first_row {
-                                        // On a line's first row, the hidden blanks are
-                                        // measured, and the row's words come after them.
-                                        let width =
-                                            shaped(&source[line..words_start], window).width;
-                                        if x - area.left() < width {
-                                            line + blank_line_at_from(
-                                                source,
-                                                line,
-                                                words_start,
-                                                x - area.left(),
-                                                window,
-                                            )
-                                        } else {
-                                            probe
-                                                .at(point(x - width, y))
-                                                .filter(|at| {
-                                                    beside.text.start <= *at
-                                                        && *at <= beside.text.end
-                                                })
-                                                .unwrap_or(at)
-                                        }
-                                    } else if trailing {
-                                        // Past a row's last letter, the blanks after it are not
-                                        // drawn: the row's words are measured with them.
-                                        let row = probe
-                                            .at(point(area.left(), y))
-                                            .filter(|row| *row <= at)
-                                            .unwrap_or(line);
-                                        row + blank_line_at_from(
-                                            source,
-                                            row,
-                                            end,
-                                            x - area.left(),
-                                            window,
-                                        )
-                                    } else {
-                                        at
-                                    }
-                                })
-                                .unwrap_or(near_end),
-                            _ => near_end,
                         };
+                        // Rule V2 and V3: of the drawn row beside the open block in the frame
+                        // on screen, the stop nearest the run's x. Not laid out for these words:
+                        // by the model's lines, a blank run's nearest line start, else the
+                        // neighbour's near end.
+                        let drawn = laid
+                            .then(|| probe.row_beside(edge, !up, seat.range()))
+                            .flatten()
+                            .and_then(|row| nearest_stop(model, &row, x));
+                        let at = drawn.unwrap_or_else(|| match (beside.kind, up) {
+                            (BlockKind::Blank, true) => {
+                                let source = model.source();
+                                let body = source[..beside.text.end]
+                                    .strip_suffix('\n')
+                                    .map_or(beside.text.end, str::len);
+                                source[..body]
+                                    .rfind('\n')
+                                    .map_or(0, |newline| newline + 1)
+                                    .max(beside.text.start)
+                            }
+                            (_, true) => beside.text.end,
+                            (_, false) => beside.text.start,
+                        });
                         (model.byte(at), None)
                     }
                     None if shift => (model.byte(if up { 0 } else { model.source().len() }), None),
@@ -1031,44 +966,20 @@ fn after_grapheme(text: &str, at: usize) -> usize {
         .map_or(text.len(), |grapheme| at + grapheme.len())
 }
 
-/// The byte of a blank run's line (the one holding `at`) at `x` from the text's left edge: a
-/// blank line's spaces and tabs are not drawn, so they are measured in the open block's type,
-/// and the caret placed among them as GPUI places it on a line (`closest_index_for_x`).
-fn blank_line_at(source: &str, at: usize, x: Pixels, window: &Window) -> usize {
-    let at = floor_boundary(source, at);
-    let start = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
-    let end = source[start..]
-        .find(['\r', '\n'])
-        .map_or(source.len(), |found| start + found);
-    start + blank_line_at_from(source, start, end, x, window)
-}
-
-/// The offset in `source[start..end]` at `x` from its left edge, measured in the open block's
-/// type and placed as GPUI places a caret on a line.
-fn blank_line_at_from(source: &str, start: usize, end: usize, x: Pixels, window: &Window) -> usize {
-    let blanks = slice(source, start..end);
-    if blanks.is_empty() {
-        return 0;
-    }
-    floor_boundary(blanks, shaped(blanks, window).closest_index_for_x(x))
-}
-
-/// `text` laid out on one line in the open block's type.
-fn shaped(text: &str, window: &Window) -> gpui::ShapedLine {
-    let ty = Type::Prose;
-    let mut font = gpui::font(ty.family());
-    font.weight = ty.weight();
-    let run = gpui::TextRun {
-        len: text.len(),
-        font,
-        color: colors().text,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(SharedString::from(text.to_owned()), ty.size(), &[run], None)
+/// Rule V3 on a drawn row: of its stops that are positions the model allows (never the middle
+/// of a line ending), the one nearest `x`; of two as near, the first.
+fn nearest_stop(model: &NoteModel, row: &DrawnRow, x: Pixels) -> Option<usize> {
+    row.stops
+        .iter()
+        .filter(|(at, _)| model.byte(*at).get() == *at)
+        .fold(None, |best: Option<(usize, f32)>, (at, stop)| {
+            let far = (f32::from(*stop) - f32::from(x)).abs();
+            match best {
+                Some((_, near)) if near <= far => best,
+                _ => Some((*at, far)),
+            }
+        })
+        .map(|(at, _)| at)
 }
 
 /// The display row of byte `at` of `text` (a caret on a soft wrap boundary is on the row that
@@ -1145,41 +1056,45 @@ pub(super) fn closest_on_row(
     // As GPUI places a caret on a line (`closest_index_for_x`): the first glyph whose left edge
     // is at or past `x`, or the one before it when that is nearer (a tie goes before); past the
     // last glyph's left edge, the row's end. A row of one byte: its end past its middle.
+    // Each letter's caret stop (its left edge as the caret is drawn there; a letter's own
+    // bounds can be missing where its styles split).
     let glyphs: Vec<(usize, gpui::Bounds<Pixels>)> = text[start..end]
         .char_indices()
         .filter_map(|(offset, letter)| {
             let at = start + offset;
-            Some((at, input.range_to_bounds(&(at..at + letter.len_utf8()))?))
+            let left = input.range_to_bounds(&(at..at))?;
+            let right = input
+                .range_to_bounds(&(at..at + letter.len_utf8()))
+                .map_or(left.right(), |bounds| bounds.right());
+            Some((
+                at,
+                gpui::Bounds::from_corners(left.origin, point(right, left.bottom())),
+            ))
         })
         .collect();
-    let Some(origin) = glyphs.first().map(|(_, bounds)| bounds.left()) else {
-        return (end, wrapped);
-    };
-    let x = x - origin;
-    let mut before = (start, px(0.0));
-    for (at, bounds) in &glyphs {
-        let left = bounds.left() - origin;
-        if left >= x {
-            return (
-                if left - x < x - before.1 {
-                    *at
-                } else {
-                    before.0
-                },
-                false,
-            );
-        }
-        before = (*at, left);
+    // Rule V3: the caret stop nearest `x` (a tie goes to the earlier stop), the row's end among
+    // them; rule V4: a row that goes on after a soft wrap has no end stop of its own (the text
+    // area draws that byte at the next row's start), so its last letter's stop is the last.
+    let end_x = glyphs.last().map(|(_, bounds)| bounds.right()).or_else(|| {
+        input
+            .range_to_bounds(&(start..start))
+            .map(|caret| caret.left())
+    });
+    let mut stops: Vec<(usize, Pixels)> = glyphs
+        .iter()
+        .map(|(at, bounds)| (*at, bounds.left()))
+        .collect();
+    if !wrapped || stops.is_empty() {
+        stops.extend(end_x.map(|end_x| (end, end_x)));
     }
-    if end - start == 1 {
-        let width = glyphs[0].1.right() - origin;
-        return if x > width / 2.0 {
-            (end, wrapped)
-        } else {
-            (start, false)
-        };
-    }
-    (end, wrapped)
+    let nearest = stops
+        .into_iter()
+        .min_by(|a, b| {
+            let far = |stop: &(usize, Pixels)| f32::from((stop.1 - x).abs());
+            far(a).total_cmp(&far(b))
+        })
+        .map_or(end, |(at, _)| at);
+    (nearest, false)
 }
 
 /// A key that acts on the whole note.
@@ -1469,6 +1384,109 @@ impl NoteHandle {
     #[cfg(test)]
     pub(crate) fn model<R>(&self, cx: &App, read: impl FnOnce(&NoteModel) -> R) -> R {
         read(self.0.read(cx).note.read())
+    }
+
+    /// The caret as the text area drew it in the last frame, for tests (rule V).
+    #[cfg(test)]
+    pub(crate) fn drawn_caret(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+        let state = self.0.read(cx);
+        state.note.read().seat()?;
+        let input = state.note.input().read(cx);
+        input
+            .prepaint_caret_geometry()
+            .map(|caret| caret.cursor_bounds())
+    }
+
+    /// Every caret stop of the drawn document in the last frame, for tests (rule V): a byte,
+    /// the x of its caret, the top of its row, and the row's name (its block's source start and
+    /// its line in the block: a row's identity across a re-seat, where its y can move). In the
+    /// open block, from the text area (a byte on a soft wrap has two stops: the row's end and
+    /// the next row's start); elsewhere, from the drawn document. A byte inside a line ending is
+    /// no stop.
+    #[cfg(test)]
+    pub(crate) fn drawn_stops(&self, cx: &App) -> Vec<(usize, Pixels, Pixels, (usize, usize))> {
+        let state = self.0.read(cx);
+        let model = state.note.read();
+        let source = model.source();
+        let segments = splat_content_ui::note_editor::segments(source);
+        let block_of = |at: usize| {
+            segments[segments
+                .partition_point(|segment| segment.text.start <= at)
+                .saturating_sub(1)]
+            .text
+            .start
+        };
+        let input = state.note.input().read(cx);
+        let seat = model.seat();
+        let text = model
+            .view()
+            .map(|view| view.text.to_owned())
+            .unwrap_or_default();
+        let map = input.display_map();
+        let mut stops = Vec::new();
+        // The open block's rows, from the text area.
+        let seat_bytes = seat.map_or(0..0, |seat| seat.start().get()..seat.end().get() + 1);
+        for at in seat_bytes.filter(|at| source.is_char_boundary(*at)) {
+            let Some(seat) = seat else { break };
+            if at > 0
+                && source.as_bytes()[at - 1] == b'\r'
+                && source.as_bytes().get(at) == Some(&b'\n')
+            {
+                continue;
+            }
+            let block = block_of(at);
+            let local = at - seat.start().get();
+            let first = display_row(
+                map,
+                &text,
+                block.max(seat.start().get()) - seat.start().get(),
+            );
+            if let Some(caret) = input.range_to_bounds(&(local..local)) {
+                let row = display_row(map, &text, local) - first;
+                stops.push((at, caret.left(), caret.top(), (block, row)));
+            }
+            // A soft wrap: the row before ends here too.
+            if local > 0 && !text[..local].ends_with('\n') {
+                let before = text[..local].chars().next_back().map_or(0, char::len_utf8);
+                let row = display_row(map, &text, local - before);
+                if display_row(map, &text, local) != row
+                    && let Some(letter) = input.range_to_bounds(&(local - before..local))
+                {
+                    stops.push((at, letter.right(), letter.top(), (block, row - first)));
+                }
+            }
+        }
+        // The drawn rows outside the open block, from the probe: a row's block is its first
+        // stop's, and its line in the block is how many rows of the block are above it.
+        let in_seat =
+            |at: usize| seat.is_some_and(|seat| seat.start().get() <= at && at <= seat.end().get());
+        let drawn: Vec<_> = state
+            .probe
+            .rows()
+            .into_iter()
+            .filter_map(|row| {
+                let stops: Vec<_> = row
+                    .stops
+                    .into_iter()
+                    .filter(|(at, _)| model.byte(*at).get() == *at && !in_seat(*at))
+                    .collect();
+                let first = stops.iter().map(|stop| stop.0).min()?;
+                Some((block_of(first), row.top, stops))
+            })
+            .collect();
+        for (block, top, row) in &drawn {
+            let mut above: Vec<f32> = drawn
+                .iter()
+                .filter(|other| other.0 == *block && other.1 < *top - px(0.5))
+                .map(|other| f32::from(other.1))
+                .collect();
+            above.sort_by(f32::total_cmp);
+            above.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+            for (at, x) in row {
+                stops.push((*at, *x, *top, (*block, above.len())));
+            }
+        }
+        stops
     }
 
     /// Where the caret at byte `at` of a drawn block is drawn, for tests.

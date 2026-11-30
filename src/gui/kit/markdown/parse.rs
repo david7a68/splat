@@ -432,6 +432,7 @@ impl Blocks {
                     range: at..at,
                     line_count: 0,
                     rows: Vec::new(),
+                    lines: Vec::new(),
                 }
             });
         self.prepared.blocks.push(block);
@@ -453,6 +454,11 @@ impl Blocks {
         let mapped = at
             .and_then(|at| self.mapped_lines(at))
             .map(|(range, line_count)| BlockSource {
+                lines: self
+                    .lines
+                    .as_ref()
+                    .map(|lines| lines.starts_of(&range, line_count))
+                    .unwrap_or_default(),
                 range,
                 line_count,
                 rows,
@@ -1131,8 +1137,10 @@ fn fill_source_lines(prepared: PreparedBlocks, text: &str, lines: &Lines) -> Pre
             } else {
                 Block::Hidden { comment: false }
             });
+            let range = lines.bytes(start..*covered);
             sources.push(Some(BlockSource {
-                range: lines.bytes(start..*covered),
+                lines: lines.starts_of(&range, *covered - start),
+                range,
                 line_count: *covered - start,
                 rows: Vec::new(),
             }));

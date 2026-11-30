@@ -1120,6 +1120,10 @@ enum Walk {
     /// A press at the character this number picks (the open block's or a drawn block's); the
     /// plain editor's caret goes to the same byte.
     Press(u64),
+    /// A press on the last caret stop of the drawn row this number picks (the open block's or
+    /// a drawn block's): a run of Up and Down from there keeps the x of a row's far end. The
+    /// plain editor's caret goes to the byte the press gave.
+    PressEnd(u64),
     /// A key's move and a letter with no frame between them.
     Twice(&'static str, &'static str),
     /// Tab away, and the keyboard back.
@@ -1176,10 +1180,9 @@ impl Seeded {
     }
 }
 
-/// `count` steps of a walk from `seed`; Up and Down only when `vertical` (then only letters
-/// that make no markup).
-fn walk_steps(seed: u64, count: usize, vertical: bool) -> Vec<Walk> {
-    let letters = if vertical {
+/// `count` steps of a walk from `seed`; with `plain`, only letters that make no markup.
+fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
+    let letters = if plain {
         WALK_PLAIN_LETTERS
     } else {
         WALK_LETTERS
@@ -1189,20 +1192,10 @@ fn walk_steps(seed: u64, count: usize, vertical: bool) -> Vec<Walk> {
     while steps.len() < count {
         match rng.next() % 100 {
             0..35 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
-            35..55 if vertical => {
-                // The note's run of Up and Down takes its x at its first key; the plain editor
-                // keeps its x from before an edit. A run opens after Home, where both take the
-                // caret's x.
-                // (Home: Left and Right at the note's edge leave the text area's x, and End on a
-                // soft-wrapped row leaves a caret after a blank that hangs past the wrap, whose x
-                // the note measures apart from the text area: a known limit.)
-                let opened = matches!(steps.last(), Some(Walk::Key(key)) if WALK_VERTICAL.contains(key) || *key == "home");
-                if !opened {
-                    steps.push(Walk::Key("home"));
-                }
+            35..55 => {
+                // Rule V checks every Up and Down, whatever came before it.
                 steps.push(Walk::Key(rng.pick(WALK_VERTICAL)));
             }
-            35..55 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
             55..70 => steps.push(Walk::Key(rng.pick(WALK_EDITS))),
             70..88 => steps.push(Walk::Type(rng.pick(letters))),
             88..90 => steps.push(Walk::Paste("Two blocks\n\nof pasted words")),
@@ -1216,14 +1209,20 @@ fn walk_steps(seed: u64, count: usize, vertical: bool) -> Vec<Walk> {
                     _ => Walk::Key(rng.pick(WALK_MOVES)),
                 });
             }
-            95..97 if vertical => steps.push(Walk::Press(rng.next())),
-            95..97 => steps.push(Walk::TabAway),
+            // (On markup a press can follow a link or tick a task box: words with no markup.)
+            95 if plain => steps.push(Walk::Press(rng.next())),
+            95 => steps.push(Walk::TabAway),
+            // Then Up or Down from a row's far end, where a row that goes on after a soft wrap
+            // ends.
+            96 if plain => {
+                steps.extend([
+                    Walk::PressEnd(rng.next()),
+                    Walk::Key(rng.pick(WALK_VERTICAL)),
+                ]);
+            }
+            96 => steps.push(Walk::TabAway),
             97 => {
-                let moves: &[&str] = if vertical {
-                    &["right", "left", "down", "up"]
-                } else {
-                    &["right", "left"]
-                };
+                let moves: &[&str] = &["right", "left", "down", "up"];
                 steps.push(Walk::Twice(rng.pick(moves), rng.pick(letters)));
             }
             98 => steps.push(Walk::OwnWrite(rng.next())),
@@ -1268,6 +1267,318 @@ fn walk_press(
     }
 }
 
+/// A press on the last caret stop of the drawn row `pick` chooses, in the note (whose run comes first): the
+/// byte it landed on is kept in `landed`, and the plain editor's caret goes there.
+fn walk_press_end(
+    pair: &Pair,
+    shell: &mut Shell,
+    which: Which,
+    pick: u64,
+    landed: &mut Vec<Option<usize>>,
+    n: usize,
+) {
+    let (note, plain) = (pair.note.clone(), pair.plain.clone());
+    if which == Which::Plain {
+        if let Some(Some(at)) = landed.get(n).copied() {
+            shell.update(move |_, _, cx| plain.set_caret(at, cx));
+        }
+        return;
+    }
+    let spot = shell.update(move |_, _, cx| {
+        // Each row's first and last stop, and its top.
+        let mut rows: Vec<(RowName, gpui::Pixels, gpui::Pixels, gpui::Pixels)> = Vec::new();
+        for (_, x, top, name) in note.drawn_stops(cx) {
+            match rows.iter_mut().find(|row| row.0 == name) {
+                Some(row) => (row.1, row.2) = (row.1.min(x), row.2.max(x)),
+                None => rows.push((name, x, x, top)),
+            }
+        }
+        let (_, first, last, top) = *rows.get((pick % rows.len().max(1) as u64) as usize)?;
+        // On the last letter's right half, inside the words (a row of one stop: just past it).
+        let x = if last - first > gpui::px(2.0) {
+            last - gpui::px(1.0)
+        } else {
+            last + gpui::px(1.0)
+        };
+        Some(gpui::point(x, top + Type::Prose.line() / 2.0))
+    });
+    landed.resize(n + 1, None);
+    if let Some(spot) = spot {
+        shell.click_at(spot);
+        landed[n] = Some(pair.state(shell, Which::Note).1.end);
+    }
+}
+
+/// A row's name: its block's source start and its line in the block.
+type RowName = (usize, usize);
+
+/// What the drawn document showed around a vertical step, in the document's own coordinates
+/// (the column's scroll taken out): its caret stops with their rows' names, the caret as the
+/// text area drew it (when it drew one inside its rows) and the open block's line height.
+struct Drawn {
+    stops: Vec<(usize, gpui::Pixels, gpui::Pixels, RowName)>,
+    caret: Option<(gpui::Pixels, gpui::Pixels)>,
+}
+
+fn drawn_now(pair: &Pair, shell: &mut Shell) -> Option<Drawn> {
+    let note = pair.note.clone();
+    shell.update(move |_, _, cx| {
+        let scroll = note.scroll(cx).offset().y;
+        let input = note.input(cx);
+        let input = input.read(cx);
+        let line = input.line_height()?;
+        let area = input.input_bounds();
+        let caret = note.drawn_caret(cx).filter(|caret| {
+            caret.top() >= area.top() - gpui::px(1.0)
+                && caret.bottom() <= area.bottom() + gpui::px(1.0)
+        });
+        Some(Drawn {
+            stops: note
+                .drawn_stops(cx)
+                .into_iter()
+                .map(|(at, x, top, name)| (at, x, top - scroll, name))
+                .collect(),
+            caret: caret.map(|caret| {
+                (
+                    caret.left(),
+                    caret.top() - (line - caret.size.height) / 2.0 - scroll,
+                )
+            }),
+        })
+    })
+}
+
+/// The stop where byte `at` is drawn: with two (a soft wrap), the one the caret is drawn at when
+/// `at` is the caret (`caret`), else the next row's start, where a caret at the wrap is placed.
+fn stop_of(drawn: &Drawn, at: usize, caret: bool) -> Option<(gpui::Pixels, gpui::Pixels, RowName)> {
+    let mut stops = drawn
+        .stops
+        .iter()
+        .filter(|stop| stop.0 == at)
+        .map(|stop| (stop.1, stop.2, stop.3));
+    let first = stops.next()?;
+    let Some((x, top)) = drawn.caret.filter(|_| caret) else {
+        return Some(
+            std::iter::once(first)
+                .chain(stops)
+                .max_by(|a, b| f32::from(a.1).total_cmp(&f32::from(b.1)))
+                .unwrap_or(first),
+        );
+    };
+    let far = |stop: &(gpui::Pixels, gpui::Pixels, RowName)| {
+        (f32::from(stop.0) - f32::from(x)).abs() + (f32::from(stop.1) - f32::from(top)).abs()
+    };
+    Some(
+        std::iter::once(first)
+            .chain(stops)
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .unwrap_or(first),
+    )
+}
+
+/// A run of Up and Down keys in the walk: its goal x, Shift or not, and the last step's key,
+/// head before and after, and whether it was clamped (a short row, a blank row, the edge).
+struct VerticalRun {
+    goal: gpui::Pixels,
+    shift: bool,
+    last: Option<(&'static str, usize, usize, bool)>,
+}
+
+/// One vertical step of the note, for rule V: the key, the drawn document before and after,
+/// the head before and after, and the selection and words before.
+struct VerticalStep<'a> {
+    key: &'static str,
+    before: &'a Drawn,
+    after: &'a Drawn,
+    head_before: usize,
+    head: usize,
+    selection_before: Range<usize>,
+    words: &'a str,
+}
+
+/// Rule V after a vertical step of the note (`docs/design-system.md`, Note editor): the move
+/// starts at the caret as drawn, ends on the drawn row directly above or below (or stays at the
+/// note's edge), takes the stop on that row nearest the run's x, is drawn on that row, and is
+/// where the next letter goes; Down then Up with no clamp comes back to the same byte. Rows are
+/// named (block, line), so a row whose y moves when a block opens is still the same row. An
+/// error names the rule.
+fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(), String> {
+    let VerticalStep {
+        key,
+        before,
+        after,
+        head,
+        ..
+    } = *step;
+    let shift = key.starts_with("shift");
+    let up = key.ends_with("up");
+    let near = |a: gpui::Pixels, b: gpui::Pixels, by: f32| (f32::from(a) - f32::from(b)).abs() < by;
+    let px = gpui::px;
+    // V1: the move starts at the caret where it is drawn; a plain move with a selection starts
+    // just outside it, as the text area does (that stop's x is the run's x then).
+    let range = step.selection_before.clone();
+    let collapse = !shift && !range.is_empty();
+    let from = if collapse {
+        let words = step.words;
+        if up {
+            let mut p = range.start.saturating_sub(1);
+            while !words.is_char_boundary(p) {
+                p += 1;
+            }
+            use unicode_segmentation::UnicodeSegmentation as _;
+            words[..p]
+                .grapheme_indices(true)
+                .next_back()
+                .map_or(0, |(at, _)| at)
+        } else {
+            range.end
+        }
+    } else {
+        step.head_before
+    };
+    let (Some((start_x, _, from_row)), Some((head_x_after, top_after, row_after))) =
+        (stop_of(before, from, !collapse), stop_of(after, head, true))
+    else {
+        *run = None;
+        return Ok(());
+    };
+    // One run of Up and Down keys, Shift or not, keeps one x; a plain move from a selection
+    // starts a run.
+    let goes_on = run.is_some() && !collapse;
+    if !goes_on {
+        *run = Some(VerticalRun {
+            goal: start_x,
+            shift,
+            last: None,
+        });
+    }
+    let current = run.as_mut().expect("a run");
+    let goal = current.goal;
+    // The drawn document's rows, in order, by name.
+    let mut rows: Vec<(f32, RowName)> = Vec::new();
+    for stop in &before.stops {
+        if !rows.iter().any(|row| row.1 == stop.3) {
+            rows.push((f32::from(stop.2), stop.3));
+        }
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let Some(at) = rows.iter().position(|row| row.1 == from_row) else {
+        *run = None;
+        return Ok(());
+    };
+    let expected = if up {
+        at.checked_sub(1)
+    } else {
+        Some(at + 1).filter(|at| *at < rows.len())
+    };
+    let edge = expected.is_none();
+    let expected = expected.map_or(from_row, |at| rows[at].1);
+    if edge && shift {
+        // Shift past the note's edge: the note's start or end.
+        current.last = Some((key, from, head, true));
+        return Ok(());
+    }
+    // V2: the byte taken is on the row directly above or below in the drawn document (or on
+    // the same row at the note's edge).
+    let on_row: Vec<_> = before
+        .stops
+        .iter()
+        .filter(|stop| stop.3 == expected)
+        .collect();
+    if !on_row.iter().any(|stop| stop.0 == head) {
+        return Err(format!(
+            "V2: {key} went from byte {from} on row {from_row:?} to byte {head}, not on row {expected:?} beside it"
+        ));
+    }
+    // V4: the caret is then drawn on that row.
+    if row_after != expected {
+        return Err(format!(
+            "V4: after {key} the caret at byte {head} is drawn on row {row_after:?}, not on row {expected:?}"
+        ));
+    }
+    // V3: the stop nearest the run's x, of the stops the caret can be drawn at on that row
+    // (not the end of a row that goes on after a soft wrap, where the caret is drawn on the
+    // next row).
+    let words = step.words;
+    let last = on_row
+        .iter()
+        .map(|stop| stop.1)
+        .fold(px(f32::MIN), |a, b| if b > a { b } else { a });
+    let reachable: Vec<_> = on_row
+        .iter()
+        .filter(|stop| {
+            let next = words[stop.0..]
+                .chars()
+                .next()
+                .filter(|letter| *letter != '\n' && *letter != '\r')
+                .map(|letter| stop.0 + letter.len_utf8());
+            let wraps = near(stop.1, last, 0.01)
+                && next.is_some_and(|next| {
+                    before
+                        .stops
+                        .iter()
+                        .any(|other| other.0 == next && other.3 != stop.3)
+                        && !before
+                            .stops
+                            .iter()
+                            .any(|other| other.0 == next && other.3 == stop.3)
+                });
+            !wraps
+        })
+        .collect();
+    let distance_of = |x: gpui::Pixels| (f32::from(x) - f32::from(goal)).abs();
+    let head_x = reachable
+        .iter()
+        .filter(|stop| stop.0 == head)
+        .map(|stop| stop.1)
+        .min_by(|a, b| distance_of(*a).total_cmp(&distance_of(*b)));
+    let best = reachable
+        .iter()
+        .map(|stop| distance_of(stop.1))
+        .fold(f32::MAX, f32::min);
+    if let Some(head_x) = head_x
+        && distance_of(head_x) > best + 0.5
+    {
+        let mut row_stops: Vec<_> = reachable
+            .iter()
+            .map(|stop| (stop.0, f32::from(stop.1)))
+            .collect();
+        row_stops.sort_by(|a, b| a.1.total_cmp(&b.1));
+        return Err(format!(
+            "V3: {key} took byte {head} at x {head_x:?}, not the stop nearest the run's x {goal:?} on its row: {row_stops:?}"
+        ));
+    }
+    let clamped = edge
+        || reachable.iter().all(|stop| stop.1 < goal - px(0.5))
+        || reachable.iter().all(|stop| stop.1 > goal + px(0.5))
+        || reachable.len() < 2;
+    // V5: the caret is drawn at the byte the next letter goes to.
+    if let Some((x, top)) = after.caret
+        && !(near(x, head_x_after, 0.5) && near(top, top_after, 1.5))
+    {
+        return Err(format!(
+            "V5: after {key} the caret is drawn at x {x:?}, byte {head} at {head_x_after:?}"
+        ));
+    }
+    // V6: Down then Up (or Up then Down) with no clamp comes back to the same byte.
+    if let Some((last, last_from, _, last_clamped)) = current.last
+        && last.ends_with("up") != up
+        && !last_clamped
+        && !clamped
+        && head != last_from
+    {
+        return Err(format!(
+            "V6: {last} then {key} went from byte {last_from} to {head}, not back"
+        ));
+    }
+    current.last = Some((key, from, head, clamped));
+    Ok(())
+}
+
+/// Per step of the walk, the selection (and its direction) a vertical move of the note left: the
+/// plain editor takes it at that step.
+type Synced = Rc<RefCell<Vec<Option<(Range<usize>, bool)>>>>;
+
 /// S8: one seeded random walk run on the note editor and on the plain source editor from the
 /// same words and caret, compared after every step: words and selection agree. After every step
 /// of the note's also: the words `on_change` gave are the model's, the selection is on character
@@ -1287,8 +1598,12 @@ fn random_walk(
     };
     // Per editor, the state after each step (`None` while letters are marked).
     let mut seen: Vec<Vec<Option<State>>> = Vec::new();
-    // The note first: a press's landing byte is the plain editor's caret for that step.
+    // The note first: a press's landing byte is the plain editor's caret for that step, and a
+    // vertical move's selection is the plain editor's for that step (Up and Down are checked
+    // by rule V, not against the plain editor).
     let mut landed = Vec::new();
+    let synced: Synced = Rc::default();
+    let mut run: Option<VerticalRun> = None;
     for which in [Which::Note, Which::Plain] {
         pair.reset(shell, which, words, start..start, false);
         let mut states = Vec::new();
@@ -1305,7 +1620,59 @@ fn random_walk(
                 });
             }
             composing = matches!(step, Walk::Compose(_));
+            let vertical_key = matches!(step, Walk::Key(key) if WALK_VERTICAL.contains(key));
+            if !vertical_key {
+                run = None;
+            }
             match *step {
+                Walk::Key(_) if vertical_key && which == Which::Plain => {
+                    let kept = synced.borrow().get(n).cloned().flatten();
+                    if let Some((range, reversed)) = kept {
+                        let plain = plain.clone();
+                        shell.update(move |_, _, cx| {
+                            plain.select_with_direction(range, reversed, cx)
+                        });
+                    }
+                }
+                Walk::Key(key) if vertical_key => {
+                    let before = drawn_now(pair, shell);
+                    let (words_before, selection_before, reversed_before) =
+                        pair.state(shell, which);
+                    let head_before = if reversed_before {
+                        selection_before.start
+                    } else {
+                        selection_before.end
+                    };
+                    shell.press(key);
+                    let (_, selection, reversed) = pair.state(shell, which);
+                    let head = if reversed {
+                        selection.start
+                    } else {
+                        selection.end
+                    };
+                    {
+                        let mut synced = synced.borrow_mut();
+                        synced.resize(n + 1, None);
+                        synced[n] = Some((selection, reversed));
+                    }
+                    if let (Some(before), Some(after)) = (before, drawn_now(pair, shell)) {
+                        let vertical = VerticalStep {
+                            key,
+                            before: &before,
+                            after: &after,
+                            head_before,
+                            head,
+                            selection_before,
+                            words: &words_before,
+                        };
+                        check_v(&vertical, &mut run).map_err(|fault| {
+                            format!(
+                                "seed {seed}, step {n} ({step:?}), after {:?}: {fault}",
+                                &steps[n.saturating_sub(6)..n]
+                            )
+                        })?;
+                    }
+                }
                 Walk::Key(keys) => shell.press(keys),
                 Walk::Type(letters) => shell.type_text(letters),
                 Walk::Paste(words) => {
@@ -1331,20 +1698,39 @@ fn random_walk(
                     );
                     walk_press(pair, shell, which, at, &mut landed, n);
                 }
+                Walk::PressEnd(pick) => walk_press_end(pair, shell, which, pick, &mut landed, n),
                 Walk::Twice(key, letter) => {
                     let input = match which {
                         Which::Plain => plain.input(),
                         Which::Note => shell.update(move |_, _, cx| note.input(cx)),
                     };
+                    let vertical = key == "down" || key == "up";
+                    let kept = synced.borrow().get(n).cloned().flatten();
+                    let synced = synced.clone();
+                    let note = pair.note.clone();
                     shell.update(move |_, window, cx| {
                         use gpui::EntityInputHandler as _;
                         use gpui_component::input as library;
                         let focus = input.read(cx).focus_handle(cx);
-                        match key {
-                            "right" => focus.dispatch_action(&library::MoveRight, window, cx),
-                            "left" => focus.dispatch_action(&library::MoveLeft, window, cx),
-                            "down" => focus.dispatch_action(&library::MoveDown, window, cx),
+                        match (key, which) {
+                            // Up and Down are rule V's: the plain editor takes the note's place.
+                            (_, Which::Plain) if vertical => {
+                                if let Some((range, reversed)) = kept {
+                                    input.update(cx, |input, cx| {
+                                        input.set_selected_range_with_direction(range, reversed, cx)
+                                    });
+                                }
+                            }
+                            ("right", _) => focus.dispatch_action(&library::MoveRight, window, cx),
+                            ("left", _) => focus.dispatch_action(&library::MoveLeft, window, cx),
+                            ("down", _) => focus.dispatch_action(&library::MoveDown, window, cx),
                             _ => focus.dispatch_action(&library::MoveUp, window, cx),
+                        }
+                        if which == Which::Note && vertical {
+                            let read = note.read(cx);
+                            let mut synced = synced.borrow_mut();
+                            synced.resize(n + 1, None);
+                            synced[n] = Some((read.selection, read.reversed));
                         }
                         input.update(cx, |input, cx| {
                             input.replace_text_in_range(None, letter, window, cx)
@@ -1464,15 +1850,8 @@ fn walk_seeds(
     );
 }
 
-/// The walk's seeds: 1 to 17 each failed once while the walk was built and are kept as fixed
-/// cases. Seed 18 is left out on words with no markup: a caret inside blanks that hang past a
-/// soft wrap gets an x that differs from the text area's own (a known limit). 21 seeds run.
+/// The walk's seeds: each failed once while the walk was built, and is kept as a fixed case.
 const WALK_SEEDS: std::ops::Range<u64> = 1..23;
-const HANGING_BLANKS_SEED: u64 = 18;
-/// Seeds whose walk on words with no markup finds a fault not fixed yet, each left out by name
-/// (reported): 5, Down after Home on a soft-wrapped row and a letter typed at its start; 13, Up
-/// from a selection after Shift+Up and Shift+Down.
-const WALK_OPEN_FAULTS: [u64; 2] = [5, 13];
 const WALK_LENGTH: usize = 150;
 
 /// S8 on words with no markup, in all three forms (the seed picks the form): every step agrees,
@@ -1484,9 +1863,7 @@ fn a_random_walk_on_plain_words_agrees_with_the_plain_editor() {
     pair.reset(&mut shell, Which::Note, PLAIN_NOTE, 0..0, false);
     pair.match_plain_wrap(&mut shell);
     let forms = forms_of(PLAIN_NOTE);
-    let seeds =
-        WALK_SEEDS.filter(|seed| *seed != HANGING_BLANKS_SEED && !WALK_OPEN_FAULTS.contains(seed));
-    walk_seeds(&pair, &mut shell, &forms, seeds, true);
+    walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, true);
 }
 
 /// S8 on the markup fixture, in all three forms: every step but Up and Down agrees (a drawn
