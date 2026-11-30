@@ -55,7 +55,7 @@ fn press(key: MarkdownKey, before: &str) -> Option<String> {
     if key == MarkdownKey::Enter
         && let Err(fault) = reader_agrees(&source, selection, range, &text, &words)
     {
-        panic!("Enter on {before:?}: {fault}");
+        return Some(format!("the Reader disagrees: {fault}"));
     }
     Some(shown(&words, after.range()))
 }
@@ -108,11 +108,14 @@ fn drawn(words: &str) -> Drawn {
                         | TagEnd::Table
                 );
                 if block && (end != TagEnd::Paragraph || !in_item) {
-                    let start = if end == TagEnd::Item {
-                        marker
-                    } else {
-                        range.start
-                    };
+                    // A list's and a quote's range can start at the line break before their
+                    // marker too.
+                    let start =
+                        if matches!(end, TagEnd::Item | TagEnd::List(_) | TagEnd::BlockQuote(_)) {
+                            marker
+                        } else {
+                            range.start
+                        };
                     blocks.push((start, end));
                 }
                 open.push(end);
@@ -419,6 +422,8 @@ fn strong_and_emphasis_toggle_around_the_words() {
         (Strong, "*«word»*", Some("***«word»***")),
         // B2: no selection: a pair, the caret between; an empty pair goes.
         (Strong, "a ‸b", Some("a **‸**b")),
+        // A pair at an autolink’s end would change its target: only the link tells.
+        (Emphasis, "<https://x.org‸>", None),
         (Strong, "a **‸**b", Some("a ‸b")),
         (Emphasis, "a ‸b", Some("a *‸*b")),
         (Emphasis, "a *‸*b", Some("a ‸b")),
@@ -699,7 +704,34 @@ fn without(html: &str, tags: &[&str]) -> String {
         let closing = tag.starts_with("</");
         let name = tag.trim_start_matches(['<', '/']);
         let name = &name[..name.find([' ', '>', '/']).unwrap_or(name.len())];
-        let lone = tag.ends_with("/>") || matches!(name, "hr" | "br" | "input" | "img");
+        // Only the tags the parse's HTML opens and closes nest; a comment or the words' own
+        // HTML stands alone.
+        let nests = matches!(
+            name,
+            "p" | "li"
+                | "ul"
+                | "ol"
+                | "blockquote"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+                | "pre"
+                | "code"
+                | "em"
+                | "strong"
+                | "del"
+                | "a"
+                | "table"
+                | "thead"
+                | "tbody"
+                | "tr"
+                | "th"
+                | "td"
+        );
+        let lone = tag.ends_with("/>") || !nests;
         let in_item = open.last().is_some_and(|(open, _)| open == "li");
         let dropped = if closing {
             open.pop().is_some_and(|(_, dropped)| dropped)
@@ -751,13 +783,7 @@ fn marks_agree(
     } else {
         "em"
     };
-    // A pair's own stars are words, and they can split an emphasis around them: with no
-    // selection both kinds of marks are taken out.
-    let tags: &[&str] = if selection.is_empty() {
-        &["strong", "em", "hr"]
-    } else {
-        &[tag, "hr"]
-    };
+    let tags: &[&str] = &[tag, "hr"];
     let rest = |words: &str| without(&without_stars(&html(words)), tags).replace("<p></p>", "");
     if rest(before) != rest(after) {
         return Err(format!(

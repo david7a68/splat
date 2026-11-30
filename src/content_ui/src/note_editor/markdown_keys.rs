@@ -124,10 +124,11 @@ const fn element_tag(end: TagEnd) -> bool {
     )
 }
 
-/// A word's style, one bit each: emphasis, strong, strikethrough (4), code.
+/// A word's style, one bit each: emphasis, strong, strikethrough (4), code, inline HTML.
 const EMPHASIS: u8 = 1;
 const STRONG: u8 = 2;
 const CODE: u8 = 8;
+const HTML: u8 = 16;
 
 /// One element of the outline.
 #[derive(Clone, Debug)]
@@ -159,12 +160,18 @@ struct Reading<'a> {
     nodes: Vec<Node>,
     /// Every word, in order.
     runs: Vec<Run>,
+    /// Every emphasis, strong and strikethrough: its style, and its first word's start and last
+    /// word's end (two of one style side by side are two, not one).
+    emphases: Vec<(u8, usize, usize)>,
 }
 
 impl<'a> Reading<'a> {
     fn of(words: &'a str) -> Self {
         let mut nodes: Vec<Node> = Vec::new();
-        let mut runs = Vec::new();
+        let mut runs: Vec<Run> = Vec::new();
+        let mut emphases = Vec::new();
+        // The open emphases: their style and their first word.
+        let mut styles: Vec<(u8, usize)> = Vec::new();
         let mut open: Vec<usize> = Vec::new();
         // How deep in emphasis, strong and strikethrough the parse is.
         let mut depth = [0_usize; 3];
@@ -242,6 +249,7 @@ impl<'a> Reading<'a> {
                     let styled = [TagEnd::Emphasis, TagEnd::Strong, TagEnd::Strikethrough];
                     if let Some(n) = styled.iter().position(|styled| *styled == end) {
                         depth[n] += 1;
+                        styles.push((1 << n, runs.len()));
                         continue;
                     }
                     if !element_tag(end) {
@@ -266,6 +274,11 @@ impl<'a> Reading<'a> {
                     let styled = [TagEnd::Emphasis, TagEnd::Strong, TagEnd::Strikethrough];
                     if let Some(n) = styled.iter().position(|styled| *styled == end) {
                         depth[n] = depth[n].saturating_sub(1);
+                        if let Some((style, first)) = styles.pop()
+                            && let (Some(first), Some(last)) = (runs.get(first), runs.last())
+                        {
+                            emphases.push((style, first.0, last.1));
+                        }
                     } else if element_tag(end) {
                         open.pop();
                     }
@@ -281,7 +294,12 @@ impl<'a> Reading<'a> {
                     (Kind::Code, None)
                 }
                 Event::Rule => (Kind::Rule, None),
-                Event::InlineHtml(_) => (Kind::Html, None),
+                Event::InlineHtml(_) => {
+                    // Its source is words too: an emphasis around it holds them.
+                    let parent = open.last().copied();
+                    words_of(range.clone(), style(&depth) | HTML, parent, &mut runs);
+                    (Kind::Html, None)
+                }
                 Event::HardBreak => (Kind::Break, None),
                 Event::TaskListMarker(done) => (Kind::Task(done), None),
                 _ => continue,
@@ -333,7 +351,12 @@ impl<'a> Reading<'a> {
                 what: Some(format!("{label} {}", definition.dest)),
             });
         }
-        Self { words, nodes, runs }
+        Self {
+            words,
+            nodes,
+            runs,
+            emphases,
+        }
     }
 
     /// Whether bytes `range` touch source no rule may change. A caret is in a code block, an
@@ -621,6 +644,7 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
     };
     let (range, text) = (&rewrite.0, &rewrite.1);
     let mut delta = Delta::edit(range.clone(), text.len());
+    delta.words_gone = selection.clone();
     // The new item's elements: the item (`New(0)`), and its paragraph (`New(1)`) with its task
     // box and its words in it, when it has either.
     let new_item =
@@ -900,6 +924,7 @@ fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<(Rewri
         let caret = at - mark;
         let mut delta = Delta::edit(at - mark..at + mark, 0);
         delta.own = Some(Own::Before(at - mark..at + mark));
+        delta.words_gone = at - mark..at + mark;
         Some(((at - mark..at + mark, String::new(), caret..caret), delta))
     } else {
         let caret = at + mark;
@@ -943,6 +968,8 @@ struct Delta {
     /// The words in these bytes before gain (`true`) or lose this style.
     style: Option<(Range<usize>, u8, bool)>,
     own: Option<Own>,
+    /// Words the rule may take away: the selection's (Enter), a pair's own stars.
+    words_gone: Range<usize>,
 }
 
 impl Delta {
@@ -1207,6 +1234,9 @@ fn words_but(
     // The words the style goes on or comes off: none is no change the Reader shows (marks on
     // words it does not show, as in a second definition of one label).
     let mut styled = 0;
+    // Where the words of the style are after the edit: the first's start, the last's end.
+    let mut styled_words: Option<(usize, usize)> = None;
+    let gone = &delta.words_gone;
     for &(start, end, style, parent) in &before.runs {
         let mut points: Vec<usize> = cuts
             .iter()
@@ -1218,8 +1248,14 @@ fn words_but(
         let mut from = start;
         for to in points.into_iter().chain([end]) {
             let place = |at, end| delta.place(at, end, false);
+            let (a, b) = (place(from, false), place(to, true));
+            if from < to && (a.is_none() || b.is_none()) && !(gone.start <= from && to <= gone.end)
+            {
+                // A word the rule takes away that is not its own.
+                return false;
+            }
             if from < to
-                && let (Some(a), Some(b)) = (place(from, false), place(to, true))
+                && let (Some(a), Some(b)) = (a, b)
             {
                 let style = match &delta.style {
                     Some((words, flag, on)) if words.start <= from && to <= words.end => {
@@ -1229,6 +1265,7 @@ fn words_but(
                             return false;
                         }
                         styled += 1;
+                        styled_words = Some(styled_words.map_or((a, b), |(first, _)| (first, b)));
                         style ^ flag
                     }
                     _ => style,
@@ -1253,7 +1290,54 @@ fn words_but(
             _ => actual.push((start, end, style, parent)),
         }
     }
-    (delta.style.is_none() || styled > 0) && merged(expected) == merged(actual)
+    (delta.style.is_none() || styled > 0)
+        && merged(expected) == merged(actual)
+        && emphases_but(before, after, delta, styled_words)
+}
+
+/// Whether every emphasis, strong and strikethrough after is one before, moved with the edit,
+/// but for the delta's: one new around exactly the words (`styled_words`), or that one gone.
+fn emphases_but(
+    before: &Reading,
+    after: &Reading,
+    delta: &Delta,
+    styled_words: Option<(usize, usize)>,
+) -> bool {
+    let gone = &delta.words_gone;
+    let mut expected = Vec::new();
+    for &(style, start, end) in &before.emphases {
+        match (
+            delta.place(start, false, false),
+            delta.place(end, true, false),
+        ) {
+            (Some(a), Some(b)) => expected.push((style, a, b)),
+            _ if gone.start <= start && end <= gone.end => {}
+            _ => return false,
+        }
+    }
+    if let Some((_, flag, on)) = &delta.style {
+        let Some((first, last)) = styled_words else {
+            return false;
+        };
+        if *on {
+            expected.push((*flag, first, last));
+        } else if let Some(at) = expected.iter().position(|e| *e == (*flag, first, last)) {
+            expected.remove(at);
+        } else {
+            return false;
+        }
+    }
+    let mut actual: Vec<_> = after
+        .emphases
+        .iter()
+        .copied()
+        .filter(|(_, start, end)| {
+            !matches!(&delta.own, Some(Own::After(pair)) if pair.start <= *start && *end <= pair.end)
+        })
+        .collect();
+    expected.sort_unstable();
+    actual.sort_unstable();
+    expected == actual
 }
 
 /// Words in order, the parts of one word with one style as one (the parse can split a word).
