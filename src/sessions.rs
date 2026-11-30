@@ -4711,10 +4711,14 @@ mod tests {
                 id: "t-k".into(),
                 block: "- [[Timeline#^t-k|Kite]]\n  - Chalk\n".into(),
             };
-            if let Ok((rewarded, at)) = rewards_file(&body, std::slice::from_ref(&block)) {
-                proptest::prop_assert_eq!(&rewarded[at..at + block.block.len()], block.block.as_str());
+            // The file as Splat keeps it: its properties, then the words.
+            let file = format!("---\nsession_number: 1\n---\n{body}");
+            if let Ok((rewarded, at)) = rewards_file(&file, std::slice::from_ref(&block)) {
+                // Its place is in the words after the properties.
+                let words = body_of(&rewarded);
+                proptest::prop_assert_eq!(&words[at..at + block.block.len()], block.block.as_str());
                 proptest::prop_assert!(
-                    shown_in(&rewarded, REWARDS, &["- [[Timeline#^t-k|Kite]]"]).is_ok()
+                    shown_in(words, REWARDS, &["- [[Timeline#^t-k|Kite]]"]).is_ok()
                 );
             }
         }
