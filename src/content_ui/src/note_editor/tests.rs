@@ -34,16 +34,14 @@ const PIECES: &[&str] = &[
 
 const GAPS: &[&str] = &["\n", "\n\n", "\n\n\n", "\n \n", "\n\n\n\n"];
 
-/// A note: leading blank lines, pieces with gaps between, `\r\n` or `\n`, and a last newline
-/// or none.
+/// A note: leading blank lines, pieces with gaps between, and a last newline or none.
 fn note() -> impl Strategy<Value = String> {
     (
         0..3usize,
         prop::collection::vec((0..PIECES.len(), 0..GAPS.len()), 0..12),
         any::<bool>(),
-        any::<bool>(),
     )
-        .prop_map(|(lead, parts, crlf, last_newline)| {
+        .prop_map(|(lead, parts, last_newline)| {
             let mut text = "\n".repeat(lead);
             for (piece, gap) in parts {
                 text.push_str(PIECES[piece]);
@@ -53,9 +51,6 @@ fn note() -> impl Strategy<Value = String> {
                 while text.ends_with('\n') {
                     text.pop();
                 }
-            }
-            if crlf {
-                text = text.replace('\n', "\r\n");
             }
             text
         })
@@ -69,7 +64,7 @@ fn boundary(text: &str, pick: usize) -> usize {
     bounds[pick % bounds.len()]
 }
 
-/// Whether byte `at` is in the middle of a separator (`\r|\n` between two segments).
+/// Whether byte `at` is in the middle of a separator (between two segments).
 fn in_separator(segments: &[Segment], at: usize) -> bool {
     segments
         .windows(2)
@@ -100,7 +95,7 @@ fn check_cover(source: &str) {
     for pair in segments.windows(2) {
         let separator = &source[pair[0].text.end..pair[1].text.start];
         assert!(
-            separator == "\n" || separator == "\r\n",
+            separator == "\n",
             "one line ending between {pair:?} in {source:?}: {separator:?}"
         );
         assert!(
@@ -111,11 +106,6 @@ fn check_cover(source: &str) {
     for segment in &segments {
         let start = segment.text.start;
         assert!(
-            !(source[..segment.text.end].ends_with('\r')
-                && source[segment.text.end..].starts_with('\n')),
-            "no text ends in the \\r of a \\r\\n: {segment:?} in {source:?}"
-        );
-        assert!(
             start == 0 || source.as_bytes()[start - 1] == b'\n',
             "{segment:?} starts at a line start in {source:?}"
         );
@@ -123,7 +113,7 @@ fn check_cover(source: &str) {
             assert!(
                 source[segment.text.clone()]
                     .split('\n')
-                    .all(|line| line.trim_matches([' ', '\t', '\r']).is_empty()),
+                    .all(|line| line.trim_matches([' ', '\t']).is_empty()),
                 "a blank run holds only blank lines: {segment:?} in {source:?}"
             );
         }
@@ -230,7 +220,6 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
     for source in [
         "",
         "\n\n\n",
-        "a\r\n\r\nb\r\n",
         "```\nunclosed\n\nstill code",
         "<!-- open\n\nstill comment\n",
         "    code\n\n    more\n\npara",
@@ -602,14 +591,16 @@ proptest! {
     })]
 
     /// R2: every public move, with any number from outside, on any words, neither panics nor
-    /// leaves the selection off a character boundary, out of the words or in a line ending's
-    /// middle (between two segments, or the `\r` and `\n` of a line ending inside one); a value
-    /// kept across a change of the words no longer reads.
+    /// leaves the selection off a character boundary, out of the words or between two segments;
+    /// a value kept across a change of the words no longer reads. Words that come in with
+    /// `\r\n` or a lone `\r` (a load, a paste, a write) leave no `\r` in the model's words.
     #[test]
     fn no_move_panics_on_any_number(
         source in note(),
+        crlf in any::<bool>(),
         steps in prop::collection::vec((0..9usize, any::<usize>(), any::<usize>(), any::<bool>()), 1..30),
     ) {
+        let source = if crlf { source.replace('\n', "\r\n") } else { source };
         let mut model = NoteModel::new(source);
         for (kind, a, b, flag) in steps {
             let kept = model.stamp(a);
@@ -626,7 +617,9 @@ proptest! {
                     if let Some(view) = model.view() {
                         let text = view.text.to_owned();
                         let cut = boundary(&text, a);
-                        let edited = format!("{}x{}", &text[..cut], &text[cut..]);
+                        // A letter, or a paste with both line endings.
+                        let put = if b % 3 == 0 { "x\r\ny\rz" } else { "x" };
+                        let edited = format!("{}{put}{}", &text[..cut], &text[cut..]);
                         model.take_view(&edited, ViewSelection::of(b % (edited.len() + 2)..a % (edited.len() + 2), flag));
                     }
                 }
@@ -643,22 +636,20 @@ proptest! {
                 7 => {
                     let cut = boundary(&words, a);
                     let load = if a % 2 == 0 { model.load() } else { model.load() + 1 };
-                    model.write(&words[..cut], load, None);
+                    let words = &words[..cut];
+                    let words = if flag { words.replace('\n', "\r\n") } else { words.to_owned() };
+                    model.write(&words, load, None);
                 }
                 _ => {
                     model.write(&words, a as u64, None);
                 }
             }
             let text = model.source();
+            prop_assert!(!text.contains('\r'), "no \\r in the words: {:?}", text);
             if let Some(selection) = model.selection() {
                 for at in [selection.anchor.get(), selection.head.get()] {
                     prop_assert!(at <= text.len() && text.is_char_boundary(at));
                     prop_assert!(!in_separator(model.segments(), at), "{} in a separator", at);
-                    prop_assert!(
-                        !(at > 0 && text.as_bytes()[at - 1] == b'\r' && text.as_bytes().get(at) == Some(&b'\n')),
-                        "{} in the middle of a line ending",
-                        at
-                    );
                 }
                 prop_assert!(model.view().is_some());
             }

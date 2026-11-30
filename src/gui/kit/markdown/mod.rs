@@ -149,7 +149,8 @@ impl SourceProbe {
 /// One row of the drawn document (rule V: a vertical move goes to the next row of the one
 /// sequence of rows): its top and bottom in window coordinates, and its caret stops left to
 /// right, each a source byte and the x its caret is drawn at. A byte on a soft wrap is a stop of
-/// both rows it joins; a row with no words has one stop, its source start; a byte the Reader
+/// the row it starts (a row that goes on after a wrap ends before it); a row with no words has
+/// one stop, its source start; a byte the Reader
 /// does not draw (a line's hidden blanks, a list item's mark) is no stop.
 #[derive(Clone, Debug)]
 pub struct DrawnRow {
@@ -1172,13 +1173,27 @@ impl Draw {
         // The mark in its own column, ending where the words start; the words wrap at their own
         // edge. In a plan row (depth 0) the mark takes its own width.
         let room = XL * paragraph.depth as f32;
+        // Rule V: the mark is drawn, so its line's start is a stop of the item's first row, at
+        // the mark's left edge.
+        let mark_row = self
+            .presses
+            .clone()
+            .zip(self.source_of(at).map(|block| block.range.clone()));
         let mark = paragraph.lead.as_ref().map(|lead| {
+            let line = lead.line;
             div()
                 .flex_none()
                 .whitespace_nowrap()
                 .text_size(paragraph.size)
                 .line_height(lead.line)
                 .child(StyledText::new(lead.text.clone()).with_runs(runs(lead)))
+                .when_some(mark_row.clone(), |mark, (presses, range)| {
+                    mark.relative().child(source::position(move |bounds| {
+                        let row =
+                            gpui::Bounds::new(bounds.origin, gpui::size(bounds.size.width, line));
+                        presses.mark(row, range.clone(), range.start);
+                    }))
+                })
                 .when_some(
                     (!hidden)
                         .then(|| self.task_box(at, paragraph, lead.line))

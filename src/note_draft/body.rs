@@ -12,8 +12,13 @@
 //!   [`NoteBody::undo_act`] is that Undo's write: it, too, ends the text history.
 //! - [`NoteBody::loaded`]: words from the file (a load, a reload, a discard). No Undo.
 //!
+//! Line endings are not words: each write turns `\r\n` and a lone `\r` into `\n`
+//! (`normalise_line_endings`, the note editor model's own), so no body holds a `\r`. A note
+//! Splat saves has `\n` line endings; loading alone changes no file and asks for no save.
+//!
 //! A copy keeps the generation.
 use crate::design::text_draft::TextDraft;
+use crate::note_editor::normalise_line_endings;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The words and their generation. Reading goes through `Deref` to the words' draft.
@@ -38,9 +43,19 @@ pub fn fresh_generation() -> u64 {
 impl NoteBody {
     /// Words as they were loaded: a new generation.
     pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: TextDraft::new(text),
-            generation: next_generation(),
+        let mut body = Self {
+            text: TextDraft::new(String::new()),
+            generation: 0,
+        };
+        let text = text.into();
+        let _ = body.loaded(move |draft| draft.replace(text));
+        body
+    }
+
+    /// After a write: its line endings become `\n`.
+    fn normalise(&mut self) {
+        if let std::borrow::Cow::Owned(normal) = normalise_line_endings(self.text.as_str()) {
+            let _ = self.text.replace(normal);
         }
     }
 
@@ -52,7 +67,9 @@ impl NoteBody {
     /// The note's own write: the generation stays, and the editor keeps its Undo history under
     /// it (Ctrl+Z takes this write back).
     pub fn own<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
-        write(&mut self.text)
+        let result = write(&mut self.text);
+        self.normalise();
+        result
     }
 
     /// An act's write: the editor's history ends here, and the act's Undo is built from what
@@ -61,6 +78,7 @@ impl NoteBody {
         let before = self.text.as_str().to_owned();
         self.generation = next_generation();
         write(&mut self.text);
+        self.normalise();
         ActUndo {
             before,
             after: self.text.as_str().to_owned(),
@@ -81,7 +99,9 @@ impl NoteBody {
     /// Words from the file (a load, a reload, a discard): a new generation, and no Undo.
     pub fn loaded<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
         self.generation = next_generation();
-        write(&mut self.text)
+        let result = write(&mut self.text);
+        self.normalise();
+        result
     }
 }
 

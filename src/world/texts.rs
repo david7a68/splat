@@ -11,9 +11,9 @@
 //!   never makes its own disk conflict, and the act's Undo keeps the DM's words. A draft with
 //!   nothing to lose leaves the file to the plain path (read, patch, write while it holds what
 //!   was read) and then takes the file's new words.
-//! - **Line endings.** Splat reads `\r\n` as `\n` (`line_feeds`): the head and the text are
-//!   split from the read text, and a file whose text Splat saves has `\n` endings throughout.
-//!   The byte guard compares the raw bytes, and a note the DM only reads keeps its bytes.
+//! - **Line endings.** The words hold `\n` endings (`NoteBody`), and a file whose text Splat
+//!   saves has `\n` endings throughout (`FileDraft::write`). The byte guard compares the raw
+//!   bytes, and a note the DM only reads, or changes only by a value, keeps its bytes.
 //! - **Saved work stays saved.** Typed words are saved `SAVE_AFTER` after the DM stops
 //!   (`Texts::poll`), at Ctrl+S and on the way to anything that can lose them. The file is
 //!   replaced only while it holds the bytes Splat read (`FileDraft::save`); other bytes make a
@@ -64,22 +64,7 @@ pub struct WorldFile {
     name: String,
 }
 
-/// A line ending is not a word: Splat reads `\r\n` and a lone `\r` as `\n`. A note whose text
-/// Splat saves has `\n` endings throughout; one it only reads keeps its bytes.
-pub fn line_feeds(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.contains('\r') {
-        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
-    } else {
-        std::borrow::Cow::Borrowed(text)
-    }
-}
-
 impl NoteFile for WorldFile {
-    /// The head and the text are split from the file with `\n` endings, so they agree.
-    fn read<'a>(&self, bytes: &'a str) -> std::borrow::Cow<'a, str> {
-        line_feeds(bytes)
-    }
-
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
         super::edit::split_text(text, &self.name)
     }
@@ -208,7 +193,7 @@ impl Text {
                     .map(|bytes| {
                         // The comparison is of what Splat reads: a `\r\n` file does not show
                         // every line as different.
-                        let text = line_feeds(&bytes);
+                        let text = crate::note_editor::normalise_line_endings(&bytes);
                         self.draft
                             .file
                             .split(&text)

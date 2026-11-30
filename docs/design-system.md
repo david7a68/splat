@@ -2885,7 +2885,8 @@ block, a blank run) shows as source in its place, in Reader faces: visible marku
 colour, headings in their own size. The open block has no box, fill or border: its words start at the drawn
 words' left edge and wrap at their width, and opening it moves no other block. The frame's focus colour is
 the only sign of the keyboard. A new note is at rest, fully drawn; an empty one says `Nothing written yet.`
-in Small muted words. Once open, a block stays open while the keyboard is elsewhere. A block the caller manages
+in Small muted words. Once open, a block stays open while the keyboard is elsewhere. Line endings are not
+words: the note reads a file's `\r\n` as `\n` (a paste too), and a save writes `\n`. A block the caller manages
 (`Markdown::managed`: a world entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted
 `Small` line, `⋯` and its name (`⋯ Splat data`), whatever its length; the caret opens it whole as source.
 It is the one block whose opening moves the blocks below it.
@@ -2902,7 +2903,7 @@ It is the one block whose opening moves the blocks below it.
   wildcard arm): words and a table give their own rows, a blank run, a hidden block and a rule give one
   row per source line, and a figure gives one row. V3: on that row the caret takes the stop nearest the
   run's x (a row shorter than it takes its end). A row's stops are the bytes the caret is drawn at on
-  it, never the middle of a `\r\n`, and the row's end is one of them. On a drawn row they are the bytes
+  it, and the row's end is one of them. On a drawn row they are the bytes
   the Reader draws a caret at (`DrawnRow`): a byte on a soft wrap is a stop of both rows, a byte the
   Reader does not draw (a line's hidden blanks, a list item's mark) is none, and a row with no words has
   one, its source start. V4: the caret is then drawn on that row. A row is named by its block's source
