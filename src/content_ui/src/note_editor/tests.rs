@@ -582,6 +582,32 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     type_at(&mut doc, "h");
     assert_eq!(doc.steps().1, 0, "a new edit ends Redo");
     assert!(!doc.redo());
+    // A Markdown key (`markdown_keys`) is a step of its own: it joins no typing before it, no
+    // typing after it joins it, and its Undo gives back the words and the selection.
+    let before_key = (doc.model.source().to_owned(), doc.model.selection());
+    let steps = doc.steps().0;
+    let edit = doc
+        .model
+        .markdown_key(markdown_keys::MarkdownKey::Strong)
+        .expect("a pair at the caret");
+    doc.hand(Taken::Edited(edit));
+    assert_eq!(
+        doc.steps().0,
+        steps + 1,
+        "a Markdown key after typing is a step of its own"
+    );
+    type_at(&mut doc, "i");
+    assert_eq!(
+        doc.steps().0,
+        steps + 2,
+        "typing after a Markdown key is a step of its own"
+    );
+    assert!(doc.undo() && doc.undo());
+    assert_eq!(
+        (doc.model.source().to_owned(), doc.model.selection()),
+        before_key,
+        "Undo of the key gives back the words and the selection"
+    );
     // A program's own replace is one step that Undo takes back, the selection with it.
     let before = (doc.model.source().to_owned(), doc.model.selection());
     let words = format!("{}Ash.\n", doc.model.source());
