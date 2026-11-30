@@ -179,24 +179,21 @@ impl<'a> Reading<'a> {
 
     /// Whether bytes `range` touch source no rule may change. A caret is in a code block, an
     /// HTML block or a table where a letter typed there would be: from its first byte to the end
-    /// of its last line, and at the end of the words while it is still open there.
+    /// of its last line (a fence not closed yet runs to the end of the words, so its last line is
+    /// the one the DM is typing).
     fn verbatim(&self, range: &Range<usize>) -> bool {
         let words = self.words;
         let mut blocks = self.blocks.iter().filter(|b| b.kind.verbatim());
-        let at_end = range.end == words.len() && open_at_end(words);
         if !range.is_empty() {
             let overlaps = |held: Range<usize>| held.start < range.end && range.start < held.end;
-            return at_end
-                || self.inline_html.iter().any(|held| overlaps(held.clone()))
+            return self.inline_html.iter().any(|held| overlaps(held.clone()))
                 || blocks.any(|b| overlaps(b.start..b.end));
         }
         let at = range.start;
         let line_start = at == 0 || words[..at].ends_with('\n');
-        at_end
-            || self
-                .inline_html
-                .iter()
-                .any(|held| held.start < at && at < held.end)
+        self.inline_html
+            .iter()
+            .any(|held| held.start < at && at < held.end)
             || blocks.any(|b| b.start <= at && (at < b.end || (at == b.end && !line_start)))
     }
 
@@ -411,17 +408,6 @@ impl<'a> Reading<'a> {
             .iter()
             .any(|b| b.kind == Kind::Rule && Self::holds(b, &line))
     }
-}
-
-/// Whether a code block, an HTML block or a table is still open at the end of `words`: a letter
-/// typed there would be in it (a fence with no closing fence yet runs to the end).
-fn open_at_end(words: &str) -> bool {
-    let typed = format!("{words}x");
-    let end = words.len();
-    Reading::of(&typed)
-        .blocks
-        .iter()
-        .any(|b| b.kind.verbatim() && b.start <= end && end < b.end)
 }
 
 /// A line's marks.
