@@ -1,7 +1,7 @@
 //! Source positions for a Reader that reports presses.
 use gpui::{
     Bounds, InteractiveElement, IntoElement, MouseDownEvent, Pixels, Point, SharedString, Styled,
-    TextLayout, canvas, point, px,
+    TextLayout, canvas, point, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -267,6 +267,14 @@ impl Lines {
         self.starts.len()
     }
 
+    /// The starts of the source lines from the one holding `range.start`, `count` of them.
+    pub fn starts_of(&self, range: &SourceRange, count: usize) -> Vec<SourceByte> {
+        let first = self.line(range.start);
+        (first..first + count)
+            .filter_map(|line| self.starts.get(line).copied().map(SourceByte))
+            .collect()
+    }
+
     pub fn bytes(&self, lines: Range<usize>) -> SourceRange {
         let at = |line| SourceByte(self.starts.get(line).copied().unwrap_or(self.end));
         at(lines.start)..at(lines.end)
@@ -289,6 +297,8 @@ pub(super) struct BlockSource {
     pub range: SourceRange,
     pub line_count: usize,
     pub rows: Vec<SourceByte>,
+    /// The start of each of its source lines.
+    pub lines: Vec<SourceByte>,
 }
 
 /// The geometry from the drawn frame, used only by an opt-in reader.
@@ -311,6 +321,99 @@ enum HitKind {
     Words(TextLayout, SharedString, Rc<Map>),
 }
 
+/// One row of the drawn document (rule V), as the last layout placed it: its top and bottom in
+/// window coordinates, and its caret stops left to right (a source byte and the x the caret is
+/// drawn at). A byte on a soft wrap is a stop of both rows: the end of the one above and the
+/// start of the one below. A row with no words has one stop, its source start. Bytes the Reader
+/// does not draw (a line's hidden blanks, a list item's mark) are no stop.
+#[derive(Clone, Debug)]
+pub(super) struct DrawnRow {
+    pub top: Pixels,
+    pub bottom: Pixels,
+    pub stops: Vec<(SourceByte, Pixels)>,
+}
+
+impl Hit {
+    /// Its rows: a source line's or a block drawn as one give one row; words give a row per
+    /// laid-out row.
+    fn rows(&self) -> Vec<DrawnRow> {
+        let one = |start: SourceByte| {
+            vec![DrawnRow {
+                top: self.bounds.top(),
+                bottom: self.bounds.bottom(),
+                stops: vec![(start, self.bounds.left())],
+            }]
+        };
+        match &self.kind {
+            HitKind::Block => one(self.range.start),
+            HitKind::Row(start) => one(*start),
+            HitKind::Words(layout, text, map) => word_rows(layout, text, map, &self.range),
+        }
+    }
+}
+
+/// The rows of drawn words: for each laid-out row, every shown position on it from its start to
+/// its end, as the source bytes on the two sides of it (they differ where syntax is hidden).
+fn word_rows(layout: &TextLayout, text: &str, map: &Map, range: &SourceRange) -> Vec<DrawnRow> {
+    let origin = layout.bounds().origin;
+    let height = layout.line_height();
+    let source_of = |shown: usize, left: bool| {
+        map.at(ShownByte(shown), left)
+            .unwrap_or(range.start)
+            .clamp(range.start, range.end)
+    };
+    let mut rows = Vec::new();
+    let mut top = origin.y;
+    let mut start = 0;
+    for line in layout.line_layouts().iter() {
+        let len = line.len().min(text.len().saturating_sub(start));
+        let words = &text[start..start + len];
+        let ends = line
+            .wrap_boundaries()
+            .iter()
+            .map(|wrap| line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index)
+            .chain([len]);
+        let mut row_start = 0;
+        for (n, row_end) in ends.enumerate() {
+            let mut stops: Vec<(SourceByte, Pixels)> = Vec::new();
+            for shown in (row_start..=row_end).filter(|at| words.is_char_boundary(*at)) {
+                // A row's start is at its left edge (GPUI places a wrap's index at the end of
+                // the row before).
+                let x = if shown == row_start {
+                    px(0.0)
+                } else {
+                    line.position_for_index(shown, height)
+                        .map_or(px(0.0), |spot| spot.x)
+                };
+                for left in [true, false] {
+                    let at = source_of(start + shown, left);
+                    if !stops.iter().any(|stop| stop.0 == at) {
+                        stops.push((at, origin.x + x));
+                    }
+                }
+            }
+            let row_top = top + height * n as f32;
+            rows.push(DrawnRow {
+                top: row_top,
+                bottom: row_top + height,
+                stops,
+            });
+            row_start = row_end;
+        }
+        top += line.size(height).height;
+        start += len + 1;
+    }
+    if rows.is_empty() {
+        // Words with no letters still give their row.
+        rows.push(DrawnRow {
+            top: origin.y,
+            bottom: origin.y + height,
+            stops: vec![(range.start, origin.x)],
+        });
+    }
+    rows
+}
+
 impl Presses {
     /// Where the caret at source byte `at` is drawn, as the last layout placed it (window
     /// coordinates, its line's top left): the inverse of `source_at_point` for drawn words.
@@ -324,6 +427,7 @@ impl Presses {
                 }
                 layout.position_for_index(shown)
             }
+            HitKind::Row(start) if *start == at => Some(hit.bounds.origin),
             _ => None,
         };
         // The words that hold the byte; else the words that end at it.
@@ -351,6 +455,22 @@ impl Presses {
         self.ignored.borrow_mut().push(bounds);
     }
 
+    /// A drawn block of source lines with no words (a blank run, a hidden block, a rule, a
+    /// figure): one row per line, each at its line's start (rule V: every drawn block gives its
+    /// rows to the document's one sequence of rows).
+    pub fn lines(&self, bounds: Bounds<Pixels>, range: SourceRange, lines: &[SourceByte]) {
+        let count = lines.len().max(1);
+        let height = bounds.size.height / count as f32;
+        for (n, start) in lines.iter().enumerate() {
+            let top = bounds.top() + height * n as f32;
+            let row = Bounds::new(point(bounds.left(), top), size(bounds.size.width, height));
+            self.row(row, range.clone(), *start);
+        }
+        if lines.is_empty() {
+            self.block(bounds, range);
+        }
+    }
+
     pub fn block(&self, bounds: Bounds<Pixels>, range: SourceRange) {
         self.hits.borrow_mut().push(Hit {
             bounds,
@@ -373,6 +493,62 @@ impl Presses {
             range,
             kind: HitKind::Words(layout, text, map),
         });
+    }
+
+    /// Every row of the drawn document in the last layout, top to bottom (rule V).
+    pub fn rows(&self) -> Vec<DrawnRow> {
+        let mut rows: Vec<DrawnRow> = self.hits.borrow().iter().flat_map(Hit::rows).collect();
+        rows.sort_by(|a, b| f32::from(a.top).total_cmp(&f32::from(b.top)));
+        rows
+    }
+
+    /// The drawn row next to `edge` (a y in window coordinates) toward the document's end with
+    /// `down`, else toward its start, of the blocks outside `skip` (the open block's bytes):
+    /// with `down` the first row whose top is at or below `edge`, else the last whose bottom is
+    /// at or above it; of two as near, one with words or a source line before a block drawn as
+    /// one. Blocks are laid out in rows nearest first, until none can hold a nearer row.
+    pub fn row_beside(&self, edge: Pixels, down: bool, skip: SourceRange) -> Option<DrawnRow> {
+        let hits = self.hits.borrow();
+        let slack = 0.5;
+        // How far past the edge a row or a block's nearest part is (below zero: not past it).
+        let past =
+            |top: Pixels, bottom: Pixels| f32::from(if down { top - edge } else { edge - bottom });
+        let inside = |hit: &Hit| {
+            !skip.is_empty() && skip.start <= hit.range.start && hit.range.end <= skip.end
+        };
+        let reaches = |hit: &Hit| {
+            if down {
+                hit.bounds.bottom() > edge + px(slack)
+            } else {
+                hit.bounds.top() < edge - px(slack)
+            }
+        };
+        let mut nearest: Vec<(f32, &Hit)> = hits
+            .iter()
+            .filter(|hit| !inside(hit) && reaches(hit))
+            .map(|hit| (past(hit.bounds.top(), hit.bounds.bottom()).max(0.0), hit))
+            .collect();
+        nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best: Option<(f32, bool, DrawnRow)> = None;
+        for (bound, hit) in nearest {
+            if best.as_ref().is_some_and(|(far, ..)| bound > far + slack) {
+                break;
+            }
+            let block = matches!(hit.kind, HitKind::Block);
+            for row in hit.rows() {
+                let far = past(row.top, row.bottom);
+                if far < -slack {
+                    continue;
+                }
+                let better = best.as_ref().is_none_or(|(near, near_block, _)| {
+                    far < near - slack || (far <= near + slack && *near_block && !block)
+                });
+                if better {
+                    best = Some((far, block, row));
+                }
+            }
+        }
+        best.map(|(.., row)| row)
     }
 
     pub fn source_at(&self, position: Point<Pixels>) -> Option<SourceByte> {
