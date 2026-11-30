@@ -4728,7 +4728,8 @@ mod tests {
         assert!(
             reader
                 .change(&campaign, item(salt), &index, "status", "waiting".into())
-                .is_none()
+                .is_none(),
+            "Y3: status refused while the text is in conflict"
         );
         assert_eq!(
             fs::read_to_string(file(salt)).unwrap(),
