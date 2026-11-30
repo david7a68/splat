@@ -287,7 +287,6 @@ impl RenderOnce for NoteEditor {
             focus,
             probe,
             reveal,
-            watching,
         } = state.update(cx, |state, cx| state.frame(&snapshot, given, window, cx));
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();
@@ -396,14 +395,17 @@ impl RenderOnce for NoteEditor {
             .flex_col()
             .child(column)
             .child(below);
-        // While a press is held or recorded, the pointer's moves and the release anywhere in
-        // the window. The release that ends a drag stops there: no control under the pointer
-        // acts on it (its click fires only in the release's later phase).
-        let watch = watching.then(|| {
+        // In every paint of the editor: the pointer's moves and the release anywhere in the
+        // window (at rest a move is one match), so a press, its moves and its release all come
+        // here, also before the next paint. The release that ends a drag stops there: no control
+        // under the pointer acts on it (its click fires only in the release's later phase). And
+        // one step of the pointer's state for the paint itself (a drag's scroll and its head).
+        let watch = {
             let state = state.clone();
             gpui::canvas(
                 |_, _, _| {},
-                move |_, _, window, _| {
+                move |_, _, window, cx| {
+                    state.update(cx, |state, cx| state.painted_frame(window, cx));
                     let moves = state.clone();
                     window.on_mouse_event(
                         move |event: &gpui::MouseMoveEvent, phase, window, cx| {
@@ -424,7 +426,7 @@ impl RenderOnce for NoteEditor {
                         if phase.capture()
                             && event.button == gpui::MouseButton::Left
                             && ups.update(cx, |state, cx| {
-                                state.input(moves::Input::PointerUp, window, cx)
+                                state.input(moves::Input::PointerUp(event.position), window, cx)
                             })
                         {
                             cx.stop_propagation();
@@ -434,7 +436,7 @@ impl RenderOnce for NoteEditor {
             )
             .absolute()
             .size_0()
-        });
+        };
         // After the selection changed, the caret's line comes into view once it is laid out.
         let after = reveal.then(|| {
             let state = state.clone();
@@ -456,7 +458,7 @@ impl RenderOnce for NoteEditor {
             .cursor_text()
             .child(column)
             .children(after)
-            .children(watch);
+            .child(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
         // own, so no word runs under it.
         let column = if self.fill {
