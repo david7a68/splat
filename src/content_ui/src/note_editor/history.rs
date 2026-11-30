@@ -146,10 +146,6 @@ pub enum Joining {
     Continues,
     /// The caret moved since the last edit: a step of its own, which the next edit may join.
     AfterMove,
-    /// The caret is where a load of other words left it, not moved since: a step of its own,
-    /// as `AfterMove`. The draft may give the typed words a line of their own
-    /// (`sessions::own_line`).
-    AfterLoad,
     /// A task box pressed: one byte, a step of its own, and the selection stays.
     Task,
 }
@@ -531,7 +527,7 @@ impl Versions {
                 }
             }
             joining => {
-                if matches!(joining, Joining::AfterMove | Joining::AfterLoad) {
+                if joining == Joining::AfterMove {
                     self.history.close();
                 }
                 Step {

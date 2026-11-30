@@ -1305,13 +1305,7 @@ pub fn section(body: &str, name: &str) -> Option<Section> {
 /// Where the Notes panel's part of a session note starts: its `What happened` heading
 /// (`section`), else the note's start.
 pub fn notes_part_start(body: &str) -> usize {
-    notes_part(body).start
-}
-
-/// The Notes panel's part of a session note (`note_editor::PartRule`): the lines of its `What
-/// happened` heading, from one `section` call; an empty range at 0 when it has none.
-pub fn notes_part(body: &str) -> Range<usize> {
-    section(body, WHAT_HAPPENED).map_or(0..0, |section| section.heading)
+    section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
 }
 
 /// Where a note's `What happened` section ends, if it has one: before the line ending that ends
@@ -1355,44 +1349,6 @@ pub fn fresh_line_in_note(body: &mut String) -> (usize, bool) {
         body.insert_str(kept, &"\n".repeat(before + after - blank));
     }
     (body[..kept + before].chars().count(), changed)
-}
-
-/// The first words typed after a step of the run (`after_step`) or in a new load of the note:
-/// `length` bytes at `at` of `words`, as typed. They never join a heading's line: typed after a
-/// heading that is the note's last line, with no line end, they start a paragraph under it, and
-/// typed before a heading on its line they end their own line. (A load puts the caret on no
-/// other heading's line; the DM editing a heading's end changes no line.) After a step, typed at
-/// the end of any line of words, they start a paragraph too. The words with the breaks and the caret after the typed words, or `None`
-/// when nothing changes. The one way the note makes a line for typed words; a load or a caret
-/// move makes none.
-pub fn own_line(
-    words: &str,
-    at: usize,
-    length: usize,
-    after_step: bool,
-) -> Option<(String, usize)> {
-    let typed_end = at
-        .checked_add(length)
-        .filter(|end| words.is_char_boundary(*end))?;
-    if !words.is_char_boundary(at) {
-        return None;
-    }
-    let (before, rest) = (&words[..at], &words[typed_end..]);
-    let line_start = before.is_empty() || before.ends_with('\n');
-    let line_end = rest.chars().next().is_none_or(|c| c == '\n');
-    // The note's headings as they were before the typed words.
-    let without = format!("{before}{rest}");
-    let found = headings(&without);
-    let ends_heading = !line_start && rest.is_empty() && found.holds(at - 1);
-    if !line_start && line_end && (after_step || ends_heading) {
-        let now = format!("{before}\n\n{}", &words[at..]);
-        return Some((now, typed_end + 2));
-    }
-    if line_start && !line_end && found.holds(at) {
-        let now = format!("{}\n{rest}", &words[..typed_end]);
-        return Some((now, typed_end));
-    }
-    None
 }
 
 /// A text's headings (`headings`), one level down, so that it sits inside a section of a note.

@@ -295,10 +295,10 @@ pub(super) fn editor(
         .entry((session, in_panel))
         .or_insert_with(|| {
             // The Notes panel shows the note's part: from its `What happened` heading on, as the
-            // words now give it (`notes_part`), or from the caret's block while that is
+            // words now give it (`notes_part_start`), or from the caret's block while that is
             // higher. Every byte the editor takes and gives stays a byte of the whole note.
             if in_panel {
-                kit::NoteHandle::part("", crate::sessions::notes_part, window, cx)
+                kit::NoteHandle::part("", crate::sessions::notes_part_start, window, cx)
             } else {
                 kit::NoteHandle::new("", window, cx)
             }

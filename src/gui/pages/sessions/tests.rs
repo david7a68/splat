@@ -1283,7 +1283,9 @@ fn plan_add_and_undo() {
         "the footer's Undo takes the added event back"
     );
     // A run list read again at once (a plan's Delete or its Undo reads it before the next
-    // poll) reaches the plan in the same frame: its kept copy is not the old list.
+    // poll) reaches the plan in the same frame: its kept copy is not the old list. The saved
+    // runs are read with the campaign's fights, so they are read first.
+    wait_for_fights(&mut shell);
     shell.update(|root, _, _| {
         let campaign = root
             .app
@@ -1697,12 +1699,13 @@ fn review_panel_after_group_rename() {
     );
     // A sync moves the file, adds a plan line and changes the selected words: the panel takes
     // the new words whole, and no selection made on the old words is carried onto them. The
-    // old caret's byte now lies above the part, so the caret goes under the heading.
-    shell.update(|root, window, cx| {
+    // caret is the old caret's byte, clipped (rule M1: it was moved under the heading in K1).
+    let old = shell.update(|root, window, cx| {
         let handle = super::note::handle(root, true).unwrap();
         let at = handle.read(cx).words.find("heron").unwrap();
         handle.select(at..at + "heron".len(), window, cx);
         handle.focus(window, cx);
+        at + "heron".len()
     });
     let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
     let incoming = std::fs::read_to_string(&path)
@@ -1720,23 +1723,13 @@ fn review_panel_after_group_rename() {
         cx.notify();
     });
     shell.settle();
-    assert!(note_words(&mut shell).contains("Ivory bell. The rope snapped."));
-    shell.type_text("Wren");
-    shell.press("ctrl-s");
-    let after = std::fs::read_to_string(moved).unwrap();
-    assert!(
-        after.contains("Wren")
-            && after.contains("Ivory bell. The rope snapped.")
-            && after.contains("chalk and bread for the walk north.\n"),
-        "the old selection replaced new words: {after}"
-    );
-    assert!(
-        after.contains("\n## What happened\nWren\nA bell rang."),
-        "the next word goes under the heading: {after}"
-    );
-    // A sync leaves What happened as the note's last line, or right before the next heading:
-    // no line under it to type on. The load writes nothing and asks for no save; the first
-    // words typed after it start their own line.
+    let loaded = note_words(&mut shell);
+    assert!(loaded.contains("Ivory bell. The rope snapped."));
+    types_at_the_loaded_caret(&mut shell, &loaded, old);
+    // A sync leaves What happened as the note's last line, or right before the next heading.
+    // The load writes nothing and asks for no save. The caret is the old caret's byte, clipped,
+    // and the first word lands there (rule M1: in L2 it started a line of its own); one Ctrl+Z
+    // gives back the loaded bytes. A second sync that changes only a property moves nothing.
     for tail in ["", "\n## Open threads\n"] {
         // As the DM leaves it: a fresh line under What happened (Ctrl+J closes the panel and
         // opens it again on that line), saved.
@@ -1747,7 +1740,7 @@ fn review_panel_after_group_rename() {
         shell.press("ctrl-j");
         shell.press("ctrl-j");
         shell.press("ctrl-s");
-        // The plan is longer than the old words: the old caret's byte falls above the part.
+        let old = panel_caret_byte(&mut shell);
         let plan = "Follow the stream to the second footbridge. ".repeat(12);
         let incoming = format!("## Plan for tonight\n\n{plan}\n\n## What happened{tail}");
         load_note(&mut shell, &incoming);
@@ -1758,19 +1751,83 @@ fn review_panel_after_group_rename() {
                 Some(crate::sessions::DraftState::Unsaved)
             )
         });
+        let file = std::fs::read_to_string(&path).unwrap();
         assert!(
-            std::fs::read_to_string(&path).unwrap().ends_with(&incoming) && !unsaved,
+            file.ends_with(&incoming) && !unsaved,
             "a load writes nothing and asks for no save"
         );
-        shell.type_text("Wren");
-        shell.press("ctrl-s");
-        let saved = review_saved_body(&mut shell);
-        assert_eq!(
-            crate::sessions::section_text(&saved, "What happened").as_deref(),
-            Some("Wren"),
-            "the first words after a load start their own line: {saved}"
-        );
+        std::fs::write(&path, file.replacen("---\n", "---\ncolor: green\n", 1)).unwrap();
+        shell.update(|root, _, cx| {
+            root.app.sessions.check_disk_now();
+            cx.notify();
+        });
+        shell.settle();
+        types_at_the_loaded_caret(&mut shell, &incoming, old);
     }
+}
+
+/// The Notes panel's caret, a byte of the whole note.
+fn panel_caret_byte(shell: &mut Shell) -> usize {
+    shell.update(|root, _, cx| {
+        let read = super::note::handle(root, true).unwrap().read(cx);
+        if read.reversed {
+            read.selection.start
+        } else {
+            read.selection.end
+        }
+    })
+}
+
+/// On the page: after a load, a click at the drawn caret and a letter extend the heading the
+/// caret is drawn after; nothing gives the letter a line of its own.
+#[test]
+fn page_click_after_a_load_types_at_the_drawn_caret() {
+    let mut shell = Shell::new("page-click-after-load", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Moss");
+    let before = "Old ending.";
+    load_note(&mut shell, before);
+    let note = note_handle(&mut shell);
+    shell.update(|_, window, cx| {
+        note.set_caret(before.len(), window, cx);
+        note.focus(window, cx);
+    });
+    let after = "## Reed";
+    load_note(&mut shell, after);
+    let at = shell.update(|_, _, cx| note.drawn_caret(cx).unwrap().center());
+    shell.click_at(at);
+    assert_eq!(shell.update(|_, _, cx| note.caret(cx)), after.len());
+    shell.type_text("s");
+    shell.press("ctrl-s");
+    assert_eq!(review_saved_body(&mut shell), "## Reeds");
+}
+
+/// After a load of `loaded`: the caret is `old`, clipped into the words; a word typed lands
+/// there; one Ctrl+Z gives back the loaded bytes.
+fn types_at_the_loaded_caret(shell: &mut Shell, loaded: &str, old: usize) {
+    let at = (0..=old.min(loaded.len()))
+        .rev()
+        .find(|at| loaded.is_char_boundary(*at))
+        .unwrap_or(0);
+    assert_eq!(
+        panel_caret_byte(shell),
+        at,
+        "after a load the caret is its old byte, clipped"
+    );
+    shell.type_text("Wren");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(shell),
+        format!("{}Wren{}", &loaded[..at], &loaded[at..]),
+        "the word lands at the caret"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(shell),
+        loaded,
+        "one Ctrl+Z gives back the loaded bytes"
+    );
 }
 
 /// Ctrl+J opens the notes panel beside another page, with the note's slice from What happened;
@@ -1872,6 +1929,12 @@ fn notes_panel_beside_another_page() {
         ),
     ] {
         load_note(&mut shell, sample);
+        // After a load the caret is its old byte, clipped (rule M1), and a caret above the
+        // part widens the window: the part is read with the caret in it, at the note's end.
+        shell.update(|root, window, cx| {
+            let handle = super::note::handle(root, true).unwrap();
+            handle.select(sample.len()..sample.len(), window, cx);
+        });
         let actual = window_start(&mut shell);
         if actual != expected {
             heading_errors.push((sample, expected, actual));

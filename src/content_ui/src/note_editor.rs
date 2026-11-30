@@ -619,22 +619,18 @@ pub struct Stamped<T> {
     revision: Revision,
 }
 
-/// The rule that finds a view's part of the note (the Notes panel: the note from its `What
-/// happened` heading on): the lines of the part's heading, in bytes of the words. The part
-/// starts at their start, and its words at their end. An empty range at 0 when the note has no
-/// such heading: the part is the whole note. The caller's rule, given once when the model is
-/// made (`NoteModel::with_part`): the model knows no heading of its own.
-pub type PartRule = fn(&str) -> Range<usize>;
+/// The rule that finds where a view's part of the note starts, a byte of the words (the Notes
+/// panel: the note from its `What happened` heading on). The caller's words, given once when the
+/// model is made (`NoteModel::with_part`): the model knows no heading of its own.
+pub type PartRule = fn(&str) -> usize;
 
 /// A view that shows a part of the note: its rule, and where the rule puts the part in the words
-/// now: its start (the start of a segment) and the first byte under its heading. Found again
-/// from the words whenever they change (`resplit`), as the segments are: never moved through a
-/// change, so it cannot go stale.
+/// now (the start of a segment). Found again from the words whenever they change (`resplit`),
+/// as the segments are: never moved through a change, so it cannot go stale.
 #[derive(Clone, Copy, Debug)]
 struct Part {
     rule: PartRule,
     start: usize,
-    under: usize,
 }
 
 /// One note in the editor. Each move is one method; after each, `view` says what the view
@@ -652,8 +648,8 @@ pub struct NoteModel {
     revision: Revision,
     /// The last change of the words, and the revision it made (`carry`).
     last_change: Option<(Revision, Change)>,
-    /// What came since the last edit: the next edit is a step of its own after a move or a
-    /// load (`Joining`).
+    /// What came since the last edit: the next edit is a step of its own after a move or other
+    /// words (`Joining`).
     since: Since,
 }
 
@@ -663,10 +659,8 @@ enum Since {
     /// Nothing: the next edit may join the last.
     #[default]
     Edit,
-    /// The caret moved.
+    /// The caret moved, or other words came.
     Move,
-    /// Other words were taken whole and the caret placed in them; nothing moved it since.
-    Load,
 }
 
 impl NoteModel {
@@ -695,23 +689,17 @@ impl NoteModel {
     /// selection is higher (`window`).
     #[must_use]
     pub fn with_part(mut self, rule: PartRule) -> Self {
-        self.part = Some(Part {
-            rule,
-            start: 0,
-            under: 0,
-        });
+        self.part = Some(Part { rule, start: 0 });
         self.find_part();
         self
     }
 
-    /// The part in the words now, by the view's rule (one call): its start, the start of the
-    /// segment that holds the heading's first byte, and the first byte under the heading.
+    /// The part's start in the words now, by the view's rule: the start of the segment that
+    /// holds the rule's byte.
     fn find_part(&mut self) {
         if let Some(part) = &mut self.part {
-            let heading = (part.rule)(&self.source);
-            let at = floor_boundary(&self.source, heading.start);
+            let at = floor_boundary(&self.source, (part.rule)(&self.source));
             part.start = self.segments[owner(&self.segments, at)].text.start;
-            part.under = floor_boundary(&self.source, heading.end).max(at);
         }
     }
 
@@ -939,7 +927,6 @@ impl NoteModel {
         let joining = match std::mem::take(&mut self.since) {
             Since::Edit => Joining::Continues,
             Since::Move => Joining::AfterMove,
-            Since::Load => Joining::AfterLoad,
         };
         Taken::Edited(Edit::Replace {
             range: at..at + old_part.len(),
@@ -973,9 +960,8 @@ impl NoteModel {
     /// from the new words and the selection (`window`). A selection moved through the changes,
     /// or stated by one, stays where it is. Words taken whole that are the words held change no
     /// selection. Other words taken whole were not the ones selected, so no selection is carried
-    /// onto them: it becomes a caret at the old caret's byte, clipped into them. In a view of a
-    /// part, a byte above the part's words (above the part, or on its heading's lines) goes to
-    /// the first line under the heading, so the next letter never goes into the heading.
+    /// onto them: it becomes a caret at the old caret's byte, clipped into them, and nothing
+    /// more. A caret above the part widens the window (`window`).
     pub fn follow(&mut self, words: &str, follow: Follow<'_>) {
         let words = &*normalise_line_endings(words);
         let same = words == self.source;
@@ -1004,18 +990,11 @@ impl NoteModel {
         } else {
             self.revision.0 += 1;
         }
-        self.since = match follow {
-            Follow::Whole if !same => Since::Load,
-            _ => Since::Move,
-        };
+        self.since = Since::Move;
         let after = after.unwrap_or_default();
         let after = match follow {
             Follow::Whole if !same => {
                 let at = floor_boundary(&self.source, after.head.0);
-                let at = match self.part {
-                    Some(part) if at < part.under => part.under,
-                    _ => at,
-                };
                 Selection {
                     anchor: self.in_words(at),
                     head: self.in_words(at),
