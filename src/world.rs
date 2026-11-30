@@ -2264,6 +2264,10 @@ pub enum FooterAct {
     LostCopy(Uuid),
     /// `Discard draft` of a draft whose note is gone, by the note's ID.
     LostDiscard(Uuid),
+    /// `Copy draft text` of a world entry's text whose note no editor shows now, by its ID.
+    TextCopy(Uuid),
+    /// `Discard draft` of that text, by the note's ID.
+    TextDiscard(Uuid),
     /// `Undo tick` of an open question: the World page's ticks.
     Untick,
     /// `Edit in Obsidian` of the file the error names.
@@ -2297,6 +2301,8 @@ enum Slot {
     Reloaded,
     /// A world entry's text that a disk conflict's Reload replaced.
     TextReloaded,
+    /// A world entry's text that `Discard draft` let go.
+    TextDiscarded,
 }
 
 impl design::results::Owner for Slot {
@@ -2322,6 +2328,8 @@ enum ReaderResult {
     /// The campaign and the entry whose text Reload replaced; the text's draft keeps what Undo
     /// brings back (`texts::Texts::undo_reload`).
     TextReloaded(Uuid, Uuid),
+    /// A world entry's text let go, whole, for its `Undo discard` (`texts::Texts::restore`).
+    TextDiscarded(texts::Discarded),
 }
 
 impl design::results::Kept for ReaderResult {
@@ -2340,6 +2348,7 @@ impl design::results::Kept for ReaderResult {
             Self::Discarded(..) => Slot::Discarded,
             Self::Reloaded(_) => Slot::Reloaded,
             Self::TextReloaded(..) => Slot::TextReloaded,
+            Self::TextDiscarded(_) => Slot::TextDiscarded,
         }
     }
 }
@@ -2948,6 +2957,7 @@ impl Reader {
             Slot::Change,
             Slot::Reloaded,
             Slot::TextReloaded,
+            Slot::TextDiscarded,
             Slot::Discarded,
             Slot::FileRename,
             Slot::Name,
@@ -2973,6 +2983,8 @@ impl Reader {
                 ReaderResult::TextReloaded(owner, at) => {
                     *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
                 }
+                // Whatever note is open, in its own campaign (as a lost form's discard).
+                ReaderResult::TextDiscarded(discarded) => discarded.campaign() == campaign.id,
                 _ if editing => false,
                 ReaderResult::Change(change) => change.shows_on(campaign, path),
                 ReaderResult::FileRename(rename) => {
@@ -3008,6 +3020,9 @@ impl Reader {
                         )),
                         UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
                     ),
+                    ReaderResult::TextDiscarded(discarded) => {
+                        discarded_outcome(discarded.name(), FooterAct::Undo)
+                    }
                     ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
                         Notice::new(crate::sentence!(
                             "Reloaded from disk. Your previous text is kept until you type in it again."
@@ -3049,7 +3064,8 @@ impl Reader {
             ReaderResult::FileRename(rename) => rename.undo(&texts, campaign),
             ReaderResult::Discarded(..)
             | ReaderResult::Reloaded(_)
-            | ReaderResult::TextReloaded(..) => Ok(()),
+            | ReaderResult::TextReloaded(..)
+            | ReaderResult::TextDiscarded(_) => Ok(()),
         }) {
             Ok((ReaderResult::Discarded(id, draft), ())) => {
                 self.edits.insert(id, *draft);
@@ -3063,6 +3079,10 @@ impl Reader {
             }
             Ok((ReaderResult::TextReloaded(owner, id), ())) => {
                 self.held.texts.undo_reload(owner, id);
+                None
+            }
+            Ok((ReaderResult::TextDiscarded(discarded), ())) => {
+                self.held.texts.restore(discarded);
                 None
             }
             Ok((ReaderResult::Identity(_, change), ())) => {

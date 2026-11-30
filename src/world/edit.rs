@@ -588,21 +588,40 @@ impl Reader {
         })
     }
 
-    /// An edit form with changes, or a Log line with typed words, that is not saved.
+    /// An edit form with changes, a Log line with typed words, or a world entry's text with
+    /// words its file does not hold, that is not saved.
     pub fn has_unsaved_edits(&self) -> bool {
-        self.edits.values().any(EditDraft::dirty) || self.typed_log_lines().next().is_some()
+        self.edits.values().any(EditDraft::dirty)
+            || self.typed_log_lines().next().is_some()
+            || self.held.texts.any_unsaved()
     }
 
-    /// Entries with changes that are not saved, by name: edit forms, and typed Log lines.
+    /// Entries with changes that are not saved, by name: edit forms, typed Log lines, and texts
+    /// with unsaved words (of the campaigns the readers hold).
     pub fn unsaved_edits(&self) -> Vec<(Uuid, String)> {
+        let texts: Vec<_> = self
+            .edits
+            .values()
+            .map(|draft| draft.campaign)
+            .chain(self.held.log_fields.keys().map(|(campaign, _)| *campaign))
+            .chain(self.held.texts.campaigns())
+            .collect();
         let mut names: Vec<_> = self
             .edits
             .iter()
             .filter(|(_, draft)| draft.dirty())
             .map(|(id, draft)| (*id, draft.name.clone()))
             .chain(self.typed_log_lines())
+            .chain(
+                texts
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .flat_map(|campaign| self.held.texts.unsaved_names(campaign, self.place())),
+            )
             .collect();
         names.sort_by(|a, b| a.1.cmp(&b.1));
+        names.dedup();
         names
     }
 
@@ -836,6 +855,47 @@ impl Reader {
                     )
                 ),
             );
+        }
+        // A world entry's text with unsaved words whose note no editor shows now: gone, not
+        // readable, or no longer the DM's to write. Its words wait here, in the reader where
+        // the DM last wrote them, until the DM copies them or lets them go.
+        let here = index_campaign(index);
+        let place = self.place();
+        let writable = |id: Uuid| {
+            index
+                .position(id)
+                .is_some_and(|at| editable(&index.items[at], index))
+        };
+        for (id, name, gone) in self.held.texts.waiting(here, place, writable) {
+            let words = if gone {
+                format!(
+                    "The note for your unsaved text of {name} is gone from its folder. It was deleted or moved out of the campaign."
+                )
+            } else {
+                format!(
+                    "Your unsaved text of {name} waits: its note changed on disk and cannot be written now. Copy the text, or repair the note."
+                )
+            };
+            messages.outcome(
+                FaultMessage::new(&super::ReaderFault::Waiting(words))
+                    .choice(Choice::new(
+                        MessageChoice::Choice("Copy draft text"),
+                        super::FooterAct::TextCopy(id),
+                    ))
+                    .choice(Choice::new(
+                        MessageChoice::Lose("Discard draft"),
+                        super::FooterAct::TextDiscard(id),
+                    )),
+            );
+        }
+    }
+
+    /// This reader's place for a world entry's text: Lookup's compact reader, else World's.
+    fn place(&self) -> super::texts::Place {
+        if self.compact {
+            super::texts::Place::Lookup
+        } else {
+            super::texts::Place::World
         }
     }
 

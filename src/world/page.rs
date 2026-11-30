@@ -1429,6 +1429,33 @@ mod tests {
         page.set_campaign(Uuid::new_v4());
         assert!(page.reader.has_unsaved_edits());
         assert_eq!(page.reader.unsaved_edits(), vec![(id, "Hob".to_owned())]);
+        // A world entry's text with unsaved words counts too, named once though both readers
+        // share it: by the reader where the DM wrote it.
+        let dir = tempfile::tempdir().unwrap();
+        let (campaign, index) = held_npc_campaign(dir.path());
+        let rook = splat::character::stable_id("NPCs/Rook.md");
+        let item = &index.items[index.position(rook).unwrap()];
+        let world = WorldPage::default();
+        let mut lookup = Reader::default();
+        lookup.compact = true;
+        lookup.use_texts_of(&world.reader);
+        assert!(!world.reader.has_unsaved_edits());
+        let texts = world.reader.texts().clone();
+        let words = texts
+            .view(&campaign, item, crate::world::texts::Place::Lookup)
+            .unwrap()
+            .words;
+        texts.edited(
+            campaign.id,
+            rook,
+            crate::world::texts::Place::Lookup,
+            &format!("{words}Typed in Lookup.\n"),
+        );
+        assert!(world.reader.has_unsaved_edits() && lookup.has_unsaved_edits());
+        assert_eq!(lookup.unsaved_edits(), vec![(rook, "Rook".to_owned())]);
+        assert!(world.reader.unsaved_edits().is_empty(), "named once");
+        world.reader.texts().save_pending();
+        assert!(!world.reader.has_unsaved_edits(), "saved");
     }
 
     fn held(page: &WorldPage) -> Option<String> {

@@ -349,6 +349,13 @@ fn world_facts_questions_tick_and_undo() {
     )
     .unwrap();
     reload(&mut shell, Some(horn));
+    // 5. Words typed in the note's text and not saved: leaving the note saves them, and the
+    // tick below writes beside them, with no conflict.
+    shell.update(move |root, _, _| root.app.world_page.press_note(horn));
+    shell.settle();
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text("Typed before the tick.");
     shell.click("Open questions · 1 question");
     assert_eq!(
         shell.read(|root| root.app.world_page.view()),
@@ -362,6 +369,10 @@ fn world_facts_questions_tick_and_undo() {
     shell.capture("world-facts__13-open-questions__1200x800");
     let path = root(&mut shell).join("Lore/Horn Rings.md");
     let open = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        open.ends_with("Typed before the tick."),
+        "5: leaving the note saved its words"
+    );
     shell.click(question);
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -994,7 +1005,7 @@ fn world_note_renamed_takes_the_file_name() {
 fn world_note_duplicated_offers_each_repair() {
     let mut shell = world_over("world-note-duplicated", Seed::Campaign, default_size());
     let guard = note_id(&mut shell, "Guard");
-    entry(
+    let rook = entry(
         &mut shell,
         "NPCs/Rook Ambry.md",
         "Rook Ambry",
@@ -1048,6 +1059,14 @@ fn world_note_duplicated_offers_each_repair() {
         "{:?}",
         crate::gui::kit::probe::names()
     );
+    // 10. Words typed in the note's text before a second copy appears are saved to the file
+    // Splat read, which still holds its bytes; while two files claim the note, its reader
+    // offers no text editor.
+    shell.update(move |root, _, _| root.app.world_page.press_note(rook));
+    shell.settle();
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Typed before the copy.");
     shell.click(undo);
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
@@ -1055,6 +1074,19 @@ fn world_note_duplicated_offers_each_repair() {
         "Undo gives the copy its identity back"
     );
     reload(&mut shell, None);
+    shell.update(move |root, _, _| root.app.world_page.press_note(rook));
+    shell.settle();
+    shell.settle();
+    assert!(
+        std::fs::read_to_string(&original)
+            .unwrap()
+            .ends_with(" Typed before the copy."),
+        "10: the typed words are saved to the file Splat read"
+    );
+    assert!(
+        crate::gui::kit::probe::find_all("Text").is_empty(),
+        "10: a second copy offers no text editor"
+    );
     shell.capture("world-note-duplicated__06-world-copy-repair-undone__1200x800");
 }
 
@@ -1723,6 +1755,85 @@ fn world_note_deleted() {
         ""
     );
     assert!(shell.bounds("Clear").is_none());
+    // 9, 10. A text's file that moves, goes, or becomes unreadable under unsaved words: a move
+    // keeps the words with the note; a file that went or cannot be read leaves them waiting in
+    // the footer, with `Copy draft text` and `Discard draft`, whose Undo gives them back.
+    let gate = entry(&mut shell, "NPCs/Gatekeeper.md", "Gatekeeper", "npc", "");
+    entry(&mut shell, "Locations/Gate.md", "Gate", "location", "");
+    reload(&mut shell, Some(gate));
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().id);
+    let unsaved = move |shell: &mut Shell| {
+        shell.read(move |root| root.app.world_page.reader.texts().unsaved(campaign).len())
+    };
+    let type_in = |shell: &mut Shell, id: Uuid, words: &str| {
+        shell.update(move |root, _, _| root.app.world_page.press_note(id));
+        shell.settle();
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.type_text(words);
+    };
+    type_in(&mut shell, gate, " Moved in Obsidian.");
+    let old = root(&mut shell).join("NPCs/Gatekeeper.md");
+    let moved = root(&mut shell).join("Locations/Gatekeeper.md");
+    std::fs::rename(&old, &moved).unwrap();
+    reload(&mut shell, Some(gate));
+    shell.update(move |root, _, _| root.app.world_page.press_note(gate));
+    shell.settle();
+    shell.press("ctrl-s");
+    shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
+    assert!(
+        std::fs::read_to_string(&moved)
+            .unwrap()
+            .ends_with(" Moved in Obsidian."),
+        "9: the words follow the moved note"
+    );
+    assert!(!old.exists(), "9: no file where the note was");
+    // Gone: the words wait in the footer.
+    type_in(&mut shell, gate, " Then deleted.");
+    std::fs::remove_file(&moved).unwrap();
+    let gate_place = note_id(&mut shell, "Gate");
+    shell.update(move |root, _, _| root.app.world_page.press_note(gate_place));
+    shell.settle();
+    reload(&mut shell, None);
+    shell.settle();
+    assert_eq!(unsaved(&mut shell), 1, "9: the words wait");
+    let gone = "The note for your unsaved text of Gatekeeper is gone from its folder. It was deleted or moved out of the campaign.";
+    assert!(
+        shell.texts().iter().any(|(words, _)| words.contains(gone)),
+        "9: the footer says so: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    assert!(
+        shell.bounds("Copy draft text").is_some(),
+        "9: Copy draft text"
+    );
+    shell.capture("world-note-deleted__06-text-of-a-deleted-note-waits__1200x800");
+    shell.click("Discard draft");
+    assert_eq!(unsaved(&mut shell), 0, "9: Discard lets the words go");
+    shell.click(&undo_words(
+        crate::design::outcome::Verb::Discard,
+        "Gatekeeper",
+    ));
+    assert_eq!(unsaved(&mut shell), 1, "9: its Undo gives them back");
+    // Unreadable: the file changed on disk and cannot be read; the words wait, named so.
+    let keep = entry(&mut shell, "NPCs/Keep Warden.md", "Keep Warden", "npc", "");
+    reload(&mut shell, Some(keep));
+    type_in(&mut shell, keep, " Unreadable next.");
+    std::fs::write(
+        root(&mut shell).join("NPCs/Keep Warden.md"),
+        "---\nsplat_schema: 2\nsplat_id: [\n---\n",
+    )
+    .unwrap();
+    shell.update(move |root, _, _| root.app.world_page.press_note(gate_place));
+    shell.settle();
+    reload(&mut shell, None);
+    shell.settle();
+    assert!(
+        shell.texts().iter().any(|(words, _)| words.contains(
+            "Your unsaved text of Keep Warden waits: its note changed on disk and cannot be written now."
+        )),
+        "10: an unreadable note's words wait"
+    );
 }
 
 /// Part of keeps what Splat did not read and what Obsidian changed: a missing group on one line,

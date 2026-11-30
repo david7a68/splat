@@ -131,6 +131,9 @@ struct Text {
     writing: bool,
     /// Saved since the content index last read it.
     stale: bool,
+    /// The place whose editor last wrote it (or first drew it): a notice about it shows in
+    /// that reader's footer only, so one cause is said once.
+    place: Place,
     /// The file's words while the draft is in conflict, read once when the conflict began.
     disk: Option<String>,
 }
@@ -156,6 +159,7 @@ impl Text {
             writing: false,
             stale: false,
             disk: None,
+            place: Place::World,
         })
     }
 
@@ -300,6 +304,21 @@ impl Text {
     }
 }
 
+/// A text draft that `Discard draft` let go, kept whole for its `Undo discard`.
+pub struct Discarded(Box<Text>);
+
+impl Discarded {
+    /// The note's name.
+    pub fn name(&self) -> &str {
+        &self.0.draft.file.name
+    }
+
+    /// The campaign the draft is of.
+    pub fn campaign(&self) -> Uuid {
+        self.0.campaign
+    }
+}
+
 /// What a write did: the whole file before and after (equal when the act changed nothing). An
 /// act's result and its Undo are built from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,7 +377,8 @@ impl Texts {
         {
             Some(at) => &mut store.texts[at],
             None => {
-                let text = Text::open(campaign, item)?;
+                let mut text = Text::open(campaign, item)?;
+                text.place = place;
                 store.texts.push(text);
                 store.texts.last_mut().expect("just pushed")
             }
@@ -386,6 +406,7 @@ impl Texts {
         let _ = text.draft.body.own(|body| body.replace(words.to_owned()));
         text.draft.edited();
         text.dropped = None;
+        text.place = place;
         text.changed();
         let other = 1 - place.at();
         text.loads[other] = crate::note_draft::body::fresh_generation();
@@ -553,6 +574,69 @@ impl Texts {
             .collect()
     }
 
+    /// The drafts of this campaign that hold words the file does not and whose note `writable`
+    /// says no editor shows now (it is gone, it cannot be read, or it is no longer the DM's to
+    /// write), last written at `place`: their note, name, and whether the file is gone, for that
+    /// reader's footer.
+    pub fn waiting(
+        &self,
+        campaign: Uuid,
+        place: Place,
+        writable: impl Fn(Uuid) -> bool,
+    ) -> Vec<(Uuid, String, bool)> {
+        let mut waiting: Vec<_> = self
+            .0
+            .borrow()
+            .texts
+            .iter()
+            .filter(|text| {
+                text.campaign == campaign
+                    && text.place == place
+                    && text.draft.unsaved()
+                    && !writable(text.id)
+            })
+            .map(|text| {
+                (
+                    text.id,
+                    text.draft.file.name.clone(),
+                    text.draft.state == DraftState::Missing,
+                )
+            })
+            .collect();
+        waiting.sort_by(|a, b| a.1.cmp(&b.1));
+        waiting
+    }
+
+    /// The draft's words of the note (`Copy draft text`).
+    pub fn words_of(&self, campaign: Uuid, id: Uuid) -> Option<String> {
+        self.0
+            .borrow_mut()
+            .find(campaign, id)
+            .map(|text| text.draft.body.as_str().to_owned())
+    }
+
+    /// The names of this campaign's notes whose text holds unsaved words, last written at
+    /// `place` (the guards name each once, in the reader where the DM wrote it).
+    pub fn unsaved_names(&self, campaign: Uuid, place: Place) -> Vec<(Uuid, String)> {
+        self.0
+            .borrow()
+            .texts
+            .iter()
+            .filter(|text| text.campaign == campaign && text.place == place && text.draft.unsaved())
+            .map(|text| (text.id, text.draft.file.name.clone()))
+            .collect()
+    }
+
+    /// The campaigns whose notes have text drafts.
+    pub fn campaigns(&self) -> Vec<Uuid> {
+        self.0
+            .borrow()
+            .texts
+            .iter()
+            .map(|text| text.campaign)
+            .collect()
+    }
+
     /// Whether any draft, in any campaign, holds words the file does not.
     pub fn any_unsaved(&self) -> bool {
         self.0
@@ -560,6 +644,26 @@ impl Texts {
             .texts
             .iter()
             .any(|text| text.draft.unsaved())
+    }
+
+    /// `Discard draft` of a text whose note is gone or cannot be read: the draft leaves the
+    /// store and comes back to the caller, which keeps it for `Undo discard` (`restore`).
+    pub fn discard(&self, campaign: Uuid, id: Uuid) -> Option<Discarded> {
+        let mut store = self.0.borrow_mut();
+        let at = store
+            .texts
+            .iter()
+            .position(|text| text.campaign == campaign && text.id == id)?;
+        Some(Discarded(Box::new(store.texts.remove(at))))
+    }
+
+    /// `Undo discard`: the draft comes back as it was, unless the note has a draft again.
+    pub fn restore(&self, discarded: Discarded) {
+        let mut store = self.0.borrow_mut();
+        let Discarded(text) = discarded;
+        if store.find(text.campaign, text.id).is_none() {
+            store.texts.push(*text);
+        }
     }
 
     /// The one World write to a note's file (see the module). `patch` gets the whole text Splat

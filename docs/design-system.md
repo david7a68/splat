@@ -1973,7 +1973,12 @@ the file changed on disk under unsaved words, the text's place shows `<name> cha
 until you choose.` with `Overwrite with my draft` (the draft's words, the file's properties kept; its result
 `Changes saved.` has its Undo) and `Reload and lose my draft` (`Undo reload` while the DM has not typed again), then
 the draft beside the file (`DraftComparison`, a fixed height that scrolls). Escape leaves the text (Lookup stays
-open).
+open). A moved note keeps its words. Words whose note is gone or cannot be read wait in the footer of the reader where
+the DM wrote them, whatever note is open: `The note for your unsaved text of <name> is gone from its folder. It was
+deleted or moved out of the campaign.` or `Your unsaved text of <name> waits: its note changed on disk and cannot be
+written now. Copy the text, or repair the note.`, with `Copy draft text` and `Discard draft`; `<name> draft discarded.`
+has `Undo discard of <name>`. A second copy of the note offers no editor; words typed before it are saved to the file
+Splat read while it still holds the bytes Splat read. The close and campaign-switch guards count unsaved text, once.
 
 Each question has a box before its words, the theme's checkbox with a 24 px target and an `S` gap, named
 `Open: <words>`. A tick writes `[x]` into that line of its note at once, through the World's write path, only while

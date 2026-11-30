@@ -1165,6 +1165,7 @@ impl Reader {
                 .edits
                 .get(id)
                 .map(|draft| Effect::Copy(draft.typed().to_owned())),
+            FooterAct::TextCopy(id) => self.held.texts.words_of(campaign.id, *id).map(Effect::Copy),
             FooterAct::OpenEditor(path) => Some(Effect::Open(obsidian_url(path))),
             _ => None,
         };
@@ -1174,7 +1175,7 @@ impl Reader {
                 self.end_gone_log(id);
                 None
             }
-            FooterAct::LostCopy(_) | FooterAct::OpenEditor(_) => None,
+            FooterAct::LostCopy(_) | FooterAct::TextCopy(_) | FooterAct::OpenEditor(_) => None,
             _ => self.footer_act_plain(press, open, campaign),
         };
         (nav, effect)
@@ -1200,6 +1201,14 @@ impl Reader {
             }
             FooterAct::LostDiscard(id) => {
                 self.discard_lost(id);
+                None
+            }
+            FooterAct::TextDiscard(id) => {
+                if let Some(discarded) = self.held.texts.discard(campaign.id, id) {
+                    self.held
+                        .results
+                        .record(ReaderResult::TextDiscarded(discarded));
+                }
                 None
             }
             _ => None,
