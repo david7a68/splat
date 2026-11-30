@@ -1138,7 +1138,7 @@ fn compact_plan_for_reading(
         })
         .count();
     // The working plan lists a linked group once, even when its link is repeated.
-    let group_count = linked_names(&plan)
+    let group_count = linked_names(plan)
         .iter()
         .filter(|name| {
             groups
