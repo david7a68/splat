@@ -674,6 +674,24 @@ fn world_text_is_written_where_it_is_read() {
     };
     open(&mut shell, iselle);
     let file = std::fs::read_to_string(&path).unwrap();
+    // The text is part of the reader: its words start at the reader's text edge, where the file
+    // line's path starts.
+    let left = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(drawn, _)| drawn.contains(words))
+            .map(|(_, bounds)| f32::from(bounds.left()))
+            .unwrap_or_else(|| panic!("{words} is drawn"))
+    };
+    let (text_left, path_left) = (
+        left(&mut shell, "A note for tonight."),
+        left(&mut shell, "NPCs/Iselle.md"),
+    );
+    assert!(
+        (text_left - path_left).abs() <= 1.0,
+        "the text's words at the reader's edge: {text_left} and {path_left}"
+    );
     // 1. A walk through the text changes no byte and leaves nothing to save.
     shell.click("Text");
     for key in [
