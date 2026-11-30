@@ -2855,13 +2855,15 @@ Notes are Markdown in the campaign folder. Store exactly what was typed so Obsid
 
 The session note's Write is one document (`NoteEditor`). Every block is drawn as the Reader draws it, in
 written spacing: each source line keeps its line, a blank line is a line of space, a comment is one muted
-mark. The block the caret or the selection is in (a paragraph, a heading, one list item, a table, a code
-block, a blank run) shows as source in its place, in Reader faces: visible markup in the plain face and faint
-colour, headings in their own size. The open block has no box, fill or border: its words start at the drawn
-words' left edge and wrap at their width, and opening it moves no other block. The frame's focus colour is
-the only sign of the keyboard. A new note is at rest, fully drawn; an empty one says `Nothing written yet.`
-in Small muted words. Once open, a block stays open while the keyboard is elsewhere. Line endings are not
-words: the note reads a file's `\r\n` as `\n` (a paste too), and a save writes `\n`.
+mark. A line of only quote marks (`>`) is a blank line: in a quote it is a blank run of its own, a line of
+space inside the quote's border, and opens as its `>`. The block the caret or the selection is in (a
+paragraph, a heading, one list item, a table, a code block, a blank run) shows as source in its place, in
+Reader faces: visible markup in the plain face and faint colour, headings in their own size. The open
+block has no box, fill or border: its words start at the drawn words' left edge and wrap at their width,
+and opening it moves no other block. The frame's focus colour is the only sign of the keyboard. A new note
+is at rest, fully drawn; an empty one says `Nothing written yet.` in Small muted words. Once open, a block
+stays open while the keyboard is elsewhere. Line endings are not words: the note reads a file's `\r\n` as
+`\n` (a paste too), and a save writes `\n`.
 
 - The keys move through the note as through one text: Left, Right, Up, Down, the word keys, Backspace and
   Delete cross from one block into the next, and their Shift forms extend the selection across blocks. Home

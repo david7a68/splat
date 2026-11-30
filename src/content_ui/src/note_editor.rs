@@ -210,7 +210,7 @@ impl Seat {
 /// What a segment is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlockKind {
-    /// A run of blank lines.
+    /// A run of blank lines (a line of only quote marks, `>`, is blank).
     Blank,
     Paragraph,
     /// A heading, its level 1 to 6.
@@ -276,9 +276,11 @@ struct Split {
 fn split(source: &str) -> Split {
     #[cfg(any(test, feature = "test-support"))]
     SPLITS.with(|splits| splits.set(splits.get() + 1));
-    // Each leaf block's first byte and kind, and the blocks whose blank lines are their own.
+    // Each leaf block's first byte and kind, and the blocks that hold lines which look blank:
+    // a table's, a code block's or an HTML block's blank lines, a paragraph's lazy line (`>`
+    // indented four spaces) are their own.
     let mut leaves: Vec<(usize, BlockKind)> = Vec::new();
-    let mut whole: Vec<Range<usize>> = Vec::new();
+    let mut holders: Vec<Range<usize>> = Vec::new();
     let mut tasks = Vec::new();
     for (event, range) in Parser::new_ext(source, READER_OPTIONS).into_offset_iter() {
         let kind = match event {
@@ -295,8 +297,11 @@ fn split(source: &str) -> Split {
             }
             _ => continue,
         };
-        if matches!(kind, BlockKind::Table | BlockKind::Code | BlockKind::Html) {
-            whole.push(range.clone());
+        if matches!(
+            kind,
+            BlockKind::Table | BlockKind::Code | BlockKind::Html | BlockKind::Paragraph
+        ) {
+            holders.push(range.clone());
         }
         leaves.push((range.start, kind));
     }
@@ -324,17 +329,23 @@ fn split(source: &str) -> Split {
         }
     }
     let mut runs: Vec<(usize, BlockKind)> = Vec::new();
-    let mut in_whole = whole.iter().peekable();
+    let mut holder = holders.iter().peekable();
     let mut in_run = false;
     for (n, &start) in lines.iter().enumerate() {
         let end = lines.get(n + 1).map_or(source.len(), |next| next - 1);
-        while in_whole.peek().is_some_and(|block| block.end <= start) {
-            in_whole.next();
+        while holder.peek().is_some_and(|block| block.end <= start) {
+            holder.next();
         }
-        let held = in_whole
+        // A block that starts on the line or goes on through it holds it.
+        let held = holder
             .peek()
-            .is_some_and(|block| block.start < start && start < block.end);
-        let blank = source[start..end].trim_matches([' ', '\t']).is_empty() && !held;
+            .is_some_and(|block| block.start <= end && start < block.end);
+        // A line of only spaces, tabs and quote marks is blank: in a quote, `>` alone is the
+        // blank line between two blocks, drawn as a line of space.
+        let blank = source[start..end]
+            .chars()
+            .all(|c| matches!(c, ' ' | '\t' | '>'))
+            && !held;
         if blank && !in_run {
             runs.push((start, BlockKind::Blank));
         } else if !blank && in_run {

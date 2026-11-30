@@ -113,8 +113,9 @@ fn check_cover(source: &str) {
             assert!(
                 source[segment.text.clone()]
                     .split('\n')
-                    .all(|line| line.trim_matches([' ', '\t']).is_empty()),
-                "a blank run holds only blank lines: {segment:?} in {source:?}"
+                    .all(|line| line.chars().all(|c| matches!(c, ' ' | '\t' | '>'))),
+                "a blank run holds only blank lines (spaces, tabs, quote marks): {segment:?} in \
+                 {source:?}"
             );
         }
     }
@@ -171,7 +172,8 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
             ("", Blank),
             ("  second", Paragraph),
             ("", Blank),
-            ("> q\n> r\n>", Paragraph),
+            ("> q\n> r", Paragraph),
+            (">", Blank),
             ("> s", Paragraph),
             ("", Blank),
             ("| a | b |\n| - | - |\n| 1 | 2 |", Table),
@@ -187,6 +189,21 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
         [("a", Paragraph), ("", Blank)],
         "a last newline"
     );
+    // A line of only quote marks that a block holds is that block's: a paragraph's lazy line,
+    // an indented code block's first line. A nested quote's empty line is a blank run.
+    assert_eq!(
+        texts("Lazy\n    >\n\n    >\n    x\n\n> > a\n> >\n> > b"),
+        [
+            ("Lazy\n    >", Paragraph),
+            ("", Blank),
+            ("    >\n    x", Code),
+            ("", Blank),
+            ("> > a", Paragraph),
+            ("> >", Blank),
+            ("> > b", Paragraph),
+        ],
+        "lines of quote marks"
+    );
     for source in [
         "",
         "\n\n\n",
@@ -194,6 +211,7 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
         "<!-- open\n\nstill comment\n",
         "    code\n\n    more\n\npara",
         "<div>\nhtml\n</div>\n\nnext",
+        "Lazy\n    >\n\n    >\n    x\n\n> > a\n> >\n> > b",
     ] {
         check_cover(source);
     }

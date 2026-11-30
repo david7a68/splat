@@ -52,6 +52,26 @@ Short line.
 The end of the night.
 ";
 
+/// A block quote that holds a paragraph, a blank `>` line, a list of two items (one with a
+/// nested item), another blank `>` line and a paragraph; then a callout with lines under it.
+/// A blank `>` line is a blank run of its own, drawn as a line of space in the quote.
+const QUOTE_NOTE: &str = "Before the quote.
+
+> The ferry waits.
+>
+> - Rope
+>   - Tar
+> - Oars
+>
+> After the list.
+
+> [!note] Tolls
+> Two silver a head.
+> Half for a child.
+
+After the callout.
+";
+
 thread_local! {
     /// The note editor's width in `show` (the wrap sweep changes it).
     static NOTE_WIDTH: Cell<f32> = const { Cell::new(520.0) };
@@ -474,6 +494,53 @@ fn the_block_with_the_caret_shows_its_source() {
         (f32::from(open_left) - f32::from(drawn_left)).abs() <= 1.0,
         "the open words start where the drawn ones did: {open_left:?} and {drawn_left:?}"
     );
+    // In a quote and a callout, the caret at each line's start and end opens exactly that
+    // line's block: a blank `>` line is a blank run of its own, a list item is its own lines.
+    let pair = show(&mut shell, QUOTE_NOTE);
+    let blocks = [
+        "> The ferry waits.",
+        ">",
+        "> - Rope",
+        ">   - Tar",
+        "> - Oars",
+        ">",
+        "> After the list.",
+        "> [!note] Tolls\n> Two silver a head.\n> Half for a child.",
+    ];
+    let mut start = QUOTE_NOTE.find("> The ferry").unwrap();
+    for block in blocks {
+        assert!(
+            QUOTE_NOTE[start..].starts_with(block),
+            "{block:?} at {start}"
+        );
+        let mut line = start;
+        for words in block.split('\n') {
+            for at in [line, line + words.len()] {
+                pair.reset(&mut shell, Which::Note, QUOTE_NOTE, at..at, false);
+                let note = pair.note.clone();
+                let (text, seat) = shell.update(move |_, _, cx| {
+                    note.model(cx, |model| {
+                        (
+                            model.view().unwrap().text.to_owned(),
+                            model.seat().unwrap().range(),
+                        )
+                    })
+                });
+                assert_eq!(
+                    (text.as_str(), seat),
+                    (block, start..start + block.len()),
+                    "the caret at {at} ({words:?}) opens its block"
+                );
+                pair.consistent(&mut shell, "the caret in a quote");
+            }
+            line += words.len() + 1;
+        }
+        start += block.len() + 1;
+        // The blank line between the quote and the callout.
+        if QUOTE_NOTE[start..].starts_with('\n') {
+            start += 1;
+        }
+    }
 }
 
 /// At rest: the frame's focus (Tab) opens the note at byte 0 and gives the text area the
@@ -1898,11 +1965,12 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
 /// Left: the words stay byte for byte, `on_change` never fires, and each block opens as the
-/// caret enters it and is drawn again as it leaves. On both forms of the fixture.
+/// caret enters it and is drawn again as it leaves. Down, and Up back, visit each segment once
+/// in order. On both forms of the fixture and of the quote note.
 #[test]
 fn walking_the_note_changes_no_byte() {
     let mut shell = Shell::new("gpui-note-editor-walk", Seed::Campaign);
-    for form in forms() {
+    for form in forms().into_iter().chain(forms_of(QUOTE_NOTE)) {
         let pair = show(&mut shell, &form);
         pair.reset(&mut shell, Which::Note, &form, 0..0, false);
         let changes = pair.changes.get();
@@ -1911,6 +1979,7 @@ fn walking_the_note_changes_no_byte() {
             let mut last = caret(&mut shell);
             let mut steps = 0;
             let segments = segments(&form);
+            let segment_of = |at: usize| segments.iter().rposition(|s| s.text.start <= at).unwrap();
             let mut visited = vec![0];
             while last < form.len() {
                 shell.press(forward);
@@ -1920,7 +1989,7 @@ fn walking_the_note_changes_no_byte() {
                     break;
                 }
                 if forward == "down" {
-                    visited.push(segments.iter().rposition(|s| s.text.start <= now).unwrap());
+                    visited.push(segment_of(now));
                 }
                 assert!(now > last, "{forward} moved on from {last} in {form:?}");
                 pair.consistent(&mut shell, forward);
@@ -1928,6 +1997,7 @@ fn walking_the_note_changes_no_byte() {
                 steps += 1;
                 assert!(steps < limit, "{forward} reached the end");
             }
+            let mut back = vec![segment_of(last)];
             while last > 0 {
                 shell.press(backward);
                 let now = caret(&mut shell);
@@ -1937,6 +2007,7 @@ fn walking_the_note_changes_no_byte() {
                 }
                 assert!(now < last, "{backward} moved back from {last}");
                 pair.consistent(&mut shell, backward);
+                back.push(segment_of(now));
                 last = now;
             }
             if forward == "down" {
@@ -1946,6 +2017,12 @@ fn walking_the_note_changes_no_byte() {
                     visited,
                     (0..segments.len()).collect::<Vec<_>>(),
                     "Down visits each segment once in {form:?}"
+                );
+                back.dedup();
+                assert_eq!(
+                    back,
+                    (0..segments.len()).rev().collect::<Vec<_>>(),
+                    "Up visits each segment once in {form:?}"
                 );
             }
             assert_eq!(
@@ -2484,120 +2561,143 @@ fn a_heading_seat_takes_the_heading_type() {
 }
 
 /// K12: opening a block moves nothing else. For every paragraph, heading, list item and blank
-/// run, the window y of each later block's words is the same with that block open as at rest.
-/// Exempt: a table, a code block, a figure, an embed, a comment, a rule (their source lines and
+/// run, the window y of each later block's words is the same with that block open as at rest,
+/// in the fixture and in the quote note (a blank `>` line is a blank run). Exempt: a table, a code block, a figure, an embed, a comment, a rule (their source lines and
 /// drawn height differ).
 #[test]
 fn opening_a_block_moves_nothing_else() {
     let mut shell = Shell::new("gpui-note-editor-parity", Seed::Campaign);
     let mut moved = Vec::new();
-    // At the usual width and at a narrow one, where every wrap of the open block must agree.
-    for width in [520.0, 300.0] {
-        NOTE_WIDTH.with(|kept| kept.set(width));
-        let pair = show(&mut shell, NOTE);
-        let frame = shell.bounds("Note editor").expect("the frame");
-        // Each block's words, found by their first words in what the Reader drew. Every tested block
-        // has one after it.
-        let marks = [
-            "Tonight",
-            "The party left",
-            "Pay the ferryman",
-            "Feed the horses",
-            "Oats from",
-            "Water them",
-            "The river",
-            "Later",
-            "A long paragraph",
-            "The end of the night",
-        ];
-        // Where each mark is in the document: its window y less the column's scroll, so a scroll
-        // between two measures changes nothing.
-        let place = |shell: &mut Shell| -> Vec<(usize, Option<f32>)> {
-            let note = pair.note.clone();
-            let scrolled = shell.update(move |_, _, cx| f32::from(note.scroll(cx).offset().y));
-            let texts = shell.texts();
-            marks
+    // Each note's marks: each block's words, found by their first words in what the Reader
+    // drew. Every tested block has one after it; blocks from the last mark on are not tested.
+    let notes: [(&str, &[&str]); 2] = [
+        (
+            NOTE,
+            &[
+                "Tonight",
+                "The party left",
+                "Pay the ferryman",
+                "Feed the horses",
+                "Oats from",
+                "Water them",
+                "The river",
+                "Later",
+                "A long paragraph",
+                "The end of the night",
+            ],
+        ),
+        (
+            QUOTE_NOTE,
+            &[
+                "Before the quote",
+                "The ferry waits",
+                "Rope",
+                "Tar",
+                "Oars",
+                "After the list",
+                "Tolls",
+                "After the callout",
+            ],
+        ),
+    ];
+    for (words, marks) in notes {
+        let last = marks[marks.len() - 1];
+        // At the usual width and at a narrow one, where every wrap of the open block must agree.
+        for width in [520.0, 300.0] {
+            NOTE_WIDTH.with(|kept| kept.set(width));
+            let pair = show(&mut shell, words);
+            let frame = shell.bounds("Note editor").expect("the frame");
+            // Where each mark is in the document: its window y less the column's scroll, so a scroll
+            // between two measures changes nothing.
+            let place = |shell: &mut Shell| -> Vec<(usize, Option<f32>)> {
+                let note = pair.note.clone();
+                let scrolled = shell.update(move |_, _, cx| f32::from(note.scroll(cx).offset().y));
+                let texts = shell.texts();
+                marks
+                    .iter()
+                    .map(|mark| {
+                        let at = words.find(mark).unwrap();
+                        let y = texts
+                            .iter()
+                            .find(|(text, bounds)| {
+                                text.contains(mark)
+                                    && frame.contains(&bounds.origin)
+                                    && bounds.bottom() <= frame.bottom()
+                            })
+                            .map(|(_, bounds)| f32::from(bounds.top()) - scrolled);
+                        (at, y)
+                    })
+                    .collect()
+            };
+            // At rest, the whole note is measured, the column scrolled through it.
+            let mut rest: Vec<(usize, Option<f32>)> = marks
                 .iter()
-                .map(|mark| {
-                    let at = NOTE.find(mark).unwrap();
-                    let y = texts
-                        .iter()
-                        .find(|(words, bounds)| {
-                            words.contains(mark)
-                                && frame.contains(&bounds.origin)
-                                && bounds.bottom() <= frame.bottom()
-                        })
-                        .map(|(_, bounds)| f32::from(bounds.top()) - scrolled);
-                    (at, y)
-                })
-                .collect()
-        };
-        // At rest, the whole note is measured, the column scrolled through it.
-        let mut rest: Vec<(usize, Option<f32>)> = marks
-            .iter()
-            .map(|mark| (NOTE.find(mark).unwrap(), None))
-            .collect();
-        for step in 0..12 {
-            let note = pair.note.clone();
-            shell.update(move |_, _, cx| {
-                let scroll = note.scroll(cx);
-                scroll.set_offset(gpui::point(px(0.0), px(-200.0 * step as f32)));
-                cx.refresh_windows();
-            });
-            for (kept, seen) in rest.iter_mut().zip(place(&mut shell)) {
-                if kept.1.is_none() {
-                    kept.1 = seen.1;
-                }
-            }
-        }
-        assert!(
-            rest.iter().all(|(_, y)| y.is_some()),
-            "every mark was measured at rest: {rest:?}"
-        );
-        for segment in segments(NOTE) {
-            if !matches!(
-                segment.kind,
-                BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item | BlockKind::Blank
-            ) || NOTE[segment.text.clone()].starts_with("![[")
-                || segment.text.start >= NOTE.find("The end of the night").unwrap()
-                // Exempt (ruled): a block whose shown inline markup can wrap a line differently.
-                || (NOTE[segment.text.clone()].contains(['*', '`', '[', '_', '~'])
-                    && !NOTE[segment.text.clone()].trim_start().starts_with("- ["))
-            {
-                continue;
-            }
-            let at = segment.text.start;
-            pair.reset(&mut shell, Which::Note, NOTE, at..at, false);
-            // The next block's mark in the middle of the frame (where it was at rest, if nothing
-            // moved), so it can be measured.
-            if let Some((_, Some(y))) = rest.iter().find(|(mark_at, _)| *mark_at > segment.text.end)
-            {
-                let (note, middle) = (pair.note.clone(), *y - f32::from(frame.size.height) / 2.0);
+                .map(|mark| (words.find(mark).unwrap(), None))
+                .collect();
+            for step in 0..12 {
+                let note = pair.note.clone();
                 shell.update(move |_, _, cx| {
                     let scroll = note.scroll(cx);
-                    scroll.set_offset(gpui::point(px(0.0), px(-middle.max(0.0))));
+                    scroll.set_offset(gpui::point(px(0.0), px(-200.0 * step as f32)));
                     cx.refresh_windows();
                 });
-            }
-            let open = place(&mut shell);
-            // The next block's mark must be measured with this one open.
-            let next = open
-                .iter()
-                .zip(&rest)
-                .find(|((mark_at, _), _)| *mark_at > segment.text.end);
-            match next {
-                Some(((mark_at, Some(open)), (_, Some(drawn)))) => {
-                    if (open - drawn).abs() > 1.0 {
-                        moved.push(format!(
-                        "at {width} px, with {:?} open, the block at {mark_at} moved from {drawn} to {open}",
-                        &NOTE[segment.text.clone()]
-                    ));
+                for (kept, seen) in rest.iter_mut().zip(place(&mut shell)) {
+                    if kept.1.is_none() {
+                        kept.1 = seen.1;
                     }
                 }
-                _ => moved.push(format!(
-                    "at {width} px, with {:?} open, the next block was not measured",
-                    &NOTE[segment.text.clone()]
-                )),
+            }
+            assert!(
+                rest.iter().all(|(_, y)| y.is_some()),
+                "every mark was measured at rest: {rest:?}"
+            );
+            for segment in segments(words) {
+                if !matches!(
+                    segment.kind,
+                    BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item | BlockKind::Blank
+                ) || words[segment.text.clone()].starts_with("![[")
+                    || segment.text.start >= words.find(last).unwrap()
+                    // Exempt (ruled): a block whose shown inline markup can wrap a line differently.
+                    || (words[segment.text.clone()].contains(['*', '`', '[', '_', '~'])
+                        && !words[segment.text.clone()].trim_start().starts_with("- ["))
+                {
+                    continue;
+                }
+                let at = segment.text.start;
+                pair.reset(&mut shell, Which::Note, words, at..at, false);
+                // The next block's mark in the middle of the frame (where it was at rest, if nothing
+                // moved), so it can be measured.
+                if let Some((_, Some(y))) =
+                    rest.iter().find(|(mark_at, _)| *mark_at > segment.text.end)
+                {
+                    let (note, middle) =
+                        (pair.note.clone(), *y - f32::from(frame.size.height) / 2.0);
+                    shell.update(move |_, _, cx| {
+                        let scroll = note.scroll(cx);
+                        scroll.set_offset(gpui::point(px(0.0), px(-middle.max(0.0))));
+                        cx.refresh_windows();
+                    });
+                }
+                let open = place(&mut shell);
+                // The next block's mark must be measured with this one open.
+                let next = open
+                    .iter()
+                    .zip(&rest)
+                    .find(|((mark_at, _), _)| *mark_at > segment.text.end);
+                match next {
+                    Some(((mark_at, Some(open)), (_, Some(drawn)))) => {
+                        if (open - drawn).abs() > 1.0 {
+                            moved.push(format!(
+                            "at {width} px, with {:?} open, the block at {mark_at} moved from {drawn} to {open}",
+                            &words[segment.text.clone()]
+                        ));
+                        }
+                    }
+                    _ => moved.push(format!(
+                        "at {width} px, with {:?} open, the next block was not measured",
+                        &words[segment.text.clone()]
+                    )),
+                }
             }
         }
     }
@@ -2635,7 +2735,7 @@ fn opening_a_block_moves_nothing_else() {
 #[test]
 fn segments_and_reader_blocks_start_on_the_same_lines() {
     let mut shell = Shell::new("gpui-note-editor-truth", Seed::Campaign);
-    for form in forms() {
+    for form in forms().into_iter().chain(forms_of(QUOTE_NOTE)) {
         let form2 = form.clone();
         let starts = shell.update(move |_, _, _| crate::gui::kit::markdown::written_starts(&form2));
         let segments = segments(&form);
