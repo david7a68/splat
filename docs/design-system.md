@@ -2888,7 +2888,10 @@ since.
   start and its line in the block, not by its y, since opening a block can move rows. In the open block a
   row that goes on after a soft wrap ends before its last letter, since a caret at the wrap itself is
   drawn at the next row's start. V5: the next letter goes where the caret is drawn. V6: Down then Up (and
-  Up then Down) with no clamp between comes back to the same byte. A plain Up or Down with a selection
+  Up then Down) with no clamp between returns to the same byte when the run started on a stop of its
+  drawn row; otherwise it returns to the stop of that row nearest the run's x (a byte inside an open
+  block's hidden marks, such as a list item's `- [ ] ` or a heading's `# `, is no stop once that block
+  is drawn again). A plain Up or Down with a selection
   starts from its head too, and leaves a caret. A run keeps the x of its first key
   until another input, an edit or a press. No move waits for a paint: when the frame on screen is not of
   the current words, seat and selection (another key since the paint), the move takes a fixed fallback at

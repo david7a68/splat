@@ -1537,7 +1537,8 @@ fn stop_of(drawn: &Drawn, at: usize, caret: bool) -> Option<(gpui::Pixels, gpui:
 struct VerticalRun {
     goal: gpui::Pixels,
     shift: bool,
-    last: Option<(&'static str, usize, usize, bool)>,
+    /// The last step's key, start byte, head, whether it was clamped, and its start row.
+    last: Option<(&'static str, usize, usize, bool, RowName)>,
 }
 
 /// One vertical step of the note, for rule V: the key, the drawn document before and after,
@@ -1622,7 +1623,7 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
                 "V2: {key} from byte {from} on the note's edge row went to byte {head}, not {end}"
             ));
         }
-        current.last = Some((key, from, head, true));
+        current.last = Some((key, from, head, true, from_row));
         return Ok(());
     }
     // V2: the byte taken is on the row directly above or below in the drawn document (or on
@@ -1704,7 +1705,14 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
                 .next()
                 .filter(|letter| *letter != '\n')
                 .map(|letter| stop.0 + letter.len_utf8());
+            // A soft wrap's byte is a stop of both rows (the caret at it is drawn on the next
+            // row); a block's own next row (a figure's caption) shares none.
+            let shared = before
+                .stops
+                .iter()
+                .any(|other| other.0 == stop.0 && other.3 != stop.3);
             let wraps = near(stop.1, last, 0.01)
+                && shared
                 && next.is_some_and(|next| {
                     before
                         .stops
@@ -1728,13 +1736,55 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
         .iter()
         .map(|stop| distance_of(stop.1))
         .fold(f32::MAX, f32::min);
+    let clamped = edge
+        || reachable.iter().all(|stop| stop.1 < goal - px(0.5))
+        || reachable.iter().all(|stop| stop.1 > goal + px(0.5))
+        || reachable.len() < 2;
+    // V6: Down then Up (or Up then Down) with no clamp between returns to the same byte when the
+    // run started on a stop of its drawn row (as that row is drawn when the run comes back: a
+    // block that opened or closed between draws its row anew); otherwise it returns to the stop
+    // of that row nearest the run's x, read here from the row's stops.
+    if let Some((last, last_from, _, last_clamped, last_row)) = current.last
+        && last.ends_with("up") != up
+        && !last_clamped
+        && !clamped
+    {
+        if expected != last_row {
+            return Err(format!(
+                "V6: {last} then {key} went to row {expected:?}, not back to row {last_row:?}"
+            ));
+        }
+        let returnable = reachable.iter().any(|stop| stop.0 == last_from);
+        let nearest = reachable
+            .iter()
+            .min_by(|a, b| distance_of(a.1).total_cmp(&distance_of(b.1)))
+            .map(|stop| stop.0);
+        let back = if returnable { Some(last_from) } else { nearest };
+        let tie = reachable.iter().any(|stop| {
+            stop.0 == head
+                && Some(stop.0) != back
+                && !returnable
+                && (distance_of(stop.1) - best).abs() <= 0.5
+        });
+        if back != Some(head) && !tie {
+            return Err(format!(
+                "V6: {last} then {key} went from byte {last_from} to {head}, not back to {back:?} (a stop of the row: {returnable})"
+            ));
+        }
+    }
     // The independent reading: the row's reachable stop nearest the run's x. A row with no
     // reachable stop, or a head that is not one, fails.
     let Some(head_x) = head_x else {
         let mut row_stops: Vec<_> = reachable.iter().map(|stop| stop.0).collect();
         row_stops.sort_unstable();
+        let all: Vec<_> = before
+            .stops
+            .iter()
+            .filter(|stop| stop.0 >= head.saturating_sub(2) && stop.0 <= head + 4)
+            .map(|stop| (stop.0, f32::from(stop.1), f32::from(stop.2), stop.3))
+            .collect();
         return Err(format!(
-            "V3: {key} took byte {head}, which is no reachable stop of row {expected:?}: {row_stops:?}"
+            "V3: {key} took byte {head}, which is no reachable stop of row {expected:?}: {row_stops:?}; stops near it {all:?}"
         ));
     };
     if distance_of(head_x) > best + 0.5 {
@@ -1747,10 +1797,6 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
             "V3: {key} took byte {head} at x {head_x:?}, not the stop nearest the run's x {goal:?} on its row: {row_stops:?}"
         ));
     }
-    let clamped = edge
-        || reachable.iter().all(|stop| stop.1 < goal - px(0.5))
-        || reachable.iter().all(|stop| stop.1 > goal + px(0.5))
-        || reachable.len() < 2;
     // V5: the caret is drawn at the byte the next letter goes to.
     if let Some((x, top)) = after.caret
         && !(near(x, head_x_after, 0.5) && near(top, top_after, 1.5))
@@ -1759,18 +1805,7 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
             "V5: after {key} the caret is drawn at x {x:?}, byte {head} at {head_x_after:?}"
         ));
     }
-    // V6: Down then Up (or Up then Down) with no clamp comes back to the same byte.
-    if let Some((last, last_from, _, last_clamped)) = current.last
-        && last.ends_with("up") != up
-        && !last_clamped
-        && !clamped
-        && head != last_from
-    {
-        return Err(format!(
-            "V6: {last} then {key} went from byte {last_from} to {head}, not back"
-        ));
-    }
-    current.last = Some((key, from, head, clamped));
+    current.last = Some((key, from, head, clamped, from_row));
     Ok(())
 }
 
@@ -2185,6 +2220,150 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
 #[test]
 fn walking_the_note_changes_no_byte() {
     let mut shell = Shell::new("gpui-note-editor-walk", Seed::Campaign);
+    // One vertical key from the caret where it is, checked by rule V against the drawn document
+    // before and after it (a run carried from the step before when `run` holds one).
+    let step =
+        |pair: &Pair, shell: &mut Shell, key: &'static str, run: &mut Option<VerticalRun>| {
+            let before = drawn_now(pair, shell).expect("the drawn document before the key");
+            let (words, selection, reversed) = pair.state(shell, Which::Note);
+            let head_before = if reversed {
+                selection.start
+            } else {
+                selection.end
+            };
+            shell.press(key);
+            let (now, selection, reversed) = pair.state(shell, Which::Note);
+            let head = if reversed {
+                selection.start
+            } else {
+                selection.end
+            };
+            let after = drawn_now(pair, shell).expect("the drawn document after the key");
+            let checked = check_v(
+                &VerticalStep {
+                    key,
+                    before: &before,
+                    after: &after,
+                    head_before,
+                    head,
+                    selection_before: head_before..head_before,
+                    words: &words,
+                },
+                run,
+            );
+            assert_eq!(now, words, "{key} changed no byte");
+            (head, selection, checked)
+        };
+    let pair = show(&mut shell, "Alder");
+    let mut wrong = Vec::new();
+    // Every block kind as the neighbour, both ways, with and without Shift: the move ends in
+    // the block, by rule V.
+    let folder = tempfile::tempdir().unwrap();
+    let image_path = folder.path().join("fen.png");
+    image::DynamicImage::new_rgb8(24, 24)
+        .save(&image_path)
+        .unwrap();
+    let figure = format!("[map](splat-file:{})", image_path.display());
+    for block in [
+        "| Ford | Fen |\n| --- | --- |\n| Oak | Fir |",
+        "```\nreed\n```",
+        figure.as_str(),
+        "<!-- splat:check journey=j-9 -->",
+        "<!-- reed\nfen -->",
+    ] {
+        let words = format!("# Alder\n{block}\n# Birch");
+        let begin = words.find(block).unwrap();
+        let end = begin + block.len();
+        for (key, from) in [
+            ("down", 3),
+            ("shift-down", 3),
+            ("up", end + 4),
+            ("shift-up", end + 4),
+        ] {
+            pair.reset(&mut shell, Which::Note, &words, from..from, false);
+            let (head, selection, checked) = step(&pair, &mut shell, key, &mut None);
+            if let Err(reason) = checked {
+                wrong.push(format!("{key} next to {block:?}: {reason}"));
+            }
+            if !(begin..=end).contains(&head)
+                || (key.starts_with("shift") && !selection.contains(&from) && selection.end != from)
+            {
+                wrong.push(format!(
+                    "{key} next to {block:?} went to {head} from {from}"
+                ));
+            }
+        }
+    }
+    // A wide starting column above a wrapped line whose first word ends well before it: the
+    // move takes the wrapped row's last stop.
+    let words = format!("{}\nash {} end", "W".repeat(23), "m".repeat(110));
+    let from = words.find('\n').unwrap();
+    pair.reset(&mut shell, Which::Note, &words, from..from, false);
+    let after_space = words.find("ash ").unwrap() + 4;
+    let geometry = drawn_now(&pair, &mut shell).unwrap();
+    let (goal, _, _) = stop_of(&geometry, from, true).unwrap();
+    let (_, _, row) = stop_of(&geometry, from + 1, false).unwrap();
+    assert_ne!(
+        row,
+        stop_of(&geometry, after_space, false).unwrap().2,
+        "the long word starts on a new row"
+    );
+    let allowed: Vec<_> = geometry
+        .stops
+        .iter()
+        .filter(|stop| stop.3 == row && stop.0 < after_space)
+        .collect();
+    let end = allowed
+        .iter()
+        .max_by(|a, b| f32::from(a.1).total_cmp(&f32::from(b.1)))
+        .unwrap();
+    assert!(goal > end.1, "the start x reaches past the wrapped row");
+    shell.press("down");
+    let at = pair.state(&mut shell, Which::Note).1.end;
+    if at != end.0 {
+        wrong.push(format!("far wrap landed at {at}, expected {}", end.0));
+    }
+    // V6 from a byte that is no stop once its block is drawn again (walk seeds 8 and 14): a
+    // list item's mark and a heading's mark. Down then Up returns to the stop of the starting
+    // row nearest the run's x: the item's line start, the heading's first letter.
+    // The heading's case selects over the line end first (Shift+Right), so the heading closes
+    // when Shift+Up leaves it.
+    for (words, from, back, keys) in [
+        (
+            "- [ ] Pay the ferryman\n- [x] Feed the horses",
+            1..1,
+            0,
+            ["down", "up"],
+        ),
+        (
+            "Quill\n# Ash road\nThe end",
+            5..6,
+            8,
+            ["shift-up", "shift-down"],
+        ),
+    ] {
+        pair.reset(&mut shell, Which::Note, words, from.clone(), false);
+        let mut run = None;
+        for key in keys {
+            if let (_, _, Err(reason)) = step(&pair, &mut shell, key, &mut run) {
+                wrong.push(format!("{key} in {words:?}: {reason}"));
+            }
+        }
+        let head = {
+            let (_, selection, reversed) = pair.state(&mut shell, Which::Note);
+            if reversed {
+                selection.start
+            } else {
+                selection.end
+            }
+        };
+        if head != back {
+            wrong.push(format!(
+                "{keys:?} in {words:?} from {from:?} came back to {head}, not {back}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     for form in forms().into_iter().chain(forms_of(QUOTE_NOTE)) {
         let pair = show(&mut shell, &form);
         pair.reset(&mut shell, Which::Note, &form, 0..0, false);
