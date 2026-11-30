@@ -47,7 +47,7 @@ and note have separate tabs. Read view hides empty headings and plan links
 that already appear beside the note.
 
 Splat finds a section, such as **Plan for tonight** or **What happened**, by
-its heading at any level. A heading counts only where Read shows a heading: a
+its heading at any level, in any case. A heading counts only where Read shows a heading: a
 `#` line in a code block, a quote or a list is not one. The section ends at the
 next heading of the same level or higher.
 

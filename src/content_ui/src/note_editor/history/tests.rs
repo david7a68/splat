@@ -181,15 +181,16 @@ fn a_view_behind_catches_up_by_changes() {
     assert_eq!(path(&doc.snapshot(), old), None);
 }
 
-/// The Notes panel's rule in these tests: the first line that is exactly the heading.
-fn heading(words: &str) -> usize {
+/// The Notes panel's rule in these tests: the first line that is exactly the heading, with its
+/// line ending.
+fn heading(words: &str) -> std::ops::Range<usize> {
     words
         .match_indices("## What happened")
         .find(|(at, _)| {
             (*at == 0 || words[..*at].ends_with('\n'))
                 && words[at + 16..].chars().next().is_none_or(|c| c == '\n')
         })
-        .map_or(0, |(at, _)| at)
+        .map_or(0..0, |(at, _)| at..(at + 17).min(words.len()))
 }
 
 /// A view of the note's part: the model of `doc`'s words, with the rule.
@@ -294,8 +295,9 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     let mut none = Doc::new("Plan\n\nWords.\n");
     part_view(&mut none);
     assert_eq!(none.model.window().get(), 0);
-    // A view behind the log takes the words whole: a selection it held has no meaning in them
-    // and goes to the part; Select all is the part.
+    // A view behind the log takes the words whole: a selection it held has no meaning in them.
+    // It becomes a caret at its byte; a byte above the part's words goes to the first line under
+    // the heading, never into the heading. Select all is the part.
     let mut doc = Doc::new(&format!("{plan}{rest}"));
     part_view(&mut doc);
     doc.model.set_selection(doc.model.caret(doc.words.len()));
@@ -310,6 +312,20 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     behind.set_selection(behind.caret(plan.len()));
     behind.follow(&snapshot.words, Follow::Whole);
     assert_eq!(behind.window().get(), at_heading(&doc));
+    let under = at_heading(&doc) + "## What happened\n".len();
+    assert_eq!(
+        behind.selection().unwrap().range(),
+        under..under,
+        "a caret above the part goes under its heading"
+    );
+    let mut on_heading = behind.clone();
+    on_heading.set_selection(on_heading.select(at_heading(&doc) + 3..at_heading(&doc) + 7, false));
+    on_heading.follow(&format!("{}x", snapshot.words), Follow::Whole);
+    assert_eq!(
+        on_heading.selection().unwrap().range(),
+        under..under,
+        "a caret on the heading's line goes under it"
+    );
     behind.set_selection(behind.select(0..usize::MAX, false));
     assert_eq!(
         behind.selection().unwrap().range(),
@@ -321,6 +337,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     let mut behind = doc.model.clone();
     let end = doc.words.len();
     behind.set_selection(behind.select(end - 12..end - 4, false));
+    let caret = behind.selection().unwrap().head.get();
     let old = doc.at;
     for _ in 0..=LOG {
         doc.own(&format!("{}x", doc.words), None);
@@ -328,11 +345,10 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     let snapshot = doc.snapshot();
     assert_eq!(path(&snapshot, old), None);
     behind.follow(&snapshot.words, Follow::Whole);
-    let part = at_heading(&doc);
     assert_eq!(
         behind.selection().unwrap().range(),
-        part..part,
-        "words taken whole leave a caret at the part's start"
+        caret..caret,
+        "words taken whole leave a caret at the old caret's byte"
     );
 }
 
@@ -492,8 +508,10 @@ proptest! {
         typed in "[a#\n]{0,3}",
         set in (any::<usize>(), any::<usize>()),
     ) {
-        fn rule(words: &str) -> usize {
-            words.find("\n#").map_or(0, |at| at + 1)
+        fn rule(words: &str) -> std::ops::Range<usize> {
+            words.find("\n#").map_or(0..0, |at| {
+                at + 1..words[at + 1..].find('\n').map_or(words.len(), |end| at + 2 + end)
+            })
         }
         let holds = |model: &NoteModel| -> Result<(), TestCaseError> {
             let window = model.window().get();

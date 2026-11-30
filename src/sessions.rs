@@ -1206,10 +1206,12 @@ impl Headings {
     /// were read from) has one.
     pub fn section(&self, body: &str, name: &str) -> Option<Section> {
         debug_assert_eq!(body.len(), self.len, "headings asked with other words");
-        let at = self
-            .list
-            .iter()
-            .position(|heading| body.get(heading.text.clone()) == Some(name))?;
+        // Without regard to case, as Obsidian resolves a heading link.
+        let name = name.to_lowercase();
+        let at = self.list.iter().position(|heading| {
+            body.get(heading.text.clone())
+                .is_some_and(|text| text.to_lowercase() == name)
+        })?;
         let heading = &self.list[at];
         let end = self.list[at + 1..]
             .iter()
@@ -1223,7 +1225,7 @@ impl Headings {
 }
 
 /// The section under a note's heading `name`: the first heading (`headings`), of any level,
-/// whose text is exactly `name`, as Obsidian finds `![[note#name]]`. Every feature that finds a
+/// whose text is `name` without regard to case, as Obsidian finds `![[note#name]]`. Every feature that finds a
 /// section by its heading takes both ranges from one call: the Notes panel's part, the fresh
 /// line, an insert, the plan's lines, the recap, Read's plan summary, the rewards block, an
 /// embed's words.
@@ -1244,7 +1246,13 @@ pub fn section(body: &str, name: &str) -> Option<Section> {
 /// Where the Notes panel's part of a session note starts: its `What happened` heading
 /// (`section`), else the note's start.
 pub fn notes_part_start(body: &str) -> usize {
-    section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
+    notes_part(body).start
+}
+
+/// The Notes panel's part of a session note (`note_editor::PartRule`): the lines of its `What
+/// happened` heading, from one `section` call; an empty range at 0 when it has none.
+pub fn notes_part(body: &str) -> Range<usize> {
+    section(body, WHAT_HAPPENED).map_or(0..0, |section| section.heading)
 }
 
 /// Where a note's `What happened` section ends, if it has one: before the line ending that ends
@@ -2917,6 +2925,15 @@ mod tests {
             "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n- [[Timeline#^t-a|Bridge]]\n  - XP 200 for 1 at 0 HP\n  - 30 gp\n\n## Open threads\n\n"
         );
         assert_eq!(&one[at..at + a.len()], a);
+        // A heading in lower case is the same heading: the block goes under it, and no second
+        // heading is added.
+        let lower = template.replace("## Loot and rewards", "## loot and rewards");
+        let (under_lower, _) = rewards_file(&lower, std::slice::from_ref(&ra)).unwrap();
+        assert_eq!(
+            under_lower,
+            one.replace("## Loot and rewards", "## loot and rewards"),
+            "the rewards go under the lower-case heading"
+        );
         // The next block follows the first.
         let (two, at) = rewards_file(template, &[ra.clone(), rb.clone()]).unwrap();
         assert!(two.contains(&format!("\n\n{a}{b}\n## Open threads")));
@@ -4453,6 +4470,22 @@ mod tests {
         );
         assert_eq!(section_text(blocks, "Open threads").unwrap(), "B.");
         assert_eq!(section_text(blocks, "Dial"), None);
+        // A heading's name matches without regard to case, as Obsidian resolves a heading link.
+        for (heading, name) in [
+            ("## plan for tonight", "Plan for tonight"),
+            ("## Plan For Tonight", "Plan for tonight"),
+            ("### what happened", "What happened"),
+            ("## WHAT Happened", "What happened"),
+            ("## loot and rewards", "Loot and rewards"),
+            ("## Loot And Rewards", "Loot and rewards"),
+        ] {
+            let body = format!("{heading}\n\nA.\n\n# Next\n\nB.\n");
+            assert_eq!(
+                section_text(&body, name).as_deref(),
+                Some("A."),
+                "{heading}"
+            );
+        }
     }
 
     use proptest::strategy::Strategy as _;

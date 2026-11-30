@@ -1661,8 +1661,9 @@ fn review_panel_after_group_rename() {
         review_saved_body(&mut shell),
         renamed.replace("A bell rang.\n\n", "A bell rang.\n\nA heron flew.")
     );
-    // A sync moves the file and changes the selected words: the panel takes the new words
-    // whole, and no selection made on the old words is carried onto them.
+    // A sync moves the file, adds a plan line and changes the selected words: the panel takes
+    // the new words whole, and no selection made on the old words is carried onto them. The
+    // old caret's byte now lies above the part, so the caret goes under the heading.
     shell.update(|root, window, cx| {
         let handle = super::note::handle(root, true).unwrap();
         let at = handle.read(cx).words.find("heron").unwrap();
@@ -1672,7 +1673,11 @@ fn review_panel_after_group_rename() {
     let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
     let incoming = std::fs::read_to_string(&path)
         .unwrap()
-        .replace("A heron flew.", "Ivory bell. The rope snapped.");
+        .replace("A heron flew.", "Ivory bell. The rope snapped.")
+        .replace(
+            "- [[Reed crew]]\n",
+            "- [[Reed crew]]\n- Bring a lantern, a coil of rope, chalk and bread for the walk north.\n",
+        );
     let moved = path.with_file_name("Field journal.md");
     std::fs::rename(&path, &moved).unwrap();
     std::fs::write(&moved, &incoming).unwrap();
@@ -1682,12 +1687,22 @@ fn review_panel_after_group_rename() {
     });
     shell.settle();
     assert!(note_words(&mut shell).contains("Ivory bell. The rope snapped."));
-    shell.type_text("Reed");
+    shell.type_text("Wren");
     shell.press("ctrl-s");
     let after = std::fs::read_to_string(moved).unwrap();
     assert!(
-        after.contains("Reed") && after.contains("Ivory bell. The rope snapped."),
+        after.contains("Wren")
+            && after.contains("Ivory bell. The rope snapped.")
+            && after.contains("chalk and bread for the walk north.\n"),
         "the old selection replaced new words: {after}"
+    );
+    let heading = after
+        .find("\n## What happened\n")
+        .expect("the heading line stays whole");
+    let wren = after.find("Wren").unwrap();
+    assert!(
+        heading < wren && wren < after.find("A bell rang.").unwrap(),
+        "the next word goes under the heading: {after}"
     );
 }
 

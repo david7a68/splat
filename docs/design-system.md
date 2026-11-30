@@ -3419,8 +3419,8 @@ window only says where the shown part starts. Nothing stores or moves the window
 caret change, it is read again from them:
 
 - The part starts at the first heading of any level whose text is `What happened`. Marks and blanks around the
-  text do not count, so `## What happened ` and `### What happened` match and `## What happened later` does
-  not. With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
+  text do not count, and neither does case, as Obsidian resolves a heading link: `## What happened `,
+  `### what happened` and `## WHAT HAPPENED` match and `## What happened later` does not. With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
   the note itself, so a `#` line in a code block, a quote, a list item or an HTML block is not one, and a
   setext heading (`What happened` over `---`) is. Its section ends at the next such heading of its level or
   higher. One function (`sessions::section`, on `sessions::headings`) gives a section's heading and its words
@@ -3434,7 +3434,11 @@ caret change, it is read again from them:
   stay together. With a second matching heading, the panel keeps showing from the caret's heading.
 - A write on the page, an act's write, Undo and a load all change only the words; the window follows them.
   A closed panel needs nothing: when it opens, it reads the words as they are.
-- A panel too far behind the note's changes takes the words whole; its caret goes to the part.
+- A view that takes the words whole (other words loaded from the file, or a view too far behind the note's
+  changes) carries no selection onto them: its caret is the old caret's byte, clipped into the new words. In the
+  panel, a byte above the part's words (above the part, or on its heading's line) goes to the start of the first
+  line under the heading, or the note's end when the heading is its last line, so the next letter never goes
+  into the heading. The same words change nothing.
 - Undo puts back the selection it states in each view of the note. When that selection is above the part,
   the panel shows from its block.
 
