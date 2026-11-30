@@ -68,6 +68,20 @@ impl Map {
         })
     }
 
+    /// The shown byte at source byte `at`, inside an exact stretch; at a stretch that is not
+    /// exact (a mark drawn as something else), its start.
+    pub fn shown(&self, SourceByte(at): SourceByte) -> Option<ShownByte> {
+        let stretch = self
+            .stretches
+            .iter()
+            .find(|stretch| stretch.source.start.0 <= at && at <= stretch.source.end.0)?;
+        Some(ShownByte(if stretch.exact {
+            stretch.shown.start + (at - stretch.source.start.0).min(stretch.shown.len())
+        } else {
+            stretch.shown.start
+        }))
+    }
+
     pub fn range(&self, range: Range<usize>) -> SourceRange {
         let start = self
             .at(ShownByte(range.start), false)
@@ -298,6 +312,27 @@ enum HitKind {
 }
 
 impl Presses {
+    /// Where the caret at source byte `at` is drawn, as the last layout placed it (window
+    /// coordinates, its line's top left): the inverse of `source_at_point` for drawn words.
+    pub fn point_at_source(&self, at: SourceByte) -> Option<Point<Pixels>> {
+        let hits = self.hits.borrow();
+        let point = |hit: &Hit| match &hit.kind {
+            HitKind::Words(layout, text, map) => {
+                let mut shown = map.shown(at)?.0.min(text.len());
+                while !text.is_char_boundary(shown) {
+                    shown -= 1;
+                }
+                layout.position_for_index(shown)
+            }
+            _ => None,
+        };
+        // The words that hold the byte; else the words that end at it.
+        hits.iter()
+            .filter(|hit| hit.range.start <= at && at < hit.range.end)
+            .find_map(point)
+            .or_else(|| hits.iter().filter(|hit| hit.range.end == at).find_map(point))
+    }
+
     pub fn reset_control(&self) {
         self.control.set(false);
     }

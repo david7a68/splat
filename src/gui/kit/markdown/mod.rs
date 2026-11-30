@@ -118,6 +118,13 @@ impl SourceProbe {
         let presses = self.0.borrow().clone()?;
         presses.source_at_point(position, true).map(|at| at.0)
     }
+
+    /// Where the caret at source byte `at` of drawn words is, from the last layout (window
+    /// coordinates, the top of its line).
+    pub fn point(&self, at: usize) -> Option<gpui::Point<Pixels>> {
+        let presses = self.0.borrow().clone()?;
+        presses.point_at_source(source::SourceByte(at))
+    }
 }
 
 /// `markdown(id, source)`: a Markdown document (see [`Markdown`]).

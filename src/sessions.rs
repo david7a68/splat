@@ -1,6 +1,8 @@
 //! Session notes and templates, as plain Markdown in the campaign's own folder, so that
 //! Obsidian can read and edit them too. A note's frontmatter avoids the `splat_` prefix on
 //! purpose: the catalogue treats any such note as a Library entry.
+// An act's Undo (`ActUndo`, `NoteUndo`) is `#[must_use]`: no act may drop it with `let _ =`.
+#![deny(clippy::let_underscore_must_use)]
 #[path = "sessions/note_body.rs"]
 pub mod note_body;
 #[path = "sessions/page.rs"]
@@ -1497,15 +1499,6 @@ impl Draft {
         })
     }
 
-    /// This draft, a copy of `open` that an act wrote and saved (an event's link update, its
-    /// Undo), takes `open`'s place. Its words are the note's own write only when the copy started
-    /// from the words `open` holds, in its generation; else the editor's history ends.
-    pub fn take_over_from(&mut self, open: &Draft, started: &str) {
-        if self.body.generation() != open.body.generation() || !open.body.same_words(started) {
-            self.body.other(|_| ());
-        }
-    }
-
     /// The file's words as this draft last read or wrote them.
     #[cfg(any(test, feature = "test-support"))]
     pub fn baseline(&self) -> Option<&str> {
@@ -1715,7 +1708,7 @@ impl Draft {
                     .map(body_of)
                     .unwrap_or_default()
                     .to_owned();
-                let _ = self.body.other(|body| body.replace(words));
+                let _ = self.body.loaded(|body| body.replace(words));
                 self.revision = next_revision();
                 self.state = DraftState::Missing;
             }
@@ -1755,7 +1748,8 @@ impl Draft {
     /// Bring back what `reload_keeping_undo` or `discard` dropped.
     pub fn undo_dropped(&mut self) {
         if let Some(Dropped::Reloaded(words) | Dropped::Discarded(words)) = self.dropped.take() {
-            let _ = self.body.other(|body| body.replace(words));
+            // The drop's own Undo (its banner's): the words come back with no text history.
+            let _ = self.body.loaded(|body| body.replace(words));
             self.edited();
             // The file changed since the words were dropped, and the draft followed it: the DM
             // chooses between the two, as in any conflict.
@@ -1795,9 +1789,10 @@ impl Draft {
     /// The one way an act changes this note's words (section 4.1 of the session-cycle design).
     /// `note` is the session the act is for, which its place knows; the file is checked against
     /// it, never against what a reload last read. `patch` gets the words and returns them with
-    /// one fragment changed, or `None` when the fragment's place is gone. The Undo that comes
-    /// back is the act's, and the act's place keeps it. `Apply` says how the act meets the DM's
-    /// typing; see each of its values.
+    /// one fragment changed, or `None` when the fragment's place is gone. The write is an act's
+    /// (`NoteBody::act`): the text history ends, and the Undo that comes back is the act's only
+    /// Undo, which the act's place keeps. `Apply` says how the act meets the DM's typing; see
+    /// each of its values.
     pub fn apply(
         &mut self,
         note: Uuid,
@@ -1807,6 +1802,29 @@ impl Draft {
         self.apply_parts(note, write, |prefix, body| {
             patch(body).map(|body| (prefix.to_owned(), body))
         })
+    }
+
+    /// `apply` for a write with no result line and no `Undo …` of its own (a picker's line, a
+    /// scene's tick): the note's own write (`NoteBody::own`), which Ctrl+Z takes back.
+    pub fn apply_own(
+        &mut self,
+        note: Uuid,
+        write: Apply,
+        patch: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<(), ActFault> {
+        self.check_for_act(note, write)?;
+        let after = patch(&self.body).ok_or(ActFault::LineChanged)?;
+        let _ = self.body.own(|body| body.replace(after));
+        self.edited();
+        if write == Apply::WithTyping {
+            return Ok(());
+        }
+        self.save();
+        match &self.state {
+            DraftState::Saved => Ok(()),
+            DraftState::Failed(error) => Err(ActFault::KeptInDraft(error.clone())),
+            _ => Err(ActFault::KeptInDraft(String::new())),
+        }
     }
 
     /// `apply` for an act that also changes the note's properties: `patch` gets the note's
@@ -1823,14 +1841,9 @@ impl Draft {
         })
     }
 
-    /// The one path of `apply` and `apply_with_properties`: `patch` gets the properties and the
-    /// words, and returns both.
-    fn apply_parts(
-        &mut self,
-        note: Uuid,
-        write: Apply,
-        patch: impl FnOnce(&str, &str) -> Option<(String, String)>,
-    ) -> Result<NoteUndo, ActFault> {
+    /// Before a write through the checked path: with `Apply::Now`, an edit made elsewhere a
+    /// moment ago is followed, and the file must be this note, unchanged since Splat read it.
+    fn check_for_act(&mut self, note: Uuid, write: Apply) -> Result<(), ActFault> {
         if write == Apply::Now {
             // An edit made elsewhere a moment ago is in the words that the act changes.
             self.follow_disk();
@@ -1849,21 +1862,32 @@ impl Draft {
                 Ok(_) => {}
             }
         }
-        let before = self.body.as_str().to_owned();
-        let (prefix, after) = patch(&self.prefix, &before).ok_or(ActFault::LineChanged)?;
+        Ok(())
+    }
+
+    /// The one path of `apply` and `apply_with_properties`: `patch` gets the properties and the
+    /// words, and returns both.
+    fn apply_parts(
+        &mut self,
+        note: Uuid,
+        write: Apply,
+        patch: impl FnOnce(&str, &str) -> Option<(String, String)>,
+    ) -> Result<NoteUndo, ActFault> {
+        self.check_for_act(note, write)?;
+        let (prefix, after) = patch(&self.prefix, &self.body).ok_or(ActFault::LineChanged)?;
         // Only an act that changed the properties puts them back.
         let properties = (prefix != self.prefix).then(|| {
             let before = std::mem::replace(&mut self.prefix, prefix);
             Box::new((before, self.prefix.clone()))
         });
-        // An act's write has its own Undo (its result's): the editor's history ends here.
-        let _ = self.body.other(|body| body.replace(after.as_str()));
+        let act = self.body.act(|body| {
+            let _ = body.replace(after);
+        });
         self.edited();
         let mut undo = NoteUndo {
             path: self.path.as_path().into(),
             note,
-            before,
-            after,
+            act,
             properties,
             written: false,
         };
@@ -1917,6 +1941,9 @@ pub enum ActFault {
     /// The act is in the draft and not in the file: the save failed with these words, or the
     /// file changed or went before the save. The note's own state says which. The Undo works.
     NotSaved(String, NoteUndo),
+    /// The note's own write (`Draft::apply_own`) is in the draft and not in the file, for the
+    /// same reasons. Ctrl+Z takes it back.
+    KeptInDraft(String),
 }
 
 impl ActFault {
@@ -1927,7 +1954,7 @@ impl ActFault {
             Self::Missing => "The note is gone from its folder.",
             Self::OtherNote => "The file now holds another note.",
             Self::LineChanged => "That line changed on disk.",
-            Self::NotSaved(..) => NOT_SAVED,
+            Self::NotSaved(..) | Self::KeptInDraft(_) => NOT_SAVED,
         }
     }
 }
@@ -1941,8 +1968,8 @@ pub struct NoteUndo {
     path: Box<Path>,
     /// The session the act was for.
     note: Uuid,
-    before: String,
-    after: String,
+    /// The words the act took and left (`NoteBody::act`, the only maker).
+    act: note_body::ActUndo,
     /// The properties before and after the act, when the act changed them. Boxed, as most
     /// acts change only words.
     properties: Option<Box<(String, String)>>,
@@ -1954,7 +1981,7 @@ pub struct NoteUndo {
 impl NoteUndo {
     /// The words that the act left.
     pub fn after(&self) -> &str {
-        &self.after
+        self.act.after()
     }
 
     /// Whether the act's fragment is in the file. One whose save failed waits in the draft.
@@ -1965,7 +1992,7 @@ impl NoteUndo {
     /// Whether this Undo still applies to the note in this draft.
     pub fn live(&self, draft: &Draft) -> bool {
         self.owns(draft)
-            && draft.body.same_words(&self.after)
+            && draft.body.same_words(self.act.after())
             && self.left_properties(&draft.prefix)
     }
 
@@ -2004,20 +2031,23 @@ impl NoteUndo {
             return Err(ActFault::OtherNote);
         }
         let back = |prefix: &str, words: &str| {
-            (words == self.after && self.left_properties(prefix)).then(|| {
+            (words == self.act.after() && self.left_properties(prefix)).then(|| {
                 let prefix = self
                     .properties
                     .as_ref()
                     .map_or(prefix, |properties| &properties.0);
-                (prefix.to_owned(), self.before.clone())
+                (prefix.to_owned(), self.act.before().to_owned())
             })
         };
         if self.written {
+            // The act's Undo is an act's write too; nothing keeps an Undo of it.
             return draft.apply_parts(self.note, Apply::Now, back).map(drop);
         }
-        let (prefix, before) = back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
+        let (prefix, _) = back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
+        if !draft.body.undo_act(&self.act) {
+            return Err(ActFault::LineChanged);
+        }
         draft.prefix = prefix;
-        let _ = draft.body.other(|body| body.replace(before));
         draft.edited();
         Ok(())
     }

@@ -1,12 +1,18 @@
 //! A session note's words and their history generation. The note editor keeps one Undo history
-//! per generation: words that change within a generation are the note's own write (one Undo
-//! step), and a new generation ends the history.
+//! per generation: words that change within a generation are the note's own write (one step of
+//! the text history), and a new generation ends the history.
 //!
-//! The words change only through two writes, so no change can forget to say which it is:
-//! [`NoteBody::own`] (the DM's typing, an act's insert, a renamed link: the generation stays) and
-//! [`NoteBody::other`] (a load, a reload, a discard, a page write that must end Undo: a new
-//! generation). A copy keeps the generation: an act that writes a copy of the open note writes
-//! the note's own words.
+//! The words change only through three writes, and the write decides who owns the Undo, so no
+//! write can have two owners or none:
+//! - [`NoteBody::own`]: the note's own write (the DM's typing, a picker's line, an insert at the
+//!   caret). Ctrl+Z takes it back; nothing else does.
+//! - [`NoteBody::act`]: an act with its own result line and `Undo …`. The text history ends, and
+//!   the write gives the [`ActUndo`] the act's Undo record is built from. It is `#[must_use]`,
+//!   and `let _ =` of it is denied in the sessions code, so an act cannot drop its Undo.
+//!   [`NoteBody::undo_act`] is that Undo's write: it, too, ends the text history.
+//! - [`NoteBody::loaded`]: words from the file (a load, a reload, a discard). No Undo.
+//!
+//! A copy keeps the generation.
 use crate::design::text_draft::TextDraft;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -37,16 +43,60 @@ impl NoteBody {
         self.generation
     }
 
-    /// The note's own write: the generation stays, and the editor keeps its Undo history under it.
+    /// The note's own write: the generation stays, and the editor keeps its Undo history under
+    /// it (Ctrl+Z takes this write back).
     pub fn own<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
         write(&mut self.text)
     }
 
-    /// A write from elsewhere (a reload, a discard, a page write that must end Undo): a new
-    /// generation, so the editor's history ends there.
-    pub fn other<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
+    /// An act's write: the editor's history ends here, and the act's Undo is built from what
+    /// comes back (the only way to build it).
+    pub fn act(&mut self, write: impl FnOnce(&mut TextDraft)) -> ActUndo {
+        let before = self.text.as_str().to_owned();
+        self.generation = next_generation();
+        write(&mut self.text);
+        ActUndo {
+            before,
+            after: self.text.as_str().to_owned(),
+        }
+    }
+
+    /// An act's Undo: the words before the act come back while the words are the ones it left.
+    /// The editor's history ends here too. False, and nothing changes, when the words differ.
+    pub fn undo_act(&mut self, act: &ActUndo) -> bool {
+        if !self.text.same_words(&act.after) {
+            return false;
+        }
+        self.generation = next_generation();
+        let _ = self.text.replace(act.before.clone());
+        true
+    }
+
+    /// Words from the file (a load, a reload, a discard): a new generation, and no Undo.
+    pub fn loaded<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
         self.generation = next_generation();
         write(&mut self.text)
+    }
+}
+
+/// What an act's write left, and what it took: the act's Undo record is built from it
+/// (`NoteUndo`, a plan line's or a removed group's Undo). Only [`NoteBody::act`] makes one.
+#[must_use = "an act's write ends the text history: keep its Undo"]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActUndo {
+    before: String,
+    after: String,
+}
+
+impl ActUndo {
+    /// The words before the act.
+    pub fn before(&self) -> &str {
+        &self.before
+    }
+
+    /// The words the act left.
+    pub fn after(&self) -> &str {
+        &self.after
     }
 }
 

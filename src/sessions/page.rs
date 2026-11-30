@@ -463,7 +463,8 @@ pub enum Played {
 /// session id it held right after the write. Undo writes only into that same file.
 struct LinkWrite {
     before: Draft,
-    after: String,
+    /// The words the update took and left in this note (its Undo's record).
+    act: super::note_body::ActUndo,
     bytes: String,
     id: Option<Uuid>,
 }
@@ -620,7 +621,7 @@ pub struct Sessions {
     /// How often the owner's note was looked for, which only a change may cause.
     #[cfg(any(test, feature = "test-support"))]
     removal_scans: usize,
-    removed_group: Option<(Option<Uuid>, usize, String, String, f32, String)>,
+    removed_group: Option<(Option<Uuid>, usize, super::note_body::ActUndo, f32, String)>,
     /// The plan's scenes: the Scene field and the results of scene acts.
     scenes: plan::Scenes,
     /// The rewards record (F7): each `Add rewards` result by its note and fight.
@@ -1860,9 +1861,9 @@ impl Sessions {
                 _ => None,
             };
             if let Some(words) = words {
-                let _ = super::replace_file(&path.with_extension("state.txt"), &words);
+                super::replace_file(&path.with_extension("state.txt"), &words).ok();
             } else {
-                let _ = fs::remove_file(path.with_extension("state.txt"));
+                fs::remove_file(path.with_extension("state.txt")).ok();
             }
         }
         let label = self
@@ -2476,12 +2477,12 @@ impl Sessions {
             return;
         }
         let refused = self.undo_event_link_notes();
-        let _ = self
+        self
             .link_updates
             .undo_or_refuse(ticket, |update| match refused {
                 None => Ok(()),
                 Some(refused) => Err(refused.refusal(&update.title)),
-            });
+            }).ok();
     }
 
     /// The link update's result with its Undo, from its store, for a pane's typed footer.
@@ -2589,7 +2590,10 @@ impl Sessions {
         let mut failed = None;
         for (before, body) in changes {
             let mut next = before.clone();
-            let _ = next.body.own(|words| words.replace(body));
+            // An act with its own result line and Undo: the text history ends here.
+            let act = next.body.act(|words| {
+                let _ = words.replace(body);
+            });
             next.edited();
             next.save();
             if next.unsaved() {
@@ -2606,18 +2610,15 @@ impl Sessions {
                 failed = Some(format!("{name} was not written. {why}"));
                 break;
             }
-            if let Some(open) = self.draft.as_ref().filter(|draft| draft.path == next.path) {
-                // The act wrote a copy of the open note: the Notes panel follows it as the note's
-                // own write.
-                let mut copy = next.clone();
-                copy.take_over_from(open, before.body.as_str());
-                self.draft = Some(copy);
+            if self.draft.as_ref().is_some_and(|draft| draft.path == next.path) {
+                // The act wrote a copy of the open note, which takes its place.
+                self.draft = Some(next.clone());
             }
             let bytes = next.file_text().unwrap_or_default().to_owned();
             written.push(LinkWrite {
                 id: super::note_identity(&next.path, &bytes),
                 before,
-                after: next.body.as_str().to_owned(),
+                act,
                 bytes,
             });
             #[cfg(any(test, feature = "test-support"))]
@@ -2723,7 +2724,7 @@ impl Sessions {
                         Recovery::First(Step::Check(File::SessionNote)),
                     ))
                 }
-                Some(draft) if !same_file(&draft) || !draft.body.same_words(&write.after) => {
+                Some(draft) if !same_file(&draft) || !draft.body.same_words(write.act.after()) => {
                     let within = write.within();
                     Some((
                         Cause::EditedSince(within.clone()),
@@ -2731,9 +2732,8 @@ impl Sessions {
                     ))
                 }
                 Some(mut current) => {
-                    let _ = current
-                        .body
-                        .own(|body| body.replace(write.before.body.as_str()));
+                    // The update's Undo: an act's write too, which ends the text history.
+                    let _ = current.body.undo_act(&write.act);
                     current.edited();
                     current.save();
                     // A save that did not finish says why in the draft's state.
@@ -2743,14 +2743,12 @@ impl Sessions {
                             Recovery::First(Step::Check(File::SessionNote)),
                         ))
                     });
-                    if let Some(open) = self
+                    if self
                         .draft
                         .as_ref()
-                        .filter(|draft| draft.path == current.path)
+                        .is_some_and(|draft| draft.path == current.path)
                     {
-                        // The Undo wrote a copy of the open note that held the update's words:
-                        // the Notes panel follows it as the note's own write.
-                        current.take_over_from(open, &write.after);
+                        // The Undo wrote a copy of the open note, which takes its place.
                         self.draft = Some(current);
                     }
                     why
@@ -3044,13 +3042,13 @@ impl Sessions {
         };
         let path = live.recorder.stop();
         if let Some(words) = stopped {
-            let _ = super::replace_file(&path.with_extension("state.txt"), &words);
+            super::replace_file(&path.with_extension("state.txt"), &words).ok();
         }
         let has_audio =
             crate::recording::Layout::read(&path).is_ok_and(|layout| layout.data_length > 0);
         if !has_audio {
             // An empty file is not a recording, and it must not look like one.
-            let _ = fs::remove_file(&path);
+            fs::remove_file(&path).ok();
         }
         if tell && has_audio {
             self.saved_at = Some((
@@ -3170,7 +3168,7 @@ impl Sessions {
         );
         let (speech_key, llm_key) = settings.held_keys();
         self.end_notice();
-        let _ = fs::remove_file(recording.with_extension("state.txt"));
+        fs::remove_file(recording.with_extension("state.txt")).ok();
         self.processed_session = None;
         self.processed_recording = None;
         self.job_done = false;
@@ -3330,10 +3328,10 @@ impl Sessions {
                     self.draft.as_mut()
                 };
                 if let (Some(draft), Some(ticket)) = (draft, press.ticket) {
-                    let _ = self.dropped.undo_by(ticket, |_| {
+                    self.dropped.undo_by(ticket, |_| {
                         draft.undo_dropped();
                         Ok::<(), ()>(())
-                    });
+                    }).ok();
                 }
             }
             SessionAct::UndoDeleteTemplate => {
@@ -3778,11 +3776,15 @@ impl Sessions {
             return;
         };
         let line = format!("- [[{name}]]");
-        let _ = draft.apply(session, Apply::WithTyping, |words| {
-            let mut words = words.to_owned();
-            insert_in_plan(&mut words, &line);
-            Some(words)
-        });
+        // A picker's line: no result line, no Undo of its own. The note's own write: Ctrl+Z takes
+        // it back.
+        draft
+            .apply_own(session, Apply::WithTyping, |words| {
+                let mut words = words.to_owned();
+                insert_in_plan(&mut words, &line);
+                Some(words)
+            })
+            .ok();
         self.mentions
             .insert(session, timeline::referenced_ids(&draft.body));
     }
@@ -4273,10 +4275,10 @@ impl Sessions {
             SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),
             SessionAct::UndoDrop => {
                 if let (Some(draft), Some(ticket)) = (&mut self.draft, press.ticket) {
-                    let _ = self.dropped.undo_by(ticket, |_| {
+                    self.dropped.undo_by(ticket, |_| {
                         draft.undo_dropped();
                         Ok::<(), ()>(())
-                    });
+                    }).ok();
                 }
             }
             SessionAct::PlayTonight => self.play_this_one(),

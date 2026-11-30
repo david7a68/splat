@@ -1296,6 +1296,13 @@ fn plan_scene_add_and_tick() {
         outside.replace("- [ ] Meet the ferryman\n", ""),
         "the removed scene's line, and only it, left the note"
     );
+    // T4: an act with its result line and `Undo remove` owns its Undo alone: Ctrl+Z in the note
+    // takes back neither the removal nor anything before it.
+    let removed = note_words(&mut shell);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), removed, "Ctrl+Z leaves an act's words to its own Undo");
     // B: unrelated acts. A long rest is added, and a fight of tonight begins; the DM leaves
     // the page and comes back. A's `Undo remove` stays in reach (W6-D1).
     let events = shell.read(|root| root.app.timeline.events.len());
@@ -1924,6 +1931,60 @@ fn slash_menu_in_the_note() {
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.commit("か", window, cx));
     assert_eq!(note_words(&mut shell), "Roll /か🎲 here.");
+    // T1: an outside edit replaces the `/`: the menu closes and the file keeps the outside words.
+    {
+        shell.click("Session");
+        new_session(&mut shell, "The amber watch");
+        set_note(&mut shell, "Beacon ");
+        let note = note_handle(&mut shell);
+        shell.update(move |_, window, cx| {
+            note.set_caret(7, window, cx);
+            note.focus(window, cx);
+        });
+        shell.type_text("/");
+        assert!(shell.bounds("Generate NPC").is_some());
+        shell.press("ctrl-s");
+        let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(file.contains("Beacon /"));
+        std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
+        shell.update(|root, _, cx| {
+            root.app.sessions.check_disk_now();
+            cx.notify();
+        });
+        assert_eq!(note_words(&mut shell), "Beacon Q");
+        if shell.bounds("Generate NPC").is_some() {
+            shell.click("Generate NPC");
+        }
+        shell.press("ctrl-s");
+        assert!(
+            std::fs::read_to_string(path).unwrap().contains("Beacon Q"),
+            "a stale slash command removed the synced Q"
+        );
+    }
+    // T5: the menu reads the words the editor shows, also while the draft changed before a paint.
+    {
+        shell.click("Session");
+        new_session(&mut shell, "East of the moss gate");
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.type_text("Birch /");
+        assert!(shell.bounds("Generate NPC").is_some());
+        shell.update(|root, _, cx| {
+            let shown = super::note::editor_read(root, false, cx).unwrap().words;
+            assert!(root.app.sessions.simulate_add_to_note("New reading."));
+            assert_ne!(
+                root.app.sessions.gv_note_words(false).unwrap(),
+                shown.to_string()
+            );
+            assert_eq!(
+                super::slash::menu_words(root, cx).unwrap_or_default(),
+                shown.to_string(),
+                "slash reads the words displayed at the caret"
+            );
+            cx.notify();
+        });
+    }
 }
 
 /// The event `id` as the Timeline holds it.
@@ -2190,6 +2251,31 @@ fn travel_checks_in_the_plan() {
         "Ctrl+Enter outside a link follows nothing"
     );
     assert_eq!(note_words(&mut shell), words, "Ctrl+Enter adds no line");
+    // T5: in the Notes panel, Ctrl+Enter resolves a link against the whole note (its reference above What happened).
+    {
+        shell.click("Session");
+        new_session(&mut shell, "The alder gate");
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        let words =
+            "[gate]: <splat-note:Verori>\n\n## What happened\n\nFollow [the alder trail][gate].";
+        set_note(&mut shell, words);
+        shell.click("Timeline");
+        shell.press("ctrl-j");
+        shell.update(|root, window, cx| {
+            let session = root.app.sessions.gv_selected();
+            let note = &root.pages.sessions.note.editors[&(session, true)];
+            let read = note.read(cx);
+            let at = read.words.find("alder trail").unwrap() + 2;
+            assert!(!read.words.contains("splat-note:Verori"));
+            note.set_caret(at, window, cx);
+            note.focus(window, cx);
+        });
+        shell.press("ctrl-enter");
+        assert!(
+            shell.read(|root| root.app.lookup.open),
+            "panel link resolves against its session note"
+        );
+    }
 }
 
 /// The first target whose name starts with `prefix`.
@@ -2269,6 +2355,26 @@ fn plan_fight_picker_search() {
         shell.bounds("Plan Bridge Ambush").is_some(),
         "the search emptied"
     );
+    shell.press("escape");
+    // T4: a picker's line has no result line and no Undo of its own: it is the note's own write,
+    // so Ctrl+Z takes it back, and then the typing before it.
+    let before_typing = note_words(&mut shell);
+    let note = note_handle(&mut shell);
+    let focus = note.clone();
+    shell.update(move |_, window, cx| {
+        focus.set_caret(0, window, cx);
+        focus.focus(window, cx);
+    });
+    shell.type_text("Birch ");
+    let before = note_words(&mut shell);
+    shell.click("id:plan-add-fight-button");
+    shell.click("Plan Bridge Ambush");
+    assert_ne!(note_words(&mut shell), before, "the picker wrote its line");
+    shell.update(move |_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before, "Ctrl+Z takes the picker's line back");
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before_typing, "and then the typing before it");
 }
 
 /// A group assembled in the plan: New group opens the group editor
@@ -3281,8 +3387,7 @@ fn the_note_editor_on_the_page() {
     shell.press("ctrl-z");
     shell.click(&row("Second"));
     assert_eq!(note_words(&mut shell), second, "B's words stayed");
-    // S4: in the Notes panel, an event's link update is the note's own write (the draft's copy
-    // keeps its generation): the first Ctrl+Z takes the update back, the second the typing.
+    // T4: in the Notes panel, an event's link update is an act with its own Undo.
     new_session(&mut shell, "Pine gate");
     let event = shell.update(|root, _, _| {
         root.app.timeline.add(
@@ -3316,18 +3421,13 @@ fn the_note_editor_on_the_page() {
         app.sessions.accept_event_link_offer(offer, book);
         cx.notify();
     });
-    assert!(note_words(&mut shell).contains("|Gate watch]]"));
+    let updated = note_words(&mut shell);
+    assert!(updated.contains("|Gate watch]]"));
+    // T4: the update has its own result line and Undo, so it owns the Undo of these words
+    // alone: the panel's Ctrl+Z takes back neither the update nor the typing before it.
     shell.press("ctrl-z");
-    assert_eq!(
-        note_words(&mut shell),
-        before,
-        "the panel keeps Undo for its own link write"
-    );
     shell.press("ctrl-z");
-    assert!(
-        !note_words(&mut shell).contains("Moss"),
-        "and its earlier typing history"
-    );
+    assert_eq!(note_words(&mut shell), updated, "Ctrl+Z leaves the link update to its own Undo");
 }
 
 /// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a

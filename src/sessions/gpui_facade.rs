@@ -1235,6 +1235,16 @@ pub struct ReadView {
 impl Sessions {
     /// The note's words as its editor shows them: the whole note on the page; in the Notes panel,
     /// its slice from `## What happened` on (`PanelSlice`).
+    /// The note's words before the Notes panel's part, as the panel last held it (empty with
+    /// none): the panel's links resolve against the whole note.
+    pub fn gv_panel_prefix(&self) -> String {
+        self.panel_slice
+            .as_ref()
+            .filter(|slice| slice.session == self.selected)
+            .map(|slice| slice.prefix.clone())
+            .unwrap_or_default()
+    }
+
     pub fn gv_note_words(&mut self, in_panel: bool) -> Option<String> {
         let draft = self.draft.as_mut()?;
         if !in_panel {

@@ -30,7 +30,7 @@ pub(crate) struct State {
 }
 
 /// The editor of the open note at this place, if it was drawn.
-fn handle(root: &SplatRoot, in_panel: bool) -> Option<kit::NoteHandle> {
+pub(super) fn handle(root: &SplatRoot, in_panel: bool) -> Option<kit::NoteHandle> {
     let session = root.app.sessions.gv_selected();
     root.pages
         .sessions
@@ -270,6 +270,12 @@ pub(super) fn editor(
         return kit::Message::new(kit::Tone::Error, "This note could not be opened.")
             .into_any_element();
     };
+    // The whole note's words before the panel's part (empty on the page).
+    let before_part = if in_panel {
+        root.app.sessions.gv_panel_prefix()
+    } else {
+        String::new()
+    };
     // Forget the editors of notes that are gone from the folder.
     let notes: Vec<Uuid> = root.app.sessions.gv_notes().iter().map(|n| n.id).collect();
     let state = &mut root.pages.sessions.note;
@@ -339,6 +345,9 @@ pub(super) fn editor(
         .name("Note text")
         .fill()
         .load(load)
+        // The Notes panel shows the note from What happened on: its links resolve against the
+        // whole note.
+        .before(before_part)
         .on_note_link(follow_link(cx))
         .on_change(cx.listener(move |root, read: &kit::NoteRead, window, cx| {
             let before = root
@@ -363,7 +372,7 @@ pub(super) fn editor(
                 return;
             }
             root.app.sessions.gv_note_edited(in_panel, words);
-            super::slash::follow(root, in_panel, &before, words, caret);
+            super::slash::follow(root, in_panel, &before, read);
             cx.notify();
         }));
     let menu = super::slash::render(root, in_panel, cx);

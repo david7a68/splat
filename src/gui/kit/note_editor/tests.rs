@@ -508,21 +508,14 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     let pair = show(&mut shell, NOTE);
     let note = pair.note.clone();
     shell.update(move |_, window, cx| {
-        let focus = note.0.read(cx).focus.clone();
+        let focus = note.frame_focus(cx);
         window.focus(&focus, cx);
     });
     let note = pair.note.clone();
     let (selection, text_area) = shell.update(move |_, window, cx| {
-        let state = note.0.read(cx);
         (
-            state
-                .note
-                .read()
-                .selection()
-                .map(|selection| selection.range()),
-            state
-                .note
-                .input()
+            note.model(cx, |model| model.selection().map(|selection| selection.range())),
+            note.input(cx)
                 .read(cx)
                 .focus_handle(cx)
                 .is_focused(window),
@@ -992,6 +985,114 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         (f32::from(after.left()) - f32::from(before.left())).abs() < 20.0,
         "Up kept the caret's x over a stale line: {before:?} then {after:?}"
     );
+    // T3: Up from a selection whose start is after a blank line, then a letter before any paint: the words are the plain editor's.
+    {
+        let words = "Alder road\nAsh path\n\nBirch grove";
+        let pair = show(&mut shell, words);
+        let start = words.find("Birch").unwrap();
+        let mut seen = vec![];
+        for which in [Which::Plain, Which::Note] {
+            pair.reset(&mut shell, which, words, start..start + 2, false);
+            let input = match which {
+                Which::Plain => pair.plain.input(),
+                Which::Note => {
+                    let note = pair.note.clone();
+                    shell.update(move |_, _, cx| note.input(cx))
+                }
+            };
+            shell.update(move |_, window, cx| {
+                use gpui::EntityInputHandler as _;
+                input.read(cx).focus_handle(cx).dispatch_action(
+                    &gpui_component::input::MoveUp,
+                    window,
+                    cx,
+                );
+                input.update(cx, |input, cx| {
+                    input.replace_text_in_range(None, "x", window, cx)
+                });
+            });
+            seen.push(pair.state(&mut shell, which));
+        }
+        assert_eq!(
+            seen[1], seen[0],
+            "Up placed the next typed letter before paint"
+        );
+    }
+    // T3: no move outlives its event: after Up, a reload, a placed caret and the keyboard elsewhere, the caret stays where it was placed.
+    {
+        let words = "Alder road\nAsh path\n\nBirch grove";
+        let replacement = "Map one\nMap two\nMap three";
+        let pair = show(&mut shell, words);
+        let start = words.find("Birch").unwrap();
+        pair.reset(&mut shell, Which::Note, words, start..start + 2, false);
+        let (note, plain) = (pair.note.clone(), pair.plain.clone());
+        let generation = pair.load.get() + 1;
+        let note_words = pair.note_words.clone();
+        let load = pair.load.clone();
+        shell.update(move |_, window, cx| {
+            let input = note.input(cx);
+            input
+                .read(cx)
+                .focus_handle(cx)
+                .dispatch_action(&gpui_component::input::MoveUp, window, cx);
+            *note_words.borrow_mut() = replacement.into();
+            load.set(generation);
+            note.follow(replacement, generation, window, cx);
+            note.set_caret(replacement.len(), window, cx);
+            plain.focus(window, cx);
+        });
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).1,
+            replacement.len()..replacement.len(),
+            "an Up on the old words moved the new load's caret after focus left"
+        );
+    }
+    // T2: the run's x belongs to the selection it left: a press at column 0 then Down lands at column 0.
+    {
+        let words = "Birch grove\nBirch grove\nBirch grove";
+        let pair = show(&mut shell, words);
+        pair.reset(&mut shell, Which::Note, words, 8..8, false);
+        shell.press("down");
+        let start = words.find('\n').unwrap() + 1;
+        let note = pair.note.clone();
+        let at = shell
+            .update(move |_, _, cx| note.bounds_at(start, cx))
+            .unwrap();
+        shell.click_at(at.center());
+        assert_eq!(pair.state(&mut shell, Which::Note).1, start..start);
+        shell.press("down");
+        let last = words.rfind('\n').unwrap() + 1;
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).1,
+            last..last,
+            "Down keeps the clicked column"
+        );
+    }
+    // T5: an exact midpoint between two caret stops goes to the earlier one, as GPUI places a caret.
+    {
+        let words = "abcdef ABCDEF 0123456789 elm twig";
+        let pair = show(&mut shell, words);
+        pair.reset(&mut shell, Which::Note, words, 0..0, false);
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| {
+            let entity = note.input(cx);
+            let input = entity.read(cx);
+            let origin = input.range_to_bounds(&(0..1)).unwrap().left();
+            let mut ties = 0;
+            for at in 1..words.len() {
+                let before = input.range_to_bounds(&(at - 1..at)).unwrap().left();
+                let after = input.range_to_bounds(&(at..at + 1)).unwrap().left();
+                let middle = before + (after - before) / 2.0;
+                let x = middle - origin;
+                if after > before && (after - origin) - x == x - (before - origin) {
+                    ties += 1;
+                    let (hit, _) = super::moves::closest_on_row(input, input.display_map(), words, 0, middle);
+                    assert_eq!(hit, at - 1, "an exact tie goes to the earlier caret stop");
+                }
+            }
+            assert!(ties > 0, "the drawn row contains an exact midpoint");
+        });
+    }
 }
 
 /// An editor's words, selection and whether the caret is at its start (`Pair::state`).
@@ -1007,6 +1108,18 @@ enum Walk {
     /// An input method's marked letters (the next step commits them or moves).
     Compose(&'static str),
     Commit(&'static str),
+    /// A press at the character this number picks (the open block's or a drawn block's); the
+    /// plain editor's caret goes to the same byte.
+    Press(u64),
+    /// A key's move and a letter with no frame between them.
+    Twice(&'static str, &'static str),
+    /// Tab away, and the keyboard back.
+    TabAway,
+    /// A program write of the note's own (new words at the place this number picks) with a
+    /// selection there.
+    OwnWrite(u64),
+    /// New words from elsewhere (a new load) with a selection the number picks.
+    Load(u64),
 }
 
 const WALK_MOVES: &[&str] = &[
@@ -1069,23 +1182,64 @@ fn walk_steps(seed: u64, count: usize, vertical: bool) -> Vec<Walk> {
             0..35 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
             35..55 if vertical => {
                 // The note's run of Up and Down takes its x at its first key; the plain editor
-                // keeps its x from before an edit. A run opens after a caret move, where both
+                // keeps its x from before an edit. A run opens after Home or End, where both
                 // take the caret's x.
-                let opened = matches!(steps.last(), Some(Walk::Key(key)) if WALK_VERTICAL.contains(key) || ["left", "right"].contains(key));
+                // (Home and End: Left and Right at the note's edge leave the text area's x.)
+                let opened = matches!(steps.last(), Some(Walk::Key(key)) if WALK_VERTICAL.contains(key) || ["home", "end"].contains(key));
                 if !opened {
-                    steps.push(Walk::Key(rng.pick(&["left", "right"])));
+                    steps.push(Walk::Key(rng.pick(&["home", "end"])));
                 }
                 steps.push(Walk::Key(rng.pick(WALK_VERTICAL)));
             }
             35..55 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
             55..70 => steps.push(Walk::Key(rng.pick(WALK_EDITS))),
             70..88 => steps.push(Walk::Type(rng.pick(letters))),
-            88..92 => steps.push(Walk::Paste("Two blocks\n\nof pasted words")),
-            92..96 => steps.extend([Walk::Compose("か"), Walk::Commit("か")]),
-            _ => steps.extend([Walk::Compose("か"), Walk::Key(rng.pick(WALK_MOVES))]),
+            88..90 => steps.push(Walk::Paste("Two blocks\n\nof pasted words")),
+            90..93 => steps.extend([Walk::Compose("か"), Walk::Commit("か")]),
+            93..95 => {
+                // A composition, then a move or Tab before any commit. (A press during a
+                // composition is K6's, in the open block and in a drawn one.)
+                steps.push(Walk::Compose("か"));
+                steps.push(match rng.next() % 2 {
+                    0 => Walk::TabAway,
+                    _ => Walk::Key(rng.pick(WALK_MOVES)),
+                });
+            }
+            95..97 if vertical => steps.push(Walk::Press(rng.next())),
+            95..97 => steps.push(Walk::TabAway),
+            97 => {
+                let moves: &[&str] = if vertical { &["right", "left", "down", "up"] } else { &["right", "left"] };
+                steps.push(Walk::Twice(rng.pick(moves), rng.pick(letters)));
+            }
+            98 => steps.push(Walk::OwnWrite(rng.next())),
+            _ => steps.push(Walk::Load(rng.next())),
         }
     }
     steps
+}
+
+/// A press at byte `at`: in the note, a real press just before the caret's place there (the
+/// open block's, else a drawn block's), where GPUI places the caret at `at`; in the plain editor,
+/// its caret at the same byte. A byte the note draws nowhere (a blank line) gets no press.
+fn walk_press(pair: &Pair, shell: &mut Shell, which: Which, at: usize) {
+    let (note, plain) = (pair.note.clone(), pair.plain.clone());
+    let spot = shell.update(move |_, _, cx| {
+        note.bounds_at(at, cx)
+            .map(|bounds| gpui::point(bounds.left() - px(0.01), bounds.center().y))
+            .or_else(|| {
+                // Just after the caret's place: the drawn words take a press to the nearer side.
+                note.drawn_point(at, cx).map(|spot| {
+                    gpui::point(spot.x + px(0.01), spot.y + Type::Prose.line() / 2.0)
+                })
+            })
+    });
+    let Some(spot) = spot else {
+        return;
+    };
+    match which {
+        Which::Note => shell.click_at(spot),
+        Which::Plain => shell.update(move |_, _, cx| plain.set_caret(at, cx)),
+    }
 }
 
 /// S8: one seeded random walk run on the note editor and on the plain source editor from the
@@ -1093,7 +1247,13 @@ fn walk_steps(seed: u64, count: usize, vertical: bool) -> Vec<Walk> {
 /// of the note's also: the words `on_change` gave are the model's, the selection is on character
 /// boundaries, and the text area holds the seat's text (`consistent`). A failure names the seed
 /// and the steps.
-fn random_walk(pair: &Pair, shell: &mut Shell, words: &str, seed: u64, steps: &[Walk]) {
+fn random_walk(
+    pair: &Pair,
+    shell: &mut Shell,
+    words: &str,
+    seed: u64,
+    steps: &[Walk],
+) -> Result<(), String> {
     let start = {
         let mut rng = Seeded(seed | 1);
         let at = (rng.next() % (words.len() as u64 + 1)) as usize;
@@ -1135,6 +1295,87 @@ fn random_walk(pair: &Pair, shell: &mut Shell, words: &str, seed: u64, steps: &[
                     Which::Note => note.commit(letters, window, cx),
                     Which::Plain => plain.commit(letters, window, cx),
                 }),
+                Walk::Press(pick) => {
+                    let words = pair.state(shell, which).0;
+                    let at = splat_content_ui::note_editor::floor_boundary(
+                        &words,
+                        (pick % (words.len() as u64 + 1)) as usize,
+                    );
+                    walk_press(pair, shell, which, at);
+                }
+                Walk::Twice(key, letter) => {
+                    let input = match which {
+                        Which::Plain => plain.input(),
+                        Which::Note => shell.update(move |_, _, cx| note.input(cx)),
+                    };
+                    shell.update(move |_, window, cx| {
+                        use gpui::EntityInputHandler as _;
+                        use gpui_component::input as library;
+                        let focus = input.read(cx).focus_handle(cx);
+                        match key {
+                            "right" => focus.dispatch_action(&library::MoveRight, window, cx),
+                            "left" => focus.dispatch_action(&library::MoveLeft, window, cx),
+                            "down" => focus.dispatch_action(&library::MoveDown, window, cx),
+                            _ => focus.dispatch_action(&library::MoveUp, window, cx),
+                        }
+                        input.update(cx, |input, cx| {
+                            input.replace_text_in_range(None, letter, window, cx)
+                        });
+                    });
+                }
+                Walk::TabAway => {
+                    // The note's Tab leaves it; the plain editor's Tab indents, so its keyboard
+                    // leaves by a focus elsewhere.
+                    match which {
+                        Which::Note => shell.press("tab"),
+                        Which::Plain => {
+                            shell.update(|root, window, cx| window.focus(&root.focus, cx));
+                        }
+                    }
+                    shell.update(move |_, window, cx| match which {
+                        Which::Note => note.focus(window, cx),
+                        Which::Plain => plain.focus(window, cx),
+                    });
+                }
+                Walk::OwnWrite(pick) | Walk::Load(pick) => {
+                    let words = pair.state(shell, which).0;
+                    let at = splat_content_ui::note_editor::floor_boundary(
+                        &words,
+                        (pick % (words.len() as u64 + 1)) as usize,
+                    );
+                    let now = format!("{}Moss {}", &words[..at], &words[at..]);
+                    let caret = at + "Moss ".len();
+                    // The caller's copy holds the words it writes, as a page's draft does.
+                    match which {
+                        Which::Note => *pair.note_words.borrow_mut() = now.clone(),
+                        Which::Plain => *pair.plain_words.borrow_mut() = now.clone(),
+                    }
+                    if matches!(step, Walk::Load(_)) {
+                        match which {
+                            Which::Note => pair.other_words(shell, &now),
+                            Which::Plain => {
+                                let words = now.clone();
+                                shell.update(move |_, window, cx| {
+                                    plain.show_other_words(words, window, cx)
+                                });
+                            }
+                        }
+                        let (note, plain) = (pair.note.clone(), pair.plain.clone());
+                        shell.update(move |_, window, cx| match which {
+                            Which::Note => note.set_caret(caret, window, cx),
+                            Which::Plain => plain.set_caret(caret, cx),
+                        });
+                    } else {
+                        let words = now.clone();
+                        shell.update(move |_, window, cx| match which {
+                            Which::Note => note.show_words(words, caret..caret, false, window, cx),
+                            Which::Plain => {
+                                plain.show_words(words, window, cx);
+                                plain.set_caret(caret, cx);
+                            }
+                        });
+                    }
+                }
             }
             // Marked letters are the input method's until a commit or a move: not compared.
             if matches!(step, Walk::Compose(_)) {
@@ -1156,12 +1397,30 @@ fn random_walk(pair: &Pair, shell: &mut Shell, words: &str, seed: u64, steps: &[
         seen.push(states);
     }
     for (n, (plain, note)) in seen[0].iter().zip(&seen[1]).enumerate() {
-        assert_eq!(
-            note, plain,
-            "seed {seed}, step {n} ({:?}) from {start} of {steps:?}: the note editor and the plain editor agree",
-            steps[n]
-        );
+        if note != plain {
+            return Err(format!(
+                "seed {seed}, step {n} ({:?}) from {start}, after {:?}: the note editor gave {note:?}, the plain editor {plain:?}",
+                steps[n],
+                &steps[n.saturating_sub(6)..n]
+            ));
+        }
     }
+    Ok(())
+}
+
+/// Every seed's walk, then one failure naming each seed that disagreed.
+fn walk_seeds(pair: &Pair, shell: &mut Shell, forms: &[String; 3], seeds: impl Iterator<Item = u64>, vertical: bool) {
+    let failed: Vec<String> = seeds
+        .filter_map(|seed| {
+            let words = &forms[(seed % 3) as usize];
+            random_walk(pair, shell, words, seed, &walk_steps(seed, WALK_LENGTH, vertical)).err()
+        })
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "the note editor and the plain editor agree on every seed:\n{}",
+        failed.join("\n")
+    );
 }
 
 /// The walk's seeds: 1 to 17 each failed once while the walk was built and are kept as fixed
@@ -1180,16 +1439,8 @@ fn a_random_walk_on_plain_words_agrees_with_the_plain_editor() {
     pair.reset(&mut shell, Which::Note, PLAIN_NOTE, 0..0, false);
     pair.match_plain_wrap(&mut shell);
     let forms = forms_of(PLAIN_NOTE);
-    for seed in WALK_SEEDS.filter(|seed| *seed != HANGING_BLANKS_SEED) {
-        let words = &forms[(seed % 3) as usize];
-        random_walk(
-            &pair,
-            &mut shell,
-            words,
-            seed,
-            &walk_steps(seed, WALK_LENGTH, true),
-        );
-    }
+    let seeds = WALK_SEEDS.filter(|seed| *seed != HANGING_BLANKS_SEED);
+    walk_seeds(&pair, &mut shell, &forms, seeds, true);
 }
 
 /// S8 on the markup fixture, in all three forms: every step but Up and Down agrees (a drawn
@@ -1199,16 +1450,7 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
     let mut shell = Shell::new("gpui-note-editor-walk-markup", Seed::Campaign);
     let pair = show(&mut shell, NOTE);
     let forms = forms();
-    for seed in WALK_SEEDS {
-        let words = &forms[(seed % 3) as usize];
-        random_walk(
-            &pair,
-            &mut shell,
-            words,
-            seed,
-            &walk_steps(seed, WALK_LENGTH, false),
-        );
-    }
+    walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, false);
 }
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
@@ -1468,6 +1710,52 @@ fn a_composition_ends_where_it_is_before_a_move() {
         "the marked letters were delivered before Home moved away"
     );
     assert_eq!(pair.state(&mut shell, Which::Note).1, 0..0);
+    // T2: a press inside the open block is the DM's move: the marked letters land first.
+    {
+        let words = "Birch grove";
+        let pair = show(&mut shell, words);
+        pair.reset(&mut shell, Which::Note, words, 6..6, false);
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| note.compose("か", window, cx));
+        let note = pair.note.clone();
+        let at = shell.update(move |_, _, cx| note.bounds_at(0, cx)).unwrap();
+        shell.click_at(at.center());
+        shell.type_text("X");
+        assert_eq!(*pair.note_words.borrow(), "XBirch かgrove");
+    }
+    // T5: PageUp during a composition ends it in place (the explicit end of `dm`).
+    {
+        let words = "Birch grove";
+        let pair = show(&mut shell, words);
+        pair.reset(&mut shell, Which::Note, words, 2..2, false);
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| note.compose("か", window, cx));
+        shell.press("pageup");
+        shell.type_text("x");
+        assert_eq!(*pair.note_words.borrow(), "Biかxrch grove");
+    }
+    // T2: Tab during a composition: the blur is the DM's move, so the marked letters stay in the words.
+    {
+        let pair = show(&mut shell, "Moss");
+        let mut results = vec![];
+        for commit in [true, false] {
+            pair.reset(&mut shell, Which::Note, "Moss", 2..2, false);
+            let note = pair.note.clone();
+            shell.update(move |_, window, cx| {
+                note.compose("か", window, cx);
+                if commit {
+                    note.commit("か", window, cx);
+                }
+            });
+            shell.press("tab");
+            shell.type_text("x");
+            results.push(pair.state(&mut shell, Which::Note));
+        }
+        assert_eq!(
+            results[1], results[0],
+            "Tab commits the marked text before acting"
+        );
+    }
 }
 
 /// K7: `set_caret` far below opens that block and brings it into view; Down past the view's
@@ -1515,7 +1803,7 @@ fn the_caret_comes_into_view() {
     let column = |shell: &mut Shell| {
         let note = pair.note.clone();
         shell.update(move |_, _, cx| {
-            let scroll = &note.0.read(cx).scroll;
+            let scroll = &note.scroll(cx);
             (scroll.offset().y, scroll.bounds().size.height)
         })
     };
@@ -1594,6 +1882,24 @@ fn a_quiet_frame_does_nothing() {
         first,
         "the second item has the same styles"
     );
+    // T5: a move between equal styled items: the destination has its styles in the same update.
+    {
+        let words = "- **Ash**\n- **Ash**";
+        let pair = show(&mut shell, words);
+        pair.reset(&mut shell, Which::Note, words, 4..4, false);
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            let input = note.input(cx);
+            let first = input.read(cx).decorations().to_vec();
+            assert!(!first.is_empty());
+            note.set_caret(words.rfind("Ash").unwrap(), window, cx);
+            assert_eq!(
+                input.read(cx).decorations(),
+                &first,
+                "the destination has its source styles on the first frame"
+            );
+        });
+    }
 }
 
 /// K9 and K10: the text area keeps the keyboard through a re-seat, and `bounds_at` gives the
@@ -1693,7 +1999,7 @@ fn a_heading_seat_takes_the_heading_type() {
     pair.reset(&mut shell, Which::Note, "Raven", 0..0, false);
     shell.type_text("## ");
     let note = pair.note.clone();
-    let rules = shell.update(move |_, _, cx| note.0.read(cx).note.rules().as_ref().clone());
+    let rules = shell.update(move |_, _, cx| note.rules(cx));
     assert_eq!(
         rules,
         vec!["## Raven".len()],
@@ -1703,10 +2009,9 @@ fn a_heading_seat_takes_the_heading_type() {
     shell.type_text(" **x**");
     let note = pair.note.clone();
     let (styled, shown) = shell.update(move |_, _, cx| {
-        let state = note.0.read(cx);
         (
-            state.note.styled().to_string(),
-            state.note.input().read(cx).value().to_string(),
+            note.styled(cx),
+            note.input(cx).read(cx).value().to_string(),
         )
     });
     assert_eq!(styled, shown, "the styles are made from the words shown");
@@ -1771,7 +2076,7 @@ fn opening_a_block_moves_nothing_else() {
         let place = |shell: &mut Shell| -> Vec<(usize, Option<f32>)> {
             let note = pair.note.clone();
             let scrolled =
-                shell.update(move |_, _, cx| f32::from(note.0.read(cx).scroll.offset().y));
+                shell.update(move |_, _, cx| f32::from(note.scroll(cx).offset().y));
             let texts = shell.texts();
             marks
                 .iter()
@@ -1797,7 +2102,7 @@ fn opening_a_block_moves_nothing_else() {
         for step in 0..12 {
             let note = pair.note.clone();
             shell.update(move |_, _, cx| {
-                let scroll = note.0.read(cx).scroll.clone();
+                let scroll = note.scroll(cx);
                 scroll.set_offset(gpui::point(px(0.0), px(-200.0 * step as f32)));
                 cx.refresh_windows();
             });
@@ -1831,7 +2136,7 @@ fn opening_a_block_moves_nothing_else() {
             {
                 let (note, middle) = (pair.note.clone(), *y - f32::from(frame.size.height) / 2.0);
                 shell.update(move |_, _, cx| {
-                    let scroll = note.0.read(cx).scroll.clone();
+                    let scroll = note.scroll(cx);
                     scroll.set_offset(gpui::point(px(0.0), px(-middle.max(0.0))));
                     cx.refresh_windows();
                 });
