@@ -1,7 +1,7 @@
 //! A paragraph's words that measure where each link's words are laid out (`LinkBoxes`), so the
 //! next frame can put a pressable, focusable target over each link (`Draw::link_target`). Reader
 //! words cannot be selected or copied yet (`docs/design-system.md`, Known gaps).
-use super::source::{Map, Presses, SourceRange};
+use super::source::{Map, Recorder, SourceRange};
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
     SharedString, StyledText, Window, point, px,
@@ -26,6 +26,9 @@ thread_local! {
     /// How many times a linked paragraph measured its link boxes (a test reads it: an unchanged
     /// redraw measures none).
     pub(crate) static MEASURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times a paragraph's words were laid out on this thread (a test reads it: what a
+    /// frame lays out).
+    pub(crate) static LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A paragraph's words, measuring its links' boxes.
@@ -35,7 +38,7 @@ pub(super) struct Words {
     styled: StyledText,
     /// Each link's byte range, and where to leave their boxes.
     links: Option<(Rc<Vec<Range<usize>>>, LinkBoxes)>,
-    source: Option<(Rc<Presses>, SourceRange, Option<Rc<Map>>)>,
+    source: Option<(Recorder, SourceRange, Option<Rc<Map>>)>,
 }
 
 impl Words {
@@ -49,12 +52,7 @@ impl Words {
         }
     }
 
-    pub fn source(
-        mut self,
-        presses: Rc<Presses>,
-        range: SourceRange,
-        map: Option<Rc<Map>>,
-    ) -> Self {
+    pub fn source(mut self, presses: Recorder, range: SourceRange, map: Option<Rc<Map>>) -> Self {
         self.source = Some((presses, range, map));
         self
     }
@@ -85,6 +83,8 @@ impl Element for Words {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        #[cfg(test)]
+        LAYOUTS.with(|count| count.set(count.get() + 1));
         self.styled
             .request_layout(global_id, inspector_id, window, cx)
     }

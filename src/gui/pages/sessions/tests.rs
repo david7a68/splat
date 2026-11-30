@@ -4544,7 +4544,7 @@ fn drawn_width(window: &mut gpui::Window, words: &str) -> gpui::Pixels {
 fn capture_note_blocks(shell: &mut Shell, size: &str) {
     let words = note_words(shell).replace(
         "## What happened\n",
-        "## What happened\n\nThe party crossed the ford at dusk and met a ferryman who asked for **three silver** and a song.\n\n- [ ] Pay the toll\n- [x] Water the horses\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n",
+        "## What happened\n\nThe party crossed the ford at dusk and met a ferryman who asked for **three silver** and a song.\n\n> The ferryman counted the coins twice\n> and sang of the old road:\n>\n> 1. Three carts\n> 2. Two riders\n>    1. One on a grey horse\n>\n> ```\n> Toll: 2 sp\n> ```\n\n- [ ] Pay the toll\n- [x] Water the horses\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n",
     );
     set_note(shell, &words);
     shell.press("ctrl-s");
