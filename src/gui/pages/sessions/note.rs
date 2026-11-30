@@ -209,7 +209,8 @@ fn edited(
     let typed = edit.clone();
     let applied = root.app.sessions.gv_note_edit(base, edit);
     let now = snapshot(root, in_panel)?;
-    if applied == Some(now.snapshot.revision) {
+    if applied.is_some_and(|applied| !applied.carried && applied.revision == now.snapshot.revision)
+    {
         super::slash::follow(root, in_panel, &typed, &now.snapshot);
     } else {
         root.pages.sessions.note.slash = None;

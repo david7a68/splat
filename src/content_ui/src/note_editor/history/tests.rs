@@ -135,7 +135,9 @@ fn a_view_behind_catches_up_by_changes() {
         "the same words"
     );
     assert!(selection.reversed(), "and the same direction");
-    // An edit made at the old revision is refused.
+    // An edit made at the old revision is carried to its place now. The page's typing changed
+    // the bytes it replaced ("Ash" lies in that change), so they stay, and its new text goes in
+    // once, at its carried place.
     let edit = Edit {
         at: 0,
         old: "Ash".into(),
@@ -144,9 +146,9 @@ fn a_view_behind_catches_up_by_changes() {
         after: selection,
         joining: Joining::Continues,
     };
-    let before = doc.words.clone();
-    assert_eq!(doc.versions.edit(&mut doc.words, at, edit), Err(Moved));
-    assert_eq!(doc.words, before, "a refused edit changes nothing");
+    let applied = doc.versions.edit(&mut doc.words, at, edit);
+    assert!(applied.carried);
+    assert_eq!(doc.words, "ElmAsh old road\n\nBirch grove\nCedar.\n");
     // Further behind than the log: no way, so the words come whole.
     let old = doc.at;
     for _ in 0..=LOG {
@@ -212,4 +214,67 @@ fn a_write_that_normalises_moves_its_selection() {
     });
     assert!(matches!(taken, Taken::Edited(_)));
     assert_eq!(doc.words, "Fir\nAshQStray words");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 400,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// D1: an edit that reaches the draft late (its view's words are of an older revision) is
+    /// never dropped: whatever the writes between its base and its arrival (the DM's edits from
+    /// another view, own writes, acts and loads, Undo and Redo, more than the log keeps), its new
+    /// text is in the words afterwards exactly once, and the history replays to the words.
+    #[test]
+    fn a_late_edit_lands_exactly_once(
+        source in "[a-z \n]{0,30}",
+        place in (any::<usize>(), any::<usize>()),
+        writes in prop::collection::vec(write(), 0..80),
+    ) {
+        const MARK: &str = "⟦late⟧";
+        let mut doc = Doc::new(&source);
+        let base = doc.versions.revision();
+        let (a, b) = (floor(&doc.words, place.0), floor(&doc.words, place.1));
+        let (a, b) = (a.min(b), a.max(b));
+        let caret = Selection::of(a..a, false);
+        let late = Edit {
+            at: a,
+            old: doc.words[a..b].to_owned(),
+            new: MARK.to_owned(),
+            before: caret,
+            after: Selection::of(a + MARK.len()..a + MARK.len(), false),
+            joining: Joining::Continues,
+        };
+        for write in writes {
+            match write {
+                Write::Type(at, words) => edit_view(&mut doc, at, &words, false),
+                Write::Delete(at) => edit_view(&mut doc, at, "", true),
+                Write::Move(_) => {}
+                Write::Own(at, words, caret) => {
+                    let at = floor(&doc.words, at);
+                    let new = format!("{}{words}{}", &doc.words[..at], &doc.words[at..]);
+                    let end = at + words.len();
+                    doc.own(&new, caret.then_some((end..end, false)));
+                }
+                Write::Reset(at) => {
+                    let at = floor(&doc.words, at);
+                    let new = doc.words[..at].to_owned();
+                    doc.reset(&new);
+                }
+                Write::Undo => {
+                    doc.undo();
+                }
+                Write::Redo => {
+                    doc.redo();
+                }
+            }
+        }
+        let moved_on = base != doc.versions.revision();
+        let applied = doc.versions.edit(&mut doc.words, base, late);
+        prop_assert_eq!(applied.carried, moved_on);
+        prop_assert_eq!(doc.words.matches(MARK).count(), 1, "in {:?}", doc.words);
+        prop_assert!(doc.versions.replays(&doc.words));
+    }
 }

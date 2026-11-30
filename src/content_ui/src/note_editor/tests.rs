@@ -37,10 +37,9 @@ impl Doc {
     /// The model's edit goes to the draft, which must take it.
     fn hand(&mut self, taken: Taken) -> Taken {
         if let Taken::Edited(edit) = &taken {
-            self.at = self
-                .versions
-                .edit(&mut self.words, self.at, edit.clone())
-                .expect("the draft takes the view's edit");
+            let applied = self.versions.edit(&mut self.words, self.at, edit.clone());
+            assert!(!applied.carried, "the view's words are the draft's");
+            self.at = applied.revision;
             assert_eq!(
                 self.words,
                 self.model.source(),

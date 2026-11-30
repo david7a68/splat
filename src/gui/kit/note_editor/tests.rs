@@ -263,10 +263,8 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                             .on_edit(move |edit, base, _, _| {
                                 let mut draft = edits.borrow_mut();
                                 let TestDraft { words, versions } = &mut *draft;
-                                let applied = versions.edit(words, base, edit).ok();
-                                if applied.is_some() {
-                                    counted.set(counted.get() + 1);
-                                }
+                                let applied = Some(versions.edit(words, base, edit));
+                                counted.set(counted.get() + 1);
                                 words.clone_into(&mut edited_words.borrow_mut());
                                 Some(EditAnswer {
                                     applied,

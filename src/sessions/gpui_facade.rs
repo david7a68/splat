@@ -10,7 +10,7 @@ use crate::design::outcome::{PaneFrame, Press, plain};
 use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
-use splat_content_ui::note_editor::history::{BodyRevision, Edit, Place, Snapshot};
+use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Place, Snapshot};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -1268,15 +1268,22 @@ impl Sessions {
     }
 
     /// The DM's edit in a view of the note, in bytes of the whole note, from a view whose words
-    /// are revision `base`: the draft's revision after it, or `None` when the draft refused it
-    /// (it moved on; the view then takes the draft's words). After a step of the run, the first
+    /// are revision `base`: what the draft did (`None` with no draft). An edit from older words
+    /// is carried to the words now, never dropped. After a step of the run, the first
     /// words typed at the end of a line of words start a paragraph of their own: the app's own
     /// write after the edit, with the caret after the typed words.
-    pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<BodyRevision> {
+    pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
         let draft = self.draft.as_mut()?;
-        let (at, typed) = (edit.at, edit.old.is_empty() && !edit.new.is_empty());
+        let typed = edit.old.is_empty() && !edit.new.is_empty();
         let length = edit.new.len();
-        let applied = draft.body.edit(base, edit).ok()?;
+        let applied = draft.body.edit(base, edit);
+        // Where the typed words went (a carried edit's place is the caret it left).
+        let at = draft
+            .body
+            .snapshot()
+            .log
+            .last()
+            .map_or(0, |logged| logged.change.at);
         if std::mem::take(&mut self.break_before_words) && typed {
             let words = draft.body.as_str();
             let ends_words = !words[..at].is_empty()

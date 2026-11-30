@@ -50,7 +50,7 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{self as library, InputEvent, Textarea, TextareaState};
-use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
+use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use splat_content_ui::note_editor::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Stamped, Toward, floor_boundary, slice,
 };
@@ -79,11 +79,10 @@ pub struct NoteSnapshot {
     pub offset: usize,
 }
 
-/// The draft's answer to the DM's edit: its revision after it (`None`: refused, the editor
-/// takes the note whole), and the note now (it may have moved further: an own write after the
-/// edit).
+/// The draft's answer to the DM's edit: what it did (`None`: no draft; the editor takes the note
+/// whole), and the note now (it may have moved further: an own write after the edit).
 pub struct EditAnswer {
-    pub applied: Option<BodyRevision>,
+    pub applied: Option<Applied>,
     pub now: NoteSnapshot,
 }
 

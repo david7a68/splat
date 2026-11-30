@@ -7,8 +7,9 @@
 //! The words change only through these writes, and the write decides who owns the Undo, so no
 //! write can have two owners or none:
 //! - [`NoteBody::edit`]: the DM's edit from a view (a range and its new text), at the revision
-//!   the view holds. One step of the typing history by the joining rule; refused, and nothing
-//!   changes, when the draft moved on.
+//!   the view holds. One step of the typing history by the joining rule; when the draft moved
+//!   on, the edit is carried to the words now (`history::Applied::carried`): the DM's words are
+//!   never dropped.
 //! - [`NoteBody::own`] (and [`NoteBody::own_words`], which states the selection it leaves): the
 //!   app's own write (a picker's line, an insert at the caret). One closed step of the typing
 //!   history, recorded here whether or not an editor is drawn. Ctrl+Z takes it back.
@@ -32,7 +33,7 @@
 //! A copy keeps the revision and the history.
 use crate::design::text_draft::TextDraft;
 use splat_content_ui::note_editor::history::{
-    BodyRevision, Change, Edit, Moved, Place, Snapshot, Stepped, Versions,
+    Applied, BodyRevision, Change, Edit, Place, Snapshot, Stepped, Versions,
 };
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -109,13 +110,11 @@ impl NoteBody {
     }
 
     /// The DM's edit from a view whose words are revision `base` (see the module).
-    pub fn edit(&mut self, base: BodyRevision, edit: Edit) -> Result<BodyRevision, Moved> {
+    pub fn edit(&mut self, base: BodyRevision, edit: Edit) -> Applied {
         let versions = &mut self.versions;
-        let result = self.text.edit(|words| versions.edit(words, base, edit));
-        if result.is_ok() {
-            self.wrote();
-        }
-        result
+        let applied = self.text.edit(|words| versions.edit(words, base, edit));
+        self.wrote();
+        applied
     }
 
     /// The app's own write: one closed step of the typing history, which Ctrl+Z takes back. Each

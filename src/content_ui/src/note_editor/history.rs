@@ -196,9 +196,17 @@ impl Edit {
     }
 }
 
-/// Why the draft took no edit: the view's words are not the draft's now.
+/// What the draft did with the DM's edit: the revision it made, the revision it was made on,
+/// and whether the edit was carried (its view's words were of an older revision: the edit's range
+/// moved through the changes since, or was clipped into the words where the log does not reach
+/// back). A view whose edit was carried follows the draft from `from`: the edit's write states
+/// the selection it leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Moved;
+pub struct Applied {
+    pub revision: BodyRevision,
+    pub from: BodyRevision,
+    pub carried: bool,
+}
 
 /// What Undo or Redo did: the new revision, the change, and the selection it puts back (`None`:
 /// the selection keeps its place against the change).
@@ -391,17 +399,11 @@ impl Versions {
     }
 
     /// The DM's edit from a view whose words are revision `base`: one step of the typing
-    /// history by the joining rule. Refused, and nothing changes, when `base` is not the
-    /// revision now or the words do not hold `old` at `at`.
-    pub fn edit(
-        &mut self,
-        words: &mut String,
-        base: BodyRevision,
-        edit: Edit,
-    ) -> Result<BodyRevision, Moved> {
-        if base != self.revision || !holds(words, edit.at, &edit.old) {
-            return Err(Moved);
-        }
+    /// history by the joining rule. The DM's words are never dropped: an edit from an older
+    /// revision is carried to the words now (`carried`) and applied there as a step of its own.
+    pub fn edit(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
+        let from = self.revision;
+        let (edit, carried) = self.carried(words, base, edit);
         // The last guard: a view's words hold no `\r`; one that did has the selection after the
         // edit moved through the shorter text.
         let (new, after) = match normalise_line_endings(&edit.new) {
@@ -458,7 +460,66 @@ impl Versions {
             }
         };
         self.history.record(step);
-        Ok(self.logged(change, None))
+        let revision = self.logged(change, carried.then_some(after));
+        Applied {
+            revision,
+            from,
+            carried,
+        }
+    }
+
+    /// The edit as it applies to the words now. From the revision now, with its bytes in place:
+    /// as sent. Else carried: its range moves through the logged changes since `base` (as a
+    /// view's selection does, `Change::moved`), or, where the log does not reach back, is clipped
+    /// into the words; the bytes it replaces go only where they still stand (other writes' words
+    /// stay), its new text goes in once, and the caret after it ends the typed words.
+    fn carried(&self, words: &str, base: BodyRevision, edit: Edit) -> (Edit, bool) {
+        if base == self.revision && holds(words, edit.at, &edit.old) {
+            return (edit, false);
+        }
+        let first = (base != self.revision)
+            .then(|| self.log.iter().position(|logged| logged.from == base))
+            .flatten();
+        let changes: Vec<Change> = first.map_or_else(Vec::new, |first| {
+            self.log
+                .iter()
+                .skip(first)
+                .map(|logged| logged.change)
+                .collect()
+        });
+        let map = |byte: usize| changes.iter().fold(byte, |byte, change| change.moved(byte));
+        let start = floor_boundary(words, map(edit.at));
+        let end = floor_boundary(words, map(edit.at + edit.old.len())).max(start);
+        let old = if words.get(start..end) == Some(edit.old.as_str()) {
+            edit.old
+        } else {
+            String::new()
+        };
+        let selection = |selection: Selection| {
+            clip(
+                words,
+                Selection::of(
+                    map(selection.range().start)..map(selection.range().end),
+                    selection.reversed(),
+                ),
+            )
+        };
+        let (after, joining) = match edit.joining {
+            Joining::Task => (selection(edit.after), Joining::Task),
+            Joining::Continues | Joining::AfterMove => {
+                let end = start + edit.new.len();
+                (Selection::of(end..end, false), Joining::AfterMove)
+            }
+        };
+        let carried = Edit {
+            at: start,
+            old,
+            before: selection(edit.before),
+            after,
+            joining,
+            new: edit.new,
+        };
+        (carried, true)
     }
 
     /// The app's own write: the words become `new` (line endings normalised; a selection given

@@ -401,9 +401,9 @@ impl NoteState {
     }
 
     /// The DM's edits go to the draft, oldest first, each at the revision the model's words are
-    /// a copy of; the draft answers in the same call. One it refuses (it moved on) ends the
-    /// rest: the model takes the draft's words whole. Then the model follows the draft's note
-    /// (an own write after an edit). Only from the window's input or the end of an event: never
+    /// a copy of; the draft answers in the same call, and carries an edit from older words to
+    /// its place now (never dropped). Then the model follows the draft's note (an own write after
+    /// an edit, a carried edit's caret). Only from the window's input or the end of an event: never
     /// while the caller is calling the editor.
     pub(super) fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_waits = false;
@@ -411,27 +411,33 @@ impl NoteState {
             return;
         }
         let edits = self.note.take_edits();
-        let mut now = None;
+        let (Some(cache), Some(on_edit)) = (self.cache, self.on_edit.clone()) else {
+            // No draft, or no snapshot yet: nothing owns these words.
+            self.cache = None;
+            return;
+        };
+        // Each edit goes at the revision the draft last gave; none is dropped. After a carried
+        // edit (the model's words are of no revision any more), the model follows the draft from
+        // the revision that edit was applied on: the words come whole from the snapshot, and the
+        // carried write states the caret it left.
+        let (mut base, mut follow_from, mut now) = (cache.revision, None, None);
         for edit in edits {
-            let (Some(cache), Some(on_edit)) = (self.cache, self.on_edit.clone()) else {
+            let Some(answer) = on_edit(edit.shifted(cache.offset), base, window, cx) else {
                 self.cache = None;
-                break;
+                return;
             };
-            let answer = on_edit(edit.shifted(cache.offset), cache.revision, window, cx);
-            let Some(answer) = answer else {
-                self.cache = None;
-                break;
-            };
-            self.cache = answer.applied.map(|revision| Cache {
-                revision,
-                offset: cache.offset,
-            });
-            let moved_on = answer.applied != Some(answer.now.snapshot.revision);
-            now = Some(answer.now);
-            if moved_on {
-                break;
+            if let Some(applied) = answer.applied {
+                if applied.carried && follow_from.is_none() {
+                    follow_from = Some(applied.from);
+                }
+                base = applied.revision;
             }
+            now = Some(answer.now);
         }
+        self.cache = Some(Cache {
+            revision: follow_from.unwrap_or(base),
+            offset: cache.offset,
+        });
         if let Some(now) = now {
             self.follow(&now, window, cx);
         }
