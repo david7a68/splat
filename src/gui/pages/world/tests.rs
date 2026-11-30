@@ -357,6 +357,13 @@ fn world_facts_questions_tick_and_undo() {
     shell.press("ctrl-end");
     shell.type_text("Typed before the tick.");
     shell.click("Open questions · 1 question");
+    shell.settle();
+    assert!(
+        std::fs::read_to_string(root(&mut shell).join("Lore/Horn Rings.md"))
+            .unwrap()
+            .ends_with("Typed before the tick."),
+        "5: leaving the note saved its words"
+    );
     assert_eq!(
         shell.read(|root| root.app.world_page.view()),
         View::Questions
@@ -369,10 +376,6 @@ fn world_facts_questions_tick_and_undo() {
     shell.capture("world-facts__13-open-questions__1200x800");
     let path = root(&mut shell).join("Lore/Horn Rings.md");
     let open = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        open.ends_with("Typed before the tick."),
-        "5: leaving the note saved its words"
-    );
     shell.click(question);
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -1092,9 +1095,15 @@ fn world_note_duplicated_offers_each_repair() {
         "Undo gives the copy its identity back"
     );
     reload(&mut shell, None);
-    shell.update(move |root, _, _| root.app.world_page.press_note(rook));
+    shell.click(&format!(
+        "Rook Ambry.md · {} Same note in two files",
+        crate::gui::icons::WARN
+    ));
     shell.settle();
-    shell.settle();
+    assert!(
+        shell.bounds("Guard").is_some(),
+        "10: the second copy's reader is open"
+    );
     assert!(
         std::fs::read_to_string(&original)
             .unwrap()
