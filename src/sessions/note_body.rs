@@ -147,7 +147,7 @@ impl NoteBody {
         let versions = &mut self.versions;
         let _ = self.text.edit(|text| {
             if load {
-                versions.loaded(text, &words, crate::sessions::notes_part_start)
+                versions.loaded(text, &words)
             } else {
                 versions.reset(text, &words)
             }

@@ -65,14 +65,11 @@ fn carried(text: &str) -> Carried {
         .unwrap_or_default()
 }
 
-/// The lines under `## heading` that hold words, up to the next heading of that level.
+/// The lines under the heading `heading` that hold words (`crate::sessions::section`).
 fn section_lines<'a>(body: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
-    let mut lines = body.lines();
-    let found = lines
-        .find(|line| line.trim_end().strip_prefix("## ") == Some(heading))
-        .is_some();
-    lines
-        .take_while(move |line| found && !line.starts_with("## "))
+    let words = crate::sessions::section(body, heading).map_or(0..0, |section| section.words);
+    body[words]
+        .lines()
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty())
 }
@@ -359,24 +356,9 @@ impl Offer {
     }
 }
 
-/// The byte range of the words under `## heading`: from after the heading's line to the next
-/// heading of that level, or the end.
+/// The byte range of the words under the heading `heading` (`crate::sessions::section`).
 fn section_span(body: &str, heading: &str) -> Option<(usize, usize)> {
-    let mut at = 0;
-    let mut start = None;
-    for line in body.split_inclusive('\n') {
-        let next = at + line.len();
-        let text = line.trim_end();
-        if let Some(start) = start {
-            if text.starts_with("## ") {
-                return Some((start, at));
-            }
-        } else if text.strip_prefix("## ") == Some(heading) {
-            start = Some(next);
-        }
-        at = next;
-    }
-    start.map(|start| (start, body.len()))
+    crate::sessions::section(body, heading).map(|section| (section.words.start, section.words.end))
 }
 
 /// Put `block` below what a heading holds, or add the heading at the end of the note.
@@ -1467,6 +1449,15 @@ mod tests {
             })
             .unwrap();
         let after = fs::read_to_string(&tonight.path).unwrap();
+        // Where the Notes panel's part starts (read from the words), and the heading.
+        let panel = |draft: &Draft| {
+            let now = draft.body.snapshot();
+            (
+                crate::sessions::notes_part_start(&now.words),
+                now.words.find("## What happened\n").unwrap(),
+            )
+        };
+        let carried_part = panel(&draft);
         let link = last.link();
         assert!(after.contains(&format!(
             "## Recap of last time\n\n![[{link}#What happened]]\n\n## Plan for tonight\n\n\
@@ -1490,6 +1481,12 @@ mod tests {
         // Undo puts back the exact bytes: no properties, no lines.
         undo.undo(&mut draft).unwrap();
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), before);
+        let restored_part = panel(&draft);
+        assert_eq!(
+            (carried_part.0, restored_part.0),
+            (carried_part.1, restored_part.1),
+            "the same heading remains visible after Carry over and Undo"
+        );
         assert!(!before.contains("carried_"));
 
         // The DM's own recap is kept, and a line this note has, with or without its box, is not

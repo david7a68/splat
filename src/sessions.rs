@@ -23,6 +23,7 @@ use splat_content_ui::note_editor::normalise_line_endings;
 use std::{
     fs,
     io::Write,
+    ops::Range,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -1074,37 +1075,85 @@ pub fn delete_recording(path: &Path) -> Result<(), String> {
 }
 
 /// The heading a note's events and summaries belong under, if the note has it.
-const WHAT_HAPPENED: &str = "## What happened";
+const WHAT_HAPPENED: &str = "What happened";
 
-/// Where the first line that is exactly the `What happened` heading starts, if the note has one:
-/// the one rule for that heading (the fresh line, an insert, the Notes panel's part).
-fn what_happened_heading(body: &str) -> Option<usize> {
-    body.match_indices(WHAT_HAPPENED)
-        .find(|(at, _)| {
-            (*at == 0 || body[..*at].ends_with('\n'))
-                && body[at + WHAT_HAPPENED.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| c == '\n' || c == '\r')
-        })
-        .map(|(at, _)| at)
+/// A heading line's level and its text, with the marks and the blanks around it removed:
+/// `## What happened `, `### What happened` and `## What happened ##` give `What happened`.
+/// `None` for a line that is not a heading.
+fn heading_of(line: &str) -> Option<(usize, &str)> {
+    let line = line.trim_end_matches(['\n', '\r']);
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let level = rest.len() - rest.trim_start_matches('#').len();
+    let rest = &rest[level..];
+    if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let text = rest.trim();
+    // A closing run of marks, after a blank, is not part of the text.
+    let text = match text.trim_end_matches('#') {
+        "" => "",
+        before if before.ends_with([' ', '\t']) => before.trim_end(),
+        _ => text,
+    };
+    Some((level, text))
+}
+
+/// The section under a note's heading `name`: the first heading line, of any level, whose text
+/// is exactly `name` (`heading_of`), as Obsidian finds `![[note#name]]`. The one rule that finds
+/// a section by its heading (the Notes panel's part, the fresh line, an insert, the recap, an
+/// embed's words).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    /// The heading's line, with its line ending.
+    pub heading: Range<usize>,
+    /// The words under it: from after the heading's line up to the next heading of its level
+    /// or higher, or the end.
+    pub words: Range<usize>,
+}
+
+/// The section under the heading `name` (`Section`), if the note has one.
+pub fn section(body: &str, name: &str) -> Option<Section> {
+    let mut at = 0;
+    let mut found: Option<(usize, Range<usize>)> = None;
+    for line in body.split_inclusive('\n') {
+        let next = at + line.len();
+        match (&found, heading_of(line)) {
+            (Some((level, heading)), Some((other, _))) if other <= *level => {
+                return Some(Section {
+                    heading: heading.clone(),
+                    words: heading.end..at,
+                });
+            }
+            (None, Some((level, text))) if text == name => found = Some((level, at..next)),
+            _ => {}
+        }
+        at = next;
+    }
+    found.map(|(_, heading)| Section {
+        words: heading.end..body.len(),
+        heading,
+    })
 }
 
 /// Where the Notes panel's part of a session note starts: its `What happened` heading
-/// (`what_happened_heading`), else the note's start.
+/// (`section`), else the note's start.
 pub fn notes_part_start(body: &str) -> usize {
-    what_happened_heading(body).unwrap_or(0)
+    section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
 }
 
-/// Where a note's `What happened` section ends, if it has one.
+/// Where a note's `What happened` section ends, if it has one: before the line ending that ends
+/// its last line, when a heading follows.
 fn what_happened_end(body: &str) -> Option<usize> {
-    what_happened_heading(body)
-        .map(|at| at + WHAT_HAPPENED.len())
-        .map(|start| {
-            body[start..]
-                .find("\n## ")
-                .map_or(body.len(), |next| start + next)
-        })
+    let words = section(body, WHAT_HAPPENED)?.words;
+    // A heading line starts after a line ending.
+    Some(if words.end < body.len() {
+        words.end - 1
+    } else {
+        words.end
+    })
 }
 
 /// Add words to a note where a DM would put them: at the end of its `What happened`
@@ -1211,14 +1260,10 @@ pub fn without_empty_sections(text: &str) -> String {
     format!("{}\n", kept.trim_end())
 }
 
-/// The words under one `## heading`, up to the next heading of that level.
+/// The words under the heading `heading` (`section`), when it has any.
 pub fn section_text(body: &str, heading: &str) -> Option<String> {
-    let mut lines = body.lines();
-    lines.find(|line| line.trim_end().strip_prefix("## ") == Some(heading))?;
-    let words = lines
-        .take_while(|line| !line.starts_with("## "))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let words = section(body, heading)?.words;
+    let words = body[words].lines().collect::<Vec<_>>().join("\n");
     let words = words.trim();
     (!words.is_empty()).then(|| words.to_owned())
 }
@@ -4216,6 +4261,17 @@ mod tests {
             None
         );
         assert_eq!(section_text(body, "Loot"), None);
+        // Any level, marks and blanks around the text left out; the section ends at a heading
+        // of its level or higher.
+        let deeper = "# T\n### What happened ##\nA.\n#### Sub\nB.\n## Next\nC.\n";
+        assert_eq!(
+            section_text(deeper, "What happened").unwrap(),
+            "A.\n#### Sub\nB."
+        );
+        assert_eq!(
+            section_text("## What happened later\nA.\n", "What happened"),
+            None
+        );
     }
 
     #[test]

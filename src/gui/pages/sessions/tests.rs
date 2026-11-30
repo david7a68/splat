@@ -1605,6 +1605,64 @@ fn template_delete_and_undo() {
     );
 }
 
+fn review_saved_body(shell: &mut Shell) -> String {
+    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let file = std::fs::read_to_string(path).unwrap();
+    let saved = crate::sessions::body_of(&file).to_owned();
+    assert_eq!(saved, note_words(shell));
+    saved
+}
+
+/// Undo in the page restores the heading and the Notes panel's protection of the plan.
+#[test]
+fn review_panel_after_whole_page_undo() {
+    let mut shell = Shell::new("panel-page-undo-probe", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let prefix = "## Plan for tonight\n\nKeep the ferry.\n\n";
+    let before = format!("{prefix}## What happened\n\nA bell rang.\n\n");
+    load_note(&mut shell, &before);
+    shell.click("Note text");
+    shell.press("ctrl-a backspace");
+    assert_eq!(note_words(&mut shell), "");
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before);
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.press("ctrl-a");
+    shell.type_text("A heron flew.");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        format!("{prefix}A heron flew.")
+    );
+}
+
+/// Renaming a group used above and below the journal must leave new play notes in the journal.
+#[test]
+fn review_panel_after_group_rename() {
+    let mut shell = Shell::new("panel-group-rename-probe", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let before = "## Plan for tonight\n\n- [[Oar crew]]\n\n## What happened\n\nA bell rang.\n\n\n\n## Open threads\n\nAsk [[Oar crew]].\n";
+    load_note(&mut shell, before);
+    shell.click("Timeline");
+    shell.update(|root, _, cx| {
+        root.app.sessions.rename_links("Oar crew", "Reed crew");
+        cx.notify();
+    });
+    shell.settle();
+    let renamed = before.replace("Oar crew", "Reed crew");
+    assert_eq!(note_words(&mut shell), renamed);
+    shell.press("ctrl-j");
+    shell.type_text("A heron flew.");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        renamed.replace("A bell rang.\n\n", "A bell rang.\n\nA heron flew.")
+    );
+}
+
 /// Ctrl+J opens the notes panel beside another page, with the note's slice from What happened;
 /// its close icon closes it.
 #[test]
@@ -1672,7 +1730,7 @@ fn notes_panel_beside_another_page() {
             note.focus(window, cx);
         });
     };
-    // The window the panel's editor holds (the page gives it once per load).
+    // Where the panel's window starts: read from the words and the panel's selection.
     let window_start = |shell: &mut Shell| {
         shell.update(|root, _, cx| super::note::handle(root, true).unwrap().window(cx))
     };
@@ -1692,6 +1750,15 @@ fn notes_panel_beside_another_page() {
         (
             "First plan.\n\nA second plan.\n\n## What happened\n\nTide.\n",
             "First plan.\n\nA second plan.\n\n".len(),
+        ),
+        // A blank after the heading's text, or another level, is the same heading: the first.
+        (
+            "Early plans.\n\n## What happened \n\nA kite.\n\n## What happened\n\nB.\n",
+            "Early plans.\n\n".len(),
+        ),
+        (
+            "Early plans.\n\n### What happened\n\nA kite.\n",
+            "Early plans.\n\n".len(),
         ),
     ] {
         load_note(&mut shell, sample);
@@ -1743,6 +1810,11 @@ fn notes_panel_beside_another_page() {
         before.replacen("## What happened", "## XYWhat happened", 1),
         "letters typed in the heading land together"
     );
+    assert_eq!(
+        window_start(&mut shell),
+        0,
+        "while no heading matches, the panel shows the whole note"
+    );
     set_note(&mut shell, &before);
     shell.settle();
     let prefix = "Old plan.\n\n";
@@ -1788,6 +1860,11 @@ fn notes_panel_beside_another_page() {
         note_words(&mut shell),
         duplicate.replacen("## What happened", "## XYWhat happened", 1),
         "typing in the first of two headings keeps both letters together"
+    );
+    assert_eq!(
+        window_start(&mut shell),
+        heading,
+        "the panel shows from the first heading while the caret is in it"
     );
     set_note(&mut shell, &before);
     shell.settle();
@@ -1866,9 +1943,7 @@ fn notes_panel_beside_another_page() {
         above.replacen("Stray words", "Q words", 1),
         "the next letter replaces the selected words"
     );
-    // Back to the note as it was: a load (one change over nearly the whole note would carry the
-    // part's start to its end).
-    load_note(&mut shell, &before);
+    set_note(&mut shell, &before);
     shell.settle();
     // The note's own write (here the page's words) keeps the panel's typing history: Ctrl+Z
     // still takes something back.
@@ -2648,8 +2723,7 @@ fn travel_checks_in_the_plan() {
         shell.update(|root, _, _| root.app.lookup.wait_for_load());
         let words =
             "[gate]: <splat-note:Verori>\n\n## What happened\n\nFollow [the alder trail][gate].";
-        // A different note: a load, which sets the panel's part.
-        load_note(&mut shell, words);
+        set_note(&mut shell, words);
         shell.click("Timeline");
         shell.press("ctrl-j");
         shell.update(|root, window, cx| {
@@ -2659,7 +2733,7 @@ fn travel_checks_in_the_plan() {
             let at = read.words.find("alder trail").unwrap() + 2;
             // The reference lies above the panel's window: not drawn there.
             let reference = read.words.find("splat-note:Verori").unwrap();
-            assert!(reference < root.app.sessions.gv_note_window(true));
+            assert!(reference < note.window(cx));
             note.set_caret(at, window, cx);
             note.focus(window, cx);
         });

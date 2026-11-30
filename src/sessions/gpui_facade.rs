@@ -1239,22 +1239,16 @@ impl Sessions {
         Some(self.draft.as_ref()?.body.snapshot())
     }
 
-    /// Where a view's window on the note starts, a byte of the whole note: the whole note on the
-    /// page (0); in the Notes panel, the draft's part (`Snapshot::part`: set at each load by
-    /// `notes_part_start`, moved by every change).
-    pub fn gv_note_window(&self, in_panel: bool) -> usize {
-        match (in_panel, self.gv_note_snapshot()) {
-            (true, Some(snapshot)) => snapshot.part,
-            _ => 0,
-        }
-    }
-
-    /// The note's words as a view shows them, for tests: the whole note on the page; in the
-    /// Notes panel, from its window's start on.
-    pub fn gv_note_words(&mut self, in_panel: bool) -> Option<String> {
-        let start = self.gv_note_window(in_panel);
+    /// The note's words, for tests: the whole note; with `part`, from where the part starts in
+    /// them (`notes_part_start`: what the Notes panel shows while its caret is in the part).
+    pub fn gv_note_words(&mut self, part: bool) -> Option<String> {
         let words = self.gv_note_snapshot()?.words;
-        Some(words.get(start..).unwrap_or_default().to_owned())
+        let start = if part {
+            crate::sessions::notes_part_start(&words)
+        } else {
+            0
+        };
+        Some(words[start..].to_owned())
     }
 
     /// The DM's edit in a view of the note, in bytes of the whole note, from a view whose words

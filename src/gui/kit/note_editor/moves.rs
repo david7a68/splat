@@ -20,7 +20,7 @@ use gpui_component::input::{self as library, InputEvent, TextareaState};
 use note::Note;
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::{
-    BlockKind, Follow, NoteByte, NoteModel, Seat, SeatByte, Selection, Stamped, Toward,
+    BlockKind, Follow, NoteByte, NoteModel, PartRule, Seat, SeatByte, Selection, Stamped, Toward,
     floor_boundary, slice,
 };
 use std::ops::Range;
@@ -182,9 +182,6 @@ pub struct NoteState {
     /// The draft's revision the model's words are a copy of: `None` before the first snapshot
     /// and after a refused edit (the next snapshot is taken whole).
     cache: Option<BodyRevision>,
-    /// The view shows the draft's part (`NoteEditor::part`): its window is `Snapshot::part` at
-    /// each follow, else 0.
-    part: bool,
     /// The DM's edits go to the draft here (`NoteEditor::on_edit`).
     on_edit: Option<OnEdit>,
     /// Ctrl+Z and Ctrl+Y go to the draft here (`NoteEditor::on_step`).
@@ -212,6 +209,7 @@ pub struct NoteState {
 impl NoteState {
     pub(super) fn new(
         placeholder: SharedString,
+        part: Option<PartRule>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -241,11 +239,10 @@ impl NoteState {
             }),
         ];
         Self {
-            note: Note::new(input, placeholder),
+            note: Note::new(input, placeholder, part),
             focus,
             press: cx.new(|_| LinkPress::default()),
             cache: None,
-            part: false,
             on_edit: None,
             on_step: None,
             flush_waits: false,
@@ -338,7 +335,7 @@ impl NoteState {
     /// The caller's snapshot, window and routing for this frame, then what the frame draws.
     pub(super) fn frame(
         &mut self,
-        (snapshot, part): (&Snapshot, bool),
+        snapshot: &Snapshot,
         links: Links,
         (on_edit, on_step): (Option<OnEdit>, Option<OnStep>),
         window: &mut Window,
@@ -347,7 +344,6 @@ impl NoteState {
         self.on_edit = on_edit;
         self.on_step = on_step;
         self.links = links;
-        self.part = part;
         self.follow(snapshot, window, cx);
         // The drawn blocks this frame lays out are those of these words, this seat, this
         // selection and this window.
@@ -455,11 +451,7 @@ impl NoteState {
     /// pointer's record ended). Edits that wait go first.
     fn follow(&mut self, now: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         let to = now.revision;
-        // The window is the draft's: the part at this revision, or the note's start.
-        let start = if self.part { now.part } else { 0 };
-        let model = self.note.read();
-        let same_window = model.window_for(start) == model.window();
-        if self.cache == Some(to) && same_window && !self.note.has_edits() {
+        if self.cache == Some(to) && !self.note.has_edits() {
             return;
         }
         // The text area's change not yet taken goes to the model first: an edit made on the
@@ -472,8 +464,8 @@ impl NoteState {
         let path = self.cache.and_then(|cache| history::path(now, cache));
         let taken_whole = path.is_none();
         self.note.program(window, cx, |model| match &path {
-            Some(changes) => model.follow(&now.words, Follow::Changes(changes), start),
-            None => model.follow(&now.words, Follow::Whole, start),
+            Some(changes) => model.follow(&now.words, Follow::Changes(changes)),
+            None => model.follow(&now.words, Follow::Whole),
         });
         self.cache = Some(to);
         if taken_whole {
@@ -1390,7 +1382,21 @@ impl NoteHandle {
     /// A note editor's state. `placeholder` shows in the text area while the note is empty.
     pub fn new(placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Self {
         let placeholder = placeholder.into();
-        Self(cx.new(|cx| NoteState::new(placeholder, window, cx)))
+        Self(cx.new(|cx| NoteState::new(placeholder, None, window, cx)))
+    }
+
+    /// The state of an editor that shows the note's part (the Notes panel): from where `rule`
+    /// finds it in the words, read again each time they change; higher while the caret is
+    /// higher (`NoteModel::window`). Every byte the editor takes and gives is still a byte of
+    /// the whole note.
+    pub fn part(
+        placeholder: impl Into<SharedString>,
+        rule: PartRule,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let placeholder = placeholder.into();
+        Self(cx.new(|cx| NoteState::new(placeholder, Some(rule), window, cx)))
     }
 
     /// The words shown and the selection, from one revision of the model, with the draft's

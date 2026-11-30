@@ -107,9 +107,6 @@ pub struct Snapshot {
     pub log: Arc<[Logged]>,
     /// The load these words come from (`Versions::loaded`).
     pub load: LoadId,
-    /// Where the note's part starts at this revision (the Notes panel's window): set by a
-    /// load, moved by every change (`Versions::part`).
-    pub part: usize,
 }
 
 impl Snapshot {
@@ -319,10 +316,6 @@ pub struct Versions {
     history: History,
     log: VecDeque<Logged>,
     load: LoadId,
-    /// Where the note's part starts: set by each load (`loaded`), and moved by every change
-    /// as it is made (`logged`, by `Change::covering`: words put in exactly at the start are
-    /// the part's), whether or not any view is drawn.
-    part: usize,
 }
 
 impl Default for Versions {
@@ -339,7 +332,6 @@ impl Versions {
             history: History::default(),
             log: VecDeque::new(),
             load: LoadId::fresh(),
-            part: 0,
         }
     }
 
@@ -351,7 +343,6 @@ impl Versions {
             revision: self.revision,
             log: self.log(),
             load: self.load,
-            part: self.part,
         }
     }
 
@@ -390,7 +381,6 @@ impl Versions {
 
     /// A change of the words: a fresh revision, logged with the selection it states.
     fn logged(&mut self, change: Change, selection: Option<Selection>) -> BodyRevision {
-        self.part = change.covering(self.part..self.part).start;
         let to = BodyRevision::fresh();
         if self.log.len() == LOG {
             self.log.pop_front();
@@ -593,17 +583,10 @@ impl Versions {
     /// An act's write or words from the file: the words become `new` (line endings
     /// normalised), the typing history ends, and a fresh revision is taken whether or not the
     /// words differ, so nothing kept from before reads any more.
-    /// Words from the file (a load, a reload, a discard): `reset`, a new load, and the part's
-    /// start in the new words (`part`, the caller's rule: clipped to the words).
-    pub fn loaded(
-        &mut self,
-        words: &mut String,
-        new: &str,
-        part: impl Fn(&str) -> usize,
-    ) -> Change {
+    /// Words from the file (a load, a reload, a discard): `reset`, and a new load.
+    pub fn loaded(&mut self, words: &mut String, new: &str) -> Change {
         let change = self.reset(words, new);
         self.load = LoadId::fresh();
-        self.part = crate::note_editor::floor_boundary(words, part(words));
         change
     }
 
