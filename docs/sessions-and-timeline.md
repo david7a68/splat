@@ -51,9 +51,11 @@ move to it with the arrow keys, and its paragraph, heading or list item shows
 its Markdown in place, ready to edit. The arrow keys move through the whole
 note, and **Ctrl+Z** undoes edits across it. Click a task box to tick it.
 To follow a link from its Markdown, put the caret in it and press
-**Ctrl+Enter**, or **Ctrl**+click it. Undo keeps the note's own writes (a
-recording's summary, a renamed event link); a reload, a discard or a plan act
-that has its own Undo (rewards) starts the note's Undo again.
+**Ctrl+Enter**, or **Ctrl**+click it. **Ctrl+Z** also takes back the note's
+own writes (a recording's summary, a fight or group chosen for the plan, a
+ticked scene). An action that shows its own **Undo** (rewards, an updated event
+link, a removed scene) is taken back only by that **Undo**; after it, and after
+a reload or a discard, **Ctrl+Z** starts again from there.
 **Page Up** and **Page Down** scroll the note. Open **Templates** from the page header
 and use **← Sessions** to return. Press **Ctrl+J** to open the current note
 beside any page.

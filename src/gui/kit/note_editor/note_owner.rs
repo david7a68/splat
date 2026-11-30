@@ -26,6 +26,28 @@ thread_local! {
     pub(crate) static SET_VALUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    /// How deep the thread is in a paint callback: no move of the model happens there.
+    static PAINTING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Run `paint` as a paint callback: a move or a write of the model inside it is a fault
+/// (`Note::dm` and `Note::program` assert it).
+pub(super) fn painting<R>(paint: impl FnOnce() -> R) -> R {
+    PAINTING.with(|depth| depth.set(depth.get() + 1));
+    let result = paint();
+    PAINTING.with(|depth| depth.set(depth.get() - 1));
+    result
+}
+
+fn not_painting() {
+    debug_assert_eq!(
+        PAINTING.with(std::cell::Cell::get),
+        0,
+        "a paint callback moved the note's model"
+    );
+}
+
 pub(super) struct Note {
     model: NoteModel,
     input: Entity<TextareaState>,
@@ -77,6 +99,8 @@ impl Note {
             words: self.words.clone(),
             selection: selection.range(),
             reversed: selection.reversed(),
+            revision: self.model.revision(),
+            load: self.model.load(),
         }
     }
 
@@ -134,6 +158,7 @@ impl Note {
         cx: &mut Context<NoteState>,
         act: impl FnOnce(&mut NoteModel, &mut Window, &mut Context<NoteState>) -> R,
     ) -> R {
+        not_painting();
         if self.composing(window, cx) {
             self.input
                 .update(cx, |input, cx| input.unmark_text(window, cx));
@@ -153,6 +178,7 @@ impl Note {
         cx: &mut Context<NoteState>,
         act: impl FnOnce(&mut NoteModel) -> R,
     ) -> R {
+        not_painting();
         let before = (self.model.revision(), self.model.selection());
         if self.composing(window, cx) {
             self.take_unmarked(window, cx);
@@ -317,7 +343,7 @@ impl Note {
 
     /// The decorations and section rules of `text`, set on the text area.
     fn restyle(&mut self, text: SharedString, cx: &mut Context<NoteState>) {
-        let style = super::super::markdown_source::style(&text);
+        let style = crate::gui::kit::markdown_source::style(&text);
         self.styled = text;
         self.rules = Rc::new(style.rules);
         self.input
