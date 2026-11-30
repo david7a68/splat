@@ -361,8 +361,12 @@ fn section_span(body: &str, heading: &str) -> Option<(usize, usize)> {
     crate::sessions::section(body, heading).map(|section| (section.words.start, section.words.end))
 }
 
+/// One write of a carry into the proposed words: the bytes it replaced, how long its words are,
+/// and where the carried block is in them.
+type Put = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
+
 /// Put `block` below what a heading holds, or add the heading at the end of the note.
-fn add_below(body: &mut String, heading: &str, block: &str) {
+fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
     match section_span(body, heading) {
         Some((start, end)) => {
             let kept = start + body[start..end].trim_end().len();
@@ -378,15 +382,39 @@ fn add_below(body: &mut String, heading: &str, block: &str) {
             } else {
                 "\n"
             };
-            body.replace_range(kept..end, &format!("{start_gap}{gap}{block}{tail}"));
+            let new = format!("{start_gap}{gap}{block}{tail}");
+            let at = kept + start_gap.len() + gap.len();
+            body.replace_range(kept..end, &new);
+            (kept..end, new.len(), at..at + block.len())
         }
         None => {
-            let kept = body.trim_end().len();
+            let (kept, old) = (body.trim_end().len(), body.len());
             body.truncate(kept);
             let gap = if kept == 0 { "" } else { "\n\n" };
-            body.push_str(&format!("{gap}## {heading}\n\n{block}\n"));
+            let head = format!("{gap}## {heading}\n\n");
+            let new = format!("{head}{block}\n");
+            body.push_str(&new);
+            let at = kept + head.len();
+            (kept..old, new.len(), at..at + block.len())
         }
     }
+}
+
+/// The carried blocks placed so far, by section, after one more write `put` of a block into
+/// `section`: a block after the bytes it replaced moves with them.
+fn placed_after(
+    placed: &mut Vec<(&'static str, std::ops::Range<usize>)>,
+    section: &'static str,
+    put: Put,
+) {
+    let (replaced, len, at) = put;
+    for (_, range) in placed.iter_mut() {
+        if range.start >= replaced.end {
+            let shift = |at: usize| at + len - replaced.len();
+            *range = shift(range.start)..shift(range.end);
+        }
+    }
+    placed.push((section, at));
 }
 
 /// Why `carry` gives no words.
@@ -394,50 +422,54 @@ fn add_below(body: &mut String, heading: &str, block: &str) {
 pub(super) enum Uncarried {
     /// Nothing is left to carry, or the note's properties cannot be written.
     Nothing,
-    /// Read back, a carried line would not show in its section (`shown_in`).
+    /// Read back, a carried line would not show in its section (`inserted_in`).
     NotShown(crate::sessions::NotShown),
 }
 
 /// This note's whole text with what is left to carry from `source`, and what the act added.
 /// The one maker of a carry's write. Its last step reads the new words back as the app will
-/// (`shown_in`): each carried line must stand in the section it was meant for, or nothing is
+/// (`inserted_in`): each carried line must stand in the section it was meant for, or nothing is
 /// written and no part is marked carried.
 pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Uncarried> {
     let offer = Offer::of(text, source).ok_or(Uncarried::Nothing)?;
     let (prefix, body) = split_note(text).unwrap_or(("", text));
     let mut body = body.to_owned();
+    let mut placed = Vec::new();
     match offer.recap {
-        Recap::Embed => add_below(&mut body, RECAP, &embed_line(source)),
-        Recap::Draft => add_below(
-            &mut body,
-            RECAP,
-            &draft_block(source.processed.as_deref().unwrap_or_default()),
-        ),
+        Recap::Embed => {
+            let put = add_below(&mut body, RECAP, &embed_line(source));
+            placed_after(&mut placed, RECAP, put);
+        }
+        Recap::Draft => {
+            let block = draft_block(source.processed.as_deref().unwrap_or_default());
+            let put = add_below(&mut body, RECAP, &block);
+            placed_after(&mut placed, RECAP, put);
+        }
         Recap::Swap => {
             let (start, end) = section_span(&body, RECAP).ok_or(Uncarried::Nothing)?;
             let tail = if end < body.len() { "\n\n" } else { "\n" };
-            body.replace_range(start..end, &format!("\n{}{tail}", embed_line(source)));
+            let embed = embed_line(source);
+            let new = format!("\n{embed}{tail}");
+            body.replace_range(start..end, &new);
+            placed_after(
+                &mut placed,
+                RECAP,
+                (start..end, new.len(), start + 1..start + 1 + embed.len()),
+            );
         }
         Recap::Done | Recap::Kept | Recap::Later => {}
     }
     if !offer.plan.is_empty() {
-        add_below(&mut body, PLAN, &offer.plan.join("\n"));
+        let put = add_below(&mut body, PLAN, &offer.plan.join("\n"));
+        placed_after(&mut placed, PLAN, put);
     }
     if !offer.threads.is_empty() {
-        add_below(&mut body, THREADS, &offer.threads.join("\n"));
+        let put = add_below(&mut body, THREADS, &offer.threads.join("\n"));
+        placed_after(&mut placed, THREADS, put);
     }
-    // Read back: each carried line stands in its section, outside a code block.
-    let recap = match offer.recap {
-        Recap::Embed | Recap::Swap => embed_line(source),
-        Recap::Draft => draft_block(source.processed.as_deref().unwrap_or_default()),
-        Recap::Done | Recap::Kept | Recap::Later => String::new(),
-    };
-    for (section, carried) in [
-        (RECAP, recap.lines().collect::<Vec<_>>()),
-        (PLAN, offer.plan.iter().map(String::as_str).collect()),
-        (THREADS, offer.threads.iter().map(String::as_str).collect()),
-    ] {
-        crate::sessions::shown_in(&body, section, &carried).map_err(Uncarried::NotShown)?;
+    // Read back: each carried block's span stands in its section (`inserted_in`).
+    for (section, range) in placed {
+        crate::sessions::inserted_in(&body, section, range).map_err(Uncarried::NotShown)?;
     }
     let mut parts = carried(text).carried_parts;
     parts.retain(|part| *part != Part::Other);
@@ -1499,18 +1531,41 @@ mod tests {
             ),
             "Carry over checks that its lines show"
         );
+        // A closed code block in the last session's open threads is carried whole: its own
+        // fence is part of the carried words, not an open one before them.
+        let template = crate::sessions::BUILT_IN_TEMPLATES[0].1;
+        let pond = note(
+            dir.path(),
+            7,
+            "Pond",
+            &format!("{template}- Read the inscription.\n\n```\nWest gate\n```\n"),
+        );
+        let reeds = note(dir.path(), 8, "Reeds", template);
+        let from_pond = with_plan(&[], |plan| {
+            Source::read(&pond, dir.path(), plan, &Book::default()).unwrap()
+        });
+        let (written, _) = carry(&fs::read_to_string(reeds.path).unwrap(), &from_pond)
+            .expect("a closed code block in Open threads carries");
+        assert!(
+            written.contains("Read the inscription.") && written.contains("```\nWest gate\n```"),
+            "a closed code block in Open threads carries whole: {written}"
+        );
         // A plan heading of another level: each carried line is in Plan, by its words.
         let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
         let (written, added) = carry(&lower, &source).expect("carry into the custom plan");
         assert!(!added.plan.is_empty());
         let listed = crate::sessions::plan_lines(body_of(&written));
+        let texts: Vec<&str> = section_lines(body_of(&written), PLAN).collect();
         for line in &added.plan {
             let names = crate::sessions::each_linked_name(line);
+            // The line's whole text is in the plan, and the plan's reader lists it.
             assert!(
-                listed.iter().any(|row| match row {
-                    crate::sessions::PlanLine::Task(task) => task.line == *line,
-                    crate::sessions::PlanLine::Links(links) => !names.is_empty() && *links == names,
-                }),
+                texts.contains(&line.as_str())
+                    && listed.iter().any(|row| match row {
+                        crate::sessions::PlanLine::Task(task) => task.line == *line,
+                        crate::sessions::PlanLine::Links(links) =>
+                            !names.is_empty() && *links == names,
+                    }),
                 "Carry over reports added lines but Plan is empty: {line}"
             );
         }

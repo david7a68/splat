@@ -939,7 +939,7 @@ fn plan_links<'a>(
 }
 
 /// The note's words with a plan line before the first line still to come, so that its fight is
-/// the next row. With nothing to come, it goes at the plan's end. Read back (`shown_in`, in
+/// the next row. With nothing to come, it goes at the plan's end. Read back (`inserted_in`, also in
 /// `insert_in_plan`): `Err` when the line would not show in the plan.
 fn plan_first(
     body: &str,
@@ -955,7 +955,7 @@ fn plan_first(
     {
         Some((at, _, _)) => {
             words.insert_str(at, &format!("{line}\n"));
-            crate::sessions::shown_in(&words, crate::sessions::PLAN, &[line])?;
+            crate::sessions::inserted_in(&words, crate::sessions::PLAN, at..at + line.len())?;
         }
         None => insert_in_plan(&mut words, line)?,
     }
@@ -4368,6 +4368,16 @@ mod tests {
             .map_err(|why| why.in_code),
             Err(true),
             "a plan line in a code block is refused"
+        );
+        // A note with no plan section (the Short notes template) gets one, as a scene does: the
+        // fight is a row of the plan.
+        let tarn = plan_fight_stubs(&["Tarn".to_owned()]);
+        let short = crate::sessions::BUILT_IN_TEMPLATES[1].1;
+        let planned = plan_first(short, "- [[Tarn]]", &[], None, &tarn).unwrap();
+        let rows = plan_links(&planned, &[], None, &tarn);
+        assert!(
+            rows.len() == 1 && rows[0].2,
+            "a fight planned with no plan section is in the plan: {planned}"
         );
         // Row 123, point 3: the plan's rows (`PlanModel`) and the offer's and the write's reader
         // (`plan_links`, through `JourneyPlan::read`) read one plan alike: a duplicate, a link

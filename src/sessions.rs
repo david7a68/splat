@@ -1168,45 +1168,23 @@ pub struct NotShown {
     pub in_code: bool,
 }
 
-/// The last step of every act that puts lines in a section (Carry over, a plan line, a scene,
-/// `Add rewards` by its own reading): read the new words as the app will, and check that each
-/// of `lines` stands as a line of the section `section`, outside a code block. `Err` names why
-/// one does not.
-pub fn shown_in(body: &str, section: &'static str, lines: &[&str]) -> Result<(), NotShown> {
-    shown(body, Some(section), lines).map_err(|in_code| NotShown { section, in_code })
-}
-
-/// `shown_in` for `section`, or for the whole note with `None`; `Err` says whether a line is
-/// in a code block.
-fn shown(body: &str, section: Option<&str>, lines: &[&str]) -> Result<(), bool> {
+/// The last step of every act that puts words in a section (Carry over, each part; a plan
+/// line; a scene; `Add rewards`): read the proposed words `body` as the app will and check the
+/// exact span the act inserted, `range`. It lies inside the words of the section `section`
+/// (`Headings::section` on `body`), and its first byte is not inside a code block that opened
+/// before it. A whole code block inside the span is the inserted words' own. `Err` names why the
+/// span would not show there.
+pub fn inserted_in(body: &str, section: &'static str, range: Range<usize>) -> Result<(), NotShown> {
     let found = headings(body);
-    let words = match section {
-        Some(name) => found.section(body, name).map(|found| found.words),
-        None => Some(0..body.len() + 1),
-    };
-    let mut starts = Vec::new();
-    let mut at = 0;
-    for line in body.split_inclusive('\n') {
-        starts.push((at, line.trim_end()));
-        at += line.len();
-    }
-    for line in lines
+    let in_code = found
+        .code
         .iter()
-        .map(|line| line.trim_end())
-        .filter(|line| !line.trim().is_empty())
-    {
-        let places: Vec<usize> = starts
-            .iter()
-            .filter(|(_, text)| *text == line)
-            .map(|(at, _)| *at)
-            .collect();
-        let in_code = |at: &usize| found.code.iter().any(|code| code.contains(at));
-        let shown = places
-            .iter()
-            .any(|at| words.as_ref().is_some_and(|words| words.contains(at)) && !in_code(at));
-        if !shown {
-            return Err(places.iter().any(in_code));
-        }
+        .any(|code| code.start < range.start && code.contains(&range.start));
+    let inside = found
+        .section(body, section)
+        .is_some_and(|found| found.words.start <= range.start && range.end <= found.words.end);
+    if in_code || !inside {
+        return Err(NotShown { section, in_code });
     }
     Ok(())
 }
@@ -1460,30 +1438,37 @@ pub const PLAN: &str = "Plan for tonight";
 /// The new words are read back (`shown_in`): when the line would not show in the plan (a code
 /// block above it is not closed), `body` is left as it was and the reason comes back.
 pub fn insert_in_plan(body: &mut String, words: &str) -> Result<(), NotShown> {
+    let (out, at) = put_in_plan(body, words.trim());
+    inserted_in(&out, PLAN, at)?;
+    *body = out;
+    Ok(())
+}
+
+/// `line` at the end of the note's plan (`section`); a note with no plan gets the heading at its
+/// end, with the line under it. The one way a line goes into the plan (a picker's line, a fight
+/// planned, a scene): the words, and where the line is in them.
+fn put_in_plan(body: &str, line: &str) -> (String, Range<usize>) {
     match section(body, PLAN) {
         Some(plan) => {
-            let before = body.clone();
-            insert_in_section(body, &plan, words);
-            shown_in(body, PLAN, &[words.trim()]).inspect_err(|_| *body = before)
+            let mut out = body.to_owned();
+            let at = insert_in_section(&mut out, &plan, line);
+            (out, at)
         }
         None => {
-            // No plan the note shows: where other words go, outside a code block.
-            let before = body.clone();
-            insert_in_note(body, words);
-            shown(body, None, &[words.trim()]).map_err(|in_code| {
-                *body = before;
-                NotShown {
-                    section: PLAN,
-                    in_code,
-                }
-            })
+            let kept = body.trim_end();
+            let head = format!(
+                "{kept}{}## Plan for tonight\n\n",
+                if kept.is_empty() { "" } else { "\n\n" }
+            );
+            let at = head.len()..head.len() + line.len();
+            (format!("{head}{line}\n"), at)
         }
     }
 }
 
 /// Add a line at the end of `section`, a section of `body`: after its last line, or under its
 /// heading after a blank line.
-fn insert_in_section(body: &mut String, section: &Section, words: &str) {
+fn insert_in_section(body: &mut String, section: &Section, words: &str) -> Range<usize> {
     let kept = section.words.start + body[section.words.clone()].trim_end().len();
     let rest = body[section.words.end..].to_owned();
     body.truncate(kept);
@@ -1495,12 +1480,15 @@ fn insert_in_section(body: &mut String, section: &Section, words: &str) {
     } else {
         body.push('\n');
     }
+    let start = body.len();
     body.push_str(words.trim());
+    let at = start..body.len();
     body.push('\n');
     if !rest.is_empty() {
         body.push('\n');
     }
     body.push_str(&rest);
+    at
 }
 
 /// One line of a note's plan, in the note's order.
@@ -1579,21 +1567,8 @@ pub fn add_scene(body: &str, words: &str) -> Result<String, NotShown> {
         "- [ ] {}",
         words.split_whitespace().collect::<Vec<_>>().join(" ")
     );
-    let out = match section(body, PLAN) {
-        Some(plan) => {
-            let mut out = body.to_owned();
-            insert_in_section(&mut out, &plan, &line);
-            out
-        }
-        None => {
-            let kept = body.trim_end();
-            format!(
-                "{kept}{}## Plan for tonight\n\n{line}\n",
-                if kept.is_empty() { "" } else { "\n\n" }
-            )
-        }
-    };
-    shown_in(&out, PLAN, &[&line]).map(|()| out)
+    let (out, at) = put_in_plan(body, &line);
+    inserted_in(&out, PLAN, at).map(|()| out)
 }
 
 /// The links to a thing that has a new name, whatever their case. Returns whether any changed.
@@ -2903,18 +2878,16 @@ fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'s
     let block_at = at + lead.len();
     let read = outline(&after);
     let mut matching = read.blocks.iter().filter(|found| found.id == id);
-    let under = section(&after, REWARDS);
-    let ours = matching.next().is_some_and(|found| {
-        found.range == (block_at..block_at + block.len())
-            && under.is_some_and(|under| under.words.contains(&block_at))
-    }) && matching.next().is_none();
-    if !ours {
-        let in_code = read.code.iter().any(|code| code.contains(&block_at));
-        return Err(if in_code {
-            REWARDS_IN_CODE
-        } else {
-            REWARDS_NOT_READ
-        });
+    let ours = matching
+        .next()
+        .is_some_and(|found| found.range == (block_at..block_at + block.len()))
+        && matching.next().is_none();
+    // Read back: the block's span stands in the section, outside a code block (`inserted_in`).
+    match inserted_in(&after, REWARDS, block_at..block_at + block.len()) {
+        Err(NotShown { in_code: true, .. }) => return Err(REWARDS_IN_CODE),
+        Err(_) => return Err(REWARDS_NOT_READ),
+        Ok(()) if !ours => return Err(REWARDS_NOT_READ),
+        Ok(()) => {}
     }
     Ok((after, block_at))
 }
@@ -4592,7 +4565,13 @@ mod tests {
     proptest::proptest! {
         /// For any note: each heading and each section lies inside the note, on its character
         /// boundaries; a section's words start where its heading ends; two sections of one
-        /// level do not overlap; and no lookup panics.
+        /// level do not overlap; no lookup and no insert panics; and a scene or a rewards block
+        /// that an act writes is one the plan's or the rewards' reader lists. It does not check
+        /// that an act refuses a span in a code block (the cases in
+        /// `a_task_line_of_the_plan_is_a_scene_line_and_changes_alone`,
+        /// `a_plan_line_goes_under_the_plan_heading`, `a_rewards_block_and_its_undo_are_exact_fragments`
+        /// and `carry_over_adds_each_part_once_and_its_undo_is_the_exact_inverse` do), nor where
+        /// Read splits its words at the plan's summary.
         #[test]
         fn sections_lie_inside_the_note(parts in proptest::collection::vec(
             proptest::prop_oneof![
@@ -4645,9 +4624,11 @@ mod tests {
             }
             let _ = (plan_lines(&body), without_empty_sections(&body), nested_in_note(&body));
             let _ = parts_of(&body);
-            // A scene and a plan line: written only where they show (`shown_in`).
+            // A scene and a plan line: written only where the plan's reader shows them.
             if let Ok(scened) = add_scene(&body, "A scene") {
-                proptest::prop_assert!(shown_in(&scened, PLAN, &["- [ ] A scene"]).is_ok());
+                proptest::prop_assert!(plan_lines(&scened).iter().any(
+                    |line| matches!(line, PlanLine::Task(task) if task.words == "A scene")
+                ));
             }
             let mut inserted = body.clone();
             if insert_in_plan(&mut inserted, "- [ ] A scene").is_err() {
@@ -4656,7 +4637,7 @@ mod tests {
             let mut fresh = body.clone();
             let _ = fresh_line_in_note(&mut fresh);
             // Read's plan summary: every plan line counts as planned, so it cuts and replaces
-            // the plan's ranges (`compact_plan_for_reading`).
+            // the plan's ranges without a panic (`compact_plan_for_reading`).
             let planned = section_text(&body, PLAN).unwrap_or_default();
             let scenes: Vec<&str> = planned.lines().map(str::trim_end).collect();
             for beside in [false, true] {
@@ -4674,7 +4655,9 @@ mod tests {
                 let words = body_of(&rewarded);
                 proptest::prop_assert_eq!(&words[at..at + block.block.len()], block.block.as_str());
                 proptest::prop_assert!(
-                    shown_in(words, REWARDS, &["- [[Timeline#^t-k|Kite]]"]).is_ok()
+                    listed_references(words).contains("t-k")
+                        && section_text(words, REWARDS)
+                            .is_some_and(|under| under.contains("[[Timeline#^t-k|Kite]]"))
                 );
             }
         }
@@ -4817,6 +4800,15 @@ mod tests {
                 in_code: true
             }),
             "a scene in a code block is refused"
+        );
+        // The same scene already above the open code block: the new copy's own span decides.
+        let doubled = BUILT_IN_TEMPLATES[0].1.replace(
+            "## Plan for tonight\n",
+            "## Plan for tonight\n\n- [ ] Meet Wren\n\n```\nMap key\n",
+        );
+        assert!(
+            add_scene(&doubled, "Meet Wren").is_err(),
+            "an earlier copy does not make the new scene show"
         );
     }
 
