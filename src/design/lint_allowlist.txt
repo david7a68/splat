@@ -27,7 +27,8 @@ src/encounter_run/view.rs ban-allow 1
 src/encounters.rs ban-allow 4
 src/encounters/groups.rs ban-allow 1
 src/library.rs ban-allow 5
-src/library/catalogue.rs ban-allow 2
+# write_note is write_note_bytes with its bytes dropped (one guarded write, its Undo record unused).
+src/library/catalogue.rs ban-allow 3
 src/library/model.rs ban-allow 2
 src/party.rs ban-allow 1
 src/processing/settings.rs ban-allow 1
@@ -39,4 +40,5 @@ src/timeline/page.rs ban-allow 2
 src/trackers.rs ban-allow 2
 src/world.rs ban-allow 2
 src/world/repair.rs ban-allow 1
-src/world/texts.rs ban-allow 1
+# Texts::write and Texts::undo_write: the one World write and the one World Undo of a note with no draft.
+src/world/texts.rs ban-allow 2
