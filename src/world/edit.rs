@@ -2044,7 +2044,7 @@ mod tests {
         assert_eq!(kept.before(), outside);
         // X1: the file at the path now holds another note with the same values: the form is
         // bound to its note's id, so its Save writes nothing there.
-        let entry = Entry::parse("NPCs/Rook.md", &kept.after()).unwrap();
+        let entry = Entry::parse("NPCs/Rook.md", kept.after()).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
         draft.now.status = "waiting".into();
         let stranger = kept
@@ -2063,9 +2063,9 @@ mod tests {
             stranger,
             "X1: its bytes kept"
         );
-        fs::write(&path, &kept.after()).unwrap();
+        fs::write(&path, kept.after()).unwrap();
         // A value changed on disk under the draft writes nothing: the DM chooses.
-        let entry = Entry::parse("NPCs/Rook.md", &kept.after()).unwrap();
+        let entry = Entry::parse("NPCs/Rook.md", kept.after()).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
         draft.now.status = "ready".into();
         fs::write(&path, kept.after().replace("dead", "fled")).unwrap();

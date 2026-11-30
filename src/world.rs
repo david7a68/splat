@@ -3979,8 +3979,8 @@ mod tests {
             undo.undo_step("Rook copy").label(),
             "Undo separate Rook copy.md"
         );
-        assert_eq!(Entry::parse("copy.md", &undo.after()).unwrap().id, id);
-        let repaired = Entry::parse("copy.md", &undo.after()).unwrap();
+        assert_eq!(Entry::parse("copy.md", undo.after()).unwrap().id, id);
+        let repaired = Entry::parse("copy.md", undo.after()).unwrap();
         assert_eq!(repaired.name, "Rook copy");
         assert!(repaired.body.contains("# Rook copy\n"));
         undo.undo(&crate::world::texts::Texts::new(), &campaign)
@@ -4335,7 +4335,10 @@ mod tests {
         fs::write(file(reed), &outside).unwrap();
         texts.poll(std::time::Instant::now());
         texts.edited(campaign.id, reed, world, &left);
-        assert!(change.undo(&texts, &campaign).is_err());
+        assert!(
+            change.undo(&texts, &campaign).is_err(),
+            "undo-reads-the-file: the Undo refuses"
+        );
         assert_eq!(
             fs::read_to_string(file(reed)).unwrap(),
             outside,
