@@ -766,8 +766,9 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         );
     let choose = |cx: &mut Context<SplatRoot>, choice: DiskConflictChoice| {
         act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
+            let texts = root.app.world_page.reader.texts().clone();
             if let Some(repair) = root.app.world_page.repair_mut()
-                && repair.press_choice(campaign, choice)
+                && repair.press_choice(&texts, campaign, choice)
             {
                 root.app.world_page.repair_saved(campaign);
             }
@@ -784,8 +785,9 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         return pane("world-repair", footer, column);
     }
     let save = act::<gpui::ClickEvent>(cx, |root, campaign, _, _, _| {
+        let texts = root.app.world_page.reader.texts().clone();
         if let Some(repair) = root.app.world_page.repair_mut()
-            && repair.press_save(campaign)
+            && repair.press_save(&texts, campaign)
         {
             root.app.world_page.repair_saved(campaign);
         }
@@ -862,34 +864,6 @@ fn conflict_message(
         .into_any_element()
 }
 
-/// The draft beside the file on disk.
-fn compare(mine: &str, theirs: &str) -> AnyElement {
-    let c = theme::colors();
-    let side = |title: &'static str, words: &str| {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap(theme::XS)
-            .child(kit::label(title, 0))
-            .child(
-                div()
-                    .p(theme::S)
-                    .bg(c.well)
-                    .rounded(theme::RADIUS_CONTROL)
-                    .child(kit::text(theme::Type::Mono, c.text, words.to_owned())),
-            )
-    };
-    div()
-        .flex()
-        .flex_row()
-        .gap(theme::M)
-        .child(side("Your draft", mine))
-        .child(side("On disk", theirs))
-        .into_any_element()
-}
-
 /// The save row: the draft's state word, Discard (or a clean form's Cancel), the reason, and
 /// Save at the row's end. Every part comes from the one rule of a save row
 /// (`design::save_row::DraftState`): the word and its tone, Save's weight and why it waits,
@@ -951,6 +925,34 @@ fn save_row(
         .into_any_element()
 }
 
+/// The draft beside the file on disk.
+fn compare(mine: &str, theirs: &str) -> AnyElement {
+    let c = theme::colors();
+    let side = |title: &'static str, words: &str| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(theme::XS)
+            .child(kit::label(title, 0))
+            .child(
+                div()
+                    .p(theme::S)
+                    .bg(c.well)
+                    .rounded(theme::RADIUS_CONTROL)
+                    .child(kit::text(theme::Type::Mono, c.text, words.to_owned())),
+            )
+    };
+    div()
+        .flex()
+        .flex_row()
+        .gap(theme::M)
+        .child(side("Your draft", mine))
+        .child(side("On disk", theirs))
+        .into_any_element()
+}
+
 /// The edit form, in place of the note's rows and text: Stat block, Place and Part of with
 /// their Change, Status, Text, then the save row.
 pub(super) fn edit_form(
@@ -1008,9 +1010,6 @@ pub(super) fn edit_form(
                 }),
             ));
         }
-        if let Some((mine, theirs)) = &conflict.texts {
-            form = form.child(div().pt(theme::S).child(compare(mine, theirs)));
-        }
         return form.into_any_element();
     }
     let value = |value: &DraftValue| match value {
@@ -1036,7 +1035,6 @@ pub(super) fn edit_form(
         };
     let picker_key = host.reader(root).picker_view().map(|view| view.key);
     let status_focus = host.jump(root).field(super::reader::Field::Status, cx);
-    let text_focus = host.jump(root).field(super::reader::Field::Text, cx);
     let mut rows: Vec<(&'static str, &'static str, &DraftValue, Option<String>)> = Vec::new();
     if let Some(creature) = &view.creature {
         rows.push(("creature", "Stat block", creature, None));
@@ -1074,7 +1072,13 @@ pub(super) fn edit_form(
                         )
                         .density(theme::Density::Read)
                         .hint(whole.clone())
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                        .on_click(super::reader::edit_in_obsidian(
+                            cx,
+                            host,
+                            campaign.id,
+                            id,
+                            url,
+                        )),
                     ),
                 ),
             );
@@ -1083,46 +1087,26 @@ pub(super) fn edit_form(
             form = form.child(super::reader::picker(root, host, item, index, true, cx));
         }
     }
-    form = form
-        .child(kit::field(
-            "Status",
-            None,
-            None,
-            div().w_full().track_focus(&status_focus).child(
-                kit::TextField::new(
-                    host.id(("world-draft-status", id.as_u128() as u64)),
-                    view.status.clone(),
-                )
-                .placeholder(crate::world::edit::STATUS_HINT)
-                .name("Status")
-                .on_change(on_words(cx, move |root, words| {
-                    host.reader(root).set_draft_status(id, words);
-                }))
-                // Escape leaves the field; the form stays open (and Lookup with it).
-                .on_escape(on_key(cx, |root, _, _, window, cx| {
-                    window.focus(&root.focus, cx);
-                })),
-            ),
-        ))
-        .child(kit::field(
-            "Text",
-            None,
-            None,
-            div().h(px(194.0)).track_focus(&text_focus).child(
-                kit::TextEditor::new(
-                    host.id(("world-draft-text", id.as_u128() as u64)),
-                    view.text.clone(),
-                )
-                .name("Text")
-                // The note's words in the reader's prose type.
-                .text_type(theme::Type::Prose)
-                .rows(8)
-                .fill()
-                .on_change(on_words(cx, move |root, words| {
-                    host.reader(root).set_draft_text(id, words);
-                })),
-            ),
-        ));
+    form = form.child(kit::field(
+        "Status",
+        None,
+        None,
+        div().w_full().track_focus(&status_focus).child(
+            kit::TextField::new(
+                host.id(("world-draft-status", id.as_u128() as u64)),
+                view.status.clone(),
+            )
+            .placeholder(crate::world::edit::STATUS_HINT)
+            .name("Status")
+            .on_change(on_words(cx, move |root, words| {
+                host.reader(root).set_draft_status(id, words);
+            }))
+            // Escape leaves the field; the form stays open (and Lookup with it).
+            .on_escape(on_key(cx, |root, _, _, window, cx| {
+                window.focus(&root.focus, cx);
+            })),
+        ),
+    ));
     // An open Log line of this note waits for the form (ruling Q-t): the row says so in its one
     // sentence, and Save and Cancel stay open, since either ends the wait.
     let mut state = DraftState::new(

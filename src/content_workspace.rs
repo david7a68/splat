@@ -451,6 +451,10 @@ impl ContentEdits {
     fn apply(&self, undo: bool) -> Result<(), String> {
         self.apply_checked(undo, || Ok(()))
     }
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+    )]
     fn apply_checked(
         &self,
         undo: bool,
@@ -507,6 +511,10 @@ pub struct ManifestWrite {
     after: String,
 }
 impl ManifestWrite {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+    )]
     pub fn restore_campaign(campaign: &Campaign, path: &str, text: &str) -> Result<Self, String> {
         write_note(&campaign.path, path, None, text)?;
         Ok(Self {
@@ -524,6 +532,10 @@ impl ManifestWrite {
         Self::write_as(module, &path, replace)
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+    )]
     pub fn write_as(module: &Module, expected_path: &str, replace: bool) -> Result<Self, String> {
         let catalogue = Catalogue::load(std::slice::from_ref(module), None)?;
         if !catalogue.manifest_problems.contains_key(&module.id) {
@@ -2143,6 +2155,10 @@ impl CampaignDocument {
         content::list_formats::write_references(&text, &entries)
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+    )]
     pub fn save(&mut self) -> Result<(), String> {
         let text = self.text_with(&self.selections)?;
         write_note(
@@ -2627,6 +2643,10 @@ impl CopyPlan {
         }
         result
     }
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+    )]
     fn save_one(&self) -> Result<Entry, String> {
         let path = note_path(&self.root, &self.relative)?;
         fs::create_dir_all(path.parent().ok_or("Missing destination folder")?)
@@ -3319,7 +3339,8 @@ mod tests {
         assert_eq!(loaded.selections, doc.selections);
         let bad = fs::read_to_string(temp.path().join("Broken.md")).unwrap();
         let fixed = note_text("Repaired", "item", None);
-        write_note(temp.path(), "Broken.md", Some(&bad), &fixed).unwrap();
+        crate::test_support::write_note_fixture(temp.path(), "Broken.md", Some(&bad), &fixed)
+            .unwrap();
         assert!(content::read_directory(temp.path()).unwrap().1.is_empty());
     }
     #[test]

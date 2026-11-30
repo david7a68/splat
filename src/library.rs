@@ -178,6 +178,9 @@ type BrokenLines = (
 
 #[derive(Default)]
 pub struct Library {
+    /// The app's one store of world texts (`world::texts`), which the frame logic hands over:
+    /// `Make NPC` writes its new note through it.
+    pub world_texts: Option<crate::world::texts::Texts>,
     /// The draft as last parsed, with its path. The editor needs the parse on every frame,
     /// and parsing a long note each time took most of the frame.
     draft_parse: Option<(String, crate::design::text_draft::DraftKey, ParsedDraft)>,
@@ -1007,6 +1010,10 @@ impl Library {
     /// The copy of a campaign entry that the package entry `note` links to (`source`) into the
     /// package, and the link moved to the copy: one result per copy, with Undo, the newest kept
     /// result. The package's folder, which changed; `None` when `note` is not a package's.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a Library note, not a world note"
+    )]
     fn copy_dependency(
         kept: &mut LibraryKept,
         note: &Note,
@@ -1057,6 +1064,10 @@ impl Library {
         Ok(Some(package.path.clone()))
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a Library note, not a world note"
+    )]
     fn give_new_identity(&mut self) -> Result<(), String> {
         let index = self.selected.ok_or("Open the copy first.")?;
         let note = &self.loaded.as_ref().unwrap().notes[index];
@@ -1089,6 +1100,10 @@ impl Library {
         Ok(())
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a Library note, not a world note"
+    )]
     fn undo_new_identity(&mut self) -> Result<(), String> {
         let undo = self.kept.identity().ok_or("Nothing to undo.")?;
         write_note(&undo.root, &undo.path, Some(&undo.after), &undo.before)?;
@@ -1977,6 +1992,10 @@ impl Library {
         self.error = None;
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a Library note, not a world note"
+    )]
     fn save_selected(&mut self, file_gone: bool) {
         let Some(i) = self.selected else {
             return;
@@ -3451,7 +3470,7 @@ mod tests {
         );
         fs::write(&original, &text).unwrap();
         fs::write(&copy, &text).unwrap();
-        write_note(
+        crate::test_support::write_note_fixture(
             temp.path(),
             "Wolf.md",
             Some(&text),
@@ -4711,22 +4730,28 @@ mod tests {
         assert_eq!(local_module(&root).unwrap().id, m.id);
         assert!(create_module(&root, "Overwrite", "other").is_err());
         let text = note_text("Goblin", "creature", None);
-        let entry = write_note(&root, "Goblin.md", None, &text).unwrap();
-        assert!(write_note(&root, "Goblin.md", None, &text).is_err());
+        let entry =
+            crate::test_support::write_note_fixture(&root, "Goblin.md", None, &text).unwrap();
+        assert!(crate::test_support::write_note_fixture(&root, "Goblin.md", None, &text).is_err());
         let edited = format!("{text}New description\n");
         assert_eq!(
-            write_note(&root, "Goblin.md", Some(&text), &edited)
+            crate::test_support::write_note_fixture(&root, "Goblin.md", Some(&text), &edited)
                 .unwrap()
                 .id,
             entry.id
         );
         fs::write(root.join("Goblin.md"), "external edit").unwrap();
-        assert!(write_note(&root, "Goblin.md", Some(&edited), &text).is_err());
+        assert!(
+            crate::test_support::write_note_fixture(&root, "Goblin.md", Some(&edited), &text)
+                .is_err()
+        );
         assert_eq!(
             fs::read_to_string(root.join("Goblin.md")).unwrap(),
             "external edit"
         );
-        assert!(write_note(&root, "../escape.md", None, &text).is_err());
+        assert!(
+            crate::test_support::write_note_fixture(&root, "../escape.md", None, &text).is_err()
+        );
     }
     #[test]
     fn undo_discard_is_offered_only_to_the_note_it_came_from() {

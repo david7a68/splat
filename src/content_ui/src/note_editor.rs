@@ -232,7 +232,14 @@ pub enum BlockKind {
     /// An HTML block or a comment.
     Html,
     Rule,
+    /// A block the caller manages (`Managed`): one segment, drawn as one line.
+    Managed,
 }
+
+/// Which top-level blocks the caller manages: given a block quote's or an HTML block's source,
+/// the words that name it (`Splat data`), or `None` for an ordinary block. A managed block is one
+/// segment, so the caret opens it whole, and the Reader draws it as one muted line.
+pub type Managed = fn(&str) -> Option<String>;
 
 /// One segment: `text` is its bytes; the newline after them (when another segment follows)
 /// separates it from the next and is in no segment's text.
@@ -284,7 +291,7 @@ struct Split {
     verbatim: Vec<Range<usize>>,
 }
 
-fn split(source: &str) -> Split {
+fn split(source: &str, managed: Option<Managed>) -> Split {
     #[cfg(any(test, feature = "test-support"))]
     SPLITS.with(|splits| splits.set(splits.get() + 1));
     // Each leaf block's first byte and kind; the leaf blocks' ranges, which hold every line in
@@ -295,7 +302,30 @@ fn split(source: &str) -> Split {
     let mut quotes: Vec<Range<usize>> = Vec::new();
     let mut tasks = Vec::new();
     let mut verbatim = Vec::new();
+    // A managed block's end: the events inside it start no segment.
+    let mut skip_to = 0;
+    // How deep in block quotes the event is: only a top-level block can be managed.
+    let mut depth = 0_usize;
     for (event, range) in Parser::new_ext(source, READER_OPTIONS).into_offset_iter() {
+        if range.start < skip_to {
+            continue;
+        }
+        let top = depth == 0;
+        match event {
+            Event::Start(Tag::BlockQuote(_)) => depth += 1,
+            Event::End(pulldown_cmark::TagEnd::BlockQuote(_)) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if top
+            && matches!(event, Event::Start(Tag::BlockQuote(_) | Tag::HtmlBlock))
+            && managed.is_some_and(|managed| managed(&source[range.clone()]).is_some())
+        {
+            holders.push(range.clone());
+            leaves.push((range.start, BlockKind::Managed));
+            skip_to = range.end;
+            depth = 0;
+            continue;
+        }
         let kind = match event {
             Event::InlineHtml(_) => {
                 verbatim.push(range);
@@ -329,7 +359,8 @@ fn split(source: &str) -> Split {
             | BlockKind::Heading(_) => holders.push(range.clone()),
             // An item is no leaf (a tight item's lines are its own, and hold no blank line); a
             // rule is one line that is never blank; a blank run is not a parsed block.
-            BlockKind::Item | BlockKind::Rule | BlockKind::Blank => {}
+            // A managed block was taken whole above.
+            BlockKind::Item | BlockKind::Rule | BlockKind::Blank | BlockKind::Managed => {}
         }
         leaves.push((range.start, kind));
     }
@@ -437,7 +468,12 @@ fn split(source: &str) -> Split {
 /// the last segment that starts at or before it. Each starts at a line start; the segments'
 /// texts joined by `\n` give the source again. An empty source is one empty segment.
 pub fn segments(source: &str) -> Vec<Segment> {
-    split(source).segments
+    split(source, None).segments
+}
+
+/// `segments`, with the blocks the caller manages each one segment (`Managed`).
+pub fn segments_with(source: &str, managed: Option<Managed>) -> Vec<Segment> {
+    split(source, managed).segments
 }
 
 fn heading_level(level: HeadingLevel) -> u8 {
@@ -666,6 +702,8 @@ pub struct NoteModel {
     /// What came since the last edit: the next edit is a step of its own after a move or other
     /// words (`Joining`).
     since: Since,
+    /// The blocks the caller manages (`Managed`), each one segment.
+    managed: Option<Managed>,
 }
 
 /// What came since a view's last edit (`NoteModel::since`).
@@ -688,7 +726,7 @@ impl NoteModel {
         };
         let Split {
             segments, tasks, ..
-        } = split(&source);
+        } = split(&source, None);
         Self {
             source,
             segments,
@@ -698,6 +736,7 @@ impl NoteModel {
             revision: Revision::default(),
             last_change: None,
             since: Since::Edit,
+            managed: None,
         }
     }
 
@@ -775,11 +814,31 @@ impl NoteModel {
         debug_assert!(!self.source.contains('\r'), "the model’s words hold no \\r");
         let Split {
             segments, tasks, ..
-        } = split(&self.source);
+        } = split(&self.source, self.managed);
         self.segments = segments;
         self.tasks = tasks;
         self.find_part();
         self.revision.0 += 1;
+    }
+
+    /// The blocks the caller manages (`Managed`). A change splits the words again; the
+    /// selection stays, and the seat becomes the segments it touches.
+    pub fn set_managed(&mut self, managed: Option<Managed>) {
+        let same = match (self.managed, managed) {
+            (Some(was), Some(now)) => std::ptr::fn_addr_eq(was, now),
+            (was, now) => was.is_none() && now.is_none(),
+        };
+        if same {
+            return;
+        }
+        self.managed = managed;
+        self.resplit();
+        if let Mode::Open { selection, .. } = self.mode {
+            self.mode = Mode::Open {
+                selection,
+                seat: derived(&self.segments, selection),
+            };
+        }
     }
 
     pub fn revision(&self) -> Revision {

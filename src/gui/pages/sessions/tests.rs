@@ -2023,7 +2023,18 @@ fn review_panel_after_group_rename() {
             file.ends_with(&incoming) && !unsaved,
             "a load writes nothing and asks for no save"
         );
-        std::fs::write(&path, file.replacen("---\n", "---\ncolor: green\n", 1)).unwrap();
+        // A property of its own each pass: a second `color` key would be properties that do not
+        // parse, which Splat never writes over.
+        let property = if tail.is_empty() {
+            "color: green"
+        } else {
+            "mood: calm"
+        };
+        std::fs::write(
+            &path,
+            file.replacen("---\n", &format!("---\n{property}\n"), 1),
+        )
+        .unwrap();
         shell.update(|root, _, cx| {
             root.app.sessions.check_disk_now();
             cx.notify();

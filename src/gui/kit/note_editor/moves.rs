@@ -188,6 +188,9 @@ pub struct NoteState {
     on_edit: Option<OnEdit>,
     /// Ctrl+Z and Ctrl+Y go to the draft here (`NoteEditor::on_step`).
     on_step: Option<OnStep>,
+    /// The step this view just asked for, until it follows it: only the asking view takes a
+    /// step's selection (`history::path`).
+    asked: Option<BodyRevision>,
     /// A flush waits for the end of the event (`defer_flush`).
     flush_waits: bool,
     /// The mouse on the note: a held press, or the record a second press acts on.
@@ -204,7 +207,10 @@ pub struct NoteState {
     painted: Option<Stamped<Painted>>,
     /// The drawn blocks' byte of the note at a point (`Markdown::source_probe`).
     probe: SourceProbe,
+    /// The column the note scrolls in: its own, or the caller's (`NoteEditor::scroll_in`).
     scroll: ScrollHandle,
+    /// The blocks the caller manages, as the model last took them (`NoteEditor::managed`).
+    managed: Option<splat_content_ui::note_editor::Managed>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -247,6 +253,7 @@ impl NoteState {
             cache: None,
             on_edit: None,
             on_step: None,
+            asked: None,
             flush_waits: false,
             pointer: Pointer::Idle,
             goal: None,
@@ -255,6 +262,7 @@ impl NoteState {
             painted: None,
             probe: SourceProbe::default(),
             scroll: ScrollHandle::new(),
+            managed: None,
             _subscriptions: subscriptions,
         }
     }
@@ -338,15 +346,36 @@ impl NoteState {
     pub(super) fn frame(
         &mut self,
         snapshot: &Snapshot,
-        links: Links,
-        (on_edit, on_step, on_move): (Option<OnEdit>, Option<OnStep>, Option<OnMove>),
+        given: super::Given,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Frame {
+        let super::Given {
+            links,
+            on_edit,
+            on_step,
+            on_move,
+            scroll,
+            managed,
+        } = given;
         self.on_edit = on_edit;
         self.on_step = on_step;
         self.note.on_move = on_move;
         self.links = links;
+        if let Some(scroll) = scroll {
+            self.scroll = scroll;
+        }
+        // The caller's managed blocks are segments of the model: a change splits it again, as
+        // a program write (the DM's selection stays).
+        let same = match (self.managed, managed) {
+            (Some(was), Some(now)) => std::ptr::fn_addr_eq(was, now),
+            (was, now) => was.is_none() && now.is_none(),
+        };
+        if !same {
+            self.managed = managed;
+            self.note
+                .program(window, cx, |model| model.set_managed(managed));
+        }
         self.follow(snapshot, window, cx);
         // The drawn blocks this frame lays out are those of these words, this seat, this
         // selection and this window.
@@ -464,7 +493,10 @@ impl NoteState {
             self.defer_flush(window, cx);
             return;
         }
-        let path = self.cache.and_then(|cache| history::path(now, cache));
+        let asked = self.asked.take();
+        let path = self
+            .cache
+            .and_then(|cache| history::path(now, cache, asked));
         // Words taken whole (a load, or a view too far behind) while the input method holds
         // marked text would move the composition off the words it was made in: wait. Its commit
         // is the DM's edit, which the draft carries to the words now (never dropped), and the
@@ -725,6 +757,8 @@ impl NoteState {
                 self.flush(window, cx);
                 let now = self.on_step.clone().and_then(|step| step(back, window, cx));
                 if let Some(now) = now {
+                    // This view asked: it shows the step's selection (`history::path`).
+                    self.asked = Some(now.revision);
                     self.follow(&now, window, cx);
                 }
                 true

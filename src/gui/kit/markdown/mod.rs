@@ -97,6 +97,8 @@ pub struct Markdown {
     probe: Option<SourceProbe>,
     jump: Option<ScrollHandle>,
     entry: Option<SharedString>,
+    /// The blocks the caller manages (`managed`).
+    managed: Option<splat_content_ui::note_editor::Managed>,
 }
 
 struct Hole {
@@ -189,7 +191,8 @@ fn block_rows(block: &Block) -> BlockRows {
     match block {
         Block::Gap(_) | Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) => BlockRows::None,
         Block::Blank | Block::Hidden { .. } | Block::Rule => BlockRows::SourceLines,
-        Block::Figures(..) => BlockRows::OneRow,
+        // A managed block is drawn as one line, however many lines its source has.
+        Block::Figures(..) | Block::Managed(_) => BlockRows::OneRow,
         Block::Paragraph(_) => BlockRows::Words,
         Block::Table(_) | Block::Fields(_) => BlockRows::TableRows,
     }
@@ -221,6 +224,7 @@ impl Markdown {
             hole: None,
             start: 0,
             written: false,
+            managed: None,
             probe: None,
             jump: None,
             entry: None,
@@ -338,6 +342,14 @@ impl Markdown {
         self
     }
 
+    /// The blocks the caller manages (a world entry's Splat data): in written spacing each is
+    /// one muted `Small` line, `⋯` and its name, whatever its length. Opening it in the note
+    /// editor shows its source, so it is the one block whose opening moves the blocks below.
+    pub fn managed(mut self, managed: splat_content_ui::note_editor::Managed) -> Self {
+        self.managed = Some(managed);
+        self
+    }
+
     /// A press on a list item's task box reports the source byte of its `[` and does nothing else.
     pub fn on_task_press(
         mut self,
@@ -449,6 +461,9 @@ impl RenderOnce for Markdown {
             if track_source {
                 self.written.hash(&mut hasher);
             }
+            self.managed
+                .map(|managed| managed as *const () as usize)
+                .hash(&mut hasher);
             self.entries.hash(&mut hasher);
             self.document.hash(&mut hasher);
             index
@@ -469,6 +484,7 @@ impl RenderOnce for Markdown {
                     index: index.as_deref(),
                     from: self.document,
                     art: &art,
+                    managed: self.managed,
                     source: match (self.written, track_source) {
                         (true, _) => parse::Source::Written,
                         (false, true) => parse::Source::Tracked,
@@ -622,6 +638,23 @@ impl RenderOnce for Markdown {
                     });
                     Some(draw.source_block(at, block, body.into_any_element()))
                 }
+                Block::Managed(name) if !hidden => Some(
+                    draw.source_block(
+                        at,
+                        block,
+                        div()
+                            .w_full()
+                            .h(Type::Prose.line())
+                            .flex()
+                            .items_center()
+                            .child(super::text(
+                                Type::Small,
+                                colors().muted,
+                                format!("{} {name}", parse::COMMENT_MARK),
+                            ))
+                            .into_any_element(),
+                    ),
+                ),
                 Block::Rule if self.written && !hidden => Some(
                     draw.source_block(
                         at,
@@ -818,7 +851,10 @@ impl RenderOnce for Markdown {
 /// Tests: where each block of a written document starts in its source, and whether it is a
 /// blank run (quote marks, which claim no lines, left out).
 #[cfg(test)]
-pub(crate) fn written_starts(source: &str) -> Vec<(usize, bool)> {
+pub(crate) fn written_starts(
+    source: &str,
+    managed: Option<splat_content_ui::note_editor::Managed>,
+) -> Vec<(usize, bool)> {
     let art = |_: &str| None;
     let prepared = parse::prepare(
         source,
@@ -828,6 +864,7 @@ pub(crate) fn written_starts(source: &str) -> Vec<(usize, bool)> {
             from: None,
             source: parse::Source::Written,
             art: &art,
+            managed,
         },
     );
     prepared

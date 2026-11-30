@@ -767,7 +767,7 @@ fn run_add_creature() {
             ),
         ] {
             let text = splat::content::formats::fixture(&relative, &fields, "").unwrap();
-            crate::library::write_note(&campaign.path, &relative, None, &text).unwrap();
+            crate::test_support::write_note_fixture(&campaign.path, &relative, None, &text).unwrap();
         }
     });
     arrivals_made_up(&mut shell);
@@ -1391,7 +1391,7 @@ fn npc_in_encounter() {
         )
         .unwrap();
         std::fs::create_dir_all(campaign.path.join("NPCs")).unwrap();
-        crate::library::write_note(&campaign.path, "NPCs/Rook Ambry.md", None, &text).unwrap();
+        crate::test_support::write_note_fixture(&campaign.path, "NPCs/Rook Ambry.md", None, &text).unwrap();
         let modules = root.app.campaigns.modules().to_vec();
         root.app.encounters.refresh_now(&campaign, &modules);
     });

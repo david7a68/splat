@@ -170,11 +170,12 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         return;
     };
     let page = &mut root.app.world_page;
+    let texts = page.reader.texts().clone();
     match page.pane(&index) {
         crate::world::page::Pane::Repair
             if page
                 .repair_mut()
-                .is_some_and(|repair| repair.press_save(&campaign)) =>
+                .is_some_and(|repair| repair.press_save(&texts, &campaign)) =>
         {
             page.repair_saved(&campaign);
         }

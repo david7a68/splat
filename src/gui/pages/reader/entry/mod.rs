@@ -129,6 +129,8 @@ pub struct EntryView {
     on_note: Option<OnNote>,
     jump: Option<ScrollHandle>,
     wide: bool,
+    /// The caller's element in place of the drawn sections (`text`).
+    text: Option<AnyElement>,
 }
 
 impl EntryView {
@@ -157,6 +159,7 @@ impl EntryView {
             on_note: None,
             jump: None,
             wide: false,
+            text: None,
         }
     }
 
@@ -178,6 +181,14 @@ impl EntryView {
     /// under them where they differ. The saved entry stays unchanged.
     pub fn run(mut self, values: RunValues) -> Self {
         self.values = Some(values);
+        self
+    }
+
+    /// The caller's element in place of the entry's drawn sections (a world entry the DM can
+    /// edit: its text editor). The line warnings above it and the related entries and closed
+    /// end sections after it stay the view's.
+    pub fn text(mut self, text: impl IntoElement) -> Self {
+        self.text = Some(text.into_any_element());
         self
     }
 
@@ -505,17 +516,26 @@ impl EntryView {
             .collect();
         let styled =
             entry.filter(|entry| reading.is_none() && creature::supports(entry, &sections));
-        content(
-            &mut out,
-            entry,
-            reading.as_ref(),
-            &sections,
-            styled,
-            self.source.builtin,
-            links,
-            self.values.as_ref(),
-            lead_gap,
-        );
+        match self.text {
+            Some(text) => {
+                // The caller's text takes the place of the sections, after the same gap.
+                if lead_gap {
+                    out.push(kit::gap(L));
+                }
+                out.push(text);
+            }
+            None => content(
+                &mut out,
+                entry,
+                reading.as_ref(),
+                &sections,
+                styled,
+                self.source.builtin,
+                links,
+                self.values.as_ref(),
+                lead_gap,
+            ),
+        }
         if let Some(related) = self.related {
             out.push(related);
         }

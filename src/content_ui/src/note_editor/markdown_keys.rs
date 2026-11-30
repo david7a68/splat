@@ -60,7 +60,7 @@ struct Blocks {
 
 impl Blocks {
     fn of(words: &str) -> Self {
-        let split = split(words);
+        let split = split(words, None);
         Self {
             segments: split.segments,
             verbatim: split.verbatim,
@@ -400,7 +400,7 @@ fn toggle_marks(
         BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item => true,
         BlockKind::Blank => selection.is_empty(),
         BlockKind::Rule => stars,
-        BlockKind::Table | BlockKind::Code | BlockKind::Html => false,
+        BlockKind::Table | BlockKind::Code | BlockKind::Html | BlockKind::Managed => false,
     };
     if !allowed || selection.end > segment.text.end || blocks.verbatim(&selection) {
         return None;

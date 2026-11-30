@@ -943,9 +943,11 @@ fn finding_a_package_rejects_another_packages_folder() {
     fs::create_dir(&expected).unwrap();
     fs::create_dir(&other).unwrap();
     let text = crate::library::note_text("Ashen Marches", "package", Some("ashen"));
-    let entry = write_note(&expected, "Package.md", None, &text).unwrap();
+    let entry =
+        splat_content_ui::test_support::write_note_fixture(&expected, "Package.md", None, &text)
+            .unwrap();
     let text = crate::library::note_text("Other package", "package", Some("other"));
-    write_note(&other, "Package.md", None, &text).unwrap();
+    splat_content_ui::test_support::write_note_fixture(&other, "Package.md", None, &text).unwrap();
     let reference = EntryRef::id(entry.id);
     assert_eq!(
         find_package_folder(&reference, Some("Ashen Marches"), &expected)

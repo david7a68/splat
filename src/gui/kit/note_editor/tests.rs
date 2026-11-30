@@ -7,7 +7,7 @@ use crate::gui::kit::{EditorHandle, TextEditor};
 use crate::gui::theme::Type;
 use gpui::{Focusable as _, IntoElement, ParentElement, Styled, div, px};
 use splat_content_ui::note_editor::history::{Snapshot, Versions};
-use splat_content_ui::note_editor::{BlockKind, segments};
+use splat_content_ui::note_editor::{BlockKind, segments, segments_with};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -87,6 +87,20 @@ thread_local! {
     static NOTE_WIDTH: Cell<f32> = const { Cell::new(520.0) };
     /// The plain editor's width in `show`: `match_plain_wrap` sets it so that both wrap alike.
     static PLAIN_WIDTH: Cell<f32> = const { Cell::new(520.0) };
+    /// The blocks the note editor in `show` manages (`NoteEditor::managed`).
+    static MANAGED: Cell<Option<splat_content_ui::note_editor::Managed>> = const { Cell::new(None) };
+}
+
+/// The managed blocks of the checks: a Splat data call-out and a Splat comment.
+fn managed(block: &str) -> Option<String> {
+    block
+        .starts_with("> [!note]- Splat data")
+        .then(|| "Splat data".to_owned())
+        .or_else(|| {
+            block
+                .starts_with("<!-- splat:")
+                .then(|| "Splat rolls".to_owned())
+        })
 }
 
 /// A note with no markup: paragraphs, short and long rows, blank runs, a paragraph that wraps,
@@ -258,32 +272,38 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                 .gap(px(16.0))
                 .child(
                     div().w(px(NOTE_WIDTH.with(Cell::get))).h(px(560.0)).child(
-                        NoteEditor::new("note-editor", snapshot)
-                            .handle(&note)
-                            .name("Note editor")
-                            .fill()
-                            .on_edit(move |edit, base, _, _| {
-                                let mut draft = edits.borrow_mut();
-                                let TestDraft { words, versions } = &mut *draft;
-                                let applied = Some(versions.edit(words, base, edit));
-                                counted.set(counted.get() + 1);
-                                words.clone_into(&mut edited_words.borrow_mut());
-                                Some(EditAnswer {
-                                    applied,
-                                    now: draft.snapshot(),
-                                })
+                        {
+                            let editor = NoteEditor::new("note-editor", snapshot);
+                            match MANAGED.with(Cell::get) {
+                                Some(managed) => editor.managed(managed),
+                                None => editor,
+                            }
+                        }
+                        .handle(&note)
+                        .name("Note editor")
+                        .fill()
+                        .on_edit(move |edit, base, _, _| {
+                            let mut draft = edits.borrow_mut();
+                            let TestDraft { words, versions } = &mut *draft;
+                            let applied = Some(versions.edit(words, base, edit));
+                            counted.set(counted.get() + 1);
+                            words.clone_into(&mut edited_words.borrow_mut());
+                            Some(EditAnswer {
+                                applied,
+                                now: draft.snapshot(),
                             })
-                            .on_step(move |back, _, _| {
-                                let mut draft = steps.borrow_mut();
-                                let TestDraft { words, versions } = &mut *draft;
-                                let stepped = if back {
-                                    versions.undo(words)
-                                } else {
-                                    versions.redo(words)
-                                };
-                                words.clone_into(&mut stepped_words.borrow_mut());
-                                stepped.map(|_| draft.snapshot())
-                            }),
+                        })
+                        .on_step(move |back, _, _| {
+                            let mut draft = steps.borrow_mut();
+                            let TestDraft { words, versions } = &mut *draft;
+                            let stepped = if back {
+                                versions.undo(words)
+                            } else {
+                                versions.redo(words)
+                            };
+                            words.clone_into(&mut stepped_words.borrow_mut());
+                            stepped.map(|_| draft.snapshot())
+                        }),
                     ),
                 )
                 .child(
@@ -824,6 +844,37 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
         words.replacen("Raven", "Ravens", 1),
         "Undo in the roll field left the note as it was"
     );
+    // A block the caller manages is one muted line, `⋯` and its name, whatever its length,
+    // and the caret opens it whole.
+    MANAGED.with(|kept| kept.set(Some(managed)));
+    let words = "Before.\n\n> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14\n\nAfter the data.\n";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 0..0, false);
+    let texts = shell.texts();
+    let line = |mark: &str| {
+        texts
+            .iter()
+            .find(|(drawn, _)| drawn.contains(mark))
+            .map(|(_, bounds)| f32::from(bounds.top()))
+    };
+    let (Some(data), Some(after)) = (line("\u{22ef} Splat data"), line("After the data.")) else {
+        panic!("the managed line and the next block are drawn: {texts:?}");
+    };
+    assert!(
+        !texts.iter().any(|(drawn, _)| drawn.contains("hp: 12")),
+        "the managed block's own words are not drawn"
+    );
+    assert!(
+        after - data <= f32::from(Type::Prose.line()) * 2.0 + 1.0,
+        "one line, and the blank line after it: {data} then {after}"
+    );
+    let inside = words.find("hp: 12").unwrap();
+    pair.reset(&mut shell, Which::Note, words, inside..inside, false);
+    let note = pair.note.clone();
+    let seat = shell.update(move |_, _, cx| note.model(cx, |model| model.seat().unwrap().range()));
+    let block = words.find("> [!note]").unwrap()..words.find("\n\nAfter").unwrap();
+    assert_eq!(seat, block, "the caret opens the managed block whole");
+    MANAGED.with(|kept| kept.set(None));
 }
 
 /// Where the Reader drew words that hold `words`.
@@ -3535,14 +3586,25 @@ fn opening_a_block_moves_nothing_else() {
 #[test]
 fn segments_and_reader_blocks_start_on_the_same_lines() {
     let mut shell = Shell::new("gpui-note-editor-truth", Seed::Campaign);
-    for form in forms()
+    // The fixture's forms, a quote note's, the quote cases, and a note with managed blocks: one
+    // segment and one drawn block each.
+    let with_managed = format!(
+        "{NOTE}\n> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14\n\n<!-- splat:rolls d20 -->\nlast\n"
+    );
+    let cases = forms()
         .into_iter()
         .chain(forms_of(QUOTE_NOTE))
         .chain(QUOTE_CASES.map(str::to_owned))
-    {
+        .map(|form| (form, None))
+        .chain([(
+            with_managed,
+            Some(managed as splat_content_ui::note_editor::Managed),
+        )]);
+    for (form, managed) in cases {
         let form2 = form.clone();
-        let starts = shell.update(move |_, _, _| crate::gui::kit::markdown::written_starts(&form2));
-        let segments = segments(&form);
+        let starts =
+            shell.update(move |_, _, _| crate::gui::kit::markdown::written_starts(&form2, managed));
+        let segments = segments_with(&form, managed);
         let segment_at = |at: usize| {
             segments
                 .iter()
@@ -3623,7 +3685,7 @@ fn typing_cost_report() {
                 let note = note.clone();
                 let took = shell.update(move |_, _, _| {
                     let start = Instant::now();
-                    let _ = crate::gui::kit::markdown::written_starts(&note);
+                    let _ = crate::gui::kit::markdown::written_starts(&note, None);
                     start.elapsed()
                 });
                 best = best.min(took);

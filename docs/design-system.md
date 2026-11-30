@@ -247,7 +247,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor (one `Scan` control high). Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a menu at a character (the note's `/` menu) |
-| Note editor | `NoteEditor::new(id, NoteSnapshot).handle(&NoteHandle).name(..).fill().on_note_link(f).document(id).on_edit(f).on_step(f)` | A note as one document (the session note): every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. The caller's draft owns the words, their revision and their one typing history (`NoteBody`); the editor keeps a copy at a revision and follows the draft's `NoteSnapshot` by its logged changes. `on_edit` takes each of the DM's edits to the draft and answers in the same call; `on_step` is Ctrl+Z and Ctrl+Y on the draft's history. A `NoteRead` gives the words shown, the selection and the draft revision they are of; a place kept past one event is the draft's (`Place`). Templates and other source keep `TextEditor::markdown_source`. See [Notes and templates](#notes-and-templates) |
+| Note editor | `NoteEditor::new(id, NoteSnapshot).handle(&NoteHandle).name(..).fill().on_note_link(f).document(id).on_edit(f).on_step(f)`, `.scroll_in(&ScrollHandle)`, `.entry(name)`, `.managed(fn)` | A note as one document (the session note): every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. The caller's draft owns the words, their revision and their one typing history (`NoteBody`); the editor keeps a copy at a revision and follows the draft's `NoteSnapshot` by its logged changes. `on_edit` takes each of the DM's edits to the draft and answers in the same call; `on_step` is Ctrl+Z and Ctrl+Y on the draft's history. A `NoteRead` gives the words shown, the selection and the draft revision they are of; a place kept past one event is the draft's (`Place`). Templates and other source keep `TextEditor::markdown_source`. See [Notes and templates](#notes-and-templates) `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard; the caret comes into the pane's view and PageUp and PageDown scroll the pane. `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment, which the caret opens whole, drawn as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, in bytes of the words it shows: `.read(cx)` (a `NoteRead`: words and selection from one revision of the model, with the draft revision they are of and where they start in the note), `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.select_with_direction(range, reversed, window, cx)`, `.follow(&NoteSnapshot, window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)`, `.focus(window, cx)`, `.focused(window, cx)` | A note editor's state that the page keeps, one per note and place. A new handle is at rest: nothing is open and the whole note is drawn. Every read comes from the model, never from the text area; `follow` is the catch-up the editor makes when it is drawn with that snapshot, made now. The page writes words only to its draft; an edit the editor finds during a handle call goes to the draft at the end of the event |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().headings(draft, disk)` | A draft beside its changed file (`design::grouped_draft_comparison`): the count and heading, `Next difference`, aligned rows with the changed ones marked and a missing line hatched. See [Keeping a draft](#keeping-a-draft) |
 | Reveal (`reveal`) | `reveal::revealed(element, &ScrollHandle, Option<Align::{Least, Top}>)`, `reveal::reveal(&handle, align)` | Bring a row into view, for one frame, in a column that the page scrolls (`scroll_column_with`): a plan row after an add, a check's result after a roll. See [Motion and scrolling](#motion-and-scrolling) |
@@ -1913,11 +1913,10 @@ campaign change, and the campaign switch's guard and the close warning count the
 or dismisses it. While the entry's edit form is open, here or in the other reader, the field waits with its words
 and takes no room. One cause is said once (ruling Q-t): with the form in this reader, its save row says it in its one
 sentence, `Save or discard to add a Log line or switch campaign.` (`Cancel to add a Log line.` with no changes); with the
-form in the other reader, this pane's footer says `Save or discard your edit to add a Log line.`. The form never moves. A package's entry has no `Add to Log`. Edit replaces the rows and
-the text with one form. Read and Edit show Stat block, Place, Part of, then Status, so a value keeps its place when the DM
-presses Edit; conflict lines after Overwrite use the same order. Text follows in the reader's prose type,
-without the title line. The Text field ends at the same `FORM_WIDTH` edge as Status. One frame holds
-the editor and its scrollbar, so scrolling does not shorten the field. Stat block, In and Part of share one Change
+form in the other reader, this pane's footer says `Save or discard your edit to add a Log line.`. The form never moves. A package's entry has no `Add to Log`. Edit replaces the value
+rows with one form; the entry's text stays below it. Read and Edit show Stat block, Place, Part of, then Status, so a value keeps its place when the DM
+presses Edit; conflict lines after Overwrite use the same order. The form has no Text field: the text is written where it
+is read (below). Stat block, In and Part of share one Change
 column, an `L` gap after the widest of their values, which wrap within it. The shared save row
 keeps the state at the left, then quiet `Cancel` while the form has no changes or quiet `Discard` while it
 has changes, and Save changes at that right edge. Save changes is primary unless a live run owns Next turn;
@@ -1969,6 +1968,50 @@ Task marks at the start of a list item show an empty box for `[ ]` and a checked
 A note row has selected fill only while its reader is open. Open questions, Things to check, creation and repair
 keep the remembered note without selected fill. Open questions answers "which questions are open?": each question is
 `Body` first and opens its note at its heading; `In <note>` follows in `Small`. Dates outside events use the same form.
+A world entry the DM can edit (`world::edit::editable`: the campaign's own entry, not a second copy) shows its text
+as one document where it is read, in World's reader and in Lookup's (`NoteEditor` with `scroll_in`, `world::texts`):
+the Reader's written spacing always, so the note keeps its shape when the caret enters; the block with the caret as
+Markdown in its place; `##` headings as the Reader's written section headings. It shows the words after the
+properties and the title line (`edit::split_text`), and never writes those. The bytes alone cannot tell a typed
+first line `# <name>` from a title line made with the note, so a first line that is the note's name, after the
+properties, is the title line when the note is read again; blank lines at the start of the words are the head's. No
+byte is lost. A package or Library entry, a plain
+note, a second copy and a note that cannot be read keep the drawn reader. The note open in World and in Lookup is one
+text with two editors and one history: Ctrl+Z and Ctrl+Y in either step the note's one history, and the
+other editor follows the change and keeps its caret on the same words: only the editor that asked for the step
+takes the step's selection. The words are saved 2 seconds after the DM stops, and at most 30 seconds after the first
+word not saved, however the DM keeps typing (`FileDraft::deadline`), at Ctrl+S, on `Edit in Obsidian`, and when the DM leaves the note (another note, another
+page, Lookup closed); the search index reads them when the DM leaves the note, not at each save. Every World write to
+the note's file (a value, a Log line, a tick, a rename, the edit form's Save, an Undo) goes through
+`texts::Texts::write`: the unsaved words are saved first, as an ordinary save, and then the change is written over
+what that save wrote, so Splat never makes its own disk conflict. A failed save stops the change and says why.
+While the text is in conflict, no act writes the note: it refuses until the DM chooses. An act's Undo is made from
+what the guarded writer did (`note_draft::WriteUndo`, also the session note's): it looks at the file, never the
+draft, puts back exactly the bytes the act's write replaced, and refuses while the note has words not saved. Words
+typed before the act were saved before its write, so the bytes its Undo puts back hold them. When
+the file changed on disk under unsaved words, the text's place shows `<name> changed on disk. Your draft is safe
+until you choose.` with `Overwrite with my draft` (the draft's words, the file's properties kept; its result
+`Changes saved.` has its Undo) and `Reload and lose my draft` (`Undo reload` while the DM has not typed again), then
+the draft beside the file (`DraftComparison`, a fixed height that scrolls). Overwrite replaces only the bytes the
+comparison shows: when the file changed again since, nothing is written, the footer says `The file changed again.
+Nothing was written. Look at its words below, then choose.`, and the comparison shows the new bytes (the session
+note's Overwrite has the same guard, in the shared `note_draft::FileDraft`). Every write of a note's file goes through
+one guarded writer (`note_draft::write_guarded`): a read-only file keeps its bytes, and the text keeps its words with
+`This file is read only. Make it writable, then Save again.`. Every World write names its note and writes only while
+the file is that note: a file at the path that holds another note is not this one (`<file> now holds another note.
+Nothing was written.`), also for the edit form. A note that went comes back, at its path or another, and its waiting
+words save again. Escape leaves the text (Lookup stays open). A moved note keeps its words. Words whose note is gone or cannot be read wait in the footer of the reader where
+the DM wrote them, whatever note is open: `The note for your unsaved text of <name> is gone from its folder. It was
+deleted or moved out of the campaign.` or `Your unsaved text of <name> waits: its note changed on disk and cannot be
+written now. Copy the text, or repair the note.`, with `Copy draft text` and `Discard draft`; `<name> draft discarded.`
+has `Undo discard of <name>`, which puts the draft back whole, its words with the bytes they were based on: when
+the note's file came back with other bytes, the DM gets the conflict choice above. A second copy of the note offers no
+editor; words typed before it are saved to the file
+Splat read while it still holds the bytes Splat read. The close and campaign-switch guards count unsaved text, once.
+A line ending is not a word: the text is read with `\n` endings (`\r\n` and a lone `\r` too), and a note whose text
+the DM changes is saved with `\n` endings throughout, head and text; a note the DM only reads, or changes only by a
+value, keeps its bytes. The conflict view compares the texts as read.
+
 Each question has a box before its words, the theme's checkbox with a 24 px target and an `S` gap, named
 `Open: <words>`. A tick writes `[x]` into that line of its note at once, through the World's write path, only while
 the line is as it was read; otherwise it writes nothing and the pane's footer says `This question changed in <note>.
@@ -2882,6 +2925,11 @@ no byte. A read never counts as unchanged: the file must hold what Splat wrote. 
 the file's exact bytes from before the act (its line endings too) while no act came after it; after
 another act it takes out exactly the bytes its own write added, as its record says (a lead it left
 before a following block becomes that block's act's), and nothing the DM typed.
+Every write of the note's file goes through the one guarded writer, and the Undo of a saved act is made from
+what that writer did (`note_draft::WriteUndo`). A block the caller manages (`Markdown::managed`: a world
+entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small` line, `⋯` and its name
+(`⋯ Splat data`), whatever its length; the caret opens it whole as source. It is the one block whose opening
+moves the blocks below it.
 
 - The keys move through the note as through one text: Left, Right, Up, Down, the word keys, Backspace and
   Delete cross from one block into the next, and their Shift forms extend the selection across blocks. Home

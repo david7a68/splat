@@ -1,16 +1,15 @@
 //! Edit, for the DM's own world entries: one form for the status, the stat block, the place and
-//! the text. Save writes them together, with one Undo. Lookup and World show the same form.
+//! the groups. Save writes them together, with one Undo. Lookup and World show the same form.
+//! The entry's text is not the form's: the DM writes it where it is read (`texts`).
 #![warn(deprecated)] // Its old message functions are gone; the parent file still allows them.
 use super::{
     Change, ChangeKind, Go, Nav, Reader, link_name, reference, status, stored_link, world_field,
 };
-use crate::design::text_draft::{KeptCompare, TextDraft};
 use crate::{
     design::{
         self,
         outcome::{Choice, Done, FaultMessage, Lost, MessageChoice, Messages, PaneFrame, Verb},
     },
-    library::write_note,
     lookup::{ContentIndex, Item},
     persistence::Campaign,
     session_notes as sessions,
@@ -19,7 +18,7 @@ use serde_yaml_ng::Value;
 use splat::content::{Entry, Fields as EntryFields, layout::Flag};
 use uuid::Uuid;
 
-const SAVED: &str = "Changes saved.";
+pub(super) const SAVED: &str = "Changes saved.";
 /// The faint example in an empty Status field: the rule the value must follow.
 pub const STATUS_HINT: &str = "A short word, such as alive.";
 
@@ -32,7 +31,7 @@ pub fn editable(item: &Item, index: &ContentIndex) -> bool {
 
 /// The front matter, and the title line that the reader shows as the entry's name, with the
 /// blank lines around them. The rest is the text the DM edits.
-fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
+pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
     let (_, body) = sessions::split_note(file)?;
     let mut text = body.trim_start_matches(['\r', '\n']);
     let end = text.find('\n').map_or(text.len(), |at| at + 1);
@@ -78,28 +77,14 @@ pub(super) fn stored_value(index: &ContentIndex, mut value: Value) -> Value {
         .unwrap_or(value)
 }
 
-#[derive(Clone)]
+/// The form's values. The note's text is not one of them (`texts`).
+#[derive(Clone, PartialEq)]
 struct Fields {
     status: String,
     creature: Option<Value>,
     place: Option<Value>,
     groups: Vec<Value>,
     groups_unread: Option<super::fields::Unread>,
-    /// The note's own text, a document of its own (layout PR 9b): its editor keeps its layout
-    /// by the draft's key.
-    text: TextDraft,
-}
-
-/// Two forms are equal when their values and their words are.
-impl PartialEq for Fields {
-    fn eq(&self, other: &Self) -> bool {
-        self.status == other.status
-            && self.creature == other.creature
-            && self.place == other.place
-            && self.groups == other.groups
-            && self.groups_unread == other.groups_unread
-            && self.text.same_words(&other.text)
-    }
 }
 
 /// Which values differ from where the form began. The status ignores outer spaces.
@@ -108,7 +93,6 @@ struct Changed {
     creature: bool,
     place: bool,
     groups: bool,
-    text: bool,
 }
 
 impl Fields {
@@ -124,7 +108,6 @@ impl Fields {
             place: set("in"),
             groups: super::part_of(entry).into_iter().cloned().collect(),
             groups_unread: super::fields::unread_groups(entry, file),
-            text: TextDraft::new(split_text(file, &entry.name).map_or(file, |(_, text)| text)),
         }
     }
 
@@ -144,15 +127,12 @@ impl Fields {
         super::merge_groups(index, &self.groups, &draft.groups, &disk.groups)
     }
 
-    /// `same`: the kept answer of the text's compare with `start`'s (layout PR 9b-C), so a quiet
-    /// frame compares two revisions.
-    fn changed(&self, start: &Self, same: &KeptCompare) -> Changed {
+    fn changed(&self, start: &Self) -> Changed {
         Changed {
             status: self.status.trim() != start.status,
             creature: self.creature != start.creature,
             place: self.place != start.place,
             groups: self.groups != start.groups,
-            text: !self.text.same_as(start.text.revision(), &start.text, same),
         }
     }
 }
@@ -162,6 +142,8 @@ pub(super) struct EditDraft {
     /// The campaign whose note this is. Its Undo discard and its lost-note warning show only
     /// there: Lookup keeps its reader across a campaign change.
     pub campaign: Uuid,
+    /// The note the form edits: its Save writes only while the file is this note.
+    id: Uuid,
     pub name: String,
     path: String,
     /// The entry as the index read it, so a draft without changes can follow the file.
@@ -177,10 +159,6 @@ pub(super) struct EditDraft {
     reloaded: Option<(Fields, Fields)>,
     /// Overwrite kept the note's unread groups in place of the draft's group change.
     groups_refused: bool,
-    /// The last answer of the text's compare with `start`'s, and with the disk's (layout PR
-    /// 9b-C): by revisions, so a quiet frame compares two numbers.
-    same_start: KeptCompare,
-    same_disk: KeptCompare,
 }
 
 /// What Save did.
@@ -219,6 +197,7 @@ impl EditDraft {
         let start = Fields::of(&on_disk, &baseline);
         Ok(Self {
             campaign: campaign.id,
+            id: entry.id,
             name: entry.name.clone(),
             path: entry.path.clone(),
             seen: (
@@ -232,28 +211,18 @@ impl EditDraft {
             disk: None,
             reloaded: None,
             groups_refused: false,
-            same_start: KeptCompare::default(),
-            same_disk: KeptCompare::default(),
         })
     }
 
-    /// Whether the form is where it began, all its values and its words (the words compared once
-    /// per pair of revisions).
+    /// Whether the form is where it began, all its values.
     fn now_is_start(&self) -> bool {
-        let (now, start) = (&self.now, &self.start);
-        now.status == start.status
-            && now.creature == start.creature
-            && now.place == start.place
-            && now.groups == start.groups
-            && now.groups_unread == start.groups_unread
-            && now
-                .text
-                .same_as(start.text.revision(), &start.text, &self.same_start)
+        self.now == self.start
     }
 
-    /// The draft's text now.
-    pub(super) fn now_text(&self) -> &str {
-        self.now.text.as_str()
+    /// The words the DM typed in the form (its Status), for `Copy draft text` of a draft whose
+    /// note is gone.
+    pub(super) fn typed(&self) -> &str {
+        self.now.status.trim()
     }
 
     /// What the form's save row offers now. While the file changed on disk waits for the DM's
@@ -271,8 +240,8 @@ impl EditDraft {
     }
 
     pub fn dirty(&self) -> bool {
-        let changed = self.now.changed(&self.start, &self.same_start);
-        changed.status || changed.creature || changed.place || changed.groups || changed.text
+        let changed = self.now.changed(&self.start);
+        changed.status || changed.creature || changed.place || changed.groups
     }
 
     /// The index read the entry again since the form saw it. Shared fields avoid a front
@@ -293,10 +262,12 @@ impl EditDraft {
         true
     }
 
-    /// Write every changed value and the text in one write. A file changed on disk is kept,
-    /// and the draft waits for the DM to choose.
+    /// Write every changed value in one write, with any unsaved words of the note's text
+    /// (`texts::Texts::write`). Values changed on disk under the form are kept, and the draft
+    /// waits for the DM to choose.
     fn save(
         &mut self,
+        texts: &super::texts::Texts,
         campaign: &Campaign,
         index: &ContentIndex,
         log_as: Option<&str>,
@@ -305,84 +276,60 @@ impl EditDraft {
         if campaign.id != self.campaign {
             return Err("This draft belongs to another campaign. Nothing was saved.".into());
         }
-        let disk = super::file_fault::read_note(&campaign.path, &self.path)?;
-        if disk != self.baseline {
-            let theirs = Fields::read(&self.path, &disk);
+        // The text Splat holds for the note: the file, with any unsaved words of its text.
+        let disk = texts.whole(campaign, &self.path, self.id)?;
+        let changed = self.now.changed(&self.start);
+        // The form waits for the DM's choice only when what it edits changed under it: the
+        // values on disk are no longer the ones it began from. The note's text, saved or not,
+        // and Splat's own writes are not the form's: they never stop it.
+        let theirs = Fields::read(&self.path, &disk);
+        let moved = theirs.as_ref().is_none_or(|theirs| *theirs != self.start);
+        if moved {
             self.disk = Some((disk, theirs));
             return Ok(Saved::Waiting);
         }
-        let changed = self.now.changed(&self.start, &self.same_start);
         if changed.groups
             && let Some(unread) = &self.start.groups_unread
         {
             return Err(unread.reason.clone());
         }
+        // Each changed value, and a status, place or group that play changed with its Log line,
+        // made from the bytes it patches (`set_value`), as it is outside the form.
         let mut after = disk.clone();
-        if changed.status {
-            after = super::fields::patch(&after, "status", self.now.status.trim().into())?;
-        }
+        let null = Value::Null;
+        let status = Value::from(self.now.status.trim());
+        let groups = Value::Sequence(self.now.groups.clone());
         for (key, changed, now) in [
-            ("creature", changed.creature, &self.now.creature),
-            ("in", changed.place, &self.now.place),
-        ] {
-            if changed {
-                let value = now
-                    .clone()
-                    .map_or(Value::Null, |value| stored_value(index, value));
-                after = super::fields::patch(&after, key, value)?;
-            }
-        }
-        if changed.groups {
-            let groups = self
-                .now
-                .groups
-                .iter()
-                .cloned()
-                .map(|value| stored_value(index, value))
-                .collect();
-            after = super::fields::patch(&after, "part_of", Value::Sequence(groups))?;
-        }
-        if changed.text {
-            let (head, _) =
-                split_text(&after, &self.name).ok_or("This note has no front matter.")?;
-            // A file can end at its closing fence or its title, with no line break yet.
-            let newline = if head.ends_with('\n') {
-                ""
-            } else if head.contains("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            };
-            after = format!("{head}{newline}{}", self.now.text.as_str());
-        }
-        // A status or a place that play changed goes in the Log, as it does outside the form.
-        if let Some(stamp) = log_as {
-            let null = Value::Null;
-            let status = (
-                Value::from(self.start.status.as_str()),
-                Value::from(self.now.status.trim()),
-            );
-            let place = (
-                self.start.place.as_ref().unwrap_or(&null),
+            ("status", changed.status, &status),
+            (
+                "creature",
+                changed.creature,
+                self.now.creature.as_ref().unwrap_or(&null),
+            ),
+            (
+                "in",
+                changed.place,
                 self.now.place.as_ref().unwrap_or(&null),
-            );
-            let groups = (
-                Value::Sequence(self.start.groups.clone()),
-                Value::Sequence(self.now.groups.clone()),
-            );
-            for (key, changed, before, now) in [
-                ("status", changed.status, &status.0, &status.1),
-                ("in", changed.place, place.0, place.1),
-                ("part_of", changed.groups, &groups.0, &groups.1),
-            ] {
-                // The same place under another spelling is not a change in play.
-                let same = key == "in"
-                    && index.world_value_target(before).is_some()
-                    && index.world_value_target(before) == index.world_value_target(now);
-                if changed && !same {
-                    let words = super::log_words(index, key, Some(before), now);
-                    after = super::lines::add_log(&after, &format!("{stamp}: {words}"));
-                }
+            ),
+            ("part_of", changed.groups, &groups),
+        ] {
+            if !changed {
+                continue;
+            }
+            let stored = match now {
+                Value::Sequence(groups) if key == "part_of" => Value::Sequence(
+                    groups
+                        .iter()
+                        .cloned()
+                        .map(|value| stored_value(index, value))
+                        .collect(),
+                ),
+                Value::Null => Value::Null,
+                value if key == "status" => value.clone(),
+                value => stored_value(index, value.clone()),
+            };
+            if let Some(next) = super::set_value(index, &after, key, now, stored, log_as)?.after {
+                after = next;
             }
         }
         // For example, Overwrite adds a group that Obsidian added too. A write and an Undo
@@ -390,15 +337,17 @@ impl EditDraft {
         if after == disk {
             return Ok(Saved::Unchanged(disk));
         }
-        write_note(&campaign.path, &self.path, Some(&disk), &after)?;
-        Ok(Saved::Written(Change {
-            campaign: campaign.id,
-            path: self.path.clone(),
-            before: disk,
-            after,
-            word: SAVED.into(),
-            kind: ChangeKind::Edit,
-        }))
+        // The one World write: the values and any unsaved words of the note's text together.
+        let written = texts.write(campaign, &self.path, Some(self.id), |now| {
+            if now == disk {
+                Ok(after)
+            } else {
+                Err(crate::library::NOTE_CHANGED.as_str().into())
+            }
+        })?;
+        written
+            .change(campaign.id, &self.path, SAVED.into(), ChangeKind::Edit)
+            .map(Saved::Written)
     }
 
     /// What Overwrite does to each field that differs between the draft and the note on disk.
@@ -407,7 +356,7 @@ impl EditDraft {
         theirs: &Fields,
         index: &ContentIndex,
     ) -> Vec<(&'static str, String)> {
-        let changed = self.now.changed(&self.start, &self.same_start);
+        let changed = self.now.changed(&self.start);
         let named = |value: &Option<Value>, label: &str| {
             value
                 .as_ref()
@@ -524,20 +473,6 @@ impl EditDraft {
                 ),
             ));
         }
-        if !self
-            .now
-            .text
-            .same_as(theirs.text.revision(), &theirs.text, &self.same_disk)
-        {
-            effects.push((
-                "Text",
-                if changed.text {
-                    "Overwrite saves your text. The lines that differ are below.".into()
-                } else {
-                    "Overwrite keeps the note’s text. The lines that differ are below.".into()
-                },
-            ));
-        }
         effects
     }
 
@@ -558,7 +493,7 @@ impl EditDraft {
                 }
                 design::DiskConflictChoice::Overwrite => {
                     // Only what the DM changed overwrites. The disk version supplies the rest.
-                    let changed = self.now.changed(&self.start, &self.same_start);
+                    let changed = self.now.changed(&self.start);
                     let now = &mut self.now;
                     if !changed.status {
                         now.status.clone_from(&theirs.status);
@@ -572,9 +507,6 @@ impl EditDraft {
                     self.groups_refused = changed.groups && theirs.groups_unread.is_some();
                     now.groups = self.start.overwritten_groups(now, &theirs, index);
                     now.groups_unread.clone_from(&theirs.groups_unread);
-                    if !changed.text {
-                        let _ = now.text.replace(theirs.text.as_str());
-                    }
                 }
             }
             self.start = theirs;
@@ -638,21 +570,40 @@ impl Reader {
         })
     }
 
-    /// An edit form with changes, or a Log line with typed words, that is not saved.
+    /// An edit form with changes, a Log line with typed words, or a world entry's text with
+    /// words its file does not hold, that is not saved.
     pub fn has_unsaved_edits(&self) -> bool {
-        self.edits.values().any(EditDraft::dirty) || self.typed_log_lines().next().is_some()
+        self.edits.values().any(EditDraft::dirty)
+            || self.typed_log_lines().next().is_some()
+            || self.held.texts.any_unsaved()
     }
 
-    /// Entries with changes that are not saved, by name: edit forms, and typed Log lines.
+    /// Entries with changes that are not saved, by name: edit forms, typed Log lines, and texts
+    /// with unsaved words (of the campaigns the readers hold).
     pub fn unsaved_edits(&self) -> Vec<(Uuid, String)> {
+        let texts: Vec<_> = self
+            .edits
+            .values()
+            .map(|draft| draft.campaign)
+            .chain(self.held.log_fields.keys().map(|(campaign, _)| *campaign))
+            .chain(self.held.texts.campaigns())
+            .collect();
         let mut names: Vec<_> = self
             .edits
             .iter()
             .filter(|(_, draft)| draft.dirty())
             .map(|(id, draft)| (*id, draft.name.clone()))
             .chain(self.typed_log_lines())
+            .chain(
+                texts
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .flat_map(|campaign| self.held.texts.unsaved_names(campaign, self.place())),
+            )
             .collect();
         names.sort_by(|a, b| a.1.cmp(&b.1));
+        names.dedup();
         names
     }
 
@@ -887,6 +838,47 @@ impl Reader {
                 ),
             );
         }
+        // A world entry's text with unsaved words whose note no editor shows now: gone, not
+        // readable, or no longer the DM's to write. Its words wait here, in the reader where
+        // the DM last wrote them, until the DM copies them or lets them go.
+        let here = index_campaign(index);
+        let place = self.place();
+        let writable = |id: Uuid| {
+            index
+                .position(id)
+                .is_some_and(|at| editable(&index.items[at], index))
+        };
+        for (id, name, gone) in self.held.texts.waiting(here, place, writable) {
+            let words = if gone {
+                format!(
+                    "The note for your unsaved text of {name} is gone from its folder. It was deleted or moved out of the campaign."
+                )
+            } else {
+                format!(
+                    "Your unsaved text of {name} waits: its note changed on disk and cannot be written now. Copy the text, or repair the note."
+                )
+            };
+            messages.outcome(
+                FaultMessage::new(&super::ReaderFault::Waiting(words))
+                    .choice(Choice::new(
+                        MessageChoice::Choice("Copy draft text"),
+                        super::FooterAct::TextCopy(id),
+                    ))
+                    .choice(Choice::new(
+                        MessageChoice::Lose("Discard draft"),
+                        super::FooterAct::TextDiscard(id),
+                    )),
+            );
+        }
+    }
+
+    /// This reader's place for a world entry's text: Lookup's compact reader, else World's.
+    fn place(&self) -> super::texts::Place {
+        if self.compact {
+            super::texts::Place::Lookup
+        } else {
+            super::texts::Place::World
+        }
     }
 
     /// The drafts of this index's campaign whose note is gone, by name.
@@ -902,12 +894,6 @@ impl Reader {
             .collect();
         lost.sort_by(|a, b| a.1.cmp(b.1));
         lost
-    }
-
-    /// The text of the open edit draft of `id`, for the checks.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn draft_text(&self, id: Uuid) -> Option<&str> {
-        self.edits.get(&id).map(|draft| draft.now.text.as_str())
     }
 
     /// `Discard draft` of a lost draft: it waits in the reader's store for `Undo discard`.
@@ -999,7 +985,8 @@ impl Reader {
         campaign: &Campaign,
         index: &ContentIndex,
     ) -> Option<Go> {
-        match draft.save(campaign, index, self.log_as().as_deref()) {
+        let texts = self.held.texts.clone();
+        match draft.save(&texts, campaign, index, self.log_as().as_deref()) {
             Ok(Saved::Written(change)) => {
                 self.picker = None;
                 self.form_focused = false;
@@ -1241,7 +1228,10 @@ mod tests {
             .now
             .groups
             .push(Value::String("[[Arena Guild]]".into()));
-        let change = draft.save(&campaign, &index, None).unwrap().change();
+        let change = draft
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+            .unwrap()
+            .change();
         let after = fs::read_to_string(&path).unwrap();
         let saved = Entry::parse("NPCs/Rook.md", &after).unwrap();
         for (position, value) in before.iter().enumerate() {
@@ -1254,7 +1244,9 @@ mod tests {
             );
         }
         assert_eq!(super::super::part_of(&saved).len(), 3);
-        change.undo(&campaign).unwrap();
+        change
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), file);
     }
 
@@ -1368,7 +1360,11 @@ mod tests {
             saved.contains("- \"[[Zarel|the Archdevil]]\" # Keep the alias and comment.\n"),
             "SD1-raw-readable: adding a group keeps the other group's raw text"
         );
-        reader.last_change().unwrap().undo(&campaign).unwrap();
+        reader
+            .last_change()
+            .unwrap()
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
         assert_eq!(
             fs::read(dir.path().join("NPCs/Rook.md")).unwrap(),
             file.as_bytes()
@@ -1416,7 +1412,11 @@ mod tests {
             if field.contains("Keep the flow list") {
                 assert!(saved.contains("] # Keep the flow list."));
             }
-            reader.last_change().unwrap().undo(&campaign).unwrap();
+            reader
+                .last_change()
+                .unwrap()
+                .undo(&crate::world::texts::Texts::new(), &campaign)
+                .unwrap();
             assert_eq!(fs::read(&path).unwrap(), before.as_bytes());
         }
     }
@@ -1508,7 +1508,7 @@ mod tests {
         let mut draft = EditDraft::open(&campaign, &item.entry).unwrap();
         draft.now.groups.push("[[Arena Guild]]".into());
         draft.now.status = "missing".into();
-        let result = draft.save(&campaign, &index, None);
+        let result = draft.save(&crate::world::texts::Texts::new(), &campaign, &index, None);
         let saved = fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap();
         assert_eq!(
             saved, file,
@@ -1530,7 +1530,12 @@ mod tests {
         let mut draft = EditDraft::open(&campaign, entry).unwrap();
         draft.now.groups.push("[[Arena Guild]]".into());
         fs::write(&path, &file).unwrap();
-        assert!(draft.save(&campaign, &index, None).unwrap().waiting());
+        assert!(
+            draft
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+                .unwrap()
+                .waiting()
+        );
         let (disk, theirs) = draft.disk.take().unwrap();
         draft.resolve(disk, theirs, design::DiskConflictChoice::Overwrite, &index);
         assert!(
@@ -1538,7 +1543,7 @@ mod tests {
             "AD2-refused: the form knows the group change did not go in"
         );
         assert!(matches!(
-            draft.save(&campaign, &index, None).unwrap(),
+            draft.save(&crate::world::texts::Texts::new(), &campaign, &index, None).unwrap(),
             Saved::Unchanged(text) if text == file
         ));
         assert_eq!(fs::read(&path).unwrap(), file.as_bytes(), "AD2-refused-raw");
@@ -1550,8 +1555,10 @@ mod tests {
         let item = &index.items[index.position(id).unwrap()];
         let mut draft = EditDraft::open(&campaign, &item.entry).unwrap();
         draft.now.status = "missing".into();
-        draft.now.text = "Left the gate.\n".into();
-        let change = draft.save(&campaign, &index, None).unwrap().change();
+        let change = draft
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+            .unwrap()
+            .change();
         let saved = fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap();
         let group_bytes = |text: &str| {
             text.split_once("splat_part_of:")
@@ -1569,8 +1576,14 @@ mod tests {
         );
         let parsed = Entry::parse("NPCs/Rook.md", &saved).unwrap();
         assert_eq!(status(&parsed), "missing");
-        assert!(saved.ends_with("Left the gate.\n"));
-        change.undo(&campaign).unwrap();
+        assert_eq!(
+            split_text(&saved, "Rook").map(|(_, text)| text),
+            split_text(&file, "Rook").map(|(_, text)| text),
+            "the form leaves the text"
+        );
+        change
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap(),
             file
@@ -1667,7 +1680,12 @@ mod tests {
         let disk = outside(&readable);
         assert_ne!(disk, readable, "fixture: Obsidian changes the note");
         fs::write(&path, &disk).unwrap();
-        assert!(draft.save(&campaign, &index, None).unwrap().waiting());
+        assert!(
+            draft
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+                .unwrap()
+                .waiting()
+        );
         let (disk_text, theirs) = draft.disk.take().unwrap();
         assert_eq!(disk_text, disk, "fixture: the outside change is on disk");
         let effects = draft.overwrite_effects(theirs.as_ref().unwrap(), &index);
@@ -1705,7 +1723,10 @@ mod tests {
             )],
             "SD1-preview-add: the choice names the group it adds and the one it keeps"
         );
-        let change = draft.save(&campaign, &index, None).unwrap().change();
+        let change = draft
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+            .unwrap()
+            .change();
         let stored = stored_value(&index, added.into_inner());
         let added_line = format!(
             "- {}\n",
@@ -1717,7 +1738,9 @@ mod tests {
             expected.as_bytes(),
             "SD1-add: Overwrite saves A, B and C, with A and C as raw text"
         );
-        change.undo(&campaign).unwrap();
+        change
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
         assert_eq!(fs::read(&path).unwrap(), disk.as_bytes());
     }
 
@@ -1764,7 +1787,10 @@ mod tests {
         );
         draft.now = now;
         draft.start.status = start_status;
-        draft.save(&campaign, &index, None).unwrap().change();
+        draft
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+            .unwrap()
+            .change();
         assert_eq!(
             fs::read(&path).unwrap(),
             disk.replace(ZAREL, "").as_bytes(),
@@ -1786,7 +1812,10 @@ mod tests {
             [("Part of", "Overwrite removes Zarel.".into())],
             "SD1-preview-respelled: the choice names the respelled group it removes"
         );
-        let change = draft.save(&campaign, &index, None).unwrap().change();
+        let change = draft
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+            .unwrap()
+            .change();
         let saved = fs::read_to_string(&path).unwrap();
         let entry = Entry::parse("NPCs/Safe Rook.md", &saved).unwrap();
         assert!(
@@ -1800,7 +1829,9 @@ mod tests {
             disk.replace(&format!("{part_of}{RESPELLED}"), ""),
             "SD1-respelled-raw"
         );
-        change.undo(&campaign).unwrap();
+        change
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
         assert_eq!(fs::read(&path).unwrap(), disk.as_bytes());
     }
 
@@ -1822,7 +1853,9 @@ mod tests {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        let saved = draft.save(&campaign, &index, None).unwrap();
+        let saved = draft
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+            .unwrap();
         assert!(
             matches!(&saved, Saved::Unchanged(text) if *text == disk),
             "AD2-no-undo: nothing written, no Change"
@@ -1939,17 +1972,25 @@ mod tests {
         );
         draft.now.groups.clear();
         assert!(!draft.dirty());
-        assert!(
-            draft.now.text.starts_with("- **Look:** A scar"),
-            "{}",
-            draft.now.text
-        );
+        // The text is not the form's: the DM writes it where it is read, and the form's Save
+        // saves its unsaved words first, then writes the values.
+        let texts = crate::world::texts::Texts::new();
+        let item = &index.items[index.position(id).unwrap()];
+        let words = texts
+            .view(&campaign, item, crate::world::texts::Place::World)
+            .unwrap()
+            .words;
+        assert!(words.starts_with("- **Look:** A scar"), "{words}");
+        let typed = format!("{words}\nOwes Nell a favour.\n");
+        texts.edited(campaign.id, id, crate::world::texts::Place::World, &typed);
         draft.now.status = " missing ".into();
         draft.now.place = serde_yaml_ng::to_value(EntryRef::id(place)).ok();
         draft.now.groups = vec![Value::String("[[Watch House]]".into())];
-        draft.now.text.push_str("\nOwes Nell a favour.\n");
         assert!(draft.dirty());
-        let change = draft.save(&campaign, &index, None).unwrap().change();
+        let change = draft
+            .save(&texts, &campaign, &index, None)
+            .unwrap()
+            .change();
         let after = fs::read_to_string(&path).unwrap();
         let saved = Entry::parse("NPCs/Rook.md", &after).unwrap();
         assert_eq!(saved.id, id);
@@ -1964,30 +2005,80 @@ mod tests {
         );
         assert!(after.contains("\n# Rook\n"));
         assert!(after.ends_with("Owes Nell a favour.\n"));
+        // What it undoes to: exactly the bytes the write replaced, which hold the typed words:
+        // they were saved first (`Texts::whole`), so Undo keeps them.
         assert_eq!(
-            (change.before.as_str(), change.word.as_str()),
-            (before.as_str(), SAVED)
+            (change.before(), change.word.as_str()),
+            (format!("{before}\nOwes Nell a favour.\n").as_str(), SAVED)
         );
+        drop(texts);
 
-        // A change on disk under a draft writes nothing.
+        // Words added on disk under a draft of values are not the form's: Save keeps them and
+        // writes the value.
         let entry = Entry::parse("NPCs/Rook.md", &after).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
         draft.now.status = "dead".into();
-        fs::write(&path, format!("{after}From Obsidian.\n")).unwrap();
-        assert!(draft.save(&campaign, &index, None).unwrap().waiting());
+        let outside = format!("{after}From Obsidian.\n");
+        fs::write(&path, &outside).unwrap();
+        let kept = draft
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+            .unwrap()
+            .change();
+        assert!(kept.after().ends_with("From Obsidian.\n") && kept.after().contains("dead"));
+        assert_eq!(kept.before(), outside);
+        // X1: the file at the path now holds another note with the same values: the form is
+        // bound to its note's id, so its Save writes nothing there.
+        let entry = Entry::parse("NPCs/Rook.md", kept.after()).unwrap();
+        let mut draft = EditDraft::open(&campaign, &entry).unwrap();
+        draft.now.status = "waiting".into();
+        let stranger = kept
+            .after()
+            .replace(&id.to_string(), &Uuid::new_v4().to_string());
+        assert_ne!(stranger, kept.after(), "another note's id");
+        fs::write(&path, &stranger).unwrap();
+        assert!(
+            draft
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+                .is_err(),
+            "X1: another note is not this one"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            stranger,
+            "X1: its bytes kept"
+        );
+        fs::write(&path, kept.after()).unwrap();
+        // A value changed on disk under the draft writes nothing: the DM chooses.
+        let entry = Entry::parse("NPCs/Rook.md", kept.after()).unwrap();
+        let mut draft = EditDraft::open(&campaign, &entry).unwrap();
+        draft.now.status = "ready".into();
+        fs::write(&path, kept.after().replace("dead", "fled")).unwrap();
+        assert!(
+            draft
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+                .unwrap()
+                .waiting()
+        );
         assert!(draft.disk.is_some());
         let invalid = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
         fs::write(&path, invalid).unwrap();
         draft.now.groups.clear();
-        assert!(draft.save(&campaign, &index, None).unwrap().waiting());
+        assert!(
+            draft
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+                .unwrap()
+                .waiting()
+        );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             invalid,
             "FD6-two-faults: an unreadable disk file and group draft do not write"
         );
         fs::write(&path, &after).unwrap();
-        change.undo(&campaign).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        change
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), change.before());
     }
 }
 
@@ -2000,14 +2091,11 @@ pub enum DraftValue {
     NotRead,
 }
 
-/// The note on disk changed under the draft: what Overwrite would do to the values, and the
-/// two texts when they differ.
+/// The values on disk changed under the draft: what Overwrite would do to each.
 pub struct ConflictView {
     /// `<name> changed on disk. Your draft is safe until you choose.`
     pub words: String,
     pub effects: Vec<(String, String)>,
-    /// The draft's text and the file's, when they differ.
-    pub texts: Option<(String, String)>,
 }
 
 /// The edit form as data, for the GPUI reader.
@@ -2031,7 +2119,6 @@ pub struct DraftView {
     /// Why Part of cannot change: its reason cut and whole.
     pub groups_error: Option<(String, String)>,
     pub status: String,
-    pub text: String,
     pub conflict: Option<ConflictView>,
     /// What the save row offers (`EditDraft::save_offer`): the one rule of its `Save changes`
     /// and of Ctrl+S.
@@ -2106,23 +2193,12 @@ impl Reader {
                 .into_iter()
                 .map(|(label, words)| (label.to_string(), words.to_string()))
                 .collect();
-            let their_text = theirs.as_ref().map_or("", |theirs| theirs.text.as_str());
-            let same = match theirs {
-                Some(theirs) => {
-                    draft
-                        .now
-                        .text
-                        .same_as(theirs.text.revision(), &theirs.text, &draft.same_disk)
-                }
-                None => draft.now.text.is_empty(),
-            };
             ConflictView {
                 words: format!(
                     "{} changed on disk. Your draft is safe until you choose.",
                     draft.name
                 ),
                 effects,
-                texts: (!same).then(|| (draft.now.text.as_str().to_owned(), their_text.to_owned())),
             }
         });
         let view = DraftView {
@@ -2132,7 +2208,6 @@ impl Reader {
             groups,
             groups_error,
             status: draft.now.status.clone(),
-            text: draft.now.text.as_str().to_owned(),
             conflict,
             save: draft.save_offer(),
             log_waits: super::takes_log(item, index) && self.log_waits((campaign.id, id)),
@@ -2151,13 +2226,6 @@ impl Reader {
     pub fn set_draft_status(&mut self, id: Uuid, words: &str) {
         if let Some(draft) = self.edits.get_mut(&id) {
             words.clone_into(&mut draft.now.status);
-        }
-    }
-
-    /// The form's Text words.
-    pub fn set_draft_text(&mut self, id: Uuid, words: &str) {
-        if let Some(draft) = self.edits.get_mut(&id) {
-            let _ = draft.now.text.replace(words);
         }
     }
 

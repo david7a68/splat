@@ -212,6 +212,8 @@ pub(crate) enum Block {
     Hidden {
         comment: bool,
     },
+    /// A block the caller manages (`Markdown::managed`), drawn as one muted line with its name.
+    Managed(String),
     Rule,
     /// A heading's words: a typed jump to it lands at the next block.
     Heading(String),
@@ -272,6 +274,8 @@ pub(crate) struct Inputs<'a> {
     pub source: Source,
     /// The local copy of an image a link names, which shows in place.
     pub art: &'a dyn Fn(&str) -> Option<PathBuf>,
+    /// The blocks the caller manages: in written spacing, each is one muted line.
+    pub managed: Option<splat_content_ui::note_editor::Managed>,
 }
 
 /// What the words waiting to become a paragraph link to.
@@ -565,9 +569,26 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         written: inputs.source.written(),
     };
     let mark_look = Look::plain(prose, c.muted);
+    // A managed block's end: the events inside it draw nothing of their own.
+    let mut skip_to = 0;
     for (event, range) in
         Parser::new_ext(&parsed, splat_content_ui::note_editor::READER_OPTIONS).into_offset_iter()
     {
+        if range.start < skip_to {
+            continue;
+        }
+        if inputs.source.written()
+            && quote_depth == 0
+            && matches!(event, Event::Start(Tag::BlockQuote(_) | Tag::HtmlBlock))
+            && let Some(name) = inputs
+                .managed
+                .and_then(|managed| managed(&parsed[range.clone()]))
+        {
+            paragraph(&mut blocks, &mut words, &mut target, size);
+            blocks.push_at(Block::Managed(name), Some(range.clone()));
+            skip_to = range.end;
+            continue;
+        }
         // A roll marker belongs to the table right after it, not to a later one.
         if matches!(
             event,
@@ -1091,7 +1112,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     if inputs.source.written()
         && let Some(lines) = blocks.lines
     {
-        return fill_source_lines(blocks.prepared, markdown, &lines);
+        return fill_source_lines(blocks.prepared, markdown, &lines, inputs.managed);
     }
     blocks.prepared
 }
@@ -1102,8 +1123,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
 /// Which lines are a blank run, and where a run of uncovered lines ends, come from the note
 /// editor's segments (`note_editor::segments`): one rule for the editor's seat and the
 /// Reader's blocks, so a filler never spans two segments and a blank run is the editor's.
-fn fill_source_lines(prepared: PreparedBlocks, text: &str, lines: &Lines) -> PreparedBlocks {
-    use splat_content_ui::note_editor::{BlockKind, segments};
+fn fill_source_lines(
+    prepared: PreparedBlocks,
+    text: &str,
+    lines: &Lines,
+    managed: Option<splat_content_ui::note_editor::Managed>,
+) -> PreparedBlocks {
+    use splat_content_ui::note_editor::{BlockKind, segments_with};
     let mut blocks = Vec::new();
     let mut sources = Vec::new();
     let mut covered = 0;
@@ -1113,7 +1139,7 @@ fn fill_source_lines(prepared: PreparedBlocks, text: &str, lines: &Lines) -> Pre
     // Each line's segment, and whether that segment is a blank run.
     let mut segment_of = Vec::with_capacity(lines.len());
     let mut blank_segment = Vec::new();
-    for (n, segment) in segments(text).iter().enumerate() {
+    for (n, segment) in segments_with(text, managed).iter().enumerate() {
         let last = lines.line(source::SourceByte(segment.text.end));
         while segment_of.len() <= last {
             segment_of.push(n);
@@ -1219,6 +1245,7 @@ mod tests {
                 index,
                 from: None,
                 art,
+                managed: None,
                 source: Source::Untracked,
             },
         )
@@ -1234,6 +1261,7 @@ mod tests {
                 index: None,
                 from: None,
                 art: &|_| None,
+                managed: None,
                 source: if written {
                     Source::Written
                 } else {
@@ -1286,6 +1314,7 @@ mod tests {
                 Block::Gap(_) => "gap".to_owned(),
                 Block::Blank => "blank".to_owned(),
                 Block::Hidden { .. } => "hidden".to_owned(),
+                Block::Managed(name) => format!("managed {name}"),
                 Block::Rule => "rule".to_owned(),
                 Block::Heading(words) => format!("heading {words}"),
                 Block::Figures(..) => "figures".to_owned(),
@@ -1395,6 +1424,7 @@ mod tests {
                 index: Some(&index),
                 from: None,
                 art: &|url| (url == "map.png").then(|| PathBuf::from("map.png")),
+                managed: None,
                 source: Source::Tracked,
             },
         );

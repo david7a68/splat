@@ -466,7 +466,7 @@ struct LinkWrite {
     act: super::note_body::ActUndo,
     /// The bytes before the update and the bytes it wrote (`Draft::saved_act`): Undo puts back
     /// exactly the bytes from before.
-    saved: super::SavedAct,
+    saved: super::WriteUndo,
     bytes: String,
     id: Option<Uuid>,
 }
@@ -1283,7 +1283,13 @@ pub enum DraftAct {
 /// What a press of the draft's warning does (both UIs).
 fn apply_draft_act(draft: &mut Draft, act: &DraftAct) {
     match act {
-        DraftAct::Overwrite => draft.overwrite(),
+        // A file changed again since the banner showed it writes nothing: the banner stays,
+        // with the new words to compare.
+        DraftAct::Overwrite => {
+            if !draft.overwrite() {
+                draft.show_disk();
+            }
+        }
         DraftAct::Reload => {
             if draft.reload_keeping_undo().is_err() {
                 draft.state = DraftState::Missing;
@@ -1418,6 +1424,12 @@ fn megabytes(bytes: u64) -> String {
 }
 
 impl Sessions {
+    /// The campaign's folder: a session note's draft refuses a save while it is read only, as
+    /// `write_note` does (`Draft::in_campaign`).
+    pub(crate) fn campaign_root(&self) -> Option<std::path::PathBuf> {
+        self.campaign.as_ref().map(|campaign| campaign.path.clone())
+    }
+
     /// A removed event's result and Undo belong to the event's session. An edit of that
     /// session's note ends them, from any page; another note's edit does not. Book edits and
     /// combat that begins in that session end them in the book itself. This runs every frame,
@@ -2081,6 +2093,7 @@ impl Sessions {
         {
             draft.save();
         }
+        self.plan_lines_follow_save();
     }
 
     pub fn folder_missing(&self) -> bool {
@@ -2124,7 +2137,8 @@ impl Sessions {
         self.note_scroll_to_top = true;
         self.draft = session
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
-            .and_then(|note| Draft::open(&note.path).ok());
+            .and_then(|note| Draft::open(&note.path, note.id).ok())
+            .map(|draft| draft.in_campaign(self.campaign_root().as_deref()));
         self.reading = None;
         self.open_event = None;
         self.fight = None;
@@ -2405,8 +2419,8 @@ impl Sessions {
             let draft =
                 if let Some(draft) = self.draft.as_ref().filter(|draft| draft.path == note.path) {
                     draft.clone()
-                } else if let Ok(draft) = Draft::open(&note.path) {
-                    draft
+                } else if let Ok(draft) = Draft::open(&note.path, note.id) {
+                    draft.in_campaign(self.campaign_root().as_deref())
                 } else {
                     continue;
                 };
@@ -2586,21 +2600,25 @@ impl Sessions {
             let mut next = before.clone();
             // An act with its own result line and Undo, written as that act: the text history
             // ends here, and so does the note's rewards record (`Draft::write_act`).
+            // The DM's unsaved words are saved first; a failed save stops the update here.
             let act = next.write_act(body);
-            if next.unsaved() {
-                let name = next
-                    .path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                let why = match &next.state {
-                    DraftState::Failed(error) => error.clone(),
-                    _ => "It changed on disk.".to_owned(),
-                };
-                failed = Some(format!("{name} was not written. {why}"));
-                break;
-            }
+            let act = match act {
+                Ok(act) if !next.unsaved() => act,
+                _ => {
+                    let name = next
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    let why = match &next.state {
+                        DraftState::Failed(error) => error.clone(),
+                        _ => "It changed on disk.".to_owned(),
+                    };
+                    failed = Some(format!("{name} was not written. {why}"));
+                    break;
+                }
+            };
             if self
                 .draft
                 .as_ref()
@@ -2610,7 +2628,7 @@ impl Sessions {
                 self.draft = Some(next.clone());
             }
             let bytes = next.file_text().unwrap_or_default().to_owned();
-            let Some(saved) = next.saved_act(&act, before.file_text().map(str::to_owned)) else {
+            let Some(saved) = next.saved_act(&act) else {
                 failed = Some("A note changed while it was written.".to_owned());
                 break;
             };
@@ -2672,12 +2690,14 @@ impl Sessions {
                     hook(&write.before.path);
                 }
             });
-            let current = self
+            let current = match self
                 .draft
                 .as_ref()
                 .filter(|draft| draft.path == write.before.path)
-                .cloned()
-                .or_else(|| Draft::open(&write.before.path).ok());
+            {
+                Some(open) => Ok(open.clone()),
+                None => write.before.reopen(),
+            };
             let same_file = |draft: &Draft| {
                 draft.file_text() == Some(write.bytes.as_str())
                     && draft
@@ -2704,16 +2724,25 @@ impl Sessions {
                 _ => None,
             };
             let why = match current {
-                None if !write.before.path.exists() => Some((
-                    Cause::Gone(File::SessionNote),
-                    Recovery::First(Step::Check(File::SessionNote)),
-                )),
-                None => Some((
+                // Another session's file at the path: its draft is not made.
+                Err(error) if error == splat_content_ui::note_draft::UNREADABLE => Some((
                     Cause::Unreadable(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                Some(draft) if draft.needs_attention() => by_state(&draft),
-                Some(draft)
+                Err(error) if error == splat_content_ui::note_draft::OTHER_NOTE => Some((
+                    Cause::Replaced(File::SessionNote),
+                    Recovery::First(Step::Check(File::SessionNote)),
+                )),
+                Err(_) if !write.before.path.exists() => Some((
+                    Cause::Gone(File::SessionNote),
+                    Recovery::First(Step::Check(File::SessionNote)),
+                )),
+                Err(_) => Some((
+                    Cause::Unreadable(File::SessionNote),
+                    Recovery::First(Step::Check(File::SessionNote)),
+                )),
+                Ok(draft) if draft.needs_attention() => by_state(&draft),
+                Ok(draft)
                     if draft
                         .file_text()
                         .and_then(|text| super::note_identity(&draft.path, text))
@@ -2724,18 +2753,17 @@ impl Sessions {
                         Recovery::First(Step::Check(File::SessionNote)),
                     ))
                 }
-                Some(draft) if !same_file(&draft) || !draft.body.same_words(write.act.after()) => {
+                Ok(draft) if !same_file(&draft) || !draft.body.same_words(write.act.after()) => {
                     let within = write.within();
                     Some((
                         Cause::EditedSince(within.clone()),
                         Recovery::First(Step::Resolve(within)),
                     ))
                 }
-                Some(mut current) => {
+                Ok(mut current) => {
                     // The update's Undo: an act's write too, which ends the text history. It
                     // puts back the exact bytes, only while the file holds the bytes it wrote.
-                    let prefix = current.prefix.clone();
-                    match current.undo_saved_act(&write.saved, &write.act, prefix) {
+                    match current.undo_saved_act(&write.saved, &write.act) {
                         Ok((_back, _)) => {}
                         // Other bytes in the file (an outside edit, even of line endings only):
                         // the words go back in the draft, and its save keeps the file's bytes
@@ -4329,7 +4357,7 @@ impl Sessions {
             .iter()
             .find(|template| template.name == name)
             .and_then(|template| template.path.as_deref())
-            .and_then(|path| Draft::open(path).ok());
+            .and_then(|path| Draft::without_id(path).ok());
     }
 
     /// The template list's footer, with the list alone on screen: the delete result.
@@ -4413,7 +4441,7 @@ impl Sessions {
             Ok(()) => {
                 let body = self.template_draft.take().map_or_else(
                     || self.templates[index].body.as_str().to_owned(),
-                    |draft| draft.body.into_string(),
+                    |draft| draft.into_words(),
                 );
                 self.deleted_templates.record(kept::DeletedTemplate {
                     page: kept::Page {
@@ -4873,7 +4901,7 @@ mod tests {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let note = |id: Uuid, name: &str| {
             let path = dir.path().join(format!("{name}.md"));
-            fs::write(&path, format!("# {name}\n")).unwrap();
+            fs::write(&path, format!("---\nsession_id: {id}\n---\n# {name}\n")).unwrap();
             Note {
                 id,
                 number: 1,
@@ -4896,7 +4924,7 @@ mod tests {
             },
         ];
         let mut sessions = Sessions {
-            draft: Some(Draft::open(&note_b.path).unwrap()),
+            draft: Some(Draft::open(&note_b.path, note_b.id).unwrap()),
             notes: vec![note_a.clone(), note_b],
             ..Default::default()
         };
@@ -4937,7 +4965,7 @@ mod tests {
         assert!(book.removed().is_none(), "the words go with the Undo");
         book.remove("a");
         sessions.end_removal_on_note_edit(&mut book);
-        sessions.draft = Some(Draft::open(&note_a.path).unwrap());
+        sessions.draft = Some(Draft::open(&note_a.path, note_a.id).unwrap());
         sessions.end_removal_on_note_edit(&mut book);
         assert_eq!(
             book.removed(),
@@ -5029,6 +5057,56 @@ mod tests {
         assert_eq!(status.word_color(), colors().result.warning);
     }
 
+    /// Z6: the session the DM selects has its campaign's folder as its root, so a save refuses
+    /// while that folder is read only, as `write_note` does, and the file keeps its bytes.
+    #[test]
+    fn a_selected_session_refuses_a_save_while_the_campaign_folder_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign {
+            id: Uuid::new_v4(),
+            name: "Red Canal".into(),
+            path: dir.path().to_owned(),
+            dndbeyond_campaign_id: None,
+            dndbeyond_campaign_name: None,
+        };
+        let folder = dir.path().join("Sessions");
+        fs::create_dir(&folder).unwrap();
+        let note = create_note(
+            &folder,
+            &NewNote {
+                number: 1,
+                title: "Silt",
+                date: "",
+                campaign: &campaign.name,
+                template: "A copper skiff.",
+            },
+        )
+        .unwrap();
+        let mut sessions = Sessions {
+            campaign: Some(campaign),
+            folder: Some(folder),
+            notes: vec![note.clone()],
+            ..Default::default()
+        };
+        sessions.select(Some(note.id));
+        let draft = sessions.draft.as_mut().unwrap();
+        let before = fs::read(&note.path).unwrap();
+        let writable = fs::metadata(dir.path()).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(dir.path(), read_only).unwrap();
+        draft.body.own(|body| body.push_str("The new lock."));
+        draft.edited();
+        draft.save();
+        fs::set_permissions(dir.path(), writable).unwrap();
+        assert_eq!(
+            draft.state,
+            DraftState::Failed(splat_content_ui::library::ReadOnly::Folder.reason().into()),
+            "Z6: the campaign root"
+        );
+        assert_eq!(fs::read(note.path).unwrap(), before);
+    }
+
     #[test]
     fn integrity_d9_identity_undo_stays_with_its_campaign() {
         let dir = tempfile::tempdir().unwrap();
@@ -5097,7 +5175,7 @@ mod tests {
             }),
             folder: Some(dir.path().into()),
             selected: Some(id),
-            draft: Some(Draft::open(&path).unwrap()),
+            draft: Some(Draft::open(&path, id).unwrap()),
             ..Default::default()
         };
         sessions.rename_links("Ash Pack", "Cinder Pack");
@@ -5121,7 +5199,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Session 1.md");
         fs::write(&path, "# Session 1\n").unwrap();
-        let mut draft = Draft::open(&path).unwrap();
+        let mut draft = Draft::without_id(&path).unwrap();
         draft.state = DraftState::Missing;
         let moved = Sessions::note_save_status(&draft);
         assert_eq!(
@@ -5214,7 +5292,7 @@ mod tests {
         let changes = notes
             .iter()
             .map(|note| {
-                let draft = Draft::open(&note.path).unwrap();
+                let draft = Draft::open(&note.path, note.id).unwrap();
                 let (updated, count) = updated_event_links(&draft.body, &book);
                 assert_eq!(count, 1);
                 (draft, updated)
@@ -5233,7 +5311,7 @@ mod tests {
             assert_eq!(fs::read(&note.path).unwrap(), *before);
         }
         // An external edit after the preview cannot be overwritten by accepting it.
-        let draft = Draft::open(&notes[0].path).unwrap();
+        let draft = Draft::open(&notes[0].path, notes[0].id).unwrap();
         let updated = updated_event_links(&draft.body, &book).0;
         let outside = format!(
             "{}External edit.\n",
@@ -5252,7 +5330,7 @@ mod tests {
             notes
                 .iter()
                 .map(|note| {
-                    let draft = Draft::open(&note.path).unwrap();
+                    let draft = Draft::open(&note.path, note.id).unwrap();
                     let updated = updated_event_links(&draft.body, &book).0;
                     (draft, updated)
                 })
@@ -5288,7 +5366,9 @@ mod tests {
         let note_b = folder_b.join(notes[1].path.file_name().unwrap());
         fs::rename(&notes[1].path, &note_b).unwrap();
         let open = |path: &std::path::Path| {
-            let draft = Draft::open(path).unwrap();
+            let text = fs::read_to_string(path).unwrap();
+            let id = crate::sessions::parse_note(path, &text).unwrap().id;
+            let draft = Draft::open(path, id).unwrap();
             let updated = updated_event_links(&draft.body, &book).0;
             (draft, updated)
         };
@@ -5512,7 +5592,7 @@ mod tests {
         let mut sessions = Sessions::default();
         sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)]);
         assert_eq!(sessions.updated_links.as_ref().map(Vec::len), Some(2));
-        sessions.draft = Some(Draft::open(&note_b).unwrap());
+        sessions.draft = Some(Draft::open(&note_b, notes[1].id).unwrap());
         let b_outside = format!("{}Written outside.\n", fs::read_to_string(&note_b).unwrap());
         fs::write(&note_b, &b_outside).unwrap();
         let refused = sessions
@@ -5536,7 +5616,10 @@ mod tests {
         // and a refused Undo) names the links' own words, the reference label, never “”.
         fs::write(
             &note_a,
-            format!("## What happened\n\n[[Timeline#^{id}|Rest at the mill]]\n"),
+            format!(
+                "---\nsession_id: {}\n---\n## What happened\n\n[[Timeline#^{id}|Rest at the mill]]\n",
+                notes[0].id
+            ),
         )
         .unwrap();
         book.events[0].title = String::new();
@@ -6261,7 +6344,7 @@ mod tests {
         let run = Uuid::from_u128(3);
         let mut page = Sessions {
             folder: Some(folder.path().into()),
-            draft: Some(Draft::open(&path).unwrap()),
+            draft: Some(Draft::without_id(&path).unwrap()),
             open_run: Some(("Bridge Ambush".into(), old)),
             selected: Some(new),
             ..Default::default()

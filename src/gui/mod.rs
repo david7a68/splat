@@ -285,6 +285,7 @@ impl SplatRoot {
         }
         let app = &mut self.app;
         app.sessions.flush();
+        app.world_page.reader.texts().save_pending();
         crate::timeline::checks::settle_length(&mut app.timeline, None);
         app.timeline.run_open = app.encounters.has_run();
         app.timeline.save();
@@ -498,7 +499,8 @@ impl SplatRoot {
 
     /// Ctrl+S, with one owner for the whole window, side panels before the page: nothing
     /// under a modal (the close prompt, the copy dialog, a kit dialog or menu); the Notes panel's
-    /// note when it had the keyboard; Lookup's edit form when its fields have the keyboard
+    /// note when it had the keyboard; a world entry's text when it has the keyboard
+    /// (`world::reader::text_save_key`); Lookup's edit form when its fields have the keyboard
     /// (`world::reader::lookup_save_key`); else the page shown (`pages::save_key`). No page binds
     /// Ctrl+S itself, so the key saves the same thing wherever the keyboard is.
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
@@ -509,7 +511,9 @@ impl SplatRoot {
         let notes_panel = app.sessions.notes_open && app.page != Page::Sessions && !app.lookup.open;
         if notes_panel && app.sessions.gv_note_had_focus() {
             app.sessions.gv_save_note();
-        } else if !pages::world::reader::lookup_save_key(self, window, cx) {
+        } else if !pages::world::reader::text_save_key(self, window, cx)
+            && !pages::world::reader::lookup_save_key(self, window, cx)
+        {
             pages::save_key(self, cx);
         }
         cx.notify();

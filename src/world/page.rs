@@ -597,14 +597,17 @@ impl WorldPage {
         {
             return Err(format!("Save or discard your edit of {name} first."));
         }
-        let before = crate::world::file_fault::read_note(&campaign.path, &item.entry.path)?;
-        // Another note that took this file's place outside Splat is not this question's note.
-        if splat::content::note_id(&before) != Some(item.entry.id) {
-            return Err(format!("{name} changed on disk. Nothing was written."));
-        }
-        let after = tick_file(&before, at, line, done)
-            .ok_or_else(|| format!("This question changed in {name}. Nothing was written."))?;
-        crate::library::write_note(&campaign.path, &item.entry.path, Some(&before), &after)
+        reader
+            .texts()
+            .write(campaign, &item.entry.path, Some(item.entry.id), |before| {
+                // Another note that took this file's place outside Splat is not this
+                // question's note.
+                if splat::content::note_id(before) != Some(item.entry.id) {
+                    return Err(format!("{name} changed on disk. Nothing was written."));
+                }
+                tick_file(before, at, line, done)
+                    .ok_or_else(|| format!("This question changed in {name}. Nothing was written."))
+            })
             .map(|_| ())
     }
 
@@ -1426,6 +1429,33 @@ mod tests {
         page.set_campaign(Uuid::new_v4());
         assert!(page.reader.has_unsaved_edits());
         assert_eq!(page.reader.unsaved_edits(), vec![(id, "Hob".to_owned())]);
+        // A world entry's text with unsaved words counts too, named once though both readers
+        // share it: by the reader where the DM wrote it.
+        let dir = tempfile::tempdir().unwrap();
+        let (campaign, index) = held_npc_campaign(dir.path());
+        let rook = splat::character::stable_id("NPCs/Rook.md");
+        let item = &index.items[index.position(rook).unwrap()];
+        let world = WorldPage::default();
+        let mut lookup = Reader::default();
+        lookup.compact = true;
+        lookup.use_texts_of(&world.reader);
+        assert!(!world.reader.has_unsaved_edits());
+        let texts = world.reader.texts().clone();
+        let words = texts
+            .view(&campaign, item, crate::world::texts::Place::Lookup)
+            .unwrap()
+            .words;
+        texts.edited(
+            campaign.id,
+            rook,
+            crate::world::texts::Place::Lookup,
+            &format!("{words}Typed in Lookup.\n"),
+        );
+        assert!(world.reader.has_unsaved_edits() && lookup.has_unsaved_edits());
+        assert_eq!(lookup.unsaved_edits(), vec![(rook, "Rook".to_owned())]);
+        assert!(world.reader.unsaved_edits().is_empty(), "named once");
+        world.reader.texts().save_pending();
+        assert!(!world.reader.has_unsaved_edits(), "saved");
     }
 
     fn held(page: &WorldPage) -> Option<String> {

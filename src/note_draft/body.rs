@@ -32,7 +32,7 @@
 //!
 //! A copy keeps the revision and the history.
 use crate::design::text_draft::TextDraft;
-use splat_content_ui::note_editor::history::{
+use crate::note_editor::history::{
     Applied, BodyRevision, Change, Edit, Place, Snapshot, Stepped, Versions,
 };
 use std::ops::Range;
@@ -47,7 +47,7 @@ pub struct NoteBody {
     /// The snapshot of this revision, made once when a view asks (`snapshot`).
     snapshot: OnceLock<Snapshot>,
     /// The headings of this revision's words, read once when a feature asks (`headings`).
-    headings: OnceLock<std::sync::Arc<crate::sessions::Headings>>,
+    headings: OnceLock<std::sync::Arc<crate::note_draft::headings::Headings>>,
 }
 
 impl NoteBody {
@@ -111,11 +111,10 @@ impl NoteBody {
 
     /// The headings of the words now (`crate::sessions::headings`): read once per revision, so
     /// every feature that finds a section in the draft's words shares one parse.
-    pub fn headings(&self) -> std::sync::Arc<crate::sessions::Headings> {
-        std::sync::Arc::clone(
-            self.headings
-                .get_or_init(|| std::sync::Arc::new(crate::sessions::headings(self.as_str()))),
-        )
+    pub fn headings(&self) -> std::sync::Arc<crate::note_draft::headings::Headings> {
+        std::sync::Arc::clone(self.headings.get_or_init(|| {
+            std::sync::Arc::new(crate::note_draft::headings::headings(self.as_str()))
+        }))
     }
 
     /// The DM's edit from a view whose words are revision `base` (see the module).
