@@ -2295,7 +2295,7 @@ fn walk_drag_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
     let mut steps: Vec<Walk> = Vec::new();
     for step in walk_steps(seed, count, plain) {
         let marked = matches!(steps.last(), Some(Walk::Compose(_)));
-        if drags.next() % 6 == 0 && !marked {
+        if drags.next().is_multiple_of(6) && !marked {
             steps.push(Walk::Drag(drags.next()));
         }
         steps.push(step);
