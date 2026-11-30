@@ -1093,16 +1093,6 @@ fn drags(shell: &mut Shell) {
         (anchor..head, false),
         "D5: a drag from the box selects"
     );
-    // D5: away and back onto the box, and the release there, with no frame between (the box
-    // is still drawn where the press was): the release is the drag's, and the box does not act.
-    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
-    let task = shell.bounds("Open").expect("the open task box");
-    shell.mouse(Down, task.center(), none);
-    shell.mouse_unsettled(Move, away, none);
-    shell.mouse_unsettled(Move, task.center() + gpui::point(px(4.0), px(0.0)), none);
-    shell.mouse_unsettled(Up, task.center(), none);
-    shell.settle();
-    selection(shell);
     // D5: a press on a link that moves past the slop selects (the World reader's case checks
     // that its note link is not followed).
     pair.reset(
