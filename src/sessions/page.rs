@@ -5591,6 +5591,23 @@ mod tests {
             recap_preview("## What happened\n- [[Bridge]]\n", none),
             None
         );
+        // One rule for the heading: a blank after its text is the same heading, so the Notes
+        // panel and the recap both take the first.
+        let doubled = "## What happened \nThe heron slept.\n\n## What happened\nThe kite flew.\n";
+        let start = crate::sessions::notes_part_start(doubled);
+        assert_eq!(start, 0);
+        assert_eq!(
+            recap_preview(doubled, none).as_deref(),
+            Some("The heron slept.")
+        );
+        let deeper =
+            "Plan.\n\n### What happened ###\nThe heron slept.\n\n## What happened later\nNo.\n";
+        assert_eq!(crate::sessions::notes_part_start(deeper), "Plan.\n\n".len());
+        assert_eq!(
+            recap_preview(deeper, none).as_deref(),
+            Some("The heron slept."),
+            "the recap finds the heading by the one rule"
+        );
         // Row 16: `What happened` first, as carry-over reads it, then the processed recap.
         let both = "## Recap of last time\nWe won.\n\n## What happened\nWe ran.";
         assert_eq!(recap_preview(both, none).as_deref(), Some("We ran."));

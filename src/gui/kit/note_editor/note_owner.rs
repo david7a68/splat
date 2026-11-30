@@ -20,7 +20,9 @@ use super::NoteState;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
 use gpui_component::input::TextareaState;
 use splat_content_ui::note_editor::history::Edit;
-use splat_content_ui::note_editor::{NoteModel, Revision, Seat, Selection, Taken, ViewSelection};
+use splat_content_ui::note_editor::{
+    NoteModel, PartRule, Revision, Seat, Selection, Taken, ViewSelection,
+};
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -74,9 +76,18 @@ pub(super) struct Note {
 }
 
 impl Note {
-    pub(super) fn new(input: Entity<TextareaState>, placeholder: SharedString) -> Self {
+    /// `part`: the view shows the note's part, which this rule finds (`NoteModel::with_part`).
+    pub(super) fn new(
+        input: Entity<TextareaState>,
+        placeholder: SharedString,
+        part: Option<PartRule>,
+    ) -> Self {
+        let model = NoteModel::new("");
         Self {
-            model: NoteModel::new(""),
+            model: match part {
+                Some(rule) => model.with_part(rule),
+                None => model,
+            },
             input,
             placeholder,
             placeholder_shown: false,

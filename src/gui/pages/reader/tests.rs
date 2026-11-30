@@ -537,6 +537,22 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
     let plain_last_visible = text(&mut shell, "Last words.").is_some();
     let plain_prefix_hidden = text(&mut shell, "Some linked words").is_none();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
+        kit::markdown("start-beyond", SOURCE)
+            .start(usize::MAX)
+            .into_any_element()
+    });
+    for hidden in [
+        "Some linked words",
+        "Quoted words",
+        "Listed words",
+        "Last words.",
+    ] {
+        assert!(
+            text(&mut shell, hidden).is_none(),
+            "{hidden} lies before the start"
+        );
+    }
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         kit::markdown("start-with-hole", SOURCE)
             .written()
             .start(last)
