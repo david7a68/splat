@@ -293,60 +293,42 @@ impl EditDraft {
         {
             return Err(unread.reason.clone());
         }
+        // Each changed value, and a status, place or group that play changed with its Log line,
+        // made from the bytes it patches (`set_value`), as it is outside the form.
         let mut after = disk.clone();
-        if changed.status {
-            after = super::fields::patch(&after, "status", self.now.status.trim().into())?;
-        }
+        let null = Value::Null;
+        let status = Value::from(self.now.status.trim());
+        let groups = Value::Sequence(self.now.groups.clone());
         for (key, changed, now) in [
-            ("creature", changed.creature, &self.now.creature),
-            ("in", changed.place, &self.now.place),
-        ] {
-            if changed {
-                let value = now
-                    .clone()
-                    .map_or(Value::Null, |value| stored_value(index, value));
-                after = super::fields::patch(&after, key, value)?;
-            }
-        }
-        if changed.groups {
-            let groups = self
-                .now
-                .groups
-                .iter()
-                .cloned()
-                .map(|value| stored_value(index, value))
-                .collect();
-            after = super::fields::patch(&after, "part_of", Value::Sequence(groups))?;
-        }
-        // A status or a place that play changed goes in the Log, as it does outside the form.
-        if let Some(stamp) = log_as {
-            let null = Value::Null;
-            let status = (
-                Value::from(self.start.status.as_str()),
-                Value::from(self.now.status.trim()),
-            );
-            let place = (
-                self.start.place.as_ref().unwrap_or(&null),
+            ("status", changed.status, &status),
+            (
+                "creature",
+                changed.creature,
+                self.now.creature.as_ref().unwrap_or(&null),
+            ),
+            (
+                "in",
+                changed.place,
                 self.now.place.as_ref().unwrap_or(&null),
-            );
-            let groups = (
-                Value::Sequence(self.start.groups.clone()),
-                Value::Sequence(self.now.groups.clone()),
-            );
-            for (key, changed, before, now) in [
-                ("status", changed.status, &status.0, &status.1),
-                ("in", changed.place, place.0, place.1),
-                ("part_of", changed.groups, &groups.0, &groups.1),
-            ] {
-                // The same place under another spelling is not a change in play.
-                let same = key == "in"
-                    && index.world_value_target(before).is_some()
-                    && index.world_value_target(before) == index.world_value_target(now);
-                if changed && !same {
-                    let words = super::log_words(index, key, Some(before), now);
-                    after = super::lines::add_log(&after, &format!("{stamp}: {words}"));
-                }
+            ),
+            ("part_of", changed.groups, &groups),
+        ] {
+            if !changed {
+                continue;
             }
+            let stored = match now {
+                Value::Sequence(groups) if key == "part_of" => Value::Sequence(
+                    groups
+                        .iter()
+                        .cloned()
+                        .map(|value| stored_value(index, value))
+                        .collect(),
+                ),
+                Value::Null => Value::Null,
+                value if key == "status" => value.clone(),
+                value => stored_value(index, value.clone()),
+            };
+            after = super::set_value(index, &after, key, now, stored, log_as)?;
         }
         // For example, Overwrite adds a group that Obsidian added too. A write and an Undo
         // would change nothing.
@@ -1989,7 +1971,7 @@ mod tests {
         draft.now.groups.clear();
         assert!(!draft.dirty());
         // The text is not the form's: the DM writes it where it is read, and the form's Save
-        // takes its unsaved words in the same write.
+        // saves its unsaved words first, then writes the values.
         let texts = crate::world::texts::Texts::new();
         let item = &index.items[index.position(id).unwrap()];
         let words = texts
@@ -2021,11 +2003,11 @@ mod tests {
         );
         assert!(after.contains("\n# Rook\n"));
         assert!(after.ends_with("Owes Nell a favour.\n"));
-        // What it undoes to: exactly the bytes the write replaced. The typed words it carried
-        // come back unsaved after the Undo (`WriteUndo`), so Undo keeps them.
+        // What it undoes to: exactly the bytes the write replaced, which hold the typed words:
+        // they were saved first (`Texts::whole`), so Undo keeps them.
         assert_eq!(
             (change.before(), change.word.as_str()),
-            (before.as_str(), SAVED)
+            (format!("{before}\nOwes Nell a favour.\n").as_str(), SAVED)
         );
         drop(texts);
 

@@ -1182,7 +1182,9 @@ impl PlannedLine {
             ActFault::OtherNote => Cause::Replaced(file),
             // Only a draft of its own reaches here: it was dropped, so the file still holds the
             // line.
-            ActFault::NotSaved(..) | ActFault::KeptInDraft(_) => Cause::NotSaved(file),
+            ActFault::NotSaved(..) | ActFault::KeptInDraft(_) | ActFault::TypingNotSaved(_) => {
+                Cause::NotSaved(file)
+            }
             // An Undo puts back bytes; it reads nothing back. The note act's own cause.
             ActFault::NotShown(_) => super::kept::note_cause(fault, true).0,
         };
@@ -1924,6 +1926,7 @@ impl Sessions {
             .then_some(self.draft.as_mut())
             .flatten();
         let own_draft = draft.is_none();
+        let root = self.campaign.as_ref().map(|campaign| campaign.path.clone());
         self.travel
             .planned
             .undo_or_refuse(ticket, |planned| {
@@ -1941,12 +1944,13 @@ impl Sessions {
                 } else {
                     // R45: only the exact file the act recorded (its path, its session's id and the
                     // words the act left), through the note's checked path.
-                    match crate::sessions::Draft::open(&planned.path) {
+                    let other = crate::sessions::Draft::open(&planned.path, planned.note);
+                    match other.map(|other| other.in_campaign(root.as_deref())) {
                         Ok(mut other) => {
                             undo.follow_save(&other);
                             undo.undo(&mut other)
                         }
-                        Err(_) => Err(ActFault::Missing),
+                        Err(error) => Err(ActFault::opening(&error)),
                     }
                 };
                 result.map_err(|fault| planned.refusal(&fault, planned.path.exists()))
@@ -2401,8 +2405,9 @@ impl Sessions {
                 .plan_line_act(book, Some(note), journey, chosen, &fights, &names.groups)
                 .map_err(|words| format!("{NOT_ADDED} {words}"));
         }
-        let mut other = crate::sessions::Draft::open(&path)
-            .map_err(|_| format!("{NOT_ADDED} {}", ActFault::Missing.words()))?;
+        let mut other = crate::sessions::Draft::open(&path, note)
+            .map(|other| other.in_campaign(self.campaign_root().as_deref()))
+            .map_err(|error| format!("{NOT_ADDED} {}", ActFault::opening(&error).words()))?;
         let written = write_plan_line(
             &mut other,
             note,
@@ -3887,7 +3892,7 @@ mod tests {
         let sessions = Sessions {
             selected: session,
             notes: vec![note.clone()],
-            draft: Some(Draft::open(&note.path).unwrap()),
+            draft: Some(Draft::open(&note.path, note.id).unwrap()),
             ..Sessions::default()
         };
         let book = Book::default();
@@ -3986,7 +3991,7 @@ mod tests {
         let sessions = Sessions {
             selected: session,
             notes: vec![note.clone()],
-            draft: Some(Draft::open(&note.path).unwrap()),
+            draft: Some(Draft::open(&note.path, note.id).unwrap()),
             ..Sessions::default()
         };
         assert_eq!(
@@ -4116,7 +4121,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let mut draft = Draft::open(&note.path).unwrap();
+            let mut draft = Draft::open(&note.path, note.id).unwrap();
             let undo = draft
                 .apply(note.id, Apply::WithTyping, |words| {
                     Some(words.replace("- [[Bridge]]\n", ""))
@@ -4220,7 +4225,7 @@ mod tests {
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         let note = folder.path().join("note.md");
         fs::write(&note, "## What happened\n\nThe bridge held.\n").unwrap();
-        sessions.draft = Some(Draft::open(&note).unwrap());
+        sessions.draft = Some(Draft::without_id(&note).unwrap());
         book.remove(&first);
         delete(&mut sessions, &book, Some(run));
         assert!(sessions.removal_superseded(&book));
@@ -4482,7 +4487,7 @@ mod tests {
             campaign: Some(campaign("Marches")),
             selected: Some(a),
             notes: vec![a_note.clone(), b_note.clone()],
-            draft: Some(Draft::open(&a_note.path).unwrap()),
+            draft: Some(Draft::open(&a_note.path, a_note.id).unwrap()),
             open_event: Some("an event of A".into()),
             last_check: Some(Instant::now()),
             ..Sessions::default()
@@ -4553,6 +4558,24 @@ mod tests {
         b_file(0);
         assert!(sessions.draft.as_ref().unwrap().body.ends_with("More.\n"));
         assert!(sessions.scenes.added.is_some());
+        // Plan while B is selected and still holds a typed line. Undo on Timeline with A selected.
+        sessions.select(Some(b));
+        let draft = sessions.draft.as_mut().unwrap();
+        draft
+            .body
+            .own(|body| body.push_str("The sand ferry is late.\n"));
+        draft.edited();
+        sessions
+            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
+            .unwrap();
+        assert!(b_file(1).contains("The sand ferry is late."));
+        sessions.select(Some(a));
+        assert_eq!(sessions.try_plan_undo(), None);
+        assert!(
+            b_file(0).contains("The sand ferry is late."),
+            "a closed note keeps its saved typing"
+        );
+
         // Point 2: an edit outside Splat with the file's time kept is seen at the next disk check.
         let modified = fs::metadata(&b_note.path).unwrap().modified().unwrap();
         let edit_keeping_time = |text: String| {
@@ -5455,7 +5478,7 @@ mod tests {
             selected: Some(note.id),
             notes: vec![note.clone()],
             folder: Some(sessions.clone()),
-            draft: Some(Draft::open(&note.path).unwrap()),
+            draft: Some(Draft::open(&note.path, note.id).unwrap()),
             campaign: Some(crate::persistence::Campaign {
                 id: campaign,
                 name: "Marches".into(),
@@ -5510,7 +5533,7 @@ mod tests {
         assert_ne!(compact, before_probe);
         let no_heading = before_probe.replace("## Loot and rewards\n", "");
         fs::write(&note.path, &before_probe).unwrap();
-        page.draft = Some(Draft::open(&note.path).unwrap());
+        page.draft = Some(Draft::open(&note.path, note.id).unwrap());
         page.rewards = Rewards::default();
         page.do_rewards_act(
             (RewardsAct::Add(a.clone(), bridge.id), None),
@@ -5548,7 +5571,7 @@ mod tests {
             ("failed Add, successful retry", &before_probe, false, true),
         ] {
             fs::write(&note.path, start).unwrap();
-            page.draft = Some(Draft::open(&note.path).unwrap());
+            page.draft = Some(Draft::open(&note.path, note.id).unwrap());
             page.rewards = Rewards::default();
             if fail_add {
                 page.draft.as_mut().unwrap().failing_write = Some(28);
