@@ -939,23 +939,27 @@ fn plan_links<'a>(
 }
 
 /// The note's words with a plan line before the first line still to come, so that its fight is
-/// the next row. With nothing to come, it goes at the plan's end.
+/// the next row. With nothing to come, it goes at the plan's end. Read back (`shown_in`, in
+/// `insert_in_plan`): `Err` when the line would not show in the plan.
 fn plan_first(
     body: &str,
     line: &str,
     events: &[timeline::Event],
     session: Option<Uuid>,
     fights: &[PlanFight],
-) -> String {
+) -> Result<String, crate::sessions::NotShown> {
     let mut words = body.to_owned();
     match plan_links(body, events, session, fights)
         .into_iter()
         .find(|(_, _, waiting)| *waiting)
     {
-        Some((at, _, _)) => words.insert_str(at, &format!("{line}\n")),
-        None => insert_in_plan(&mut words, line),
+        Some((at, _, _)) => {
+            words.insert_str(at, &format!("{line}\n"));
+            crate::sessions::shown_in(&words, crate::sessions::PLAN, &[line])?;
+        }
+        None => insert_in_plan(&mut words, line)?,
     }
-    words
+    Ok(words)
 }
 
 /// The plan line of `Plan “<name>”`: the link, and the mark of the journey and the check it was
@@ -1179,6 +1183,8 @@ impl PlannedLine {
             // Only a draft of its own reaches here: it was dropped, so the file still holds the
             // line.
             ActFault::NotSaved(..) | ActFault::KeptInDraft(_) => Cause::NotSaved(file),
+            // An Undo puts back bytes; it reads nothing back. The note act's own cause.
+            ActFault::NotShown(_) => super::kept::note_cause(fault, true).0,
         };
         Refusal::new(
             FailedAct::NotRemoved { what, from },
@@ -1251,18 +1257,21 @@ fn write_plan_line(
     let line = road_plan_line(book, journey, chosen);
     let names: Vec<String> = fights.iter().map(|fight| fight.name.clone()).collect();
     let mut already = false;
+    let mut not_shown = None;
     let written = draft.apply(note, Apply::Now, |words| {
         let plan = JourneyPlan::read(words, &book.events, Some(note), &names, groups);
         if plan.get(&chosen.name) == Some(true) {
             already = true;
             return None;
         }
-        Some(plan_first(words, &line, &book.events, Some(note), fights))
+        plan_first(words, &line, &book.events, Some(note), fights)
+            .map_err(|why| not_shown = Some(why))
+            .ok()
     });
     if already {
         Written::Already
     } else {
-        Written::Done(written)
+        Written::Done(crate::sessions::with_shown(written, not_shown))
     }
 }
 
@@ -3200,7 +3209,13 @@ impl Sessions {
         let (result, failed) = match act {
             SceneAct::StartFight(_) | SceneAct::AddToLog(..) => return,
             SceneAct::Add(words) => {
-                let result = draft.apply(note, Apply::Now, |text| Some(add_scene(text, &words)));
+                let mut not_shown = None;
+                let result = draft.apply(note, Apply::Now, |text| {
+                    add_scene(text, &words)
+                        .map_err(|why| not_shown = Some(why))
+                        .ok()
+                });
+                let result = crate::sessions::with_shown(result, not_shown);
                 let failed = FailedAct::NotAdded {
                     what: scene(&plain_links(&words)),
                     to: within.clone(),
@@ -4276,7 +4291,8 @@ mod tests {
             &book.events,
             Some(session),
             &fights,
-        );
+        )
+        .unwrap();
         assert_eq!(
             after,
             body.replace(
@@ -4314,7 +4330,7 @@ mod tests {
             line.starts_with("- [[Wolf Pack]] <!-- splat:check journey="),
             "{line}"
         );
-        let marked = plan_first(body, &line, &book.events, Some(session), &fights);
+        let marked = plan_first(body, &line, &book.events, Some(session), &fights).unwrap();
         assert_eq!(unlink_planned_fight(&marked, "Wolf Pack", 1), body);
         // With every fight played, the line goes at the plan's end, before the next heading.
         let all = book.add(Kind::Encounter, Some(session));
@@ -4331,13 +4347,27 @@ mod tests {
             &book.events,
             Some(session),
             &fights,
-        );
+        )
+        .unwrap();
         assert_eq!(
             after,
             body.replace(
                 "- [[Bridge Ambush]]\n",
                 "- [[Bridge Ambush]]\n- [[Wolf Pack]]\n"
             )
+        );
+        // A code block above the plan that is not closed: read back, the line would be code.
+        assert_eq!(
+            plan_first(
+                "## Recap of last time\n\n```\nsignal\n\n## Plan for tonight\n\n- [[Bridge]]\n",
+                "- [[Wolf Pack]]",
+                &book.events,
+                Some(session),
+                &fights,
+            )
+            .map_err(|why| why.in_code),
+            Err(true),
+            "a plan line in a code block is refused"
         );
         // Row 123, point 3: the plan's rows (`PlanModel`) and the offer's and the write's reader
         // (`plan_links`, through `JourneyPlan::read`) read one plan alike: a duplicate, a link

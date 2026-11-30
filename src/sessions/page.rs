@@ -1075,17 +1075,29 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
 
 /// Keep plan links in the file, but do not repeat fights, groups and scenes in Read. `scenes`
 /// are the scenes' whole lines, as the plan model found them.
-fn compact_plan_for_reading(
+pub(super) fn compact_plan_for_reading(
     body: &str,
     fights: &[PlanFight],
     groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
     scenes: &[&str],
     beside: bool,
 ) -> String {
+    compact_plan(body, fights, groups, scenes, beside).0
+}
+
+/// The same, with the range of the summary it put in place of the plan's words (none beside
+/// the plan, or when the plan stays as it is): Read takes the summary from there.
+pub(super) fn compact_plan(
+    body: &str,
+    fights: &[PlanFight],
+    groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
+    scenes: &[&str],
+    beside: bool,
+) -> (String, Option<std::ops::Range<usize>>) {
     // The plan's heading and words, from one call: what is cut or replaced below is what was
     // read here.
     let Some(found) = super::section(body, super::PLAN) else {
-        return body.to_owned();
+        return (body.to_owned(), None);
     };
     let plan = body[found.words.clone()].trim();
     // A line planned from a journey's check ends with its mark, which no reader shows.
@@ -1119,7 +1131,7 @@ fn compact_plan_for_reading(
             })
         });
     if !only_planned_links {
-        return body.to_owned();
+        return (body.to_owned(), None);
     }
     let fight_count = lines
         .iter()
@@ -1171,10 +1183,10 @@ fn compact_plan_for_reading(
     let mut reading = body.to_owned();
     if beside {
         reading.replace_range(found.heading.start..end, "");
-    } else {
-        reading.replace_range(start..end, &words);
+        return (reading, None);
     }
-    reading
+    reading.replace_range(start..end, &words);
+    (reading, Some(start..start + words.len()))
 }
 
 /// Whether `body` has a line of words: not blank, not a heading's (`super::headings`), and not a
@@ -3778,16 +3790,23 @@ impl Sessions {
         };
         let line = format!("- [[{name}]]");
         // A picker's line: no result line, no Undo of its own. The note's own write: Ctrl+Z takes
-        // it back.
-        draft
-            .apply_own(session, Apply::WithTyping, |words| {
-                let mut words = words.to_owned();
-                insert_in_plan(&mut words, &line);
-                Some(words)
-            })
-            .ok();
+        // it back. Read back (`insert_in_plan`): a line that would not show in the plan is not
+        // written, and the page says why.
+        let mut not_shown = None;
+        let result = draft.apply_own(session, Apply::WithTyping, |words| {
+            let mut words = words.to_owned();
+            insert_in_plan(&mut words, &line)
+                .map_err(|why| not_shown = Some(why))
+                .ok()?;
+            Some(words)
+        });
         self.mentions
             .insert(session, timeline::referenced_ids(&draft.body));
+        if let Err(fault @ crate::sessions::ActFault::NotShown(_)) =
+            crate::sessions::with_shown(result, not_shown)
+        {
+            self.say(Tone::Warning, fault.words().to_owned(), None);
+        }
     }
 
     /// A saved group has a new name. Every note's link to it follows, so that no plan loses it.

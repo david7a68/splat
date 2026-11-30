@@ -462,6 +462,13 @@ impl NoteState {
             return;
         }
         let path = self.cache.and_then(|cache| history::path(now, cache));
+        // Words taken whole (a load, or a view too far behind) while the input method holds
+        // marked text would move the composition off the words it was made in: wait. Its commit
+        // is the DM's edit, which the draft carries to the words now (never dropped), and the
+        // view follows then (`flush`).
+        if path.is_none() && self.cache.is_some() && self.note.composing(window, cx) {
+            return;
+        }
         let taken_whole = path.is_none();
         self.note.program(window, cx, |model| match &path {
             Some(changes) => model.follow(&now.words, Follow::Changes(changes)),

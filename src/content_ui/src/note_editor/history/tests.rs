@@ -205,6 +205,19 @@ fn part_view(doc: &mut Doc) {
 /// nothing moves the caret when the window changes.
 #[test]
 fn a_window_follows_the_words_and_holds_the_caret() {
+    // A whole page, and a panel whose heading has gone. The old head is inside the
+    // replacement glyph and must clip to its first byte. Identical words keep the selection.
+    for panel in [false, true] {
+        let mut doc = Doc::new("## What happened\n123456789\n");
+        if panel {
+            part_view(&mut doc);
+        }
+        doc.model.set_selection(doc.model.select(2..5, false));
+        doc.model.follow(&doc.words, Follow::Whole);
+        assert_eq!(doc.model.selection().unwrap().range(), 2..5);
+        doc.model.follow("La🦢n", Follow::Whole);
+        assert_eq!(doc.model.selection().unwrap().range(), 2..2);
+    }
     let plan = "Plan\n\n- [[Oar crew]]\n\n";
     let rest = "## What happened\n\nWolves came.\n\n## Open threads\n\nAsk [[Oar crew]].\n";
     let mut doc = Doc::new(&format!("{plan}{rest}"));

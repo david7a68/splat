@@ -652,8 +652,21 @@ pub struct NoteModel {
     revision: Revision,
     /// The last change of the words, and the revision it made (`carry`).
     last_change: Option<(Revision, Change)>,
-    /// The caret moved since the last edit: the next edit is a step of its own (`Joining`).
-    moved: bool,
+    /// What came since the last edit: the next edit is a step of its own after a move or a
+    /// load (`Joining`).
+    since: Since,
+}
+
+/// What came since a view's last edit (`NoteModel::since`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Since {
+    /// Nothing: the next edit may join the last.
+    #[default]
+    Edit,
+    /// The caret moved.
+    Move,
+    /// Other words were taken whole and the caret placed in them; nothing moved it since.
+    Load,
 }
 
 impl NoteModel {
@@ -673,7 +686,7 @@ impl NoteModel {
             part: None,
             revision: Revision::default(),
             last_change: None,
-            moved: false,
+            since: Since::Edit,
         }
     }
 
@@ -896,7 +909,7 @@ impl NoteModel {
             if now == before {
                 return Taken::Same;
             }
-            self.moved = true;
+            self.since = Since::Move;
             self.go(ModeMove::Track(now, seat.end));
             return Taken::Moved;
         }
@@ -923,10 +936,10 @@ impl NoteModel {
         let end = NoteByte(seat.start.0 + text.len());
         let after = self.clip(Seat { end, ..seat }.selection(selection));
         self.go(ModeMove::Track(after, end));
-        let joining = if std::mem::take(&mut self.moved) {
-            Joining::AfterMove
-        } else {
-            Joining::Continues
+        let joining = match std::mem::take(&mut self.since) {
+            Since::Edit => Joining::Continues,
+            Since::Move => Joining::AfterMove,
+            Since::Load => Joining::AfterLoad,
         };
         Taken::Edited(Edit::Replace {
             range: at..at + old_part.len(),
@@ -940,7 +953,7 @@ impl NoteModel {
     /// The program sets the selection (clipped to character boundaries), and opens the note at
     /// rest. The seat follows it.
     pub fn set_selection(&mut self, selection: Selection) {
-        self.moved = true;
+        self.since = Since::Move;
         self.go(ModeMove::Open(self.clip(selection)));
     }
 
@@ -991,7 +1004,10 @@ impl NoteModel {
         } else {
             self.revision.0 += 1;
         }
-        self.moved = true;
+        self.since = match follow {
+            Follow::Whole if !same => Since::Load,
+            _ => Since::Move,
+        };
         let after = after.unwrap_or_default();
         let after = match follow {
             Follow::Whole if !same => {

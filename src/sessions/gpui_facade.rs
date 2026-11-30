@@ -1253,12 +1253,22 @@ impl Sessions {
 
     /// The DM's edit in a view of the note, in bytes of the whole note, from a view whose words
     /// are revision `base`: what the draft did (`None` with no draft). An edit from older words
-    /// is carried to the words now, never dropped. After a step of the run, the first
-    /// words typed at the end of a line of words start a paragraph of their own: the app's own
-    /// write after the edit, with the caret after the typed words.
+    /// is carried to the words now, never dropped. The first words typed after a step of the
+    /// run, or at the caret a load of other words left, go on a line of their own where they
+    /// must (`sessions::own_line`): the app's own write after the edit, with the caret after the
+    /// typed words. A load itself changes no word.
     pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
         let draft = self.draft.as_mut()?;
         let typed = edit.typed().is_some();
+        // Typed at the caret a load of other words left (`Joining::AfterLoad`).
+        let after_load = typed
+            && matches!(
+                edit,
+                Edit::Replace {
+                    joining: splat_content_ui::note_editor::history::Joining::AfterLoad,
+                    ..
+                }
+            );
         let length = edit.typed().map_or(0, str::len);
         let applied = draft.body.edit(base, edit);
         // Where the typed words went (a carried edit's place is the caret it left).
@@ -1268,19 +1278,12 @@ impl Sessions {
             .log
             .last()
             .map_or(0, |logged| logged.change.at);
-        if std::mem::take(&mut self.break_before_words) && typed {
-            let words = draft.body.as_str();
-            let ends_words = !words[..at].is_empty()
-                && !words[..at].ends_with('\n')
-                && words[at + length..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| c == '\n');
-            if ends_words {
-                let now = format!("{}\n\n{}", &words[..at], &words[at..]);
-                let caret = at + 2 + length;
-                let _ = draft.body.own_words(now, Some((caret..caret, false)));
-            }
+        let after_step = std::mem::take(&mut self.break_before_words) && typed;
+        if (after_step || after_load)
+            && let Some((now, caret)) =
+                crate::sessions::own_line(draft.body.as_str(), at, length, after_step)
+        {
+            let _ = draft.body.own_words(now, Some((caret..caret, false)));
         }
         draft.edited();
         if let Some(session) = self.selected {

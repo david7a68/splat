@@ -371,5 +371,19 @@ pub(super) fn note_cause(
         ActFault::NotSaved(..) | ActFault::KeptInDraft(_) => {
             (Cause::NotSaved(file), Step::Check(file))
         }
+        ActFault::NotShown(why) if why.in_code => {
+            (Cause::CodeNotClosed(file), Step::CloseCode(file))
+        }
+        ActFault::NotShown(why) => (
+            Cause::NotShown {
+                file,
+                heading: crate::design::results::Name::new(why.section).unwrap_or(
+                    crate::design::results::Name::fallback(
+                        crate::design::results::Fallback::ThatSession,
+                    ),
+                ),
+            },
+            Step::Check(file),
+        ),
     }
 }

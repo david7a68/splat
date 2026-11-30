@@ -1627,6 +1627,24 @@ fn review_panel_after_whole_page_undo() {
     assert_eq!(note_words(&mut shell), "");
     shell.press("ctrl-z");
     assert_eq!(note_words(&mut shell), before);
+    // A sync writes a new sentence in front of the selected one, at the same path; both start
+    // with the same words. A load is not an edit: no selection goes through it, so the next
+    // word lands at the old caret's byte and leaves the new sentence whole.
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, false).unwrap();
+        let at = note.read(cx).words.find("bell").unwrap();
+        note.select(at..at + "bell".len(), window, cx);
+        note.focus(window, cx);
+    });
+    let incoming = before.replace("A bell rang.", "A bell tolled.\nA bell rang.");
+    load_note(&mut shell, &incoming);
+    shell.type_text("Reed");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        incoming.replacen("bell", "bellReed", 1),
+        "no selection goes through a load (page)"
+    );
     shell.click("Timeline");
     shell.press("ctrl-j");
     shell.press("ctrl-a");
@@ -1635,6 +1653,22 @@ fn review_panel_after_whole_page_undo() {
     assert_eq!(
         review_saved_body(&mut shell),
         format!("{prefix}A heron flew.")
+    );
+    // The same in the Notes panel.
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, true).unwrap();
+        let at = note.read(cx).words.find("heron").unwrap();
+        note.select(at..at + "heron".len(), window, cx);
+        note.focus(window, cx);
+    });
+    let incoming = note_words(&mut shell).replace("A heron flew.", "A heron dived.\nA heron flew.");
+    load_note(&mut shell, &incoming);
+    shell.type_text("Reed");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        incoming.replacen("heron", "heronReed", 1),
+        "no selection goes through a load (panel)"
     );
 }
 
@@ -1700,6 +1734,43 @@ fn review_panel_after_group_rename() {
         after.contains("\n## What happened\nWren\nA bell rang."),
         "the next word goes under the heading: {after}"
     );
+    // A sync leaves What happened as the note's last line, or right before the next heading:
+    // no line under it to type on. The load writes nothing and asks for no save; the first
+    // words typed after it start their own line.
+    for tail in ["", "\n## Open threads\n"] {
+        // As the DM leaves it: a fresh line under What happened (Ctrl+J closes the panel and
+        // opens it again on that line), saved.
+        load_note(
+            &mut shell,
+            "## What happened\n\nA bell rang.\n\n\n\n## Open threads\n",
+        );
+        shell.press("ctrl-j");
+        shell.press("ctrl-j");
+        shell.press("ctrl-s");
+        // The plan is longer than the old words: the old caret's byte falls above the part.
+        let plan = "Follow the stream to the second footbridge. ".repeat(12);
+        let incoming = format!("## Plan for tonight\n\n{plan}\n\n## What happened{tail}");
+        load_note(&mut shell, &incoming);
+        let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+        let unsaved = shell.read(|root| {
+            matches!(
+                root.app.sessions.gv_draft_state(),
+                Some(crate::sessions::DraftState::Unsaved)
+            )
+        });
+        assert!(
+            std::fs::read_to_string(&path).unwrap().ends_with(&incoming) && !unsaved,
+            "a load writes nothing and asks for no save"
+        );
+        shell.type_text("Wren");
+        shell.press("ctrl-s");
+        let saved = review_saved_body(&mut shell);
+        assert_eq!(
+            crate::sessions::section_text(&saved, "What happened").as_deref(),
+            Some("Wren"),
+            "the first words after a load start their own line: {saved}"
+        );
+    }
 }
 
 /// Ctrl+J opens the notes panel beside another page, with the note's slice from What happened;

@@ -94,6 +94,9 @@ impl Change {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Logged {
     pub from: BodyRevision,
+    /// The load of the words at `from`. A write that loads other words from the file is logged
+    /// with the load before it, so a view's way from `from` never crosses a load (`since`).
+    pub from_load: LoadId,
     pub to: BodyRevision,
     pub change: Change,
     pub selection: Option<Selection>,
@@ -111,13 +114,15 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// The writes from `revision` to these words, in order: none at this revision; `None` when
-    /// `revision` is older than the log or of other words (the view then takes the words whole).
+    /// `revision` is older than the log, of other words, or of another load (the view then takes
+    /// the words whole). A load is not an edit: no selection is moved through one, whatever the
+    /// log holds. The one way a view gets a path (`path`).
     pub fn since(&self, revision: BodyRevision) -> Option<&[Logged]> {
         if revision == self.revision {
             return Some(&[]);
         }
         let first = self.log.iter().position(|logged| logged.from == revision)?;
-        Some(&self.log[first..])
+        (self.log[first].from_load == self.load).then(|| &self.log[first..])
     }
 }
 
@@ -141,6 +146,10 @@ pub enum Joining {
     Continues,
     /// The caret moved since the last edit: a step of its own, which the next edit may join.
     AfterMove,
+    /// The caret is where a load of other words left it, not moved since: a step of its own,
+    /// as `AfterMove`. The draft may give the typed words a line of their own
+    /// (`sessions::own_line`).
+    AfterLoad,
     /// A task box pressed: one byte, a step of its own, and the selection stays.
     Task,
 }
@@ -387,6 +396,7 @@ impl Versions {
         }
         self.log.push_back(Logged {
             from: self.revision,
+            from_load: self.load,
             to,
             change,
             selection,
@@ -521,7 +531,7 @@ impl Versions {
                 }
             }
             joining => {
-                if joining == Joining::AfterMove {
+                if matches!(joining, Joining::AfterMove | Joining::AfterLoad) {
                     self.history.close();
                 }
                 Step {
@@ -583,7 +593,10 @@ impl Versions {
     /// An act's write or words from the file: the words become `new` (line endings
     /// normalised), the typing history ends, and a fresh revision is taken whether or not the
     /// words differ, so nothing kept from before reads any more.
-    /// Words from the file (a load, a reload, a discard): `reset`, and a new load.
+    /// Words from the file (a load, a reload, a discard): `reset`, and a new load. The change is
+    /// logged with the load before it: the draft carries a DM's edit made on the older words
+    /// through it (`edit`), so typed words are not dropped, but no view moves a selection
+    /// through it (`Snapshot::since`).
     pub fn loaded(&mut self, words: &mut String, new: &str) -> Change {
         let change = self.reset(words, new);
         self.load = LoadId::fresh();
