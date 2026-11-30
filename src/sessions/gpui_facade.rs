@@ -1237,8 +1237,9 @@ pub struct ReadView {
 /// words in that note start a paragraph of their own. When the first key typed is at the end of
 /// a line that has words, the page puts a blank line before it. That break is part of the DM's
 /// typing: it is in the same Undo step as the words typed with it (`Joining::NewThought`), and
-/// Undo removes it with them. A key that is itself a line break needs none. `None`: the edit is
-/// recorded as typed.
+/// Undo removes it with them. A key that is itself a line break needs none: Enter in a list
+/// (`markdown_keys`) starts with its line break too, so the list goes on with no break before it.
+/// `None`: the edit is recorded as typed.
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     let Edit::Replace {
         range,

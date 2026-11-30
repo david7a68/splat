@@ -1469,6 +1469,9 @@ enum Walk {
     OwnWrite(u64),
     /// New words from elsewhere (a new load) with a selection the number picks.
     Load(u64),
+    /// The caret at the end of the list, task or quote line this number picks (a program's
+    /// caret in both editors), then Enter (`markdown_keys`).
+    ListEnter(u64),
 }
 
 const WALK_MOVES: &[&str] = &[
@@ -1500,6 +1503,26 @@ const WALK_LETTERS: &[&str] = &["a", " ", "é", "#", "*", "-", "["];
 /// where a drawn block's row is laid out as its source is.
 const WALK_PLAIN_LETTERS: &[&str] = &["a", " ", "é"];
 
+/// Where each line of `words` that starts with a list marker, a task box or a quote mark ends.
+fn marked_line_ends(words: &str) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut start = 0;
+    for line in words.split('\n') {
+        let marks = line.trim_start_matches([' ', '>']);
+        let quoted = line.trim_start().starts_with('>');
+        let digits = marks.bytes().take_while(u8::is_ascii_digit).count();
+        let listed = ["- ", "* ", "+ "]
+            .iter()
+            .any(|bullet| marks.starts_with(bullet))
+            || (digits > 0 && [". ", ") "].iter().any(|d| marks[digits..].starts_with(d)));
+        if quoted || listed {
+            ends.push(start + line.len());
+        }
+        start += line.len() + 1;
+    }
+    ends
+}
+
 /// A small seeded generator: the same seed gives the same walk.
 struct Seeded(u64);
 
@@ -1524,6 +1547,8 @@ fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
         WALK_LETTERS
     };
     let mut rng = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    // The Markdown keys' own stream: the other steps stay the ones the seed gave before them.
+    let mut marks = Seeded(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
     let mut steps = Vec::new();
     while steps.len() < count {
         match rng.next() % 100 {
@@ -1547,7 +1572,6 @@ fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
             }
             // (On markup a press can follow a link or tick a task box: words with no markup.)
             95 if plain => steps.push(Walk::Press(rng.next())),
-            95 => steps.push(Walk::TabAway),
             // Then Up or Down from a row's far end, where a row that goes on after a soft wrap
             // ends.
             96 if plain => {
@@ -1556,7 +1580,13 @@ fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
                     Walk::Key(rng.pick(WALK_VERTICAL)),
                 ]);
             }
-            96 => steps.push(Walk::TabAway),
+            // On markup, the Markdown keys: Ctrl+B and Ctrl+I on the selection there, and Enter
+            // at the end of a list, task or quote line.
+            95 | 96 => steps.push(match marks.next() % 4 {
+                0 => Walk::Key("ctrl-b"),
+                1 => Walk::Key("ctrl-i"),
+                _ => Walk::ListEnter(marks.next()),
+            }),
             97 => {
                 let moves: &[&str] = &["right", "left", "down", "up"];
                 steps.push(Walk::Twice(rng.pick(moves), rng.pick(letters)));
@@ -2337,6 +2367,18 @@ fn random_walk(
                         Which::Plain => plain.focus(window, cx),
                     });
                 }
+                Walk::ListEnter(pick) => {
+                    let words = pair.state(shell, which).0;
+                    let ends = marked_line_ends(&words);
+                    if !ends.is_empty() {
+                        let caret = ends[(pick % ends.len() as u64) as usize];
+                        shell.update(move |_, window, cx| match which {
+                            Which::Note => note.set_caret(caret, window, cx),
+                            Which::Plain => plain.set_caret(caret, cx),
+                        });
+                    }
+                    shell.press("enter");
+                }
                 Walk::OwnWrite(pick) | Walk::Load(pick) => {
                     let words = pair.state(shell, which).0;
                     let at = splat_content_ui::note_editor::floor_boundary(
@@ -2796,6 +2838,81 @@ fn undo_goes_back_across_blocks() {
         synced,
         "the box is still valid Markdown"
     );
+    // Issue 984, in both editors: Enter goes on with a task list and ends it on the empty
+    // item, Ctrl+B and Ctrl+I put marks around a selection, and each key is one Undo step that
+    // gives back the words and the selection from before it. The letters typed before a key are
+    // a step of their own.
+    let words = "Birch\n\n- [x] Count";
+    let typed = "Birch\n\n- [x] Count oaks";
+    let at = |n: usize| n..n;
+    for which in [Which::Note, Which::Plain] {
+        pair.reset(&mut shell, which, words, at(words.len()), false);
+        shell.type_text(" oaks");
+        shell.press("enter");
+        let next = format!("{typed}\n- [ ] ");
+        let went_on = (next.clone(), at(next.len()), false);
+        assert_eq!(
+            pair.state(&mut shell, which),
+            went_on,
+            "{which:?}: Enter makes the next task, its box empty"
+        );
+        shell.press("enter");
+        let ended = format!("{typed}\n");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (ended.clone(), at(ended.len()), false),
+            "{which:?}: Enter on the empty task ends the list"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            went_on,
+            "{which:?}: one Ctrl+Z takes back the list's end"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (typed.to_owned(), at(typed.len()), false),
+            "{which:?}: one Ctrl+Z takes back the next task"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which).0,
+            words,
+            "{which:?}: the letters typed before are a step of their own"
+        );
+        let count = words.find("Count").unwrap();
+        pair.reset(&mut shell, which, words, count..count + 5, true);
+        shell.press("ctrl-b");
+        let strong = words.replace("Count", "**Count**");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (strong.clone(), count + 2..count + 7, true),
+            "{which:?}: Ctrl+B puts strong marks around the selection, which stays on its words"
+        );
+        shell.press("ctrl-i");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (
+                words.replace("Count", "***Count***"),
+                count + 3..count + 8,
+                true
+            ),
+            "{which:?}: Ctrl+I adds emphasis to strong words"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (strong, count + 2..count + 7, true),
+            "{which:?}: one Ctrl+Z takes back the emphasis"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (words.to_owned(), count..count + 5, true),
+            "{which:?}: one Ctrl+Z takes back the strong marks"
+        );
+    }
 }
 
 impl NoteHandle {

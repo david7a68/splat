@@ -138,7 +138,7 @@ const PIECES: &[&str] = &[
 const GAPS: &[&str] = &["\n", "\n\n", "\n\n\n", "\n \n", "\n\n\n\n"];
 
 /// A note: leading blank lines, pieces with gaps between, and a last newline or none.
-fn note() -> impl Strategy<Value = String> {
+pub(super) fn note() -> impl Strategy<Value = String> {
     (
         0..3usize,
         prop::collection::vec((0..PIECES.len(), 0..GAPS.len()), 0..12),
@@ -160,7 +160,7 @@ fn note() -> impl Strategy<Value = String> {
 }
 
 /// A character boundary of `text`, from a number.
-fn boundary(text: &str, pick: usize) -> usize {
+pub(super) fn boundary(text: &str, pick: usize) -> usize {
     let bounds: Vec<usize> = (0..=text.len())
         .filter(|at| text.is_char_boundary(*at))
         .collect();

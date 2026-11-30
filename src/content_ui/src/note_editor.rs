@@ -32,6 +32,7 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
 use std::ops::Range;
 
 pub mod history;
+pub mod markdown_keys;
 use history::{Change, Edit, Joining};
 
 /// The parser options of the Reader's parse, shared so a segment is a block as the Reader
@@ -275,10 +276,12 @@ impl Starts {
     }
 }
 
-/// A source's segments, and where each task box (`[ ]`, `[x]`) is.
+/// A source's segments, where each task box (`[ ]`, `[x]`) is, and the bytes of every code
+/// block, table, HTML block and inline HTML or comment (`markdown_keys` changes none of them).
 struct Split {
     segments: Vec<Segment>,
     tasks: Vec<usize>,
+    verbatim: Vec<Range<usize>>,
 }
 
 fn split(source: &str) -> Split {
@@ -291,8 +294,13 @@ fn split(source: &str) -> Split {
     let mut holders: Vec<Range<usize>> = Vec::new();
     let mut quotes: Vec<Range<usize>> = Vec::new();
     let mut tasks = Vec::new();
+    let mut verbatim = Vec::new();
     for (event, range) in Parser::new_ext(source, READER_OPTIONS).into_offset_iter() {
         let kind = match event {
+            Event::InlineHtml(_) => {
+                verbatim.push(range);
+                continue;
+            }
             Event::Start(Tag::BlockQuote(_)) => {
                 quotes.push(range);
                 continue;
@@ -310,6 +318,9 @@ fn split(source: &str) -> Split {
             }
             _ => continue,
         };
+        if matches!(kind, BlockKind::Table | BlockKind::Code | BlockKind::Html) {
+            verbatim.push(range.clone());
+        }
         match kind {
             BlockKind::Table
             | BlockKind::Code
@@ -415,7 +426,11 @@ fn split(source: &str) -> Split {
             kind: *kind,
         })
         .collect();
-    Split { segments, tasks }
+    Split {
+        segments,
+        tasks,
+        verbatim,
+    }
 }
 
 /// The source's segments, in order. Every caret position `0..=len` belongs to exactly one:
@@ -671,7 +686,9 @@ impl NoteModel {
             std::borrow::Cow::Borrowed(_) => source,
             std::borrow::Cow::Owned(normal) => normal,
         };
-        let Split { segments, tasks } = split(&source);
+        let Split {
+            segments, tasks, ..
+        } = split(&source);
         Self {
             source,
             segments,
@@ -756,7 +773,9 @@ impl NoteModel {
     /// before reads any more.
     fn resplit(&mut self) {
         debug_assert!(!self.source.contains('\r'), "the model’s words hold no \\r");
-        let Split { segments, tasks } = split(&self.source);
+        let Split {
+            segments, tasks, ..
+        } = split(&self.source);
         self.segments = segments;
         self.tasks = tasks;
         self.find_part();
@@ -1034,6 +1053,41 @@ impl NoteModel {
         self.resplit();
         self.last_change = None;
         Some(Edit::SetTask { at, done })
+    }
+
+    /// A key that rewrites the Markdown around the selection (`markdown_keys`): its one edit is
+    /// made here and comes back for the draft, and the selection is the one it leaves. `None`,
+    /// and nothing changes, when the key's rule does not apply (or nothing is open).
+    pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Edit> {
+        let selection = self.selection()?;
+        let edit = markdown_keys::markdown_key(
+            key,
+            &self.source,
+            selection.range(),
+            selection.reversed(),
+        )?;
+        let Edit::Replace {
+            range, text, after, ..
+        } = &edit
+        else {
+            return None;
+        };
+        self.source.replace_range(range.clone(), text);
+        self.resplit();
+        self.last_change = Some((
+            self.revision,
+            Change {
+                at: range.start,
+                old: range.len(),
+                new: text.len(),
+            },
+        ));
+        let after = Selection {
+            anchor: self.in_words(after.anchor.0),
+            head: self.in_words(after.head.0),
+        };
+        self.go(ModeMove::Place(after));
+        Some(edit)
     }
 
     /// Widen the seat by the next segment toward `toward`. False when none lies there (or

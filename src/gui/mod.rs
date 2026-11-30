@@ -119,6 +119,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("SplatRoot")),
         KeyBinding::new("ctrl-s", Save, Some("SplatRoot")),
     ]);
+    cx.bind_keys(kit::markdown_source::bindings());
 }
 
 /// What the rail says about the D&D Beyond account (`crate::Connection`).
