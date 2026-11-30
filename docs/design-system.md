@@ -1979,6 +1979,9 @@ deleted or moved out of the campaign.` or `Your unsaved text of <name> waits: it
 written now. Copy the text, or repair the note.`, with `Copy draft text` and `Discard draft`; `<name> draft discarded.`
 has `Undo discard of <name>`. A second copy of the note offers no editor; words typed before it are saved to the file
 Splat read while it still holds the bytes Splat read. The close and campaign-switch guards count unsaved text, once.
+A line ending is not a word: the text is read with `\n` endings (`\r\n` and a lone `\r` too), and a note whose text
+the DM changes is saved with `\n` endings throughout, head and text; a note the DM only reads, or changes only by a
+value, keeps its bytes. The conflict view compares the texts as read.
 
 Each question has a box before its words, the theme's checkbox with a 24 px target and an `S` gap, named
 `Open: <words>`. A tick writes `[x]` into that line of its note at once, through the World's write path, only while

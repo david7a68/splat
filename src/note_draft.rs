@@ -40,8 +40,14 @@ pub enum DraftState {
     Failed(String),
 }
 
-/// What kind of note a file is: where its head ends, and which note it is.
+/// What kind of note a file is: how Splat reads its bytes, where its head ends, and which note
+/// it is.
 pub trait NoteFile: Clone {
+    /// The text Splat reads from the file's bytes, before it splits it. The byte guard always
+    /// compares the raw bytes (`baseline`); this is what the head and the words are made of.
+    fn read<'a>(&self, bytes: &'a str) -> std::borrow::Cow<'a, str> {
+        std::borrow::Cow::Borrowed(bytes)
+    }
     /// The head the editor never shows, and the words. `None` when `text` has no head of this
     /// kind: then all of it is words.
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)>;
@@ -100,8 +106,10 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// A draft of `text`, the bytes the file at `path` holds now.
     pub fn of_text(path: &Path, file: F, text: String) -> Self {
-        let (prefix, body) = file.split(&text).unwrap_or(("", &text));
+        let read = file.read(&text);
+        let (prefix, body) = file.split(&read).unwrap_or(("", &read));
         let (prefix, body) = (prefix.to_owned(), NoteBody::new(body));
+        drop(read);
         Self {
             path: path.to_owned(),
             prefix,
@@ -228,7 +236,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// newer, and the DM chose only about the words, so the disk's head is kept.
     pub fn overwrite(&mut self) {
         if let Ok(current) = fs::read_to_string(&self.path)
-            && let Some((prefix, _)) = self.file.split(&current)
+            && let Some((prefix, _)) = self.file.split(&self.file.read(&current))
         {
             self.prefix = prefix.to_owned();
         }
@@ -238,9 +246,11 @@ impl<F: NoteFile> FileDraft<F> {
     /// Back to the file: its head and its words (`NoteBody::loaded`, so no Undo spans it).
     pub fn reload(&mut self) -> Result<(), String> {
         let text = fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
-        let (prefix, words) = self.file.split(&text).unwrap_or(("", &text));
+        let read = self.file.read(&text);
+        let (prefix, words) = self.file.split(&read).unwrap_or(("", &read));
         self.prefix = prefix.to_owned();
         let words = words.to_owned();
+        drop(read);
         let _ = self.body.loaded(|body| body.replace(words));
         self.baseline = Some(text);
         self.state = DraftState::Clean;

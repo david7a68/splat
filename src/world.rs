@@ -4384,6 +4384,81 @@ mod tests {
         }
     }
 
+    /// A line ending is not a word: a world note with `\r\n` endings gives its text's editor the
+    /// same words as its `\n` twin (so the same drawn document); a walk asks for no save and
+    /// leaves the file's bytes; a value change with no unsaved text keeps them (the plain path);
+    /// one typed letter saves the whole file, head and text, with `\n`.
+    #[test]
+    fn a_crlf_note_is_read_with_line_feeds_and_rewritten_only_when_its_text_is() {
+        use texts::Place;
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = sample_campaign(dir.path());
+        let hob = create_entry(&campaign, "Hob", "npc").unwrap();
+        let twin = create_entry(&campaign, "Twin", "npc").unwrap();
+        let path = dir.path().join("NPCs/Hob.md");
+        let lf = fs::read_to_string(&path).unwrap();
+        let body = "Keeps the gate.\n\n## Wants\n\nA warm cloak.\n";
+        let lf = format!("{lf}{body}");
+        let crlf = lf.replace('\n', "\r\n");
+        fs::write(&path, &crlf).unwrap();
+        let twin_path = dir.path().join("NPCs/Twin.md");
+        let twin_file = fs::read_to_string(&twin_path).unwrap();
+        fs::write(&twin_path, format!("{twin_file}{body}")).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let mut reader = Reader::default();
+        let texts = reader.texts().clone();
+        let item = &index.items[index.position(hob).unwrap()];
+        let twin_item = &index.items[index.position(twin).unwrap()];
+        let words = texts.view(&campaign, item, Place::World).unwrap().words;
+        let twin_words = texts
+            .view(&campaign, twin_item, Place::World)
+            .unwrap()
+            .words;
+        assert!(
+            !words.contains('\r'),
+            "the editor's words have no \\r: {words:?}"
+        );
+        assert_eq!(words, twin_words, "the same words as the \\n twin");
+        // A walk: nothing typed, nothing saved, the bytes kept.
+        texts.edited(campaign.id, hob, Place::World, &words);
+        texts.save_pending();
+        texts.poll(std::time::Instant::now());
+        assert!(
+            texts.unsaved(campaign.id).is_empty(),
+            "loading makes no draft dirty"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            crlf,
+            "the file keeps its bytes"
+        );
+        // A value change with no unsaved text takes the plain path: the \r\n endings stay.
+        assert!(
+            reader
+                .change(&campaign, item, &index, "status", "dead".into())
+                .is_some()
+        );
+        let changed = fs::read_to_string(&path).unwrap();
+        assert!(changed.contains("dead"), "the value changed");
+        assert_eq!(
+            changed.matches("\r\n").count(),
+            changed.matches('\n').count(),
+            "a value change keeps the file's \\r\\n endings: {changed:?}"
+        );
+        // One typed letter: the whole file, head and text, has \n endings.
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(hob).unwrap()];
+        let words = texts.view(&campaign, item, Place::World).unwrap().words;
+        texts.edited(campaign.id, hob, Place::World, &format!("{words}x"));
+        texts.save_now(campaign.id, hob);
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(
+            !saved.contains('\r'),
+            "the saved file has \\n endings: {saved:?}"
+        );
+        assert_eq!(saved, format!("{}x", changed.replace("\r\n", "\n")));
+    }
+
     #[test]
     fn a_change_in_play_writes_the_field_and_a_log_line_and_one_undo_removes_both() {
         let dir = tempfile::tempdir().unwrap();

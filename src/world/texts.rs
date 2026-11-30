@@ -6,9 +6,14 @@
 //!   World and in Lookup is one draft with two editors.
 //! - **One writer of one file.** `Texts::write` is the only way a World act (a value change, a
 //!   Log line, a tick, a rename, the edit form's Save, an Undo) changes a note's file. When the
-//!   note has a draft, the act changes the draft's words (`NoteBody::act`, which ends the text
-//!   history) together with any unsaved words, and both reach the file in one write. So Splat
-//!   never makes its own disk conflict, and the act's Undo keeps the DM's words.
+//!   note's draft holds unsaved words, the act changes the draft's words (`NoteBody::act`, which
+//!   ends the text history) together with them, and both reach the file in one write: Splat
+//!   never makes its own disk conflict, and the act's Undo keeps the DM's words. A draft with
+//!   nothing to lose leaves the file to the plain path (read, patch, write while it holds what
+//!   was read) and then takes the file's new words.
+//! - **Line endings.** Splat reads `\r\n` as `\n` (`line_feeds`): the head and the text are
+//!   split from the read text, and a file whose text Splat saves has `\n` endings throughout.
+//!   The byte guard compares the raw bytes, and a note the DM only reads keeps its bytes.
 //! - **Saved work stays saved.** Typed words are saved `SAVE_AFTER` after the DM stops
 //!   (`Texts::poll`), at Ctrl+S and on the way to anything that can lose them. The file is
 //!   replaced only while it holds the bytes Splat read (`FileDraft::save`); other bytes make a
@@ -59,7 +64,22 @@ pub struct WorldFile {
     name: String,
 }
 
+/// A line ending is not a word: Splat reads `\r\n` and a lone `\r` as `\n`. A note whose text
+/// Splat saves has `\n` endings throughout; one it only reads keeps its bytes.
+pub fn line_feeds(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 impl NoteFile for WorldFile {
+    /// The head and the text are split from the file with `\n` endings, so they agree.
+    fn read<'a>(&self, bytes: &'a str) -> std::borrow::Cow<'a, str> {
+        line_feeds(bytes)
+    }
+
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
         super::edit::split_text(text, &self.name)
     }
@@ -185,11 +205,14 @@ impl Text {
             self.disk = Some(
                 std::fs::read_to_string(&self.draft.path)
                     .ok()
-                    .map(|text| {
+                    .map(|bytes| {
+                        // The comparison is of what Splat reads: a `\r\n` file does not show
+                        // every line as different.
+                        let text = line_feeds(&bytes);
                         self.draft
                             .file
                             .split(&text)
-                            .map_or(text.as_str(), |(_, words)| words)
+                            .map_or(text.as_ref(), |(_, words)| words)
                             .to_owned()
                     })
                     .unwrap_or_default(),
@@ -352,6 +375,14 @@ impl Store {
         self.texts
             .iter_mut()
             .find(|text| text.campaign == campaign && text.relative == relative)
+    }
+
+    /// The note's draft while it holds words its file does not: a write goes through it then,
+    /// and only then. A draft with nothing to lose leaves the file's bytes to the plain path,
+    /// so a note the DM only reads keeps its bytes (its `\r\n` endings too).
+    fn writing_at(&mut self, campaign: Uuid, relative: &str) -> Option<&mut Text> {
+        self.at_path(campaign, relative)
+            .filter(|text| text.draft.unsaved())
     }
 }
 
@@ -678,7 +709,7 @@ impl Texts {
         patch: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Written, String> {
         let mut store = self.0.borrow_mut();
-        if let Some(text) = store.at_path(campaign.id, relative) {
+        if let Some(text) = store.writing_at(campaign.id, relative) {
             return text.act(patch);
         }
         drop(store);
@@ -686,6 +717,11 @@ impl Texts {
         let after = patch(&before)?;
         if after != before {
             crate::library::write_note(&campaign.path, relative, Some(&before), &after)?;
+            // A draft with no unsaved words takes the file's new words (`NoteBody::loaded`).
+            if let Some(text) = self.0.borrow_mut().at_path(campaign.id, relative) {
+                text.draft.follow_disk();
+                text.changed();
+            }
         }
         Ok(Written { before, after })
     }
@@ -693,10 +729,7 @@ impl Texts {
     /// The whole text Splat holds for the note at `relative`: its draft's (the file's head and
     /// any unsaved words) or the file's.
     pub fn whole(&self, campaign: &Campaign, relative: &str) -> Result<String, String> {
-        if let Some(text) = self.0.borrow_mut().at_path(campaign.id, relative) {
-            // An edit made elsewhere a moment ago is in it, when the draft has nothing to lose.
-            text.draft.follow_disk();
-            text.changed();
+        if let Some(text) = self.0.borrow_mut().writing_at(campaign.id, relative) {
             return Ok(text.draft.text());
         }
         super::file_fault::read_note(&campaign.path, relative)
