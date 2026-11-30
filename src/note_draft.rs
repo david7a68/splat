@@ -106,7 +106,7 @@ pub const OTHER_NOTE: &str = "This file now holds another note.";
 /// Why a draft's words wait while its file's properties cannot be read: the file cannot be
 /// shown to be this note, so nothing is written over it.
 pub const UNREADABLE: &str =
-    "Not saved. This file's properties cannot be read. Fix them, then save again.";
+    "Not saved. This file’s properties cannot be read. Fix them, then save again.";
 
 /// Bytes of this draft's note as its file held them. Only an identity-checked read
 /// (`FileDraft::read_own`, the draft's first read too) and the draft's own write make one, so a
