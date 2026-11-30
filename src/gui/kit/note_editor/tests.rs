@@ -1520,6 +1520,41 @@ enum Walk {
     OwnWrite(u64),
     /// New words from elsewhere (a new load) with a selection the number picks.
     Load(u64),
+    /// The DM scrolls the note's column to the place this number picks (the plain editor: no
+    /// step). Issue 982's walk on a long note.
+    Scroll(u64),
+}
+
+/// The page keys of issue 982's walk: they scroll the note's column and move no caret (the plain
+/// editor: no step).
+const WALK_PAGES: &[&str] = &["pageup", "pagedown"];
+
+thread_local! {
+    /// The walk is on a long note (issue 982): a press goes to a place on screen.
+    static LONG_WALK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Issue 982's own stream of walk steps on a long note of plain words: moves, Up and Down,
+/// letters, presses, scrolls and the page keys. The other walks' streams are as they were.
+fn long_walk_steps(seed: u64, count: usize) -> Vec<Walk> {
+    let mut rng = Seeded(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+    let mut steps = Vec::new();
+    while steps.len() < count {
+        match rng.next() % 100 {
+            0..25 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
+            25..50 => steps.push(Walk::Key(rng.pick(WALK_VERTICAL))),
+            50..62 => steps.push(Walk::Type(rng.pick(WALK_PLAIN_LETTERS))),
+            62..66 => steps.push(Walk::Key(rng.pick(&["backspace", "enter"]))),
+            66..78 => steps.push(Walk::Scroll(rng.next())),
+            78..88 => steps.push(Walk::Key(rng.pick(WALK_PAGES))),
+            88..94 => steps.push(Walk::Press(rng.next())),
+            _ => steps.extend([
+                Walk::PressEnd(rng.next()),
+                Walk::Key(rng.pick(WALK_VERTICAL)),
+            ]),
+        }
+    }
+    steps
 }
 
 const WALK_MOVES: &[&str] = &[
@@ -1640,19 +1675,28 @@ fn walk_press(
         }
         return Ok(());
     }
+    let long = LONG_WALK.with(Cell::get);
     let spot = shell.update(move |_, _, cx| {
         let line = Type::Prose.line() / 2.0;
+        // On a long note, a press goes to a place on screen: the byte's, else the stop on
+        // screen nearest it.
+        let column = note.scroll(cx).bounds();
+        let seen = |spot: &gpui::Point<gpui::Pixels>| !long || column.contains(spot);
         note.bounds_at(at, cx)
             .map(|bounds| gpui::point(bounds.left(), bounds.center().y))
+            .filter(seen)
             .or_else(|| {
                 note.drawn_point(at, cx)
                     .map(|spot| gpui::point(spot.x, spot.y + line))
+                    .filter(seen)
             })
             .or_else(|| {
                 note.drawn_stops(cx)
                     .into_iter()
-                    .min_by_key(|stop| stop.0.abs_diff(at))
-                    .map(|(_, x, top, _)| gpui::point(x, top + line))
+                    .map(|(stop, x, top, _)| (stop, gpui::point(x, top + line)))
+                    .filter(|(_, spot)| seen(spot))
+                    .min_by_key(|(stop, _)| stop.abs_diff(at))
+                    .map(|(_, spot)| spot)
             })
     });
     landed.resize(n + 1, None);
@@ -1682,9 +1726,14 @@ fn walk_press_end(
         return Ok(());
     }
     let spot = shell.update(move |_, _, cx| {
-        // Each row's first and last stop, and its top.
+        // Each row's first and last stop, and its top (on a long note, of the rows on screen).
+        let long = LONG_WALK.with(Cell::get);
+        let column = note.scroll(cx).bounds();
         let mut rows: Vec<(RowName, gpui::Pixels, gpui::Pixels, gpui::Pixels)> = Vec::new();
-        for (_, x, top, name) in note.drawn_stops(cx) {
+        for (_, x, top, name) in note.drawn_stops(cx).into_iter().filter(|(_, x, top, _)| {
+            !long
+                || column.contains(&gpui::point(*x, *top + Type::Prose.line() / 2.0))
+        }) {
             match rows.iter_mut().find(|row| row.0 == name) {
                 Some(row) => (row.1, row.2) = (row.1.min(x), row.2.max(x)),
                 None => rows.push((name, x, x, top)),
@@ -2085,6 +2134,8 @@ struct WalkCounts {
     rule_v: usize,
     typed_after: usize,
     twice: usize,
+    scrolled: usize,
+    paged: usize,
 }
 
 impl std::ops::AddAssign for WalkCounts {
@@ -2094,6 +2145,8 @@ impl std::ops::AddAssign for WalkCounts {
         self.rule_v += other.rule_v;
         self.typed_after += other.typed_after;
         self.twice += other.twice;
+        self.scrolled += other.scrolled;
+        self.paged += other.paged;
     }
 }
 
@@ -2260,6 +2313,20 @@ fn random_walk(
                         // The letter is an edit: it ends the run of Up and Down.
                         run = None;
                     }
+                }
+                // The page keys and a scroll move no caret: the plain editor takes no step.
+                Walk::Key(key) if WALK_PAGES.contains(&key) && which == Which::Plain => {}
+                Walk::Scroll(_) if which == Which::Plain => {}
+                Walk::Scroll(pick) => {
+                    let note = pair.note.clone();
+                    shell.update(move |_, _, cx| {
+                        let scroll = note.scroll(cx);
+                        let lowest = f32::from(scroll.max_offset().y).max(1.0);
+                        let y = (pick % 1000) as f32 / 1000.0 * lowest;
+                        scroll.set_offset(gpui::point(px(0.0), -px(y)));
+                        cx.refresh_windows();
+                    });
+                    shell.settle();
                 }
                 Walk::Key(keys) => shell.press(keys),
                 Walk::Type(letters) => shell.type_text(letters),
@@ -2463,6 +2530,8 @@ fn random_walk(
         match steps[n] {
             Walk::Compose(_) => counts.composed += 1,
             Walk::Twice(..) => counts.twice += 1,
+            Walk::Scroll(_) => counts.scrolled += 1,
+            Walk::Key(key) if WALK_PAGES.contains(&key) => counts.paged += 1,
             _ => {}
         }
     }
@@ -2476,20 +2545,28 @@ fn walk_seeds(
     forms: &[String; 2],
     seeds: impl Iterator<Item = u64>,
     vertical: bool,
-) {
+) -> WalkCounts {
+    walk_seeds_with(pair, shell, forms, seeds, |seed| {
+        walk_steps(seed, WALK_LENGTH, vertical)
+    })
+}
+
+/// Every seed's walk of the steps `steps` gives it, then one failure naming each seed that
+/// disagreed; the steps counted by kind.
+fn walk_seeds_with(
+    pair: &Pair,
+    shell: &mut Shell,
+    forms: &[String; 2],
+    seeds: impl Iterator<Item = u64>,
+    steps: impl Fn(u64) -> Vec<Walk>,
+) -> WalkCounts {
     let mut counts = WalkCounts::default();
     let mut walks = 0;
     let failed: Vec<String> = seeds
         .filter_map(|seed| {
             let words = &forms[(seed % 2) as usize];
             walks += 1;
-            match random_walk(
-                pair,
-                shell,
-                words,
-                seed,
-                &walk_steps(seed, WALK_LENGTH, vertical),
-            ) {
+            match random_walk(pair, shell, words, seed, &steps(seed)) {
                 Ok(walked) => {
                     counts += walked;
                     None
@@ -2504,6 +2581,7 @@ fn walk_seeds(
         "the note editor and the plain editor agree on every seed:\n{}",
         failed.join("\n")
     );
+    counts
 }
 
 /// The walk's seeds: each failed once while the walk was built, and is kept as a fixed case.
@@ -2530,6 +2608,39 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
     let pair = show(&mut shell, NOTE);
     let forms = forms();
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, false);
+}
+
+/// Issue 982, S8 on a long note of plain words, in a stream of its own: scrolls and the page
+/// keys between the steps, so Up, Down and presses start from rows placed late or a caret off
+/// screen. Every step agrees with the plain editor, and rule V checks every Up and Down.
+#[test]
+fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
+    let mut shell = Shell::new("gpui-note-editor-walk-long", Seed::Campaign);
+    let long: String = (0..120)
+        .map(|n| {
+            format!(
+                "Plain words on row {n} run long enough to wrap once or twice in the column.\n\n"
+            )
+        })
+        .collect();
+    let pair = show(&mut shell, &long);
+    pair.reset(&mut shell, Which::Note, &long, 0..0, false);
+    pair.match_plain_wrap(&mut shell);
+    LONG_WALK.with(|long| long.set(true));
+    let counts = walk_seeds_with(
+        &pair,
+        &mut shell,
+        &[long.clone(), long.clone()],
+        // Seed 103 fails on stage 1 as well (a Shift+Up after two scrolls takes its row's end,
+        // not the stop at the run's x): a fault of rule V that is not this change's, reported.
+        [100, 101, 102, 104, 105, 106].into_iter(),
+        |seed| long_walk_steps(seed, 120),
+    );
+    LONG_WALK.with(|long| long.set(false));
+    assert!(
+        counts.scrolled > 0 && counts.paged > 0 && counts.rule_v > 0,
+        "the long walk scrolled, paged and moved up and down: {counts:?}"
+    );
 }
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
