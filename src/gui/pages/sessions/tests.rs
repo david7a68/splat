@@ -1109,6 +1109,24 @@ fn note_typing_saves_at_ctrl_s() {
     );
     shell.press("ctrl-z");
     assert_eq!(note_words(&mut shell), before_letter);
+    // Backspace as the first key is an edit, not typed words: it goes through unchanged, and
+    // the pending break ends with it.
+    step(&mut shell);
+    shell.press("backspace");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter.replace("Wolves at the ford.", "Wolves at the ford"),
+        "Backspace after a step deletes one character"
+    );
+    shell.type_text(".");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter,
+        "the break ended with the Backspace"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before_letter);
     shell.press("ctrl-z");
     assert_eq!(
         note_words(&mut shell),
@@ -1314,20 +1332,62 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     shell.press("ctrl-j");
     shell.type_text("Finch");
     shell.press("ctrl-s");
+    // A press at the drawn byte `at` of the panel's note.
+    let press_at = |shell: &mut Shell, at: usize| {
+        let point = shell.update(|root, _, cx| {
+            super::note::handle(root, true)
+                .unwrap()
+                .drawn_stops(cx)
+                .into_iter()
+                .find(|(byte, ..)| *byte == at)
+                .map(|(_, x, y, _)| gpui::point(x, y + px(5.)))
+                .unwrap()
+        });
+        shell.click_at(point);
+    };
+    // A caret the DM moved BEFORE the step ends nothing: the step's break waits for the next
+    // key. The caret placed by a press, by an arrow, or by Ctrl+J (on its fresh line, which has
+    // no words, so no break goes before the key).
+    let finch = note_words(&mut shell);
+    let after_ferry = finch.find("Ferry.").unwrap() + "Ferry.".len();
+    press_at(&mut shell, after_ferry);
     shell.click("Next turn");
-    // A press at the end of another line ends the pending break, as an arrow does: the letter
-    // goes where the caret is drawn.
+    shell.type_text("X");
+    assert_eq!(
+        note_words(&mut shell),
+        finch.replacen("Ferry.", "Ferry.\n\nX", 1),
+        "a press before the step keeps the step's break"
+    );
+    shell.press("ctrl-z");
+    let after_finch = finch.find("Finch").unwrap() + "Finch".len();
+    press_at(&mut shell, after_finch);
+    shell.press("left right");
+    shell.click("Next turn");
+    shell.type_text("X");
+    assert_eq!(
+        note_words(&mut shell),
+        finch.replacen("Finch", "Finch\n\nX", 1),
+        "an arrow before the step keeps the step's break"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-j");
+    shell.press("ctrl-j");
+    let fresh = note_words(&mut shell);
+    let caret = panel_caret_byte(&mut shell);
+    shell.click("Next turn");
+    shell.type_text("X");
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{}X{}", &fresh[..caret], &fresh[caret..]),
+        "after Ctrl+J the key goes on its fresh line"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    shell.click("Next turn");
+    // A press at the end of another line AFTER the step ends the pending break: the letter goes
+    // where the caret is drawn.
     let at = note_words(&mut shell).find("Ferry.").unwrap() + "Ferry.".len();
-    let point = shell.update(|root, _, cx| {
-        super::note::handle(root, true)
-            .unwrap()
-            .drawn_stops(cx)
-            .into_iter()
-            .find(|(byte, ..)| *byte == at)
-            .map(|(_, x, y, _)| gpui::point(x, y + px(5.)))
-            .unwrap()
-    });
-    shell.click_at(point);
+    press_at(&mut shell, at);
     shell.type_text("X");
     assert!(
         note_words(&mut shell).contains("Ferry.X"),
@@ -2777,11 +2837,34 @@ fn slash_menu_in_the_note() {
             menu.is_some_and(|menu| menu.top() >= slash.bottom()),
             "a slash as the first key after a step opens its menu under it"
         );
+        // A link chosen there goes in after the break. Ctrl+Z takes back the link; the next puts
+        // back the `/` that choosing Search took out (the command's own step, as on any line);
+        // the last takes back the slash with its break.
+        shell.click("Search");
+        shell.type_text("cinder wolf");
+        shell.press("enter");
+        let linked = note_words(&mut shell);
+        assert!(
+            linked.ends_with("Ferns.\n\n[[Cinder Wolf]]"),
+            "the link goes in after the break: {linked:?}"
+        );
+        shell.press("ctrl-z");
+        let unlinked = note_words(&mut shell);
+        assert!(
+            !unlinked.contains("Ferns.\n\n[[Cinder Wolf]]") && unlinked.starts_with(&before),
+            "Ctrl+Z takes back the link: {unlinked:?}"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            note_words(&mut shell),
+            format!("{before}\n\n/"),
+            "the next Ctrl+Z puts back the slash the command took out"
+        );
         shell.press("ctrl-z");
         assert_eq!(
             note_words(&mut shell),
             before,
-            "one Ctrl+Z takes back the slash with its break"
+            "the last Ctrl+Z takes back the slash with its break"
         );
     }
 }

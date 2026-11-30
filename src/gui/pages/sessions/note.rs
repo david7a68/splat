@@ -82,8 +82,7 @@ pub(super) fn has_keyboard(root: &SplatRoot, in_panel: bool, window: &Window, cx
 /// The note's keys that are not the `/` menu's (`slash::init`'s interceptor): beside the Notes
 /// panel, words typed or pasted while no control has the keyboard belong in the note: a stray
 /// click leaves the keyboard on nothing while the DM's eyes are on the table. (A caret the DM
-/// moves, by a key or a press, ends a pending new thought through the edit's own `joining`,
-/// `gv_note_edit`.)
+/// moves, by a key or a press, ends a pending new thought: the editor's `on_move`.)
 pub(super) fn keys(
     root: &mut SplatRoot,
     keystroke: &gpui::Keystroke,
@@ -341,7 +340,7 @@ pub(super) fn editor(
         session.map_or_else(String::new, |id| id.to_string())
     )));
     let now = snapshot(root).unwrap_or(now);
-    let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
+    let (on_edit, on_step, on_move) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
     let editor = kit::NoteEditor::new(id, now)
         .handle(&handle)
         .name("Note text")
@@ -352,6 +351,9 @@ pub(super) fn editor(
                 .update(cx, |root, cx| edited(root, in_panel, edit, base, cx))
                 .ok()
                 .flatten()
+        })
+        .on_move(move |_, cx| {
+            let _ = on_move.update(cx, |root, _| root.app.sessions.gv_caret_moved());
         })
         .on_step(move |back, _, cx| {
             on_step

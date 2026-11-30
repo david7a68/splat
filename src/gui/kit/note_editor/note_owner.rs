@@ -73,6 +73,8 @@ pub(super) struct Note {
     reveal: bool,
     /// The DM's edits the model handed over, oldest first, not yet sent to the draft.
     edits: Vec<Edit>,
+    /// Told when a move of the DM's moved the caret (`NoteEditor::on_move`).
+    pub(super) on_move: Option<super::OnMove>,
 }
 
 impl Note {
@@ -97,6 +99,7 @@ impl Note {
             words: SharedString::default(),
             reveal: false,
             edits: Vec::new(),
+            on_move: None,
         }
     }
 
@@ -179,7 +182,12 @@ impl Note {
         self.take_view(cx);
         self.model.settle();
         let result = act(&mut self.model, window, cx);
+        // The DM's move moved the caret: same words, another selection.
+        let moved = self.model.revision() == before.0 && self.model.selection() != before.1;
         self.after(before, window, cx);
+        if moved && let Some(on_move) = self.on_move.clone() {
+            on_move(window, cx);
+        }
         result
     }
 

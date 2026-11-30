@@ -1296,18 +1296,10 @@ impl Sessions {
     pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
         let draft = self.draft.as_mut()?;
         let now = draft.body.revision();
-        // The DM moved the caret since the last edit (a key or a press: the editor's one fact,
-        // `Joining::AfterMove`): no new thought waits there.
-        let moved = matches!(
-            edit,
-            Edit::Replace {
-                joining: splat_content_ui::note_editor::history::Joining::AfterMove,
-                ..
-            }
-        );
-        let step = self.break_before_words.take().is_some_and(|step| {
-            !moved && Some(step.0) == self.selected && step.1 == now && base == now
-        });
+        let step = self
+            .break_before_words
+            .take()
+            .is_some_and(|step| Some(step.0) == self.selected && step.1 == now && base == now);
         let applied = match step
             .then(|| new_thought(draft.body.as_str(), &edit))
             .flatten()
@@ -1500,6 +1492,12 @@ impl Sessions {
             }
         }
         Some(true)
+    }
+
+    /// The DM moved the note's caret (a key or a press, `NoteEditor::on_move`): a new thought
+    /// that waits after a step of the run ends there. A move before the step ends nothing.
+    pub fn gv_caret_moved(&mut self) {
+        self.break_before_words = None;
     }
 
     /// Words typed while no control had the keyboard, beside the Notes panel: they belong in

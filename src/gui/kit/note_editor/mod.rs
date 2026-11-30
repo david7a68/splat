@@ -75,6 +75,8 @@ pub(crate) use moves::SET_VALUES;
 type OnEdit = Rc<dyn Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer>>;
 /// Ctrl+Z (`true`) or Ctrl+Y: the draft's step, and the note after it (`None`: no step).
 type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App) -> Option<Snapshot>>;
+/// The DM moved the caret (`NoteEditor::on_move`).
+type OnMove = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The draft's answer to the DM's edit: what it did (`None`: no draft; the editor takes the note
 /// whole), and the note now (it may have moved further: an own write after the edit).
@@ -132,6 +134,7 @@ pub struct NoteEditor {
     links: Links,
     on_edit: Option<OnEdit>,
     on_step: Option<OnStep>,
+    on_move: Option<OnMove>,
     document: Option<uuid::Uuid>,
 }
 
@@ -146,6 +149,7 @@ impl NoteEditor {
             links: Links::default(),
             on_edit: None,
             on_step: None,
+            on_move: None,
             document: None,
         }
     }
@@ -196,6 +200,15 @@ impl NoteEditor {
         self
     }
 
+    /// The DM moved the caret: a key that moves it, or a press on the note (a drawn block, the
+    /// open block, below the note). Not typing, not a selection the draft's answer states, not a
+    /// program's caret. Told once per move, from the editor's one input path (`Note::dm`). The
+    /// same rule as `on_edit`.
+    pub fn on_move(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_move = Some(Rc::new(handler));
+        self
+    }
+
     /// The note these words are, so its links resolve from it.
     pub fn document(mut self, id: impl Into<Option<uuid::Uuid>>) -> Self {
         self.document = id.into();
@@ -212,7 +225,11 @@ impl RenderOnce for NoteEditor {
                 NoteState::new(SharedString::default(), None, window, cx)
             }),
         };
-        let (on_edit, on_step) = (self.on_edit.clone(), self.on_step.clone());
+        let callbacks = (
+            self.on_edit.clone(),
+            self.on_step.clone(),
+            self.on_move.clone(),
+        );
         let links = self.links.clone();
         let snapshot = self.snapshot.clone();
         let moves::Frame {
@@ -230,7 +247,7 @@ impl RenderOnce for NoteEditor {
             reveal,
             watching,
         } = state.update(cx, |state, cx| {
-            state.frame(&snapshot, links, (on_edit, on_step), window, cx)
+            state.frame(&snapshot, links, callbacks, window, cx)
         });
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();

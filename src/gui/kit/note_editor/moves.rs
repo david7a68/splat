@@ -9,7 +9,7 @@
 //! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
 use super::super::markdown::{DrawnRow, SourceProbe};
-use super::{NoteHandle, NoteRead, OnEdit, OnStep};
+use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
 use crate::gui::theme::{Type, colors};
 use gpui::{
     Action, App, AppContext as _, Context, Div, Entity, EntityInputHandler as _, FocusHandle,
@@ -337,12 +337,13 @@ impl NoteState {
         &mut self,
         snapshot: &Snapshot,
         links: Links,
-        (on_edit, on_step): (Option<OnEdit>, Option<OnStep>),
+        (on_edit, on_step, on_move): (Option<OnEdit>, Option<OnStep>, Option<OnMove>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Frame {
         self.on_edit = on_edit;
         self.on_step = on_step;
+        self.note.on_move = on_move;
         self.links = links;
         self.follow(snapshot, window, cx);
         // The drawn blocks this frame lays out are those of these words, this seat, this
