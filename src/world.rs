@@ -1169,6 +1169,10 @@ fn create_with_details(
 }
 
 /// The new entry's identity and its path in the campaign.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the first file of a new world note: no text draft can hold it yet"
+)]
 fn create_at(
     campaign: &Campaign,
     name: &str,
@@ -1237,7 +1241,8 @@ pub fn make_entry(
     let relative = &item.entry.path;
     let id = crate::hermetic::new_uuid();
     let name = &item.entry.name;
-    texts.write(campaign, relative, |text| {
+    // The plain note has no identity yet: this act gives it one.
+    texts.write(campaign, relative, None, |text| {
         if sessions::split_note(text).is_some() {
             let changes = entry_fields(id, name, kind)
                 .into_iter()
@@ -1267,7 +1272,7 @@ fn set_world_field(
     name: &str,
     value: Value,
 ) -> Result<Change, String> {
-    let written = texts.write(campaign, &entry.path, |text| {
+    let written = texts.write(campaign, &entry.path, Some(entry.id), |text| {
         Entry::parse(&entry.path, text)?;
         fields::patch(text, name, value)
     })?;
@@ -1385,12 +1390,16 @@ fn obsidian_url(path: &Path) -> String {
     format!("obsidian://open?path={}", encode_path(path))
 }
 
-pub fn make_npc_note(campaign: &Campaign, entry: &Entry) -> Result<Uuid, String> {
+pub fn make_npc_note(
+    texts: &texts::Texts,
+    campaign: &Campaign,
+    entry: &Entry,
+) -> Result<Uuid, String> {
     let (id, path) = create_at(campaign, &entry.name, "npc", "")?;
     let text = file_fault::read_note(&campaign.path, &path)?;
     let npc = Entry::parse(&path, &text)?;
     set_world_field(
-        &texts::Texts::default(),
+        texts,
         campaign,
         &npc,
         "creature",
@@ -1488,13 +1497,18 @@ impl Change {
             return Err("This change belongs to another campaign. Nothing was changed.".into());
         }
         texts
-            .write(campaign, &self.path, |now| {
-                if now == self.after {
-                    Ok(self.before.clone())
-                } else {
-                    Err(crate::library::NOTE_CHANGED.as_str().into())
-                }
-            })
+            .write(
+                campaign,
+                &self.path,
+                splat::content::note_id(&self.after),
+                |now| {
+                    if now == self.after {
+                        Ok(self.before.clone())
+                    } else {
+                        Err(crate::library::NOTE_CHANGED.as_str().into())
+                    }
+                },
+            )
             .map(|_| ())
     }
 }
@@ -1772,7 +1786,8 @@ pub fn new_identity(
 ) -> Result<(Change, Uuid), String> {
     let id = crate::hermetic::new_uuid();
     let mut noun = None;
-    let texts::Written { before, after } = texts.write(campaign, relative, |before| {
+    // A copy's repair: whichever note the file holds now gets a new identity.
+    let texts::Written { before, after } = texts.write(campaign, relative, None, |before| {
         noun = Some(IdentityNoun::of(&Entry::parse(relative, before)?));
         crate::content_workspace::new_note_identity(before, relative, id)
     })?;
@@ -2036,7 +2051,6 @@ thread_local! {
 /// campaign reset replace the reader, and both carry this whole (`Reader::clear`,
 /// `Reader::keep_log_lines`), so a new field here is kept by both at once (review of PR 333).
 /// Each result shows only in its own campaign, so it can outlive a campaign change.
-#[derive(Default)]
 pub struct Held {
     /// Each open `Add to Log` field, by its entry and the session it was opened in. Its words
     /// wait while the reader shows another entry; a restart loses them, as every held form.
@@ -2052,6 +2066,18 @@ pub struct Held {
     /// The world entries' text drafts, the same store in both readers (`Reader::use_texts_of`):
     /// the DM's typed words, and the one path of every World write (`texts::Texts::write`).
     texts: texts::Texts,
+}
+
+impl Default for Held {
+    fn default() -> Self {
+        Self {
+            log_fields: LogFields::default(),
+            gone_log_lines: Vec::new(),
+            dismissed: design::Results::default(),
+            results: design::Results::default(),
+            texts: texts::Texts::new(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -2301,8 +2327,9 @@ enum Slot {
     Reloaded,
     /// A world entry's text that a disk conflict's Reload replaced.
     TextReloaded,
-    /// A world entry's text that `Discard draft` let go.
-    TextDiscarded,
+    /// A world entry's text that `Discard draft` let go: one per campaign and note, so each
+    /// note's discard keeps its own Undo.
+    TextDiscarded(Uuid, Uuid),
 }
 
 impl design::results::Owner for Slot {
@@ -2348,7 +2375,9 @@ impl design::results::Kept for ReaderResult {
             Self::Discarded(..) => Slot::Discarded,
             Self::Reloaded(_) => Slot::Reloaded,
             Self::TextReloaded(..) => Slot::TextReloaded,
-            Self::TextDiscarded(_) => Slot::TextDiscarded,
+            Self::TextDiscarded(discarded) => {
+                Slot::TextDiscarded(discarded.campaign(), discarded.id())
+            }
         }
     }
 }
@@ -2754,20 +2783,22 @@ impl Reader {
         let value = edit::stored_value(index, value);
         let result = (|| {
             let texts::Written { before, after } =
-                self.held.texts.write(campaign, &item.entry.path, |now| {
-                    // The list read a moment ago must still be the one the change is made
-                    // from.
-                    if let Some((file, _)) = &fresh
-                        && file != now
-                    {
-                        return Err(crate::library::NOTE_CHANGED.as_str().into());
-                    }
-                    let patched = fields::patch(now, key, value)?;
-                    Ok(match &log {
-                        Some(line) => lines::add_log(&patched, line),
-                        None => patched,
-                    })
-                })?;
+                self.held
+                    .texts
+                    .write(campaign, &item.entry.path, Some(item.entry.id), |now| {
+                        // The list read a moment ago must still be the one the change is made
+                        // from.
+                        if let Some((file, _)) = &fresh
+                            && file != now
+                        {
+                            return Err(crate::library::NOTE_CHANGED.as_str().into());
+                        }
+                        let patched = fields::patch(now, key, value)?;
+                        Ok(match &log {
+                            Some(line) => lines::add_log(&patched, line),
+                            None => patched,
+                        })
+                    })?;
             Ok::<_, String>(Change {
                 campaign: campaign.id,
                 path: item.entry.path.clone(),
@@ -2795,12 +2826,12 @@ impl Reader {
             None => words.to_owned(),
         };
         let result = (|| {
-            let texts::Written { before, after } =
-                self.held
-                    .texts
-                    .write(campaign, &item.entry.path, |before| {
-                        Ok(lines::add_log(before, &line))
-                    })?;
+            let texts::Written { before, after } = self.held.texts.write(
+                campaign,
+                &item.entry.path,
+                Some(item.entry.id),
+                |before| Ok(lines::add_log(before, &line)),
+            )?;
             Ok::<_, String>(Change {
                 campaign: campaign.id,
                 path: item.entry.path.clone(),
@@ -2957,7 +2988,6 @@ impl Reader {
             Slot::Change,
             Slot::Reloaded,
             Slot::TextReloaded,
-            Slot::TextDiscarded,
             Slot::Discarded,
             Slot::FileRename,
             Slot::Name,
@@ -2970,6 +3000,8 @@ impl Reader {
                 // A draft let go whose note is gone keeps its Undo while another entry is edited
                 // (the next Edit ends the Undo of its own entry).
                 ReaderResult::Discarded(..) => self.discarded_shows(campaign, id, index).is_some(),
+                // Drawn below, one per note.
+                ReaderResult::TextDiscarded(_) => false,
                 // Its own entry's open form, while the draft still holds what Undo restores.
                 ReaderResult::Reloaded(at) => {
                     *at == id
@@ -2983,8 +3015,6 @@ impl Reader {
                 ReaderResult::TextReloaded(owner, at) => {
                     *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
                 }
-                // Whatever note is open, in its own campaign (as a lost form's discard).
-                ReaderResult::TextDiscarded(discarded) => discarded.campaign() == campaign.id,
                 _ if editing => false,
                 ReaderResult::Change(change) => change.shows_on(campaign, path),
                 ReaderResult::FileRename(rename) => {
@@ -3020,9 +3050,7 @@ impl Reader {
                         )),
                         UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
                     ),
-                    ReaderResult::TextDiscarded(discarded) => {
-                        discarded_outcome(discarded.name(), FooterAct::Undo)
-                    }
+                    ReaderResult::TextDiscarded(_) => unreachable!("drawn below, per note"),
                     ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
                         Notice::new(crate::sentence!(
                             "Reloaded from disk. Your previous text is kept until you type in it again."
@@ -3031,6 +3059,19 @@ impl Reader {
                     ),
                 }
             }));
+        }
+        // Each discarded text keeps its own Undo, whatever note is open, in its own campaign.
+        for shown in self.held.results.newest_first(&()) {
+            if let ReaderResult::TextDiscarded(discarded) = shown.value()
+                && discarded.campaign() == campaign.id
+            {
+                messages.kept(shown.outcome(frame, |result| match result {
+                    ReaderResult::TextDiscarded(discarded) => {
+                        discarded_outcome(discarded.name(), FooterAct::Undo)
+                    }
+                    _ => unreachable!("a text discard"),
+                }));
+            }
         }
         // The form closed because the note already held every change. Nothing to undo.
         if !editing
@@ -3163,7 +3204,7 @@ mod tests {
         // A file already at the target keeps its bytes, and the note stays where it was.
         std::fs::write(&to, "Another note.").unwrap();
         let refused = FileRename::apply(
-            &crate::world::texts::Texts::default(),
+            &crate::world::texts::Texts::new(),
             &campaign,
             "Notes/Broken.md",
             "Notes/Rook.md",
@@ -3326,7 +3367,7 @@ mod tests {
         std::fs::remove_file(&to).unwrap();
         // The note changed on disk after the DM saw it.
         let refused = FileRename::apply(
-            &crate::world::texts::Texts::default(),
+            &crate::world::texts::Texts::new(),
             &campaign,
             "Notes/Broken.md",
             "Notes/Rook.md",
@@ -3336,7 +3377,7 @@ mod tests {
         // The note moved away: nothing to rename.
         assert!(
             FileRename::apply(
-                &crate::world::texts::Texts::default(),
+                &crate::world::texts::Texts::new(),
                 &campaign,
                 "Notes/Gone.md",
                 "Notes/Rook.md",
@@ -3346,7 +3387,7 @@ mod tests {
             "fd5-gone"
         );
         let rename = FileRename::apply(
-            &crate::world::texts::Texts::default(),
+            &crate::world::texts::Texts::new(),
             &campaign,
             "Notes/Broken.md",
             "Notes/Rook.md",
@@ -3373,7 +3414,7 @@ mod tests {
         );
         assert!(
             rename
-                .undo(&crate::world::texts::Texts::default(), &other)
+                .undo(&crate::world::texts::Texts::new(), &other)
                 .is_err(),
             "review-3-undo-refused"
         );
@@ -3386,7 +3427,7 @@ mod tests {
         std::fs::write(&from, "A new note.").unwrap();
         assert!(
             rename
-                .undo(&crate::world::texts::Texts::default(), &campaign)
+                .undo(&crate::world::texts::Texts::new(), &campaign)
                 .is_err(),
             "fd5-undo-target-exists"
         );
@@ -3397,14 +3438,14 @@ mod tests {
         std::fs::write(&to, format!("{text}\nAn outside edit.\n")).unwrap();
         assert!(
             rename
-                .undo(&crate::world::texts::Texts::default(), &campaign)
+                .undo(&crate::world::texts::Texts::new(), &campaign)
                 .is_err(),
             "fd5-undo-changed"
         );
         assert!(!from.exists());
         std::fs::write(&to, text).unwrap();
         rename
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(std::fs::read_to_string(&from).unwrap(), text, "fd5-undo");
         assert!(!to.exists(), "fd5-undo-moved");
@@ -3905,7 +3946,7 @@ mod tests {
         fs::write(dir.path().join("Rook.md"), &before).unwrap();
         fs::write(dir.path().join("Rook copy.md"), &before).unwrap();
         let (undo, id) = super::new_identity(
-            &crate::world::texts::Texts::default(),
+            &crate::world::texts::Texts::new(),
             &campaign,
             "Rook copy.md",
         )
@@ -3924,14 +3965,14 @@ mod tests {
         let repaired = Entry::parse("copy.md", &undo.after).unwrap();
         assert_eq!(repaired.name, "Rook copy");
         assert!(repaired.body.contains("# Rook copy\n"));
-        undo.undo(&crate::world::texts::Texts::default(), &campaign)
+        undo.undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join("Rook copy.md")).unwrap(),
             before
         );
         let (undo, _) = super::new_identity(
-            &crate::world::texts::Texts::default(),
+            &crate::world::texts::Texts::new(),
             &campaign,
             "Rook copy.md",
         )
@@ -3942,7 +3983,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            undo.undo(&crate::world::texts::Texts::default(), &campaign)
+            undo.undo(&crate::world::texts::Texts::new(), &campaign)
                 .is_err()
         );
     }
@@ -4084,7 +4125,7 @@ mod tests {
         assert!(create_entry(&campaign, "Ashori: Deepcut", "npc").is_err());
         assert!(create_entry(&campaign, " :: ", "npc").is_err());
         set_world_field(
-            &crate::world::texts::Texts::default(),
+            &crate::world::texts::Texts::new(),
             &campaign,
             &entry,
             "status",
@@ -4200,7 +4241,7 @@ mod tests {
         let path = "NPCs/Rook.md";
         let before = fs::read_to_string(dir.path().join(path)).unwrap();
         let after = fields::patch(&before, "in", "[[Ashfall Keep]]".into()).unwrap();
-        write_note(dir.path(), path, Some(&before), &after).unwrap();
+        crate::test_support::write_note_fixture(dir.path(), path, Some(&before), &after).unwrap();
         let change = Change {
             campaign: campaign.id,
             path: path.into(),
@@ -4221,7 +4262,7 @@ mod tests {
         );
         assert!(
             change
-                .undo(&crate::world::texts::Texts::default(), &other)
+                .undo(&crate::world::texts::Texts::new(), &other)
                 .is_err(),
             "owner-undo-refused"
         );
@@ -4231,14 +4272,14 @@ mod tests {
             "owner-other-bytes"
         );
         change
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(fs::read_to_string(dir.path().join(path)).unwrap(), before);
         let external = format!("{after}\nWords from Obsidian.\n");
         fs::write(dir.path().join(path), &external).unwrap();
         assert!(
             change
-                .undo(&crate::world::texts::Texts::default(), &campaign)
+                .undo(&crate::world::texts::Texts::new(), &campaign)
                 .unwrap_err()
                 .contains("changed on disk")
         );
@@ -4382,6 +4423,89 @@ mod tests {
                 "{writer}: bytes kept"
             );
         }
+        // X5: a read-only note keeps its bytes for every write of its text (autosave, Ctrl+S,
+        // Overwrite, an act with unsaved words), and the draft keeps its words and says why.
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = sample_campaign(dir.path());
+        let hob = create_entry(&campaign, "Hob", "npc").unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(hob).unwrap()];
+        let path = dir.path().join(&item.entry.path);
+        let mut reader = Reader::default();
+        let texts = reader.texts().clone();
+        let words = texts.view(&campaign, item, Place::World).unwrap().words;
+        let read_only = |on: bool| {
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(on);
+            fs::set_permissions(&path, permissions).unwrap();
+        };
+        let original = fs::read_to_string(&path).unwrap();
+        read_only(true);
+        texts.edited(campaign.id, hob, Place::World, &format!("{words}Kept."));
+        texts.save_pending();
+        texts.save_now(campaign.id, hob);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original,
+            "X5: save keeps the bytes"
+        );
+        let failed = texts.view(&campaign, item, Place::World).unwrap().state;
+        assert_eq!(
+            failed,
+            TextState::Failed(crate::library::ReadOnly::File.reason().into()),
+            "X5: the draft says why"
+        );
+        assert!(
+            reader
+                .change(&campaign, item, &index, "status", "dead".into())
+                .is_none()
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original,
+            "X5: an act keeps the bytes"
+        );
+        read_only(false);
+        let outside = format!("{original}Theirs.\n");
+        fs::write(&path, &outside).unwrap();
+        texts.save_now(campaign.id, hob);
+        read_only(true);
+        assert!(
+            texts.overwrite(&campaign, hob).is_err(),
+            "X5: Overwrite refused"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            outside,
+            "X5: Overwrite keeps the bytes"
+        );
+        assert!(
+            texts
+                .words(campaign.id, hob)
+                .is_some_and(|words| words.ends_with("Kept."))
+        );
+        read_only(false);
+        // X5: separating a copy (World's repair and Encounters' alike call `new_identity` with
+        // the app's one store) takes the note's unsaved words in the same write.
+        let reed = create_entry(&campaign, "Reed", "npc").unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(reed).unwrap()];
+        let words = texts.view(&campaign, item, Place::World).unwrap().words;
+        texts.edited(
+            campaign.id,
+            reed,
+            Place::World,
+            &format!("{words}Reed's words."),
+        );
+        let writes = || crate::note_draft::WRITES.with(std::cell::Cell::get);
+        let before = writes();
+        let (_, new) = new_identity(&texts, &campaign, &item.entry.path).unwrap();
+        assert_eq!(writes() - before, 1, "X5: one write");
+        let separated = fs::read_to_string(dir.path().join(&item.entry.path)).unwrap();
+        assert!(
+            separated.ends_with("Reed's words.") && separated.contains(&new.to_string()),
+            "X5: the new identity and the typed words together: {separated}"
+        );
     }
 
     /// A line ending is not a word: a world note with `\r\n` endings gives its text's editor the
@@ -4457,6 +4581,70 @@ mod tests {
             "the saved file has \\n endings: {saved:?}"
         );
         assert_eq!(saved, format!("{}x", changed.replace("\r\n", "\n")));
+        // X3: the frame logic may run any number of times between two draws (the timer runs it
+        // and asks for a draw; the draw runs it again): the note drawn last, with the keyboard,
+        // is not saved early, not dropped, and keeps its typing history.
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(hob).unwrap()];
+        let view = texts.view(&campaign, item, Place::World).unwrap();
+        texts.writing(campaign.id, hob);
+        texts.edited(campaign.id, hob, Place::World, &format!("{}y", view.words));
+        let now = std::time::Instant::now();
+        for _ in 0..3 {
+            assert!(!texts.poll(now), "X3: no reload while the DM writes");
+        }
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            saved,
+            "X3: no save before its time"
+        );
+        let drawn = texts.view(&campaign, item, Place::World).unwrap();
+        assert_eq!(
+            drawn.load, view.load,
+            "X3: the editor keeps its typing history"
+        );
+        // X2: a file that ends at its title or at its closing fence, with no last line break:
+        // the first typed words start their own line, and the file opens again as the same
+        // note with those words.
+        let file = fs::read_to_string(&twin_path).unwrap();
+        let fence = crate::session_notes::split_note(&file)
+            .unwrap()
+            .0
+            .trim_end_matches('\n')
+            .to_owned();
+        let title = format!("{fence}\n\n# Twin");
+        for head in [title, fence] {
+            fs::write(&twin_path, &head).unwrap();
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let item = &index.items[index.position(twin).unwrap()];
+            let texts = Reader::default().texts().clone();
+            assert_eq!(
+                texts
+                    .view(&campaign, item, Place::World)
+                    .unwrap()
+                    .words
+                    .as_ref(),
+                ""
+            );
+            texts.edited(campaign.id, twin, Place::World, "Keep the bell.");
+            texts.save_now(campaign.id, twin);
+            let saved = fs::read_to_string(&twin_path).unwrap();
+            assert_eq!(saved, format!("{head}\nKeep the bell."), "X2: {head:?}");
+            let reopened = Entry::parse(&item.entry.path, &saved).unwrap();
+            assert_eq!(reopened.id, twin, "X2: the same note");
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let item = &index.items[index.position(twin).unwrap()];
+            let again = Reader::default().texts().clone();
+            assert_eq!(
+                again
+                    .view(&campaign, item, Place::World)
+                    .unwrap()
+                    .words
+                    .as_ref(),
+                "Keep the bell.",
+                "X2: the words read back"
+            );
+        }
     }
 
     #[test]
@@ -4551,13 +4739,13 @@ mod tests {
                 .len(),
             4
         );
-        line.undo(&crate::world::texts::Texts::default(), &campaign)
+        line.undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), before_log);
 
         // Undo takes back the field and its Log line together.
         group
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains("splat_part_of") && !text.contains("Harvest Cart"));
@@ -4712,7 +4900,7 @@ mod tests {
             lookup
                 .last_change()
                 .unwrap()
-                .undo(&crate::world::texts::Texts::default(), &campaign)
+                .undo(&crate::world::texts::Texts::new(), &campaign)
                 .is_ok()
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
@@ -5137,12 +5325,12 @@ mod tests {
         let campaign = sample_campaign(dir.path());
         let mut entry = note_entry("Creatures/Varra.md", "Varra", "A captain.".into());
         entry.kind = "creature".into();
-        let id = make_npc_note(&campaign, &entry).unwrap();
+        let id = make_npc_note(&texts::Texts::new(), &campaign, &entry).unwrap();
         let text = fs::read_to_string(dir.path().join("NPCs/Varra.md")).unwrap();
         let npc = Entry::parse("NPCs/Varra.md", &text).unwrap();
         assert_eq!(npc.id, id);
         assert_eq!(creature(&npc), Some(Reference::Id(entry.id)));
-        assert!(make_npc_note(&campaign, &entry).is_err());
+        assert!(make_npc_note(&texts::Texts::new(), &campaign, &entry).is_err());
         assert_eq!(
             fs::read_to_string(dir.path().join("NPCs/Varra.md")).unwrap(),
             text

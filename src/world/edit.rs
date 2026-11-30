@@ -142,6 +142,8 @@ pub(super) struct EditDraft {
     /// The campaign whose note this is. Its Undo discard and its lost-note warning show only
     /// there: Lookup keeps its reader across a campaign change.
     pub campaign: Uuid,
+    /// The note the form edits: its Save writes only while the file is this note.
+    id: Uuid,
     pub name: String,
     path: String,
     /// The entry as the index read it, so a draft without changes can follow the file.
@@ -195,6 +197,7 @@ impl EditDraft {
         let start = Fields::of(&on_disk, &baseline);
         Ok(Self {
             campaign: campaign.id,
+            id: entry.id,
             name: entry.name.clone(),
             path: entry.path.clone(),
             seen: (
@@ -351,7 +354,7 @@ impl EditDraft {
             return Ok(Saved::Unchanged(disk));
         }
         // The one World write: the values and any unsaved words of the note's text together.
-        let written = texts.write(campaign, &self.path, |now| {
+        let written = texts.write(campaign, &self.path, Some(self.id), |now| {
             if now == disk {
                 Ok(after)
             } else {
@@ -1247,12 +1250,7 @@ mod tests {
             .groups
             .push(Value::String("[[Arena Guild]]".into()));
         let change = draft
-            .save(
-                &crate::world::texts::Texts::default(),
-                &campaign,
-                &index,
-                None,
-            )
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
             .unwrap()
             .change();
         let after = fs::read_to_string(&path).unwrap();
@@ -1268,7 +1266,7 @@ mod tests {
         }
         assert_eq!(super::super::part_of(&saved).len(), 3);
         change
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), file);
     }
@@ -1386,7 +1384,7 @@ mod tests {
         reader
             .last_change()
             .unwrap()
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(
             fs::read(dir.path().join("NPCs/Rook.md")).unwrap(),
@@ -1438,7 +1436,7 @@ mod tests {
             reader
                 .last_change()
                 .unwrap()
-                .undo(&crate::world::texts::Texts::default(), &campaign)
+                .undo(&crate::world::texts::Texts::new(), &campaign)
                 .unwrap();
             assert_eq!(fs::read(&path).unwrap(), before.as_bytes());
         }
@@ -1531,12 +1529,7 @@ mod tests {
         let mut draft = EditDraft::open(&campaign, &item.entry).unwrap();
         draft.now.groups.push("[[Arena Guild]]".into());
         draft.now.status = "missing".into();
-        let result = draft.save(
-            &crate::world::texts::Texts::default(),
-            &campaign,
-            &index,
-            None,
-        );
+        let result = draft.save(&crate::world::texts::Texts::new(), &campaign, &index, None);
         let saved = fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap();
         assert_eq!(
             saved, file,
@@ -1560,12 +1553,7 @@ mod tests {
         fs::write(&path, &file).unwrap();
         assert!(
             draft
-                .save(
-                    &crate::world::texts::Texts::default(),
-                    &campaign,
-                    &index,
-                    None
-                )
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
                 .unwrap()
                 .waiting()
         );
@@ -1576,7 +1564,7 @@ mod tests {
             "AD2-refused: the form knows the group change did not go in"
         );
         assert!(matches!(
-            draft.save(&crate::world::texts::Texts::default(), &campaign, &index, None).unwrap(),
+            draft.save(&crate::world::texts::Texts::new(), &campaign, &index, None).unwrap(),
             Saved::Unchanged(text) if text == file
         ));
         assert_eq!(fs::read(&path).unwrap(), file.as_bytes(), "AD2-refused-raw");
@@ -1589,12 +1577,7 @@ mod tests {
         let mut draft = EditDraft::open(&campaign, &item.entry).unwrap();
         draft.now.status = "missing".into();
         let change = draft
-            .save(
-                &crate::world::texts::Texts::default(),
-                &campaign,
-                &index,
-                None,
-            )
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
             .unwrap()
             .change();
         let saved = fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap();
@@ -1620,7 +1603,7 @@ mod tests {
             "the form leaves the text"
         );
         change
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap(),
@@ -1720,12 +1703,7 @@ mod tests {
         fs::write(&path, &disk).unwrap();
         assert!(
             draft
-                .save(
-                    &crate::world::texts::Texts::default(),
-                    &campaign,
-                    &index,
-                    None
-                )
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
                 .unwrap()
                 .waiting()
         );
@@ -1767,12 +1745,7 @@ mod tests {
             "SD1-preview-add: the choice names the group it adds and the one it keeps"
         );
         let change = draft
-            .save(
-                &crate::world::texts::Texts::default(),
-                &campaign,
-                &index,
-                None,
-            )
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
             .unwrap()
             .change();
         let stored = stored_value(&index, added.into_inner());
@@ -1787,7 +1760,7 @@ mod tests {
             "SD1-add: Overwrite saves A, B and C, with A and C as raw text"
         );
         change
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(fs::read(&path).unwrap(), disk.as_bytes());
     }
@@ -1836,12 +1809,7 @@ mod tests {
         draft.now = now;
         draft.start.status = start_status;
         draft
-            .save(
-                &crate::world::texts::Texts::default(),
-                &campaign,
-                &index,
-                None,
-            )
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
             .unwrap()
             .change();
         assert_eq!(
@@ -1866,12 +1834,7 @@ mod tests {
             "SD1-preview-respelled: the choice names the respelled group it removes"
         );
         let change = draft
-            .save(
-                &crate::world::texts::Texts::default(),
-                &campaign,
-                &index,
-                None,
-            )
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
             .unwrap()
             .change();
         let saved = fs::read_to_string(&path).unwrap();
@@ -1888,7 +1851,7 @@ mod tests {
             "SD1-respelled-raw"
         );
         change
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(fs::read(&path).unwrap(), disk.as_bytes());
     }
@@ -1912,12 +1875,7 @@ mod tests {
             .set_modified(old)
             .unwrap();
         let saved = draft
-            .save(
-                &crate::world::texts::Texts::default(),
-                &campaign,
-                &index,
-                None,
-            )
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
             .unwrap();
         assert!(
             matches!(&saved, Saved::Unchanged(text) if *text == disk),
@@ -2037,7 +1995,7 @@ mod tests {
         assert!(!draft.dirty());
         // The text is not the form's: the DM writes it where it is read, and the form's Save
         // takes its unsaved words in the same write.
-        let texts = crate::world::texts::Texts::default();
+        let texts = crate::world::texts::Texts::new();
         let item = &index.items[index.position(id).unwrap()];
         let words = texts
             .view(&campaign, item, crate::world::texts::Place::World)
@@ -2083,16 +2041,33 @@ mod tests {
         let outside = format!("{after}From Obsidian.\n");
         fs::write(&path, &outside).unwrap();
         let kept = draft
-            .save(
-                &crate::world::texts::Texts::default(),
-                &campaign,
-                &index,
-                None,
-            )
+            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
             .unwrap()
             .change();
         assert!(kept.after.ends_with("From Obsidian.\n") && kept.after.contains("dead"));
         assert_eq!(kept.before, outside);
+        // X1: the file at the path now holds another note with the same values: the form is
+        // bound to its note's id, so its Save writes nothing there.
+        let entry = Entry::parse("NPCs/Rook.md", &kept.after).unwrap();
+        let mut draft = EditDraft::open(&campaign, &entry).unwrap();
+        draft.now.status = "waiting".into();
+        let stranger = kept
+            .after
+            .replace(&id.to_string(), &Uuid::new_v4().to_string());
+        assert_ne!(stranger, kept.after, "another note's id");
+        fs::write(&path, &stranger).unwrap();
+        assert!(
+            draft
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
+                .is_err(),
+            "X1: another note is not this one"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            stranger,
+            "X1: its bytes kept"
+        );
+        fs::write(&path, &kept.after).unwrap();
         // A value changed on disk under the draft writes nothing: the DM chooses.
         let entry = Entry::parse("NPCs/Rook.md", &kept.after).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
@@ -2100,12 +2075,7 @@ mod tests {
         fs::write(&path, kept.after.replace("dead", "fled")).unwrap();
         assert!(
             draft
-                .save(
-                    &crate::world::texts::Texts::default(),
-                    &campaign,
-                    &index,
-                    None
-                )
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
                 .unwrap()
                 .waiting()
         );
@@ -2115,12 +2085,7 @@ mod tests {
         draft.now.groups.clear();
         assert!(
             draft
-                .save(
-                    &crate::world::texts::Texts::default(),
-                    &campaign,
-                    &index,
-                    None
-                )
+                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
                 .unwrap()
                 .waiting()
         );
@@ -2131,7 +2096,7 @@ mod tests {
         );
         fs::write(&path, &after).unwrap();
         change
-            .undo(&crate::world::texts::Texts::default(), &campaign)
+            .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), change.before);
     }

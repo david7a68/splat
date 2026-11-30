@@ -17,20 +17,26 @@ src/world/lines.rs fact-owner 1
 # Suppressions of the Clippy bans in clippy.toml (`ban-allow`): each is one reviewed call of a
 # banned owner path on its function. A file, module, `impl` or trait may hold none
 # (`ban-allow-wide`).
-src/campaign_content.rs ban-allow 4
+src/campaign_content.rs ban-allow 5
 src/campaigns.rs ban-allow 2
 src/combat_sync.rs ban-allow 1
 src/content_ui/src/roster.rs ban-allow 1
 src/content_ui/src/session_notes.rs ban-allow 1
+src/content_workspace.rs ban-allow 5
 src/encounter_run/view.rs ban-allow 1
-src/encounters.rs ban-allow 3
-src/library.rs ban-allow 1
-src/library/catalogue.rs ban-allow 1
+src/encounters.rs ban-allow 4
+src/encounters/groups.rs ban-allow 1
+src/library.rs ban-allow 5
+src/library/catalogue.rs ban-allow 2
+src/library/model.rs ban-allow 2
 src/party.rs ban-allow 1
 src/processing/settings.rs ban-allow 1
+src/sessions.rs ban-allow 1
 src/sessions/page.rs ban-allow 1
 src/sessions/plan.rs ban-allow 1
+src/test_support.rs ban-allow 1
 src/timeline/page.rs ban-allow 2
 src/trackers.rs ban-allow 2
-src/world.rs ban-allow 1
+src/world.rs ban-allow 2
 src/world/repair.rs ban-allow 1
+src/world/texts.rs ban-allow 1

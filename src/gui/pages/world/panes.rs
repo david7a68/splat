@@ -766,8 +766,9 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         );
     let choose = |cx: &mut Context<SplatRoot>, choice: DiskConflictChoice| {
         act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
+            let texts = root.app.world_page.reader.texts().clone();
             if let Some(repair) = root.app.world_page.repair_mut()
-                && repair.press_choice(campaign, choice)
+                && repair.press_choice(&texts, campaign, choice)
             {
                 root.app.world_page.repair_saved(campaign);
             }
@@ -784,8 +785,9 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         return pane("world-repair", footer, column);
     }
     let save = act::<gpui::ClickEvent>(cx, |root, campaign, _, _, _| {
+        let texts = root.app.world_page.reader.texts().clone();
         if let Some(repair) = root.app.world_page.repair_mut()
-            && repair.press_save(campaign)
+            && repair.press_save(&texts, campaign)
         {
             root.app.world_page.repair_saved(campaign);
         }

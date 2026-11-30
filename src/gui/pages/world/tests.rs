@@ -742,6 +742,28 @@ fn world_text_is_written_where_it_is_read() {
         "3: no write per key"
     );
     assert!(unsaved(&mut shell), "3: the words wait in the draft");
+    // X3: the background timer runs the frame logic and asks for a draw, and the draw runs it
+    // again; three passes with no draw between: no save, no reload, the same typing history.
+    for _ in 0..3 {
+        shell.update(|root, window, cx| {
+            root.frame_logic(window, cx);
+            cx.notify();
+        });
+    }
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        file,
+        "X3: the timer saved a note that has the keyboard"
+    );
+    assert!(!drive_load(&mut shell), "X3: no reload while the DM writes");
+    shell.press("ctrl-z");
+    assert!(
+        !draft(&mut shell, iselle)
+            .unwrap()
+            .contains("Sails at dawn."),
+        "X3: the timer kept the typing history"
+    );
+    shell.press("ctrl-y");
     shell.press("ctrl-s");
     let saved = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
@@ -792,6 +814,23 @@ fn world_text_is_written_where_it_is_read() {
         "4: the choice shows"
     );
     shell.capture("world-text__01-text-changed-on-disk__1200x800");
+    // X1: the file changes again after the comparison was drawn: Overwrite writes nothing and
+    // the view shows the new bytes; a second Overwrite, of what the DM now sees, writes.
+    let outside = format!("{outside}Another outside line.\n");
+    std::fs::write(&path, &outside).unwrap();
+    shell.click("Overwrite with my draft");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        outside,
+        "X1: an edit the DM did not see is kept"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("Another outside line.")),
+        "X1: the view shows the new bytes"
+    );
     shell.click("Overwrite with my draft");
     let overwritten = std::fs::read_to_string(&path).unwrap();
     assert!(
@@ -904,6 +943,44 @@ fn world_text_is_written_where_it_is_read() {
         crate::world::edit::split_text(&undone, "Iselle").map(|(_, text)| text),
         "11: the form's Save leaves the text"
     );
+    // X6: the note sits in the reader's pane (`scroll_in`): the caret comes into the pane's
+    // view, and PageUp and PageDown scroll the pane.
+    let long: String = (1..=60)
+        .map(|n| format!("Line {n} of the road.\n\n"))
+        .collect();
+    let road = flat_entry(
+        &mut shell,
+        "NPCs/Road Warden.md",
+        "Road Warden",
+        "splat_type: npc",
+        &long,
+    );
+    reload(&mut shell, Some(road));
+    open(&mut shell, road);
+    let offset = move |shell: &mut Shell| {
+        shell.update(move |root, _, _| f32::from(root.pages.world.jump.scroll(road).offset().y))
+    };
+    assert_eq!(offset(&mut shell), 0.0, "X6: the pane starts at its top");
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.settle();
+    let end = offset(&mut shell);
+    assert!(
+        end < -100.0,
+        "X6: the caret at the end comes into the pane's view: {end}"
+    );
+    shell.press("pageup");
+    shell.settle();
+    let up = offset(&mut shell);
+    assert!(up > end, "X6: PageUp scrolls the pane up: {end} then {up}");
+    shell.press("pagedown");
+    shell.settle();
+    let down = offset(&mut shell);
+    assert!(
+        down < up,
+        "X6: PageDown scrolls the pane down: {up} then {down}"
+    );
+    shell.press("escape");
     // 13. Sections in written spacing beside the drawn reader of the same words (a plain note,
     // which keeps today's reader), and a Splat data call-out as one muted line.
     let body = "The ferry keeper at Ashford.\n\n## History\n\nCame upriver ten years ago.\n\n## Wants\n\nA new rope for the ferry.\n\n> [!note]- Splat data\n> - ferry: 2 silver\n> - rope: 40 ft\n";
@@ -1815,15 +1892,21 @@ fn world_note_deleted() {
         "9: the words follow the moved note"
     );
     assert!(!old.exists(), "9: no file where the note was");
-    // Gone: the words wait in the footer.
+    // Gone: the words wait in the footer, one notice per note.
     type_in(&mut shell, gate, " Then deleted.");
     std::fs::remove_file(&moved).unwrap();
+    let bell = entry(&mut shell, "NPCs/Bellkeeper.md", "Bellkeeper", "npc", "");
+    reload(&mut shell, Some(bell));
+    type_in(&mut shell, bell, " Bell words.");
+    let bell_path = root(&mut shell).join("NPCs/Bellkeeper.md");
+    let bell_file = std::fs::read_to_string(&bell_path).unwrap();
+    std::fs::remove_file(&bell_path).unwrap();
     let gate_place = note_id(&mut shell, "Gate");
     shell.update(move |root, _, _| root.app.world_page.press_note(gate_place));
     shell.settle();
     reload(&mut shell, None);
     shell.settle();
-    assert_eq!(unsaved(&mut shell), 1, "9: the words wait");
+    assert_eq!(unsaved(&mut shell), 2, "9: the words wait");
     let gone = "The note for your unsaved text of Gatekeeper is gone from its folder. It was deleted or moved out of the campaign.";
     assert!(
         shell.texts().iter().any(|(words, _)| words.contains(gone)),
@@ -1835,13 +1918,43 @@ fn world_note_deleted() {
         "9: Copy draft text"
     );
     shell.capture("world-note-deleted__06-text-of-a-deleted-note-waits__1200x800");
+    // X4: discard A (Bellkeeper, first by name), then B (Gatekeeper): each keeps its own Undo,
+    // and the Undo of A gives A's words back and leaves B's Undo.
+    shell.click("Discard draft");
     shell.click("Discard draft");
     assert_eq!(unsaved(&mut shell), 0, "9: Discard lets the words go");
     shell.click(&undo_words(
         crate::design::outcome::Verb::Discard,
+        "Bellkeeper",
+    ));
+    assert_eq!(unsaved(&mut shell), 1, "X4: A's Undo gives A's words back");
+    assert!(
+        shell
+            .bounds(&undo_words(
+                crate::design::outcome::Verb::Discard,
+                "Gatekeeper"
+            ))
+            .is_some(),
+        "X4: B's discard keeps its own Undo"
+    );
+    shell.click(&undo_words(
+        crate::design::outcome::Verb::Discard,
         "Gatekeeper",
     ));
-    assert_eq!(unsaved(&mut shell), 1, "9: its Undo gives them back");
+    assert_eq!(unsaved(&mut shell), 2, "9: its Undo gives them back");
+    // X4: the missing file comes back at the same path with its bytes: the waiting words save.
+    std::fs::write(&bell_path, &bell_file).unwrap();
+    reload(&mut shell, Some(bell));
+    shell.update(move |root, _, _| root.app.world_page.press_note(bell));
+    shell.settle();
+    shell.click("Text");
+    shell.press("ctrl-s");
+    assert!(
+        std::fs::read_to_string(&bell_path)
+            .unwrap()
+            .contains(" Bell words."),
+        "X4: the words are saved to the note that came back"
+    );
     // Unreadable: the file changed on disk and cannot be read; the words wait, named so.
     let keep = entry(&mut shell, "NPCs/Keep Warden.md", "Keep Warden", "npc", "");
     reload(&mut shell, Some(keep));

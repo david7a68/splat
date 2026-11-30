@@ -599,7 +599,7 @@ impl WorldPage {
         }
         reader
             .texts()
-            .write(campaign, &item.entry.path, |before| {
+            .write(campaign, &item.entry.path, Some(item.entry.id), |before| {
                 // Another note that took this file's place outside Splat is not this
                 // question's note.
                 if splat::content::note_id(before) != Some(item.entry.id) {

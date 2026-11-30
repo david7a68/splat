@@ -45,6 +45,12 @@ pub trait NoteFile: Clone {
     /// The head the editor never shows, and the words. `None` when `text` has no head of this
     /// kind: then all of it is words.
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)>;
+    /// The file of `head` and `text`: the one way a file is built from its parts, the inverse
+    /// of `split`. A head that ends without a line break (a file that ended at its title or its
+    /// closing fence) gets one before words, so the head's bytes stay a whole line.
+    fn join(&self, head: &str, text: &str) -> String {
+        join_lines(head, text)
+    }
     /// The note's identity in `text`, as the folder's reader finds it.
     fn note_id(&self, path: &Path, text: &str) -> Option<Uuid>;
 }
@@ -79,6 +85,9 @@ pub struct FileDraft<F> {
     pub revision: u64,
     /// The kind of note (`NoteFile`).
     pub file: F,
+    /// While `Conflict`: the exact bytes of the file the draft met, read once when the save
+    /// found them. The conflict view shows them, and Overwrite replaces only them.
+    pub disk: Option<String>,
     /// A test's failing disk: each write fails with this system error code (28 is a full disk),
     /// before anything is written or the baseline moves.
     #[cfg(any(test, feature = "test-support"))]
@@ -111,6 +120,7 @@ impl<F: NoteFile> FileDraft<F> {
             last_edit: None,
             revision: next_revision(),
             file,
+            disk: None,
             #[cfg(any(test, feature = "test-support"))]
             failing_write: None,
         }
@@ -139,7 +149,7 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// The note's whole text in this draft: its head, then its words.
     pub fn text(&self) -> String {
-        format!("{}{}", self.prefix, self.body.as_str())
+        self.file.join(&self.prefix, self.body.as_str())
     }
 
     /// The text this draft was read from or last wrote.
@@ -198,6 +208,7 @@ impl<F: NoteFile> FileDraft<F> {
             } else {
                 DraftState::Conflict
             };
+            self.disk = current;
             return;
         }
         self.write();
@@ -206,36 +217,64 @@ impl<F: NoteFile> FileDraft<F> {
     /// Write the head and the words, whole.
     pub fn write(&mut self) {
         // The head's line endings too: a saved file is not mixed.
-        let text =
-            crate::note_editor::normalise_line_endings(&format!("{}{}", self.prefix, self.body))
-                .into_owned();
+        let text = crate::note_editor::normalise_line_endings(&self.text()).into_owned();
+        let baseline = self.baseline.clone();
+        self.write_over(baseline.as_deref(), text);
+    }
+
+    /// Write `text` while the file holds `expected`, through the one guarded writer
+    /// (`write_guarded`): the draft takes the outcome.
+    fn write_over(&mut self, expected: Option<&str>, text: String) {
         #[cfg(any(test, feature = "test-support"))]
         let written = match self.failing_write {
-            Some(code) => Err(std::io::Error::from_raw_os_error(code)),
-            None => replace_file_io(&self.path, &text),
+            Some(code) => Err(Refusal::Io(std::io::Error::from_raw_os_error(code))),
+            None => write_guarded(&self.path, expected, &text),
         };
         #[cfg(not(any(test, feature = "test-support")))]
-        let written = replace_file_io(&self.path, &text);
+        let written = write_guarded(&self.path, expected, &text);
         match written {
             Ok(()) => {
                 self.baseline = Some(text);
                 self.state = DraftState::Saved;
+                self.disk = None;
             }
-            Err(error) => {
+            // Other bytes since: the DM sees them and chooses again.
+            Err(Refusal::Changed) => {
+                self.disk = fs::read_to_string(&self.path).ok();
+                self.state = if self.disk.is_some() {
+                    DraftState::Conflict
+                } else {
+                    DraftState::Missing
+                };
+            }
+            Err(Refusal::ReadOnly(reason)) => self.state = DraftState::Failed(reason.to_owned()),
+            Err(Refusal::Io(error) | Refusal::Unreadable(error)) => {
                 self.state = DraftState::Failed(not_saved(&error));
             }
+            Err(Refusal::Exists) => self.state = DraftState::Conflict,
         }
     }
 
-    /// The DM keeps this version of the words over the one on disk. The head on disk can be
-    /// newer, and the DM chose only about the words, so the disk's head is kept.
-    pub fn overwrite(&mut self) {
-        if let Ok(current) = fs::read_to_string(&self.path)
-            && let Some((prefix, _)) = self.file.split(&current)
-        {
+    /// The DM keeps this version of the words over the file's bytes the conflict view showed
+    /// (`disk`). The head of those bytes is kept, as the DM chose only about the words. Only
+    /// while the file still holds exactly those bytes: else nothing is written, `disk` takes the
+    /// new bytes, and the draft stays in conflict. True when it wrote.
+    pub fn overwrite(&mut self) -> bool {
+        let Some(shown) = self.disk.clone() else {
+            // No conflict: the words go over the bytes Splat read, as a save does.
+            if self.state == DraftState::Conflict {
+                self.disk = fs::read_to_string(&self.path).ok();
+                return false;
+            }
+            self.write();
+            return self.state == DraftState::Saved;
+        };
+        if let Some((prefix, _)) = self.file.split(&shown) {
             self.prefix = prefix.to_owned();
         }
-        self.write();
+        let text = crate::note_editor::normalise_line_endings(&self.text()).into_owned();
+        self.write_over(Some(&shown), text);
+        self.state == DraftState::Saved
     }
 
     /// Back to the file: its head and its words (`NoteBody::loaded`, so no Undo spans it).
@@ -246,6 +285,7 @@ impl<F: NoteFile> FileDraft<F> {
         let words = words.to_owned();
         let _ = self.body.loaded(|body| body.replace(words));
         self.baseline = Some(text);
+        self.disk = None;
         self.state = DraftState::Clean;
         self.last_edit = None;
         self.revision = next_revision();
@@ -305,6 +345,80 @@ thread_local! {
     pub static FAILING_WRITES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
     /// How many files `replace_file_io` replaced on this thread (a check counts one write).
     pub static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `head` then `text`, with a line break between them when the head has none at its end and
+/// there are words (`NoteFile::join`).
+pub fn join_lines(head: &str, text: &str) -> String {
+    if head.is_empty() || text.is_empty() || head.ends_with('\n') {
+        format!("{head}{text}")
+    } else if head.contains("\r\n") {
+        format!("{head}\r\n{text}")
+    } else {
+        format!("{head}\n{text}")
+    }
+}
+
+/// Why the guarded writer wrote nothing.
+#[derive(Debug)]
+pub enum Refusal {
+    /// The file or its folder is read only: the reason, in the DM's words.
+    ReadOnly(&'static str),
+    /// The file does not hold the bytes the writer expected (or is gone).
+    Changed,
+    /// A new note's file is already there.
+    Exists,
+    /// The file is there and cannot be read: its error.
+    Unreadable(std::io::Error),
+    /// The system refused: its error, for the DM's words (`not_saved`, `FileFault`).
+    Io(std::io::Error),
+}
+
+/// The one way Splat puts a note's bytes on disk (a world note, a Library note, the session
+/// note, a draft's save): only when the file and its folder can be written, only while the file
+/// holds `expected` (`None`: a new file, which must not be there), as a temporary file beside it
+/// and then a rename, and the folder synced.
+pub fn write_guarded(path: &Path, expected: Option<&str>, text: &str) -> Result<(), Refusal> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
+        return Err(Refusal::Io(std::io::Error::from_raw_os_error(code)));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| Refusal::Io(std::io::Error::other("Invalid location.")))?;
+    // A read-only file says so; a folder that refuses the write fails it, and its error names
+    // the cause (`FileFault`).
+    if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
+        return Err(Refusal::ReadOnly(crate::library::ReadOnly::File.reason()));
+    }
+    let current = match fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(Refusal::Unreadable(error)),
+    };
+    if expected.is_none() && current.is_some() {
+        return Err(Refusal::Exists);
+    }
+    if current.as_deref() != expected {
+        return Err(Refusal::Changed);
+    }
+    if expected.is_none() {
+        fs::create_dir_all(parent).map_err(Refusal::Io)?;
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(Refusal::Io)?;
+    temp.write_all(text.as_bytes())
+        .and_then(|()| temp.as_file().sync_all())
+        .map_err(Refusal::Io)?;
+    if expected.is_some() {
+        temp.persist(path)
+            .map_err(|error| Refusal::Io(error.error))?;
+    } else {
+        temp.persist_noclobber(path)
+            .map_err(|error| Refusal::Io(error.error))?;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    WRITES.with(|writes| writes.set(writes.get() + 1));
+    splat_campaign::file_batch::sync_folder(parent).map_err(Refusal::Io)
 }
 
 /// Replace the file at `path` with `text`, whole: a temporary file beside it, then a rename.

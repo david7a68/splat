@@ -386,9 +386,11 @@ impl Encounters {
         let Some(active) = self.active.clone() else {
             return;
         };
-        // Encounters holds no world text draft: one open in a reader meets this write as an edit
-        // made elsewhere (its conflict view), never as lost words.
-        match crate::world::new_identity(&crate::world::texts::Texts::default(), &active, path) {
+        // The app's one store of world texts: an open reader's unsaved words go with the write.
+        let Some(texts) = self.world_texts.clone() else {
+            return;
+        };
+        match crate::world::new_identity(&texts, &active, path) {
             Ok((change, note)) => {
                 note_identity_changed(ctx);
                 self.end_separation_failure(&active.path, path);

@@ -52,6 +52,10 @@ pub(crate) fn open_folder_typed(campaign: &Campaign) -> Result<PathBuf, page::Fo
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     write_folder(campaign, name)
 }
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the index note of the session folder, not a world note"
+)]
 fn write_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
     fs::create_dir_all(&path).map_err(|error| not_created(&error))?;
@@ -1513,7 +1517,7 @@ impl Draft {
         if self.prefix.contains("session_id:") {
             let id = crate::hermetic::new_uuid();
             let patched = patch_fields(
-                &format!("{}{}", self.prefix, self.body),
+                &self.file.join(&self.prefix, &self.body),
                 &[("session_id", Some(Value::String(id.to_string())))],
             );
             match patched.as_deref().map(split_note) {
@@ -1531,7 +1535,7 @@ impl Draft {
             self.refuse_save_again("Session folder is gone. Choose folder before saving.".into());
             return;
         }
-        let text = normalise_line_endings(&format!("{prefix}{}", self.body)).into_owned();
+        let text = normalise_line_endings(&self.file.join(&prefix, &self.body)).into_owned();
         match write_new_io(&self.path, &text) {
             Ok(()) => {
                 self.prefix = prefix;
@@ -1605,15 +1609,23 @@ impl Draft {
     /// Read the file's own words, so that the DM can choose knowing both. Its line endings
     /// are `\n`, as the draft's are, so a file with `\r\n` differs only where its words do.
     pub fn show_disk(&mut self) {
-        self.on_disk = fs::read_to_string(&self.path)
-            .ok()
-            .map(|text| normalise_line_endings(body_of(&text)).into_owned());
+        // The bytes the save met, which Overwrite replaces (`FileDraft::disk`); read now only
+        // when there are none.
+        if self.core.disk.is_none() {
+            self.core.disk = fs::read_to_string(&self.path).ok();
+        }
+        self.on_disk = self
+            .core
+            .disk
+            .as_deref()
+            .map(|text| normalise_line_endings(body_of(text)).into_owned());
     }
 
     /// The DM keeps this version over the one on disk (`FileDraft::overwrite`).
-    pub fn overwrite(&mut self) {
+    /// True when it wrote; else the file changed again and the draft shows the new bytes.
+    pub fn overwrite(&mut self) -> bool {
         self.on_disk = None;
-        self.core.overwrite();
+        self.core.overwrite()
     }
 
     /// Back to the file, keeping the draft's words for one step of undo.
@@ -1695,7 +1707,7 @@ impl Draft {
         patch: impl FnOnce(&str) -> Option<String>,
     ) -> Result<NoteUndo, ActFault> {
         self.apply_parts(note, Apply::Now, |prefix, body| {
-            let text = patch(&format!("{prefix}{body}"))?;
+            let text = patch(&SessionNote.join(prefix, body))?;
             let (prefix, body) = split_note(&text).unwrap_or(("", &text));
             Some((prefix.to_owned(), body.to_owned()))
         })
@@ -3040,7 +3052,25 @@ mod tests {
         draft.save();
         assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
 
-        draft.overwrite();
+        // X1: the file changes again after the DM saw the first change: Overwrite replaces only
+        // the bytes the conflict showed, so it writes nothing and shows the new bytes.
+        let again = format!("{outside}Second edit from Obsidian.\n");
+        fs::write(&note.path, &again).unwrap();
+        assert!(
+            !draft.overwrite(),
+            "X1: nothing written over an unseen edit"
+        );
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), again);
+        assert_eq!(draft.state, DraftState::Conflict);
+        draft.show_disk();
+        assert!(
+            draft
+                .on_disk
+                .as_deref()
+                .is_some_and(|words| words.contains("Second edit")),
+            "X1: the view shows the new bytes"
+        );
+        assert!(draft.overwrite());
         assert_eq!(draft.state, DraftState::Saved);
         assert!(
             fs::read_to_string(&note.path)

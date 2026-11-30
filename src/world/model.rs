@@ -446,20 +446,22 @@ impl Reader {
         stem: &str,
     ) -> Option<Go> {
         let result = (|| {
-            let super::texts::Written { before, after } =
-                self.held
-                    .texts
-                    .write(campaign, &item.entry.path, |before| {
-                        let after = crate::content_workspace::patch_fields(
-                            before,
-                            &[("splat_name", Some(stem.to_owned().into()))],
-                        )?;
-                        Ok(crate::content_workspace::rename_first_heading(
-                            after,
-                            &item.entry.name,
-                            stem,
-                        ))
-                    })?;
+            let super::texts::Written { before, after } = self.held.texts.write(
+                campaign,
+                &item.entry.path,
+                Some(item.entry.id),
+                |before| {
+                    let after = crate::content_workspace::patch_fields(
+                        before,
+                        &[("splat_name", Some(stem.to_owned().into()))],
+                    )?;
+                    Ok(crate::content_workspace::rename_first_heading(
+                        after,
+                        &item.entry.name,
+                        stem,
+                    ))
+                },
+            )?;
             Ok::<_, String>(Change {
                 campaign: campaign.id,
                 path: item.entry.path.clone(),

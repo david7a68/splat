@@ -30,7 +30,6 @@ use splat::content::{
 };
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -2539,6 +2538,10 @@ fn visit_folders(root: &Path, path: &Path, folders: &mut Vec<String>) {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the Package.md of a new package, not a world note"
+)]
 pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
     if !path.is_absolute()
         || name.trim().is_empty()
@@ -2629,38 +2632,24 @@ pub fn write_note(
     baseline: Option<&str>,
     text: &str,
 ) -> Result<Entry, String> {
+    use crate::note_draft::{Refusal, write_guarded};
     let entry = Entry::parse(relative, text)?;
     let path = note_path(root, relative)?;
+    // The campaign folder's own read-only state names the folder the DM knows.
     if let Some(read_only) = ReadOnly::of(root, &path) {
         return Err(read_only.reason().into());
     }
-    let current = match fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(crate::world::file_fault::FileFault::read(relative, &e).message()),
-    };
-    if baseline.is_none() && current.is_some() {
-        return Err("A note with this name already exists. Choose another name.".into());
-    }
-    if current.as_deref() != baseline {
-        return Err(NOTE_CHANGED.as_str().into());
-    }
-    // The system's words name no file; the DM reads which note and how to recover.
-    let failed = crate::world::file_fault::write_error(relative);
-    if baseline.is_none() {
-        fs::create_dir_all(path.parent().ok_or("Missing parent folder")?).map_err(&failed)?;
-    }
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing parent folder")?)
-        .map_err(&failed)?;
-    temp.write_all(text.as_bytes())
-        .and_then(|_| temp.as_file().sync_all())
-        .map_err(&failed)?;
-    if baseline.is_some() {
-        temp.persist(&path).map_err(|error| failed(error.error))?;
-    } else {
-        temp.persist_noclobber(&path)
-            .map_err(|error| failed(error.error))?;
-    }
+    // The one guarded writer (`note_draft::write_guarded`): the system's words name no file;
+    // the DM reads which note and how to recover.
+    write_guarded(&path, baseline, text).map_err(|refusal| match refusal {
+        Refusal::ReadOnly(reason) => reason.to_owned(),
+        Refusal::Changed => NOTE_CHANGED.as_str().to_owned(),
+        Refusal::Exists => "A note with this name already exists. Choose another name.".to_owned(),
+        Refusal::Unreadable(error) => {
+            crate::world::file_fault::FileFault::read(relative, &error).message()
+        }
+        Refusal::Io(error) => crate::world::file_fault::write_error(relative)(error),
+    })?;
     Ok(entry)
 }
 

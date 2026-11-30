@@ -838,7 +838,7 @@ impl NoteModel {
     /// The words changed: the segments follow, and the revision moves, so nothing kept from
     /// before reads any more.
     fn resplit(&mut self) {
-        debug_assert!(!self.source.contains('\r'), "the model's words hold no \\r");
+        debug_assert!(!self.source.contains('\r'), "the model’s words hold no \\r");
         let Split { segments, tasks } = split(&self.source, self.managed);
         self.segments = segments;
         self.tasks = tasks;

@@ -233,7 +233,7 @@ mod tests {
 
         // A save the folder refuses: the note's own path and the recovery, never `os error`.
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let saved = crate::library::write_note(
+        let saved = crate::test_support::write_note_fixture(
             dir.path(),
             "NPCs/Rook.md",
             Some(before),

@@ -1976,8 +1976,15 @@ and an act's Undo keeps the typed words. A value's Undo ends when the DM types i
 the file changed on disk under unsaved words, the text's place shows `<name> changed on disk. Your draft is safe
 until you choose.` with `Overwrite with my draft` (the draft's words, the file's properties kept; its result
 `Changes saved.` has its Undo) and `Reload and lose my draft` (`Undo reload` while the DM has not typed again), then
-the draft beside the file (`DraftComparison`, a fixed height that scrolls). Escape leaves the text (Lookup stays
-open). A moved note keeps its words. Words whose note is gone or cannot be read wait in the footer of the reader where
+the draft beside the file (`DraftComparison`, a fixed height that scrolls). Overwrite replaces only the bytes the
+comparison shows: when the file changed again since, nothing is written, the footer says `The file changed again.
+Nothing was written. Look at its words below, then choose.`, and the comparison shows the new bytes (the session
+note's Overwrite has the same guard, in the shared `note_draft::FileDraft`). Every write of a note's file goes through
+one guarded writer (`note_draft::write_guarded`): a read-only file keeps its bytes, and the text keeps its words with
+`This file is read only. Make it writable, then Save again.`. Every World write names its note and writes only while
+the file is that note: a file at the path that holds another note is not this one (`<file> now holds another note.
+Nothing was written.`), also for the edit form. A note that went comes back, at its path or another, and its waiting
+words save again. Escape leaves the text (Lookup stays open). A moved note keeps its words. Words whose note is gone or cannot be read wait in the footer of the reader where
 the DM wrote them, whatever note is open: `The note for your unsaved text of <name> is gone from its folder. It was
 deleted or moved out of the campaign.` or `Your unsaved text of <name> waits: its note changed on disk and cannot be
 written now. Copy the text, or repair the note.`, with `Copy draft text` and `Discard draft`; `<name> draft discarded.`

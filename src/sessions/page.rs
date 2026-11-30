@@ -1289,7 +1289,13 @@ pub enum DraftAct {
 /// What a press of the draft's warning does (both UIs).
 fn apply_draft_act(draft: &mut Draft, act: &DraftAct) {
     match act {
-        DraftAct::Overwrite => draft.overwrite(),
+        // A file changed again since the banner showed it writes nothing: the banner stays,
+        // with the new words to compare.
+        DraftAct::Overwrite => {
+            if !draft.overwrite() {
+                draft.show_disk();
+            }
+        }
         DraftAct::Reload => {
             if draft.reload_keeping_undo().is_err() {
                 draft.state = DraftState::Missing;

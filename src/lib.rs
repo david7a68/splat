@@ -701,8 +701,26 @@ impl Splat {
             self.world_page.reader.forget_gone_log_lines(&index);
             self.lookup.reader.forget_gone_log_lines(&index);
         }
-        // The two readers hold one text draft per world note (`world::texts`).
+        // The app's one store of world texts (`world::texts`): both readers, Encounters and the
+        // Library write through it.
         self.lookup.reader.use_texts_of(&self.world_page.reader);
+        let store = self.world_page.reader.texts();
+        if !self
+            .encounters
+            .world_texts
+            .as_ref()
+            .is_some_and(|kept| kept.same(store))
+        {
+            self.encounters.world_texts = Some(store.clone());
+        }
+        if !self
+            .library
+            .world_texts
+            .as_ref()
+            .is_some_and(|kept| kept.same(store))
+        {
+            self.library.world_texts = Some(store.clone());
+        }
         // An edit form in one reader holds back the other's Log field for that entry, and the
         // one save row on screen says so (ruling Q-t).
         self.lookup.reader.share_with(&mut self.world_page.reader);
@@ -1062,6 +1080,8 @@ impl Splat {
     pub fn begin_draw(&mut self) {
         self.world_page.reader.begin_draw();
         self.lookup.reader.begin_draw();
+        // The world texts' facts of this draw (`Texts::begin_draw`).
+        self.world_page.reader.texts().begin_draw();
     }
 
     fn route(&mut self, ctx: &StateContext) {

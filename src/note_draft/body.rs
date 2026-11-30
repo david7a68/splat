@@ -107,7 +107,7 @@ impl NoteBody {
 
 /// What an act's write left, and what it took: the act's Undo record is built from it
 /// (`NoteUndo`, a plan line's or a removed group's Undo). Only [`NoteBody::act`] makes one.
-#[must_use = "an act's write ends the text history: keep its Undo"]
+#[must_use = "an act’s write ends the text history: keep its Undo"]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActUndo {
     before: String,
