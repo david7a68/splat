@@ -23,6 +23,62 @@ pub(super) struct Row {
     /// How many block quotes hold it. The row draws a bar for each, as wide as its own height,
     /// so the bars of rows one under the other join with no gap.
     pub quotes: usize,
+    /// The kinds of Tab stop its blocks can draw (`placed::TabRows`).
+    pub stops: Stops,
+}
+
+/// The kinds of Tab stop a row's blocks can draw; which of them are Tab stops depends on the
+/// document (`Stops::any`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Stops {
+    /// A link that goes somewhere.
+    pub links: bool,
+    /// A figure, which opens full size.
+    pub figures: bool,
+    /// A task's box.
+    pub tasks: bool,
+    /// A roll table's Roll button and typed roll.
+    pub controls: bool,
+}
+
+impl Stops {
+    fn of(block: &Block) -> Self {
+        match block {
+            Block::Paragraph(paragraph) => Self {
+                links: paragraph
+                    .links
+                    .iter()
+                    .any(|(_, target)| !matches!(target, crate::markdown_view::LinkTarget::Missing)),
+                tasks: paragraph.task.is_some() && paragraph.task_source.is_some(),
+                ..Self::default()
+            },
+            Block::Figures(paths, _) => Self {
+                figures: !paths.is_empty(),
+                ..Self::default()
+            },
+            Block::Table(table) => Self {
+                controls: matches!(table.rolls, Some(Ok(_))),
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+
+    fn or(self, other: Self) -> Self {
+        Self {
+            links: self.links || other.links,
+            figures: self.figures || other.figures,
+            tasks: self.tasks || other.tasks,
+            controls: self.controls || other.controls,
+        }
+    }
+
+    /// Whether the row holds a Tab stop in a document whose links and figures are Tab stops
+    /// (`linked`: it knows its scroll column) and whose task boxes are (`ticked`). A roll table's
+    /// controls always are.
+    pub fn any(self, linked: bool, ticked: bool) -> bool {
+        (linked && (self.links || self.figures)) || (ticked && self.tasks) || self.controls
+    }
 }
 
 /// A row of the document, by its place in the rows: what a drawn block's geometry is kept under
@@ -65,10 +121,14 @@ pub(super) fn rows(
                 }
             }
         });
+        let stops = blocks[first..end]
+            .iter()
+            .fold(Stops::default(), |stops, block| stops.or(Stops::of(block)));
         rows.push(Row {
             blocks: first..end,
             source,
             quotes,
+            stops,
         });
     };
     for (at, block) in blocks.iter().enumerate() {

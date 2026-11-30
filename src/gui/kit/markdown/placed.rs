@@ -5,24 +5,30 @@
 //! - **Heights** (`Heights`). A row's height is known or not known; there is no estimate. When
 //!   the rows are made again (a key, a load), the rows equal to old ones from the start and from
 //!   the end keep their heights (`Heights::carry`); a change of the measure key forgets them all.
-//! - **One measure pass** (`Heights::measure`) lays out each row not known alone, at the width,
-//!   before anything is placed. Its cost is the count of rows not known. Only it makes a
-//!   `Measured`: placement takes one, so a missing height does not compile.
-//! - **Placement** (`Layout`, `Placed`). A row's top is the sum of the heights above it, so it is
-//!   the same whether the rows above are built or not: scrolling moves no content. The rows built
-//!   are those that cross the visible part and one view height above and below it, the hole's
-//!   row, and one row on each side of the hole (Up and Down read the neighbour's drawn rows).
-//! - **The element** (`PlacedRows`) is as tall as the sum of the heights. It measures in its
-//!   layout request, at the width of the last frame, and reads the visible part from what clips
-//!   it when it is prepainted, so a host passes nothing. A frame in which the width changed is
-//!   drawn at the old width, and the next one at the new width.
+//! - **One rule: a row whose height is not known is in the element's flow** (`Heights::plan`).
+//!   The layout lays it out at the true width in the same frame, and the prepaint reads its
+//!   height from its bounds: that is the measure pass (`Heights::measure`), the only maker of a
+//!   `Measured`, which placement takes, so a missing height does not compile. Each run of known
+//!   rows is one leaf of their summed height, and the hole's row is always in the flow: the
+//!   element's height is true in every frame whose key is right. A reader's first frame and a
+//!   load know no height, so every row is in the flow, as stage 1 drew them.
+//! - **Placement** (`Layout`, `Placed`), in the prepaint, with the true width and the true
+//!   visible part. A row's top is the sum of the heights above it, so it is the same whether the
+//!   rows above are built or not: scrolling moves no content. The rows built are those that cross
+//!   the visible part and one view height above and below it, the hole's row and one row on each
+//!   side of it, and the Tab-stop rows the keyboard can reach next (`TabRows`). A placed row from
+//!   the flow is drawn where the flow put it; another is built now, laid out alone at the true
+//!   width and put at its top. A flow row that is not placed is not drawn.
+//! - **A width change**: the key was made at the last frame's width, so its heights are not
+//!   complete; the frame draws the placed rows at the true width at the old tops, keeps the new
+//!   width and asks for a frame, whose new key knows no height.
 use super::Draw;
 use super::rows::{Row, RowAt};
 use super::source::Presses;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Style, Styled, Window, div,
-    point, px, relative, size,
+    point, prelude::FluentBuilder as _, px, relative, size,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -33,8 +39,9 @@ use std::rc::Rc;
 /// (which `rows::same` compares).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct MeasureKey {
-    /// The width the rows are laid out at: the document's width in the last layout.
-    pub width: Pixels,
+    /// The document's width in the last layout (none before its first): the heights are
+    /// complete only in a frame laid out at this width.
+    pub width: Option<Pixels>,
     /// The prose type and the space after a block.
     pub mode: super::parse::Mode,
     /// Written spacing: every source line keeps its line.
@@ -82,17 +89,33 @@ pub(super) struct Heights {
     key: Option<MeasureKey>,
     /// Each row's height at `key`, or `None` while it is not known.
     rows: Vec<Option<Pixels>>,
-    /// Rows measured while a figure of theirs was still loading: measured again at the next
-    /// pass.
-    loading: Vec<usize>,
-    /// While every row is known: `sums[i]` is the top of row `i`, `sums[n]` the total.
+    /// The rows not known, in order.
+    unknown: Vec<usize>,
+    /// The tops of the rows (`sums[i]` is row `i`'s, `sums[n]` the total; a row not known counts
+    /// as no height), made again only after a height changed.
     sums: Option<Rc<Vec<Pixels>>>,
 }
 
-/// Every row's height known at one measure key, as the tops of the rows: only the measure pass
-/// (`Heights::measure`) makes one.
+/// Every drawn row's height known at one measure key, as the tops of the rows: only the measure
+/// pass (`Heights::measure`) makes one.
 pub(super) struct Measured {
     sums: Rc<Vec<Pixels>>,
+}
+
+/// One part of the document's flow, top to bottom (`Heights::plan`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Part {
+    /// Drawn rows whose heights are known: one leaf of their summed height.
+    Run(Range<usize>, Pixels),
+    /// A drawn row whose height is not known: it is laid out in the flow, at the true width.
+    Row(usize),
+    /// The hole's row: always in the flow, its height the text area's.
+    Hole,
+}
+
+/// The flow of one frame: what the measure pass reads its heights from.
+pub(super) struct Flow {
+    pub parts: Vec<Part>,
 }
 
 impl Heights {
@@ -100,12 +123,7 @@ impl Heights {
     /// and from the end keep their heights (`same(old, new)`), and the rows between are not
     /// known.
     pub fn carry(&mut self, len: usize, same: impl Fn(usize, usize) -> bool) {
-        let mut old = std::mem::take(&mut self.rows);
-        for at in self.loading.drain(..) {
-            if let Some(height) = old.get_mut(at) {
-                *height = None;
-            }
-        }
+        let old = std::mem::take(&mut self.rows);
         let common = old.len().min(len);
         let head = (0..common).take_while(|&at| same(at, at)).count();
         let tail = (0..common - head)
@@ -114,58 +132,114 @@ impl Heights {
         let mut rows = vec![None; len];
         rows[..head].copy_from_slice(&old[..head]);
         rows[len - tail..].copy_from_slice(&old[old.len() - tail..]);
+        self.unknown = (0..len).filter(|at| rows[*at].is_none()).collect();
         self.rows = rows;
         self.sums = None;
     }
 
-    /// The measure pass: every row not known at `key` is measured (`measure` gives its height,
-    /// and whether a figure of it was still loading), so every row is known after it.
-    pub fn measure(
-        &mut self,
-        key: MeasureKey,
-        mut measure: impl FnMut(usize) -> (Pixels, bool),
-    ) -> Measured {
+    fn sums(&mut self) -> Rc<Vec<Pixels>> {
+        self.sums
+            .get_or_insert_with(|| {
+                let mut sums = Vec::with_capacity(self.rows.len() + 1);
+                let mut top = px(0.0);
+                sums.push(top);
+                for height in &self.rows {
+                    top += height.unwrap_or_default();
+                    sums.push(top);
+                }
+                Rc::new(sums)
+            })
+            .clone()
+    }
+
+    /// The flow of a frame at `key`: the drawn rows from `first` on, the hole in the place of the
+    /// rows it `covers`; each row not known on its own, the known ones between in runs. A change
+    /// of the key forgets every height. A frame where nothing changed is a run, the hole and a
+    /// run.
+    pub fn plan(&mut self, key: MeasureKey, first: usize, covers: Option<Range<usize>>) -> Flow {
         if self.key != Some(key) {
             self.key = Some(key);
             self.rows.fill(None);
-            self.loading.clear();
+            self.unknown = (0..self.rows.len()).collect();
             self.sums = None;
         }
-        for at in std::mem::take(&mut self.loading) {
-            self.rows[at] = None;
-            self.sums = None;
-        }
-        if let Some(sums) = &self.sums {
-            return Measured { sums: sums.clone() };
-        }
-        let mut sums = Vec::with_capacity(self.rows.len() + 1);
-        let mut top = px(0.0);
-        for at in 0..self.rows.len() {
-            sums.push(top);
-            let height = match self.rows[at] {
-                Some(height) => height,
-                None => {
-                    #[cfg(test)]
-                    ROWS_MEASURED.with(|count| count.set(count.get() + 1));
-                    let (height, loading) = measure(at);
-                    if loading {
-                        self.loading.push(at);
-                    }
-                    self.rows[at] = Some(height);
-                    height
+        let sums = self.sums();
+        let len = self.rows.len();
+        let mut parts = Vec::new();
+        let mut from = first;
+        let run = |parts: &mut Vec<Part>, rows: Range<usize>| {
+            if !rows.is_empty() {
+                parts.push(Part::Run(rows.clone(), sums[rows.end] - sums[rows.start]));
+            }
+        };
+        let skip = self.unknown.partition_point(|at| *at < first);
+        let mut unknown = self.unknown[skip..].iter().copied().peekable();
+        let mut hole = covers;
+        loop {
+            let next = unknown.peek().copied();
+            match (hole.clone(), next) {
+                (Some(covered), Some(at)) if at < covered.start => {
+                    unknown.next();
+                    run(&mut parts, from..at);
+                    parts.push(Part::Row(at));
+                    from = at + 1;
                 }
-            };
-            top += height;
+                (Some(covered), _) => {
+                    run(&mut parts, from..covered.start);
+                    parts.push(Part::Hole);
+                    from = covered.end;
+                    while unknown.next_if(|at| *at < covered.end).is_some() {}
+                    hole = None;
+                }
+                (None, Some(at)) => {
+                    unknown.next();
+                    run(&mut parts, from..at);
+                    parts.push(Part::Row(at));
+                    from = at + 1;
+                }
+                (None, None) => break,
+            }
         }
-        sums.push(top);
-        let sums = Rc::new(sums);
-        self.sums = Some(sums.clone());
-        Measured { sums }
+        run(&mut parts, from..len.max(from));
+        Flow { parts }
+    }
+
+    /// The measure pass: the rows the flow laid out take the heights it gave them
+    /// (`readings`, one for each `Part::Row`, in order). Every drawn row is known after it.
+    pub fn measure(&mut self, flow: &Flow, readings: &[Pixels]) -> Measured {
+        let rows = flow.parts.iter().filter_map(|part| match part {
+            Part::Row(at) => Some(*at),
+            Part::Run(..) | Part::Hole => None,
+        });
+        let mut measured = 0;
+        for (at, height) in rows.zip(readings) {
+            #[cfg(test)]
+            ROWS_MEASURED.with(|count| count.set(count.get() + 1));
+            self.rows[at] = Some(*height);
+            measured += 1;
+        }
+        if measured > 0 {
+            let rows = &self.rows;
+            self.unknown.retain(|at| rows[*at].is_none());
+            self.sums = None;
+        }
+        Measured { sums: self.sums() }
+    }
+
+    /// A placed row laid out at the key's width came out at another height than the one kept
+    /// (an image arrived): it keeps the new one. True when it changed.
+    pub fn update(&mut self, at: usize, height: Pixels) -> bool {
+        let changed = self.rows[at].is_none_or(|kept| (kept - height).abs() > px(0.5));
+        if changed {
+            self.rows[at] = Some(height);
+            self.sums = None;
+        }
+        changed
     }
 }
 
 /// A drawn place in the document: a row, or the hole in the place of the rows it covers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Slot {
     Row(usize),
     Hole,
@@ -276,15 +350,28 @@ impl Layout {
 }
 
 /// The slots one frame builds, top to bottom: the rows that cross the band (the visible part
-/// and one view height above and below it), the hole, and one row on each side of the hole.
-/// The one way to make it takes the layout, which holds the hole.
+/// and one view height above and below it), the hole, one row on each side of the hole, and the
+/// Tab-stop rows the keyboard can reach next. The one way to make it takes the layout, which
+/// holds the hole.
 pub(super) struct Placed {
     slots: Vec<Slot>,
 }
 
 impl Placed {
-    pub fn new(layout: &Layout, band: Range<Pixels>) -> Self {
+    /// The band's rows, the hole and its neighbours, and the `stops` rows (the Tab-stop rows
+    /// Tab or Shift+Tab can reach next: `TabRows::reach`).
+    pub fn new(layout: &Layout, band: Range<Pixels>, stops: &[usize]) -> Self {
         let mut slots = Vec::new();
+        let covered = layout
+            .hole
+            .as_ref()
+            .map_or(0..0, |(covered, _)| covered.clone());
+        slots.extend(
+            stops
+                .iter()
+                .filter(|at| **at >= layout.first && **at < layout.len() && !covered.contains(*at))
+                .map(|at| Slot::Row(*at)),
+        );
         let band = band.start.max(px(0.0))..band.end.min(layout.total());
         if band.start < band.end
             && let (Some(mut slot), Some(last)) = (layout.at(band.start), layout.at(band.end))
@@ -371,6 +458,45 @@ impl Placement {
     }
 }
 
+
+/// The drawn rows that hold a Tab stop, in order: made once in the prepare, for the Tab stops the
+/// document has (`rows::Stops`).
+pub(super) struct TabRows(pub Rc<Vec<usize>>);
+
+impl TabRows {
+    /// The Tab-stop rows from `first` on that Tab or Shift+Tab can reach next: the first and the
+    /// last; the row whose stop has the keyboard (`focused`) and the ones before and after it;
+    /// the ones before and after the hole. GPUI's Tab goes to a stop drawn in the frame, so these
+    /// keep every Tab path whole.
+    pub fn reach(
+        &self,
+        first: usize,
+        focused: Option<usize>,
+        hole: Option<&Range<usize>>,
+    ) -> Vec<usize> {
+        let rows = &self.0[self.0.partition_point(|at| *at < first)..];
+        let mut reach = Vec::new();
+        reach.extend(rows.first());
+        reach.extend(rows.last());
+        // The last stop row before `before`, and the first at or after `after`.
+        let mut around = |before: usize, after: usize| {
+            let at = rows.partition_point(|row| *row < before);
+            if let Some(row) = at.checked_sub(1) {
+                reach.push(rows[row]);
+            }
+            reach.extend(rows.get(rows.partition_point(|row| *row < after)));
+        };
+        if let Some(focused) = focused {
+            around(focused, focused + 1);
+        }
+        if let Some(hole) = hole {
+            around(hole.start, hole.end);
+        }
+        reach.extend(focused);
+        reach
+    }
+}
+
 /// The hole, as given to the element: the rows it covers, and its element (built once, by the
 /// caller).
 pub(super) struct HoleRow {
@@ -378,12 +504,14 @@ pub(super) struct HoleRow {
     pub element: AnyElement,
 }
 
-/// A heading a typed jump asks for: the column to scroll, the heading's row and how far below
-/// the row's top it lands.
+/// A heading a typed jump asks for: the column to scroll, the heading's row, how far below the
+/// row's top it lands, and the wanted words, taken only once the heights are complete.
 pub(super) struct Jump {
     pub column: gpui::ScrollHandle,
     pub row: usize,
     pub below: Pixels,
+    pub wanted: String,
+    pub ctx: crate::state_context::StateContext,
 }
 
 /// The document's rows, placed by the element itself (see the module).
@@ -395,18 +523,31 @@ pub(super) struct PlacedRows {
     /// The first row drawn (`Markdown::start`).
     pub first: usize,
     pub hole: Option<HoleRow>,
-    /// The measure key, once the document has a width.
-    pub key: Option<MeasureKey>,
+    /// The measure key, with the width of the last layout (none before the first).
+    pub key: MeasureKey,
     pub presses: Option<Rc<Presses>>,
     pub jump: Option<Jump>,
-    /// The document's width in the last layout, kept for the next frame.
+    /// The drawn rows that hold a Tab stop, and the row whose stop had the keyboard in the last
+    /// frame.
+    pub tab_rows: TabRows,
+    pub focused: Option<usize>,
+    /// The document's true width, kept for the next frame (it asks for one when it changed).
     pub width: Rc<dyn Fn(Pixels, &mut Window, &mut App)>,
 }
 
-/// A row's element at `width`: what the measure pass lays out and what placement draws.
-fn row_element(draw: &Draw, row: &Row, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+/// A row's element: in the flow (`None`: as wide as the document), or alone at `width`.
+fn row_element(
+    draw: &Draw,
+    row: &Row,
+    width: Option<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     div()
-        .w(width)
+        .map(|row| match width {
+            Some(width) => row.w(width),
+            None => row.w_full(),
+        })
         .flex()
         .flex_col()
         .children(draw.row(row, false, window, cx))
@@ -417,12 +558,19 @@ fn available(width: Pixels) -> gpui::Size<AvailableSpace> {
     size(AvailableSpace::Definite(width), AvailableSpace::MinContent)
 }
 
+/// One part of the flow as laid out: its layout node, and its element when it has one.
+struct Laid {
+    part: Part,
+    id: LayoutId,
+    element: Option<AnyElement>,
+}
+
 /// What a layout request leaves for the prepaint.
 pub(super) struct Requested {
-    layout: Option<Layout>,
-    /// The rows the measure pass built, laid out at the width: placement draws them as they are.
-    measured: HashMap<usize, AnyElement>,
-    hole: Option<AnyElement>,
+    flow: Flow,
+    laid: Vec<Laid>,
+    /// The rows the hole covers, when it is drawn.
+    covers: Option<Range<usize>>,
 }
 
 impl Element for PlacedRows {
@@ -444,61 +592,65 @@ impl Element for PlacedRows {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = relative(1.0).into();
-        let Some(key) = self.key else {
-            // The first frame has no width yet: it measures and draws nothing, and its prepaint
-            // keeps the width for the next frame.
-            style.size.height = px(0.0).into();
-            let requested = Requested {
-                layout: None,
-                measured: HashMap::new(),
-                hole: None,
+        let covers = self.hole.as_ref().map(|hole| hole.covered.clone());
+        let flow = self
+            .heights
+            .borrow_mut()
+            .plan(self.key, self.first, covers.clone());
+        let mut laid = Vec::with_capacity(flow.parts.len());
+        for part in &flow.parts {
+            let (id, element) = match part {
+                Part::Run(_, height) => {
+                    let mut style = Style::default();
+                    style.size.height = (*height).into();
+                    style.flex_shrink = 0.0;
+                    (window.request_layout(style, [], cx), None)
+                }
+                Part::Row(at) => {
+                    let mut element = row_element(&self.draw, &self.rows[*at], None, window, cx);
+                    (element.request_layout(window, cx), Some(element))
+                }
+                Part::Hole => {
+                    // The hole in the quotes that hold the first row it covers, and those rows
+                    // drawn hidden (a linked paragraph keeps its links' boxes, a table its
+                    // columns, at no height).
+                    let Some(hole) = self.hole.take() else {
+                        continue;
+                    };
+                    let quotes = self.rows.get(hole.covered.start).map_or(0, |row| row.quotes);
+                    let hidden = self.rows[hole.covered.clone()]
+                        .iter()
+                        .filter_map(|row| self.draw.row(row, true, window, cx))
+                        .collect::<Vec<_>>();
+                    let mut element = div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(super::quoted(hole.element, quotes))
+                        .children(hidden)
+                        .into_any_element();
+                    (element.request_layout(window, cx), Some(element))
+                }
             };
-            return (window.request_layout(style, [], cx), requested);
-        };
-        let width = key.width;
-        let mut measured = HashMap::new();
-        let sums = self.heights.borrow_mut().measure(key, |at| {
-            let row = &self.rows[at];
-            let mut element = row_element(&self.draw, row, width, window, cx);
-            let height = element.layout_as_root(available(width), window, cx).height;
-            let loading = self.draw.figures_loading(row, window, cx);
-            measured.insert(at, element);
-            (height, loading)
-        });
-        // The hole's row: the hole in the quotes that hold the first row it covers, and those
-        // rows drawn hidden (a linked paragraph keeps its links' boxes, a table its columns, at
-        // no height). Laid out on each frame: its height is the text area's.
-        let hole = self.hole.take().map(|hole| {
-            let quotes = self.rows.get(hole.covered.start).map_or(0, |row| row.quotes);
-            let hidden = self.rows[hole.covered.clone()]
-                .iter()
-                .filter_map(|row| self.draw.row(row, true, window, cx))
-                .collect::<Vec<_>>();
-            let mut element = div()
-                .w(width)
-                .flex()
-                .flex_col()
-                .child(super::quoted(hole.element, quotes))
-                .children(hidden)
-                .into_any_element();
-            let height = element.layout_as_root(available(width), window, cx).height;
-            (hole.covered, height, element)
-        });
-        let layout = Layout::new(
-            &sums,
-            self.first,
-            hole.as_ref()
-                .map(|(covered, height, _)| (covered.clone(), *height)),
-        );
-        style.size.height = layout.total().into();
-        let requested = Requested {
-            layout: Some(layout),
-            measured,
-            hole: hole.map(|(_, _, element)| element),
-        };
-        (window.request_layout(style, [], cx), requested)
+            laid.push(Laid {
+                part: part.clone(),
+                id,
+                element,
+            });
+        }
+        let mut style = Style::default();
+        style.display = gpui::Display::Flex;
+        style.flex_direction = gpui::FlexDirection::Column;
+        style.size.width = relative(1.0).into();
+        let children = laid.iter().map(|laid| laid.id).collect::<Vec<_>>();
+        (
+            window.request_layout(style, children, cx),
+            Requested {
+                flow,
+                laid,
+                covers,
+            },
+        )
     }
 
     fn prepaint(
@@ -510,10 +662,40 @@ impl Element for PlacedRows {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        (self.width)(bounds.size.width, window, cx);
-        let (Some(layout), Some(key)) = (requested.layout.take(), self.key) else {
-            return Vec::new();
-        };
+        let width = bounds.size.width;
+        (self.width)(width, window, cx);
+        // The heights are complete for this key only when it was made at the true width.
+        let complete = self
+            .key
+            .width
+            .is_some_and(|key| (key - width).abs() <= px(0.5));
+        // The measure pass: the flow laid each row not known out at the true width.
+        let mut readings = Vec::new();
+        let mut hole = None;
+        let mut flowed: HashMap<Slot, AnyElement> = HashMap::new();
+        for laid in requested.laid.drain(..) {
+            let height = window.layout_bounds(laid.id).size.height;
+            match laid.part {
+                Part::Row(at) => {
+                    readings.push(height);
+                    flowed.extend(laid.element.map(|element| (Slot::Row(at), element)));
+                }
+                Part::Hole => {
+                    hole = Some(height);
+                    flowed.extend(laid.element.map(|element| (Slot::Hole, element)));
+                }
+                Part::Run(..) => {}
+            }
+        }
+        let measured = self
+            .heights
+            .borrow_mut()
+            .measure(&requested.flow, &readings);
+        let layout = Layout::new(
+            &measured,
+            self.first,
+            requested.covers.clone().zip(hole),
+        );
         // The visible part: what clips the document, inside it.
         let mask = window.content_mask().bounds;
         let view = mask.size.height;
@@ -524,64 +706,47 @@ impl Element for PlacedRows {
         } else {
             px(0.0)..px(0.0)
         };
-        if let Some(jump) = &self.jump {
-            let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
-            super::scroll_to(&jump.column, top, window);
-        }
-        let placed = Placed::new(&layout, band);
-        let mut elements = Vec::with_capacity(placed.slots().len());
-        for slot in placed.slots() {
-            let element = match slot {
-                Slot::Row(at) => requested.measured.remove(at).or_else(|| {
-                    let mut element = row_element(&self.draw, &self.rows[*at], key.width, window, cx);
-                    element.layout_as_root(available(key.width), window, cx);
-                    Some(element)
-                }),
-                Slot::Hole => requested.hole.take(),
-            };
-            if let Some(mut element) = element {
-                let origin = point(bounds.left(), bounds.top() + layout.top(*slot));
-                element.prepaint_at(origin, window, cx);
-                elements.push(element);
+        if complete && let Some(jump) = &self.jump {
+            // Taken only from complete heights: until then it stays wanted.
+            if crate::markdown_view::wanted_heading(&jump.ctx, &jump.wanted) {
+                let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
+                super::scroll_to(&jump.column, top, window);
             }
         }
-        #[cfg(test)]
-        {
-            let fresh = CHECK_EVERY_ROW.with(std::cell::Cell::get).then(|| {
-                let mut sum = layout.height(Slot::Hole);
-                let covered = layout.hole.as_ref().map_or(0..0, |(covered, _)| covered.clone());
-                for at in (self.first..self.rows.len()).filter(|at| !covered.contains(at)) {
-                    let mut element =
-                        row_element(&self.draw, &self.rows[at], key.width, window, cx);
-                    sum += element.layout_as_root(available(key.width), window, cx).height;
-                }
-                sum
-            });
-            let report = PlacedReport {
-                bounds,
-                visible: bounds.top() + visible.start..bounds.top() + visible.end,
-                rows: placed
-                    .slots()
-                    .iter()
-                    .filter_map(|slot| match slot {
-                        Slot::Row(at) => Some((
-                            *at,
-                            self.rows[*at].source.as_ref().map(|source| source.start),
-                            bounds.top() + layout.top(*slot),
-                        )),
-                        Slot::Hole => None,
-                    })
-                    .collect(),
-                hole: placed.slots().contains(&Slot::Hole).then(|| {
-                    (
-                        bounds.top() + layout.top(Slot::Hole),
-                        layout.height(Slot::Hole),
-                    )
-                }),
-                fresh,
+        let stops = self.tab_rows.reach(
+            self.first,
+            self.focused,
+            layout.hole.as_ref().map(|(covered, _)| covered),
+        );
+        let placed = Placed::new(&layout, band, &stops);
+        // In row order, wherever a row came from: GPUI's Tab order is the order the frame
+        // registers the focus handles in.
+        let mut elements = Vec::with_capacity(placed.slots().len());
+        let mut changed = false;
+        for slot in placed.slots() {
+            if let Some(mut element) = flowed.remove(slot) {
+                element.prepaint(window, cx);
+                elements.push(element);
+                continue;
+            }
+            let Slot::Row(at) = *slot else {
+                continue;
             };
-            LAST_PLACED.with(|last| *last.borrow_mut() = Some(report));
+            let mut element = row_element(&self.draw, &self.rows[at], Some(width), window, cx);
+            let height = element.layout_as_root(available(width), window, cx).height;
+            if complete {
+                changed |= self.heights.borrow_mut().update(at, height);
+            }
+            let origin = point(bounds.left(), bounds.top() + layout.top(*slot));
+            element.prepaint_at(origin, window, cx);
+            elements.push(element);
         }
+        if changed {
+            // A row came out at another height (an image arrived): the next frame places by it.
+            window.on_next_frame(|window, _| window.refresh());
+        }
+        #[cfg(test)]
+        self.report(bounds, &visible, &layout, &placed, width, window, cx);
         if let Some(presses) = &self.presses {
             presses.place(Placement {
                 layout,
@@ -605,5 +770,57 @@ impl Element for PlacedRows {
         for element in elements {
             element.paint(window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+impl PlacedRows {
+    /// Tests: what this frame placed (`LAST_PLACED`); with `CHECK_EVERY_ROW`, every drawn row
+    /// laid out afresh at the true width, and the hole, summed.
+    #[allow(clippy::too_many_arguments)]
+    fn report(
+        &self,
+        bounds: Bounds<Pixels>,
+        visible: &Range<Pixels>,
+        layout: &Layout,
+        placed: &Placed,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let fresh = CHECK_EVERY_ROW.with(std::cell::Cell::get).then(|| {
+            let mut sum = layout.height(Slot::Hole);
+            let covered = layout
+                .hole
+                .as_ref()
+                .map_or(0..0, |(covered, _)| covered.clone());
+            for at in (self.first..self.rows.len()).filter(|at| !covered.contains(at)) {
+                let mut element = row_element(&self.draw, &self.rows[at], Some(width), window, cx);
+                sum += element.layout_as_root(available(width), window, cx).height;
+            }
+            sum
+        });
+        let report = PlacedReport {
+            bounds,
+            visible: bounds.top() + visible.start..bounds.top() + visible.end,
+            rows: placed
+                .slots()
+                .iter()
+                .filter_map(|slot| match slot {
+                    Slot::Row(at) => Some((
+                        *at,
+                        self.rows[*at].source.as_ref().map(|source| source.start),
+                        bounds.top() + layout.top(*slot),
+                    )),
+                    Slot::Hole => None,
+                })
+                .collect(),
+            hole: placed
+                .slots()
+                .contains(&Slot::Hole)
+                .then(|| (bounds.top() + layout.top(Slot::Hole), layout.height(Slot::Hole))),
+            fresh,
+        };
+        LAST_PLACED.with(|last| *last.borrow_mut() = Some(report));
     }
 }
