@@ -277,7 +277,7 @@ impl EditDraft {
             return Err("This draft belongs to another campaign. Nothing was saved.".into());
         }
         // The text Splat holds for the note: the file, with any unsaved words of its text.
-        let disk = texts.whole(campaign, &self.path)?;
+        let disk = texts.whole(campaign, &self.path, self.id)?;
         let changed = self.now.changed(&self.start);
         // The form waits for the DM's choice only when what it edits changed under it: the
         // values on disk are no longer the ones it began from. The note's text, saved or not,
@@ -328,7 +328,9 @@ impl EditDraft {
                 value if key == "status" => value.clone(),
                 value => stored_value(index, value.clone()),
             };
-            after = super::set_value(index, &after, key, now, stored, log_as)?;
+            if let Some(next) = super::set_value(index, &after, key, now, stored, log_as)?.after {
+                after = next;
+            }
         }
         // For example, Overwrite adds a group that Obsidian added too. A write and an Undo
         // would change nothing.

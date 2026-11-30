@@ -1319,11 +1319,20 @@ fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Va
     )
 }
 
+/// What `set_value` found in a world entry's bytes: the value they held (`None`: not set), and
+/// the bytes after the change, `None` when they already held the value.
+struct ValueSet {
+    before: Option<Value>,
+    after: Option<String>,
+}
+
 /// `key` set to `stored` (the DM's choice `shown`, as the file keeps it) in the world entry
 /// `text`, with its Log line when `stamp` says the change is made in play: the one maker of a Log
-/// line that names a prior value. The prior value is read from `text`, the bytes this patches,
-/// so the line names what the file held; no caller passes one in. A status or a place the file
-/// already holds (the same place under another spelling too) writes no line.
+/// line or a result that names a prior value. The prior value is read from `text`, the bytes this
+/// patches, and comes back with the new bytes, so the Log line and the result line name what the
+/// file held; no caller passes one in. When the bytes already hold the value (the same words, the
+/// same notes under another spelling, the same groups), nothing changes: no new bytes, no Log
+/// line, no Undo.
 fn set_value(
     index: &ContentIndex,
     text: &str,
@@ -1331,38 +1340,68 @@ fn set_value(
     shown: &Value,
     stored: Value,
     stamp: Option<&str>,
-) -> Result<String, String> {
+) -> Result<ValueSet, String> {
     let entry = Entry::parse("World.md", text)?;
     let before = world_field(&entry, key)
-        .filter(|value| !value.is_null())
+        .filter(|value| !empty_optional(value) && !is_empty_list(value))
         .cloned();
-    let patched = fields::patch(text, key, stored)?;
-    let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "part_of" | "status")) else {
-        return Ok(patched);
-    };
-    let same = match (key, &before) {
-        ("status", _) => {
-            let word = |value: Option<&Value>| {
-                value
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .unwrap_or_default()
-                    .to_owned()
-            };
-            word(before.as_ref()) == word(Some(shown))
-        }
-        ("in", None) => shown.is_null(),
-        ("in", Some(then)) => {
-            let target = index.world_value_target(then);
-            then == shown || (target.is_some() && target == index.world_value_target(shown))
-        }
-        _ => false,
-    };
-    if same {
-        return Ok(patched);
+    if holds_value(index, key, before.as_ref(), shown, &stored) {
+        return Ok(ValueSet {
+            before,
+            after: None,
+        });
     }
-    let words = log_words(index, key, before.as_ref(), shown);
-    Ok(lines::add_log(&patched, &format!("{stamp}: {words}")))
+    let mut after = fields::patch(text, key, stored)?;
+    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "part_of" | "status")) {
+        let words = log_words(index, key, before.as_ref(), shown);
+        after = lines::add_log(&after, &format!("{stamp}: {words}"));
+    }
+    Ok(ValueSet {
+        before,
+        after: Some(after),
+    })
+}
+
+fn is_empty_list(value: &Value) -> bool {
+    value.as_sequence().is_some_and(Vec::is_empty)
+}
+
+/// Whether a value read from the file (`before`, `None`: not set) already is the new one: a
+/// status by its words, any other value by its bytes or by the notes it names, in order.
+fn holds_value(
+    index: &ContentIndex,
+    key: &str,
+    before: Option<&Value>,
+    shown: &Value,
+    stored: &Value,
+) -> bool {
+    if key == "status" {
+        let word = |value: Option<&Value>| {
+            value
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        return word(before) == word(Some(shown));
+    }
+    let Some(before) = before else {
+        return [shown, stored]
+            .iter()
+            .any(|value| empty_optional(value) || is_empty_list(value));
+    };
+    let targets = |value: &Value| -> Option<Vec<_>> {
+        match value.as_sequence() {
+            Some(items) => items
+                .iter()
+                .map(|item| index.world_value_target(item))
+                .collect(),
+            None => index.world_value_target(value).map(|at| vec![at]),
+        }
+    };
+    before == stored
+        || before == shown
+        || targets(before).is_some_and(|then| Some(&then) == targets(shown).as_ref())
 }
 
 /// A value change's result as a sentence (round 26 FE3): `Stat block set to Guard.`, `Place set
@@ -1578,7 +1617,7 @@ impl FileRename {
     ) -> Result<Self, String> {
         move_note(&campaign.path, from, to, seen, || {})?;
         // The note's text draft follows its file.
-        texts.moved(campaign, from, to);
+        texts.moved(campaign, splat::content::note_id(seen), to);
         Ok(Self {
             campaign: campaign.id,
             from: from.into(),
@@ -1597,7 +1636,7 @@ impl FileRename {
             return Err("This rename belongs to another campaign. Nothing was renamed.".into());
         }
         move_note(&campaign.path, &self.to, &self.from, &self.text, || {})?;
-        texts.moved(campaign, &self.to, &self.from);
+        texts.moved(campaign, splat::content::note_id(&self.text), &self.from);
         Ok(())
     }
 
@@ -2736,7 +2775,7 @@ impl Reader {
                 let file = self
                     .held
                     .texts
-                    .whole(campaign, &item.entry.path)
+                    .whole(campaign, &item.entry.path, item.entry.id)
                     .map_err(|error| (error, None, true))?;
                 let entry =
                     Entry::parse(&item.entry.path, &file).map_err(|error| (error, None, false))?;
@@ -2803,32 +2842,12 @@ impl Reader {
             None if key == "status" => value.as_str().map(|word| word.trim().to_owned()),
             None => Some(one_name(value)),
         };
-        // Choosing what is already there changes nothing, and writes no Log line.
-        let current = world_field(current_entry, key).filter(|value| !value.is_null());
-        let same = match (key, current) {
-            ("part_of", _) => false,
-            ("status", _) => value.as_str().map(str::trim) == Some(status(current_entry)),
-            (_, None) => value.is_null(),
-            (_, Some(now)) => {
-                let target = index.world_value_target(now);
-                target.is_some() && target == index.world_value_target(&value)
-            }
-        };
-        if same {
-            self.picker = None;
-            self.place_choices_open = None;
-            return None;
-        }
-        // The row, the result and the Undo say one name, `Place` (ruling Q-p, R16).
-        let words = change_words(
-            label,
-            world_field(current_entry, key).and_then(name).as_deref(),
-            name(&value).as_deref(),
-        );
         // What play changes goes in the entry's Log, in the same write, so one Undo takes
-        // both back. Its prior value is the file's own (`set_value`).
+        // both back. Its prior value, and the result line's, are the file's own (`set_value`);
+        // a value the file already holds changes nothing and writes no Log line.
         let stamp = self.log_as();
         let stored = edit::stored_value(index, value.clone());
+        let mut prior = None;
         let result = (|| {
             let written =
                 self.held
@@ -2841,15 +2860,38 @@ impl Reader {
                         {
                             return Err(crate::library::NOTE_CHANGED.as_str().into());
                         }
-                        set_value(index, now, key, &value, stored, stamp.as_deref())
+                        let set = set_value(index, now, key, &value, stored, stamp.as_deref())?;
+                        prior = Some(set.before);
+                        Ok(set.after.unwrap_or_else(|| now.to_owned()))
                     })?;
-            written.change(
-                campaign.id,
-                &item.entry.path,
-                words,
-                ChangeKind::of_key(key),
-            )
+            if !written.changed() {
+                return Ok(None);
+            }
+            // The row, the result and the Undo say one name, `Place` (ruling Q-p, R16).
+            let words = change_words(
+                label,
+                prior.flatten().as_ref().and_then(name).as_deref(),
+                name(&value).as_deref(),
+            );
+            written
+                .change(
+                    campaign.id,
+                    &item.entry.path,
+                    words,
+                    ChangeKind::of_key(key),
+                )
+                .map(Some)
         })();
+        let result = match result {
+            // Choosing what the file already holds changes nothing, and writes no Log line.
+            Ok(None) => {
+                self.picker = None;
+                self.place_choices_open = None;
+                return None;
+            }
+            Ok(Some(change)) => Ok(change),
+            Err(error) => Err(error),
+        };
         let go = self.written(result, item.entry.id);
         if go.is_some() {
             self.picker = None;
@@ -4773,6 +4815,10 @@ mod tests {
         // path before the first open: no draft is made of them, and typing writes nothing there.
         let lime = create_entry(&campaign, "Lime Reach", "npc").unwrap();
         let copper = create_entry(&campaign, "Copper Mill", "npc").unwrap();
+        let wick = create_entry(&campaign, "Grey Wick", "npc").unwrap();
+        let moss = create_entry(&campaign, "Moss Gate", "npc").unwrap();
+        let clay = create_entry(&campaign, "Clay Port", "npc").unwrap();
+        let elm = create_entry(&campaign, "Elm Pier", "npc").unwrap();
         let later = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let later_item = |id: Uuid| &later.items[later.position(id).unwrap()];
         let later_file = |id: Uuid| campaign.path.join(&later_item(id).entry.path);
@@ -4818,6 +4864,52 @@ mod tests {
         assert_eq!(
             texts.words(campaign.id, copper).as_deref(),
             Some("An oak bell.")
+        );
+        // W1: bytes whose id cannot be read give no write. Another note whose properties do not
+        // parse, at a note's path before its first open, keeps its bytes.
+        let malformed = stranger("Rope Mill").replacen("---\n", "---\nweather: [\n", 1);
+        assert!(splat::content::note_id(&malformed).is_none());
+        fs::write(later_file(wick), &malformed).unwrap();
+        assert!(
+            texts.view(&campaign, later_item(wick), world).is_err(),
+            "W1: no draft of bytes whose id cannot be read"
+        );
+        texts.edited(campaign.id, wick, world, "A green cart.");
+        texts.save_now(campaign.id, wick);
+        assert_eq!(
+            fs::read_to_string(later_file(wick)).unwrap(),
+            malformed,
+            "W1: the first open"
+        );
+        // W1: a note whose properties stop parsing under the DM's words: the words wait and
+        // nothing is written; readable again with its id, the draft meets it as a save does.
+        let moss_file = fs::read_to_string(later_file(moss)).unwrap();
+        texts.view(&campaign, later_item(moss), world).unwrap();
+        texts.edited(campaign.id, moss, world, "Words for the moss gate.");
+        let broken = moss_file.replacen("---\n", "---\nweather: [\n", 1);
+        fs::write(later_file(moss), &broken).unwrap();
+        texts.save_now(campaign.id, moss);
+        assert_eq!(
+            fs::read_to_string(later_file(moss)).unwrap(),
+            broken,
+            "W1: nothing written over unreadable properties"
+        );
+        assert_eq!(
+            texts
+                .view(&campaign, later_item(moss), world)
+                .unwrap()
+                .state,
+            TextState::Failed(crate::note_draft::UNREADABLE.into()),
+            "W1: the words wait"
+        );
+        fs::write(later_file(moss), &moss_file).unwrap();
+        texts.view(&campaign, later_item(moss), world).unwrap();
+        texts.save_now(campaign.id, moss);
+        assert!(
+            fs::read_to_string(later_file(moss))
+                .unwrap()
+                .ends_with("Words for the moss gate."),
+            "W1: readable again, the words save"
         );
         // Y3: while a text is in conflict, nothing else writes its note. A Status change
         // refuses with its reason, so no Log line is made from bytes the DM has not seen.
@@ -4870,6 +4962,56 @@ mod tests {
             logged.contains("Status sheltered → waiting.") && !logged.contains("alive →"),
             "Z5: the prior value from the patched bytes: {logged}"
         );
+        let result = reader.last_change().unwrap();
+        assert!(
+            result.word.contains("It was sheltered."),
+            "W4: the result names the prior value the Log names: {}",
+            result.word
+        );
+        // W2: a draft is found by its note, never by a path. A's typed words wait after B's file
+        // was moved onto A's path; B, open in Lookup with words of its own, gets a Log line: B's
+        // words are saved first, A's stay in A's draft, and the Log line's Undo refuses while B
+        // has newer words.
+        let clay_path = later_file(clay);
+        texts.view(&campaign, later_item(clay), world).unwrap();
+        texts.edited(campaign.id, clay, world, "The old port's words.");
+        fs::rename(later_file(elm), &clay_path).unwrap();
+        texts.save_now(campaign.id, clay);
+        let moved = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let pier = &moved.items[moved.position(elm).unwrap()];
+        texts.view(&campaign, pier, Place::Lookup).unwrap();
+        texts.edited(campaign.id, elm, Place::Lookup, "The new pier's words.");
+        assert!(
+            reader
+                .add_log_line(&campaign, pier, "A net arrived.")
+                .is_some()
+        );
+        let saved = fs::read_to_string(&clay_path).unwrap();
+        assert!(
+            saved.contains("The new pier's words.") && saved.contains("A net arrived."),
+            "W2: B's words, then its Log line: {saved}"
+        );
+        assert_eq!(
+            texts.view(&campaign, pier, Place::Lookup).unwrap().state,
+            TextState::Writing,
+            "W2: no conflict with Splat's own Log line"
+        );
+        assert_eq!(
+            texts.words(campaign.id, clay).as_deref(),
+            Some("The old port's words.")
+        );
+        let logged = reader.last_change().unwrap();
+        texts.edited(
+            campaign.id,
+            elm,
+            Place::Lookup,
+            "The new pier's words. A rope.",
+        );
+        assert!(
+            logged.undo(&texts, &campaign).is_err(),
+            "W2: the Undo does not write through B's unsaved words"
+        );
+        assert_eq!(fs::read_to_string(&clay_path).unwrap(), saved);
         // A rename made elsewhere during a conflict: the head and the title line are read from
         // the same bytes, so Overwrite keeps the new title.
         texts.view(&campaign, item(tern), world).unwrap();
@@ -5187,6 +5329,35 @@ mod tests {
                 .is_none()
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        // W3: each kind of value, written in the file by an outside editor after the index read
+        // it, then chosen in play: decided from the bytes, nothing is written and no Log line.
+        let guild = create_entry(&campaign, "Tow Guild", "faction").unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(hob).unwrap()];
+        let groups = Value::Sequence(vec![index.link_to(index.position(guild).unwrap()).into()]);
+        for (key, value) in [
+            ("status", Value::from("missing")),
+            ("creature", Value::from("Guard")),
+            ("in", serde_yaml_ng::to_value(EntryRef::id(guild)).unwrap()),
+            ("part_of", groups),
+        ] {
+            let outside = fields::patch(
+                &fs::read_to_string(&path).unwrap(),
+                key,
+                edit::stored_value(&index, value.clone()),
+            )
+            .unwrap();
+            fs::write(&path, &outside).unwrap();
+            assert!(
+                reader.change(&campaign, item, &index, key, value).is_none(),
+                "W3: {key}"
+            );
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                outside,
+                "W3: {key} already in the file writes nothing"
+            );
+        }
 
         // With no session, a change writes no Log line.
         fs::write(&path, &original).unwrap();

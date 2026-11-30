@@ -368,6 +368,7 @@ pub(super) fn note_cause(
         ActFault::Changed => (Cause::Conflict(file), Step::ChooseWords(file)),
         ActFault::Missing => (Cause::Gone(file), Step::Check(file)),
         ActFault::OtherNote => (Cause::Replaced(file), Step::Check(file)),
+        ActFault::Unreadable => (Cause::Unreadable(file), Step::Check(file)),
         ActFault::NotSaved(..) | ActFault::KeptInDraft(_) | ActFault::TypingNotSaved(_) => {
             (Cause::NotSaved(file), Step::Check(file))
         }

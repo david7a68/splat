@@ -194,8 +194,9 @@ impl Text {
     /// A draft whose file went: when its note is at its path again (the same path or a new
     /// one), its words can be saved over the bytes it read, or meet other bytes as a conflict.
     fn recheck(&mut self) {
-        if self.draft.state == DraftState::Missing {
-            // Only this note's bytes: another note at the path is not this note come back.
+        if self.draft.waits_for_file() {
+            // Only this note's bytes: another note at the path is not this note come back, and
+            // bytes whose id cannot be read are not shown to be it.
             self.draft.meet_file();
         }
     }
@@ -294,12 +295,6 @@ impl Store {
         self.texts
             .iter_mut()
             .find(|text| text.campaign == campaign && text.id == id)
-    }
-
-    fn at_path(&mut self, campaign: Uuid, relative: &str) -> Option<&mut Text> {
-        self.texts
-            .iter_mut()
-            .find(|text| text.campaign == campaign && text.relative == relative)
     }
 }
 
@@ -758,7 +753,15 @@ impl Texts {
         patch: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Written, String> {
         let other = || format!("{relative} now holds another note. Nothing was written.");
-        self.save_first(campaign, relative, note)?;
+        // The note the act is for: the given one, or the one the file holds now (an act that
+        // gives the file a new identity). Its draft is found by that note, never by the path.
+        let note = match note {
+            Some(note) => Some(note),
+            None => super::file_fault::read_note(&campaign.path, relative)
+                .ok()
+                .and_then(|bytes| splat::content::note_id(&bytes)),
+        };
+        self.save_first(campaign, note)?;
         let before = super::file_fault::read_note(&campaign.path, relative)?;
         if let Some(note) = note
             && splat::content::note_id(&before) != Some(note)
@@ -773,7 +776,9 @@ impl Texts {
             undo = WriteUndo::of(&wrote);
             // The draft, whose words were saved first, takes the file's new words
             // (`NoteBody::loaded`, which ends the text history as an act does).
-            if let Some(text) = self.store.borrow_mut().at_path(campaign.id, relative) {
+            if let Some(note) = note
+                && let Some(text) = self.store.borrow_mut().find(campaign.id, note)
+            {
                 text.draft.follow_disk();
             }
         }
@@ -799,12 +804,10 @@ impl Texts {
         undo: &WriteUndo,
     ) -> Result<(), String> {
         let mut store = self.store.borrow_mut();
-        // Only a draft that holds bytes of the file: one whose note left the path (another note,
-        // or this one under a new identity, is there now) is not this file's.
-        if let Some(text) = store
-            .at_path(campaign.id, relative)
-            .filter(|text| text.draft.file_text().is_some())
-        {
+        // The draft of the note the write wrote (its id in the written bytes), never one found by
+        // the path: a draft whose note left the path is not this file's.
+        let note = splat::content::note_id(undo.written());
+        if let Some(text) = note.and_then(|note| store.find(campaign.id, note)) {
             if text.draft.state == DraftState::Conflict {
                 return Err(CHOOSE_FIRST.to_owned());
             }
@@ -839,24 +842,19 @@ impl Texts {
     /// The note's file at `relative`, whole, for an act that is made from it (a list change, the
     /// edit form's Save): the unsaved words of the note's draft are saved first (`save_first`),
     /// so the file holds them, and the act's own write follows (`write`).
-    pub fn whole(&self, campaign: &Campaign, relative: &str) -> Result<String, String> {
-        self.save_first(campaign, relative, None)?;
+    pub fn whole(&self, campaign: &Campaign, relative: &str, note: Uuid) -> Result<String, String> {
+        self.save_first(campaign, Some(note))?;
         super::file_fault::read_note(&campaign.path, relative)
     }
 
-    /// Before an act writes the note at `relative` (for the note `note`, when the act knows it):
-    /// its draft's unsaved words are saved first, as an ordinary save by that draft. The act then
+    /// Before an act writes the note `note`: its draft (found by the note, never by a path) has
+    /// its unsaved words saved first, as an ordinary save by that draft. The act then
     /// writes over what the save wrote, so Splat makes no conflict with itself, and the act's
     /// Undo puts back bytes that hold the DM's words. A text in conflict, or a save that fails,
     /// stops the act with its reason; a draft whose file went leaves the act to the file's read.
-    fn save_first(
-        &self,
-        campaign: &Campaign,
-        relative: &str,
-        note: Option<Uuid>,
-    ) -> Result<(), String> {
+    fn save_first(&self, campaign: &Campaign, note: Option<Uuid>) -> Result<(), String> {
         let mut store = self.store.borrow_mut();
-        let Some(text) = store.at_path(campaign.id, relative) else {
+        let Some(text) = note.and_then(|note| store.find(campaign.id, note)) else {
             return Ok(());
         };
         // While the note's text is in conflict, nothing else writes the note: the DM chooses
@@ -870,11 +868,6 @@ impl Texts {
         ) {
             return Ok(());
         }
-        if note.is_some_and(|note| note != text.id) {
-            return Err(format!(
-                "{relative} now holds another note. Nothing was written."
-            ));
-        }
         text.save();
         match &text.draft.state {
             DraftState::Saved => Ok(()),
@@ -887,25 +880,20 @@ impl Texts {
 
     /// Whether the note's draft holds no unsaved words and the file is `text`, the bytes it last
     /// read or wrote.
-    pub fn holds(&self, campaign: &Campaign, relative: &str, text: &str) -> bool {
+    pub fn holds(&self, campaign: &Campaign, note: Uuid, text: &str) -> bool {
         self.store
             .borrow_mut()
-            .at_path(campaign.id, relative)
+            .find(campaign.id, note)
             .is_some_and(|draft| !draft.draft.unsaved() && draft.draft.file_text() == Some(text))
     }
 
-    /// A file move Splat made (`FileRename`): the draft follows it.
-    pub fn moved(&self, campaign: &Campaign, from: &str, to: &str) {
-        if let Some(text) = self.store.borrow_mut().at_path(campaign.id, from) {
+    /// A file move Splat made (`FileRename`) of the note `note`: its draft follows it.
+    pub fn moved(&self, campaign: &Campaign, note: Option<Uuid>, to: &str) {
+        if let Some(note) = note
+            && let Some(text) = self.store.borrow_mut().find(campaign.id, note)
+        {
             text.relative = to.to_owned();
             text.draft.path = campaign.path.join(to);
-        }
-    }
-
-    /// Save the note's words before a move Splat makes, so the move carries them.
-    pub fn save_at(&self, campaign: &Campaign, relative: &str) {
-        if let Some(text) = self.store.borrow_mut().at_path(campaign.id, relative) {
-            text.save();
         }
     }
 

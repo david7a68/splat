@@ -93,6 +93,8 @@ pub enum Refused {
     Missing,
     /// The file now holds another note.
     OtherNote,
+    /// The file at the path cannot be read as a note: its id cannot be read.
+    Unreadable,
     /// The DM's unsaved words, saved first, were not saved: why (empty when the file changed
     /// or went before the write). The act did not run.
     NotSaved(String),
@@ -100,6 +102,11 @@ pub enum Refused {
 
 /// What a draft says when the file at its path holds another note.
 pub const OTHER_NOTE: &str = "This file now holds another note.";
+
+/// Why a draft's words wait while its file's properties cannot be read: the file cannot be
+/// shown to be this note, so nothing is written over it.
+pub const UNREADABLE: &str =
+    "Not saved. This file's properties cannot be read. Fix them, then save again.";
 
 /// Bytes of this draft's note as its file held them. Only an identity-checked read
 /// (`FileDraft::read_own`, the draft's first read too) and the draft's own write make one, so a
@@ -114,15 +121,18 @@ impl Own {
     }
 }
 
-/// What a read of the draft's file found.
+/// What a read of the draft's file found. Of the bytes, only this note's give an `Own`.
 enum Read {
-    /// This note's bytes (or bytes whose id cannot be read: a note that does not parse is an
-    /// ordinary state, and is not shown to be another note).
-    Own(Own),
-    /// No file, or one that cannot be read.
+    /// No file, or one the system cannot read.
     Gone,
+    /// This note's bytes: their id is the draft's note's (or the file kind has no identity, a
+    /// session template).
+    Own(Own),
     /// Another note's bytes: this note is gone from this path.
     Other,
+    /// Bytes whose id cannot be read (properties that do not parse). An ordinary state: the
+    /// draft's words wait and nothing is written over them, until the file is readable again.
+    Unreadable,
 }
 
 /// One file being edited: its head as the file has it, its words, and the bytes the file held
@@ -198,6 +208,7 @@ impl<F: NoteFile> FileDraft<F> {
         match Self::check(&file, path, owner, Some(text)) {
             Read::Own(text) => Ok(Self::of_own(path.to_owned(), file, owner, text)),
             Read::Gone | Read::Other => Err(OTHER_NOTE.to_owned()),
+            Read::Unreadable => Err(UNREADABLE.to_owned()),
         }
     }
 
@@ -232,8 +243,10 @@ impl<F: NoteFile> FileDraft<F> {
             return Read::Gone;
         };
         match (owner, file.note_id(path, &bytes)) {
-            (Some(owner), Some(other)) if other != owner => Read::Other,
-            _ => Read::Own(Own(bytes)),
+            (None, _) => Read::Own(Own(bytes)),
+            (Some(owner), Some(id)) if id == owner => Read::Own(Own(bytes)),
+            (Some(_), Some(_)) => Read::Other,
+            (Some(_), None) => Read::Unreadable,
         }
     }
 
@@ -342,7 +355,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn read_own(&mut self) -> Option<Own> {
         match self.read_file() {
             Read::Own(bytes) => Some(bytes),
-            Read::Gone | Read::Other => None,
+            Read::Gone | Read::Other | Read::Unreadable => None,
         }
     }
 
@@ -384,19 +397,24 @@ impl<F: NoteFile> FileDraft<F> {
     /// `Missing`, and a missing file that is back with the baseline's bytes lets the words save
     /// again. True when the file holds the baseline.
     pub fn meet_file(&mut self) -> bool {
-        match self.read_own() {
-            None => {
+        match self.read_file() {
+            Read::Gone | Read::Other => {
                 self.state = DraftState::Missing;
                 self.disk = None;
                 false
             }
-            Some(bytes) if Some(&bytes) == self.baseline.as_ref() => {
-                if self.state == DraftState::Missing {
+            Read::Unreadable => {
+                self.state = DraftState::Failed(UNREADABLE.to_owned());
+                self.disk = None;
+                false
+            }
+            Read::Own(bytes) if Some(&bytes) == self.baseline.as_ref() => {
+                if self.waits_for_file() {
                     self.state = DraftState::Unsaved;
                 }
                 true
             }
-            Some(bytes) => {
+            Read::Own(bytes) => {
                 self.state = DraftState::Conflict;
                 self.disk = Some(bytes);
                 false
@@ -409,6 +427,16 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn look_at_file(&mut self) {
         if self.disk.is_none() {
             self.disk = self.read_own();
+        }
+    }
+
+    /// Whether the words wait for the file to be this note's again: it went, or its properties
+    /// could not be read.
+    pub fn waits_for_file(&self) -> bool {
+        match &self.state {
+            DraftState::Missing => true,
+            DraftState::Failed(reason) => reason == UNREADABLE,
+            _ => false,
         }
     }
 
@@ -531,12 +559,7 @@ impl<F: NoteFile> FileDraft<F> {
             // Other bytes since: the DM sees them and chooses again (another note's bytes are
             // this note gone from its path).
             Err(Refusal::Changed) => {
-                self.disk = self.read_own();
-                self.state = if self.disk.is_some() {
-                    DraftState::Conflict
-                } else {
-                    DraftState::Missing
-                };
+                self.meet_file();
             }
             Err(Refusal::ReadOnly(reason)) => self.state = DraftState::Failed(reason.to_owned()),
             Err(Refusal::Io(error) | Refusal::Unreadable(error)) => {
@@ -632,6 +655,7 @@ impl<F: NoteFile> FileDraft<F> {
             Read::Gone => Err(Refused::Missing),
             // Another note's bytes at the path: not this note.
             Read::Other => Err(Refused::OtherNote),
+            Read::Unreadable => Err(Refused::Unreadable),
             // Unsaved words and a changed file: the conflict view decides first.
             Read::Own(current)
                 if Some(&current) != self.baseline.as_ref()

@@ -2725,6 +2725,10 @@ impl Sessions {
             };
             let why = match current {
                 // Another session's file at the path: its draft is not made.
+                Err(error) if error == splat_content_ui::note_draft::UNREADABLE => Some((
+                    Cause::Unreadable(File::SessionNote),
+                    Recovery::First(Step::Check(File::SessionNote)),
+                )),
                 Err(error) if error == splat_content_ui::note_draft::OTHER_NOTE => Some((
                     Cause::Replaced(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
@@ -4897,7 +4901,7 @@ mod tests {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let note = |id: Uuid, name: &str| {
             let path = dir.path().join(format!("{name}.md"));
-            fs::write(&path, format!("# {name}\n")).unwrap();
+            fs::write(&path, format!("---\nsession_id: {id}\n---\n# {name}\n")).unwrap();
             Note {
                 id,
                 number: 1,
@@ -5051,6 +5055,56 @@ mod tests {
         assert_eq!(status.icon, icons::WARN);
         assert_eq!(status.icon_color(), colors().result.warning);
         assert_eq!(status.word_color(), colors().result.warning);
+    }
+
+    /// Z6: the session the DM selects has its campaign's folder as its root, so a save refuses
+    /// while that folder is read only, as `write_note` does, and the file keeps its bytes.
+    #[test]
+    fn a_selected_session_refuses_a_save_while_the_campaign_folder_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign {
+            id: Uuid::new_v4(),
+            name: "Red Canal".into(),
+            path: dir.path().to_owned(),
+            dndbeyond_campaign_id: None,
+            dndbeyond_campaign_name: None,
+        };
+        let folder = dir.path().join("Sessions");
+        fs::create_dir(&folder).unwrap();
+        let note = create_note(
+            &folder,
+            &NewNote {
+                number: 1,
+                title: "Silt",
+                date: "",
+                campaign: &campaign.name,
+                template: "A copper skiff.",
+            },
+        )
+        .unwrap();
+        let mut sessions = Sessions {
+            campaign: Some(campaign),
+            folder: Some(folder),
+            notes: vec![note.clone()],
+            ..Default::default()
+        };
+        sessions.select(Some(note.id));
+        let draft = sessions.draft.as_mut().unwrap();
+        let before = fs::read(&note.path).unwrap();
+        let writable = fs::metadata(dir.path()).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(dir.path(), read_only).unwrap();
+        draft.body.own(|body| body.push_str("The new lock."));
+        draft.edited();
+        draft.save();
+        fs::set_permissions(dir.path(), writable).unwrap();
+        assert_eq!(
+            draft.state,
+            DraftState::Failed(splat_content_ui::library::ReadOnly::Folder.reason().into()),
+            "Z6: the campaign root"
+        );
+        assert_eq!(fs::read(note.path).unwrap(), before);
     }
 
     #[test]
@@ -5562,7 +5616,10 @@ mod tests {
         // and a refused Undo) names the links' own words, the reference label, never “”.
         fs::write(
             &note_a,
-            format!("## What happened\n\n[[Timeline#^{id}|Rest at the mill]]\n"),
+            format!(
+                "---\nsession_id: {}\n---\n## What happened\n\n[[Timeline#^{id}|Rest at the mill]]\n",
+                notes[0].id
+            ),
         )
         .unwrap();
         book.events[0].title = String::new();

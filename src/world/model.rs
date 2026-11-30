@@ -498,10 +498,10 @@ impl Reader {
         // Typed words go with the file: they are saved first, and then the file is the bytes
         // the note's text draft holds.
         let texts = self.held.texts.clone();
-        texts.save_at(campaign, &item.entry.path);
+        texts.save_now(campaign.id, item.entry.id);
         let result = file_fault::read_note(&campaign.path, &item.entry.path).and_then(|text| {
             if item.source_text() == Some(crate::lookup::text_hash(&text))
-                || texts.holds(campaign, &item.entry.path, &text)
+                || texts.holds(campaign, item.entry.id, &text)
             {
                 FileRename::apply(&texts, campaign, &item.entry.path, to, &text)
             } else {

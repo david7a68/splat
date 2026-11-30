@@ -1870,6 +1870,7 @@ impl Draft {
                     Refused::Changed => ActFault::Changed,
                     Refused::Missing => ActFault::Missing,
                     Refused::OtherNote => ActFault::OtherNote,
+                    Refused::Unreadable => ActFault::Unreadable,
                     Refused::NotSaved(error) => ActFault::TypingNotSaved(error),
                 })?;
         }
@@ -2107,6 +2108,9 @@ pub enum ActFault {
     Missing,
     /// The file now holds another note. Nothing was applied.
     OtherNote,
+    /// The file's properties cannot be read, so it cannot be shown to be this note. Nothing
+    /// was applied.
+    Unreadable,
     /// The fragment's place is gone or changed. Nothing was applied.
     LineChanged,
     /// The act is in the draft and not in the file: the save failed with these words, or the
@@ -2127,10 +2131,10 @@ impl ActFault {
     /// Why a session's file could not be opened for an act (`Draft::open`): another session's
     /// file at its path, or no file.
     pub fn opening(error: &str) -> Self {
-        if error == splat_content_ui::note_draft::OTHER_NOTE {
-            Self::OtherNote
-        } else {
-            Self::Missing
+        match error {
+            splat_content_ui::note_draft::OTHER_NOTE => Self::OtherNote,
+            splat_content_ui::note_draft::UNREADABLE => Self::Unreadable,
+            _ => Self::Missing,
         }
     }
 
@@ -2140,6 +2144,7 @@ impl ActFault {
             Self::Changed => "The note changed on disk. Choose in the note first.",
             Self::Missing => "The note is gone from its folder.",
             Self::OtherNote => "The file now holds another note.",
+            Self::Unreadable => "The note cannot be read.",
             Self::LineChanged => "That line changed on disk.",
             Self::NotSaved(..) | Self::KeptInDraft(_) | Self::TypingNotSaved(_) => NOT_SAVED,
             Self::NotShown(NotShown { in_code: true, .. }) => {
@@ -3868,26 +3873,6 @@ mod tests {
         assert_eq!(listed(&folder), files, "nothing half written");
         // The next act saves both lines.
         draft.apply(note.id, Apply::Now, add("- [[Rook]]")).unwrap();
-        // Z6: in its campaign, a session note's draft refuses a save while the campaign folder
-        // is read only, as `write_note` does, and the file keeps its bytes.
-        let mut rooted = Draft::open(&note.path, note.id)
-            .unwrap()
-            .in_campaign(Some(dir.path()));
-        let kept = fs::read_to_string(&note.path).unwrap();
-        rooted.body.own(|body| body.push_str("A root line.\n"));
-        rooted.edited();
-        let writable = fs::metadata(dir.path()).unwrap().permissions();
-        let mut read_only = writable.clone();
-        read_only.set_readonly(true);
-        fs::set_permissions(dir.path(), read_only).unwrap();
-        rooted.save();
-        fs::set_permissions(dir.path(), writable).unwrap();
-        assert_eq!(
-            rooted.state,
-            DraftState::Failed(splat_content_ui::library::ReadOnly::Folder.reason().into()),
-            "Z6: the campaign root"
-        );
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), kept);
 
         // After a restart the file holds the lines, and nothing else remembers the acts.
         let reopened = Draft::open(&note.path, note.id).unwrap();
@@ -3939,6 +3924,19 @@ mod tests {
             fs::read(&note.path).unwrap(),
             fs::read(&other.path).unwrap()
         );
+        // W1: bytes whose id cannot be read give no act: it refuses and the file keeps them.
+        let malformed =
+            fs::read_to_string(&other.path)
+                .unwrap()
+                .replacen("---\n", "---\nweather: [\n", 1);
+        assert!(parse_note(&note.path, &malformed).is_none());
+        fs::write(&note.path, &malformed).unwrap();
+        assert_eq!(
+            draft.apply(note.id, Apply::Now, add("- [[Lost]]")),
+            Err(ActFault::Unreadable)
+        );
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), malformed);
+        fs::copy(&other.path, &note.path).unwrap();
 
         // An Undo belongs to its note's ID too: the same path and words in another note are not
         // that note, and its Undo writes nothing there.

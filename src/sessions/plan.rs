@@ -1180,6 +1180,7 @@ impl PlannedLine {
             ActFault::Missing if unreadable => Cause::Unreadable(file),
             ActFault::Missing => Cause::Gone(file),
             ActFault::OtherNote => Cause::Replaced(file),
+            ActFault::Unreadable => Cause::Unreadable(file),
             // Only a draft of its own reaches here: it was dropped, so the file still holds the
             // line.
             ActFault::NotSaved(..) | ActFault::KeptInDraft(_) | ActFault::TypingNotSaved(_) => {
