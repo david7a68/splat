@@ -374,6 +374,26 @@ impl<'a> Reading<'a> {
         self.blocks.iter().filter(|b| b.kind == ITEM).count()
     }
 
+    /// The line number of each list item on a line after line `line`, with how many lists it
+    /// is in.
+    fn items_after(&self, line: usize) -> Vec<(usize, usize)> {
+        let breaks: Vec<usize> = self.words.match_indices('\n').map(|(at, _)| at).collect();
+        let lists = |mut at: Option<usize>| {
+            let mut lists = 0;
+            while let Some(i) = at {
+                lists += usize::from(matches!(self.blocks[i].kind, Kind::Tag(TagEnd::List(_))));
+                at = self.blocks[i].parent;
+            }
+            lists
+        };
+        self.blocks
+            .iter()
+            .filter(|b| b.kind == ITEM)
+            .map(|b| (breaks.partition_point(|at| *at < b.start), lists(b.parent)))
+            .filter(|(number, _)| *number > line)
+            .collect()
+    }
+
     /// Where the words of the line that starts at `line` begin: after its list item's or quote's
     /// marks and a heading's `#` marks. No mark key puts marks before them.
     fn words_start(&self, line: usize) -> usize {
@@ -546,7 +566,16 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
                     .is_none_or(|quote| !Reading::holds(&after.blocks[quote], &(start..start)))
         }
     };
-    (agrees && after.shape_before(start) == reading.shape_before(start)).then_some(rewrite)
+    // The items below keep their depth: no words after the caret move into the new item.
+    let line = words[..start].matches('\n').count();
+    let added = usize::from(!empty);
+    let below: Vec<_> = (reading.items_after(line).into_iter())
+        .map(|(number, lists)| (number + added, lists))
+        .collect();
+    (agrees
+        && after.items_after(line + added) == below
+        && after.shape_before(start) == reading.shape_before(start))
+    .then_some(rewrite)
 }
 
 /// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection in one block (`toggle_marks`). The key acts

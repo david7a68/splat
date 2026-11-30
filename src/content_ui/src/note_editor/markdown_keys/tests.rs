@@ -283,6 +283,8 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         // An empty item would turn the words above into a heading, or stay words.
         ("Pond\n- ‸fish", None),
         ("Pond\n1. ‸fish", None),
+        // The new empty item would take the deeper list below out of its item.
+        ("- - ash‸\n\n\t* fir", None),
         // A marker of ten digits is no marker to the Reader.
         ("999999999. reed‸", None),
         // A3: the caret in front of or inside the marks.
