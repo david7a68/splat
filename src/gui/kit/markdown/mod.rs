@@ -435,6 +435,86 @@ impl PartialEq for PreparedWords {
     }
 }
 
+/// A control of the document that acts at the release of a press on it, as a click: the one
+/// list of them, so each goes through `hold` and `release`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Control {
+    /// A task box, by its `[` byte.
+    Task(usize),
+    /// A link, by its paragraph and its place in it.
+    Link(usize, usize),
+    /// A figure, by its block and its place in it.
+    Figure(usize, usize),
+    /// A roll table's Roll button, by its block.
+    Roll(usize),
+}
+
+/// The one held press on a control: the control, the preparation of the document it was
+/// pressed in, and where. Made only by `hold`, taken only by `release`.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    control: Control,
+    generation: u64,
+    origin: gpui::Point<Pixels>,
+}
+
+/// How far a press may move and still be a click on a control (a drag past it selects).
+const CLICK_SLOP: Pixels = px(3.0);
+
+/// A left press on `control`: the document holds it, with the preparation it was pressed in.
+fn hold(kept: &Entity<Prepared>, control: Control, event: &gpui::MouseDownEvent, cx: &mut App) {
+    kept.update(cx, |kept, _| {
+        kept.held = Some(Held {
+            control,
+            generation: kept.generation,
+            origin: event.position,
+        });
+    });
+}
+
+/// Whether a click on `control` acts: Enter or Space always; a release only when it ends the
+/// press held on this control in this same preparation of the words, within `CLICK_SLOP` of the
+/// press. The held press is gone after any release.
+fn release(
+    kept: &Entity<Prepared>,
+    control: Control,
+    event: &gpui::ClickEvent,
+    cx: &mut App,
+) -> bool {
+    let gpui::ClickEvent::Mouse(click) = event else {
+        return true;
+    };
+    kept.update(cx, |kept, _| {
+        let held = kept.held.take();
+        held.is_some_and(|held| {
+            let (at, now) = (held.origin, click.up.position);
+            held.control == control
+                && held.generation == kept.generation
+                && (now.x - at.x).abs().max((now.y - at.y).abs()) <= CLICK_SLOP
+        })
+    })
+}
+
+/// `element` acts by `act` at a click: a release that ends its own held press (`release`), or
+/// Enter or Space.
+fn acts_at_release<E: gpui::StatefulInteractiveElement>(
+    element: E,
+    kept: &Entity<Prepared>,
+    control: Control,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> E {
+    let (down, up) = (kept.clone(), kept.clone());
+    element
+        .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
+            hold(&down, control, event, cx);
+        })
+        .on_click(move |event, window, cx| {
+            if release(&up, control, event, cx) {
+                act(window, cx);
+            }
+        })
+}
+
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
@@ -454,9 +534,11 @@ struct Prepared {
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
-    /// The task box a held press is on: its `[` byte and whether it was drawn done then. Its
-    /// release acts on what the DM pressed, though a frame drawn since shows the box changed.
-    pressed_task: Option<(usize, bool)>,
+    /// Which preparation of the words this is: it goes up at every prepare, so a press held
+    /// across a reload belongs to another document than its release (`Held`).
+    generation: u64,
+    /// The control a held left press is on (`hold`, `release`).
+    held: Option<Held>,
     /// Each link's hover words and accessible name, by its paragraph and its place: a note
     /// link's are found in the link index, so they are kept with the blocks (made again with
     /// them, when the words, the document or the index change), not found on each frame.
@@ -549,6 +631,7 @@ impl RenderOnce for Markdown {
             short_links(&mut prepared.blocks, self.entries, window);
             kept.update(cx, |kept, _| {
                 kept.key = Some(key);
+                kept.generation += 1;
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.source = prepared.source.map(Rc::new);
                 kept.rows = Rc::new(prepared.rows);
@@ -680,11 +763,19 @@ impl RenderOnce for Markdown {
         // A hole after every row (an empty seat at the note's end).
         children.extend(replacement);
         let measured = kept.clone();
+        // A key while a control's press is held lets go of it (Escape, or any other): its release
+        // does nothing.
+        let keyed = kept.clone();
         let mut document = div()
             .relative()
             .flex()
             .flex_col()
             .w_full()
+            .capture_key_down(move |_, _, cx| {
+                if keyed.read(cx).held.is_some() {
+                    keyed.update(cx, |kept, _| kept.held = None);
+                }
+            })
             .children(children)
             .child(
                 // The document's width, for the next frame's prose type and table columns.
@@ -1279,7 +1370,6 @@ impl Draw {
         let source = paragraph.task_source?.0;
         let done = paragraph.task?;
         let name = if done { "Done" } else { "Open" };
-        let (down, up) = (self.kept.clone(), self.kept.clone());
         let control = div()
             .id(self.child_id(format!("task-{at}")))
             .absolute()
@@ -1294,20 +1384,16 @@ impl Draw {
             .aria_label(name)
             .aria_toggled(gpui::accesskit::Toggled::from(done))
             .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
-            .map(|control| source::control(control, self.presses.as_ref()))
-            // At the release, as a link acts: a press that becomes a drag over the note selects,
-            // and the box does not change. It reports the state the box had at the press.
-            .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                down.update(cx, |kept, _| kept.pressed_task = Some((source, done)));
-            })
-            .on_click(move |event, window, cx| {
-                let pressed = up.update(cx, |kept, _| kept.pressed_task.take());
-                let drawn = match (event, pressed) {
-                    (gpui::ClickEvent::Mouse(_), Some((at, pressed))) if at == source => pressed,
-                    _ => done,
-                };
-                handler(source, drawn, window, cx);
-            });
+            .map(|control| source::control(control, self.presses.as_ref()));
+        // At the release, as a link acts: a press that becomes a drag over the note selects, and
+        // the box does not change. It acts only in the preparation it was pressed in, so `done`
+        // is the state the DM pressed.
+        let control = acts_at_release(
+            control,
+            &self.kept,
+            Control::Task(source),
+            move |window, cx| handler(source, done, window, cx),
+        );
         Some(super::target(control, name))
     }
 
@@ -1552,7 +1638,7 @@ impl Draw {
                 // The target is the words' own box (at least `MIN_TARGET` high): two links side
                 // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
                 // the words, and takes no press.
-                let mut element = div()
+                let element = div()
                     .id(self.child_id(format!("link-{at}-{index}-{line}")))
                     .absolute()
                     .left(bounds.left())
@@ -1573,10 +1659,13 @@ impl Draw {
                                 .border_color(c.focus),
                         )
                     })
-                    .on_click(move |_, window, cx| {
-                        press(window, cx);
-                    })
                     .map(|element| source::control(element, self.presses.as_ref()));
+                let mut element = acts_at_release(
+                    element,
+                    &self.kept,
+                    Control::Link(at, index),
+                    move |window, cx| press(window, cx),
+                );
                 if let Some(tip) = &tip {
                     element = element.tooltip(super::tooltip::tip(tip.clone()));
                 }
@@ -1655,7 +1744,7 @@ impl Draw {
                 let open = {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone(), focus.clone());
-                    move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    move |window: &mut Window, cx: &mut App| {
                         let viewing = viewer::Viewing::new(
                             viewing.0.clone(),
                             viewing.1.clone(),
@@ -1676,7 +1765,9 @@ impl Draw {
                         .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
-                        .on_click(open)
+                        .map(|figure| {
+                            acts_at_release(figure, &self.kept, Control::Figure(at, n), open)
+                        })
                         .map(|figure| source::control(figure, self.presses.as_ref()))
                         .child(
                             img(path.clone())
@@ -1832,8 +1923,12 @@ impl Draw {
                             }
                         })
                     })
-                    .child(
+                    .child({
+                        let (down, up) = (self.kept.clone(), self.kept.clone());
                         div()
+                            .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
+                                hold(&down, Control::Roll(at), event, cx);
+                            })
                             .child(
                                 super::Button::secondary(
                                     self.child_id(format!("roll-{at}")),
@@ -1841,10 +1936,16 @@ impl Draw {
                                 )
                                 .icon(icons::DICE)
                                 .density(crate::gui::theme::Density::Read)
-                                .on_click(move |_, window, _| ask(None, window)),
+                                .on_click(
+                                    move |event, window, cx| {
+                                        if release(&up, Control::Roll(at), event, cx) {
+                                            ask(None, window);
+                                        }
+                                    },
+                                ),
                             )
-                            .map(|button| source::control(button, self.presses.as_ref())),
-                    )
+                            .map(|button| source::control(button, self.presses.as_ref()))
+                    })
                     .child(
                         super::TextField::new(self.child_id(format!("typed-{at}")), typed)
                             .placeholder("Typed roll")
