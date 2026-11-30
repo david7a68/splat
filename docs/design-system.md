@@ -3133,12 +3133,17 @@ the new one has an XP line; with no block, or a note that cannot be read before 
 says how to stop it: `XP line added. Delete it in the note to leave XP out from now on.` The XP comes from `Scale::weigh`; a creature at 0 HP whose XP is not known is named on the
 line, and its amount is left out of every sum. The result is in the plan's message footer, newest first, and names the
 fight: `Rewards for “<fight>” added under Loot and rewards.`, the XP choice, `XP tonight: <sum> for <n> fights.` from the note as it stands, and the
-loot rolls not made and the awards not known. `Undo rewards` takes back exactly that block while it is still the
-complete, unchanged list item that the act wrote, also after another act, an edit elsewhere in the note, another
-session or another page; it is kept by the note's ID and the fight. It takes the heading too only when the act
-added it and nothing else is under it. It compares whole lines: the bytes from the start of the block's first
-line to the end of its last line must be the act's. When the block changed, it writes nothing and the plan's footer says
-`Rewards for “<fight>” not added. That line changed on disk.` The act reads its new words again before it writes,
+loot rolls not made and the awards not known. The result is kept by the note's ID and the fight, and shows while
+its block is the complete, unchanged list item that the act wrote (whole lines, from the start of its first line to
+the end of its last). The note's draft keeps one rewards record: the file's exact bytes before the first Add, and
+the blocks that stand, in the order they were added. Each Add and each `Undo rewards` writes the file from that
+record (`rewards_file`): those bytes with the standing blocks put in, as Add puts them. So Undo works in any
+order, and the last one puts back the file's exact bytes, line endings too. No act searches the note for words to
+take out. Any other write of the file ends the record: typed words that are saved, another act (a scene, a plan
+line, an event-link update), a reload or Overwrite. After that, `Undo rewards` writes nothing, the footer says
+`Rewards for “<fight>” not taken back. The note changed after they were added.` once, and the result and its
+Undo go. An Add whose save failed waits in the draft; the later save that writes it is the Add's own write, so
+its Undo still works. The act reads its new words again before it writes,
 and writes only when they hold the fight's one block under the heading; else it writes nothing and the footer says
 why, after `Rewards for “<fight>” not added.` (a code block that is not closed is named). A fight whose reference starts a list item anywhere in the note, also in a callout, says
 `In notes` (`design::status`, `icons::OK`, `document.saved`) in the action's place, in muted words in the opened

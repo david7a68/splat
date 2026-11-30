@@ -5547,7 +5547,7 @@ mod tests {
         page.rewards = Rewards::default();
         let mut failures = Vec::new();
         // Each case: the file before the act, an act (two for `typed`), then a change or none,
-        // then Undo. Only an unbroken chain of acts lets Undo change a byte.
+        // then Undo. Only an unbroken rewards record lets Undo change a byte.
         for (external_change, followed, typed) in [
             (false, false, false),
             (true, false, false),
