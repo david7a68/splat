@@ -1523,6 +1523,99 @@ enum Walk {
     /// The caret at the end of the list, task or quote line this number picks (a program's
     /// caret in both editors), then Enter (`markdown_keys`).
     ListEnter(u64),
+    /// Ctrl+B or Ctrl+I on the selection (`markdown_keys`).
+    MarkKey(&'static str),
+}
+
+impl Walk {
+    /// The count this step adds to (`StepCounts`); `after_compose`: the step before it put in
+    /// marked letters.
+    fn count(self, counts: &mut StepCounts, after_compose: bool) {
+        let kind = match self {
+            Self::Key(_) => &mut counts.key,
+            Self::Type(_) => &mut counts.typed,
+            Self::Paste(_) => &mut counts.paste,
+            Self::Compose(_) => &mut counts.compose,
+            Self::Commit(_) => &mut counts.commit,
+            Self::Press(_) => &mut counts.press,
+            Self::PressEnd(_) => &mut counts.press_end,
+            Self::Twice(..) => &mut counts.twice,
+            Self::TabAway if after_compose => &mut counts.tab_away_composing,
+            Self::TabAway => &mut counts.tab_away,
+            Self::OwnWrite(_) => &mut counts.own_write,
+            Self::Load(_) => &mut counts.load,
+            Self::ListEnter(_) => &mut counts.list_enter,
+            Self::MarkKey(_) => &mut counts.mark_key,
+        };
+        *kind += 1;
+    }
+}
+
+/// How many steps of each kind the walk compared (`Walk::count`), over all its seeds.
+#[derive(Clone, Copy, Debug, Default)]
+struct StepCounts {
+    key: usize,
+    typed: usize,
+    paste: usize,
+    compose: usize,
+    commit: usize,
+    press: usize,
+    press_end: usize,
+    twice: usize,
+    tab_away: usize,
+    tab_away_composing: usize,
+    own_write: usize,
+    load: usize,
+    list_enter: usize,
+    mark_key: usize,
+}
+
+impl StepCounts {
+    /// Each kind that ran fewer times than its floor, on the walk on plain words (`plain`) or
+    /// on markup: a change to the script that takes a kind's steps away fails here, whatever
+    /// the total. A new kind is a new field, and this list names every field.
+    fn short(self, plain: bool) -> Vec<String> {
+        let Self {
+            key,
+            typed,
+            paste,
+            compose,
+            commit,
+            press,
+            press_end,
+            twice,
+            tab_away,
+            tab_away_composing,
+            own_write,
+            load,
+            list_enter,
+            mark_key,
+        } = self;
+        // (kind, ran, [floor on plain words, floor on markup]): about four fifths of what the
+        // seeds give.
+        let table = [
+            ("key", key, [1800, 1800]),
+            ("typed", typed, [420, 420]),
+            ("paste", paste, [55, 55]),
+            ("compose", compose, [130, 130]),
+            ("commit", commit, [75, 70]),
+            ("press", press, [22, 0]),
+            ("press_end", press_end, [17, 0]),
+            ("twice", twice, [20, 22]),
+            ("tab_away", tab_away, [0, 45]),
+            ("tab_away_composing", tab_away_composing, [25, 27]),
+            ("own_write", own_write, [27, 28]),
+            ("load", load, [24, 25]),
+            ("list_enter", list_enter, [0, 32]),
+            ("mark_key", mark_key, [0, 40]),
+        ];
+        let walk = usize::from(!plain);
+        table
+            .into_iter()
+            .filter(|(_, ran, floor)| *ran < floor[walk])
+            .map(|(kind, ran, floor)| format!("{kind}: {ran} steps, floor {}", floor[walk]))
+            .collect()
+    }
 }
 
 const WALK_MOVES: &[&str] = &[
@@ -1598,10 +1691,14 @@ fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
         WALK_LETTERS
     };
     let mut rng = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    // The Markdown keys' own stream: the other steps stay the ones the seed gave before them.
+    // The Markdown keys' own stream, and steps of their own between the others: the seed's
+    // other steps are the ones it gave before these keys were walked.
     let mut marks = Seeded(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
     let mut steps = Vec::new();
-    while steps.len() < count {
+    // The steps from `rng`: `count` of them (an arm that gives two can make it one more).
+    let mut drawn = 0;
+    while drawn < count {
+        let before = steps.len();
         match rng.next() % 100 {
             0..35 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
             35..55 => {
@@ -1631,19 +1728,23 @@ fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
                     Walk::Key(rng.pick(WALK_VERTICAL)),
                 ]);
             }
-            // On markup, the Markdown keys: Ctrl+B and Ctrl+I on the selection there, and Enter
-            // at the end of a list, task or quote line.
-            95 | 96 => steps.push(match marks.next() % 4 {
-                0 => Walk::Key("ctrl-b"),
-                1 => Walk::Key("ctrl-i"),
-                _ => Walk::ListEnter(marks.next()),
-            }),
+            95 | 96 => steps.push(Walk::TabAway),
             97 => {
                 let moves: &[&str] = &["right", "left", "down", "up"];
                 steps.push(Walk::Twice(rng.pick(moves), rng.pick(letters)));
             }
             98 => steps.push(Walk::OwnWrite(rng.next())),
             _ => steps.push(Walk::Load(rng.next())),
+        }
+        drawn += steps.len() - before;
+        // On markup, the Markdown keys: Ctrl+B and Ctrl+I on the selection there, and Enter at
+        // the end of a list, task or quote line. Never between a composition and its end.
+        if !plain && marks.next().is_multiple_of(32) {
+            steps.push(match marks.next() % 4 {
+                0 => Walk::MarkKey("ctrl-b"),
+                1 => Walk::MarkKey("ctrl-i"),
+                _ => Walk::ListEnter(marks.next()),
+            });
         }
     }
     steps
@@ -2291,7 +2392,7 @@ fn random_walk(
                         run = None;
                     }
                 }
-                Walk::Key(keys) => shell.press(keys),
+                Walk::Key(keys) | Walk::MarkKey(keys) => shell.press(keys),
                 Walk::Type(letters) => shell.type_text(letters),
                 Walk::Paste(words) => {
                     let words = words.to_owned();
@@ -2520,31 +2621,36 @@ fn walk_seeds(
     vertical: bool,
 ) {
     let mut counts = WalkCounts::default();
+    let mut kinds = StepCounts::default();
     let mut walks = 0;
     let failed: Vec<String> = seeds
         .filter_map(|seed| {
             let words = &forms[(seed % 2) as usize];
             walks += 1;
-            match random_walk(
-                pair,
-                shell,
-                words,
-                seed,
-                &walk_steps(seed, WALK_LENGTH, vertical),
-            ) {
+            let steps = walk_steps(seed, WALK_LENGTH, vertical);
+            match random_walk(pair, shell, words, seed, &steps) {
                 Ok(walked) => {
                     counts += walked;
+                    for (n, step) in steps.iter().enumerate() {
+                        let after_compose = n > 0 && matches!(steps[n - 1], Walk::Compose(_));
+                        step.count(&mut kinds, after_compose);
+                    }
                     None
                 }
                 Err(fault) => Some(fault),
             }
         })
         .collect();
-    eprintln!("walk of {walks} seeds compared: {counts:?}");
+    eprintln!("walk of {walks} seeds compared: {counts:?}, {kinds:?}");
     assert!(
         failed.is_empty(),
         "the note editor and the plain editor agree on every seed:\n{}",
         failed.join("\n")
+    );
+    let short = kinds.short(vertical);
+    assert!(
+        short.is_empty(),
+        "each kind of step ran at least its floor: {short:#?}"
     );
 }
 
@@ -3126,6 +3232,45 @@ fn a_composition_ends_where_it_is_before_a_move() {
             results[1], results[0],
             "Tab commits the marked text before acting"
         );
+    }
+    // Ctrl+B and Ctrl+I during a composition do nothing: the text stays marked, and the commit
+    // lands where it was composed, in the note and in a plain source field alike.
+    {
+        let pair = show(&mut shell, "- fir");
+        for which in [Which::Note, Which::Plain] {
+            for key in ["ctrl-b", "ctrl-i"] {
+                pair.reset(&mut shell, which, "- fir", 5..5, false);
+                let (note, plain) = (pair.note.clone(), pair.plain.clone());
+                let input = shell.update(move |_, window, cx| match which {
+                    Which::Note => {
+                        note.compose("ふ", window, cx);
+                        note.input(cx)
+                    }
+                    Which::Plain => {
+                        plain.compose("ふ", window, cx);
+                        plain.input()
+                    }
+                });
+                shell.press(key);
+                let held = shell.update(|_, window, cx| {
+                    use gpui::EntityInputHandler as _;
+                    input.update(cx, |input, cx| {
+                        input.marked_text_range(window, cx).is_some()
+                    })
+                });
+                assert!(held, "{which:?} {key}: the text stays marked");
+                let (note, plain) = (pair.note.clone(), pair.plain.clone());
+                shell.update(move |_, window, cx| match which {
+                    Which::Note => note.commit("舟", window, cx),
+                    Which::Plain => plain.commit("舟", window, cx),
+                });
+                assert_eq!(
+                    pair.state(&mut shell, which).0,
+                    "- fir舟",
+                    "{which:?} {key}: the commit lands where it was composed"
+                );
+            }
+        }
     }
 }
 
