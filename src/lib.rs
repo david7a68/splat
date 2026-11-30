@@ -686,6 +686,13 @@ impl Splat {
             self.page = Page::World;
         }
         let mut refresh = std::mem::take(&mut self.world_page.reload);
+        // World texts: the timer's saves, a shown text's look at its file, and the index's
+        // read of the notes the DM has left (`world::texts::Texts::poll`).
+        let texts = self.world_page.reader.texts().clone();
+        refresh |= texts.poll(std::time::Instant::now());
+        if texts.timer_busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
         let played = self.sessions.current_link();
         let day = timeline::day_now(&self.timeline.events);
         let start_blocked = self.encounters.plan_blocked();

@@ -764,6 +764,7 @@ impl Shell {
         self.update(|root, _, cx| {
             root.app.sessions.save_pending();
             root.app.timeline.save_pending();
+            root.app.world_page.reader.texts().save_pending();
             cx.notify();
         });
         let image = self

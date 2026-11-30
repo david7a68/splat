@@ -145,6 +145,14 @@ impl Host {
         }
     }
 
+    /// The place of the host's editor of a world entry's text (`world::texts::Place`).
+    pub(crate) fn place(self) -> crate::world::texts::Place {
+        match self {
+            Host::World => crate::world::texts::Place::World,
+            Host::Lookup => crate::world::texts::Place::Lookup,
+        }
+    }
+
     /// The host's scroll and its heading jump.
     pub(crate) fn jump(self, root: &mut SplatRoot) -> &mut Jump {
         match self {
@@ -165,9 +173,12 @@ pub(crate) struct Jump {
     /// so it cannot reach a heading on another page.
     pending: Option<String>,
     /// The fields of the reader that own Escape while they have the keyboard (the Log field,
-    /// the edit form's Status and Text), each in a box that tracks this focus handle: the reader
-    /// asks whether one of them holds the keyboard.
+    /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
+    /// the reader asks whether one of them holds the keyboard.
     fields: Vec<(Field, gpui::FocusHandle)>,
+    /// The editor of the world entry's text on show, by its campaign and note: its caret and
+    /// its text history are this window's and this reader's. Another note's goes.
+    editor: Option<(Uuid, Uuid, kit::NoteHandle)>,
 }
 
 /// A field of the reader that owns Escape while it has the keyboard.
@@ -175,6 +186,7 @@ pub(crate) struct Jump {
 pub(crate) enum Field {
     Log,
     Status,
+    /// The world entry's text (its `NoteEditor`).
     Text,
 }
 
@@ -210,6 +222,36 @@ impl Jump {
         handle
     }
 
+    /// The editor of the text of note `id` in `campaign`, made the first time it is drawn here.
+    pub(crate) fn editor(
+        &mut self,
+        campaign: Uuid,
+        id: Uuid,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> kit::NoteHandle {
+        match &self.editor {
+            Some((kept_campaign, kept_id, handle))
+                if *kept_campaign == campaign && *kept_id == id =>
+            {
+                handle.clone()
+            }
+            _ => {
+                let handle = kit::NoteHandle::new("", window, cx);
+                self.editor = Some((campaign, id, handle.clone()));
+                handle
+            }
+        }
+    }
+
+    /// The campaign and note whose text editor has the keyboard, if one does.
+    pub(crate) fn writing(&self, window: &Window, cx: &gpui::App) -> Option<(Uuid, Uuid)> {
+        self.editor
+            .as_ref()
+            .filter(|(_, _, handle)| handle.focused(window, cx))
+            .map(|(campaign, id, _)| (*campaign, *id))
+    }
+
     /// Whether one of `fields` had the keyboard in the last frame drawn.
     fn focused(&self, fields: &[Field], window: &Window, cx: &gpui::App) -> bool {
         self.fields
@@ -234,11 +276,7 @@ pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::
         return false;
     };
     if !root.app.lookup.reader.editing(item.entry.id, &campaign)
-        || !root
-            .pages
-            .lookup
-            .jump
-            .focused(&[Field::Status, Field::Text], window, cx)
+        || !root.pages.lookup.jump.focused(&[Field::Status], window, cx)
     {
         return false;
     }
@@ -252,6 +290,18 @@ pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::
         root.app.lookup.follow_nav(nav);
     }
     true
+}
+
+/// Ctrl+S in a world entry's text, before Lookup's form and the page: the text is saved now.
+/// True when a reader's text editor had the keyboard.
+pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    for host in [Host::Lookup, Host::World] {
+        if let Some((campaign, id)) = host.jump(root).writing(window, cx) {
+            host.reader(root).texts().save_now(campaign, id);
+            return true;
+        }
+    }
+    false
 }
 
 /// The reader's body for the note `item`, in `host`'s reader.
@@ -280,7 +330,8 @@ pub(crate) fn render_reader(
     }
     let scroll = jump.scroll(id);
     let log_focused = jump.focused(&[Field::Log], window, cx);
-    let form_focused = jump.focused(&[Field::Status, Field::Text], window, cx);
+    let form_focused = jump.focused(&[Field::Status], window, cx);
+    let text_focused = jump.focused(&[Field::Text], window, cx);
     let compact = host.reader(root).compact;
     let reader = &mut host.reader(root);
     let mut column = div().flex().flex_col().w_full().pb(theme::L);
@@ -314,31 +365,34 @@ pub(crate) fn render_reader(
     let editing = host.reader(root).editing(id, campaign);
     // While a field of the reader has the keyboard, Escape is the field's, not Lookup's. A
     // field that this frame does not draw holds nothing, wherever the focus was left.
-    host.reader(root)
-        .set_fields_focused((log.is_some() && log_focused) || (editing && form_focused));
+    // A world entry the DM can edit: its text is written where it is read.
+    let writable = crate::world::edit::editable(item, index);
+    host.reader(root).set_fields_focused(
+        (log.is_some() && log_focused) || (editing && form_focused) || (writable && text_focused),
+    );
     if let Some(log) = log {
         column = column.child(log);
     }
-    if editing {
-        return column
-            .child(super::panes::edit_form(
-                root, host, item, index, campaign, cx,
-            ))
-            .into_any_element();
-    }
     let facts = host.reader(root).body_facts(item, index, Some(campaign));
-    column = column.child(faults(&facts, host, item, campaign, cx));
     // A value block that draws no row adds no gap: in World, the prose then starts where a
     // plain note's starts. Lookup's compact reader keeps the reader's gap.
     let mut empty_value_block = false;
-    if facts.values {
-        empty_value_block = !compact && host.reader(root).value_rows(item, index).is_empty();
-        column = column.child(values(root, host, item, index, campaign, window, cx));
+    if editing {
+        // The edit form takes the value rows' place; the text stays below it.
+        column = column.child(super::panes::edit_form(
+            root, host, item, index, campaign, cx,
+        ));
+    } else {
+        column = column.child(faults(&facts, host, item, campaign, cx));
+        if facts.values {
+            empty_value_block = !compact && host.reader(root).value_rows(item, index).is_empty();
+            column = column.child(values(root, host, item, index, campaign, window, cx));
+        }
     }
     if facts.duplicate_values {
         column = column.child(duplicate_values(host, item, index, cx));
     }
-    if (item.entry.kind == "world" || item.is_world_note()) && !facts.has_prose {
+    if (item.entry.kind == "world" || item.is_world_note()) && !facts.has_prose && !writable {
         column = column.child(div().pt(theme::L).child(kit::text(
             theme::Type::Small,
             c.muted,
@@ -364,12 +418,13 @@ pub(crate) fn render_reader(
             Some(index) => crate::gui::pages::reader::entry::index_links(index),
             None => std::rc::Rc::new(crate::library::view::NoLinks),
         };
+        let text = writable.then(|| text_editor(root, host, item, campaign, &scroll, window, cx));
         column = column.child(entry_text(
             host,
             item,
             &entry,
             links,
-            empty_value_block,
+            (empty_value_block, text),
             related,
             &scroll,
             cx,
@@ -388,7 +443,7 @@ fn entry_text(
     item: &Item,
     entry: &splat::content::Entry,
     links: std::rc::Rc<dyn crate::library::view::Links>,
-    empty_value_block: bool,
+    (empty_value_block, text): (bool, Option<AnyElement>),
     related: impl IntoElement,
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
@@ -432,11 +487,194 @@ fn entry_text(
         links,
     )
     .empty_value_block(empty_value_block)
+    .when_some(text, |view, text| view.text(text))
     .related(related)
     .on_open(move |link, window, cx| go(link, window, cx))
     .on_note(follow)
     .jump_in(scroll)
     .into_any_element()
+}
+
+/// `Edit in Obsidian` for note `id`: the unsaved words of its text are saved first, so
+/// Obsidian opens them, then the editor opens.
+pub(super) fn edit_in_obsidian(
+    cx: &mut Context<SplatRoot>,
+    host: Host,
+    campaign: Uuid,
+    id: Uuid,
+    url: String,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root: &mut SplatRoot, _: &gpui::ClickEvent, _, cx| {
+        host.reader(root).texts().save_now(campaign, id);
+        cx.open_url(&url);
+        cx.notify();
+    })
+}
+
+/// A world entry's text where it is read (`NoteEditor`, `world::texts`): its words as one
+/// document, the block with the caret as source, saved a moment after the DM stops. While the
+/// file changed on disk under unsaved words, the DM's choice and the two texts take its place.
+fn text_editor(
+    root: &mut SplatRoot,
+    host: Host,
+    item: &Item,
+    campaign: &Campaign,
+    scroll: &gpui::ScrollHandle,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    use crate::world::texts::TextState;
+    let id = item.entry.id;
+    let campaign_id = campaign.id;
+    let place = host.place();
+    let texts = host.reader(root).texts().clone();
+    let view = match texts.view(campaign, item, place) {
+        Ok(view) => view,
+        Err(error) => {
+            return kit::Message::new(kit::Tone::Error, error)
+                .small()
+                .into_any_element();
+        }
+    };
+    let handle = host.jump(root).editor(campaign_id, id, window, cx);
+    if handle.focused(window, cx) {
+        texts.writing(campaign_id, id);
+    }
+    let focus = host.jump(root).field(Field::Text, cx);
+    let (failed, missing) = match view.state {
+        TextState::Conflict { draft, disk } => {
+            return text_conflict(host, item, (draft, disk), cx);
+        }
+        TextState::Missing => (None, true),
+        TextState::Failed(words) => (Some(words), false),
+        TextState::Writing => (None, false),
+    };
+    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
+        if let Some((_, index)) = super::world(root)
+            && let Some(position) = index.position(id)
+            && let Some(nav) = host
+                .reader(root)
+                .follow(&index.items[position], &index, note)
+        {
+            host.take_nav(root, nav, &index);
+        }
+        cx.notify();
+    });
+    let editor = kit::NoteEditor::new(
+        host.id(("world-text", id.as_u128() as u64)),
+        SharedString::from(view.words.clone()),
+    )
+    .handle(&handle)
+    .name("Text")
+    .load(view.load)
+    .document(id)
+    .entry(item.entry.name.clone())
+    .managed(crate::world::texts::managed_block)
+    .scroll_in(scroll)
+    .on_note_link(follow)
+    .on_change(cx.listener(move |root, read: &kit::NoteRead, _, cx| {
+        host.reader(root)
+            .texts()
+            .edited(campaign_id, id, place, &read.words);
+        cx.notify();
+    }));
+    let warning = failed
+        .map(|words| kit::Message::new(kit::Tone::Error, words).small())
+        .or_else(|| {
+            missing.then(|| {
+                kit::Message::new(
+                    kit::Tone::Warning,
+                    format!(
+                        "{} is gone from its folder. Your text waits here until it is back.",
+                        item.entry.path
+                    ),
+                )
+                .small()
+            })
+        });
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme::S)
+        .w_full()
+        .children(warning)
+        .child(
+            div()
+                .w_full()
+                .track_focus(&focus)
+                // Escape leaves the text (Lookup stays open: its reader takes Escape while the
+                // text has the keyboard).
+                .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                        window.focus(&root.focus, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .child(editor),
+        )
+        .into_any_element()
+}
+
+/// The height of a text's comparison in the reader.
+const COMPARISON_HEIGHT: gpui::Pixels = px(320.0);
+
+/// The text's file changed on disk under unsaved words: the DM's choice, then the draft beside
+/// the file (`grouped_draft_comparison`). `Overwrite with my draft` writes the draft's words with
+/// the file's head; `Reload and lose my draft` takes the file's, with `Undo reload`.
+fn text_conflict(
+    host: Host,
+    item: &Item,
+    (draft, disk): (String, String),
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let id = item.entry.id;
+    let overwrite = act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
+        let reader = host.reader(root);
+        match reader.texts().overwrite(campaign, id) {
+            Ok(change) => reader.text_overwritten(change),
+            Err(error) => reader.text_refused(error),
+        }
+    });
+    let reload = act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
+        let reader = host.reader(root);
+        match reader.texts().reload(campaign.id, id) {
+            Ok(()) => reader.text_reloaded(campaign.id, id),
+            Err(error) => reader.text_refused(error),
+        }
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme::S)
+        .w_full()
+        .child(
+            kit::Message::new(
+                kit::Tone::Warning,
+                format!(
+                    "{} changed on disk. Your draft is safe until you choose.",
+                    item.entry.name
+                ),
+            )
+            .action(
+                kit::Button::secondary(host.id("world-text-overwrite"), "Overwrite with my draft")
+                    .density(theme::Density::Read)
+                    .on_click(overwrite),
+            )
+            .destructive(
+                kit::Button::destructive(host.id("world-text-reload"), "Reload and lose my draft")
+                    .density(theme::Density::Read)
+                    .on_click(reload),
+            ),
+        )
+        // The comparison is a list of its rows: in the reader's scrolling pane it takes a
+        // height of its own (about twelve lines), and scrolls inside it.
+        .child(div().h(COMPARISON_HEIGHT).child(kit::DraftComparison::new(
+            host.id(("world-text-conflict", id.as_u128() as u64)),
+            draft,
+            disk,
+        )))
+        .into_any_element()
 }
 
 /// The title, its kind line, and its actions on its line (Edit, Start fight or Add to fight,
@@ -645,7 +883,7 @@ fn faults(
                     links.child(
                         kit::Link::new(host.id("world-file-edit"), "Edit in Obsidian")
                             .hint(whole.clone())
-                            .on_click(move |_, _, cx| cx.open_url(&edit)),
+                            .on_click(edit_in_obsidian(cx, host, campaign.id, id, edit)),
                     )
                 })
                 .child(
@@ -662,7 +900,7 @@ fn faults(
             message = message.action(
                 kit::Button::secondary(host.id("world-unread-edit"), "Edit in Obsidian")
                     .density(theme::Density::Read)
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                    .on_click(edit_in_obsidian(cx, host, campaign.id, id, url)),
             );
         }
         column = column.child(with_hint(host.id("world-unread"), message, whole));

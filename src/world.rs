@@ -2295,6 +2295,8 @@ enum Slot {
     Discarded,
     /// An edit draft that a disk conflict's Reload replaced.
     Reloaded,
+    /// A world entry's text that a disk conflict's Reload replaced.
+    TextReloaded,
 }
 
 impl design::results::Owner for Slot {
@@ -2317,6 +2319,9 @@ enum ReaderResult {
     Discarded(Uuid, Box<edit::EditDraft>),
     /// The entry whose open draft Reload replaced; the draft keeps what Undo brings back.
     Reloaded(Uuid),
+    /// The campaign and the entry whose text Reload replaced; the text's draft keeps what Undo
+    /// brings back (`texts::Texts::undo_reload`).
+    TextReloaded(Uuid, Uuid),
 }
 
 impl design::results::Kept for ReaderResult {
@@ -2334,6 +2339,7 @@ impl design::results::Kept for ReaderResult {
             Self::Identity(..) => Slot::Identity,
             Self::Discarded(..) => Slot::Discarded,
             Self::Reloaded(_) => Slot::Reloaded,
+            Self::TextReloaded(..) => Slot::TextReloaded,
         }
     }
 }
@@ -2413,6 +2419,25 @@ impl Reader {
     /// The world entries' text drafts this reader writes through (`texts::Texts`).
     pub fn texts(&self) -> &texts::Texts {
         &self.held.texts
+    }
+
+    /// `Overwrite with my draft` of a world entry's text wrote: its result, with its Undo.
+    pub fn text_overwritten(&mut self, change: Change) {
+        self.error = None;
+        self.held.results.record(ReaderResult::Change(change));
+    }
+
+    /// `Reload and lose my draft` of a world entry's text: its notice, with `Undo reload`.
+    pub fn text_reloaded(&mut self, campaign: Uuid, id: Uuid) {
+        self.error = None;
+        self.held
+            .results
+            .record(ReaderResult::TextReloaded(campaign, id));
+    }
+
+    /// A choice about a world entry's text could not be made: why, in the footer.
+    pub fn text_refused(&mut self, error: String) {
+        self.error = Some(error);
     }
 
     /// Use `other`'s text drafts, so the two readers hold one draft per note. The frame logic
@@ -2922,6 +2947,7 @@ impl Reader {
         for slot in [
             Slot::Change,
             Slot::Reloaded,
+            Slot::TextReloaded,
             Slot::Discarded,
             Slot::FileRename,
             Slot::Name,
@@ -2942,6 +2968,10 @@ impl Reader {
                             .edits
                             .get(at)
                             .is_some_and(edit::EditDraft::was_reloaded)
+                }
+                // Its own entry's text, while its draft still holds what Undo restores.
+                ReaderResult::TextReloaded(owner, at) => {
+                    *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
                 }
                 _ if editing => false,
                 ReaderResult::Change(change) => change.shows_on(campaign, path),
@@ -2978,6 +3008,12 @@ impl Reader {
                         )),
                         UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
                     ),
+                    ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
+                        Notice::new(crate::sentence!(
+                            "Reloaded from disk. Your previous text is kept until you type in it again."
+                        )),
+                        UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
+                    ),
                 }
             }));
         }
@@ -3011,7 +3047,9 @@ impl Reader {
             }
             ReaderResult::Identity(_, change) => change.undo(&texts, campaign),
             ReaderResult::FileRename(rename) => rename.undo(&texts, campaign),
-            ReaderResult::Discarded(..) | ReaderResult::Reloaded(_) => Ok(()),
+            ReaderResult::Discarded(..)
+            | ReaderResult::Reloaded(_)
+            | ReaderResult::TextReloaded(..) => Ok(()),
         }) {
             Ok((ReaderResult::Discarded(id, draft), ())) => {
                 self.edits.insert(id, *draft);
@@ -3021,6 +3059,10 @@ impl Reader {
                 if let Some(draft) = self.edits.get_mut(&id) {
                     draft.undo_reload();
                 }
+                None
+            }
+            Ok((ReaderResult::TextReloaded(owner, id), ())) => {
+                self.held.texts.undo_reload(owner, id);
                 None
             }
             Ok((ReaderResult::Identity(_, change), ())) => {

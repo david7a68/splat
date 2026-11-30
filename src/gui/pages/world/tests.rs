@@ -568,12 +568,14 @@ fn world_edit_round_trip() {
     );
     reload(&mut shell, None);
     assert!(!editing(&mut shell), "Ctrl+S closes the form");
-    // A disk edit under a changed draft.
+    // A value changed on disk under a changed draft (words added to the text are not the
+    // form's and do not stop it).
     shell.click("Edit Ashfall Faction");
     shell.click("Status");
     shell.type_text(" later");
     let baseline = std::fs::read_to_string(&path).unwrap();
-    let outside = baseline.clone() + "\nChanged in Obsidian.\n";
+    let outside = baseline.replace("ready now too", "fled");
+    assert_ne!(outside, baseline, "the status is changed on disk");
     std::fs::write(&path, &outside).unwrap();
     reload(&mut shell, None);
     shell.press("ctrl-s");
@@ -619,6 +621,284 @@ fn world_edit_round_trip() {
     shell.press("ctrl-s");
     assert!(!path.exists(), "Ctrl+S makes no file where the note went");
     assert!(editing(&mut shell), "the form stays with its words");
+}
+
+/// A world entry's text is written where it is read (`world::texts`, `NoteEditor` in the reader):
+/// a walk changes no byte; typed words stay in the draft until Ctrl+S, `Edit in Obsidian` or
+/// leaving the note saves them, and only the text's bytes change; Escape leaves the text; a file
+/// changed on disk under unsaved words waits for the DM's choice (Overwrite with its Undo,
+/// Reload with its Undo); Ctrl+Z steps through typing only, and an act's write ends that
+/// history; the Undo of an act keeps typed words, an unrelated note's words stay, and the act's
+/// note shows its file's words again; the edit form has no Text field; a quiet frame gives the
+/// text area no words and splits nothing (scenario `world-text`).
+#[test]
+fn world_text_is_written_where_it_is_read() {
+    let mut shell = world("world-text", default_size());
+    let iselle = entry(&mut shell, "NPCs/Iselle.md", "Iselle", "npc", "");
+    let wren = entry(&mut shell, "NPCs/Wren.md", "Wren", "npc", "");
+    reload(&mut shell, Some(iselle));
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().id);
+    let path = root(&mut shell).join("NPCs/Iselle.md");
+    let wren_path = root(&mut shell).join("NPCs/Wren.md");
+    let open = |shell: &mut Shell, id: Uuid| {
+        shell.update(move |root, _, _| root.app.world_page.press_note(id));
+        shell.settle();
+    };
+    let draft = move |shell: &mut Shell, id: Uuid| {
+        shell.read(move |root| root.app.world_page.reader.texts().words(campaign, id))
+    };
+    let unsaved = move |shell: &mut Shell| {
+        shell.read(move |root| {
+            !root
+                .app
+                .world_page
+                .reader
+                .texts()
+                .unsaved(campaign)
+                .is_empty()
+        })
+    };
+    let writing = |shell: &mut Shell| {
+        shell.update(|root, window, cx| root.pages.world.jump.writing(window, cx).is_some())
+    };
+    open(&mut shell, iselle);
+    let file = std::fs::read_to_string(&path).unwrap();
+    // 1. A walk through the text changes no byte and leaves nothing to save.
+    shell.click("Text");
+    for key in [
+        "home",
+        "end",
+        "up",
+        "down",
+        "left",
+        "right",
+        "ctrl-home",
+        "ctrl-end",
+    ] {
+        shell.press(key);
+    }
+    assert!(writing(&mut shell), "the text has the keyboard");
+    shell.press("escape");
+    assert!(!writing(&mut shell), "Escape leaves the text");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        file,
+        "1: a walk writes nothing"
+    );
+    assert!(!unsaved(&mut shell), "1: a walk leaves nothing to save");
+    // 12. A quiet frame: the text area takes no words and the note is not split again.
+    let counts = || {
+        (
+            crate::gui::kit::note_editor::SET_VALUES.with(std::cell::Cell::get),
+            splat_content_ui::note_editor::splits(),
+        )
+    };
+    shell.click("Text");
+    shell.settle();
+    let before = counts();
+    for _ in 0..3 {
+        shell.update(|_, _, cx| cx.refresh_windows());
+        shell.settle();
+    }
+    assert_eq!(counts(), before, "12: a quiet frame changes nothing");
+    // 2, 3. Typing changes the draft, not the file; Ctrl+S saves the text's bytes only.
+    shell.press("ctrl-end");
+    shell.type_text(" Sails at dawn.");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        file,
+        "3: no write per key"
+    );
+    assert!(unsaved(&mut shell), "3: the words wait in the draft");
+    shell.press("ctrl-s");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        saved,
+        format!("{file} Sails at dawn."),
+        "2: only the text's bytes change"
+    );
+    // 3. `Edit in Obsidian` saves first.
+    shell.type_text(" Owes Wren.");
+    shell.click("Edit in Obsidian");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Owes Wren."),
+        "3: Edit in Obsidian saves the text first"
+    );
+    // 3. Leaving the note saves its words.
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Keeps a map.");
+    open(&mut shell, wren);
+    shell.settle();
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Keeps a map."),
+        "3: leaving the note saves it"
+    );
+    // 4. A file changed on disk under unsaved words writes nothing, and the DM chooses.
+    open(&mut shell, iselle);
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Mine.");
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    let outside = on_disk
+        .replace("splat_type: npc", "splat_type: npc\nsplat_status: away")
+        .replace("Keeps a map.", "Keeps a map. Theirs.");
+    std::fs::write(&path, &outside).unwrap();
+    shell.press("ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        outside,
+        "4: nothing written"
+    );
+    assert!(
+        shell.bounds("Overwrite with my draft").is_some()
+            && shell.bounds("Reload and lose my draft").is_some(),
+        "4: the choice shows"
+    );
+    shell.capture("world-text__01-text-changed-on-disk__1200x800");
+    shell.click("Overwrite with my draft");
+    let overwritten = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        overwritten.contains("Keeps a map. Mine.")
+            && !overwritten.contains("Theirs.")
+            && overwritten.contains("splat_status: away"),
+        "4: Overwrite writes the draft's words and keeps the file's values: {overwritten}"
+    );
+    shell.click("Undo change to Iselle");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        outside,
+        "4: Overwrite's Undo"
+    );
+    reload(&mut shell, None);
+    open(&mut shell, iselle);
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Lost?");
+    let again = outside.replace("Theirs.", "Theirs again.");
+    std::fs::write(&path, &again).unwrap();
+    shell.press("ctrl-s");
+    shell.click("Reload and lose my draft");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        again,
+        "4: Reload writes nothing"
+    );
+    assert!(
+        draft(&mut shell, iselle).is_some_and(|words| !words.contains("Lost?")),
+        "4: Reload takes the file's words"
+    );
+    shell.click(&undo_words(crate::design::outcome::Verb::Reload, "Iselle"));
+    assert!(
+        draft(&mut shell, iselle).is_some_and(|words| words.contains("Lost?")),
+        "4: Undo reload gives the words back"
+    );
+    shell.press("ctrl-s");
+    shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
+    assert!(
+        std::fs::read_to_string(&path).unwrap().contains("Lost?"),
+        "4: the words given back are saved"
+    );
+    // 6. Ctrl+Z steps through typing only; a Log line (an act) ends that history, and its
+    // Undo keeps the typed words. An unrelated note's words stay, and the note's text shows its
+    // file's words again.
+    open(&mut shell, wren);
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Wren's own.");
+    shell.press("ctrl-s");
+    let wren_file = std::fs::read_to_string(&wren_path).unwrap();
+    open(&mut shell, iselle);
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Typed once.");
+    shell.press("ctrl-z");
+    assert!(
+        draft(&mut shell, iselle).is_some_and(|words| !words.contains("Typed once.")),
+        "6: Ctrl+Z takes typing back"
+    );
+    shell.press("ctrl-y");
+    shell.click("Add to Log");
+    shell.type_text("Rode north.");
+    shell.press("enter");
+    let logged = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        logged.contains("Typed once.") && logged.contains("Rode north."),
+        "5: the Log line and the typed words in one write: {logged}"
+    );
+    shell.click("Text");
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        logged,
+        "6: Ctrl+Z does not take back the Log line"
+    );
+    shell.click("Undo add Log line");
+    let undone = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        !undone.contains("Rode north.") && undone.contains("Typed once."),
+        "6: the Log line's Undo keeps the typed words: {undone}"
+    );
+    assert!(
+        draft(&mut shell, iselle).is_some_and(|words| !words.contains("Rode north.")),
+        "6: the text shows its file's words again"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&wren_path).unwrap(),
+        wren_file,
+        "6: an unrelated note's words stay"
+    );
+    // 11. The edit form edits the values only: no Text field of its own, and its Save leaves
+    // the text's bytes.
+    shell.click("Edit Iselle");
+    assert_eq!(
+        crate::gui::kit::probe::find_all("Text").len(),
+        1,
+        "11: one Text, the note's"
+    );
+    shell.capture("world-text__02-edit-form-values-only__1200x800");
+    shell.click("Status");
+    shell.type_text("home");
+    shell.click("Save changes");
+    let form_saved = std::fs::read_to_string(&path).unwrap();
+    assert!(form_saved.contains("home"), "11: the form saves the value");
+    assert_eq!(
+        crate::world::edit::split_text(&form_saved, "Iselle").map(|(_, text)| text),
+        crate::world::edit::split_text(&undone, "Iselle").map(|(_, text)| text),
+        "11: the form's Save leaves the text"
+    );
+    // 13. Sections in written spacing beside the drawn reader of the same words (a plain note,
+    // which keeps today's reader), and a Splat data call-out as one muted line.
+    let body = "The ferry keeper at Ashford.\n\n## History\n\nCame upriver ten years ago.\n\n## Wants\n\nA new rope for the ferry.\n\n> [!note]- Splat data\n> - ferry: 2 silver\n> - rope: 40 ft\n";
+    let keeper = flat_entry(
+        &mut shell,
+        "NPCs/Ferry Keeper.md",
+        "Ferry Keeper",
+        "splat_type: npc",
+        body,
+    );
+    std::fs::write(
+        root(&mut shell).join("Ferry notes.md"),
+        format!("# Ferry notes\n\n{body}"),
+    )
+    .unwrap();
+    reload(&mut shell, Some(keeper));
+    open(&mut shell, keeper);
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("\u{22ef} Splat data")),
+        "13: the call-out is one muted line"
+    );
+    shell.capture("world-text__03-sections-written__1200x800");
+    click_starting(&mut shell, "Ferry notes");
+    shell.capture("world-text__04-sections-in-a-plain-note__1200x800");
 }
 
 /// A note that cannot be read: the header's count opens its repair, which saves the fixed text
@@ -1059,6 +1339,59 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         shell.read(|root| root.app.world_page.reader.form_shown_elsewhere),
         None,
         "Lookup is closed: its form is not drawn"
+    );
+    // 7. The note open in World and in Lookup is one text with two editors: words typed in
+    // Lookup show in World's at once, and Ctrl+Z in World does not take them back (each place
+    // keeps its own text history; a write from the other place ends it).
+    shell.update(|root, _, _| root.app.world_page.press_note(faction));
+    look_up(&mut shell, "Garrow Watch");
+    let editors = |shell: &mut Shell| {
+        shell.settle();
+        let mut found = crate::gui::kit::probe::find_all("Text");
+        found.sort_by(|a, b| a.left().partial_cmp(&b.left()).unwrap());
+        assert_eq!(found.len(), 2, "7: World's text and Lookup's");
+        (found[0], found[1])
+    };
+    let (_, lookup_text) = editors(&mut shell);
+    shell.click_at(lookup_text.center());
+    shell.press("ctrl-end");
+    shell.type_text(" Holds the bridge.");
+    let words = move |shell: &mut Shell| {
+        shell.read(move |root| root.app.lookup.reader.texts().words(campaign.id, faction))
+    };
+    assert!(
+        words(&mut shell).is_some_and(|words| words.ends_with(" Holds the bridge.")),
+        "7: one draft"
+    );
+    // 8. Escape in Lookup's text leaves the text, and Lookup stays open.
+    shell.press("escape");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "8: Lookup stays open"
+    );
+    assert!(
+        shell.update(|root, window, cx| root.pages.lookup.jump.writing(window, cx).is_none()),
+        "8: Escape leaves the text"
+    );
+    let world_words = shell.update(|root, window, cx| {
+        root.pages
+            .world
+            .jump
+            .editor(campaign.id, faction, window, cx)
+            .read(cx)
+            .words
+            .to_string()
+    });
+    assert!(
+        world_words.ends_with(" Holds the bridge."),
+        "7: World's editor shows Lookup's words: {world_words:?}"
+    );
+    let (world_text, _) = editors(&mut shell);
+    shell.click_at(world_text.center());
+    shell.press("ctrl-z");
+    assert!(
+        words(&mut shell).is_some_and(|words| words.ends_with(" Holds the bridge.")),
+        "7: Ctrl+Z in World does not take back Lookup's typing"
     );
 }
 

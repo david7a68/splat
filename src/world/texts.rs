@@ -33,6 +33,24 @@ const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 pub const CHOOSE_FIRST: &str =
     "The note changed on disk. Choose between your text and the file first.";
 
+/// The blocks of a world entry's text that Splat manages (`NoteEditor::managed`): the Splat data
+/// call-out and a Splat comment, each drawn as one muted line with its name.
+pub fn managed_block(block: &str) -> Option<String> {
+    if block.trim_start().starts_with("> [!note]- Splat data") {
+        return Some("Splat data".to_owned());
+    }
+    let tag = block.trim_start().strip_prefix("<!-- splat:")?;
+    let tag: String = tag
+        .chars()
+        .take_while(|letter| letter.is_alphanumeric() || *letter == '_' || *letter == '-')
+        .collect();
+    Some(if tag.is_empty() {
+        "Splat data".to_owned()
+    } else {
+        format!("Splat {}", tag.replace(['_', '-'], " "))
+    })
+}
+
 /// A world entry's file: its properties and its title line are the head (`edit::split_text`),
 /// and its `splat_id` is its identity.
 #[derive(Clone, Debug)]
@@ -416,6 +434,11 @@ impl Texts {
             if text.draft.due_at(now) {
                 text.save();
             }
+            // No editor drew it in the last frame: the DM left the note (another note, another
+            // page, Lookup closed, another campaign). Its words are saved now, not later.
+            if !text.shown && text.draft.autosaves() {
+                text.save();
+            }
             if check && text.shown {
                 text.draft.follow_disk();
                 text.changed();
@@ -435,8 +458,9 @@ impl Texts {
         reload
     }
 
-    /// Whether the timer has words to save soon (the frame logic asks for a frame then).
-    pub fn waiting(&self) -> bool {
+    /// Whether the timer has words to save soon, or a shown text looks at its file (the frame
+    /// logic asks for a frame then).
+    pub fn timer_busy(&self) -> bool {
         self.0
             .borrow()
             .texts
@@ -538,17 +562,6 @@ impl Texts {
             .any(|text| text.draft.unsaved())
     }
 
-    /// `Discard draft` of a text whose note is gone or cannot be read: the words leave the
-    /// store and come back to the caller, which keeps them for `Undo discard`.
-    pub fn discard(&self, campaign: Uuid, id: Uuid) -> Option<String> {
-        let mut store = self.0.borrow_mut();
-        let at = store
-            .texts
-            .iter()
-            .position(|text| text.campaign == campaign && text.id == id)?;
-        Some(store.texts.remove(at).draft.body.as_str().to_owned())
-    }
-
     /// The one World write to a note's file (see the module). `patch` gets the whole text Splat
     /// holds for the note (the file, with any unsaved words of its draft) and returns it whole,
     /// or why it refuses. With a draft, the change and the unsaved words reach the file in one
@@ -577,6 +590,9 @@ impl Texts {
     /// any unsaved words) or the file's.
     pub fn whole(&self, campaign: &Campaign, relative: &str) -> Result<String, String> {
         if let Some(text) = self.0.borrow_mut().at_path(campaign.id, relative) {
+            // An edit made elsewhere a moment ago is in it, when the draft has nothing to lose.
+            text.draft.follow_disk();
+            text.changed();
             return Ok(text.draft.text());
         }
         super::file_fault::read_note(&campaign.path, relative)

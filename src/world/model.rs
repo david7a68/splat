@@ -1164,7 +1164,7 @@ impl Reader {
             FooterAct::LostCopy(id) => self
                 .edits
                 .get(id)
-                .map(|draft| Effect::Copy(draft.now_text().to_owned())),
+                .map(|draft| Effect::Copy(draft.typed().to_owned())),
             FooterAct::OpenEditor(path) => Some(Effect::Open(obsidian_url(path))),
             _ => None,
         };

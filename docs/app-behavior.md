@@ -89,6 +89,13 @@ This reference describes how Splat behaves across pages. The
   **Replace…** offers a creature search with CR, HP and AC. **Replace all** starts
   on for rows that use the same missing entry. Replacement keeps row names and
   starting values and offers Undo.
+- A typed World entry's text is written where it is read, in World and in
+  Lookup, as the session note's Write is: line for line, the block with the
+  caret as Markdown. Splat saves it 2 seconds after the DM stops, at Ctrl+S, on
+  `Edit in Obsidian` and when the DM leaves the note. Every World change to the
+  note's file (a value, a Log line, a tick, a rename, the edit form's Save, an
+  Undo) writes the unsaved words with it, in one write. The edit form edits the
+  values only.
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.

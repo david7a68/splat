@@ -338,10 +338,14 @@ impl RenderOnce for NoteEditor {
                 (&state, &probe, &scroll),
             )
         };
+        // In the caller's page (`scroll_in`) the note is part of the page: no box, no fill, its
+        // words at the page's text edge, and no room below its last block.
+        let in_page = self.scroll.is_some() && !self.fill;
         // The room below the last block: a press puts the caret at the note's end.
         let below = {
             let state = state.clone();
-            div().flex_1().min_h(Type::Prose.line()).on_mouse_down(
+            let room = if in_page { px(0.0) } else { Type::Prose.line() };
+            div().flex_1().min_h(room).on_mouse_down(
                 gpui::MouseButton::Left,
                 move |event, window, cx| {
                     state.update(cx, |state, cx| {
@@ -350,9 +354,14 @@ impl RenderOnce for NoteEditor {
                 },
             )
         };
-        // At least as tall as the column was last laid out, so the room below the last block
-        // takes a press.
-        let room = scroll.bounds().size.height;
+        // Filling its column, at least as tall as the column was last laid out, so the room
+        // below the last block takes a press. In the caller's column (`scroll_in`) the column
+        // holds more than the note: the note is as tall as its words and one line below them.
+        let room = if self.fill {
+            scroll.bounds().size.height
+        } else {
+            px(0.0)
+        };
         let column = div()
             .min_h(room)
             .flex()
@@ -429,14 +438,18 @@ impl RenderOnce for NoteEditor {
         };
         // The frame is a Tab stop at rest; once open, Tab goes to the text area and the drawn
         // links in their order, not back through the frame.
-        let mut frame = field::frame(focused, Type::Prose.line())
-            .key_context("NoteEditor")
-            .track_focus(&focus.clone().tab_stop(at_rest))
-            .items_start()
-            .w_full()
-            .ty(Type::Prose)
-            .text_color(colors().text)
-            .child(column);
+        let mut frame = if in_page {
+            page_frame(focused)
+        } else {
+            field::frame(focused, Type::Prose.line())
+        }
+        .key_context("NoteEditor")
+        .track_focus(&focus.clone().tab_stop(at_rest))
+        .items_start()
+        .w_full()
+        .ty(Type::Prose)
+        .text_color(colors().text)
+        .child(column);
         if self.fill {
             frame = frame.h_full();
         }
@@ -451,6 +464,30 @@ impl RenderOnce for NoteEditor {
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
     }
+}
+
+/// The frame of a note that is part of the caller's page: nothing at rest, so its words keep the
+/// page's text edge; with the keyboard, a focus ring around the words that takes no room.
+fn page_frame(focused: bool) -> Div {
+    use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, XS};
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .min_h(Type::Prose.line())
+        .when(focused, |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top(-XS)
+                    .bottom(-XS)
+                    .left(-XS)
+                    .right(-XS)
+                    .rounded(RADIUS_CONTROL)
+                    .border(FOCUS_WIDTH)
+                    .border_color(colors().focus),
+            )
+        })
 }
 
 /// The note drawn as one document: the Reader in written spacing, the seat's text area in the
