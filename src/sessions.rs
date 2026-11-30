@@ -3107,7 +3107,11 @@ mod tests {
         // `SAVE_WITHIN` after the first edit not saved, well within the minute.
         let first = draft.first_edit.unwrap();
         let mut now = first;
-        while !draft.due_at(now) {
+        // A minute of typing at most: a draft never due fails here, and does not hang.
+        for _ in 0..60 {
+            if draft.due_at(now) {
+                break;
+            }
             now += std::time::Duration::from_secs(1);
             draft.last_edit = Some(now);
         }
