@@ -1071,6 +1071,41 @@ fn note_typing_saves_at_ctrl_s() {
         before_letter,
         "one Ctrl+Z takes back the letter and its break"
     );
+    // A word typed without a pause: the break and the whole word are one Undo step, and
+    // Ctrl+Y gives both back.
+    let step = |shell: &mut Shell| {
+        shell.update(|root, _, cx| {
+            root.app.sessions.after_a_step_back_to_note(false);
+            cx.notify();
+        });
+    };
+    step(&mut shell);
+    shell.type_then_press_unsettled("Pine", "ctrl-s");
+    let pine = note_words(&mut shell);
+    assert!(pine.contains("Wolves at the ford.\n\nPine"), "{pine:?}");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter,
+        "one Ctrl+Z takes back a word and its break"
+    );
+    shell.press("ctrl-y");
+    assert_eq!(
+        note_words(&mut shell),
+        pine,
+        "Ctrl+Y gives back the word with its break"
+    );
+    shell.press("ctrl-z");
+    // Enter as the first key is its own line break: nothing goes before it.
+    step(&mut shell);
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        before_letter.replace("Wolves at the ford.", "Wolves at the ford.\n"),
+        "Enter after a step adds one line"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), before_letter);
     shell.press("ctrl-z");
     assert_eq!(
         note_words(&mut shell),
@@ -1277,6 +1312,25 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     shell.type_text("Finch");
     shell.press("ctrl-s");
     shell.click("Next turn");
+    // A press at the end of another line ends the pending break, as an arrow does: the letter
+    // goes where the caret is drawn.
+    let at = note_words(&mut shell).find("Ferry.").unwrap() + "Ferry.".len();
+    let point = shell.update(|root, _, cx| {
+        super::note::handle(root, true)
+            .unwrap()
+            .drawn_stops(cx)
+            .into_iter()
+            .find(|(byte, ..)| *byte == at)
+            .map(|(_, x, y, _)| gpui::point(x, y + px(5.)))
+            .unwrap()
+    });
+    shell.click_at(point);
+    shell.type_text("X");
+    assert!(
+        note_words(&mut shell).contains("Ferry.X"),
+        "a press ends the pending break: {:?}",
+        note_words(&mut shell)
+    );
     let new = "## What happened";
     load_note(&mut shell, new);
     let note = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
@@ -2694,6 +2748,38 @@ fn slash_menu_in_the_note() {
             );
             cx.notify();
         });
+    }
+    // After a step of the run, `/` as the first key at the end of a line of words: the page puts
+    // its blank line before it, the menu opens under the slash, and one Ctrl+Z takes back the
+    // slash with its break.
+    {
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.type_text("Ferns.");
+        let before = note_words(&mut shell);
+        shell.update(|root, _, cx| {
+            root.app.sessions.after_a_step_back_to_note(false);
+            cx.notify();
+        });
+        shell.type_text("/");
+        assert!(note_words(&mut shell).ends_with("Ferns.\n\n/"));
+        let slash = shell
+            .update(|root, _, cx| {
+                let words = root.app.sessions.gv_note_words(false).unwrap_or_default();
+                super::note::bounds_at(root, false, words.rfind('/').unwrap(), cx)
+            })
+            .expect("the / was drawn");
+        let menu = shell.bounds("Generate NPC");
+        assert!(
+            menu.is_some_and(|menu| menu.top() >= slash.bottom()),
+            "a slash as the first key after a step opens its menu under it"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            note_words(&mut shell),
+            before,
+            "one Ctrl+Z takes back the slash with its break"
+        );
     }
 }
 

@@ -1233,16 +1233,19 @@ pub struct ReadView {
     pub after: Vec<ReadPart>,
 }
 
-/// A DM's typed edit as the first words after a step of the run: typed at the end of a line of
-/// words, the edit puts a paragraph break before them, its caret after them. `None` when it
-/// is not typed there (it is recorded as typed).
+/// The rule of the first key after a step of the run: after a step of the run, the DM's next
+/// words in that note start a paragraph of their own. When the first key typed is at the end of
+/// a line that has words, the page puts a blank line before it. That break is part of the DM's
+/// typing: it is in the same Undo step as the words typed with it (`Joining::NewThought`), and
+/// Undo removes it with them. A key that is itself a line break needs none. `None`: the edit is
+/// recorded as typed.
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     let Edit::Replace {
         range,
         text,
         before,
         after,
-        joining,
+        joining: _,
     } = edit
     else {
         return None;
@@ -1250,6 +1253,7 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     let at = range.start;
     let ends_words = range.is_empty()
         && !text.is_empty()
+        && !text.starts_with('\n')
         && words.is_char_boundary(at)
         && !words[..at].is_empty()
         && !words[..at].ends_with('\n')
@@ -1261,7 +1265,7 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
         text: format!("\n\n{text}"),
         before: *before,
         after: brk.kept(*after),
-        joining: *joining,
+        joining: splat_content_ui::note_editor::history::Joining::NewThought,
     })
 }
 
@@ -1292,10 +1296,18 @@ impl Sessions {
     pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
         let draft = self.draft.as_mut()?;
         let now = draft.body.revision();
-        let step = self
-            .break_before_words
-            .take()
-            .is_some_and(|step| Some(step.0) == self.selected && step.1 == now && base == now);
+        // The DM moved the caret since the last edit (a key or a press: the editor's one fact,
+        // `Joining::AfterMove`): no new thought waits there.
+        let moved = matches!(
+            edit,
+            Edit::Replace {
+                joining: splat_content_ui::note_editor::history::Joining::AfterMove,
+                ..
+            }
+        );
+        let step = self.break_before_words.take().is_some_and(|step| {
+            !moved && Some(step.0) == self.selected && step.1 == now && base == now
+        });
         let applied = match step
             .then(|| new_thought(draft.body.as_str(), &edit))
             .flatten()
@@ -1488,12 +1500,6 @@ impl Sessions {
             }
         }
         Some(true)
-    }
-
-    /// A correction key in the note (Backspace, Delete, an arrow, Home, End): the DM goes on with
-    /// the same line, so no new paragraph waits.
-    pub fn gv_correcting(&mut self) {
-        self.break_before_words = None;
     }
 
     /// Words typed while no control had the keyboard, beside the Notes panel: they belong in

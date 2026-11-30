@@ -148,6 +148,10 @@ pub enum Joining {
     AfterMove,
     /// A task box pressed: one byte, a step of its own, and the selection stays.
     Task,
+    /// The first key after a step of the run, with the paragraph break the page put before it
+    /// (`sessions` `new_thought`): a typing group of its own, as after a move, that the next
+    /// letters join, as if the DM had typed that key alone.
+    NewThought,
 }
 
 /// The DM's edit from a view, in bytes of the whole note: an operation with its meaning, so the
@@ -545,11 +549,17 @@ impl Versions {
                 }
             }
             joining => {
-                if joining == Joining::AfterMove {
+                if matches!(joining, Joining::AfterMove | Joining::NewThought) {
                     self.history.close();
                 }
+                // The break the page put before a new thought is no line the DM typed: the
+                // group stays open for the letters after it.
+                let typed = match joining {
+                    Joining::NewThought => new.strip_prefix("\n\n").unwrap_or(&new),
+                    _ => &new,
+                };
                 Step {
-                    open: open_of(&old, &new),
+                    open: open_of(&old, typed),
                     at: range.start,
                     old,
                     new,

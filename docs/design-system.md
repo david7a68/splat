@@ -411,6 +411,11 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   the app's words out. A change that the field's owner did not make (a reload of an outside edit) ends
   that history. The session note is the exception: its draft keeps one history for the note, and the
   app's own write is a step of it (see [Notes panel](#notes-panel)).
+- After a step of the run, the DM's next words in that note start a paragraph of their own: when the
+  first key typed is at the end of a line that has words, the page puts a blank line before it. That break
+  is part of the DM's typing: it is in the same Undo step as the words typed with it, and Undo removes it
+  with them. A key that is itself a line break needs none; a caret the DM moves (a key or a press), a load,
+  any other write or another session ends the pending break; a `/` typed as that first key opens its menu.
 - The search field: while it holds text, a quiet `Clear` shows inside the field's right end. `Clear`
   empties it and gives it the focus back. Its frame is exactly the width given, and `Clear`'s place is
   kept inside the frame from the first frame. So nothing moves or narrows while the DM types or deletes,

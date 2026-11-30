@@ -79,33 +79,17 @@ pub(super) fn has_keyboard(root: &SplatRoot, in_panel: bool, window: &Window, cx
         && root.focus.contains_focused(window, cx)
 }
 
-/// The note's keys that are not the `/` menu's (`slash::init`'s interceptor):
-/// - a correction key in the note means the DM goes on with the same line, so no new paragraph
-///   waits (`gv_new_thought`);
-/// - beside the Notes panel, words typed or pasted while no control has the keyboard belong in
-///   the note: a stray click leaves the keyboard on nothing while the DM's eyes are on the table.
+/// The note's keys that are not the `/` menu's (`slash::init`'s interceptor): beside the Notes
+/// panel, words typed or pasted while no control has the keyboard belong in the note: a stray
+/// click leaves the keyboard on nothing while the DM's eyes are on the table. (A caret the DM
+/// moves, by a key or a press, ends a pending new thought through the edit's own `joining`,
+/// `gv_note_edit`.)
 pub(super) fn keys(
     root: &mut SplatRoot,
     keystroke: &gpui::Keystroke,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    const CORRECTING: [&str; 8] = [
-        "backspace",
-        "delete",
-        "left",
-        "right",
-        "up",
-        "down",
-        "home",
-        "end",
-    ];
-    if CORRECTING.contains(&keystroke.key.as_str())
-        && (has_keyboard(root, false, window, cx) || has_keyboard(root, true, window, cx))
-    {
-        root.app.sessions.gv_correcting();
-        return;
-    }
     let panel_drawn = root.app.sessions.notes_open && root.app.page != crate::Page::Sessions;
     let on_nothing = window
         .focused(cx)
@@ -206,10 +190,19 @@ fn edited(
     let typed = edit.clone();
     let applied = root.app.sessions.gv_note_edit(base, edit);
     let now = snapshot(root)?;
-    if applied.is_some_and(|applied| !applied.carried && applied.revision == now.revision) {
-        super::slash::follow(root, in_panel, &typed, &now);
-    } else {
-        root.pages.sessions.note.slash = None;
+    // The menu follows what the draft accepted: the DM's typed words, and the caret the edit
+    // left, or the one the draft's write states when it carried or changed the edit.
+    let caret = applied
+        .filter(|applied| applied.revision == now.revision)
+        .and_then(|applied| match applied.carried {
+            true => now.log.last().and_then(|logged| logged.selection),
+            false => typed.after(),
+        });
+    match caret {
+        Some(caret) => {
+            super::slash::follow(root, in_panel, typed.typed(), caret.head.get(), &now);
+        }
+        None => root.pages.sessions.note.slash = None,
     }
     cx.notify();
     Some(kit::EditAnswer { applied, now })

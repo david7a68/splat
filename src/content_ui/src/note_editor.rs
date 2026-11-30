@@ -990,7 +990,11 @@ impl NoteModel {
         } else {
             self.revision.0 += 1;
         }
-        self.since = Since::Move;
+        // A selection the draft's write states (this view's carried or changed edit, Undo, an
+        // own write) is no move of the DM's: a typing group goes on when the history lets it.
+        if !stated {
+            self.since = Since::Move;
+        }
         let after = after.unwrap_or_default();
         let after = match follow {
             Follow::Whole if !same => {
