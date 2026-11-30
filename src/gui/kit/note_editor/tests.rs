@@ -2881,6 +2881,15 @@ fn undo_goes_back_across_blocks() {
             words,
             "{which:?}: the letters typed before are a step of their own"
         );
+        // A5: Shift+Enter is a plain line break, in a list too.
+        pair.reset(&mut shell, which, typed, at(typed.len()), false);
+        shell.press("shift-enter");
+        let broken = format!("{typed}\n");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (broken.clone(), at(broken.len()), false),
+            "{which:?}: Shift+Enter is a plain line break"
+        );
         let count = words.find("Count").unwrap();
         pair.reset(&mut shell, which, words, count..count + 5, true);
         shell.press("ctrl-b");

@@ -236,11 +236,15 @@ proptest! {
             prop_assert!(once.is_char_boundary(after.head.get()));
             let (twice, again) = apply(key, &once, after.range(), after.reversed())
                 .expect("the second press acts where the first did");
-            prop_assert_eq!(&twice, &source);
+            prop_assert_eq!(&twice, &source, "twice gives back the words");
             if once.len() > source.len() {
                 let back = again.after().expect("a replace states its selection");
-                prop_assert_eq!(back.range(), selection.clone());
-                prop_assert_eq!(back.reversed(), reversed && !selection.is_empty());
+                prop_assert_eq!(back.range(), selection.clone(), "twice gives back the selection");
+                prop_assert_eq!(
+                    back.reversed(),
+                    reversed && !selection.is_empty(),
+                    "twice gives back the selection's direction"
+                );
             }
         }
     }
@@ -256,23 +260,23 @@ proptest! {
             let Edit::Replace { range, text, .. } = edit else { unreachable!() };
             let (start, end) = (line_start(&source, at), line_end(&source, at));
             prop_assert!(start <= range.start && range.end <= end, "inside the caret's line");
-            prop_assert_eq!(&after[..range.start], &source[..range.start]);
-            prop_assert_eq!(&after[range.start + text.len()..], &source[range.end..]);
+            prop_assert_eq!(&after[..range.start], &source[..range.start], "no byte before the line changes");
+            prop_assert_eq!(&after[range.start + text.len()..], &source[range.end..], "no byte after the line changes");
             if let Some(new) = text.strip_prefix('\n') {
-                prop_assert_eq!(range.clone(), at..at);
+                prop_assert_eq!(range.clone(), at..at, "A1 puts in a break at the caret");
                 let blocks = Blocks::of(&after);
                 let next = at + 1;
-                prop_assert_eq!(marks_at(&after, &blocks, next).end, new.len());
+                prop_assert_eq!(marks_at(&after, &blocks, next).end, new.len(), "A1 adds only the new line's marks");
                 let old = Blocks::of(&source);
                 let item = |blocks: &Blocks, line: usize| {
                     let segment = blocks.segment(line);
                     segment.kind == BlockKind::Item && segment.text.start == line
                 };
-                prop_assert_eq!(item(&blocks, next), item(&old, start));
+                prop_assert_eq!(item(&blocks, next), item(&old, start), "the new line is an item where the line is");
             } else {
-                prop_assert_eq!(range.clone(), start..end);
+                prop_assert_eq!(range.clone(), start..end, "A2 rewrites the caret's line");
                 let blocks = Blocks::of(&after);
-                prop_assert_eq!(marks_at(&after, &blocks, start).end, text.len());
+                prop_assert_eq!(marks_at(&after, &blocks, start).end, text.len(), "A2 leaves only marks");
             }
         }
     }
