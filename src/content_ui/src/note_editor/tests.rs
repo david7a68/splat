@@ -583,26 +583,32 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert_eq!(doc.steps().1, 0, "a new edit ends Redo");
     assert!(!doc.redo());
     // A Markdown key (`markdown_keys`) is a step of its own: it joins no typing before it, no
-    // typing after it joins it, and its Undo gives back the words and the selection.
+    // edit after it joins it, and its Undo gives back the words and the selection. The second
+    // Ctrl+B takes the empty pair away, a delete that a Backspace next to it could join.
     let before_key = (doc.model.source().to_owned(), doc.model.selection());
     let steps = doc.steps().0;
-    let edit = doc
-        .model
-        .markdown_key(markdown_keys::MarkdownKey::Strong)
-        .expect("a pair at the caret");
-    doc.hand(Taken::Edited(edit));
+    let mut strong = |doc: &mut Doc| {
+        let edit = doc
+            .model
+            .markdown_key(markdown_keys::MarkdownKey::Strong)
+            .expect("the key acts at the caret");
+        doc.hand(Taken::Edited(edit));
+    };
+    strong(&mut doc);
     assert_eq!(
         doc.steps().0,
         steps + 1,
         "a Markdown key after typing is a step of its own"
     );
-    type_at(&mut doc, "i");
+    strong(&mut doc);
+    assert_eq!(doc.model.source(), before_key.0, "the empty pair went");
+    backspace(&mut doc);
     assert_eq!(
         doc.steps().0,
-        steps + 2,
-        "typing after a Markdown key is a step of its own"
+        steps + 3,
+        "a delete after a Markdown key is a step of its own"
     );
-    assert!(doc.undo() && doc.undo());
+    assert!(doc.undo() && doc.undo() && doc.undo());
     assert_eq!(
         (doc.model.source().to_owned(), doc.model.selection()),
         before_key,

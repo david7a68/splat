@@ -177,6 +177,12 @@ fn strong_and_emphasis_toggle_around_the_words() {
         // Nothing to wrap: blanks only, or marks only.
         (Strong, "a« »b", None),
         (Strong, "«**»", None),
+        (Strong, "a «** b»", None),
+        (Strong, "**«- **»", None),
+        // A lone star under words is words to the parse, not a list marker.
+        (Emphasis, "Ünï \n*‸**", Some("Ünï \n‸*")),
+        (Emphasis, "‸*", Some("*‸**")),
+        (Emphasis, "Ünï \n‸*", Some("Ünï \n*‸**")),
         // B5: more than one block, code, a table, HTML, a comment.
         (Strong, "«a\n\nb»", None),
         (Strong, "- «a\n- b»", None),
@@ -186,9 +192,17 @@ fn strong_and_emphasis_toggle_around_the_words() {
         (Strong, "<div>\n«x»\n</div>", None),
         (Strong, "<!-- «x» -->", None),
         (Strong, "a <!-- «x» --> b", None),
+        // The parse would read the pair as part of the comment.
+        (Emphasis, "- <!-- x -->‸", None),
+        // An unclosed fence runs to the note's end: the pair would be code.
+        (Strong, "```\ncode\n‸", None),
         (Strong, "---‸", None),
         // An empty pair alone on its line is a rule to the parse; its key still takes it.
         (Strong, "**‸**", Some("‸")),
+        (Emphasis, "*‸**", Some("‸*")),
+        (Emphasis, "**‸**", Some("***‸***")),
+        (Strong, "* ‸", Some("* **‸**")),
+        (Emphasis, "*** ‸", None),
     ];
     for (key, before, after) in table {
         assert_eq!(
@@ -215,14 +229,36 @@ fn apply(
     Some((after, edit))
 }
 
+/// Short words full of `*` runs, blanks, line breaks and block marks: where the two mark keys
+/// meet each other's marks.
+fn starry() -> impl Strategy<Value = String> {
+    const TOKENS: &[&str] = &[
+        "word",
+        "Ünï",
+        " ",
+        "*",
+        "**",
+        "***",
+        "\n",
+        "\n\n",
+        "- ",
+        "> ",
+        "# ",
+        "`c`",
+        "<!-- x -->",
+    ];
+    prop::collection::vec(0..TOKENS.len(), 0..16)
+        .prop_map(|picks| picks.into_iter().map(|pick| TOKENS[pick]).collect())
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(ProptestConfig::with_cases(4096))]
 
     /// B3: Ctrl+B or Ctrl+I twice gives back the exact words; and the exact selection when the
     /// first press put the marks in.
     #[test]
     fn a_mark_key_twice_gives_back_the_words(
-        source in note(),
+        source in prop_oneof![note(), starry()],
         picks in (any::<usize>(), any::<usize>()),
         reversed in any::<bool>(),
         strong in any::<bool>(),
@@ -266,17 +302,22 @@ proptest! {
                 prop_assert_eq!(range.clone(), at..at, "A1 puts in a break at the caret");
                 let blocks = Blocks::of(&after);
                 let next = at + 1;
-                prop_assert_eq!(marks_at(&after, &blocks, next).end, new.len(), "A1 adds only the new line's marks");
                 let old = Blocks::of(&source);
+                // With no words before the caret, the line left above is an empty item, which
+                // Markdown reads as words under a paragraph (a known limit): the parse claims
+                // hold with words before the caret.
+                if at > start + enter_marks_at(&source, &old, start).end {
+                    prop_assert_eq!(enter_marks_at(&after, &blocks, next).end, new.len(), "A1 adds only the new line's marks");
                 let item = |blocks: &Blocks, line: usize| {
                     let segment = blocks.segment(line);
                     segment.kind == BlockKind::Item && segment.text.start == line
                 };
                 prop_assert_eq!(item(&blocks, next), item(&old, start), "the new line is an item where the line is");
+                }
             } else {
                 prop_assert_eq!(range.clone(), start..end, "A2 rewrites the caret's line");
                 let blocks = Blocks::of(&after);
-                prop_assert_eq!(marks_at(&after, &blocks, start).end, text.len(), "A2 leaves only marks");
+                prop_assert_eq!(enter_marks_at(&after, &blocks, start).end, text.len(), "A2 leaves only marks");
             }
         }
     }

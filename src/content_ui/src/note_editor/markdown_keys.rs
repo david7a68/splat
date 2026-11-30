@@ -219,20 +219,24 @@ fn list(line: &str, from: usize) -> Option<List> {
 }
 
 /// The marks of the line that starts at `start`, read as the parse reads them: a list marker
-/// counts on a list item's first line, and on a line with no words after its marks (an empty
-/// item right under words is a heading's underline to the parse, yet it is the item the DM is
-/// making, as when Tab has just indented it).
+/// counts only on a list item's first line.
 fn marks_at(words: &str, blocks: &Blocks, start: usize) -> Marks {
     let segment = blocks.segment(start);
+    let item = segment.kind == BlockKind::Item && segment.text.start == start;
+    marks(&words[start..line_end(words, start)], item)
+}
+
+/// The marks Enter reads on the line that starts at `start`: as the parse reads them, and a
+/// list marker on a line with no words after its marks too (an empty item right under words is
+/// a heading's underline or words to the parse, yet it is the item the DM is making, as when
+/// Tab has just indented it).
+fn enter_marks_at(words: &str, blocks: &Blocks, start: usize) -> Marks {
     let line = &words[start..line_end(words, start)];
-    if segment.kind == BlockKind::Item && segment.text.start == start {
-        return marks(line, true);
-    }
     let empty = marks(line, true);
     if empty.list.is_some() && line[empty.end..].trim().is_empty() {
         empty
     } else {
-        marks(line, false)
+        marks_at(words, blocks, start)
     }
 }
 
@@ -253,7 +257,7 @@ fn enter(words: &str, blocks: &Blocks, selection: Range<usize>) -> Option<Rewrit
         return None;
     }
     let line = &words[start..end];
-    let marks = marks_at(words, blocks, start);
+    let marks = enter_marks_at(words, blocks, start);
     let (from, to) = (selection.start - start, selection.end - start);
     if marks.end == 0 || from < marks.end {
         return None;
@@ -306,7 +310,7 @@ fn out_one_level(words: &str, blocks: &Blocks, start: usize, line: &str, marks: 
         let above_start = line_start(words, above_end - 1);
         let above = &words[above_start..above_end - 1];
         above_end = above_start;
-        let above_marks = marks_at(words, blocks, above_start);
+        let above_marks = enter_marks_at(words, blocks, above_start);
         let above_depth = above[..above_marks.quote].matches('>').count();
         if above_depth < depth {
             break;
@@ -356,24 +360,75 @@ fn words_start(words: &str, blocks: &Blocks, start: usize) -> usize {
     }
 }
 
-/// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection in one block (`*` runs, see `wrapped`).
+/// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection in one block (`toggle_marks`). The key acts
+/// only where pressing it again gives back the words (`toggle_marks` on its result), so twice is
+/// always the words before. It is refused, too, when its edit would change what a line it
+/// touches is: the marks that start the line, or the kind of block that holds it (a `*` taken
+/// from a line's start can leave a list marker there); with the caret on a line of stars and
+/// blanks alone, before or after, there are no words to keep, and that test is skipped.
 fn toggle(words: &str, blocks: &Blocks, selection: Range<usize>, mark: usize) -> Option<Rewrite> {
-    let segment = blocks.segment(selection.start);
-    // A pair on an empty line (`****`) is a rule to the parse: its key takes it away again.
-    let kinds = match segment.kind {
-        BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item => Some(true),
-        BlockKind::Blank => selection.is_empty().then_some(true),
-        BlockKind::Rule => selection.is_empty().then_some(false),
-        BlockKind::Table | BlockKind::Code | BlockKind::Html => None,
-    };
-    let Some(insert) = kinds else {
+    let (range, text, after) = toggle_marks(words, blocks, selection.clone(), mark)?;
+    let mut new = words.to_owned();
+    new.replace_range(range.clone(), &text);
+    let new_blocks = Blocks::of(&new);
+    let (back_range, back_text, _) = toggle_marks(&new, &new_blocks, after.clone(), mark)?;
+    let mut back = new.clone();
+    back.replace_range(back_range, &back_text);
+    if back != words {
         return None;
+    }
+    if selection.is_empty() && (on_stars(words, selection.start) || on_stars(&new, after.start)) {
+        return Some((range, text, after));
+    }
+    let lines = |words: &str, blocks: &Blocks, end: usize| {
+        let first = line_start(words, range.start);
+        let mut starts = vec![first];
+        starts.extend(
+            words[first..end]
+                .match_indices('\n')
+                .map(|(at, _)| first + at + 1),
+        );
+        starts
+            .into_iter()
+            .map(|start| {
+                let marks = &words[start..words_start(words, blocks, start)];
+                (marks.to_owned(), blocks.segment(start).kind)
+            })
+            .collect::<Vec<_>>()
     };
-    if selection.end > segment.text.end || blocks.verbatim(&selection) {
+    let before = lines(words, blocks, range.end);
+    let now = lines(&new, &new_blocks, range.start + text.len());
+    (before == now).then_some((range, text, after))
+}
+
+/// Whether the caret at `at` is on a line of stars alone (after its quote marks), touching them.
+fn on_stars(words: &str, at: usize) -> bool {
+    star_line(words, at) && (words[..at].ends_with('*') || words[at..].starts_with('*'))
+}
+
+/// The marks' edit for `toggle` (`*` runs, see `wrapped`).
+fn toggle_marks(
+    words: &str,
+    blocks: &Blocks,
+    selection: Range<usize>,
+    mark: usize,
+) -> Option<Rewrite> {
+    let segment = blocks.segment(selection.start);
+    // A line of stars alone is a rule or an empty item to the parse, and the keys' own pairs
+    // make such lines (`****` on an empty line): with the caret on those stars, the key acts on
+    // them as anywhere.
+    let stars = selection.is_empty() && on_stars(words, selection.start);
+    let allowed = match segment.kind {
+        BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item => true,
+        BlockKind::Blank => selection.is_empty(),
+        BlockKind::Rule => stars,
+        BlockKind::Table | BlockKind::Code | BlockKind::Html => false,
+    };
+    if !allowed || selection.end > segment.text.end || blocks.verbatim(&selection) {
         return None;
     }
     if selection.is_empty() {
-        return pair(words, blocks, selection.start, mark, insert);
+        return pair(words, blocks, selection.start, mark, stars);
     }
     // The words the marks go around: no blanks at their ends, and no line's marks.
     let (mut from, mut to) = (selection.start, selection.end);
@@ -421,12 +476,17 @@ fn toggle(words: &str, blocks: &Blocks, selection: Range<usize>, mark: usize) ->
     while star(outer_end) {
         outer_end += 1;
     }
-    if inner_start >= inner_end {
+    // Marks next to a blank are no emphasis to Markdown: words inside the runs that start or
+    // end with one get no marks, and lose none.
+    let inner = &words[inner_start..inner_end];
+    if inner.is_empty()
+        || inner.starts_with(char::is_whitespace)
+        || inner.ends_with(char::is_whitespace)
+    {
         return None;
     }
     let run = (inner_start - outer_start).min(outer_end - inner_end);
     let (a, b) = (inner_start, inner_end);
-    let inner = &words[a..b];
     let ends = |map: &dyn Fn(usize) -> usize| map(selection.start)..map(selection.end);
     if wrapped(run, mark) {
         // The marks nearest the words go.
@@ -467,10 +527,18 @@ fn wrapped(run: usize, mark: usize) -> bool {
     run & mark != 0
 }
 
-/// Ctrl+B or Ctrl+I with no selection: a pair of marks with the caret between them (only when
-/// `insert`); with the caret between an empty pair, the pair goes. Not inside a line's marks.
-fn pair(words: &str, blocks: &Blocks, at: usize, mark: usize, insert: bool) -> Option<Rewrite> {
-    if at < words_start(words, blocks, line_start(words, at)) {
+/// Whether the line that holds byte `at` is stars and blanks alone (after its quote marks).
+fn star_line(words: &str, at: usize) -> bool {
+    let line = &words[line_start(words, at)..line_end(words, at)];
+    let rest = &line[marks(line, false).quote..];
+    rest.contains('*') && rest.bytes().all(|b| b == b'*' || blank(b))
+}
+
+/// Ctrl+B or Ctrl+I with no selection: a pair of marks with the caret between them; with the
+/// caret between an empty pair, the pair goes. Not inside a line's marks, except with the caret
+/// on a line of stars alone (`stars`, see `toggle`).
+fn pair(words: &str, blocks: &Blocks, at: usize, mark: usize, stars: bool) -> Option<Rewrite> {
+    if !stars && at < words_start(words, blocks, line_start(words, at)) {
         return None;
     }
     let star = |at: usize| words.as_bytes().get(at) == Some(&b'*');
@@ -486,7 +554,7 @@ fn pair(words: &str, blocks: &Blocks, at: usize, mark: usize, insert: bool) -> O
         Some((at - mark..at + mark, String::new(), caret..caret))
     } else {
         let caret = at + mark;
-        insert.then(|| (at..at, "*".repeat(2 * mark), caret..caret))
+        Some((at..at, "*".repeat(2 * mark), caret..caret))
     }
 }
 

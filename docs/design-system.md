@@ -2935,7 +2935,9 @@ before a following block becomes that block's act's), and nothing the DM typed.
   `***word***`. Blanks at the selection's ends and a line's marks stay outside the marks, and the
   selection stays on its words. With no selection the key puts in a pair, the caret between; between
   an empty pair, it takes the pair away. A selection over more than one block, or in code, a table,
-  HTML or a comment: the key does nothing. Each key is one Undo step, and Undo gives back the words
+  HTML or a comment: the key does nothing. So does a key that the same key could not take back,
+  or that would change what a line is (marks next to a blank, a `*` that would leave a list
+  marker, a pair the parse would read as code or a comment). Each key is one Undo step, and Undo gives back the words
   and the selection from before it. While the input method holds marked text, Enter acts as before.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - A press on a drawn word puts the caret at that character and opens its block; a drag from there selects
