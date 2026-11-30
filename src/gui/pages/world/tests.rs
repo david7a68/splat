@@ -1451,6 +1451,14 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         "faction",
         "",
     );
+    // The note a link in the text goes to (D5, at the end).
+    let ferry = entry(
+        &mut shell,
+        "Factions/Reed Ferry.md",
+        "Reed Ferry",
+        "faction",
+        "",
+    );
     reload(&mut shell, Some(faction));
     let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
     let log_open = |shell: &mut Shell| shell.bounds("Log line for Garrow Watch").is_some();
@@ -1591,7 +1599,9 @@ fn world_log_line_and_the_edit_form_in_lookup() {
     let lines: String = (1..=40)
         .map(|n| format!("\n\nLantern line {n} of the bridge watch."))
         .collect();
-    let added = format!("\n\nThe ferryman waits by the reeds.\n\nGulls circle the mast.{lines}");
+    let added = format!(
+        "\n\nThe ferryman waits by the reeds of [[Reed Ferry]].\n\nGulls circle the mast.{lines}"
+    );
     let (_, lookup_text) = editors(&mut shell);
     shell.click_at(lookup_text.center());
     shell.press("ctrl-end");
@@ -1629,6 +1639,53 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         &long,
         "The ferryman waits",
         "Gulls circle",
+    );
+    // D5: a press on a note link that moves past the slop selects, and the link is not
+    // followed; a press and release on it follows it.
+    let note = editor(&mut shell, false);
+    shell.settle();
+    let column = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.scroll(cx).bounds()
+    });
+    let link = crate::gui::kit::probe::find_all("Reed Ferry")
+        .into_iter()
+        .find(|bounds| column.contains(&bounds.center()))
+        .expect("the drawn link");
+    let gulls = shell
+        .texts()
+        .into_iter()
+        .find(|(drawn, bounds)| drawn.contains("Gulls circle") && column.contains(&bounds.center()))
+        .expect("drawn")
+        .1;
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let to = gpui::point(gulls.left() + px(10.0), gulls.center().y);
+    shell.mouse(Down, link.center(), none);
+    shell.mouse(Move, to, none);
+    shell.mouse(Up, to, none);
+    assert_eq!(
+        shell.read(|root| root.app.world_page.selected()),
+        Some(faction),
+        "D5: a drag from the link did not follow it"
+    );
+    let selected = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.read(cx).selection
+    });
+    assert!(!selected.is_empty(), "D5: it selected: {selected:?}");
+    // The link's block is source while the selection is in it: a caret elsewhere draws it.
+    shell.update(move |_, window, cx| note.set_caret(0, window, cx));
+    shell.settle();
+    let link = crate::gui::kit::probe::find_all("Reed Ferry")
+        .into_iter()
+        .find(|bounds| column.contains(&bounds.center()))
+        .expect("the drawn link");
+    shell.click_at(link.center());
+    assert_eq!(
+        shell.read(|root| root.app.world_page.selected()),
+        Some(ferry),
+        "D5: a press and release follows the link"
     );
 }
 

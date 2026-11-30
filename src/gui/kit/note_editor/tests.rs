@@ -1197,6 +1197,41 @@ fn drags(shell: &mut Shell) {
     let released = offset(shell);
     shell.wait(std::time::Duration::from_millis(300));
     assert_eq!(offset(shell), released, "D4: the release stops the scroll");
+    // D1 through a block the caller manages (World's Splat data): it opens whole.
+    MANAGED.with(|kept| kept.set(Some(managed)));
+    let words = "Before the data.\n\n> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14\n\nAfter the data.\n\nLast line.\n";
+    let pair = show(shell, words);
+    pair.reset(shell, Which::Note, words, words.len()..words.len(), false);
+    let note = pair.note.clone();
+    let at_point = |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| {
+        let note = note.clone();
+        shell
+            .update(move |_, _, cx| note.byte_at_point(position, cx))
+            .expect("the frame on screen answers")
+    };
+    let before = drawn(shell, "Before the data");
+    let start = gpui::point(before.left() + px(10.0), before.center().y);
+    let anchor = at_point(shell, start);
+    shell.mouse(Down, start, none);
+    let after = drawn(shell, "After the data");
+    let over = gpui::point(after.left() + px(10.0), after.center().y);
+    let head = at_point(shell, over);
+    shell.mouse(Move, over, none);
+    shell.mouse(Up, over, none);
+    assert_eq!(
+        pair.state(shell, Which::Note),
+        (words.to_owned(), anchor..head, false),
+        "D1: through the managed block"
+    );
+    let block = words.find("> [!note]").unwrap()..words.find("\n\nAfter").unwrap();
+    let seat =
+        shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())));
+    assert!(
+        seat.as_ref()
+            .is_some_and(|seat| seat.start <= block.start && seat.end >= block.end),
+        "the managed block opens whole: {seat:?}"
+    );
+    MANAGED.with(|kept| kept.set(None));
 }
 
 /// D1, D2 and D4 on a page's note editor (`note`), in its host's scroll: a press on the drawn
