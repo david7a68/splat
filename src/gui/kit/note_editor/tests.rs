@@ -722,6 +722,7 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     drags(&mut shell);
     drawn_edges(&mut shell);
     long_drags(&mut shell);
+    stale_frames(&mut shell);
     let pair = show(&mut shell, NOTE);
     // A3: a second press at the same place selects the word of the first press's byte, a third
     // that byte's line.
@@ -1217,6 +1218,252 @@ fn long_drags(shell: &mut Shell) {
     shell.wait(std::time::Duration::from_millis(100));
     assert_eq!(pointed(), count, "R4: at the column's end, nothing goes on");
     shell.mouse(Up, above, none);
+}
+
+/// S1 to S4: the pointer's state is worked out only on a frame that shows the model as it is, and
+/// only while the selection is the one it set. Events before the next paint (a press, its moves
+/// and its release in one dispatch) wait for that paint; a key that sets the selection during a
+/// press or a drag ends it; a second press counts only on the frame the first was made on; a
+/// right button does not end the left button's held control. And the double press's rule: a
+/// word's end belongs to the word.
+fn stale_frames(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let left = gpui::MouseButton::Left;
+    let quick =
+        |shell: &mut Shell,
+         parts: &[(crate::gui::harness::MouseInput, gpui::Point<gpui::Pixels>)]| {
+            let events = parts
+                .iter()
+                .map(|(part, at)| pointer_event(*part, *at, none, left))
+                .collect();
+            shell.pointer_batch(events);
+        };
+    // S1: the second paragraph open; a press on the first (drawn), a move onto the open one and
+    // the release before a paint: the release waits for the frame that shows the press.
+    let words = "Birches by the path\n\nOld map on the table";
+    let pair = show(shell, words);
+    let note = pair.note.clone();
+    let open = words.find("map").unwrap();
+    pair.reset(shell, Which::Note, words, open..open, false);
+    let first = drawn(shell, "Birches");
+    let from = gpui::point(first.left(), first.center().y);
+    let to = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(open, cx).expect("the open block");
+            gpui::point(bounds.left(), bounds.center().y)
+        })
+    };
+    quick(shell, &[(Down, from), (Move, to), (Up, to)]);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        0..open,
+        "S1: a quick drag from drawn words into the open block"
+    );
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("Q{}", &words[open..]),
+        "and a letter"
+    );
+    // S1: in a drag, a move into the next paragraph and back, and the release, before a paint.
+    let anchor = words.find("by").unwrap();
+    let path = words.find("path").unwrap();
+    pair.reset(shell, Which::Note, words, anchor..anchor, false);
+    let (from, next, last) = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let place = |at| {
+                let bounds = note.bounds_at(at, cx).expect("the open block");
+                gpui::point(bounds.left(), bounds.center().y)
+            };
+            (place(anchor), place(anchor + 2), place(path))
+        })
+    };
+    let map = drawn(shell, "Old map");
+    let over = gpui::point(map.left() + px(1.0), map.center().y);
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, next, none);
+    quick(shell, &[(Move, over), (Move, last), (Up, last)]);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        anchor..path,
+        "S1: the release reads the frame that shows the last move"
+    );
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("{}Q{}", &words[..anchor], &words[path..]),
+        "and a letter replaces only that"
+    );
+    // S2: a key that sets the selection during a drag ends it; the release changes nothing.
+    let pair = show(shell, DRAG_NOTE);
+    let note = pair.note.clone();
+    let gate = DRAG_NOTE.find("gate").unwrap();
+    for (key, wanted) in [
+        (
+            "left",
+            (
+                gate..gate,
+                format!("{}Q{}", &DRAG_NOTE[..gate], &DRAG_NOTE[gate..]),
+            ),
+        ),
+        (
+            "right",
+            (
+                gate + 4..gate + 4,
+                format!("{}Q{}", &DRAG_NOTE[..gate + 4], &DRAG_NOTE[gate + 4..]),
+            ),
+        ),
+        ("ctrl-a", (0..DRAG_NOTE.len(), "Q".to_owned())),
+    ] {
+        pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+        let (from, to) = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let place = |at| {
+                    let bounds = note.bounds_at(at, cx).expect("the open block");
+                    gpui::point(bounds.left(), bounds.center().y)
+                };
+                (place(gate), place(gate + 4))
+            })
+        };
+        shell.mouse(Down, from, none);
+        shell.mouse(Move, to, none);
+        assert_eq!(
+            pair.state(shell, Which::Note).1,
+            gate..gate + 4,
+            "the drag over gate"
+        );
+        shell.press(key);
+        shell.mouse(Up, to, none);
+        assert_eq!(
+            pair.state(shell, Which::Note).1,
+            wanted.0,
+            "S2: {key} during a drag: the release changes nothing"
+        );
+        shell.type_text("Q");
+        assert_eq!(
+            pair.state(shell, Which::Note).0,
+            wanted.1,
+            "S2: {key}, then a letter"
+        );
+    }
+    // S2: a key during a press on words (Shift+End), or on a control, then a move: no drag.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let from = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(4, cx).expect("the open block");
+            gpui::point(bounds.left(), bounds.center().y)
+        })
+    };
+    shell.mouse(Down, from, none);
+    shell.press("shift-end");
+    let keyed = pair.state(shell, Which::Note).1;
+    shell.mouse(Move, gpui::point(from.x + px(10.0), from.y), none);
+    shell.mouse(Up, gpui::point(from.x + px(10.0), from.y), none);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        keyed,
+        "S2: Shift+End during a press: the move does not drag"
+    );
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box").center();
+    shell.mouse(Down, task, none);
+    shell.press("ctrl-a");
+    let to = drawn(shell, "The end of the road").center();
+    shell.mouse(Move, to, none);
+    shell.mouse(Up, to, none);
+    // (The box has the keyboard: the key is the box's, and the note's caret stays.)
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        0..0,
+        "S2: a key during a press on a control: the move does not drag"
+    );
+    // S4: the right button pressed and released over a held task box ends nothing of it.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box").center();
+    shell.mouse(Down, task, none);
+    shell.pointer_batch(vec![
+        pointer_event(Down, task, none, gpui::MouseButton::Right),
+        pointer_event(Up, task, none, gpui::MouseButton::Right),
+    ]);
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        DRAG_NOTE,
+        "S4: the right release does not tick the box"
+    );
+    shell.mouse(Up, task, none);
+    // The double press: a word's end belongs to the word (at the stop after `The`).
+    let words = "The gate's key is red.  Coin: 3.50 GP.";
+    let pair = show(shell, words);
+    pair.reset(shell, Which::Note, words, 0..0, false);
+    let note = pair.note.clone();
+    let at = shell.update(move |_, _, cx| {
+        let bounds = note.bounds_at(3, cx).expect("the open block");
+        gpui::point(bounds.left() + px(0.5), bounds.center().y)
+    });
+    shell.click_at_count(at, 1);
+    shell.click_at_count(at, 2);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        0..3,
+        "a double press at a word's end selects that word"
+    );
+    // S3: a second press counts only on the frame the first was made on: after the wheel, a
+    // load or an edit, it is a first press where the pointer is.
+    let words: String = (0..75)
+        .map(|n| format!("Lantern{n} on the riverbank.\n\n"))
+        .collect();
+    let pair = show(shell, &words);
+    let note = pair.note.clone();
+    for case in ["wheel", "load", "edit"] {
+        pair.reset(shell, Which::Note, &words, 0..0, false);
+        let at = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let bounds = note.bounds_at(2, cx).expect("the first row");
+                gpui::point(bounds.left(), bounds.center().y)
+            })
+        };
+        shell.click_at_count(at, 1);
+        match case {
+            "wheel" => {
+                shell.scroll(
+                    at,
+                    gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-50.0))),
+                    none,
+                );
+            }
+            "load" => {
+                let now = words.replacen("on the", "by the", 1);
+                let load = pair.write(|draft| {
+                    draft.versions.loaded(&mut draft.words, &now);
+                });
+                let follow = note.clone();
+                shell.update(move |_, window, cx| follow.follow(&load, window, cx));
+            }
+            // A letter at the caret the first press left (the view stays).
+            _ => shell.type_text("x"),
+        }
+        let wanted = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| note.byte_at_point(at, cx).expect("an answer"))
+        };
+        shell.click_at_count(at, 2);
+        let (now, selection, _) = pair.state(shell, Which::Note);
+        assert!(
+            selection.contains(&wanted) || selection.end == wanted,
+            "S3: after the {case}, the second press acts at the pointer ({wanted}): {selection:?}"
+        );
+        assert!(
+            now[selection.clone()].chars().all(char::is_alphanumeric),
+            "S3: one word ({case}): {:?}",
+            &now[selection]
+        );
+    }
 }
 
 /// R7's layout checks, independent of the editor's answer for a point: a point on a quote's
