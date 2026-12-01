@@ -52,6 +52,9 @@ pub(super) struct MeasureKey {
     pub prose_measure: Option<Pixels>,
     /// The art's generation: a figure at the same path can have other pixels.
     pub art: Option<u64>,
+    /// The display's scale and the rem size: text and borders snap to device pixels.
+    pub scale: f32,
+    pub rem: Pixels,
 }
 
 #[cfg(test)]
@@ -101,6 +104,10 @@ pub(super) struct Heights {
     /// The tops of the rows (`sums[i]` is row `i`'s, `sums[n]` the total; a row not known counts
     /// as no height), made again only after a height changed.
     sums: Option<Rc<Vec<Pixels>>>,
+    /// The rows built in this frame that hold a figure whose image size is not known yet
+    /// (`Draw::figures` asks the image cache, as the image does): their height is this frame's
+    /// only, and they stay in the flow until the size is known.
+    loading: std::collections::HashSet<usize>,
 }
 
 /// Every drawn row's height known at one measure key, as the tops of the rows: only the measure
@@ -170,6 +177,7 @@ impl Heights {
             self.unknown = (0..self.rows.len()).collect();
             self.sums = None;
         }
+        self.loading.clear();
         let sums = self.sums();
         let len = self.rows.len();
         let mut parts = Vec::new();
@@ -219,9 +227,15 @@ impl Heights {
             Part::Run(..) | Part::Hole => None,
         });
         let mut measured = 0;
+        // A row whose figure is still loading keeps its height for this frame only.
+        let mut this_frame = HashMap::new();
         for (at, height) in rows.zip(readings) {
             #[cfg(test)]
             ROWS_MEASURED.with(|count| count.set(count.get() + 1));
+            if self.loading.contains(&at) {
+                this_frame.insert(at, *height);
+                continue;
+            }
             self.rows[at] = Some(*height);
             measured += 1;
         }
@@ -230,7 +244,24 @@ impl Heights {
             self.unknown.retain(|at| rows[*at].is_none());
             self.sums = None;
         }
-        Measured { sums: self.sums() }
+        if this_frame.is_empty() {
+            return Measured { sums: self.sums() };
+        }
+        let mut sums = Vec::with_capacity(self.rows.len() + 1);
+        let mut top = px(0.0);
+        sums.push(top);
+        for (at, height) in self.rows.iter().enumerate() {
+            top += this_frame.get(&at).copied().or(*height).unwrap_or_default();
+            sums.push(top);
+        }
+        Measured {
+            sums: Rc::new(sums),
+        }
+    }
+
+    /// Row `at`, built in this frame, holds a figure whose image size is not known yet.
+    pub fn loading(&mut self, at: usize) {
+        self.loading.insert(at);
     }
 
     /// A placed row laid out at the key's width came out at another height than the one kept

@@ -681,6 +681,8 @@ impl RenderOnce for Markdown {
             table_width,
             prose_measure: draw.prose_measure,
             art,
+            scale: window.scale_factor(),
+            rem: window.rem_size(),
         };
         // A typed jump to one of the drawn headings: its row's top comes from the heights, and
         // it is taken once they are complete (`placed::Jump`).
@@ -1714,6 +1716,18 @@ impl Draw {
             "" => "Image".to_owned(),
             caption => caption.to_owned(),
         };
+        // An image whose size is not known yet (the cache the image asks has no answer): its
+        // row's height is not final, and it stays in the flow until it is (`placed::Heights`).
+        let loading = paths.iter().any(|path| {
+            let resource = gpui::Resource::Path(path.as_path().into());
+            window
+                .use_asset::<gpui::ImgResourceLoader>(&resource, cx)
+                .is_none()
+        });
+        if loading {
+            let row = rows::row_of(&self.rows, at).0;
+            self.kept.read(cx).heights.borrow_mut().loading(row);
+        }
         div()
             .flex()
             .flex_col()
