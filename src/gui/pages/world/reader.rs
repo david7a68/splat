@@ -169,9 +169,9 @@ pub(crate) struct Jump {
     /// One scroll column for each note read lately, the last read at the end: a note opens at
     /// its top the first time and where the DM left it after that, whatever other notes did.
     scrolls: Vec<(Uuid, gpui::ScrollHandle)>,
-    /// This reader's heading request, kept until a reader of its note lands it, or the reader
-    /// shows another note or other words (`HeadingAsk::shown`).
-    pub(crate) asked: Option<HeadingAsk<crate::markdown_view::NoteVersion>>,
+    /// This reader's heading request, kept until its note's first complete frame ends it, or the
+    /// reader shows another note (`HeadingAsk::shown`).
+    pub(crate) asked: Option<HeadingAsk>,
     /// The fields of the reader that own Escape while they have the keyboard (the Log field,
     /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
     /// the reader asks whether one of them holds the keyboard.
@@ -320,18 +320,11 @@ pub(crate) fn render_reader(
     // A followed link's heading: the text scrolls to it once its place is known.
     let heading = host.reader(root).take_heading_for(id);
     let ctx = root.ctx.clone();
-    // The words the reader shows: the text's draft while it has one, else the note's.
-    let texts = host.reader(root).texts().clone();
-    let version = (index.generation(), texts.revision(campaign.id, id));
-    let words = || match texts.words_of(campaign.id, id) {
-        Some(draft) => std::borrow::Cow::Owned(draft),
-        None => std::borrow::Cow::Borrowed(item.entry.body.as_str()),
-    };
     let jump = host.jump(root);
     if heading.is_some() {
         jump.asked = HeadingAsk::ask(&ctx, id, heading);
     }
-    HeadingAsk::shown(&mut jump.asked, &ctx, Some((id, version, words)));
+    HeadingAsk::shown(&mut jump.asked, &ctx, Some(id));
     let scroll = jump.scroll(id);
     let log_focused = jump.focused(&[Field::Log], window, cx);
     let form_focused = jump.focused(&[Field::Status], window, cx);

@@ -1524,44 +1524,44 @@ fn repeated_and_missing_headings() {
     });
     caret(&mut shell, "### Camp");
     press(&mut shell, "Ford link");
-    let waiting = || Some((id, "Ford".to_owned()));
     assert_eq!(
         shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
-        waiting(),
-        "a request for a heading the note lacks waits"
+        None,
+        "a request for a heading the note lacks ends with the note's complete frame"
     );
     let ford = offset(&mut shell);
     assert!(
         ford > px(-500.0),
         "a link to a heading the note lacks moves nothing: {ford:?}"
     );
-    // Lookup beside it shows another note with a `Ford`: the request is not that note's.
+    // A request for Fern's Ford while Fern is not shown lives; Lookup shows another note with
+    // a Ford: the request is not that note's.
+    shell.click("Timeline");
     look_up(&mut shell, "Ford Ledger");
+    shell.update(move |root, _, cx| {
+        crate::markdown_view::want_heading(&root.ctx, Some((id, "Ford".into())));
+        cx.notify();
+    });
+    shell.settle();
     let other = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(ledger).offset().y);
     assert_eq!(
         (
             other,
             shell.read(|root| crate::markdown_view::wanted(&root.ctx))
         ),
-        (px(0.0), waiting()),
+        (px(0.0), Some((id, "Ford".to_owned()))),
         "another note's Ford does not take the request"
     );
+    shell.update(|root, _, _| crate::markdown_view::want_heading(&root.ctx, None));
     shell.click("World");
-    // The DM types that heading at the end: the words change, so the request ends; then the
-    // caret moves away and the note stays put.
+    // The DM types that heading at the end, then moves the caret away: the note stays put.
     shell.update(move |root, window, cx| {
         let note = root.pages.world.jump.editor(campaign, id, window, cx);
         let end = note.read(cx).words.len();
         note.set_caret(end, window, cx);
         note.focus(window, cx);
     });
-    // The caret stays in the new heading, so its block is open and nothing draws it yet.
-    shell.type_text("\n\n### Ford");
-    assert_eq!(
-        shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
-        None,
-        "a change of the note's words ends the request"
-    );
+    shell.type_text("\n\n### Ford\n\nThe ford.\n");
     caret(&mut shell, "### Camp");
     let after = offset(&mut shell);
     assert!(

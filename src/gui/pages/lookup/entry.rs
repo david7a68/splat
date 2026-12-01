@@ -91,15 +91,9 @@ fn without_campaign(
     };
     let item = &index.items[position];
     let id = item.entry.id;
-    // A heading a link asked for in this entry (a Library link that opened here) lives until a
-    // reader of the entry lands it, or this reader shows another entry or other words.
-    crate::markdown_view::HeadingAsk::shown(
-        &mut root.pages.lookup.jump.asked,
-        &root.ctx,
-        Some((id, (index.generation(), None), || {
-            std::borrow::Cow::Borrowed(item.entry.body.as_str())
-        })),
-    );
+    // A heading a link asked for in this entry (a Library link that opened here) ends when this
+    // reader shows another entry.
+    crate::markdown_view::HeadingAsk::shown(&mut root.pages.lookup.jump.asked, &root.ctx, Some(id));
     // The entry by its id, in the index at the press.
     let open = cx.listener(
         |root: &mut SplatRoot, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {

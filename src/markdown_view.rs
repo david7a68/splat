@@ -10,7 +10,7 @@ pub const FILE_LINK: &str = "splat-file:";
 /// The note link the DM pressed.
 const CLICKED_NOTE: Slot<String> = Slot::new("markdown_clicked_note");
 /// The heading the next draw scrolls to.
-const WANTED_HEADING: Slot<(uuid::Uuid, String)> = Slot::new("markdown_wanted_heading");
+const WANTED_HEADING: Slot<Request> = Slot::new("markdown_wanted_heading");
 /// A pressed bold reference, for Lookup.
 const CLICKED_LOOKUP: Slot<String> = Slot::new("markdown_clicked_lookup");
 
@@ -29,28 +29,100 @@ pub fn send_lookup_link(ctx: &StateContext, words: String) {
     ctx.set(CLICKED_LOOKUP, words);
 }
 
+/// A request to show a heading of a note (`want_heading`), and where its life is in this
+/// frame.
+#[derive(Clone, Debug, PartialEq)]
+struct Request {
+    note: uuid::Uuid,
+    heading: String,
+    frame: Frame,
+}
+
+/// A request's life within one frame: the readers of its note that were painted report
+/// (`Move::Painted`), and the frame's end (`Move::FrameEnd`) decides. One function moves it
+/// (`Frame::step`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// No reader of the note has been painted in this frame yet.
+    Unseen,
+    /// A reader of the note was painted in this frame (the frame's end is scheduled), and
+    /// whether one of them had heights that were not complete.
+    Painted { incomplete: bool },
+}
+
+/// What happens to a request's life.
+#[derive(Clone, Copy, Debug)]
+enum Move {
+    /// A reader of the note was painted; its heights were complete or not.
+    Painted { complete: bool },
+    /// The frame's paints are over.
+    FrameEnd,
+}
+
+/// What a move leaves.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// The request lives on, its frame in this state; `schedule`: the frame's end is to be
+    /// called once, after this frame's paints.
+    Keep { frame: Frame, schedule: bool },
+    /// Every reader of the note painted in this frame was complete and none landed it: it ends.
+    Drop,
+}
+
+impl Frame {
+    fn step(self, step: Move) -> Next {
+        match (self, step) {
+            (Frame::Unseen, Move::Painted { complete }) => Next::Keep {
+                frame: Frame::Painted {
+                    incomplete: !complete,
+                },
+                schedule: true,
+            },
+            (Frame::Painted { incomplete }, Move::Painted { complete }) => Next::Keep {
+                frame: Frame::Painted {
+                    incomplete: incomplete || !complete,
+                },
+                schedule: false,
+            },
+            (Frame::Painted { incomplete: false }, Move::FrameEnd) => Next::Drop,
+            (Frame::Painted { incomplete: true } | Frame::Unseen, Move::FrameEnd) => Next::Keep {
+                frame: Frame::Unseen,
+                schedule: false,
+            },
+        }
+    }
+}
+
 /// Ask a draw to scroll to heading `heading` of the note `note`: it replaces any request.
 /// `None` ends the request.
 ///
-/// A request ends by exactly three things: a reader of that note lands it (`wanted_heading`,
-/// in a frame whose heights are complete); the DM goes to another note in the host that asked,
-/// or another request replaces it; that note's words change. The host that asked ends it for
-/// the last two (`HeadingAsk::shown`). Only the readers of that note decide whether it has the
-/// heading: a request for one it lacks waits.
+/// A request lives until the first frame in which every reader of its note that was painted had
+/// complete heights. In that frame a reader (or a section's heading mark) of the note that draws
+/// the heading lands it (`wanted_heading`); if none does, it ends with the frame. A frame in
+/// which a reader of the note was not complete, or no reader of it was painted, keeps it. The
+/// host that asked also ends it when the DM goes to another note (`HeadingAsk::shown`).
 pub fn want_heading(ctx: &StateContext, request: Option<(uuid::Uuid, String)>) {
-    ctx.put(WANTED_HEADING, request);
+    ctx.put(
+        WANTED_HEADING,
+        request.map(|(note, heading)| Request {
+            note,
+            heading,
+            frame: Frame::Unseen,
+        }),
+    );
 }
 
 /// The request, if any: its note and its heading.
 pub fn wanted(ctx: &StateContext) -> Option<(uuid::Uuid, String)> {
     ctx.get(WANTED_HEADING)
+        .map(|request| (request.note, request.heading))
 }
 
 /// The heading asked for in the document `document`: none when the request is for another note
 /// (or the document is no note's). The one test of whose a request is.
 pub fn wanted_in(ctx: &StateContext, document: Option<uuid::Uuid>) -> Option<String> {
-    let (note, heading) = ctx.get(WANTED_HEADING)?;
-    (Some(note) == document).then_some(heading)
+    let request = ctx.get(WANTED_HEADING)?;
+    (Some(request.note) == document).then_some(request.heading)
 }
 
 /// Whether the request is for `heading` of the document `document`, without landing it.
@@ -68,76 +140,74 @@ pub fn wanted_heading(ctx: &StateContext, document: Option<uuid::Uuid>, heading:
     false
 }
 
-/// A cheap version of a shown note's words: its load's generation and its draft's revision.
-pub type NoteVersion = (u64, Option<crate::note_editor::history::BodyRevision>);
-
-/// A host's side of its heading request (`want_heading`): the note and heading it asked for,
-/// and the version and the words' hash of that note when the host first showed it.
-#[derive(Debug)]
-pub struct HeadingAsk<V> {
-    note: uuid::Uuid,
-    heading: String,
-    seen: Option<(V, u64)>,
+/// A reader of the document `document` was painted in this frame, with complete heights or not
+/// (`Frame`). The first report of a frame schedules the frame's end through `schedule`, which
+/// runs it once after this frame's paints (a call deferred until the window's draw is over).
+pub fn painted(
+    ctx: &StateContext,
+    document: Option<uuid::Uuid>,
+    complete: bool,
+    schedule: impl FnOnce(Box<dyn FnOnce()>),
+) {
+    let Some(request) = ctx.get(WANTED_HEADING) else {
+        return;
+    };
+    if Some(request.note) != document {
+        return;
+    }
+    if let Next::Keep { schedule: true, .. } =
+        move_request(ctx, request, Move::Painted { complete })
+    {
+        let ctx = ctx.clone();
+        schedule(Box::new(move || {
+            if let Some(request) = ctx.get(WANTED_HEADING) {
+                move_request(&ctx, request, Move::FrameEnd);
+            }
+        }));
+    }
 }
 
-impl<V: PartialEq> HeadingAsk<V> {
+/// The one place a request's life moves.
+fn move_request(ctx: &StateContext, mut request: Request, step: Move) -> Next {
+    let next = request.frame.step(step);
+    match &next {
+        Next::Keep { frame, .. } => {
+            request.frame = *frame;
+            ctx.put(WANTED_HEADING, Some(request));
+        }
+        Next::Drop => ctx.put(WANTED_HEADING, None::<Request>),
+    }
+    next
+}
+
+/// A host's side of its heading request (`want_heading`): the note and the heading it asked for.
+#[derive(Debug)]
+pub struct HeadingAsk {
+    note: uuid::Uuid,
+    heading: String,
+}
+
+impl HeadingAsk {
     /// Ask for `heading` of the note `note`, in place of any request; `None` ends the request.
     pub fn ask(ctx: &StateContext, note: uuid::Uuid, heading: Option<String>) -> Option<Self> {
         want_heading(ctx, heading.clone().map(|heading| (note, heading)));
-        heading.map(|heading| Self {
-            note,
-            heading,
-            seen: None,
-        })
+        heading.map(|heading| Self { note, heading })
     }
 
-    /// The host shows `shown`: a note, a cheap version of its words (a load's generation, a
-    /// draft's revision) and the words themselves, read only when the version is new; or no
-    /// note. The request ends when the note is another, or when its words are not the ones it
-    /// first showed. A quiet frame compares the version alone. A request a reader landed or
-    /// another one replaced is no longer this host's.
-    pub fn shown<'a>(
-        this: &mut Option<Self>,
-        ctx: &StateContext,
-        shown: Option<(uuid::Uuid, V, impl FnOnce() -> std::borrow::Cow<'a, str>)>,
-    ) {
+    /// The host shows the note `shown` (or none): the request ends when it is another note. A
+    /// request a reader landed, one that ended with its note's complete frame, and one another
+    /// request replaced are no longer this host's.
+    pub fn shown(this: &mut Option<Self>, ctx: &StateContext, shown: Option<uuid::Uuid>) {
         let Some(ask) = this else {
             return;
         };
         if wanted(ctx) != Some((ask.note, ask.heading.clone())) {
             *this = None;
-            return;
-        }
-        let keep = shown.is_some_and(|(note, version, words)| {
-            if note != ask.note {
-                return false;
-            }
-            match &mut ask.seen {
-                Some((seen, _)) if *seen == version => true,
-                Some((seen, hash)) => {
-                    let same = *hash == hash_of(&words());
-                    *seen = version;
-                    same
-                }
-                None => {
-                    ask.seen = Some((version, hash_of(&words())));
-                    true
-                }
-            }
-        });
-        if !keep {
+        } else if shown != Some(ask.note) {
             want_heading(ctx, None);
             *this = None;
         }
     }
-}
-
-/// A note's words, hashed: compared only when their version changed.
-fn hash_of(words: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    words.hash(&mut hasher);
-    hasher.finish()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

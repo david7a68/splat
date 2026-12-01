@@ -580,6 +580,9 @@ pub(super) struct PlacedRows {
     pub viewing: Option<usize>,
     /// The document's true width, kept for the next frame (it asks for one when it changed).
     pub width: OnWidth,
+    /// The state context and the note the document is: each frame it reports to a heading
+    /// request for its note whether its heights were complete (`markdown_view::painted`).
+    pub request: Option<(crate::state_context::StateContext, Option<uuid::Uuid>)>,
 }
 
 /// A row's element: in the flow (`None`: as wide as the document), or alone at `width`.
@@ -758,6 +761,13 @@ impl Element for PlacedRows {
                 let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
                 super::scroll_to(&jump.column, top, window);
             }
+        }
+        if let Some((ctx, document)) = &self.request {
+            // The frame's end runs once, deferred until the window's draw is over: after the
+            // prepaint of every reader of this frame.
+            crate::markdown_view::painted(ctx, *document, complete, |frame_end| {
+                window.defer(cx, move |_, _| frame_end());
+            });
         }
         let mut stops = self.tab_rows.reach(
             self.first,

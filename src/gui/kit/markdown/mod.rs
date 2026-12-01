@@ -752,6 +752,7 @@ impl RenderOnce for Markdown {
                 .as_ref()
                 .map(|viewing| rows::row_of(&rows, viewing.at.0).0),
             // The document's width, for the next frame's prose type, table columns and heights.
+            request: ctx.clone().map(|ctx| (ctx, self.document)),
             width: Rc::new(move |width: Pixels, window: &mut Window, cx: &mut App| {
                 let changed = measured
                     .read(cx)
