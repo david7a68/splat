@@ -501,6 +501,18 @@ impl RenderOnce for NoteEditor {
         if self.fill {
             frame = frame.h_full();
         }
+        // A left press in the open block's text area where the column clips it (the room the
+        // text area keeps right of its rows before it wraps): the text area's press, as on its
+        // rows. Around it (the frame's padding, the bar's lane) a press is the host's.
+        let clipped = state.clone();
+        frame = frame.on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+            if !window.default_prevented() && clipped.read(cx).in_open_area(event.position, cx) {
+                clipped.update(cx, |state, cx| {
+                    state.input(moves::Input::PressInArea(event, false), window, cx)
+                });
+                window.prevent_default();
+            }
+        });
         frame = moves::keys(frame, &state);
         let frame = target(frame, name);
         target(frame, element_name(&self.id))

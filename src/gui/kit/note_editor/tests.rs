@@ -9659,6 +9659,42 @@ fn the_limits_of_the_open_block_hit_test() {
         differ > 0,
         "right-to-left letters: the stated difference is gone; say so in docs/design-system.md"
     );
+    // Right of a soft-wrapped row: the text area's byte (the next row's first), and the note
+    // draws its caret at that row's start, where the text area draws its own at the end of the
+    // row the pointer was on (no public setter takes the caret's side).
+    let words = "The ferryman waits at the ford. ".repeat(8);
+    let [note_at, plain_at] = {
+        let (note, plain) = (pair.note.clone(), pair.plain.clone());
+        [Which::Note, Which::Plain].map(|which| {
+            pair.reset(&mut shell, which, &words, 0..0, false);
+            let (note, plain) = (note.clone(), plain.clone());
+            let point = shell.update(move |_, _, cx| {
+                let input = match which {
+                    Which::Note => note.input(cx),
+                    Which::Plain => plain.input(),
+                };
+                let input = input.read(cx);
+                let first = input.range_to_bounds(&(3..3)).unwrap();
+                gpui::point(input.input_bounds().right() - px(0.5), first.center().y)
+            });
+            shell.click_at(point);
+            pair.state(&mut shell, which).1
+        })
+    };
+    assert_eq!(
+        note_at, plain_at,
+        "right of a wrapped row: the text area's byte"
+    );
+    let note = pair.note.clone();
+    let (caret, row_start) = shell.update(move |_, _, cx| {
+        let input = note.input(cx);
+        let start = input.read(cx).range_to_bounds(&(0..0)).unwrap();
+        (note.drawn_caret(cx).expect("the drawn caret"), start)
+    });
+    assert!(
+        caret.top() > row_start.top() && caret.left() <= row_start.left() + px(1.0),
+        "the note draws the caret at the next row's start: {caret:?}"
+    );
     // Exactly on the left edge of a row's last glyph: the glyph's byte or the row's end.
     let words = "Pay the fish.";
     let last = words.len() - 1;

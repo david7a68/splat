@@ -3081,6 +3081,35 @@ moves the blocks below it.
   and the arrows make (copy, replace in one Undo step, collapse). A load of the file, or an edit by the
   keyboard or the app, ends a hold where it is. A frame with the pointer and the column at rest works out
   nothing.
+- How the open block reads the pointer. The editor takes every left press, also in the open block: its
+  capture handler prevents the default, so the text area's own press returns at once. Where the text area
+  has a public function, the editor calls it; it keeps a copy only where the text area gives no way, and
+  the gesture walk (each gesture made in the note and in `TextEditor::markdown_source`, compared) is that
+  copy's proof. The byte under the pointer: `character_index_for_point` gives the glyph under it, and
+  `range_to_bounds` that glyph's left edge and the next glyph's place; the next glyph's byte is the glyph
+  just right of that place. Then the text area's rule: the next glyph when the pointer is strictly nearer
+  its edge, past the row's last glyph the row's end, and never inside a grapheme (a joined emoji, a letter
+  with its combining mark). Copies, each with the text area's file and line and the walk kind that is its
+  oracle: the word rule (`word_at`, the Double kind), the line rule (`line_at`, the Triple kind) and the
+  drag's extension (`extend`, the drag kinds). In the open block any move with the button held is a drag,
+  also one back to the press's own place (after a triple press it moves the line's end to the pointer).
+  A Ctrl+press on a link is the link's while the pointer stays within 3 px (the link handler's own test
+  and allowance, `field::past_slop`). The keyboard leaving the editor ends a press; a move of the keyboard
+  inside the editor does not. Of the text area's press the editor keeps: the end of the typing group, the
+  end of a composition the input method left empty (Esc), and the window's own text selection held back.
+  The right button stays the text area's: a right press outside the selection moves the caret, and the
+  menu opens at the release. A press in the room the text area keeps right of its rows (which the column
+  clips) is the text area's press, as on its rows; a press in the host around that (the frame's padding,
+  the scroll bar's lane) keeps the caret.
+- Stated differences from the text area, each pinned by a test (`the_limits_of_the_open_block_hit_test`).
+  Within one step of the window's pixel grid of a glyph's exact edge or of the exact middle between two
+  edges, the text area decides by bits that no public function gives, and the note gives one of the two
+  sides. In right-to-left letters the note lands on a letter's boundary in the word, not always the text
+  area's. A joined emoji or a combining sequence can land at its other end (within one grapheme). At a
+  soft wrap the note keeps the byte, not the row the text area draws its caret on (no public setter takes
+  the caret's side). The caret shows when the press ends (the text area's `focus` restarts its blink); the
+  text area's pause at the press is not public. Dropped on purpose: Alt+press (a second caret),
+  Alt+Shift+press (a column selection), touch, and inline completion.
 - The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
 (at most 75 characters per line).
 Write keeps the same left-aligned READER_MEASURE as Read (at most 75 characters per line), inside a

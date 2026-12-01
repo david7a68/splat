@@ -937,6 +937,19 @@ impl NoteState {
         }
     }
 
+    /// Whether `position` is in the open block's text area's text bounds (`input_bounds`): the
+    /// strip right of its rows, which the column clips, is in them. The host around the note
+    /// (its frame's padding, the bar's lane past the text bounds) is not.
+    pub(super) fn in_open_area(&self, position: Point<Pixels>, cx: &App) -> bool {
+        self.note.read().seat().is_some()
+            && self
+                .note
+                .input()
+                .read(cx)
+                .input_bounds()
+                .contains(&position)
+    }
+
     /// Open at byte 0 when at rest, and give the text area the keyboard.
     fn open_with_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.note.dm(window, cx, |model, _, _| model.open());
