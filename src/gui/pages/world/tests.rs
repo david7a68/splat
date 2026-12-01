@@ -1555,7 +1555,8 @@ fn repeated_and_missing_headings() {
         note.set_caret(end, window, cx);
         note.focus(window, cx);
     });
-    shell.type_text("\n### Ford\n\nThe ford.\n");
+    // The caret stays in the new heading, so its block is open and nothing draws it yet.
+    shell.type_text("\n\n### Ford");
     assert_eq!(
         shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
         None,

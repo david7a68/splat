@@ -1494,7 +1494,13 @@ fn an_open_figure_keeps_its_row_far_from_the_view() {
     // The figure's ring is on a layer of its own: the keyboard on it changes no height, so its
     // row's kept height is true after the keyboard goes elsewhere, the row far from the view.
     shell.press("escape");
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    // The keyboard goes elsewhere and the view goes far from the figure in one frame: its row
+    // is not laid out again.
+    let column = scroll.clone();
+    shell.update(move |root, window, cx| {
+        window.focus(&root.focus, cx);
+        column.set_offset(gpui::point(px(0.0), px(0.0)));
+    });
     CHECK_EVERY_ROW.with(|check| check.set(true));
     shell.settle();
     let placed = LAST_PLACED.with(|last| last.borrow().clone().unwrap());
