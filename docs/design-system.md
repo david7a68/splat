@@ -1053,8 +1053,10 @@ state (a typed roll, the open figure); a wide table's sideways scroll is the row
 start when the row has been out of the built rows. The cost of a frame is bounded for one document. World,
 Lookup and the Library draw a plain note or an entry as one document for each `##` section, and each keeps its
 own first and last Tab-stop rows built, so a frame's cost grows with the sections that hold links (issue 1003).
-A typed jump to a heading lands on the first heading of that name the page draws (from the part shown on, not
-under the open block), once the rows' heights are known; until then it stays wanted.
+A typed jump to a heading of a note lands on the first heading of that name that the note's documents draw
+(from the part shown on, not under the open block), once the rows' heights are known; until then it stays
+wanted. It ends when it lands, when the DM goes to another note or another jump replaces it, or when the note's
+words change.
 
 | Call | Use |
 | --- | --- |
