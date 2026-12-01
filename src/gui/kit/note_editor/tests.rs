@@ -2052,12 +2052,13 @@ fn drags(shell: &mut Shell) {
         (selection, reversed)
     };
     // The selection a hold from `anchor` to `head` ends with: grown to take both marks of a
-    // pair or neither (the model's rule, checked there).
+    // pair or neither (the model's rule, checked there). Every hold here reaches past the seat
+    // it held, so the seat does not matter.
     let ended = |shell: &mut Shell, anchor: usize, head: usize| {
         let note = note.clone();
         shell.update(move |_, _, cx| {
             note.model(cx, |model| {
-                let drawn = model.drawn_range(anchor, head);
+                let drawn = model.drawn_range(anchor, head, None);
                 (drawn.range(), drawn.reversed())
             })
         })
@@ -3985,6 +3986,11 @@ fn walk_drag(
     let press = gpui::point(pressed.1.x + px(0.5), pressed.1.y);
     let anchors = same_place(&all, &pressed);
     let at_press = all.clone();
+    // The seat the hold keeps: a range inside it is the source's own selection.
+    let seat_before = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())))
+    };
     shell.mouse(Down, press, none);
     // After the press (it commits marked letters where they are).
     let words = pair.state(shell, Which::Note).0;
@@ -4098,13 +4104,15 @@ fn walk_drag(
     let mapped: Vec<(Range<usize>, bool)> = {
         let note = note.clone();
         let (anchors_near, heads_near) = (anchors_near.clone(), heads_near.clone());
+        let seat_before = seat_before.clone();
         shell.update(move |_, _, cx| {
             note.model(cx, |model| {
                 anchors_near
                     .iter()
                     .flat_map(|&anchor| {
+                        let seat = seat_before.clone();
                         heads_near.iter().map(move |&head| {
-                            let drawn = model.drawn_range(anchor, head);
+                            let drawn = model.drawn_range(anchor, head, seat.clone());
                             (drawn.range(), drawn.reversed())
                         })
                     })
@@ -4359,6 +4367,12 @@ fn walk_burst(
     let mut seen = Vec::new();
     for together in [true, false] {
         restore(shell)?;
+        let seat_before = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                note.model(cx, |model| model.seat().map(|seat| seat.range()))
+            })
+        };
         if together {
             let mut batch = Vec::new();
             for part in parts.iter() {
@@ -4436,8 +4450,12 @@ fn walk_burst(
         let state = pair.state(shell, Which::Note);
         shell.type_text("Q");
         let typed = pair.state(shell, Which::Note).0;
-        // The letter replaced whole constructs or none: no pair lost one mark.
-        if let Err(fault) = cuts_no_pair(&words, &state.1) {
+        // A range that reached past the seat was read on drawn rows: the letter replaced whole
+        // constructs or none, so no pair lost one mark. (One inside it is the source's own.)
+        let inside = seat_before
+            .as_ref()
+            .is_some_and(|seat| seat.start <= state.1.start && state.1.end <= seat.end);
+        if let (false, Err(fault)) = (inside, cuts_no_pair(&words, &state.1)) {
             return Err(format!(
                 "the burst {parts:?} selected {:?}, which {fault}",
                 state.1
@@ -7785,4 +7803,197 @@ fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The third review's faults of the first build, each a case. (1) A drag from an open table's
+/// row to a point below, slow (a paint after each event) or fast (all before one paint), gives
+/// one range: the anchor to the byte under the point on the frame before the release, taken by
+/// the release's rule; a letter replaces exactly it. (2) A scroll between two presses, with the
+/// first press's button held or after its release, makes the second press a first press: a caret
+/// at the byte the pointer shows. (3) A second press on a word beside a link acts on that word,
+/// slow, before a paint, and with a hover after; quiet frames after it work out nothing.
+#[test]
+fn the_held_pointer_review_cases() {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let mut shell = Shell::new("gpui-note-editor-held-review", Seed::Campaign);
+    // (1)
+    let words = "| Name | Where |\n| --- | --- |\n| Wolf | Beside the narrow river below the distant gate |\n| Oak | Field |\n\nThe ferryman waits.";
+    let pair = show(&mut shell, words);
+    let note = pair.note.clone();
+    let anchor = words.find("Name").unwrap() + 2;
+    for dy in (30..134).step_by(8) {
+        let mut ranges = Vec::new();
+        for fast in [false, true] {
+            pair.reset(&mut shell, Which::Note, words, anchor..anchor, false);
+            let (from, to, head, seat) = {
+                let note = note.clone();
+                shell.update(move |_, _, cx| {
+                    let bounds = note.bounds_at(anchor, cx).expect("the open table");
+                    let frame = note.scroll(cx).bounds();
+                    let to = gpui::point(frame.left() + px(46.0), bounds.center().y + px(dy as f32));
+                    (
+                        gpui::point(bounds.left(), bounds.center().y),
+                        to,
+                        note.byte_at_point(to, cx).expect("the frame answers"),
+                        note.model(cx, |model| model.seat().map(|seat| seat.range())),
+                    )
+                })
+            };
+            if fast {
+                shell.pointer_batch(
+                    [(Down, from), (Move, to), (Up, to)]
+                        .into_iter()
+                        .map(|(part, at)| pointer_event(part, at, none, gpui::MouseButton::Left))
+                        .collect(),
+                );
+            } else {
+                shell.mouse(Down, from, none);
+                shell.mouse(Move, to, none);
+                shell.mouse(Up, to, none);
+            }
+            let wanted = {
+                let note = note.clone();
+                shell.update(move |_, _, cx| {
+                    note.model(cx, |model| {
+                        let drawn = model.drawn_range(anchor, head, seat);
+                        (drawn.range(), drawn.reversed())
+                    })
+                })
+            };
+            let (now, selection, reversed) = pair.state(&mut shell, Which::Note);
+            assert_eq!(now, words);
+            assert_eq!(
+                (selection.clone(), reversed),
+                wanted,
+                "(1) dy {dy}, fast {fast}: the byte under the point before the release"
+            );
+            shell.type_text("Q");
+            assert_eq!(
+                pair.state(&mut shell, Which::Note).0,
+                format!("{}Q{}", &words[..selection.start], &words[selection.end..]),
+                "(1) dy {dy}, fast {fast}: a letter replaces exactly the range"
+            );
+            shell.press("ctrl-z");
+            assert_eq!(pair.state(&mut shell, Which::Note).0, words);
+            ranges.push(selection);
+        }
+        assert_eq!(ranges[0], ranges[1], "(1) dy {dy}: slow and fast agree");
+    }
+    // (2)
+    let words: String = (0..75)
+        .map(|n| format!("Lantern{n} on the riverbank.\n\n"))
+        .collect();
+    for before_release in [true, false] {
+        let pair = show(&mut shell, &words);
+        pair.reset(&mut shell, Which::Note, &words, 0..0, false);
+        let note = pair.note.clone();
+        let at = shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(2, cx).expect("the first row");
+            gpui::point(bounds.left(), bounds.center().y)
+        });
+        shell.mouse(Down, at, none);
+        if !before_release {
+            shell.mouse(Up, at, none);
+        }
+        let mut shown = None;
+        for by in [-23., -4., -4., -4., -4., -4., -4., -4.] {
+            shell.scroll(
+                at,
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
+                none,
+            );
+            shown = shell
+                .texts()
+                .into_iter()
+                .find(|(text, bounds)| {
+                    text.starts_with("Lantern")
+                        && !text.starts_with("Lantern0 ")
+                        && bounds.contains(&at)
+                })
+                .map(|(text, _)| text);
+            if shown.is_some() {
+                break;
+            }
+        }
+        let shown = shown.expect("another row under the pointer");
+        let expected = words.find(&shown).unwrap() + 2;
+        if before_release {
+            shell.mouse(Up, at, none);
+        }
+        shell.click_at_count(at, 2);
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).1,
+            expected..expected,
+            "(2) a scroll {} the first release: the second press is a first press at {shown:?}",
+            if before_release { "before" } else { "after" }
+        );
+    }
+    // (3)
+    let words =
+        "A quiet start.\n\nThe [map](https://example.org/maps/river) shows the ford today.\n\nLast line.";
+    let ford = words.find("ford").unwrap();
+    let pair = show(&mut shell, words);
+    let note = pair.note.clone();
+    for mode in ["slow", "before a paint", "with a hover after"] {
+        pair.reset(&mut shell, Which::Note, words, 0..0, false);
+        let at = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let (_, x, top, _) = note
+                    .drawn_stops(cx)
+                    .into_iter()
+                    .find(|stop| stop.0 == ford + 1)
+                    .expect("a stop in ford");
+                gpui::point(x + px(0.25), top + Type::Prose.line() / 2.0)
+            })
+        };
+        let parts = [
+            Burst::Down(at, 1),
+            Burst::Up(at, 1),
+            Burst::Down(at, 2),
+            Burst::Up(at, 2),
+        ];
+        if mode == "slow" {
+            for part in parts {
+                shell.pointer_batch(part.batched());
+            }
+        } else {
+            let mut batch: Vec<_> = parts.into_iter().flat_map(Burst::batched).collect();
+            if mode == "with a hover after" {
+                batch.push(crate::gui::harness::Batched::Input(
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: gpui::point(at.x + px(48.0), at.y),
+                        pressed_button: None,
+                        modifiers: none,
+                    }),
+                ));
+            }
+            shell.pointer_batch(batch);
+        }
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).1,
+            ford..ford + 4,
+            "(3) {mode}: the second press selects ford"
+        );
+        let (pointed, asked) = (
+            super::POINTED.with(Cell::get),
+            super::FRAMES_ASKED.with(Cell::get),
+        );
+        for _ in 0..30 {
+            shell.display_frame(std::time::Duration::from_secs_f64(1.0 / 60.0));
+        }
+        assert_eq!(
+            (super::POINTED.with(Cell::get), super::FRAMES_ASKED.with(Cell::get)),
+            (pointed, asked),
+            "(3) {mode}: quiet frames after it work out nothing"
+        );
+        shell.type_text("Q");
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).0,
+            format!("{}Q{}", &words[..ford], &words[ford + 4..]),
+            "(3) {mode}: a letter replaces the word"
+        );
+        shell.press("ctrl-z");
+    }
 }

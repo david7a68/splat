@@ -1086,3 +1086,29 @@ fn a_hold_ends_with_whole_pairs() {
         Some(Selection::of(link..source.find("now").unwrap(), true))
     );
 }
+
+/// A hold that stays inside the seat is the source's own selection, as the text area makes it:
+/// no pair rule (a range that reaches past the seat takes both marks of a pair or neither).
+#[test]
+fn a_hold_inside_the_seat_keeps_its_bytes() {
+    let source = "A **strong** word.\n\nAfter.\n";
+    let mut model = NoteModel::new(source);
+    model.set_selection(Selection::caret(1));
+    let inner = source.find("strong").unwrap();
+    model.hold(NoteByte::new(inner + 2), NoteByte::new(source.find(" word").unwrap() + 2));
+    model.end_hold(None);
+    assert_eq!(
+        model.selection().unwrap().range(),
+        inner + 2..source.find(" word").unwrap() + 2,
+        "inside the seat: its own bytes"
+    );
+    model.set_selection(Selection::caret(1));
+    let after = source.find("After").unwrap();
+    model.hold(NoteByte::new(inner + 2), NoteByte::new(after + 2));
+    model.end_hold(None);
+    assert_eq!(
+        model.selection().unwrap().range(),
+        source.find("**").unwrap()..after + 2,
+        "past the seat: the pair whole"
+    );
+}

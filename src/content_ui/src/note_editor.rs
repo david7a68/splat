@@ -1294,30 +1294,41 @@ impl NoteModel {
         self.go(ModeMove::Hold(selection));
     }
 
-    /// The hold ends, its head at `head` (`None`: where it is): its range, grown to take both
-    /// marks of a pair or neither (`select_drawn`), becomes the selection in one move, and the
-    /// seat derives from it. Nothing when no hold goes on.
+    /// The hold ends, its head at `head` (`None`: where it is): its range becomes the selection
+    /// in one move, and the seat derives from it. A range that reaches past the held seat was read
+    /// on drawn rows: it grows to take both marks of a pair or neither (`select_drawn`); one inside
+    /// the seat is the source's own selection, as the text area makes it. Nothing when no hold
+    /// goes on.
     pub fn end_hold(&mut self, head: Option<NoteByte>) {
-        let Mode::Holding { selection, .. } = self.mode else {
+        let Mode::Holding { selection, seat } = self.mode else {
             return;
         };
         let head = head.map_or(selection.head, |head| self.byte(head.0));
-        let selection = self.select_drawn(selection.anchor, head);
+        let selection = self.select_drawn(selection.anchor, head, seat.map(Seat::range));
         self.since = Since::Move;
         self.go(ModeMove::Open(selection));
     }
 
     /// The selection a hold from byte `anchor` to byte `head` ends with (`end_hold`), clipped
-    /// (`byte`): its range grown to take both marks of a pair or neither.
-    pub fn drawn_range(&self, anchor: usize, head: usize) -> Selection {
-        self.select_drawn(self.byte(anchor), self.byte(head))
+    /// (`byte`), when the seat it held was `seat` (`None`: the note was at rest).
+    pub fn drawn_range(&self, anchor: usize, head: usize, seat: Option<Range<usize>>) -> Selection {
+        self.select_drawn(self.byte(anchor), self.byte(head), seat)
     }
 
-    /// The selection from `anchor` to `head` (`head` the caret), its range grown so that it holds
-    /// both marks of a pair or neither (`markdown_keys::select_drawn`).
-    fn select_drawn(&self, anchor: NoteByte, head: NoteByte) -> Selection {
+    /// The selection from `anchor` to `head` (`head` the caret); when its range reaches past
+    /// `seat`, grown so that it holds both marks of a pair or neither
+    /// (`markdown_keys::select_drawn`).
+    fn select_drawn(
+        &self,
+        anchor: NoteByte,
+        head: NoteByte,
+        seat: Option<Range<usize>>,
+    ) -> Selection {
         let (anchor, head) = (anchor.0, head.0);
         let range = anchor.min(head)..anchor.max(head);
+        if seat.is_some_and(|seat| seat.start <= range.start && range.end <= seat.end) {
+            return self.select(range, head < anchor);
+        }
         // The managed blocks are drawn as one line each: an end inside one takes it whole.
         let wholes: Vec<Range<usize>> = self
             .segments
