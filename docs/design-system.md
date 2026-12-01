@@ -1043,11 +1043,14 @@ the note (`note_editor::segments`: a paragraph, a heading, one list item, a tabl
 made with the blocks, and each row draws its own piece of the bars of the quotes that hold it. The document
 places its rows itself (`kit::markdown::placed`): it keeps each row's height, and builds, lays out and paints
 only the rows near what is visible of it (the part the content mask shows, and one view height above and below
-it), the open block's rows in the note editor, and the rows whose Tab stops the keyboard can reach next. A host
-passes nothing for this. A row whose height is not known yet (a load, an edit, a new width) is laid out in the
-document's flow, so the document is as tall as its rows in every frame. A link or figure in a row that is not
-built has no target that frame; Tab still reaches it (the rows that hold the next and previous Tab stop are
-built), but two Tab presses in one frame can pass over stops between two far rows.
+it), the open block's rows in the note editor, the row whose control has the keyboard, the row of the figure
+the viewer shows, and the rows whose Tab stops the keyboard can reach next. A host passes nothing for this. A
+row whose height is not known yet (a load, an edit, a new width) is laid out in the document's flow, so the
+document is as tall as its rows in every frame. A link or figure in a row that is not built has no target that
+frame; Tab still reaches it (the rows that hold the next and previous Tab stop are built), but two Tab presses in
+one frame can pass over stops between two far rows. What a row keeps for the DM lives in the document's kept
+state (a typed roll, the open figure); a wide table's sideways scroll is the row's own, and goes back to its
+start when the row has been out of the built rows.
 
 | Call | Use |
 | --- | --- |
