@@ -53,13 +53,15 @@ enum Pointer {
     Pressed(Held),
     /// A left press came while the frame on screen did not show the model as it is (`Answer::
     /// NotYet`): it is made at the next paint, at `origin`; `pointer` is where the pointer went
-    /// since, and `up` whether the button came up.
+    /// since, `moved` whether it moved with the button held, and `up` whether the button came
+    /// up.
     Waiting {
         press: Press,
         origin: Point<Pixels>,
         shift: bool,
         clicks: usize,
         pointer: Point<Pixels>,
+        moved: bool,
         up: bool,
     },
     /// The button is held and the pointer moved past the slop: the model holds the press's
@@ -148,18 +150,22 @@ struct Held {
     shift: bool,
     clicks: usize,
     stamp: Stamped<FrameStamp>,
-    /// The pressed byte is the open block's: as in its text area, any move with the button held
-    /// is a drag (elsewhere a press may move the click's allowance (`near`) and stay a press).
+    /// The pressed byte is the open block's (`Held::drags`).
     source: bool,
 }
 
 impl Held {
-    /// Whether the pointer at `position` is still at the place of the press.
-    fn still(&self, position: Point<Pixels>) -> bool {
+    /// Whether the pointer at `position` makes the press a drag; `moved`: it moved with the
+    /// button held (not only the release). In the open block any such move is a drag, also one
+    /// back to the press's own place, as the library text area's drag takes every move with the
+    /// button held (gpui-base `on_drag_move`, state.rs:4302: after a triple press it moves the
+    /// line's end to the pointer). Elsewhere a press may move the click's allowance (`near`) and
+    /// stay a press.
+    fn drags(&self, position: Point<Pixels>, moved: bool) -> bool {
         if self.source {
-            position == self.origin
+            moved
         } else {
-            near(self.origin, position)
+            !near(self.origin, position)
         }
     }
 }
@@ -1004,7 +1010,9 @@ impl NoteState {
             }
             (Idle, Step::Moved(..) | Step::Up(_)) => (Idle, false),
             (Releasing { .. }, Step::Moved(..) | Step::Up(_)) => (was, false),
-            (Pressed(held), Step::Moved(position, true)) if held.still(position) => (was, false),
+            (Pressed(held), Step::Moved(position, true)) if !held.drags(position, true) => {
+                (was, false)
+            }
             (Pressed(held), Step::Moved(position, true)) => {
                 let next = self.drag_to(held.grip, position, None, window, cx);
                 // A drag from a control takes the keyboard to the note, as a press on words does.
@@ -1024,6 +1032,7 @@ impl NoteState {
                     origin,
                     shift,
                     clicks,
+                    moved,
                     up: false,
                     ..
                 },
@@ -1035,6 +1044,7 @@ impl NoteState {
                     shift,
                     clicks,
                     pointer: position,
+                    moved: moved || held,
                     up: !held,
                 },
                 false,
@@ -1045,6 +1055,7 @@ impl NoteState {
                     origin,
                     shift,
                     clicks,
+                    moved,
                     up: false,
                     ..
                 },
@@ -1056,6 +1067,7 @@ impl NoteState {
                     shift,
                     clicks,
                     pointer: position,
+                    moved,
                     up: true,
                 },
                 false,
@@ -1115,11 +1127,18 @@ impl NoteState {
                     shift,
                     clicks,
                     pointer,
+                    moved,
                     up,
                 },
                 Step::Resolve,
             ) => (
-                self.waited(press, (origin, shift, clicks), (pointer, up), window, cx),
+                self.waited(
+                    press,
+                    (origin, shift, clicks),
+                    (pointer, moved, up),
+                    window,
+                    cx,
+                ),
                 false,
             ),
             (Idle | Pressed(_) | Released { .. }, Step::Resolve) => (was, false),
@@ -1238,6 +1257,7 @@ impl NoteState {
                     shift: event.modifiers.shift,
                     clicks: event.click_count,
                     pointer: origin,
+                    moved: false,
                     up: false,
                 };
             }
@@ -1325,7 +1345,7 @@ impl NoteState {
         &mut self,
         press: Press,
         (origin, shift, clicks): (Point<Pixels>, bool, usize),
-        (pointer, up): (Point<Pixels>, bool),
+        (pointer, moved, up): (Point<Pixels>, bool, bool),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pointer {
@@ -1341,7 +1361,7 @@ impl NoteState {
             first_mouse: false,
         };
         let next = match self.press(press, Idle, (&event, false), window, cx) {
-            Pressed(held) if !held.still(pointer) => {
+            Pressed(held) if held.drags(pointer, moved) => {
                 let next = self.drag_to(held.grip, pointer, None, window, cx);
                 self.keyboard_to_note(window, cx);
                 next
@@ -1366,6 +1386,7 @@ impl NoteState {
                 shift,
                 clicks,
                 pointer,
+                moved,
                 up: true,
             },
             Idle | Releasing { .. } | Released { .. } => Idle,
@@ -2359,21 +2380,27 @@ fn utf16_byte(text: &str, units: usize) -> usize {
     text.len()
 }
 
-/// How far a glyph may reach to each side of a point (`source_hit`): wider than any glyph.
-const GLYPH_REACH: f32 = 96.0;
+/// How far right of a glyph's left edge the next glyph's index is read (`source_hit`): past
+/// the rounding of a window coordinate, and less than any glyph's width.
+const PAST_EDGE: f32 = 0.01;
 
 /// The byte of the open block's `text` under `position` on display row `row`, as the library
-/// text area reads a press or a drag there (gpui-base `resolve_mouse_position`, state.rs:3896,
-/// with GPUI's `ShapedLine::closest_index_for_x`: both private to them). Built on the library's
-/// one public answer for a point, `character_index_for_point` (state.rs:5387), which gives the
-/// glyph under a point (GPUI's `index_for_x`) in UTF-16 units, or nothing right of the row and
-/// outside the text area. The adapter: the glyph's left and right edges are where that answer
-/// changes (found by halving); then the half-glyph rule of `closest_index_for_x`: the next
-/// glyph's byte when its edge is strictly nearer than this glyph's, else this glyph's; past the
-/// row's last glyph, the row's end (the next row's first byte at a soft wrap), and a row of one
-/// byte its end past the glyph's middle. Glyphs, not characters: a ligature, an emoji or a letter
-/// with its accent is one, and right-to-left text is read in the order it is drawn. Left of the
-/// row is its start, right of it its end.
+/// text area reads a press or a drag there: gpui-base `resolve_mouse_position` (state.rs:3896)
+/// with GPUI's `ShapedLine::closest_index_for_x` (gpui-pre line_layout.rs:79), both private.
+/// Built on two public functions of the library: `character_index_for_point` (state.rs:5387,
+/// GPUI's `index_for_x`) gives the glyph under a point, and `range_to_bounds` (state.rs:4481,
+/// GPUI's `x_for_index`) a byte's caret place, which is the left edge of the glyph at or after
+/// it. The adapter is `closest_index_for_x` on them: the glyph under the pointer, or the next
+/// glyph when the pointer is strictly nearer to the next glyph's left edge than to this one's
+/// (a tie goes to this glyph); past the row's last glyph, the row's end (the next row's first
+/// byte at a soft wrap), and on a row of one byte its end past the glyph's middle. Left of the
+/// row, its start; right of it, its end. A ligature is one glyph, as in the library.
+///
+/// The answer is then put on a grapheme boundary (`on_grapheme`). Stated differences, each
+/// pinned by a test: at a point within one step of the window's pixel grid (2^-16 px near x =
+/// 200) of the exact middle between two glyph edges, the library decides by bits that no
+/// public function gives; in right-to-left text a caret place is not its glyph's left edge; a
+/// joined emoji or a combining sequence can land at its other end.
 fn source_hit(
     (input, window, cx): (&Entity<TextareaState>, &mut Window, &mut App),
     text: &str,
@@ -2381,15 +2408,9 @@ fn source_hit(
     position: Point<Pixels>,
 ) -> usize {
     use gpui::EntityInputHandler as _;
-    let (start, end, left) = {
-        let input = input.read(cx);
-        let (start, end) = row_bytes(input.display_map(), text, row);
-        let left = input
-            .range_to_bounds(&(start..start))
-            .map_or(input.input_bounds().left(), |caret| caret.left());
-        (start, end, left)
-    };
-    let mut glyph = |x: Pixels| {
+    let (start, end) = row_bytes(input.read(cx).display_map(), text, row);
+    let x = position.x;
+    let glyph = |window: &mut Window, cx: &mut App, x: Pixels| {
         input
             .update(cx, |input, cx| {
                 input.character_index_for_point(point(x, position.y), window, cx)
@@ -2397,62 +2418,65 @@ fn source_hit(
             .map(|units| utf16_byte(text, units))
             .filter(|at| (start..end).contains(at))
     };
-    let x = position.x;
-    let Some(here) = glyph(x) else {
-        return if x < left { start } else { end };
+    let caret = |cx: &App, at: usize| {
+        input
+            .read(cx)
+            .range_to_bounds(&(at..at))
+            .map(|caret| caret.left())
     };
-    // Where the answer stops being `here`, from `inside` toward `outside`.
-    let mut edge = |inside: Pixels, outside: Pixels| {
-        let (mut inside, mut outside) = (inside, outside);
-        for _ in 0..16 {
-            let middle = (inside + outside) / 2.0;
-            if glyph(middle) == Some(here) {
-                inside = middle;
+    let after = |at: usize| at + text[at..].chars().next().map_or(1, char::len_utf8);
+    let Some(here) = glyph(window, cx, x) else {
+        let row_left = caret(cx, start).unwrap_or_else(|| input.read(cx).input_bounds().left());
+        return if x < row_left { start } else { end };
+    };
+    let next_place = (after(here) < end)
+        .then(|| caret(cx, after(here)))
+        .flatten();
+    let next = next_place.and_then(|place| {
+        glyph(window, cx, place + px(PAST_EDGE))
+            .filter(|next| *next > here)
+            .map(|next| (next, place))
+    });
+    let at = match (caret(cx, here), next) {
+        (None, _) => here,
+        (Some(left), _) if x <= left => here,
+        (Some(left), Some((next, place))) => {
+            if place - x < x - left {
+                next
             } else {
-                outside = middle;
+                here
             }
         }
-        (outside, glyph(outside))
+        // The row's one byte: its end past the glyph's middle (the row's end is its right edge).
+        (Some(left), None) if end - start == 1 => match caret(cx, end) {
+            Some(right) if x - left <= (right - left) / 2.0 => start,
+            _ => end,
+        },
+        (Some(_), None) => end,
     };
-    let (right, next) = edge(x, x + px(GLYPH_REACH));
-    // The glyph's left edge: its caret place, where that is at or left of the pointer (exact,
-    // so a pointer on the edge is on this glyph, as in GPUI); else where the answer changes.
-    let caret = input
-        .read(cx)
-        .range_to_bounds(&(here..here))
-        .map(|caret| caret.left())
-        .filter(|caret| *caret <= x && x - *caret < px(GLYPH_REACH));
-    let here_left = match caret {
-        Some(caret) => caret,
-        None if here == start => left,
-        None => {
-            let mut glyph = |x: Pixels| {
-                input
-                    .update(cx, |input, cx| {
-                        input.character_index_for_point(point(x, position.y), window, cx)
-                    })
-                    .map(|units| utf16_byte(text, units))
-            };
-            let (mut inside, mut outside) = (x, x - px(GLYPH_REACH));
-            for _ in 0..16 {
-                let middle = (inside + outside) / 2.0;
-                if glyph(middle) == Some(here) {
-                    inside = middle;
-                } else {
-                    outside = middle;
-                }
-            }
-            outside
-        }
-    };
-    if x <= here_left {
-        return here;
+    on_grapheme(text, at, |at| caret(cx, at), x)
+}
+
+/// `at` if it is a grapheme boundary of `text`; else the boundary of its grapheme whose caret
+/// place is nearer `x` (a tie goes to the grapheme's start). A click never puts the caret inside
+/// a joined emoji or a letter with its combining mark (Unicode segmentation, extended).
+fn on_grapheme(text: &str, at: usize, caret: impl Fn(usize) -> Option<Pixels>, x: Pixels) -> usize {
+    use unicode_segmentation::GraphemeCursor;
+    let at = floor_boundary(text, at);
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    if cursor.is_boundary(text, 0).unwrap_or(true) {
+        return at;
     }
-    match next {
-        Some(next) if right - x < x - here_left => next,
-        Some(_) => here,
-        None if end - start == 1 && x - here_left <= (right - here_left) / 2.0 => start,
-        None => end,
+    let first = cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0);
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    let last = cursor
+        .next_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(text.len());
+    match (caret(first), caret(last)) {
+        (Some(left), Some(right)) if (right - x).abs() < (x - left).abs() => last,
+        _ => first,
     }
 }
 
