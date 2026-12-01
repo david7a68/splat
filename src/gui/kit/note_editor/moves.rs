@@ -284,6 +284,10 @@ fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
 /// own: so `12.50` is the words `12`, `.` and `50`, and a press on the blank after a word
 /// selects that blank. `None` at the text's end, where no character is: the library then leaves
 /// the selection as the first press made it.
+///
+/// A copy: the library’s rule is private (gpui-base 0.11 `src/text_boundary.rs:28`, used by
+/// `select_word`, `src/input/base/selection.rs:25`). Its oracle is the gesture walk’s `double` and
+/// `double_drag` kinds (`gestures_in_the_open_block_agree_with_the_plain_editor`).
 fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Kind {
@@ -329,6 +333,10 @@ fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
 /// swap; after a double press (`word`), the selection then keeps that word whole. So the head
 /// of a range that holds the word moves by character, and inside the word the direction stays
 /// what the last move made it. The new anchor and head.
+///
+/// A copy: the library’s function is private (gpui-base 0.11 `src/input/base/state.rs:4010`).
+/// Its oracle is the gesture walk’s `source_drag`, `drag_left`, `drag_right`, `double_drag` and
+/// `triple_drag` kinds.
 fn extend(
     selection: Selection,
     to: NoteByte,
@@ -354,6 +362,10 @@ fn extend(
 
 /// The source line of `text` that holds byte `at`, without its line break: the line a triple
 /// press selects, as the library text area's `line_range` gives it.
+///
+/// A copy: the library’s function is not exported (gpui-base 0.11
+/// `src/input/base/selection.rs:65`, used by `select_line` at `:48`). Its oracle is the gesture
+/// walk’s `triple` and `triple_drag` kinds.
 fn line_at(text: &str, at: usize) -> Range<usize> {
     let at = floor_boundary(text, at);
     let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
