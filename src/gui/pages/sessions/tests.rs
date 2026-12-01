@@ -4611,3 +4611,22 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
     shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
     shell_at(shell, "05-table-open", words.find("| Wolf"));
 }
+
+#[test]
+fn probe1000_session_host_rows() {
+    use crate::gui::kit::markdown::probe1000_count;
+    let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let words = format!(
+        "# Session\n\n## What happened\n\n{}",
+        "Words on the road.\n\n".repeat(300)
+    );
+    set_note(&mut shell, &words);
+    probe1000_count(&mut shell, "Session Write");
+    shell.click("Read");
+    probe1000_count(&mut shell, "Session Read");
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    probe1000_count(&mut shell, "Notes panel");
+}

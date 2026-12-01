@@ -1277,6 +1277,15 @@ fn file_formats_flagged_value() {
 /// note link in its words opens the note it names at the heading it names.
 #[test]
 fn world_entry_rolls_and_links_to_a_heading() {
+    world_heading_probe("##");
+}
+
+#[test]
+fn probe1000_world_first_visit_heading() {
+    world_heading_probe("###");
+}
+
+fn world_heading_probe(level: &str) {
     let mut shell = world("world-entry-links", default_size());
     let check = splat::content::dice_text::RollLink::d20(
         splat::content::dice_text::D20::Check,
@@ -1305,7 +1314,7 @@ fn world_entry_rolls_and_links_to_a_heading() {
     std::fs::write(
         root(&mut shell).join("Night Watch.md"),
         format!(
-            "# Night Watch\n\n{}## Later that night\n\nThe end.\n",
+            "# Night Watch\n\n{}{level} Later that night\n\nThe end.\n",
             "Words on a line.\n\n".repeat(60)
         ),
     )
@@ -2275,4 +2284,69 @@ fn world_part_of_safety() {
     assert!(shell.bounds("Edit in Obsidian").is_some());
     shell.capture("world-part-of-safety__07-unread-groups-edit-repair-link__1200x800");
     shell.click("Cancel");
+}
+
+#[test]
+fn probe1000_world_lookup_rows() {
+    use crate::gui::kit::markdown::probe1000_count;
+    let mut shell = world("world-text", default_size());
+    let body = "Words on the road.\n\n".repeat(300);
+    let id = flat_entry(&mut shell, "NPCs/Fern.md", "Fern", "splat_type: npc", &body);
+    reload(&mut shell, Some(id));
+    shell.update(move |root, _, _| root.app.world_page.press_note(id));
+    probe1000_count(&mut shell, "World editable");
+    shell.click("Timeline");
+    look_up(&mut shell, "Fern");
+    probe1000_count(&mut shell, "Lookup editable");
+}
+
+#[test]
+fn probe1000_world_duplicate_with_caret() {
+    let mut shell = world("world-duplicate-camp", default_size());
+    let body = format!(
+        "### Camp\n\n[[Fern#Camp|Camp link]]\n\n{}### Camp\n\nSecond camp.\n\n{}",
+        "On the road.\n\n".repeat(90),
+        "After camp.\n\n".repeat(30)
+    );
+    let id = flat_entry(&mut shell, "NPCs/Fern.md", "Fern", "splat_type: npc", &body);
+    reload(&mut shell, Some(id));
+    shell.update(move |root, _, _| root.app.world_page.press_note(id));
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().id);
+    shell.update(move |root, window, cx| {
+        let note = root.pages.world.jump.editor(campaign, id, window, cx);
+        let at = note.read(cx).words.find("### Camp").unwrap() + 4;
+        note.set_caret(at, window, cx);
+        note.focus(window, cx);
+    });
+    let seen = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.contains("Camp link"))
+        .expect("link visible")
+        .1;
+    shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));
+    let offset = shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
+    assert!(
+        offset < px(-500.0),
+        "the World link goes to the drawn Camp heading: {offset:?}"
+    );
+}
+
+#[test]
+fn probe1000_world_plain_note_rows() {
+    let mut shell = world("world-entry-links", default_size());
+    let mut body = "# Roadbook\n\n".to_owned();
+    for n in 0..180 {
+        body.push_str(&format!(
+            "## Room {n}\n\nSee [the ford {n}](https://example.com/ford).\n\n"
+        ));
+    }
+    std::fs::write(root(&mut shell).join("Roadbook.md"), body).unwrap();
+    reload(&mut shell, None);
+    let id = note_id(&mut shell, "Roadbook");
+    shell.update(move |root, _, _| root.app.world_page.press_note(id));
+    crate::gui::kit::markdown::probe1000_count(&mut shell, "World plain linked sections");
+    shell.click("Timeline");
+    look_up(&mut shell, "Roadbook");
+    crate::gui::kit::markdown::probe1000_count(&mut shell, "Lookup plain linked sections");
 }

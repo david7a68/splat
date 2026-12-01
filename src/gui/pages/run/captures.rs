@@ -2197,3 +2197,15 @@ fn a_prep_link_comes_into_view_on_tab() {
     }
     panic!("Tab never reached the Prep link");
 }
+
+#[test]
+fn probe1000_run_prep_rows() {
+    let mut shell = Shell::new("run-prep-links", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    select(&mut shell, ATTACKER);
+    on_run(&mut shell, move |run| {
+        run.setup_details = "Room on the road.\n\n".repeat(300);
+        run.panel = Panel::Encounter;
+    });
+    kit::markdown::probe1000_count(&mut shell, "Run Prep");
+}

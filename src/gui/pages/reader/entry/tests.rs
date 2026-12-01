@@ -551,3 +551,21 @@ fn an_entry_link_finds_its_entry_by_id_and_file() {
     };
     assert_eq!(moved.place_in(&now), None, "another file opens nothing");
 }
+
+#[test]
+fn probe1000_creature_rows() {
+    let mut shell = shell("library-browse", Seed::Empty, at(DEFAULT));
+    let mut dragon = builtin("definitions/creatures/adult_black_dragon.md");
+    dragon.body.push_str(&format!(
+        "\n\n## Patrol\n\n{}",
+        "Room on the road.\n\n".repeat(300)
+    ));
+    show_entry(
+        &mut shell,
+        READER,
+        dragon,
+        "Creature",
+        Rc::new(Cell::new(None)),
+    );
+    crate::gui::kit::markdown::probe1000_count(&mut shell, "Stat block");
+}

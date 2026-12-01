@@ -56,7 +56,7 @@ impl Stops {
                 ..Self::default()
             },
             Block::Table(table) => Self {
-                controls: matches!(table.rolls, Some(Ok(_))),
+                controls: matches!(table.roll(), Some(Ok(_))),
                 ..Self::default()
             },
             _ => Self::default(),

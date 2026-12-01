@@ -1170,10 +1170,13 @@ fn tab_reaches_links_far_from_the_view() {
     // A new link index prepares the document again, and its links have no targets for a frame:
     // wait for it, so a Tab press meets drawn links.
     with_index(&mut shell);
-    // A link every 60 lines, each more than a view (and a band of views) from the next.
+    // A link every 60 lines, each more than a view (and a band of views) from the next; between
+    // the first two, a roll table whose rows do not cover its dice: a warning, no Tab stop.
     let long: String = (0..240)
         .map(|n| {
-            if n % 60 == 30 {
+            if n == 60 {
+                "<!-- splat:rolls key=river dice=1d6 -->\n\n| d6 | Result |\n| --- | --- |\n| 1-5 | Rain |\n\n".to_owned()
+            } else if n % 60 == 30 {
                 format!("[Ford {n}](https://example.com/{n}) on a line.\n\n")
             } else {
                 "Words on a line.\n\n".to_owned()
@@ -1217,7 +1220,19 @@ fn tab_reaches_links_far_from_the_view() {
             .into_iter()
             .find(|name| name.starts_with(kit::markdown::FOCUSED))
     };
+    // Every placed row counted as holding a Tab stop built one (`TabRows` and the draw agree).
+    let silent = || {
+        crate::gui::kit::markdown::LAST_PLACED.with(|last| {
+            let silent = last.borrow().as_ref().map(|placed| placed.silent.clone());
+            assert_eq!(
+                silent,
+                Some(Vec::new()),
+                "a row counted as holding a Tab stop built none"
+            );
+        })
+    };
     let in_view = |shell: &mut Shell, name: &str| {
+        silent();
         let column = scroll.bounds();
         let link = shell.bounds(name).expect("the focused link is drawn");
         assert!(
@@ -1407,4 +1422,205 @@ fn an_open_figure_keeps_its_row_far_from_the_view() {
         shell.bounds(full).is_some(),
         "the figure has the keyboard again, far from the view"
     );
+}
+
+#[test]
+fn probe1000_offscreen_image_height() {
+    let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(300, 160)
+        .save(root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
+    // Tab stops at the top and the bottom, the figure in the middle.
+    let source = format!(
+        "[Ford](https://example.com/ford) at the top.\n\n{}*The keep* ([image](https://a/map.png))\n\n{}[Mill](https://example.com/mill) at the bottom.\n",
+        "Words on a line.\n\n".repeat(100),
+        "Words on a line.\n\n".repeat(100)
+    );
+    let initial = source.replace("*The keep* ([image](https://a/map.png))", "A line.");
+    let current = Rc::new(std::cell::RefCell::new(initial));
+    let read = current.clone();
+    let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        kit::markdown("far-keep", read.borrow().clone())
+            .entry("The keep")
+            .jump_in(column)
+            .into_any_element()
+    });
+
+    *current.borrow_mut() = source;
+    shell.settle();
+    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+    shell.settle();
+    let initial = kit::markdown::LAST_PLACED.with(|report| report.borrow().clone().unwrap());
+    let before = scroll.max_offset().y;
+    eprintln!(
+        "settled image height before visiting: {:?}, fresh {:?}",
+        initial.bounds.size.height, initial.fresh
+    );
+    scroll.set_offset(gpui::point(px(0.0), -before / 2.0));
+    shell.settle();
+    let after = scroll.max_offset().y;
+    eprintln!("image scroll range before and after visiting: {before:?} and {after:?}");
+    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+    shell.settle();
+    let placed = kit::markdown::LAST_PLACED.with(|report| report.borrow().clone().unwrap());
+    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(false));
+    let fresh = placed.fresh.unwrap();
+    assert_eq!(placed.bounds.size.height, fresh, "figure after visiting");
+    assert_eq!(
+        (initial.bounds.size.height, before),
+        (initial.fresh.unwrap(), after),
+        "the document must include the loaded image before the first visit"
+    );
+}
+
+#[test]
+fn probe1000_sectioned_entry_cost() {
+    use super::entry::{EntryView, Source};
+    use crate::library::view::NoLinks;
+    use std::cell::Cell;
+    let mut shell = Shell::new("markdown-sectioned-cost", Seed::Empty);
+    with_index(&mut shell);
+    let mut samples = Vec::new();
+    for count in [60usize, 180] {
+        let body: gpui::SharedString = (0..count).map(|n| format!(
+            "## Room {n}\n\nA room on the way to [the ford {n}](https://example.com/ford).\n\n"
+        )).collect::<String>().into();
+        show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+            EntryView::new(
+                "rooms",
+                "Rooms",
+                None,
+                body.clone(),
+                Source::default(),
+                Rc::new(NoLinks),
+            )
+            .jump_in(column)
+            .into_any_element()
+        });
+        let words = |shell: &mut Shell, frames| {
+            let before = kit::markdown::LAYOUTS.with(Cell::get);
+            shell.frame_cost(frames);
+            kit::markdown::LAYOUTS.with(Cell::get) - before
+        };
+        samples.push(words(&mut shell, 2) - words(&mut shell, 1));
+    }
+    assert_eq!(
+        samples[0], samples[1],
+        "quiet sectioned entry word layouts, 60 and 180 rooms: {samples:?}"
+    );
+}
+
+#[test]
+fn probe1000_same_heading_before_start() {
+    let mut shell = Shell::new("markdown-repeated-heading", Seed::Empty);
+    with_index(&mut shell);
+    let source = format!(
+        "## Camp\n\nAbove window.\n\n{}## Camp\n\n{}",
+        "On the trail.\n\n".repeat(90),
+        "Rest.\n\n".repeat(90)
+    );
+    let start = source.find("On the trail").unwrap();
+    let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
+        kit::markdown("camp", source.clone())
+            .written()
+            .start(start)
+            .jump_in(handle)
+            .into_any_element()
+    });
+    shell.update(|root, _, cx| {
+        crate::markdown_view::want_heading(&root.ctx, Some("Camp".into()));
+        cx.notify();
+    });
+    assert!(
+        scroll.offset().y < px(-500.0),
+        "must land on Camp in the shown source; offset {:?}",
+        scroll.offset().y
+    );
+}
+
+#[test]
+fn probe1000_mixed_carry() {
+    use crate::gui::kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+    let mut shell = Shell::new("markdown-carry", Seed::Empty);
+    with_index(&mut shell);
+    let chunk = "A line on the trail.\n\n".repeat(60);
+    let body = format!(
+        "{chunk}## Arrival\n\n1. **First**\n2. [The mill][mill]\n\n> Words by the ford.\n\n| Path | Water |\n| --- | --- |\n| Short | Deep |\n\n- [ ] Open\n\n{chunk}[mill]: https://example.com/mill\n"
+    );
+    let state = Rc::new(std::cell::RefCell::new(body.clone()));
+    let start = Rc::new(std::cell::Cell::new(0));
+    let (read, from) = (state.clone(), start.clone());
+    show_scrolled(&mut shell, 405.0, move |handle| {
+        kit::markdown("carry", read.borrow().clone())
+            .start(from.get())
+            .written()
+            .jump_in(handle)
+            .on_task_press(|_, _, _| {})
+            .into_any_element()
+    });
+    CHECK_EVERY_ROW.with(|x| x.set(true));
+    for (old, new) in [
+        ("1. **First**", "1. Inserted\n2. **First**"),
+        (
+            "[mill]: https://example.com/mill",
+            "[elsewhere]: https://example.com/mill",
+        ),
+        ("> Words by", "Words by"),
+        ("| --- | --- |", "no delimiter"),
+        ("## Arrival", "### Arrival"),
+        ("[ ] Open", "[x] Open"),
+    ] {
+        let next = state.borrow().replace(old, new);
+        *state.borrow_mut() = next;
+        shell.settle();
+        let p = LAST_PLACED.with(|x| x.borrow().clone().unwrap());
+        assert_eq!(p.bounds.size.height, p.fresh.unwrap(), "changed {old}");
+    }
+    start.set(state.borrow().find("### Arrival").unwrap());
+    shell.settle();
+    let p = LAST_PLACED.with(|x| x.borrow().clone().unwrap());
+    assert_eq!(
+        p.bounds.size.height,
+        p.fresh.unwrap(),
+        "changed window start"
+    );
+    CHECK_EVERY_ROW.with(|x| x.set(false));
+}
+
+#[test]
+fn probe1000_move_to_scaled_display() {
+    use crate::gui::kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+    let mut shell = Shell::new("markdown-scale", Seed::Empty);
+    with_index(&mut shell);
+    let source = "## Camp on the road\n\nThe horses stop by the ford.\n\n".repeat(200);
+    show_scrolled(&mut shell, 400.0, move |handle| {
+        kit::markdown("scale", source.clone())
+            .jump_in(handle)
+            .into_any_element()
+    });
+    CHECK_EVERY_ROW.with(|x| x.set(true));
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        shell.update(|_, window, _| window.set_scale_factor(scale));
+        shell.settle();
+        let p = LAST_PLACED.with(|x| x.borrow().clone().unwrap());
+        let fresh = p.fresh.unwrap();
+        eprintln!(
+            "scale {scale}: document {:?}, fresh {fresh:?}",
+            p.bounds.size.height
+        );
+        assert!(
+            (p.bounds.size.height - fresh).abs() < px(2.0),
+            "scale {scale} settled height"
+        );
+    }
+    CHECK_EVERY_ROW.with(|x| x.set(false));
 }

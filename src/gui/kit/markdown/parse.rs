@@ -179,6 +179,17 @@ pub(crate) struct Table {
 }
 
 impl Table {
+    /// What a marked table offers under it: its marker when the marker reads and the rows cover
+    /// its dice (the Roll button and a typed roll), else the warning drawn in their place. The
+    /// one decision between controls and a warning (`Draw::roll_control`, `rows::Stops`).
+    pub(crate) fn roll(&self) -> Option<Result<&crate::roll_table::Marker, String>> {
+        let marker = match self.rolls.as_ref()? {
+            Ok(marker) => marker,
+            Err(error) => return Some(Err(error.clone())),
+        };
+        Some(crate::roll_table::table_rows(&marker.dice, &self.rows).map(|_| marker))
+    }
+
     /// A cell's words as the table shows them.
     pub(crate) fn display<'a>(&self, cell: &'a str) -> &'a str {
         if !self.compact {

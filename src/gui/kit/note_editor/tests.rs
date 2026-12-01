@@ -4460,3 +4460,25 @@ fn select_all_cost_report() {
         note.len()
     );
 }
+
+#[test]
+fn probe1000_tall_hole_input() {
+    let mut shell = Shell::new("gpui-note-editor-view", Seed::Campaign);
+    let words = "Road to the ford.\n\n".repeat(300);
+    let pair = show(&mut shell, &words);
+    pair.reset(&mut shell, Which::Note, &words, 0..0, false);
+    shell.press("ctrl-a");
+    assert_eq!(pair.state(&mut shell, Which::Note).1, 0..words.len());
+    let note = pair.note.clone();
+    shell.update(|_, window, cx| {
+        assert!(note.input(cx).read(cx).focus_handle(cx).is_focused(window));
+        note.compose("ふ", window, cx);
+    });
+    shell.update(|_, window, cx| note.commit("舟", window, cx));
+    assert_eq!(pair.state(&mut shell, Which::Note).0, "舟");
+    shell.press("ctrl-z");
+    assert_eq!(pair.state(&mut shell, Which::Note).0, words);
+    shell.press("ctrl-end enter enter enter");
+    shell.type_text("End");
+    assert!(pair.state(&mut shell, Which::Note).0.ends_with("\n\n\nEnd"));
+}

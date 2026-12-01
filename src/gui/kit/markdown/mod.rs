@@ -1189,6 +1189,13 @@ impl Draw {
             })
             .read(cx)
             .clone();
+        #[cfg(test)]
+        placed::STOP_ROWS.with(|rows| {
+            rows.borrow_mut()
+                .entry(format!("{:?}", self.id))
+                .or_default()
+                .insert(rows::row_of(&self.rows, at).0);
+        });
         if focus.is_focused(window) {
             let row = rows::row_of(&self.rows, at).0;
             self.kept.update(cx, |kept, _| kept.focused = Some(row));
@@ -1812,8 +1819,11 @@ impl Draw {
             matched,
             recorder.as_ref().zip(self.source_of(at)),
         ));
-        if let Some(marker) = &table.rolls {
-            block = block.child(self.roll_control(at, table, marker, window, cx));
+        if let Some(roll) = table.roll() {
+            block = block.child(match roll {
+                Ok(marker) => self.roll_control(at, table, marker, window, cx),
+                Err(error) => warning(&error),
+            });
         }
         block.child(super::gap(S)).into_any_element()
     }
@@ -1829,17 +1839,10 @@ impl Draw {
         &self,
         at: usize,
         table: &parse::Table,
-        marker: &Result<crate::roll_table::Marker, String>,
+        marker: &crate::roll_table::Marker,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let marker = match marker {
-            Ok(marker) => marker,
-            Err(error) => return warning(error),
-        };
-        if let Err(error) = crate::roll_table::table_rows(&marker.dice, &table.rows) {
-            return warning(&error);
-        }
         let reader = self.roll_reader(at);
         let ask = {
             let ctx = self.ctx.clone();
@@ -2137,4 +2140,19 @@ fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyEl
                 )
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+pub(crate) fn probe1000_count(shell: &mut crate::gui::harness::Shell, host: &str) {
+    use placed::PROBE_COUNTS;
+    PROBE_COUNTS.with(|counts| *counts.borrow_mut() = Some(Default::default()));
+    shell.settle();
+    let counts = PROBE_COUNTS.with(|counts| counts.borrow_mut().take().unwrap());
+    let built: usize = counts.values().map(|(placed, _)| *placed).sum();
+    let total: usize = counts.values().map(|(_, total)| *total).sum();
+    eprintln!("{host}: {built}/{total} rows in {} Readers", counts.len());
+    if counts.len() < 5 {
+        eprintln!("{counts:?}");
+    }
+    assert!(total >= 180, "{host}: expected long content");
 }

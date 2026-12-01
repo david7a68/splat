@@ -56,9 +56,14 @@ pub(super) struct MeasureKey {
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static PROBE_COUNTS: RefCell<Option<HashMap<String, (usize, usize)>>> = RefCell::new(None);
     /// How many rows the measure pass laid out on this thread (a test reads it: a quiet frame
     /// measures none, a typed key a few).
     pub(crate) static ROWS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The rows that built a Tab stop, by document, since its last placement (a test reads
+    /// it through `PlacedReport::silent`).
+    pub(crate) static STOP_ROWS: RefCell<HashMap<String, std::collections::HashSet<usize>>> =
+        RefCell::new(HashMap::new());
     /// What the last placed document on this thread placed (a test reads it).
     pub(crate) static LAST_PLACED: RefCell<Option<PlacedReport>> = const { RefCell::new(None) };
     /// While set, each placed document also lays out every drawn row afresh, for a test of the
@@ -81,6 +86,8 @@ pub(crate) struct PlacedReport {
     /// With `CHECK_EVERY_ROW`: every drawn row laid out afresh, alone, at the width, and the
     /// hole, summed.
     pub fresh: Option<Pixels>,
+    /// The placed rows counted as holding a Tab stop (`TabRows`) that built none.
+    pub silent: Vec<usize>,
 }
 
 /// Each row's height at one measure key, kept between frames.
@@ -793,6 +800,14 @@ impl PlacedRows {
         window: &mut Window,
         cx: &mut App,
     ) {
+        PROBE_COUNTS.with(|counts| {
+            if let Some(counts) = counts.borrow_mut().as_mut() {
+                counts.insert(
+                    format!("{:?}", self.id),
+                    (placed.slots().len(), self.rows.len()),
+                );
+            }
+        });
         let fresh = CHECK_EVERY_ROW.with(std::cell::Cell::get).then(|| {
             let mut sum = layout.height(Slot::Hole);
             let covered = layout
@@ -805,8 +820,21 @@ impl PlacedRows {
             }
             sum
         });
+        let built = STOP_ROWS
+            .with(|rows| rows.borrow_mut().remove(&format!("{:?}", self.draw.id)))
+            .unwrap_or_default();
+        let silent = placed
+            .slots()
+            .iter()
+            .filter_map(|slot| match slot {
+                Slot::Row(at) => Some(*at),
+                Slot::Hole => None,
+            })
+            .filter(|at| self.tab_rows.0.binary_search(at).is_ok() && !built.contains(at))
+            .collect();
         let report = PlacedReport {
             bounds,
+            silent,
             visible: bounds.top() + visible.start..bounds.top() + visible.end,
             rows: placed
                 .slots()
