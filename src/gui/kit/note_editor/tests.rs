@@ -7725,9 +7725,78 @@ fn a_selection_tint_captures() {
         shell.settle();
         shell.capture(&name.replace("__01-across-every-block__", "__02-scrolled-to-the-end__"));
         super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = None);
+        hold_captures(&mut shell, &words, name);
         NOTE_WIDTH.with(|kept| kept.set(520.0));
         NOTE_HEIGHT.with(|kept| kept.set(560.0));
     }
+}
+
+/// Captures of holds, the button held: from the open block into the drawn blocks (the text area
+/// shows its part, the Reader the rest); in a note at rest (the Reader shows it all); from the
+/// open last line up across the figure and the table. `name` is the size's first capture.
+fn hold_captures(shell: &mut Shell, words: &str, name: &str) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let line = Type::Prose.line() / 2.0;
+    // The caret stop of byte `at`, drawn or in the open block.
+    let stop = |shell: &mut Shell, note: &NoteHandle, at: usize| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            note.drawn_stops(cx)
+                .into_iter()
+                .find(|stop| stop.0 == at)
+                .map(|(_, x, top, _)| gpui::point(x + px(0.5), top + line))
+                .expect("a stop at the byte")
+        })
+    };
+    let capture = |shell: &mut Shell, part: &str| {
+        shell.capture(&name.replace("__01-across-every-block__", part));
+    };
+    // From the open block into the drawn blocks.
+    let pair = show(shell, words);
+    let open = words.find("The party left").unwrap() + 4;
+    pair.reset(shell, Which::Note, words, open..open, false);
+    let from = stop(shell, &pair.note, open);
+    let to = stop(shell, &pair.note, words.find("Oats").unwrap() + 2);
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, to, none);
+    capture(shell, "__03-hold-from-the-open-block__");
+    shell.mouse(Up, to, none);
+    // In a note at rest.
+    let pair = show(shell, words);
+    let from = stop(shell, &pair.note, words.find("The party left").unwrap() + 4);
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, to, none);
+    capture(shell, "__04-hold-at-rest__");
+    shell.mouse(Up, to, none);
+    // From the open last line up across the figure and the table, to the highest row shown.
+    let pair = show(shell, words);
+    let last = words.find("Last line").unwrap() + 2;
+    pair.reset(shell, Which::Note, words, last..last, false);
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| {
+        let scroll = note.scroll(cx);
+        scroll.set_offset(gpui::point(px(0.0), -scroll.max_offset().y));
+        window.refresh();
+    });
+    shell.settle();
+    let from = stop(shell, &pair.note, last);
+    let top = {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| {
+            let frame = note.scroll(cx).bounds();
+            note.drawn_stops(cx)
+                .into_iter()
+                .filter(|stop| stop.2 > frame.top() + line)
+                .min_by(|a, b| f32::from(a.2).total_cmp(&f32::from(b.2)))
+                .map(|(_, x, top, _)| gpui::point(x + px(0.5), top + line))
+                .expect("a row shown")
+        })
+    };
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, top, none);
+    capture(shell, "__05-hold-across-the-figure-and-the-table__");
+    shell.mouse(Up, top, none);
 }
 
 /// Whether `range` of `words` cuts no pair the Reader draws (a link, an image, an emphasis, a
