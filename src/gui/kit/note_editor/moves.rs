@@ -576,6 +576,9 @@ impl NoteState {
             None => model.follow(&now.words, Follow::Whole),
         });
         self.cache = Some(to);
+        // The frame on screen is of the words before (`painted`): drawn again, a press on it
+        // reads these (a load of the same words changes the revision and nothing on screen).
+        cx.notify();
         if taken_whole {
             self.pointer(Step::Load, window, cx);
         }

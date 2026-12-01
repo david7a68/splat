@@ -1630,6 +1630,28 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         "The ferryman waits",
         "Gulls circle",
     );
+    // Lookup's editor follows its own note link (a press and release on it).
+    let note = editor(&mut shell, true);
+    shell.settle();
+    let bounds = shell.update(move |_, _, cx| note.scroll(cx).bounds());
+    let link = crate::gui::kit::probe::find_all("Reed Ferry")
+        .into_iter()
+        .find(|link| bounds.contains(&link.center()))
+        .expect("the link in Lookup");
+    shell.click_at(link.center());
+    let showing = shell.read(|root| match root.app.lookup.showing() {
+        crate::lookup::panel_view::Showing::Entry(at) => root
+            .app
+            .lookup
+            .index()
+            .map(|index| index.items[at].entry.name.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        showing.as_deref(),
+        Some("Reed Ferry"),
+        "Lookup follows its own note link"
+    );
     shell.update(|root, _, _| root.app.lookup.close());
     let note = editor(&mut shell, false);
     shell.settle();

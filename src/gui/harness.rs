@@ -477,6 +477,19 @@ impl Shell {
         }
     }
 
+    /// Several pointer events against one painted frame (a press, its moves and its release
+    /// quicker than a frame), then settle.
+    pub(crate) fn pointer_batch(&mut self, events: Vec<PlatformInput>) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                for input in events {
+                    window.dispatch_event(input, cx);
+                }
+            })
+            .expect("the window");
+        self.settle();
+    }
+
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
     /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), leaves the window
     /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.

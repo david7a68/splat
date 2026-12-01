@@ -2128,6 +2128,48 @@ fn notes_panel_beside_another_page() {
         (start..anchor, true),
         "D9: above the panel's first row is its window's start"
     );
+    // R4: Ctrl+J closes the panel during a drag past its column's bottom, and the release comes
+    // then: the hidden column does not scroll. Shown again, it stays still.
+    let panel = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
+    let reset = panel.clone();
+    shell.update(move |_, window, cx| reset.set_caret(start, window, cx));
+    let line = shell.update({
+        let panel = panel.clone();
+        move |_, _, cx| panel.bounds_at(start, cx).unwrap()
+    });
+    let from = gpui::point(line.left(), line.center().y);
+    let below = gpui::point(from.x, column.bottom() + gpui::px(20.0));
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, below, none);
+    shell.press("ctrl-j");
+    assert!(
+        !shell.read(|root| root.app.sessions.notes_open),
+        "the panel closed"
+    );
+    shell.mouse(Up, below, none);
+    let offset = |shell: &mut Shell| {
+        let panel = panel.clone();
+        shell.update(move |_, _, cx| panel.scroll(cx).offset().y)
+    };
+    let hidden = offset(&mut shell);
+    shell.wait(std::time::Duration::from_millis(100));
+    assert_eq!(
+        offset(&mut shell),
+        hidden,
+        "R4: the hidden panel does not scroll"
+    );
+    shell.press("ctrl-j");
+    assert!(
+        shell.read(|root| root.app.sessions.notes_open),
+        "the panel is back"
+    );
+    let shown = offset(&mut shell);
+    shell.wait(std::time::Duration::from_millis(100));
+    assert_eq!(
+        offset(&mut shell),
+        shown,
+        "R4: shown again, the panel stays still"
+    );
     set_note(&mut shell, &before);
     // A stray click leaves the keyboard on nothing: what the DM types still goes in the note.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
@@ -3128,6 +3170,40 @@ fn travel_checks_in_the_plan() {
             cx.notify();
         });
     };
+    // R1: a held link follows only at its release in the document it was pressed in: not just
+    // off the link, not after a key, not after a load of other words.
+    let original = note_words(&mut shell);
+    for case in ["just off", "a key", "other words"] {
+        use crate::gui::harness::MouseInput::{Down, Move, Up};
+        let link = shell.bounds("the rookery").expect("the drawn link");
+        let at = gpui::point(link.right() - gpui::px(1.0), link.center().y);
+        let none = gpui::Modifiers::default();
+        shell.mouse(Down, at, none);
+        let release = match case {
+            "just off" => gpui::point(at.x + gpui::px(2.0), at.y),
+            "a key" => {
+                shell.press("escape");
+                at
+            }
+            _ => {
+                load_note(
+                    &mut shell,
+                    &original.replace("[[Verori|", "[[Shrine of Cinders|"),
+                );
+                shell.wait(std::time::Duration::from_millis(250));
+                at
+            }
+        };
+        shell.mouse(Move, release, none);
+        shell.mouse(Up, release, none);
+        assert!(!open(&mut shell), "R1: a held link, {case}");
+        if open(&mut shell) {
+            close(&mut shell);
+        }
+        load_note(&mut shell, &original);
+        let note = note_handle(&mut shell);
+        shell.update(move |_, window, cx| note.set_caret(usize::MAX, window, cx));
+    }
     for words in ["the rookery", "Verori"] {
         shell.click(words);
         assert!(

@@ -816,9 +816,12 @@ fn a_figure_opens_full_size() {
     let first = source.borrow().clone();
     let pressed = Rc::new(std::cell::Cell::new(0));
     let observe = pressed.clone();
+    let figure_probe = kit::markdown::SourceProbe::default();
+    let probe = figure_probe.clone();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
         let observe = observe.clone();
         kit::markdown("keep", note.borrow().clone())
+            .source_probe(&probe)
             .on_press_source(move |at, _, _, _| {
                 if at.is_some() {
                     observe.set(observe.get() + 1);
@@ -830,6 +833,29 @@ fn a_figure_opens_full_size() {
     });
     let full = kit::markdown::FULL_SIZE;
     assert!(shell.bounds(full).is_none(), "the figure shows in place");
+    // R7: a point on the figure is its source line's (a drag onto it reaches it).
+    let figure = shell.bounds("The keep").expect("the figure");
+    assert_eq!(
+        figure_probe.at(figure.center()),
+        Some(0),
+        "a point on the figure gives its source line"
+    );
+    // R1: a press on the figure held across a change of the words opens nothing at its
+    // release; a click opens it.
+    use crate::gui::harness::MouseInput::{Down, Up};
+    shell.mouse(Down, figure.center(), gpui::Modifiers::default());
+    let before = source.borrow().clone();
+    *source.borrow_mut() = format!("{before}\nOne more line.\n");
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    shell.mouse(Up, figure.center(), gpui::Modifiers::default());
+    assert!(
+        shell.bounds(full).is_none(),
+        "R1: a figure held across a change of the words does not open"
+    );
+    *source.borrow_mut() = before;
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
     shell.click("The keep");
     assert_eq!(pressed.get(), 0, "a figure press reports no source byte");
     let shown = shell
