@@ -32,51 +32,386 @@ mod note;
 #[cfg(test)]
 pub(crate) use note::SET_VALUES;
 
-/// The mouse on the note. A press records its byte, so a second and third press act on the
-/// pressed character even though opening the block moved the layout under the pointer.
+/// The mouse on the note: the one state of every press and drag (`NoteState::pointer` is its
+/// one function of moves, and it names every pair of state and step). The editor owns every
+/// drag: a left press in the open block is the editor's, and it prevents the default, so the text
+/// area's own press returns at once (gpui-base's `on_mouse_down`), and its own drag starts only
+/// from that press.
+///
+/// While the left button is held, no block opens or closes: a press changes nothing in the model,
+/// a drag holds its selection with the seat as it was (`NoteModel::hold`), and the release
+/// commits it (a click's caret, a drag's range) in one move, when the blocks it touches open.
+/// So the drawn rows under the pointer stay where they are for the whole press, and the byte under
+/// the pointer (`byte_at`) is read on one frame from the press to the release. Each byte is
+/// stamped with the words it is of: a load or an edit makes it of no words, and that ends the
+/// press. A drag is over when the model holds no more (a key, a write or a load ended the hold).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pointer {
     Idle,
-    /// The button is held after a press at byte `at`, made at `origin`: a move selects from `at`.
-    Held {
-        at: Stamped<NoteByte>,
+    /// The button is held after a press, and the pointer is still within the click's allowance (`near`) of it.
+    /// A release commits it as a click; a move past the slop starts a hold.
+    Pressed(Held),
+    /// A left press came while the frame on screen did not show the model as it is (`Answer::
+    /// NotYet`): it is made at the next paint, at `origin`; `pointer` is where the pointer went
+    /// since, `moved` whether it moved with the button held, and `up` whether the button came
+    /// up.
+    Waiting {
+        press: Press,
         origin: Point<Pixels>,
+        shift: bool,
+        clicks: usize,
+        pointer: Point<Pixels>,
+        moved: bool,
+        up: bool,
     },
-    /// The button is up: a second press near `origin` acts on `at`. A key, an edit or a move
-    /// past `CLICK_SLOP` ends it.
+    /// The button is held and the pointer moved past the slop: the model holds the press's
+    /// selection (`grip`) with its head moved to the byte under the pointer in the frame on
+    /// screen (`byte_at`, never kept), by the library text area's rule (`extend`).
+    /// `pointer` is where the pointer last was; `resolved` the frame the head was read on
+    /// (`None`: not yet): a paint that shows another frame (the wheel, the edge scroll) reads it
+    /// again at `pointer`. While the pointer is past the column's top or bottom, each paint
+    /// scrolls the column toward it and asks for the next frame; `frame` is when the last such
+    /// paint was.
+    Dragging {
+        grip: Stamped<Grip>,
+        record: Record,
+        pointer: Point<Pixels>,
+        resolved: Option<Stamped<Shown>>,
+        frame: Option<std::time::Instant>,
+    },
+    /// The button came up at `pointer` after a drag: the hold ends after the next paint, its
+    /// head read there on the frame that paint shows. The hold opens no block, so that frame is
+    /// the one before the release, unless something else moved the words under the pointer
+    /// before the paint (the wheel, a narrower column): then the release reads the frame the DM
+    /// sees. `paints`: how many paints came that could not answer yet (`RELEASE_PAINTS`).
+    Releasing {
+        grip: Stamped<Grip>,
+        record: Record,
+        pointer: Point<Pixels>,
+        paints: u8,
+    },
+    /// The button is up after a click, or after a drag: the one place that holds the record a
+    /// second or third press acts on (`Record`). The platform's click count says whether a press
+    /// is one, as the library text area takes it; the record is trusted only while the frame on
+    /// screen still puts the words where the press read them. A key, a load, an edit or the
+    /// keyboard leaving the note ends it.
     Released {
-        at: Stamped<NoteByte>,
-        origin: Point<Pixels>,
+        record: Record,
     },
 }
 
-/// How far the pointer may move and still be at the place of the press before.
-const CLICK_SLOP: Pixels = px(3.0);
-
-fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
-    (a.x - b.x).abs().max((a.y - b.y).abs()) <= CLICK_SLOP
+/// A press's record, for the press after it: its byte, the frame it was read on (`stamp`: no scroll, load, edit or move of the document since; a block that its release
+/// opened does not count), whether it was in the open block, and that block. A second press in the open
+/// block reads its own byte, as the library text area does; one after a press on drawn text
+/// acts on that press's byte, since the click opened the block and moved the words under the
+/// pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Record {
+    at: Stamped<NoteByte>,
+    stamp: Stamped<FrameStamp>,
+    source: bool,
+    /// The open block when the press was made.
+    seat: Option<Seat>,
 }
 
-/// The word of `text` that holds byte `at` (its Unicode word bounds). At a word's end, before
-/// a space, that word.
-fn word_at(text: &str, at: usize) -> Range<usize> {
-    use unicode_segmentation::UnicodeSegmentation as _;
-    let words: Vec<Range<usize>> = text
-        .split_word_bound_indices()
-        .map(|(start, word)| start..start + word.len())
-        .collect();
-    let blank = |range: &Range<usize>| text[range.clone()].trim().is_empty();
-    let here = words.iter().find(|range| range.contains(&at));
-    let before = words.iter().find(|range| range.end == at && !blank(range));
-    match (here, before) {
-        (Some(here), Some(before)) if blank(here) => before.clone(),
-        (Some(here), _) => here.clone(),
-        (None, Some(before)) => before.clone(),
-        (None, None) => at..at,
+/// The pointer's state as `NoteState` keeps it: at rest, or active with the watch that ends it
+/// at any keystroke in the window (`keystrokes`). An active state without the watch cannot be
+/// written, and a resting editor watches no key.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one per editor, replaced at each pointer step; a box would allocate at each one"
+)]
+enum Tracked {
+    Idle,
+    Active {
+        /// Never `Pointer::Idle` (`NoteState::track`).
+        pointer: Pointer,
+        keys: Subscription,
+    },
+}
+
+impl Tracked {
+    fn now(&self) -> Pointer {
+        match self {
+            Self::Idle => Pointer::Idle,
+            Self::Active { pointer, .. } => *pointer,
+        }
     }
 }
 
-/// The source line of `text` that holds byte `at`, without its line break.
+/// Every keystroke in the editor's window, before it is dispatched (also one bound to an action,
+/// which reaches no key-down listener, and one the note does not take): it ends a press or a
+/// hold, and the record a second press acts on (`Input::KeyDown`).
+fn keystrokes(window: &Window, cx: &mut Context<NoteState>) -> Subscription {
+    let this = cx.weak_entity();
+    let home = window.window_handle();
+    cx.intercept_keystrokes(move |_, window, cx| {
+        if window.window_handle() != home {
+            return;
+        }
+        #[cfg(test)]
+        KEYSTROKES.with(|count| count.set(count.get() + 1));
+        if let Some(this) = this.upgrade() {
+            this.update(cx, |this, cx| this.input(Input::KeyDown, window, cx));
+        }
+    })
+}
+
+/// A press while the button is held and the pointer within the slop (`Pointer::Pressed`): what
+/// it is on, what it selects and its byte (`press_grip`), where it was made, its Shift and its
+/// click count, and the frame it was read on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Held {
+    press: Press,
+    grip: Stamped<Grip>,
+    at: Stamped<NoteByte>,
+    origin: Point<Pixels>,
+    shift: bool,
+    clicks: usize,
+    stamp: Stamped<FrameStamp>,
+    /// The pressed byte is the open block's (`Held::drags`).
+    source: bool,
+    /// The open block at the press.
+    seat: Option<Seat>,
+}
+
+impl Record {
+    /// What a drag leaves for the press after it. In the open block, its press's record: a
+    /// drag of a few characters, or none, is still a click the platform may count (the library
+    /// clears nothing at a release). From drawn text, none: the release opened the blocks it
+    /// touched, so its press's byte is no longer under the pointer (a press there that moves
+    /// no more than 3 px is a click, and keeps its record).
+    fn after_drag(self) -> Pointer {
+        if self.source {
+            Pointer::Released { record: self }
+        } else {
+            Pointer::Idle
+        }
+    }
+}
+
+impl Held {
+    /// The press's record (`Record`).
+    fn record(&self) -> Record {
+        Record {
+            at: self.at,
+            stamp: self.stamp,
+            source: self.source,
+            seat: self.seat,
+        }
+    }
+
+    /// Whether the pointer at `position` makes the press a drag; `moved`: it moved with the
+    /// button held (not only the release). In the open block any such move is a drag, also one
+    /// back to the press's own place, as the library text area's drag takes every move with the
+    /// button held (gpui-base `on_drag_move`, state.rs:4302: after a triple press it moves the
+    /// line's end to the pointer). Elsewhere a press may move the click's allowance (`near`) and
+    /// stay a press.
+    fn drags(&self, position: Point<Pixels>, moved: bool) -> bool {
+        if self.source {
+            moved
+        } else {
+            !near(self.origin, position)
+        }
+    }
+}
+
+/// What a press selects, as the library text area selects it at its press (`press_grip`): a
+/// caret, Shift's range from the selection's anchor, a double press's word or a triple press's
+/// line; and the word a drag after a double press keeps whole (`extend`). A click's release
+/// commits `selection`; a drag moves its head.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Grip {
+    selection: Selection,
+    word: Option<(NoteByte, NoteByte)>,
+}
+
+/// What one paint of the editor showed (`NoteState::painted_frame`), with the words' revision
+/// as its stamp: the open block, the window, and where the frame puts the words (`FrameStamp`).
+/// The drawn rows and the text area's rows answer a point only while the model and the column
+/// are these (`Answer`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shown {
+    seat: Option<Seat>,
+    window: NoteByte,
+    frame: FrameStamp,
+}
+
+/// Where the frame on screen puts the words, besides the blocks it shows as source: the column's
+/// scroll and the document's place. A press's byte is the byte under its point while the words
+/// and this are the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FrameStamp {
+    offset: Point<Pixels>,
+    place: Place,
+}
+
+/// Where a paint put the document in the window: its top left corner and its width. Only a paint
+/// moves it (a resize, a panel above it that grew), so between two paints it is the last paint's,
+/// as the drawn rows and the text area's rows are; a paint that moves it is a frame that moved
+/// under a held pointer (`NoteState::drag_frame`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Place {
+    origin: Point<Pixels>,
+    width: Pixels,
+}
+
+/// The editor's answer for a point: the byte there; nothing there (the frame on screen is the
+/// model's, and it has no row to read); or not yet (the frame on screen is not of the model as
+/// it is: the next paint is).
+#[derive(Clone, Copy, Debug)]
+enum Answer {
+    At(Stamped<NoteByte>),
+    Nothing,
+    NotYet,
+}
+
+/// One move of the pointer's state (`NoteState::pointer`).
+#[derive(Clone, Copy)]
+enum Step<'a> {
+    /// A left press; `true`: a Ctrl+press on a link in the open block (`field::link_press`),
+    /// held as the link's.
+    Down(Press, &'a gpui::MouseDownEvent, bool),
+    /// The pointer moved; `held`: with the left button down.
+    Moved(Point<Pixels>, bool),
+    /// The left button came up here, anywhere in the window.
+    Up(Point<Pixels>),
+    /// The editor was painted at this time (inside the paint: no move of the model).
+    Painted(std::time::Instant),
+    /// After a paint that showed another frame than the pointer's state was worked out on: work
+    /// it out again (a drag's head, a press that waited).
+    Resolve,
+    /// A key went down.
+    Key,
+    /// The words were taken whole (a load).
+    Load,
+    /// The text area lost the keyboard (to a control in the note, or out of the editor).
+    Blur,
+    /// The keyboard left the editor: its frame and everything in it (the editor was hidden, or
+    /// a control elsewhere took it). A move of the keyboard inside the frame is none.
+    Leave,
+    /// The window stopped being the active one, or the pointer moved while the editor was not
+    /// drawn: the release will not come here.
+    Cancel,
+}
+
+/// How many paints a drag's release waits for a frame that answers (`Pointer::Releasing`); one
+/// is enough unless the drawn rows are measured again then. After them the hold ends where it
+/// is.
+const RELEASE_PAINTS: u8 = 3;
+
+#[cfg(test)]
+thread_local! {
+    /// How many keystrokes reached an editor's watch (`keystrokes`).
+    pub(crate) static KEYSTROKES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times the editor worked out the byte at a point (`NoteState::pointed`): a
+    /// frame with the button held and the pointer at rest works out none.
+    pub(crate) static POINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times a drag past the column's edge asked for the next frame (`drag_frame`).
+    pub(crate) static FRAMES_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The time the text area's own drag takes for one step of `AutoScroll::compute_delta`; a frame
+/// scrolls by that speed times the time since the frame before, at most `LONGEST_FRAME`.
+const SCROLL_STEP: std::time::Duration = std::time::Duration::from_millis(16);
+const LONGEST_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Whether `b` is within a click's allowance of `a` (`field::past_slop`, the one allowance: a
+/// press that moves no farther is a press, not a drag).
+fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+    !field::past_slop(a, b)
+}
+
+/// The word a double press at byte `at` of `text` selects, by the library text area's rule
+/// (gpui-base's `word_range_from_chars`, which it does not export): the character at `at` and
+/// the characters of its kind around it, at most 128 on each side. A word character (`_`, an
+/// ASCII letter or digit, a Latin or Cyrillic letter, a combining mark) joins word characters,
+/// a blank joins blanks, and any other character (a dot, a mark, a line break) is a word of its
+/// own: so `12.50` is the words `12`, `.` and `50`, and a press on the blank after a word
+/// selects that blank. `None` at the text's end, where no character is: the library then leaves
+/// the selection as the first press made it.
+///
+/// A copy: the library’s rule is private (gpui-base 0.11 `src/text_boundary.rs:28`, used by
+/// `select_word`, `src/input/base/selection.rs:25`). Its oracle is the gesture walk’s `double` and
+/// `double_drag` kinds (`gestures_in_the_open_block_agree_with_the_plain_editor`).
+fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Word,
+        Blank,
+        Break,
+        Other,
+    }
+    let kind = |letter: char| {
+        if letter == '_'
+            || letter.is_ascii_alphanumeric()
+            || matches!(letter, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}' | '\u{1E00}'..='\u{1EFF}' | '\u{0300}'..='\u{036F}')
+        {
+            Kind::Word
+        } else if matches!(letter, '\n' | '\r') {
+            Kind::Break
+        } else if letter.is_whitespace() {
+            Kind::Blank
+        } else {
+            Kind::Other
+        }
+    };
+    let at = floor_boundary(text, at);
+    let letter = text[at..].chars().next()?;
+    let here = kind(letter);
+    let joins = |next: char| matches!(here, Kind::Word | Kind::Blank) && kind(next) == here;
+    let start = text[..at]
+        .chars()
+        .rev()
+        .take(128)
+        .take_while(|letter| joins(*letter))
+        .fold(at, |at, letter| at - letter.len_utf8());
+    let end = text[at + letter.len_utf8()..]
+        .chars()
+        .take(128)
+        .take_while(|letter| joins(*letter))
+        .fold(at + letter.len_utf8(), |at, letter| at + letter.len_utf8());
+    Some(start..end)
+}
+
+/// A drag's move by the library text area's rule (gpui-base's `extend_selection`): the
+/// selection's moving end (its head) goes to `to`, and when it crosses the other end the two
+/// swap; after a double press (`word`), the selection then keeps that word whole. So the head
+/// of a range that holds the word moves by character, and inside the word the direction stays
+/// what the last move made it. The new anchor and head.
+///
+/// A copy: the library’s function is private (gpui-base 0.11 `src/input/base/state.rs:4010`).
+/// Its oracle is the gesture walk’s `source_drag`, `drag_left`, `drag_right`, `double_drag` and
+/// `triple_drag` kinds.
+fn extend(
+    selection: Selection,
+    to: NoteByte,
+    word: Option<(NoteByte, NoteByte)>,
+) -> (usize, usize) {
+    let range = selection.range();
+    let (mut start, mut end, mut reversed) = (range.start, range.end, selection.reversed());
+    if reversed {
+        start = to.get();
+    } else {
+        end = to.get();
+    }
+    if end < start {
+        reversed = !reversed;
+        std::mem::swap(&mut start, &mut end);
+    }
+    if let Some((first, last)) = word {
+        start = start.min(first.get());
+        end = end.max(last.get());
+    }
+    if reversed { (end, start) } else { (start, end) }
+}
+
+/// The source line of `text` that holds byte `at`, without its line break: the line a triple
+/// press selects, as the library text area's `line_range` gives it.
+///
+/// A copy: the library’s function is not exported (gpui-base 0.11
+/// `src/input/base/selection.rs:65`, used by `select_line` at `:48`). Its oracle is the gesture
+/// walk’s `triple` and `triple_drag` kinds.
 fn line_at(text: &str, at: usize) -> Range<usize> {
     let at = floor_boundary(text, at);
     let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
@@ -86,14 +421,17 @@ fn line_at(text: &str, at: usize) -> Range<usize> {
     start..end
 }
 
-/// Where a press on the note lands. A handler brings only this; the byte is worked out inside
-/// the DM's move (`Note::dm`), after a composition ended.
-#[derive(Clone, Copy, Debug)]
-enum Press {
-    /// A byte the drawn blocks gave, of the words they were laid out for.
-    Drawn(Stamped<NoteByte>),
-    /// The note's end (the room below the last block).
+/// Where a left press on the note lands. The byte is worked out from the frame on screen
+/// (`byte_at`) and carried into the DM's move (`Note::dm`), after a composition ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Press {
+    /// On the note's words: a drawn block's, or the open block's.
+    At,
+    /// The room below the last block: the note's end.
     End,
+    /// A control of a drawn block (a link, a task box, a Roll button): it acts at the release,
+    /// unless the pointer moves past the slop first (then it is a drag).
+    Control,
 }
 
 /// A run of Up and Down keys: the x it keeps, the row of the open block it last landed on (a
@@ -135,22 +473,32 @@ impl Painted {
 pub(super) enum Input<'a> {
     /// A key of the note's key table.
     Key(Key),
-    /// Any key down: it ends the record a second press acts on.
+    /// Any keystroke in the window, before it is dispatched: it ends a press or a hold, and
+    /// the record a second press acts on.
     KeyDown,
-    /// A press on a drawn block at its source byte.
-    PressDrawn(usize, &'a gpui::MouseDownEvent),
-    /// A press inside the open block, any button, before the text area sees it.
-    PressInArea(&'a gpui::MouseDownEvent),
-    /// A press below the last block, or on an empty note.
-    PressEnd(&'a gpui::MouseDownEvent),
-    /// A press on a drawn task box whose `[` is at this source byte.
-    Task(usize),
-    PointerMoved(Point<Pixels>),
-    PointerUp,
+    /// A left press on a drawn block (`Press::At` on its words, `Press::Control` on a
+    /// control), or below the last block or on an empty note (`Press::End`).
+    Press(Press, &'a gpui::MouseDownEvent),
+    /// A press inside the open block, any button, before the text area sees it; `true`: a
+    /// Ctrl+press on a link (`field::link_press`).
+    PressInArea(&'a gpui::MouseDownEvent, bool),
+    /// A drawn task box whose `[` is at this source byte was pressed and released (or Enter or
+    /// Space on it); `true`: it was drawn done.
+    Task(usize, bool),
+    /// The pointer moved anywhere in the window; `true`: with the left button held.
+    PointerMoved(Point<Pixels>, bool),
+    /// The left button came up here, anywhere in the window.
+    PointerUp(Point<Pixels>),
+    /// After a paint that showed another frame than the pointer's state was worked out on.
+    Resolve,
+    /// The window stopped being the active one.
+    Cancel,
     /// The text area changed (an edit, a caret move, its notify).
     TextArea,
     /// The text area lost the keyboard.
     Blur,
+    /// The keyboard left the editor (its frame and everything in it).
+    Leave,
     /// The frame took the keyboard (Tab reached a note at rest).
     Focus,
 }
@@ -162,6 +510,8 @@ pub(super) struct Frame {
     pub ty: Type,
     /// The bytes of the note the hole in the drawn blocks takes.
     pub hole: Option<Range<usize>>,
+    /// The selected bytes the Reader shows on its rows (`NoteModel::drawn_selection`).
+    pub selection: Vec<Range<usize>>,
     /// The whole note's words, and the window's start: the Reader draws from there on.
     pub words: SharedString,
     pub start: usize,
@@ -171,7 +521,6 @@ pub(super) struct Frame {
     pub focus: FocusHandle,
     pub probe: SourceProbe,
     pub reveal: bool,
-    pub watching: bool,
 }
 
 /// What one note's editor keeps: the model and its text area (`Note`, the only way to them),
@@ -193,8 +542,9 @@ pub struct NoteState {
     asked: Option<BodyRevision>,
     /// A flush waits for the end of the event (`defer_flush`).
     flush_waits: bool,
-    /// The mouse on the note: a held press, or the record a second press acts on.
-    pointer: Pointer,
+    /// The mouse on the note: a held press, or the record a second press acts on, with the
+    /// keystroke watch it keeps while it is not `Idle` (`Tracked`).
+    pointer: Tracked,
     /// The run of Up and Down keys going on (`Run`).
     goal: Option<Stamped<Run>>,
     /// How many of the DM's inputs came, counted in one place (`input`): a run holds only from
@@ -205,6 +555,10 @@ pub struct NoteState {
     /// What the frame on screen was painted for: the words (the stamp), the seat and the
     /// selection. The probe and the text area's drawn caret answer for it only (`Painted`).
     painted: Option<Stamped<Painted>>,
+    /// What the last paint of the editor showed: the frame a point is answered on (`Answer`).
+    shown: Option<Stamped<Shown>>,
+    /// Where the last paint put the document (`Place`).
+    place: Place,
     /// The drawn blocks' byte of the note at a point (`Markdown::source_probe`).
     probe: SourceProbe,
     /// The column the note scrolls in: its own, or the caller's (`NoteEditor::scroll_in`).
@@ -245,6 +599,18 @@ impl NoteState {
             cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
                 this.input(Input::Focus, window, cx);
             }),
+            // The keyboard left the editor (from the frame of a note at rest, where no text
+            // area has it, or from the text area): as the text area's blur. A move between the
+            // frame and its text area is none.
+            cx.on_focus_out(&focus, window, |this: &mut Self, _, window, cx| {
+                this.input(Input::Leave, window, cx);
+            }),
+            // Another window took the mouse and the keyboard: a press or drag here ends.
+            cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+                if !window.is_window_active() {
+                    this.input(Input::Cancel, window, cx);
+                }
+            }),
         ];
         Self {
             note: Note::new(input, placeholder, part),
@@ -255,11 +621,13 @@ impl NoteState {
             on_step: None,
             asked: None,
             flush_waits: false,
-            pointer: Pointer::Idle,
+            pointer: Tracked::Idle,
             goal: None,
             inputs: 0,
             links: Links::default(),
             painted: None,
+            shown: None,
+            place: Place::default(),
             probe: SourceProbe::default(),
             scroll: ScrollHandle::new(),
             managed: None,
@@ -280,7 +648,11 @@ impl NoteState {
         // are parts of an input, not inputs of their own.
         if !matches!(
             input,
-            Input::KeyDown | Input::PointerMoved(_) | Input::PointerUp | Input::TextArea
+            Input::KeyDown
+                | Input::PointerMoved(..)
+                | Input::PointerUp(_)
+                | Input::Resolve
+                | Input::TextArea
         ) {
             self.inputs += 1;
         }
@@ -293,6 +665,10 @@ impl NoteState {
     fn dispatch(&mut self, input: Input<'_>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match input {
             Input::Key(key) => {
+                // A key ends a press or a hold first (the pointer's `Step::Key`; the window's
+                // `KeyDown` did, unless the key came as an action alone). The key then acts on
+                // the whole range.
+                self.pointer(Step::Key, window, cx);
                 // While the input method holds marked text, each key does what
                 // `Key::while_composing` says.
                 let key = if self.note.composing(window, cx) {
@@ -305,37 +681,30 @@ impl NoteState {
                 };
                 self.key(key, window, cx)
             }
-            Input::KeyDown => {
-                if matches!(self.pointer, Pointer::Released { .. }) {
-                    self.pointer = Pointer::Idle;
+            Input::KeyDown => self.pointer(Step::Key, window, cx),
+            Input::Press(press, event) => self.pointer(Step::Down(press, event, false), window, cx),
+            Input::PressInArea(event, link) => {
+                if event.button == gpui::MouseButton::Left {
+                    self.pointer(Step::Down(Press::At, event, link), window, cx)
+                } else {
+                    // The text area's own menu: after the DM's move ended a composition and
+                    // took its words.
+                    self.note.dm(window, cx, |_, _, _| ());
+                    false
                 }
-                false
             }
-            Input::PressDrawn(at, event) => {
+            Input::Task(at, done) => {
                 if let Some(at) = self.drawn(at) {
-                    self.pointer_down(Press::Drawn(at), event, window, cx);
+                    self.task(at, done, window, cx);
                 }
                 true
             }
-            Input::PressInArea(event) => self.press_in_area(event, window, cx),
-            Input::PressEnd(event) => {
-                self.pointer_down(Press::End, event, window, cx);
-                true
+            Input::PointerMoved(position, held) => {
+                self.pointer(Step::Moved(position, held), window, cx)
             }
-            Input::Task(at) => {
-                if let Some(at) = self.drawn(at) {
-                    self.task(at, window, cx);
-                }
-                true
-            }
-            Input::PointerMoved(position) => {
-                self.pointer_moved(position, window, cx);
-                false
-            }
-            Input::PointerUp => {
-                self.pointer_up();
-                false
-            }
+            Input::PointerUp(position) => self.pointer(Step::Up(position), window, cx),
+            Input::Resolve => self.pointer(Step::Resolve, window, cx),
+            Input::Cancel => self.pointer(Step::Cancel, window, cx),
             Input::TextArea => {
                 self.note.take(window, cx);
                 false
@@ -345,10 +714,34 @@ impl NoteState {
                 // ends where it is, in the note's words.
                 self.note.dm(window, cx, |_, _, _| ());
                 self.press.update(cx, LinkPress::drop);
+                self.pointer(Step::Blur, window, cx);
+                false
+            }
+            Input::Leave => {
+                self.note.dm(window, cx, |_, _, _| ());
+                self.press.update(cx, LinkPress::drop);
+                self.pointer(Step::Leave, window, cx);
                 false
             }
             Input::Focus => {
-                self.open_with_keyboard(window, cx);
+                let at_rest = self.note.read().seat().is_none();
+                match self.pointer.now() {
+                    // A press on a note at rest gave the frame the keyboard: its release opens
+                    // the note, where it lands.
+                    Pointer::Pressed(_)
+                    | Pointer::Waiting { .. }
+                    | Pointer::Dragging { .. }
+                    | Pointer::Releasing { .. }
+                        if at_rest => {}
+                    Pointer::Idle
+                    | Pointer::Pressed(_)
+                    | Pointer::Waiting { .. }
+                    | Pointer::Dragging { .. }
+                    | Pointer::Releasing { .. }
+                    | Pointer::Released { .. } => {
+                        self.open_with_keyboard(window, cx);
+                    }
+                }
                 false
             }
         }
@@ -405,11 +798,13 @@ impl NoteState {
             }
         });
         let start = model.window().get();
+        let selection = model.drawn_selection();
         Frame {
             input: self.note.input().clone(),
             focused: self.owns_keys(window, cx),
             ty: self.seat_type(),
             hole,
+            selection,
             words: self.note.words(),
             start,
             rules: self.note.rules(),
@@ -418,7 +813,6 @@ impl NoteState {
             focus: self.focus.clone(),
             probe: self.probe.clone(),
             reveal: self.note.reveal(),
-            watching: self.pointer != Pointer::Idle,
         }
     }
 
@@ -522,8 +916,11 @@ impl NoteState {
             None => model.follow(&now.words, Follow::Whole),
         });
         self.cache = Some(to);
+        // The frame on screen is of the words before (`painted`): drawn again, a press on it
+        // reads these (a load of the same words changes the revision and nothing on screen).
+        cx.notify();
         if taken_whole {
-            self.pointer = Pointer::Idle;
+            self.pointer(Step::Load, window, cx);
         }
         self.press.update(cx, LinkPress::drop);
     }
@@ -550,6 +947,81 @@ impl NoteState {
     fn drawn(&self, at: usize) -> Option<Stamped<NoteByte>> {
         let painted = self.painted.as_ref()?;
         Some(self.note.read().drawn(painted, at))
+    }
+
+    /// Where the frame on screen puts the words now: the column's scroll and where the last
+    /// paint put the document (only a paint moves it), stamped with the words.
+    fn stamp(&self) -> Stamped<FrameStamp> {
+        self.note.read().stamp(FrameStamp {
+            offset: self.scroll.offset(),
+            place: self.place,
+        })
+    }
+
+    /// The frame the editor would show now: the model's open block and window, and where it
+    /// puts the words (`stamp`).
+    fn showing(&self) -> Stamped<Shown> {
+        let model = self.note.read();
+        model.stamp(Shown {
+            seat: model.seat(),
+            window: model.window(),
+            frame: FrameStamp {
+                offset: self.scroll.offset(),
+                place: self.place,
+            },
+        })
+    }
+
+    /// The note's byte under `position` in the frame on screen (`byte_at`), stamped with the
+    /// words it is of; not yet while that frame does not show the model as it is now (a press,
+    /// a key or a scroll since the last paint), or while its drawn rows are not where the next
+    /// frame puts them (`SourceProbe::settled`: a resize, or rows measured for the first time).
+    fn pointed(&self, position: Point<Pixels>, window: &mut Window, cx: &mut App) -> Answer {
+        #[cfg(test)]
+        POINTED.with(|count| count.set(count.get() + 1));
+        if self.shown != Some(self.showing()) || !self.probe.settled() {
+            return Answer::NotYet;
+        }
+        let model = self.note.read();
+        let input = self.note.input().clone();
+        match byte_at(
+            model,
+            &self.probe,
+            (&input, window, cx),
+            (position, self.scroll.bounds()),
+        ) {
+            Some(at) => Answer::At(model.stamp(at)),
+            None => Answer::Nothing,
+        }
+    }
+
+    /// Whether `position` is in the open block's text area's text bounds (`input_bounds`): the
+    /// strip right of its rows, which the column clips, is in them. The host around the note
+    /// (its frame's padding, the bar's lane past the text bounds) is not.
+    pub(super) fn in_open_area(&self, position: Point<Pixels>, cx: &App) -> bool {
+        self.note.read().seat().is_some()
+            && self
+                .note
+                .input()
+                .read(cx)
+                .input_bounds()
+                .contains(&position)
+    }
+
+    /// Whether a press's record still holds for the press after it: the same words, and the
+    /// column not scrolled since. A record of a press on drawn text also needs the document
+    /// where it was (its byte is acted on, so the words under the pointer must not have moved).
+    /// One in the open block needs that block still open, alone (a drag's release that opened
+    /// other blocks moved the words under the pointer); the second press reads its own byte.
+    fn holds(&self, record: &Record) -> bool {
+        let model = self.note.read();
+        match model.read(&record.stamp) {
+            Some(read) if record.source => {
+                read.offset == self.scroll.offset() && model.seat() == record.seat
+            }
+            Some(_) => record.stamp == self.stamp(),
+            None => false,
+        }
     }
 
     /// Open at byte 0 when at rest, and give the text area the keyboard.
@@ -579,132 +1051,671 @@ impl NoteState {
             || self.focus.is_focused(window)
     }
 
-    /// A press on the note (a drawn word, the room below it): the caret goes there and its block
-    /// opens; held, a move selects from there. With Shift, the selection extends there. A second
-    /// press at the place of the first selects the word around the first press's byte, a third
-    /// that byte's line, while the words are those it was made on. The text area takes the
-    /// keyboard.
-    fn pointer_down(
+    /// The one function of the pointer's moves (`Pointer`): every change of its state is made
+    /// here, and every pair of state and step is named (a new state or step does not compile
+    /// until each pair is decided). True when the note took the event: a press it handles, or
+    /// the release that ends a drag (then no control under the pointer acts on it).
+    fn pointer(&mut self, step: Step<'_>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use Pointer::{Dragging, Idle, Pressed, Released, Releasing, Waiting};
+        // A drag is over once the model holds no more: a key, a write or a load ended the hold
+        // (the model's own fact, no flag here). A control the drag started on lets go.
+        let was = match self.pointer.now() {
+            Dragging { .. } | Releasing { .. } if !self.note.read().holding() => {
+                self.probe.let_go(cx);
+                Idle
+            }
+            was => was,
+        };
+        let (next, took) = match (was, step) {
+            // The open block took this press in its capture phase; the drawn document then hears
+            // it as a press on its hole (a control). The left button cannot go down twice while
+            // it is held: the same press.
+            (
+                Pressed(Held { origin, .. }) | Waiting { origin, .. },
+                Step::Down(Press::Control, event, _),
+            ) if origin == event.position => (was, false),
+            (
+                Idle | Pressed(_) | Waiting { .. } | Released { .. },
+                Step::Down(press, event, link),
+            ) => {
+                let next = self.press(press, was, (event, link), window, cx);
+                (next, !matches!(press, Press::Control))
+            }
+            // A press while a drag holds (its release was not seen, or not worked out yet): the
+            // hold ends first.
+            // The drag's record goes on to this press, as after its release (`released`): the
+            // platform's count says whether it is a second press.
+            (
+                Dragging { record, .. } | Releasing { record, .. },
+                Step::Down(press, event, link),
+            ) => {
+                self.end_hold(window, cx);
+                let next = self.press(press, record.after_drag(), (event, link), window, cx);
+                (next, !matches!(press, Press::Control))
+            }
+            (Idle, Step::Moved(..) | Step::Up(_)) => (Idle, false),
+            (Releasing { .. }, Step::Moved(..) | Step::Up(_)) => (was, false),
+            (Pressed(held), Step::Moved(position, true)) if !held.drags(position, true) => {
+                (was, false)
+            }
+            (Pressed(held), Step::Moved(position, true)) => {
+                let next = self.drag_to(held.grip, held.record(), position, None, window, cx);
+                // A drag from a control takes the keyboard to the note, as a press on words does.
+                self.keyboard_to_note(window, cx);
+                (next, false)
+            }
+            // The release (a move with the button up: one the window did not show here).
+            (Pressed(held), Step::Up(_) | Step::Moved(_, false)) => {
+                (self.click(held, window, cx), false)
+            }
+            // Once the release came, the press's place and its release's are kept: a later
+            // move with the button up is a hover, not a drag.
+            (Waiting { up: true, .. }, Step::Moved(..) | Step::Up(_)) => (was, false),
+            (
+                Waiting {
+                    press,
+                    origin,
+                    shift,
+                    clicks,
+                    moved,
+                    up: false,
+                    ..
+                },
+                Step::Moved(position, held),
+            ) => (
+                Waiting {
+                    press,
+                    origin,
+                    shift,
+                    clicks,
+                    pointer: position,
+                    moved: moved || held,
+                    up: !held,
+                },
+                false,
+            ),
+            (
+                Waiting {
+                    press,
+                    origin,
+                    shift,
+                    clicks,
+                    moved,
+                    up: false,
+                    ..
+                },
+                Step::Up(position),
+            ) => (
+                Waiting {
+                    press,
+                    origin,
+                    shift,
+                    clicks,
+                    pointer: position,
+                    moved,
+                    up: true,
+                },
+                false,
+            ),
+            (
+                Dragging {
+                    grip,
+                    record,
+                    frame,
+                    ..
+                },
+                Step::Moved(position, true),
+            ) => (
+                self.drag_to(grip, record, position, frame, window, cx),
+                false,
+            ),
+            // The release: the hold ends after the next paint, at the byte under it there. A
+            // release that ends a drag stops here: no control under the pointer acts on it.
+            (Dragging { grip, record, .. }, Step::Up(position)) => {
+                (self.release(grip, record, position, cx), true)
+            }
+            (Dragging { grip, record, .. }, Step::Moved(position, false)) => {
+                (self.release(grip, record, position, cx), false)
+            }
+            (Released { .. }, Step::Moved(..) | Step::Up(_)) => (was, false),
+            (
+                Dragging {
+                    grip,
+                    record,
+                    pointer,
+                    resolved,
+                    frame,
+                },
+                Step::Painted(now),
+            ) => (
+                self.drag_frame((grip, record), pointer, resolved, frame, now, window, cx),
+                false,
+            ),
+            // A press that waited for this paint, or a release: worked out right after it.
+            (Waiting { .. } | Releasing { .. }, Step::Painted(_)) => {
+                self.resolve_after_paint(window, cx);
+                (was, false)
+            }
+            (Idle | Pressed(_) | Released { .. }, Step::Painted(_)) => (was, false),
+            (
+                Dragging {
+                    grip,
+                    record,
+                    pointer,
+                    frame,
+                    ..
+                },
+                Step::Resolve,
+            ) => (
+                self.drag_to(grip, record, pointer, frame, window, cx),
+                false,
+            ),
+            (
+                Releasing {
+                    grip,
+                    record,
+                    pointer,
+                    paints,
+                },
+                Step::Resolve,
+            ) => (
+                self.released(grip, record, pointer, paints, window, cx),
+                false,
+            ),
+            (
+                Waiting {
+                    press,
+                    origin,
+                    shift,
+                    clicks,
+                    pointer,
+                    moved,
+                    up,
+                },
+                Step::Resolve,
+            ) => (
+                self.waited(
+                    press,
+                    (origin, shift, clicks),
+                    (pointer, moved, up),
+                    window,
+                    cx,
+                ),
+                false,
+            ),
+            (Idle | Pressed(_) | Released { .. }, Step::Resolve) => (was, false),
+            // A key ends a press (on words or on a control, as the Reader lets go of a held
+            // control) and the record a second press reads.
+            (Pressed(_) | Released { .. }, Step::Key) => (Idle, false),
+            // A key during a hold: the hold ends first (its range becomes the selection and the
+            // blocks it touches open), so the key acts on the whole range.
+            (Dragging { .. } | Releasing { .. }, Step::Key) => {
+                self.end_hold(window, cx);
+                (Idle, false)
+            }
+            (Idle | Waiting { .. }, Step::Key) => (was, false),
+            // The press ends without its release: a control held under it lets go too, so a
+            // release the window still gets does not act on it.
+            (Pressed(_), Step::Load | Step::Cancel) => {
+                self.probe.let_go(cx);
+                (Idle, false)
+            }
+            (Idle | Waiting { .. } | Released { .. }, Step::Load | Step::Cancel) => (Idle, false),
+            // A drag's release will not come here: the window lost the pointer, or the keyboard
+            // left the note (the editor was hidden, or another control took it). The hold ends
+            // where it is, the keyboard stays where it went, and a control the drag started on
+            // lets go. (A load ended the hold.)
+            (
+                Dragging { .. } | Releasing { .. },
+                Step::Load | Step::Cancel | Step::Blur | Step::Leave,
+            ) => {
+                self.settle_hold(window, cx);
+                self.probe.let_go(cx);
+                (Idle, false)
+            }
+            // A press on a control takes the keyboard for itself: that press goes on.
+            (Idle | Pressed(_) | Waiting { .. } | Released { .. }, Step::Blur) => (was, false),
+            // The keyboard left the editor: a press ends without its release, and a control
+            // held under it lets go, so a release elsewhere and a later hover act on nothing.
+            (Pressed(_), Step::Leave) => {
+                self.probe.let_go(cx);
+                (Idle, false)
+            }
+            (Idle | Waiting { .. } | Released { .. }, Step::Leave) => (Idle, false),
+        };
+        self.track(next, window, cx);
+        took
+    }
+
+    /// The pointer's next state, with the keystroke watch it keeps while not `Idle`: made when
+    /// it leaves `Idle`, dropped when it comes back.
+    fn track(&mut self, next: Pointer, window: &mut Window, cx: &mut Context<Self>) {
+        let was = std::mem::replace(&mut self.pointer, Tracked::Idle);
+        self.pointer = match (next, was) {
+            (Pointer::Idle, _) => Tracked::Idle,
+            (pointer, Tracked::Active { keys, .. }) => Tracked::Active { pointer, keys },
+            (pointer, Tracked::Idle) => Tracked::Active {
+                pointer,
+                keys: keystrokes(window, cx),
+            },
+        };
+    }
+
+    /// Work the pointer's state out again right after this paint (`Step::Resolve`).
+    fn resolve_after_paint(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = cx.entity();
+        window.defer(cx, move |window, cx| {
+            state.update(cx, |state, cx| state.input(Input::Resolve, window, cx));
+        });
+    }
+
+    /// A press: what it selects and its byte (`press_grip`), and nothing more in the model; the
+    /// text area or the frame takes the keyboard (a press on a control keeps it for the
+    /// control). A second or third press at the place of a click, while the frame still puts the
+    /// words where that click read them, acts on that click's byte, also before the paint after
+    /// the click (the block it opened moved the words under the pointer). Else the byte under
+    /// the press on the frame on screen; on a frame that does not show the model as it is, the
+    /// press waits for the next paint (`Pointer::Waiting`).
+    fn press(
         &mut self,
         press: Press,
-        event: &gpui::MouseDownEvent,
+        was: Pointer,
+        (event, link): (&gpui::MouseDownEvent, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pointer {
+        let origin = event.position;
+        let stamp = self.stamp();
+        // A second or third press is what the platform's click count says it is (the library
+        // text area takes it so), while the record it acts on still holds: no scroll, load or
+        // edit since, and the keyboard did not leave the note (that ended the record).
+        let record = match was {
+            Pointer::Released { record } if event.click_count >= 2 && self.holds(&record) => {
+                Some(record)
+            }
+            Pointer::Idle
+            | Pointer::Pressed(_)
+            | Pointer::Waiting { .. }
+            | Pointer::Dragging { .. }
+            | Pointer::Releasing { .. }
+            | Pointer::Released { .. } => None,
+        };
+        let answer = match (record, press) {
+            // After a press on drawn text: that press's byte (the click opened the block, so
+            // the words under the pointer moved).
+            (
+                Some(Record {
+                    at, source: false, ..
+                }),
+                _,
+            ) => Answer::At(at),
+            (_, Press::End) => {
+                let model = self.note.read();
+                Answer::At(model.stamp(model.byte(model.source().len())))
+            }
+            (_, Press::At | Press::Control) => self.pointed(origin, window, cx),
+        };
+        let pressed = match answer {
+            Answer::At(pressed) => pressed,
+            Answer::Nothing => return Pointer::Idle,
+            Answer::NotYet => {
+                return Pointer::Waiting {
+                    press,
+                    origin,
+                    shift: event.modifiers.shift,
+                    clicks: event.click_count,
+                    pointer: origin,
+                    moved: false,
+                    up: false,
+                };
+            }
+        };
+        // A second or third press with no click before it to act on (a scroll, a key or an
+        // edit came between) is a first press.
+        let clicks = if record.is_some() {
+            event.click_count
+        } else {
+            event.click_count.min(1)
+        };
+        let shift = event.modifiers.shift;
+        match press {
+            Press::Control => {}
+            // The DM's move ends a composition (the pressed byte is carried across it); the
+            // selection stays until the release.
+            Press::At | Press::End => self.note.dm(window, cx, |_, _, _| ()),
+        }
+        let Some((grip, at)) = press_grip(self.note.read(), pressed, (clicks, shift)) else {
+            return Pointer::Idle;
+        };
+        match press {
+            Press::Control => {}
+            Press::At | Press::End => self.keyboard_to_note(window, cx),
+        }
+        let model = self.note.read();
+        // A Ctrl+press on a link is held as the link's control: within the click's allowance.
+        let source = matches!(press, Press::At)
+            && !link
+            && model.seat().is_some_and(|seat| {
+                model
+                    .read(&at)
+                    .is_some_and(|at| seat.start() <= *at && *at <= seat.end())
+            });
+        Pointer::Pressed(Held {
+            press,
+            grip,
+            at,
+            origin,
+            shift,
+            clicks,
+            stamp,
+            source,
+            seat: model.seat(),
+        })
+    }
+
+    /// A click's release (within the click's allowance (`near`) of the press): on a control, nothing (the control
+    /// acts at the release); on words or below the last block, one move of the DM's: the press's
+    /// selection (`Grip`: the caret at the pressed byte, read on the frame on screen at the
+    /// press, where nothing opened since; Shift's range; a second press's word or a third
+    /// press's line). The blocks it touches open, and the text area takes the keyboard. The
+    /// column does not scroll to the caret: it is where the pointer is.
+    fn click(&mut self, held: Held, window: &mut Window, cx: &mut Context<Self>) -> Pointer {
+        let Held {
+            press, grip, at, ..
+        } = held;
+        // The click's record keeps the frame its press was read on: a scroll while the button
+        // was held makes the next press a first press.
+        let record = held.record();
+        match press {
+            Press::Control => return Pointer::Released { record },
+            Press::At | Press::End => {}
+        }
+        let placed = self.note.dm(window, cx, |model, _, _| {
+            let selection = model.read(&grip)?.selection;
+            let at = model.carry(&at)?;
+            model.set_selection(selection);
+            Some(model.stamp(at))
+        });
+        self.note.revealed();
+        self.keyboard_to_note(window, cx);
+        placed.map_or(Pointer::Idle, |at| Pointer::Released {
+            record: Record { at, ..record },
+        })
+    }
+
+    /// A press that waited for a paint (`Pointer::Waiting`): made now at its place, then the
+    /// pointer's moves since and its release, if it came.
+    fn waited(
+        &mut self,
+        press: Press,
+        (origin, shift, clicks): (Point<Pixels>, bool, usize),
+        (pointer, moved, up): (Point<Pixels>, bool, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pointer {
+        use Pointer::{Dragging, Idle, Pressed, Released, Releasing, Waiting};
+        let event = gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: origin,
+            modifiers: gpui::Modifiers {
+                shift,
+                ..Default::default()
+            },
+            click_count: clicks,
+            first_mouse: false,
+        };
+        let next = match self.press(press, Idle, (&event, false), window, cx) {
+            Pressed(held) if held.drags(pointer, moved) => {
+                let next = self.drag_to(held.grip, held.record(), pointer, None, window, cx);
+                self.keyboard_to_note(window, cx);
+                next
+            }
+            next => next,
+        };
+        if !up {
+            return next;
+        }
+        match next {
+            Pressed(held) => self.click(held, window, cx),
+            Dragging { grip, record, .. } => self.release(grip, record, pointer, cx),
+            Waiting {
+                press,
+                origin,
+                shift,
+                clicks,
+                ..
+            } => Waiting {
+                press,
+                origin,
+                shift,
+                clicks,
+                pointer,
+                moved,
+                up: true,
+            },
+            Idle | Releasing { .. } | Released { .. } => Idle,
+        }
+    }
+
+    /// A drag's move: the model holds the selection the press made (`Grip`) with its head moved
+    /// to the byte under `position` in the frame on screen (`byte_at`), by the library text
+    /// area's rule (`extend`), and the seat stays (`NoteModel::hold`): no block opens or closes,
+    /// so that frame stays the one on screen. On a frame not yet drawn for the model, the head
+    /// stays and the next paint works it out (`resolved` is `None`). The drag ends when the press
+    /// is of no words now (a load or an edit). Past the column's top or bottom, the next paints
+    /// scroll it (`drag_frame`).
+    fn drag_to(
+        &mut self,
+        grip: Stamped<Grip>,
+        record: Record,
+        position: Point<Pixels>,
+        frame: Option<std::time::Instant>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pointer {
+        let answer = self.pointed(position, window, cx);
+        let resolved = match answer {
+            Answer::At(_) | Answer::Nothing => Some(self.showing()),
+            Answer::NotYet => None,
+        };
+        let held = self.note.hold(window, cx, |model| {
+            let head = match answer {
+                Answer::At(head) => model.carry(&head),
+                Answer::Nothing | Answer::NotYet => None,
+            };
+            hold_to(model, &grip, head)
+        });
+        if held.is_none() {
+            return Pointer::Idle;
+        }
+        // The head is under the pointer: the column does not scroll to the caret's line (only
+        // toward a pointer past its edge).
+        self.note.revealed();
+        let past = gpui_base::AutoScroll::compute_delta(position.y, self.scroll.bounds()).is_some();
+        if past || resolved.is_none() {
+            // The next paint scrolls (`drag_frame`), or works the head out.
+            cx.notify();
+        }
+        Pointer::Dragging {
+            grip,
+            record,
+            pointer: position,
+            resolved,
+            frame: frame.filter(|_| past),
+        }
+    }
+
+    /// A drag's release at `position`: the hold ends after the next paint (`Pointer::
+    /// Releasing`), which is asked for now.
+    fn release(
+        &mut self,
+        grip: Stamped<Grip>,
+        record: Record,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Pointer {
+        cx.notify();
+        Pointer::Releasing {
+            grip,
+            record,
+            pointer: position,
+            paints: 0,
+        }
+    }
+
+    /// After the paint that followed a drag's release: the head goes to the byte under the
+    /// release in the frame on screen, then the hold ends in one move of the DM's: its range,
+    /// grown to take both marks of a pair or neither, is the selection, and the blocks it touches
+    /// open (`NoteModel::end_hold`). The column does not scroll to it, unless the head's line is
+    /// out of view (`after_paint`). A frame that cannot answer yet waits for another paint,
+    /// `RELEASE_PAINTS` at most; then the head stays where the last move put it.
+    fn released(
+        &mut self,
+        grip: Stamped<Grip>,
+        record: Record,
+        position: Point<Pixels>,
+        paints: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pointer {
+        let answer = self.pointed(position, window, cx);
+        if let Answer::NotYet = answer
+            && paints + 1 < RELEASE_PAINTS
+        {
+            cx.notify();
+            return Pointer::Releasing {
+                grip,
+                record,
+                pointer: position,
+                paints: paints + 1,
+            };
+        }
+        self.note.hold(window, cx, |model| {
+            if let Answer::At(head) = answer
+                && let Some(head) = model.carry(&head)
+                && model.holding()
+            {
+                hold_to(model, &grip, Some(head));
+            }
+        });
+        self.end_hold(window, cx);
+        record.after_drag()
+    }
+
+    /// The hold ends where it is, as a move of the DM's (`Note::dm` settles it: its range is the
+    /// selection, and the blocks it touches open); the text area takes the keyboard. Nothing
+    /// when no hold goes on.
+    fn end_hold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settle_hold(window, cx) {
+            self.keyboard_to_note(window, cx);
+        }
+    }
+
+    /// The hold ends where it is, as a move of the DM's, and the keyboard stays where it is (it
+    /// went elsewhere). True when a hold went on.
+    fn settle_hold(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.note.read().holding() {
+            return false;
+        }
+        self.note.dm(window, cx, |_, _, _| ());
+        true
+    }
+
+    /// A paint of the editor during a drag (inside the paint: no move of the model). When this
+    /// paint shows another frame than the head was read on (the wheel, a scroll frame, a resize),
+    /// the head is read again after it (`Step::Resolve`); the hold opens no block, so a frame
+    /// changes only by those. While the pointer is past the column's top or bottom, the column
+    /// scrolls toward it by the text area's own drag speed times the time since the frame
+    /// before, and asks for the next frame; at the column's end it stops. A pointer that moved
+    /// while the editor was not drawn (it was hidden) ends the drag after this paint: the button
+    /// may be up.
+    #[allow(clippy::too_many_arguments)]
+    fn drag_frame(
+        &mut self,
+        (grip, record): (Stamped<Grip>, Record),
+        pointer: Point<Pixels>,
+        resolved: Option<Stamped<Shown>>,
+        frame: Option<std::time::Instant>,
+        now: std::time::Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pointer {
+        let still = Pointer::Dragging {
+            grip,
+            record,
+            pointer,
+            resolved,
+            frame: None,
+        };
+        if window.mouse_position() != pointer {
+            let state = cx.entity();
+            window.defer(cx, move |window, cx| {
+                state.update(cx, |state, cx| state.input(Input::Cancel, window, cx));
+            });
+            return still;
+        }
+        if resolved != self.shown {
+            self.resolve_after_paint(window, cx);
+        }
+        let Some(delta) = gpui_base::AutoScroll::compute_delta(pointer.y, self.scroll.bounds())
+        else {
+            return still;
+        };
+        let at = self.scroll.offset();
+        let lowest = -self.scroll.max_offset().y;
+        let toward_end = delta > px(0.0);
+        if (toward_end && at.y <= lowest) || (!toward_end && at.y >= px(0.0)) {
+            return still;
+        }
+        let since = frame
+            .map_or(std::time::Duration::ZERO, |frame| {
+                now.saturating_duration_since(frame)
+            })
+            .min(LONGEST_FRAME);
+        let step = delta * (since.as_secs_f32() / SCROLL_STEP.as_secs_f32());
+        let y = (at.y - step).min(px(0.0)).max(lowest);
+        if y != at.y {
+            self.scroll.set_offset(point(at.x, y));
+        }
+        #[cfg(test)]
+        FRAMES_ASKED.with(|count| count.set(count.get() + 1));
+        window.request_animation_frame();
+        Pointer::Dragging {
+            grip,
+            record,
+            pointer,
+            resolved,
+            frame: Some(now),
+        }
+    }
+
+    /// The editor was painted with the document at `bounds`: what this paint shows is recorded
+    /// (`Shown`, the frame a point is answered on: the open block and the window this frame laid
+    /// out, read once when it was made, so a paint searches nothing in the note), then one step
+    /// of the pointer's state (`Step::Painted`), inside the paint.
+    pub(super) fn painted_frame(
+        &mut self,
+        bounds: gpui::Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = self.pointer;
-        let next = self.note.dm(window, cx, |model, _, _| {
-            let at = match press {
-                Press::Drawn(kept) => model.carry(&kept)?,
-                Press::End => model.byte(model.source().len()),
-            };
-            if let Pointer::Released { at: kept, origin } = before
-                && event.click_count >= 2
-                && near(origin, event.position)
-                && let Some(first) = model.read(&kept).copied()
-            {
-                let source = model.source();
-                let range = if event.click_count == 2 {
-                    word_at(source, first.get())
-                } else {
-                    line_at(source, first.get())
-                };
-                model.set_selection(model.select(range, false));
-                return Some(Pointer::Released { at: kept, origin });
-            }
-            if event.modifiers.shift {
-                let anchor = model
-                    .selection()
-                    .map_or(0, |selection| selection.anchor.get());
-                let at = at.get();
-                model.set_selection(model.select(anchor.min(at)..anchor.max(at), at < anchor));
-                return Some(Pointer::Idle);
-            }
-            model.set_selection(model.caret(at.get()));
-            Some(Pointer::Held {
-                at: model.stamp(at),
-                origin: event.position,
+        self.place = Place {
+            origin: bounds.origin,
+            width: bounds.size.width,
+        };
+        let frame = FrameStamp {
+            offset: self.scroll.offset(),
+            place: self.place,
+        };
+        self.shown = self.painted.map(|painted| {
+            painted.map(|painted| Shown {
+                seat: painted.seat,
+                window: painted.window,
+                frame,
             })
         });
-        self.pointer = next.unwrap_or(Pointer::Idle);
-        self.keyboard_to_note(window, cx);
-    }
-
-    /// A press in the open block: with the key that adds a caret or starts a column selection,
-    /// one caret at the pressed character (the note has one selection); a second or third press
-    /// at the place of a press on a drawn word, the first press's byte. True when it is taken.
-    fn press_in_area(
-        &mut self,
-        event: &gpui::MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if event.modifiers.alt {
-            self.pointer = Pointer::Idle;
-            let input = self.note.input().clone();
-            self.note.dm(window, cx, |model, window, cx| {
-                if let Some(at) = view_byte_at(model, &input, event.position, window, cx) {
-                    model.set_selection(model.caret(at.get()));
-                }
-            });
-            self.keyboard_to_note(window, cx);
-            return true;
-        }
-        match self.pointer {
-            Pointer::Released { at, origin }
-                if event.click_count >= 2 && near(origin, event.position) =>
-            {
-                self.pointer_down(Press::Drawn(at), event, window, cx);
-                true
-            }
-            _ => {
-                // The text area places the caret itself, after the DM's move ended a
-                // composition and took its words.
-                self.pointer = Pointer::Idle;
-                self.note.dm(window, cx, |_, _, _| ());
-                false
-            }
-        }
-    }
-
-    /// The pointer moved. Held: the selection runs from the pressed byte to the character under
-    /// the pointer, inside the block the press opened. Released: a move past the slop ends the
-    /// record.
-    fn pointer_moved(
-        &mut self,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match self.pointer {
-            Pointer::Held { at, .. } => {
-                let input = self.note.input().clone();
-                let held = self.note.dm(window, cx, |model, window, cx| {
-                    let at = model.read(&at).copied()?;
-                    if let Some(head) = view_byte_at(model, &input, position, window, cx) {
-                        let (at, head) = (at.get(), head.get());
-                        let selection = model.select(at.min(head)..at.max(head), head < at);
-                        if model.selection() != Some(selection) {
-                            model.set_selection(selection);
-                        }
-                    }
-                    Some(())
-                });
-                if held.is_none() {
-                    self.pointer = Pointer::Idle;
-                }
-            }
-            Pointer::Released { origin, .. } if !near(origin, position) => {
-                self.pointer = Pointer::Idle;
-            }
-            _ => {}
-        }
-    }
-
-    /// The button came up: a held press becomes the record a second press acts on.
-    fn pointer_up(&mut self) {
-        if let Pointer::Held { at, origin } = self.pointer {
-            self.pointer = Pointer::Released { at, origin };
-        }
+        let now = cx.background_executor().now();
+        note::painting(|| self.pointer(Step::Painted(now), window, cx));
     }
 
     /// PageUp or PageDown: the column scrolls by its height less one line. The caret stays.
@@ -722,12 +1733,25 @@ impl NoteState {
         cx.notify();
     }
 
-    /// A press on a drawn task box whose `[` is at the drawn byte `at`: one byte changes, one
-    /// Undo step, the selection stays, and the keyboard comes back to the note (the box is the
-    /// note's own control, so Ctrl+Z after it is the note's).
-    fn task(&mut self, at: Stamped<NoteByte>, window: &mut Window, cx: &mut Context<Self>) {
+    /// A press on a drawn task box whose `[` is at the drawn byte `at`, drawn `done` or not: one
+    /// byte changes, one Undo step, the selection stays, and the keyboard comes back to the note
+    /// (the box is the note's own control, so Ctrl+Z after it is the note's). The box goes to the
+    /// state the DM pressed for: nothing changes when it is there already (a sync ticked it
+    /// between the press and its release).
+    fn task(
+        &mut self,
+        at: Stamped<NoteByte>,
+        done: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let edit = self.note.dm(window, cx, |model, _, _| {
-            model.carry(&at).and_then(|at| model.toggle_task(at))
+            let at = model.carry(&at)?;
+            let shown = matches!(
+                model.source().get(at.get()..at.get() + 3),
+                Some("[x]" | "[X]")
+            );
+            (shown == done).then(|| model.toggle_task(at)).flatten()
         });
         if let Some(edit) = edit {
             self.note.edited(edit);
@@ -1030,6 +2054,10 @@ impl NoteState {
 
     /// Scroll the column so the caret's line, with a line above and below, is in view.
     fn bring_caret_into_view(&mut self, line: gpui::Pixels, cx: &App) -> bool {
+        // During a hold the head is under the pointer: the edge scroll moves the column.
+        if self.note.read().holding() {
+            return false;
+        }
         let Some(view) = self.note.read().view() else {
             return false;
         };
@@ -1134,27 +2162,163 @@ fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
     Vertical::Moved(None)
 }
 
-/// The note's byte under `position` in the open block, as the text area lays it out; off its
-/// text, the seat's nearer edge.
-fn view_byte_at(
+/// The one place a press's selection (`Grip`) and byte are chosen, before what was pressed
+/// decides anything, as the library text area chooses them at its press: from the pressed byte
+/// `pressed` (in the words it was stamped for), a caret there; with Shift, the range from the
+/// selection's anchor (the window's start at rest) to it; for a second press (`clicks`, the
+/// platform's count, which `NoteState::press` trusts only while its record holds), the word at
+/// the byte (`word_at`; at the end of its text, where there is none, the byte's caret), which a
+/// drag from it keeps whole; for a third, the byte's line (`line_at`). The word and the line are
+/// read in the text the press is in (`NoteModel::press_text`: the open block's, as the text
+/// area holds it, or the drawn block's own source), never across a block's edge. A drag's
+/// extension (`extend`) works on note bytes, the same as on the text's own: it only moves and
+/// compares them, and the word it keeps whole is this one. `None` when the pressed byte is of
+/// other words.
+fn press_grip(
     model: &NoteModel,
-    input: &Entity<TextareaState>,
-    position: Point<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<NoteByte> {
-    let seat = model.seat()?;
-    let text = model.view()?.text.to_owned();
-    let bounds = input.read(cx).input_bounds();
-    let unit = input.update(cx, |input, cx| {
-        input.character_index_for_point(position, window, cx)
-    });
-    let byte = match unit {
-        Some(unit) => note::byte_of_unit(&text, unit),
-        None if position.y < bounds.top() => 0,
-        None => text.len(),
+    pressed: Stamped<NoteByte>,
+    (clicks, shift): (usize, bool),
+) -> Option<(Stamped<Grip>, Stamped<NoteByte>)> {
+    let at = model.carry(&pressed)?;
+    let first = at;
+    let caret = |at: NoteByte| Grip {
+        selection: model.caret(at.get()),
+        word: None,
     };
-    Some(model.byte(seat.note(SeatByte::new(byte)).get()))
+    // The word and the line are read in the text the press is in (`NoteModel::press_text`):
+    // the one place a rule's bytes in that text become the note's.
+    let in_press_text = |rule: &dyn Fn(&str, usize) -> Option<Range<usize>>| {
+        let text = model.press_text(first);
+        rule(&model.source()[text.clone()], first.get() - text.start)
+            .map(|found| found.start + text.start..found.end + text.start)
+    };
+    let (grip, at) = match (clicks, shift) {
+        (0 | 1, true) => {
+            let anchor = model
+                .selection()
+                .map_or(model.window(), |selection| selection.anchor);
+            let (anchor, head) = (anchor.get(), at.get());
+            let selection = model.select(anchor.min(head)..anchor.max(head), head < anchor);
+            (
+                Grip {
+                    selection,
+                    word: None,
+                },
+                at,
+            )
+        }
+        (0 | 1, false) => (caret(at), at),
+        (2, _) => {
+            let grip = in_press_text(&word_at).map_or(caret(first), |word| {
+                let selection = model.select(word, false);
+                Grip {
+                    selection,
+                    word: Some((selection.anchor, selection.head)),
+                }
+            });
+            (grip, first)
+        }
+        _ => {
+            let line = in_press_text(&|text: &str, at: usize| Some(line_at(text, at)));
+            let grip = Grip {
+                selection: line.map_or(model.caret(first.get()), |line| model.select(line, false)),
+                word: None,
+            };
+            (grip, first)
+        }
+    };
+    Some((model.stamp(grip), model.stamp(at)))
+}
+
+/// The hold a drag makes from its press's selection (`grip`): the model's held selection (the
+/// press's own when the hold starts) with its head moved to `head` by the library text area's
+/// rule (`extend`), or as it is when there is no byte to read. `None` when the press is of
+/// other words: the drag is over.
+fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) -> Option<()> {
+    let grip = *model.read(grip)?;
+    let held = model
+        .holding()
+        .then(|| model.selection())
+        .flatten()
+        .unwrap_or(grip.selection);
+    let (anchor, head) = match head {
+        Some(head) => extend(held, head, grip.word),
+        None => (held.anchor.get(), held.head.get()),
+    };
+    let (anchor, head) = (model.byte(anchor), model.byte(head));
+    model.hold(anchor, head);
+    Some(())
+}
+
+/// Rule P, the one answer to "the note's byte at this point", for a press and a drag: in the
+/// frame on screen (`painted`), in window coordinates. In the open block, the text area's row at
+/// that height and its stop nearest the pointer's x, as Up and Down place a caret on a row
+/// (`closest_on_row`); elsewhere, the drawn blocks' byte there (`SourceProbe::at`). Left or
+/// right of a row, its start or end; above the document's top, the window's start; below its
+/// bottom, the note's end. Inside the document but past the column's top or bottom (`column`),
+/// the row at that edge of the column: only the rows near the view are built, and the edge
+/// scroll brings the next ones. The screen's order is the note's, so a point above the open
+/// block is never past its start, and one below it never before its end. `None` while the frame
+/// on screen is not of these words and this window, and on the painted open block once another
+/// opened since the paint (its rows are laid out again). It costs the drawn blocks' hits and one
+/// row of the text area.
+fn byte_at(
+    model: &NoteModel,
+    probe: &SourceProbe,
+    (input, window, cx): (&Entity<TextareaState>, &mut Window, &mut App),
+    (position, column): (Point<Pixels>, gpui::Bounds<Pixels>),
+) -> Option<NoteByte> {
+    let area = model
+        .seat()
+        .map(|seat| (seat, input.read(cx).input_bounds()));
+    let drawn = probe.document_extent();
+    let top = [drawn.map(|(top, _)| top), area.map(|area| area.1.top())]
+        .into_iter()
+        .flatten()
+        .min()?;
+    let bottom = [
+        drawn.map(|(_, bottom)| bottom),
+        area.map(|area| area.1.bottom()),
+    ]
+    .into_iter()
+    .flatten()
+    .max()?;
+    let y = position.y;
+    if y < top {
+        return Some(model.byte(model.window().get()));
+    }
+    if y >= bottom {
+        return Some(model.byte(model.source().len()));
+    }
+    // Inside the document, the pointer reads the column's part of it that is shown.
+    let shown = top.max(column.top())..bottom.min(column.bottom());
+    let y = if shown.start < shown.end {
+        y.clamp(shown.start, shown.end - px(0.5))
+    } else {
+        y
+    };
+    let position = point(position.x, y);
+    let Some((seat, bounds)) = area else {
+        return probe.at(position).map(|at| model.byte(at));
+    };
+    if bounds.top() <= y && y < bounds.bottom() {
+        let text = model.view()?.text;
+        let row = {
+            let input = input.read(cx);
+            let line = input.line_height()?.max(px(1.0));
+            let row = ((y - bounds.top()) / line).floor().max(0.0) as usize;
+            row.min(input.display_map().display_row_count().saturating_sub(1))
+        };
+        let at = source_hit((input, window, cx), text, row, position);
+        return Some(model.byte(seat.note(SeatByte::new(at)).get()));
+    }
+    let (start, end) = (seat.start().get(), seat.end().get());
+    let at = probe.at(position);
+    Some(model.byte(if y < bounds.top() {
+        at.map_or(start, |at| at.min(start))
+    } else {
+        at.map_or(end, |at| at.max(end))
+    }))
 }
 
 /// Whether the selection is at the seat's edge for this key (the model's view of it).
@@ -1305,6 +2469,135 @@ pub(super) fn closest_on_row(
     (nearest, false)
 }
 
+/// The first byte of display row `row` of `text` and its end: the next row's first byte at a
+/// soft wrap, else the line's end (the library's display map).
+fn row_bytes(map: &library::DisplayMap, text: &str, row: usize) -> (usize, usize) {
+    let start_point = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row, 0));
+    let start = point_byte(text, start_point.line, start_point.col);
+    let line_end = text[start..]
+        .find('\n')
+        .map_or(text.len(), |newline| start + newline);
+    if row + 1 < map.display_row_count() {
+        let next = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row + 1, 0));
+        if next.line == start_point.line {
+            return (start, point_byte(text, next.line, next.col).min(line_end));
+        }
+    }
+    (start, line_end)
+}
+
+/// Byte offset of `text` at `units` UTF-16 units from its start.
+fn utf16_byte(text: &str, units: usize) -> usize {
+    let mut counted = 0;
+    for (at, letter) in text.char_indices() {
+        if counted >= units {
+            return at;
+        }
+        counted += letter.len_utf16();
+    }
+    text.len()
+}
+
+/// How far right of a glyph's left edge the next glyph's index is read (`source_hit`): past
+/// the rounding of a window coordinate, and less than any glyph's width.
+const PAST_EDGE: f32 = 0.01;
+
+/// The byte of the open block's `text` under `position` on display row `row`, as the library
+/// text area reads a press or a drag there: gpui-base `resolve_mouse_position` (state.rs:3896)
+/// with GPUI's `ShapedLine::closest_index_for_x` (gpui-pre line_layout.rs:79), both private.
+/// Built on two public functions of the library: `character_index_for_point` (state.rs:5387,
+/// GPUI's `index_for_x`) gives the glyph under a point, and `range_to_bounds` (state.rs:4481,
+/// GPUI's `x_for_index`) a byte's caret place, which is the left edge of the glyph at or after
+/// it. The adapter is `closest_index_for_x` on them: the glyph under the pointer, or the next
+/// glyph when the pointer is strictly nearer to the next glyph's left edge than to this one's
+/// (a tie goes to this glyph); past the row's last glyph, the row's end (the next row's first
+/// byte at a soft wrap), and on a row of one byte its end past the glyph's middle. Left of the
+/// row, its start; right of it, its end. A ligature is one glyph, as in the library.
+///
+/// The answer is then put on a grapheme boundary (`on_grapheme`). Stated differences, each
+/// pinned by a test: at a point within one step of the window's pixel grid (2^-16 px near x =
+/// 200) of the exact middle between two glyph edges, the library decides by bits that no
+/// public function gives; in right-to-left text a caret place is not its glyph's left edge; a
+/// joined emoji or a combining sequence can land at its other end.
+fn source_hit(
+    (input, window, cx): (&Entity<TextareaState>, &mut Window, &mut App),
+    text: &str,
+    row: usize,
+    position: Point<Pixels>,
+) -> usize {
+    use gpui::EntityInputHandler as _;
+    let (start, end) = row_bytes(input.read(cx).display_map(), text, row);
+    let x = position.x;
+    let glyph = |window: &mut Window, cx: &mut App, x: Pixels| {
+        input
+            .update(cx, |input, cx| {
+                input.character_index_for_point(point(x, position.y), window, cx)
+            })
+            .map(|units| utf16_byte(text, units))
+            .filter(|at| (start..end).contains(at))
+    };
+    let caret = |cx: &App, at: usize| {
+        input
+            .read(cx)
+            .range_to_bounds(&(at..at))
+            .map(|caret| caret.left())
+    };
+    let after = |at: usize| at + text[at..].chars().next().map_or(1, char::len_utf8);
+    let Some(here) = glyph(window, cx, x) else {
+        let row_left = caret(cx, start).unwrap_or_else(|| input.read(cx).input_bounds().left());
+        return if x < row_left { start } else { end };
+    };
+    let next_place = (after(here) < end)
+        .then(|| caret(cx, after(here)))
+        .flatten();
+    let next = next_place.and_then(|place| {
+        glyph(window, cx, place + px(PAST_EDGE))
+            .filter(|next| *next > here)
+            .map(|next| (next, place))
+    });
+    let at = match (caret(cx, here), next) {
+        (None, _) => here,
+        (Some(left), _) if x <= left => here,
+        (Some(left), Some((next, place))) => {
+            if place - x < x - left {
+                next
+            } else {
+                here
+            }
+        }
+        // The row's one byte: its end past the glyph's middle (the row's end is its right edge).
+        (Some(left), None) if end - start == 1 => match caret(cx, end) {
+            Some(right) if x - left <= (right - left) / 2.0 => start,
+            _ => end,
+        },
+        (Some(_), None) => end,
+    };
+    on_grapheme(text, at, |at| caret(cx, at), x)
+}
+
+/// `at` if it is a grapheme boundary of `text`; else the boundary of its grapheme whose caret
+/// place is nearer `x` (a tie goes to the grapheme's start). A click never puts the caret inside
+/// a joined emoji or a letter with its combining mark (Unicode segmentation, extended).
+fn on_grapheme(text: &str, at: usize, caret: impl Fn(usize) -> Option<Pixels>, x: Pixels) -> usize {
+    use unicode_segmentation::GraphemeCursor;
+    let at = floor_boundary(text, at);
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    if cursor.is_boundary(text, 0).unwrap_or(true) {
+        return at;
+    }
+    let first = cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0);
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    let last = cursor
+        .next_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(text.len());
+    match (caret(first), caret(last)) {
+        (Some(left), Some(right)) if (right - x).abs() < (x - left).abs() => last,
+        _ => first,
+    }
+}
+
 /// A key that acts on the whole note.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Whole {
@@ -1433,7 +2726,9 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<library::MoveToEndOfLine>(frame, state, Key::Native);
     let frame = take::<library::SelectToStartOfLine>(frame, state, Key::Native);
     let frame = take::<library::SelectToEndOfLine>(frame, state, Key::Native);
+    let frame = take::<library::Copy>(frame, state, Key::Native);
     let frame = take::<library::Cut>(frame, state, Key::Native);
+    let frame = take::<library::Escape>(frame, state, Key::Native);
     let frame = take::<library::Paste>(frame, state, Key::Native);
     let frame = take::<library::Indent>(frame, state, Key::Native);
     let frame = take::<library::Outdent>(frame, state, Key::Native);
@@ -1699,6 +2994,36 @@ impl NoteHandle {
     #[cfg(test)]
     pub(crate) fn drawn_point(&self, at: usize, cx: &App) -> Option<Point<Pixels>> {
         self.0.read(cx).probe.point(at)
+    }
+
+    /// Every caret place of the drawn words in the last layout, row by row (top, bottom, and
+    /// each place's source bytes on its two sides and its x), for tests.
+    #[cfg(test)]
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn drawn_carets(
+        &self,
+        cx: &App,
+    ) -> Vec<(Pixels, Pixels, Vec<(usize, usize, Pixels)>, bool)> {
+        self.0.read(cx).probe.carets()
+    }
+
+    /// The drawn document's rows in the last layout, for tests.
+    #[cfg(test)]
+    pub(crate) fn drawn_rows(&self, cx: &App) -> Vec<DrawnRow> {
+        self.0.read(cx).probe.rows()
+    }
+
+    /// The boxes the Reader paints to show `range` of `words` selected, from the last layout
+    /// (`SourceProbe::tint`), for tests.
+    #[cfg(test)]
+    pub(crate) fn tint(
+        &self,
+        words: &str,
+        range: Range<usize>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<gpui::Bounds<Pixels>> {
+        self.0.read(cx).probe.tint(words, range, window)
     }
 
     /// The frame's own focus handle, for tests.

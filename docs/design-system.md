@@ -817,7 +817,8 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 
 The GPUI app does not yet meet these rules:
 
-- Reader text cannot be selected or copied yet. A sheet's roll
+- Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
+  (`Markdown::selection`), and a table's tint takes whole rows, not cells. A sheet's roll
   numbers and attack tiles (Party, the Run's linked sheet) are not Tab stops: no reader column there brings
   them into view. A dice link or tile
   has no right-click mode menu (Shift and Ctrl still
@@ -828,8 +829,7 @@ The GPUI app does not yet meet these rules:
   (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the prose size
   (bold), and code keeps the prose face (inline code on its fill). A `splat:` mark stays whole (faint) and
   does not fold to `⋯` off the caret's line: gpui-component's editor cannot hide text safely.
-- The session note (`NoteEditor`): a drag selects only inside the block it started in; a table opens whole,
-  in `Mono`; the note's Read summary and expanded embeds are Read's only (Write draws the note as written).
+- The session note (`NoteEditor`): a table opens whole, in `Mono`; the note's Read summary and expanded embeds are Read's only (Write draws the note as written).
   A long note (about 100 KB) costs well over a frame per key: every frame lays out every drawn block. On the
   session page, Tab does not stop at a drawn link; move the caret into it and press Ctrl+Enter. Up and Down
   follow rule V, so on a soft-wrapped row they can land one stop away from a plain text field's, which
@@ -1085,6 +1085,7 @@ still loading counts as complete: when the image comes, the heading moves down b
 | `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
 | `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window). It works alone; a hole wholly above the start draws nothing |
 | `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point and the drawn rows (`DrawnRow`) can be asked outside a mouse event (the note editor's Up and Down) |
+| `.selection(Some(range))` | Shows the source range selected on the drawn rows, in `selection` behind the words: each drawn character whose source is in it (hidden markup has none, so an end inside it starts or stops the tint at the next drawn character); a one-space cell at the end of a drawn line whose line break is in it, and on a blank line, as the text area shows a selected line break; a list item's mark when it holds the line's start; a figure, a managed block, a rule and a table row whole when it holds any of their bytes (a table by whole rows, not cells). A quote's bar is never tinted. The hole shows its own selection. Only the rows built for the view are tinted (`source::tint`): a frame with no range does nothing more, one with a range costs the rows built. A limit: a table is one row of the document and is built whole, so a paint whose range touches a table of 2,000 rows visits 2,000 of them |
 
 **Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
 run's side panel and campaign entries:
@@ -3025,13 +3026,99 @@ moves the blocks below it.
   holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition goes
   on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
-- A press on a drawn word puts the caret at that character and opens its block; a drag from there selects
-  inside that block. A second press at the same place selects the word, a third its line. Shift+press extends
-  the selection to the pressed word. A press below the last block puts the caret at the end. A press on a
-  link follows it, as in Read; a press on a task box sets the box to the state the DM saw flipped (ticked
-  or not, one Undo step), and does nothing when the box is already so (a write or another view changed it
-  first). The pointer is the text pointer
-  over the words and the hand over links and task boxes.
+- While the left button is held, no block opens or closes: the rows under the pointer stay where they are
+  from the press to the release (the hold). The note's frame keeps its words in place when it takes the
+  keyboard (a press on a note at rest gives it): its edge's extra width at focus is room it keeps without
+  it (`field::steady_frame`). A press changes nothing in the note; its release, as a click,
+  puts the caret at the character under the pointer and opens its block. **A gesture that starts and ends
+  inside the open block gives what the text area gives for it** (a click, a double or triple press,
+  Shift+press, a drag, a drag left or right of a row, a double or triple press held and dragged): the
+  editor owns the gesture and follows the text area's own rules. A second press selects the word, a third its
+  line: whether a press is a second or a third is the platform's click count, as for the text area (on
+  Linux, within 5 px and 400 ms of the last press). In the open block it is the word at the second press's
+  own character; after a press on drawn text it is the first press's character (the click opened the
+  block and moved the words), also when the second press comes before the next frame. The word and the
+  line are read by the text area's rules in the text of the press's own block: the open block's, as its
+  text area holds it, or a drawn block's own source, never across a block's edge, so a double press right
+  of a paragraph's end leaves the caret there and takes no blank line. Letters, digits and `_` make a
+  word, a run of blanks is one, and any other character is one alone, so a double press at a word's end
+  selects the blank after it and one in `12.50` selects `12`. A drag after a double
+  press keeps that word whole and moves by character; after a triple press it moves from the line's start.
+  On a row of the open block, a point past the last character's left edge is the row's end: right of a
+  soft-wrapped row that is the next row's first byte. A second or third press counts only while the frame
+  puts the words where the first press read them: after a scroll (also one while the button was held), a
+  load, an edit, a key or the keyboard leaving the note it is a first press where the pointer is. In the
+  open block a first press that moved while held (a drag of a few characters, or none) still counts as
+  the first click, while that block is the one open; a drag from drawn text does not (its release opened
+  the blocks it touched). Shift+press extends the selection to the
+  pressed character. A press that waited for a paint (it came before the frame showed the last click)
+  keeps the place of its release: a later move with the button up is a hover. A press below the last
+  block puts the caret at the end. A press or a release does not
+  scroll the column: the caret is where the pointer is. A control in a drawn block (a link, a task box, a
+  figure, a Roll button) acts at its release, as a click: only when the release is on it, within 3 px of
+  the press, in the same preparation of the words it was pressed in, and only by the left button's
+  release. A load in between (even one that a sync makes, or a composition's end), a key, a move past 3 px
+  (a drag), or a press that ends without its release (the window is no longer the active one, or the note
+  loses the keyboard during a drag) lets go of it, and its release does nothing. A press held long is
+  still a click. A task box sets the box to the state it was drawn with flipped (ticked or not, one Undo
+  step), and does nothing when the box is already so. The pointer is the text pointer over the words and
+  the hand over links and task boxes.
+- A drag selects as in any text editor, across blocks: the editor owns every drag, in the drawn blocks and in
+  the open source alike (the text area never starts its own). Every press, on words or on a control, takes
+  its anchor from one place: the pressed character; with Shift, the selection's anchor; for a second or third
+  press, the first press's character. During the hold the head is the character under the pointer in the
+  frame on screen, in any block, and the block that was open stays open: its part of the selection shows
+  in the source, the rest on the drawn rows (Reader text is selected only this way; a table's rows, a
+  figure, a managed block and a rule show whole). Outside the text, left or right of a row is its start or
+  end, above the first row shown the start of what the editor shows (the Notes panel's window), below the
+  last row the note's end; the drag goes on over the rest of the window. The head is read again when the
+  pointer moves and after a paint that shows the column scrolled or the document moved under the pointer
+  (the wheel, the drag's own scroll, a narrower column). Held above or below the column, the column scrolls
+  toward the pointer in the editor's own frames, as fast as a text field's own drag; it stops at the
+  column's end, when the pointer comes back, at the release, and when the editor is not drawn, the note
+  loses the keyboard, or the window is no longer the active one. At the release the head is the character
+  under the pointer on that frame, and the range takes both marks of a pair or neither (a link, a wikilink,
+  an image, emphasis, strong, strikethrough, a code span), an HTML block, a comment or a managed block
+  whole, and a table's rows whole at its ends; list and heading marks are no pairs. Then, in one move, it
+  is the selection and the blocks it touches open; the column scrolls only when the head's line is out of
+  view. Any keystroke in the window during a press or a hold ends it the same way first, before the key
+  acts (also a key bound to another action, as Ctrl+J, and also while the editor is hidden), so a key of
+  the open note (Copy, a letter, Escape) acts on the whole range. So does the keyboard leaving the editor,
+  from its text area or, in a note at rest, from its frame; then the keyboard stays where it went. A press, its moves and its release quicker than a frame select as a slow drag to the same
+  point does. On drawn text, a press that moves no more than 3 px is a press. The selection after the release is one Shift
+  and the arrows make (copy, replace in one Undo step, collapse). A load of the file, or an edit by the
+  keyboard or the app, ends a hold where it is. A frame with the pointer and the column at rest works out
+  nothing.
+- How the open block reads the pointer. The editor takes every left press, also in the open block: its
+  capture handler prevents the default, so the text area's own press returns at once. Where the text area
+  has a public function, the editor calls it; it keeps a copy only where the text area gives no way, and
+  the gesture walk (each gesture made in the note and in `TextEditor::markdown_source`, compared) is that
+  copy's proof. The byte under the pointer: `character_index_for_point` gives the glyph under it, and
+  `range_to_bounds` that glyph's left edge and the next glyph's place; the next glyph's byte is the glyph
+  just right of that place. Then the text area's rule: the next glyph when the pointer is strictly nearer
+  its edge, past the row's last glyph the row's end, and never inside a grapheme (a joined emoji, a letter
+  with its combining mark). Copies, each with the text area's file and line and the walk kind that is its
+  oracle: the word rule (`word_at`, the Double kind), the line rule (`line_at`, the Triple kind) and the
+  drag's extension (`extend`, the drag kinds). In the open block any move with the button held is a drag,
+  also one back to the press's own place (after a triple press it moves the line's end to the pointer).
+  A Ctrl+press on a link is the link's while the pointer stays within 3 px (the link handler's own test
+  and allowance, `field::past_slop`). The keyboard leaving the editor ends a press; a move of the keyboard
+  inside the editor does not. Of the text area's press the editor keeps: the end of the typing group, the
+  end of a composition the input method left empty (Esc), and the window's own text selection held back.
+  The right button stays the text area's: a right press outside the selection moves the caret, and the
+  menu opens at the release. A press in the room the text area keeps right of its rows (which the column
+  clips) is the text area's press, as on its rows; a press in the host around that (the frame's padding,
+  the scroll bar's lane) keeps the caret.
+- Stated differences from the text area, each pinned by a test (`the_limits_of_the_open_block_hit_test`).
+  Within one step of the window's pixel grid of a glyph's exact edge or of the exact middle between two
+  edges, the text area decides by bits that no public function gives, and the note gives one of the two
+  sides. In right-to-left letters the note lands on a letter's boundary in the word, not always the text
+  area's. A joined emoji, a combining sequence or a conjunct of an Indic script can land at its other end
+  (within one grapheme). At a
+  soft wrap the note keeps the byte, not the row the text area draws its caret on (no public setter takes
+  the caret's side). The caret shows when the press ends (the text area's `focus` restarts its blink); the
+  text area's pause at the press is not public. Dropped on purpose: Alt+press (a second caret),
+  Alt+Shift+press (a column selection), touch, and inline completion.
 - The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
 (at most 75 characters per line).
 Write keeps the same left-aligned READER_MEASURE as Read (at most 75 characters per line), inside a

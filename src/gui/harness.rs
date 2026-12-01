@@ -24,6 +24,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// One part of a batch (`Shell::pointer_batch`): a platform event, or a change of the app's own
+/// that comes between two events with no frame drawn (a column that is narrower from then on).
+pub(crate) enum Batched {
+    Input(PlatformInput),
+    Then(Change),
+}
+
+/// A change of the app's own inside a batch (`Batched::Then`).
+pub(crate) type Change = Box<dyn FnOnce(&mut Window, &mut gpui::App)>;
+
+impl From<PlatformInput> for Batched {
+    fn from(input: PlatformInput) -> Self {
+        Self::Input(input)
+    }
+}
+
 /// A part of a left-button press (`Shell::mouse`).
 #[derive(Clone, Copy)]
 pub(crate) enum MouseInput {
@@ -187,6 +203,13 @@ impl Shell {
         });
         self.cx.run_until_parked();
         drawn.is_err() || self.cx.update_window(self.window, |_, _, _| ()).is_err()
+    }
+
+    /// One display frame `time` after the last: the app's clock moves on and the window is
+    /// drawn once (a frame an animation asked for).
+    pub(crate) fn display_frame(&mut self, time: Duration) {
+        self.cx.advance_clock(time);
+        self.closed_after_a_frame();
     }
 
     /// Let `time` pass (timers, the background poll), then settle.
@@ -475,6 +498,25 @@ impl Shell {
                 .expect("the window");
             self.settle();
         }
+    }
+
+    /// Several events against one painted frame (a press, its moves and its release quicker than
+    /// a frame; the wheel among them; a change of the app's own between two: `Batched`),
+    /// then settle.
+    pub(crate) fn pointer_batch<E: Into<Batched>>(&mut self, events: Vec<E>) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                for part in events {
+                    match part.into() {
+                        Batched::Input(input) => {
+                            window.dispatch_event(input, cx);
+                        }
+                        Batched::Then(change) => change(window, cx),
+                    }
+                }
+            })
+            .expect("the window");
+        self.settle();
     }
 
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
@@ -794,6 +836,25 @@ impl Shell {
                 .expect("the window");
         }
         started.elapsed() / frames.max(1)
+    }
+
+    /// Wait for the campaign's content index, and for Lookup's check of the files, which run on
+    /// threads. A check that finds the files changed loads the index again, and a new index
+    /// prepares a note again (its links may resolve differently), so a count of prepares taken while
+    /// a check is in flight can count that load. Waits on each one's result, not on a clock.
+    pub(crate) fn wait_for_index(&mut self) {
+        for _ in 0..600 {
+            if self.read(|root| root.app.lookup.index().is_some() && !root.app.lookup.busy()) {
+                self.settle();
+                return;
+            }
+            // An index read in flight: block on its result (`Lookup::wait_for_load`).
+            self.update(|root, _, _| root.app.lookup.wait_for_load());
+            // The files' check has no result to block on: give its thread real time.
+            self.wait(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the content index never loaded");
     }
 
     /// The window's size now.

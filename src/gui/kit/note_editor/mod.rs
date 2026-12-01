@@ -68,7 +68,7 @@ mod moves;
 pub(crate) mod tests;
 use moves::NoteState;
 #[cfg(test)]
-pub(crate) use moves::SET_VALUES;
+pub(crate) use moves::{FRAMES_ASKED, POINTED, SET_VALUES};
 
 /// The DM's edit, in bytes of the whole note, from the view at revision `base`: the draft's
 /// answer, in the same call (`None`: no draft takes edits).
@@ -83,6 +83,16 @@ type OnMove = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct EditAnswer {
     pub applied: Option<Applied>,
     pub now: Snapshot,
+}
+
+/// A press the editor took in the open block is its own: the default is prevented, so the text
+/// area's own press (and so its own drag) and the elements under it leave it alone, and the
+/// window's own text selection (the root's layer) does not start at it, as the text area's
+/// press kept it from starting. Every handler that takes such a press calls this.
+fn claim_press(window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    gpui_component::GlobalState::init(cx);
+    gpui_component::GlobalState::suppress_text_selection(cx);
 }
 
 /// The room gpui-base's text area keeps at the right of its text: it wraps at its text bounds less
@@ -279,6 +289,7 @@ impl RenderOnce for NoteEditor {
             focused,
             ty,
             hole: seat,
+            selection,
             words,
             start: window_start,
             rules,
@@ -287,7 +298,6 @@ impl RenderOnce for NoteEditor {
             focus,
             probe,
             reveal,
-            watching,
         } = state.update(cx, |state, cx| state.frame(&snapshot, given, window, cx));
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();
@@ -316,21 +326,31 @@ impl RenderOnce for NoteEditor {
                     rules,
                     super::markdown::SECTION_RULE_GAP + crate::gui::theme::HAIRLINE_WIDTH,
                 ));
-            // A press with the key that adds a caret or starts a column selection: one caret.
-            // A second or third press at the place of a press on a drawn word: the first press's
-            // byte, not the character the opened block moved under the pointer.
-            let again = state.clone();
-            let area = area.capture_any_mouse_down(move |event, window, cx| {
-                if again.update(cx, |state, cx| {
-                    state.input(moves::Input::PressInArea(event), window, cx)
-                }) {
-                    cx.stop_propagation();
-                }
-            });
+            // Every left press here is the note's, before the text area acts on it: the editor owns
+            // every drag (the text area's own drag starts only from its own press). A press with
+            // the key that adds a caret or starts a column selection: one caret. A second or
+            // third press at the place of a press on a drawn word: the first press's byte, not
+            // the character the opened block moved under the pointer.
             // Ctrl+click resolves the link against the whole note (a reference defined in
             // another block, or above the Notes panel's window).
             let whole = state.clone();
             let whole: field::WholeText = Rc::new(move |cx: &App| whole.read(cx).whole_text());
+            let (again, linked, link_whole) = (state.clone(), input.clone(), whole.clone());
+            let area = area.capture_any_mouse_down(move |event, window, cx| {
+                // A Ctrl+press on a link is held as the link's: within the click's allowance
+                // its release follows the link (`field::link_press`, the link handler's own
+                // test).
+                let link =
+                    field::link_press(&linked, Some(&link_whole), event, window, cx).is_some();
+                // Taken: the default is prevented, which the text area's own press (and so its
+                // own drag) and the focus transfer of the elements under it respect; Ctrl+click
+                // on a link in the source still sees the press (`follow_links_in`).
+                if again.update(cx, |state, cx| {
+                    state.input(moves::Input::PressInArea(event, link), window, cx)
+                }) {
+                    claim_press(window, cx);
+                }
+            });
             field::follow_links_in(area, &input, &press, self.links.clone(), Some(whole))
                 .into_any_element()
         });
@@ -341,7 +361,7 @@ impl RenderOnce for NoteEditor {
             div()
                 .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
                     opener.update(cx, |state, cx| {
-                        state.input(moves::Input::PressEnd(event), window, cx);
+                        state.input(moves::Input::Press(moves::Press::End, event), window, cx);
                     });
                 })
                 .child(super::text(
@@ -354,7 +374,7 @@ impl RenderOnce for NoteEditor {
             document(
                 &self.id,
                 (words, window_start),
-                seat,
+                (seat, selection),
                 area,
                 &self.links,
                 (self.document, self.entry.clone(), self.managed),
@@ -372,7 +392,7 @@ impl RenderOnce for NoteEditor {
                 gpui::MouseButton::Left,
                 move |event, window, cx| {
                     state.update(cx, |state, cx| {
-                        state.input(moves::Input::PressEnd(event), window, cx);
+                        state.input(moves::Input::Press(moves::Press::End, event), window, cx);
                     });
                 },
             )
@@ -391,20 +411,26 @@ impl RenderOnce for NoteEditor {
             .flex_col()
             .child(column)
             .child(below);
-        // While a press is held or recorded, the pointer's moves and the release anywhere in
-        // the window.
-        let watch = watching.then(|| {
+        // In every paint of the editor: the pointer's moves and the release anywhere in the
+        // window (at rest a move is one match), so a press, its moves and its release all come
+        // here, also before the next paint. The release that ends a drag stops there: no control
+        // under the pointer acts on it (its click fires only in the release's later phase). And
+        // one step of the pointer's state for the paint itself (a drag's scroll and its head).
+        // It covers the document, so its bounds are where this paint put it (`moves::Place`).
+        let watch = {
             let state = state.clone();
             gpui::canvas(
                 |_, _, _| {},
-                move |_, _, window, _| {
+                move |bounds, _, window, cx| {
+                    state.update(cx, |state, cx| state.painted_frame(bounds, window, cx));
                     let moves = state.clone();
                     window.on_mouse_event(
                         move |event: &gpui::MouseMoveEvent, phase, window, cx| {
                             if phase.capture() {
+                                let held = event.pressed_button == Some(gpui::MouseButton::Left);
                                 moves.update(cx, |state, cx| {
                                     state.input(
-                                        moves::Input::PointerMoved(event.position),
+                                        moves::Input::PointerMoved(event.position, held),
                                         window,
                                         cx,
                                     )
@@ -413,18 +439,23 @@ impl RenderOnce for NoteEditor {
                         },
                     );
                     let ups = state.clone();
-                    window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, cx| {
-                        if phase.capture() {
-                            ups.update(cx, |state, cx| {
-                                state.input(moves::Input::PointerUp, window, cx)
-                            });
+                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                        if phase.capture()
+                            && event.button == gpui::MouseButton::Left
+                            && ups.update(cx, |state, cx| {
+                                state.input(moves::Input::PointerUp(event.position), window, cx)
+                            })
+                        {
+                            cx.stop_propagation();
                         }
                     });
                 },
             )
             .absolute()
-            .size_0()
-        });
+            .top_0()
+            .left_0()
+            .size_full()
+        };
         // After the selection changed, the caret's line comes into view once it is laid out.
         let after = reveal.then(|| {
             let state = state.clone();
@@ -446,7 +477,7 @@ impl RenderOnce for NoteEditor {
             .cursor_text()
             .child(column)
             .children(after)
-            .children(watch);
+            .child(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
         // own, so no word runs under it.
         let column = if self.fill {
@@ -464,7 +495,7 @@ impl RenderOnce for NoteEditor {
         let mut frame = if in_page {
             page_frame(focused)
         } else {
-            field::frame(focused, Type::Prose.line())
+            field::steady_frame(focused, Type::Prose.line())
         }
         .key_context("NoteEditor")
         .track_focus(&focus.clone().tab_stop(at_rest))
@@ -476,12 +507,19 @@ impl RenderOnce for NoteEditor {
         if self.fill {
             frame = frame.h_full();
         }
-        // A key ends the record a second press acts on.
-        let keyed = state.clone();
-        frame = frame.capture_key_down(move |_, window, cx| {
-            keyed.update(cx, |state, cx| {
-                state.input(moves::Input::KeyDown, window, cx)
-            });
+        // A left press in the open block's text area where the column clips it (the room the
+        // text area keeps right of its rows before it wraps): the text area's press, as on its
+        // rows. Around it (the frame's padding, the bar's lane) a press is the host's.
+        let clipped = state.clone();
+        frame = frame.on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+            if !window.default_prevented()
+                && clipped.read(cx).in_open_area(event.position, cx)
+                && clipped.update(cx, |state, cx| {
+                    state.input(moves::Input::PressInArea(event, false), window, cx)
+                })
+            {
+                claim_press(window, cx);
+            }
         });
         frame = moves::keys(frame, &state);
         let frame = target(frame, name);
@@ -521,7 +559,7 @@ fn page_frame(focused: bool) -> Div {
 fn document(
     id: &ElementId,
     (words, start): (SharedString, usize),
-    seat: Option<Range<usize>>,
+    (seat, selection): (Option<Range<usize>>, Vec<Range<usize>>),
     area: Option<AnyElement>,
     links: &Links,
     (from, entry, managed): (
@@ -541,14 +579,20 @@ fn document(
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .source_probe(probe)
+        // The Reader says only what the press is on; the byte comes from the editor's one
+        // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.
         .on_press_source(move |at, event, window, cx| {
+            let press = match at {
+                Some(_) => moves::Press::At,
+                None => moves::Press::Control,
+            };
             pressed.update(cx, |state, cx| {
-                state.input(moves::Input::PressDrawn(at, event), window, cx)
+                state.input(moves::Input::Press(press, event), window, cx)
             });
         })
-        .on_task_press(move |at, window, cx| {
+        .on_task_press(move |at, done, window, cx| {
             ticked.update(cx, |state, cx| {
-                state.input(moves::Input::Task(at), window, cx)
+                state.input(moves::Input::Task(at, done), window, cx)
             });
         });
     if let Some(entry) = entry {
@@ -562,9 +606,31 @@ fn document(
     if let Some(on_note) = links.on_note.clone() {
         reader = reader.on_note(move |note, window, cx| on_note(note, window, cx));
     }
+    // During a hold, the selection's part outside the open block, on the drawn rows (the text
+    // area shows the part in it). Tests may show another range there (`SHOWN_SELECTION`).
+    #[cfg(test)]
+    let selection = SHOWN_SELECTION
+        .with(|shown| shown.borrow().clone())
+        .map_or(selection, |shown| vec![shown]);
+    let reader = reader.selections(selection);
     match (seat, area) {
         (Some(seat), Some(area)) => reader.hole(seat, area),
         _ => reader,
     }
     .into_any_element()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Source bytes the note's Reader shows selected (`Markdown::selection`) in place of the
+    /// hold's, for the tests of the tint's rules.
+    pub(crate) static SHOWN_SELECTION: std::cell::RefCell<Option<Range<usize>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many hits the Reader's tint visited (`source::tint`): one per hit of the rows built,
+    /// on each paint that tints.
+    pub(crate) static TINT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

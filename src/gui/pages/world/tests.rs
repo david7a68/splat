@@ -1735,6 +1735,14 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         "faction",
         "",
     );
+    // The note a link in the text goes to (D5, at the end).
+    let ferry = entry(
+        &mut shell,
+        "Factions/Reed Ferry.md",
+        "Reed Ferry",
+        "faction",
+        "",
+    );
     reload(&mut shell, Some(faction));
     let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
     let log_open = |shell: &mut Shell| shell.bounds("Log line for Garrow Watch").is_some();
@@ -1870,6 +1878,180 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         words(&mut shell).is_some_and(|words| words.ends_with(" Holds the bridge.")),
         "7: Ctrl+Y gives it back"
     );
+    // D1, D2 and D4 in Lookup's editor and in World's (its pane's column, `scroll_in`), on words
+    // long enough to scroll (invented words).
+    let lines: String = (1..=40)
+        .map(|n| format!("\n\nLantern line {n} of the bridge watch."))
+        .collect();
+    let added = format!(
+        "\n\nThe ferryman waits by the reeds of [[Reed Ferry]].\n\nGulls circle the mast.{lines}"
+    );
+    let (_, lookup_text) = editors(&mut shell);
+    shell.click_at(lookup_text.center());
+    shell.press("ctrl-end");
+    shell.update(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(added)));
+    shell.press("ctrl-v");
+    let long = words(&mut shell).expect("the note's words");
+    assert!(long.contains("Gulls circle"), "the words went in");
+    let editor = |shell: &mut Shell, lookup: bool| {
+        shell.update(move |root, window, cx| {
+            let jump = if lookup {
+                &mut root.pages.lookup.jump
+            } else {
+                &mut root.pages.world.jump
+            };
+            let note = jump.editor(campaign.id, faction, window, cx);
+            note.set_caret(0, window, cx);
+            note
+        })
+    };
+    let note = editor(&mut shell, true);
+    shell.settle();
+    crate::gui::kit::note_editor::tests::page_drag(
+        &mut shell,
+        &note,
+        &long,
+        "The ferryman waits",
+        "Gulls circle",
+    );
+    // Lookup's editor follows its own note link (a press and release on it).
+    let note = editor(&mut shell, true);
+    shell.settle();
+    let bounds = shell.update(move |_, _, cx| note.scroll(cx).bounds());
+    let link = crate::gui::kit::probe::find_all("Reed Ferry")
+        .into_iter()
+        .find(|link| bounds.contains(&link.center()))
+        .expect("the link in Lookup");
+    shell.click_at(link.center());
+    let showing = shell.read(|root| match root.app.lookup.showing() {
+        crate::lookup::panel_view::Showing::Entry(at) => root
+            .app
+            .lookup
+            .index()
+            .map(|index| index.items[at].entry.name.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        showing.as_deref(),
+        Some("Reed Ferry"),
+        "Lookup follows its own note link"
+    );
+    shell.update(|root, _, _| root.app.lookup.close());
+    let note = editor(&mut shell, false);
+    shell.settle();
+    crate::gui::kit::note_editor::tests::page_drag(
+        &mut shell,
+        &note,
+        &long,
+        "The ferryman waits",
+        "Gulls circle",
+    );
+    // A press in World’s pane padding around the note, or on its scroll bar, keeps the caret.
+    let note = editor(&mut shell, false);
+    shell.settle();
+    let frame = shell.bounds("Text").expect("World’s note editor");
+    crate::gui::kit::note_editor::tests::a_press_in_the_hosts_padding_keeps_the_caret(
+        &mut shell,
+        &note,
+        frame,
+        "world",
+        // The open block’s text area reaches the page’s right edge: a press there is its own.
+        &["right"],
+    );
+    // D5: a press on a note link that moves past the slop selects, and the link is not
+    // followed; a press and release on it follows it.
+    let note = editor(&mut shell, false);
+    shell.settle();
+    let column = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.scroll(cx).bounds()
+    });
+    let link = crate::gui::kit::probe::find_all("Reed Ferry")
+        .into_iter()
+        .find(|bounds| column.contains(&bounds.center()))
+        .expect("the drawn link");
+    let gulls = shell
+        .texts()
+        .into_iter()
+        .find(|(drawn, bounds)| drawn.contains("Gulls circle") && column.contains(&bounds.center()))
+        .expect("drawn")
+        .1;
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let to = gpui::point(gulls.left() + px(10.0), gulls.center().y);
+    shell.mouse(Down, link.center(), none);
+    shell.mouse(Move, to, none);
+    shell.mouse(Up, to, none);
+    assert_eq!(
+        shell.read(|root| root.app.world_page.selected()),
+        Some(faction),
+        "D5: a drag from the link did not follow it"
+    );
+    let selected = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.read(cx).selection
+    });
+    assert!(!selected.is_empty(), "D5: it selected: {selected:?}");
+    // The link's block is source while the selection is in it: a caret elsewhere draws it.
+    shell.update(move |_, window, cx| note.set_caret(0, window, cx));
+    shell.settle();
+    let link = crate::gui::kit::probe::find_all("Reed Ferry")
+        .into_iter()
+        .find(|bounds| column.contains(&bounds.center()))
+        .expect("the drawn link");
+    shell.click_at(link.center());
+    assert_eq!(
+        shell.read(|root| root.app.world_page.selected()),
+        Some(ferry),
+        "D5: a press and release follows the link"
+    );
+    // R1 in Lookup's editor: each control held long acts as a click (Lookup draws the roll
+    // marker as a managed line), and its note link shows the linked note.
+    use crate::gui::kit::note_editor::tests::{controls_art, controls_note, long_presses_act};
+    look_up(&mut shell, "Garrow Watch");
+    let note = editor(&mut shell, true);
+    {
+        let note = note.clone();
+        shell.update(move |_, window, cx| note.focus(window, cx));
+    }
+    shell.press("ctrl-a");
+    let controls = controls_note("Reed Ferry");
+    shell.update(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(controls)));
+    shell.press("ctrl-v");
+    let _art = controls_art(&mut shell);
+    long_presses_act(&mut shell, &note, false);
+    assert_eq!(
+        lookup_shows(&mut shell).as_deref(),
+        Some("Reed Ferry"),
+        "R1: Lookup's note link held long shows its note"
+    );
+    // R1: a roll table in Lookup, its own view or pinned, rolls at a click and at a press held
+    // long.
+    let rolled = |shell: &mut Shell| {
+        shell
+            .bounds(crate::gui::kit::markdown::ROLL_RESULT)
+            .is_some()
+    };
+    for pinned in [false, true] {
+        for long in [false, true] {
+            let mut shell = world("world-lookup-roll", default_size());
+            look_up(&mut shell, "Gate Mechanics");
+            if pinned {
+                shell.press("enter");
+            }
+            let at = shell.scroll_into_view("Roll 1d20");
+            assert!(!rolled(&mut shell), "no roll before the press");
+            shell.mouse(Down, at, gpui::Modifiers::default());
+            if long {
+                shell.wait(std::time::Duration::from_millis(1300));
+            }
+            shell.mouse(Up, at, gpui::Modifiers::default());
+            assert!(
+                rolled(&mut shell),
+                "R1: Lookup's roll table rolls (pinned: {pinned}, held long: {long})"
+            );
+        }
+    }
 }
 
 /// An NPC's optional links stored null, empty or blank: the reader hides an unset place and keeps

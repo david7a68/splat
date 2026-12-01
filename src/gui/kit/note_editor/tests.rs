@@ -85,6 +85,8 @@ const QUOTE_CASES: [&str; 6] = [
 thread_local! {
     /// The note editor's width in `show` (the wrap sweep changes it).
     static NOTE_WIDTH: Cell<f32> = const { Cell::new(520.0) };
+    /// The note editor's height in `show` (a capture of a whole note sets it).
+    static NOTE_HEIGHT: Cell<f32> = const { Cell::new(560.0) };
     /// The plain editor's width in `show`: `match_plain_wrap` sets it so that both wrap alike.
     static PLAIN_WIDTH: Cell<f32> = const { Cell::new(520.0) };
     /// The blocks the note editor in `show` manages (`NoteEditor::managed`).
@@ -271,40 +273,43 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                 .flex_col()
                 .gap(px(16.0))
                 .child(
-                    div().w(px(NOTE_WIDTH.with(Cell::get))).h(px(560.0)).child(
-                        {
-                            let editor = NoteEditor::new("note-editor", snapshot);
-                            match MANAGED.with(Cell::get) {
-                                Some(managed) => editor.managed(managed),
-                                None => editor,
+                    div()
+                        .w(px(NOTE_WIDTH.with(Cell::get)))
+                        .h(px(NOTE_HEIGHT.with(Cell::get)))
+                        .child(
+                            {
+                                let editor = NoteEditor::new("note-editor", snapshot);
+                                match MANAGED.with(Cell::get) {
+                                    Some(managed) => editor.managed(managed),
+                                    None => editor,
+                                }
                             }
-                        }
-                        .handle(&note)
-                        .name("Note editor")
-                        .fill()
-                        .on_edit(move |edit, base, _, _| {
-                            let mut draft = edits.borrow_mut();
-                            let TestDraft { words, versions } = &mut *draft;
-                            let applied = Some(versions.edit(words, base, edit));
-                            counted.set(counted.get() + 1);
-                            words.clone_into(&mut edited_words.borrow_mut());
-                            Some(EditAnswer {
-                                applied,
-                                now: draft.snapshot(),
+                            .handle(&note)
+                            .name("Note editor")
+                            .fill()
+                            .on_edit(move |edit, base, _, _| {
+                                let mut draft = edits.borrow_mut();
+                                let TestDraft { words, versions } = &mut *draft;
+                                let applied = Some(versions.edit(words, base, edit));
+                                counted.set(counted.get() + 1);
+                                words.clone_into(&mut edited_words.borrow_mut());
+                                Some(EditAnswer {
+                                    applied,
+                                    now: draft.snapshot(),
+                                })
                             })
-                        })
-                        .on_step(move |back, _, _| {
-                            let mut draft = steps.borrow_mut();
-                            let TestDraft { words, versions } = &mut *draft;
-                            let stepped = if back {
-                                versions.undo(words)
-                            } else {
-                                versions.redo(words)
-                            };
-                            words.clone_into(&mut stepped_words.borrow_mut());
-                            stepped.map(|_| draft.snapshot())
-                        }),
-                    ),
+                            .on_step(move |back, _, _| {
+                                let mut draft = steps.borrow_mut();
+                                let TestDraft { words, versions } = &mut *draft;
+                                let stepped = if back {
+                                    versions.undo(words)
+                                } else {
+                                    versions.redo(words)
+                                };
+                                words.clone_into(&mut stepped_words.borrow_mut());
+                                stepped.map(|_| draft.snapshot())
+                            }),
+                        ),
                 )
                 .child(
                     // Tall enough to lay out every row of `PLAIN_NOTE`: the text area places an
@@ -408,22 +413,23 @@ impl Pair {
     }
 
     /// The plain editor's width, set so that its text area's bounds (where it wraps) are the
-    /// open block's (the two text areas' paddings differ).
+    /// open block's (the two text areas' paddings differ), each measured while it has the
+    /// keyboard (a frame's width can change with the keyboard).
     fn match_plain_wrap(&self, shell: &mut Shell) {
         let long = PLAIN_NOTE.find("past the mill").unwrap();
-        self.reset(shell, Which::Note, PLAIN_NOTE, long..long, false);
-        let (note, plain) = (self.note.clone(), self.plain.clone());
-        let widths = move |shell: &mut Shell| {
-            let (note, plain) = (note.clone(), plain.clone());
+        let width = |shell: &mut Shell, which: Which| {
+            self.reset(shell, which, PLAIN_NOTE, long..long, false);
+            let (note, plain) = (self.note.clone(), self.plain.clone());
             shell.update(move |_, _, cx| {
-                (
-                    f32::from(note.input(cx).read(cx).input_bounds().size.width),
-                    f32::from(plain.input().read(cx).input_bounds().size.width),
-                )
+                let input = match which {
+                    Which::Note => note.input(cx),
+                    Which::Plain => plain.input(),
+                };
+                f32::from(input.read(cx).input_bounds().size.width)
             })
         };
         for _ in 0..4 {
-            let (note, plain) = widths(shell);
+            let (note, plain) = (width(shell, Which::Note), width(shell, Which::Plain));
             if (note - plain).abs() < 0.001 {
                 return;
             }
@@ -431,11 +437,36 @@ impl Pair {
             shell.update(|_, window, _| window.refresh());
             shell.settle();
         }
-        let (note, plain) = widths(shell);
+        let (note, plain) = (width(shell, Which::Note), width(shell, Which::Plain));
         assert!(
             (note - plain).abs() < 0.001,
             "the plain editor wraps where the note does: {note} and {plain}"
         );
+    }
+
+    /// Where each display row of `words` starts in `which`'s text area, while it has the
+    /// keyboard and holds `words` as the open block (the note: one paragraph).
+    fn rows(&self, shell: &mut Shell, which: Which, words: &str) -> Vec<usize> {
+        self.reset(shell, which, words, 0..0, false);
+        let (note, plain, len) = (self.note.clone(), self.plain.clone(), words.len());
+        let text = words.to_owned();
+        shell.update(move |_, _, cx| {
+            let input = match which {
+                Which::Note => note.input(cx),
+                Which::Plain => plain.input(),
+            };
+            let input = input.read(cx);
+            let mut starts = Vec::new();
+            let mut last = None;
+            for at in (0..=len).filter(|at| text.is_char_boundary(*at)) {
+                let top = input.range_to_bounds(&(at..at)).map(|caret| caret.top());
+                if top != last {
+                    starts.push(at);
+                    last = top;
+                }
+            }
+            starts
+        })
     }
 
     /// The words and the selection (bytes of the whole note, the caret's side) of `which`.
@@ -719,29 +750,11 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
         caret..caret,
         "the caret stayed"
     );
-    use crate::gui::harness::MouseInput::{Down, Move, Up};
-    let none = gpui::Modifiers::default();
-    // A2: a drag from a drawn word selects from the pressed character, inside the block it
-    // opened; past the block's end it stops there.
-    let feed = NOTE.find("Feed").unwrap();
-    let item = feed - 6..NOTE.find("horses").unwrap() + "horses".len();
-    let word = drawn(&mut shell, "Feed the horses");
-    let start = gpui::point(word.left() + px(2.0), word.center().y);
-    shell.mouse(Down, start, none);
-    shell.mouse(Move, gpui::point(start.x + px(60.0), start.y), none);
-    let (_, selection, _) = pair.state(&mut shell, Which::Note);
-    assert!(
-        selection.start >= item.start && selection.end <= item.end && !selection.is_empty(),
-        "a drag selected inside the item: {selection:?}"
-    );
-    let far = gpui::point(start.x, start.y + px(300.0));
-    shell.mouse(Move, far, none);
-    shell.mouse(Up, far, none);
-    let (_, selection, _) = pair.state(&mut shell, Which::Note);
-    assert_eq!(
-        selection.end, item.end,
-        "the drag stopped at the block's end"
-    );
+    drags(&mut shell);
+    drawn_edges(&mut shell);
+    long_drags(&mut shell);
+    stale_frames(&mut shell);
+    let pair = show(&mut shell, NOTE);
     // A3: a second press at the same place selects the word of the first press's byte, a third
     // that byte's line.
     let word = drawn(&mut shell, "The party left");
@@ -755,13 +768,16 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     shell.click_at_count(at, 2);
     let (_, selection, _) = pair.state(&mut shell, Which::Note);
     assert!(
-        selection.contains(&pressed) || selection.end == pressed,
+        selection.contains(&pressed),
         "the word of the pressed byte {pressed}: {selection:?}"
     );
+    // By the text area's word rule (rule 1): letters and digits, or blanks (the blank after a
+    // word is a word of its own).
+    let chosen = &NOTE[selection.clone()];
     assert!(
-        NOTE[selection.clone()].chars().all(char::is_alphanumeric) && !selection.is_empty(),
-        "one word: {:?}",
-        &NOTE[selection.clone()]
+        !chosen.is_empty()
+            && (chosen.chars().all(char::is_alphanumeric) || chosen.chars().all(|c| c == ' ')),
+        "one word: {chosen:?}"
     );
     shell.click_at_count(at, 3);
     let paragraph = NOTE.find("The party left").unwrap();
@@ -875,9 +891,2072 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     let block = words.find("> [!note]").unwrap()..words.find("\n\nAfter").unwrap();
     assert_eq!(seat, block, "the caret opens the managed block whole");
     MANAGED.with(|kept| kept.set(None));
+    // R1: each control held long acts as a click; the note link opens Lookup.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    let _art = controls_art(&mut shell);
+    let words = controls_note("Shrine of Cinders");
+    let pair = show(&mut shell, &words);
+    pair.reset(&mut shell, Which::Note, &words, 0..0, false);
+    long_presses_act(&mut shell, &pair.note, true);
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "R1: a note link held long opens Lookup"
+    );
+}
+
+/// A note for drags that fits the column (invented words): a paragraph, a task list with a
+/// link, a table, a code block and a last line.
+const DRAG_NOTE: &str = "Ash and elm stand by the gate.
+
+- [ ] Pay the [ferry](https://example.com/ferry)
+- Oats from the mill
+
+| Name | HP |
+| --- | --- |
+| Wolf | 11 |
+
+```
+let toll = 3;
+```
+
+The end of the road.
+";
+
+/// R1: a press on a control holds it for its release, bound to the document it was pressed in.
+/// The task box: a release after a drag back onto it does nothing; a release after a load of
+/// other words, with its row moved, after new art or an own write, does nothing; a key in
+/// between, or a release just off the box, does nothing; a press held long acts; a click acts and gives the note
+/// the keyboard, and Ctrl+Z takes it back. Then the Roll button the same way.
+fn held_controls(shell: &mut Shell, pair: &Pair) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let ticked = DRAG_NOTE.replacen("- [ ]", "- [x]", 1);
+    // A drag back onto the box, quicker than a frame: the release is the drag's.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box");
+    let to = gpui::point(task.center().x + px(5.0), task.center().y);
+    assert!(task.contains(&to));
+    shell.mouse(Down, task.center(), none);
+    shell.pointer_batch(vec![
+        pointer_event(Move, to, none, gpui::MouseButton::Left),
+        pointer_event(Up, to, none, gpui::MouseButton::Left),
+    ]);
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        DRAG_NOTE,
+        "R1: a drag back onto the box: it does not change"
+    );
+    let moved = format!("A new first line.\n\n{DRAG_NOTE}");
+    let other = DRAG_NOTE.replacen("Ash", "Fir", 1);
+    let own = DRAG_NOTE.replacen("gate", "gates", 1);
+    for (case, now, wanted) in [
+        ("other words", other.clone(), other.clone()),
+        ("row moved", moved.clone(), moved.clone()),
+        ("a key", DRAG_NOTE.to_owned(), DRAG_NOTE.to_owned()),
+        (
+            "just off the box",
+            DRAG_NOTE.to_owned(),
+            DRAG_NOTE.to_owned(),
+        ),
+        // The figures' art changed: the document is prepared again.
+        ("new art", DRAG_NOTE.to_owned(), DRAG_NOTE.to_owned()),
+        ("an own write", own.clone(), own.clone()),
+        // A click at the same point acts; a press held long is still a click.
+        ("a click", DRAG_NOTE.to_owned(), ticked.clone()),
+        ("held long", DRAG_NOTE.to_owned(), ticked.clone()),
+    ] {
+        // The caret where a load leaves it (its end), so no other block opens under the press.
+        let end = DRAG_NOTE.len();
+        pair.reset(shell, Which::Note, DRAG_NOTE, end..end, false);
+        let task = shell.bounds("Open").expect("the open task box");
+        // Inside the box, near its right edge (its last pixel column is the words': a click
+        // there misses the box).
+        let at = gpui::point(task.right() - px(2.0), task.center().y);
+        shell.mouse(Down, at, none);
+        let release = match case {
+            "a key" => {
+                shell.press("escape");
+                at
+            }
+            "just off the box" => {
+                // One pixel past the box, within the slop of a click.
+                let off = gpui::point(at.x + px(3.0), at.y);
+                shell.mouse(Move, off, none);
+                off
+            }
+            "new art" => {
+                shell.update(|root, _, cx| {
+                    crate::art::use_index(&root.ctx, std::sync::Arc::default());
+                    cx.notify();
+                });
+                at
+            }
+            "an own write" => {
+                pair.own(shell, &now, end);
+                at
+            }
+            "held long" => {
+                shell.wait(std::time::Duration::from_millis(1500));
+                at
+            }
+            "a click" => at,
+            _ => {
+                let load = pair.write(|draft| {
+                    draft.versions.loaded(&mut draft.words, &now);
+                });
+                let note = pair.note.clone();
+                shell.update(move |_, window, cx| note.follow(&load, window, cx));
+                shell.wait(std::time::Duration::from_millis(250));
+                at
+            }
+        };
+        shell.mouse(Up, release, none);
+        assert_eq!(
+            pair.state(shell, Which::Note).0,
+            wanted,
+            "R1: a held task box, {case}"
+        );
+    }
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    shell.click("Open");
+    let note = pair.note.clone();
+    assert!(
+        shell.update(move |_, window, cx| note.focused(window, cx)),
+        "the box gave the note the keyboard"
+    );
+    assert_eq!(pair.state(shell, Which::Note).0, ticked, "a click ticks it");
+    shell.press("ctrl-z");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        DRAG_NOTE,
+        "Ctrl+Z takes it back"
+    );
+    // The Roll button: rolls only at a click in the document it was pressed in.
+    let words = "Open here.\n\n<!-- splat:rolls key=forced_trip dice=1d20 -->\n\n| d20 | Result |\n| --- | --- |\n| 1-20 | Arrival. |\n\nDistant trees.";
+    let pair = show(shell, words);
+    let rolled = |shell: &mut Shell| shell.bounds(super::super::markdown::ROLL_RESULT).is_some();
+    for case in ["drag", "just off", "a key", "other words", "click"] {
+        pair.reset(shell, Which::Note, words, 0..0, false);
+        let button = shell.bounds("Roll 1d20").expect("the Roll button");
+        let at = if case == "just off" {
+            gpui::point(button.right() - px(2.0), button.center().y)
+        } else {
+            button.center()
+        };
+        shell.mouse(Down, at, none);
+        assert!(!rolled(shell), "no roll at the press ({case})");
+        let release = match case {
+            "drag" => {
+                let to = drawn(shell, "Distant trees").center();
+                shell.mouse(Move, to, none);
+                to
+            }
+            "just off" => {
+                let off = gpui::point(at.x + px(3.0), at.y);
+                shell.mouse(Move, off, none);
+                off
+            }
+            "a key" => {
+                shell.press("escape");
+                at
+            }
+            "other words" => {
+                let changed = words
+                    .replace("forced_trip", "ferry_roll")
+                    .replace("1d20", "1d12")
+                    .replace("1-20", "1-12");
+                let load = pair.write(|draft| {
+                    draft.versions.loaded(&mut draft.words, &changed);
+                });
+                let note = pair.note.clone();
+                shell.update(move |_, window, cx| note.follow(&load, window, cx));
+                shell.wait(std::time::Duration::from_millis(250));
+                at
+            }
+            _ => at,
+        };
+        shell.mouse(Up, release, none);
+        assert_eq!(
+            rolled(shell),
+            case == "click",
+            "R1: the Roll button, {case}"
+        );
+    }
+    let same = words.replace("forced_trip", "ferry_two");
+    let pair = show(shell, &same);
+    let at = shell.bounds("Roll 1d20").expect("the Roll button").center();
+    // R5: Shift+press on the Roll button then a drag keeps the selection's anchor.
+    pair.reset(shell, Which::Note, &same, 0..0, false);
+    shell.mouse(Down, at, gpui::Modifiers::shift());
+    let to = drawn(shell, "Distant trees").center();
+    shell.mouse(Move, to, gpui::Modifiers::shift());
+    shell.mouse(Up, to, gpui::Modifiers::shift());
+    assert_eq!(
+        pair.state(shell, Which::Note).1.start,
+        0,
+        "R5: Shift+press on the Roll button keeps the anchor"
+    );
+    // R5: the same from a task box; the box does not change.
+    let pair = show(shell, DRAG_NOTE);
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box").center();
+    shell.mouse(Down, task, gpui::Modifiers::shift());
+    let to = drawn(shell, "The end of the road").center();
+    shell.mouse(Move, to, gpui::Modifiers::shift());
+    shell.mouse(Up, to, gpui::Modifiers::shift());
+    let (words, selection, _) = pair.state(shell, Which::Note);
+    assert_eq!(
+        (words.as_str(), selection.start),
+        (DRAG_NOTE, 0),
+        "R5: Shift+press on a task box keeps the anchor and leaves the box"
+    );
+}
+
+/// A note with each control the note editor draws (invented words): a task box, a note link to
+/// `link` shown as `Gate map`, a figure, and a Roll button with its table.
+pub(crate) fn controls_note(link: &str) -> String {
+    format!(
+        "## What happened\n\nAt the gate.\n\n- [ ] Shut the gate\n\nGo to [[{link}|Gate map]] today.\n\n*Watchtower* ([image](https://a/watchtower.png))\n\n<!-- splat:rolls key=gate_check dice=1d20 -->\n\n| d20 | Result |\n| --- | --- |\n| 1-20 | Arrival. |\n\nLast line."
+    )
+}
+
+/// An art index with one image, the figure of `controls_note`; it holds while the folder lives.
+pub(crate) fn controls_art(shell: &mut Shell) -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("a folder");
+    std::fs::create_dir(root.path().join("Figures")).expect("the figures folder");
+    image::DynamicImage::new_rgb8(40, 20)
+        .save(root.path().join("Figures/map.png"))
+        .expect("the image");
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/watchtower.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .expect("the art file");
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, cx| {
+        crate::art::use_index(&root.ctx, index);
+        cx.notify();
+    });
+    root
+}
+
+/// R1 in a host: each control of `controls_note` in `note`, pressed, held past a long press's
+/// time and released, acts as a click does. The task box ticks; the Roll button rolls (`rolls`:
+/// the host draws it; Lookup draws the marker as a managed line); the figure opens full size;
+/// the note link follows (the caller checks where it went).
+pub(crate) fn long_presses_act(shell: &mut Shell, note: &NoteHandle, rolls: bool) {
+    use crate::gui::harness::MouseInput::{Down, Up};
+    let none = gpui::Modifiers::default();
+    // The campaign's index is in first: one that lands during a long hold prepares the words
+    // again, and the release rightly does nothing.
+    shell.wait_for_index();
+    {
+        let note = note.clone();
+        shell.update(move |_, window, cx| note.set_caret(0, window, cx));
+    }
+    let hold = |shell: &mut Shell, label: &str| {
+        let at = shell.scroll_into_view(label);
+        shell.mouse(Down, at, none);
+        shell.wait(std::time::Duration::from_millis(1300));
+        shell.mouse(Up, at, none);
+    };
+    hold(shell, "Open");
+    let ticked = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.read(cx).words.contains("- [x] Shut the gate"))
+    };
+    assert!(ticked, "R1: a task box held long ticks");
+    if rolls {
+        hold(shell, "Roll 1d20");
+        assert!(
+            shell.bounds(super::super::markdown::ROLL_RESULT).is_some(),
+            "R1: a Roll button held long rolls"
+        );
+    } else {
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words.contains("Splat rolls")),
+            "the host draws the roll marker as a managed line"
+        );
+    }
+    hold(shell, "Watchtower");
+    assert!(
+        shell.bounds(super::super::markdown::FULL_SIZE).is_some(),
+        "R1: a figure held long opens full size"
+    );
+    shell.press("escape");
+    hold(shell, "Gate map");
+}
+
+/// R3 and R4 on a note taller than its column (a hundred rows): the head follows what the wheel
+/// moves under a pointer at rest; quiet frames with the button held and the wheel at rest work
+/// out nothing; the column scrolls only in the editor's own paints, so it stops when the editor
+/// is not drawn, when another window takes the mouse, at a release over a dialog, when the
+/// pointer comes back inside, at a load and at the column's end.
+fn long_drags(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let words: String = (0..100)
+        .map(|n| format!("Row {n} is on the road.\n\n"))
+        .collect();
+    let pair = show(shell, &words);
+    let note = pair.note.clone();
+    let offset = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).offset().y)
+    };
+    let pointed = || super::POINTED.with(Cell::get);
+    // A press on the first row, held 140 px below the column's top.
+    let hold = |shell: &mut Shell| {
+        pair.reset(shell, Which::Note, &words, 0..0, false);
+        let note = note.clone();
+        let (bounds, start) = shell.update(move |_, _, cx| {
+            let word = note.bounds_at(2, cx).expect("the first row");
+            (
+                note.scroll(cx).bounds(),
+                gpui::point(word.left(), word.center().y),
+            )
+        });
+        let held = gpui::point(start.x, bounds.top() + px(140.0));
+        shell.mouse(Down, start, none);
+        shell.mouse(Move, held, none);
+        (bounds, held)
+    };
+    // R3: the wheel moves the rows under the pointer at rest: the head follows, and the release
+    // and a letter act on what the pointer shows.
+    let (_, held) = hold(shell);
+    let before = pair.state(shell, Which::Note).1;
+    let top = offset(shell);
+    shell.scroll(
+        held,
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-155.0))),
+        none,
+    );
+    let want = stop_under(shell, &note, held);
+    assert!(
+        offset(shell) < top && want > before.end,
+        "the wheel moved the rows"
+    );
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        before.start..want,
+        "R3: the head followed the rows under the pointer"
+    );
+    // Quiet frames with the wheel at rest: nothing is worked out again.
+    let count = pointed();
+    for _ in 0..3 {
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+    }
+    assert_eq!(
+        pointed(),
+        count,
+        "R3: a quiet frame after the wheel reads no point"
+    );
+    shell.mouse(Up, held, none);
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("{}Q{}", &words[..before.start], &words[want..]),
+        "R3: the letter replaced what the pointer showed"
+    );
+    let asked = || super::FRAMES_ASKED.with(Cell::get);
+    let frame = |hz: f64| std::time::Duration::from_secs_f64(1.0 / hz);
+    // R4: the column scrolls by the time between frames, not by their count: one second past
+    // its bottom moves it as far at 60 frames a second as at 144. Held inside, and after the
+    // release, no frame is asked for.
+    let mut distances = Vec::new();
+    for hz in [60.0, 144.0] {
+        let (bounds, held) = hold(shell);
+        let count = asked();
+        for _ in 0..hz as usize {
+            shell.display_frame(frame(hz));
+        }
+        assert_eq!(
+            asked(),
+            count,
+            "R4: held inside at {hz} Hz, no frame is asked for"
+        );
+        let below = gpui::point(held.x, bounds.bottom() + px(4.0));
+        shell.mouse(Move, below, none);
+        let top = offset(shell);
+        for _ in 0..hz as usize {
+            shell.display_frame(frame(hz));
+        }
+        distances.push(f32::from(top - offset(shell)));
+        shell.mouse(Up, below, none);
+        let count = asked();
+        for _ in 0..hz as usize {
+            shell.display_frame(frame(hz));
+        }
+        assert_eq!(
+            asked(),
+            count,
+            "R4: after the release at {hz} Hz, no frame is asked for"
+        );
+    }
+    assert!(
+        distances[0] > 100.0 && (distances[0] - distances[1]).abs() < 3.0,
+        "R4: one second past the edge scrolls as far at 60 Hz as at 144 Hz: {distances:?}"
+    );
+    // The pointer far below the column, past the rows built near the view, with the note going on
+    // below them: the head is the byte of the column's last row shown, never the note's end; the
+    // edge scroll then brings the next rows, and the head goes on with them.
+    let (bounds, held) = hold(shell);
+    let far = gpui::point(held.x, bounds.bottom() + bounds.size.height * 2.0);
+    shell.mouse(Move, far, none);
+    let edge = gpui::point(held.x, bounds.bottom() - px(1.0));
+    let shown_last = stop_under(shell, &note, edge);
+    let head = pair.state(shell, Which::Note).1.end;
+    assert!(
+        head < words.len() && head == shown_last,
+        "far below the column, the head is the last row shown ({shown_last}), not the note's \
+         end ({}): {head}",
+        words.len()
+    );
+    for _ in 0..30 {
+        shell.display_frame(frame(60.0));
+    }
+    let later = pair.state(shell, Which::Note).1.end;
+    assert!(
+        head < later && later < words.len(),
+        "the edge scroll brought the next rows: {head} then {later}"
+    );
+    shell.mouse(Up, far, none);
+    // A right press and release during a hold: over the open block, the text area's menu opens
+    // at the pointer and the hold ends there (the DM's move), so the left release after it
+    // changes nothing more. Over a drawn row the frame takes the keyboard, which ends the hold
+    // as a blur does; the keyboard comes back to the open block.
+    let holding = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.holding()))
+    };
+    let (_, held) = hold(shell);
+    let open = {
+        let note = note.clone();
+        let word = shell
+            .update(move |_, _, cx| note.bounds_at(6, cx))
+            .expect("the open block");
+        gpui::point(word.left(), word.center().y)
+    };
+    shell.mouse(Move, open, none);
+    assert!(holding(shell), "a hold");
+    shell.pointer_batch(vec![
+        pointer_event(Down, open, none, gpui::MouseButton::Right),
+        pointer_event(Up, open, none, gpui::MouseButton::Right),
+    ]);
+    let menu = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.input(cx).read(cx).context_menu_offset())
+    };
+    assert!(
+        menu.is_some(),
+        "a right press on the open block during a hold opens the text area's menu"
+    );
+    assert!(!holding(shell), "and ends the hold");
+    let ended = pair.state(shell, Which::Note).1;
+    shell.mouse(Up, held, none);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        ended,
+        "the left release after it changes nothing more"
+    );
+    shell.press("escape");
+    let (_, held) = hold(shell);
+    shell.pointer_batch(vec![
+        pointer_event(Down, held, none, gpui::MouseButton::Right),
+        pointer_event(Up, held, none, gpui::MouseButton::Right),
+    ]);
+    assert!(
+        !holding(shell),
+        "a right press on a drawn row ends the hold"
+    );
+    let ended = pair.state(shell, Which::Note);
+    shell.mouse(Up, held, none);
+    assert_eq!(
+        pair.state(shell, Which::Note),
+        ended,
+        "the left release after it changes nothing more"
+    );
+    let note_focus = {
+        let note = note.clone();
+        shell.update(move |_, window, cx| {
+            note.input(cx).read(cx).focus_handle(cx).is_focused(window)
+        })
+    };
+    assert!(note_focus, "the open block has the keyboard");
+    shell.press("escape");
+    // R4: the editor is not drawn (its host went) during a drag past the edge, and the release
+    // comes then: the column does not scroll and the selection stays; drawn again, the first
+    // move ends the drag. The same when the keyboard stays on the hidden text area (no blur
+    // comes).
+    let still = |shell: &mut Shell| (pair.state(shell, Which::Note).1, offset(shell), asked());
+    for keyboard in [false, true] {
+        let (bounds, held) = hold(shell);
+        let below = gpui::point(held.x, bounds.bottom() + px(20.0));
+        shell.mouse(Move, below, none);
+        for _ in 0..4 {
+            shell.display_frame(frame(60.0));
+        }
+        assert!(offset(shell) < px(0.0), "the column was scrolling");
+        let focus = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| note.input(cx).read(cx).focus_handle(cx))
+        };
+        let view = shell.update(move |root, _, cx| {
+            let view = root.pages.reader.preview.take().expect("the view");
+            if keyboard {
+                root.pages.reader.preview = Some(Rc::new(move |_, _, _| {
+                    use gpui::InteractiveElement as _;
+                    gpui::div().track_focus(&focus).into_any_element()
+                }));
+            }
+            cx.notify();
+            view
+        });
+        shell.mouse(Up, below, none);
+        let hidden = still(shell);
+        shell.wait(std::time::Duration::from_secs(1));
+        assert_eq!(
+            still(shell),
+            hidden,
+            "R4: a hidden editor does not scroll or select (keyboard kept: {keyboard})"
+        );
+        shell.update(move |root, _, cx| {
+            root.pages.reader.preview = Some(view);
+            cx.notify();
+        });
+        for _ in 0..60 {
+            shell.display_frame(frame(60.0));
+        }
+        let away = gpui::point(below.x, bounds.center().y);
+        shell.pointer_batch(vec![gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: away,
+            pressed_button: None,
+            modifiers: none,
+        })]);
+        let shown = still(shell);
+        shell.wait(std::time::Duration::from_secs(1));
+        assert_eq!(
+            still(shell),
+            shown,
+            "R4: drawn again, a move with the button up ends it (keyboard kept: {keyboard})"
+        );
+    }
+    // Another window takes the mouse and the keyboard: the drag ends.
+    let (bounds, held) = hold(shell);
+    shell.mouse(Move, gpui::point(held.x, bounds.bottom() + px(20.0)), none);
+    shell.focus_window_again();
+    let switched = (offset(shell), asked());
+    shell.wait(std::time::Duration::from_millis(100));
+    assert_eq!(
+        (offset(shell), asked()),
+        switched,
+        "R4: another window ends the scroll and its frames"
+    );
+    // A release over a dialog that opened over the editor: the drag ends.
+    let (bounds, held) = hold(shell);
+    let below = gpui::point(held.x, bounds.bottom() + px(20.0));
+    shell.mouse(Move, below, none);
+    shell.update(|root, _, cx| {
+        let editor = root.pages.reader.preview.take().expect("the view");
+        root.pages.reader.preview = Some(Rc::new(move |root, window, cx| {
+            gpui::div()
+                .child(editor(root, window, cx))
+                .child(crate::gui::kit::Dialog::new("drag-modal", "A dialog").on_escape(|_, _| {}))
+                .into_any_element()
+        }));
+        cx.notify();
+    });
+    shell.mouse(Up, below, none);
+    let released = (offset(shell), asked());
+    shell.wait(std::time::Duration::from_millis(100));
+    assert_eq!(
+        (offset(shell), asked()),
+        released,
+        "R4: a release over a dialog ends the scroll and its frames"
+    );
+    let pair = show(shell, &words);
+    let note = pair.note.clone();
+    let hold = |shell: &mut Shell| {
+        pair.reset(shell, Which::Note, &words, 0..0, false);
+        let note = note.clone();
+        let (bounds, start) = shell.update(move |_, _, cx| {
+            let word = note.bounds_at(2, cx).expect("the first row");
+            (
+                note.scroll(cx).bounds(),
+                gpui::point(word.left(), word.center().y),
+            )
+        });
+        let held = gpui::point(start.x, bounds.top() + px(140.0));
+        shell.mouse(Down, start, none);
+        shell.mouse(Move, held, none);
+        (bounds, held)
+    };
+    // Back inside, the column stops; a load ends the drag; at the column's end nothing goes on.
+    let (bounds, held) = hold(shell);
+    let outside = gpui::point(held.x, bounds.bottom() + px(30.0));
+    shell.mouse(Move, outside, none);
+    shell.mouse(Move, held, none);
+    let count = (pointed(), asked());
+    shell.wait(std::time::Duration::from_millis(100));
+    assert_eq!(
+        (pointed(), asked()),
+        count,
+        "R4: back inside, the scroll stops"
+    );
+    shell.mouse(Move, outside, none);
+    let load = pair.write(|draft| {
+        let next = draft.words.replace("Row 0", "Day 0");
+        draft.versions.loaded(&mut draft.words, &next);
+    });
+    let follow = note.clone();
+    shell.update(move |_, window, cx| follow.follow(&load, window, cx));
+    let count = (pointed(), asked());
+    shell.wait(std::time::Duration::from_millis(100));
+    assert_eq!(
+        (pointed(), asked()),
+        count,
+        "R4: a load ends the drag and its scroll"
+    );
+    shell.mouse(Up, outside, none);
+    let start = {
+        let note = note.clone();
+        shell.update(move |_, window, cx| {
+            note.set_caret(0, window, cx);
+            note.bounds_at(0, cx).expect("the first row").center()
+        })
+    };
+    shell.mouse(Down, start, none);
+    let above = gpui::point(start.x, bounds.top() - px(50.0));
+    shell.mouse(Move, above, none);
+    shell.wait(std::time::Duration::from_millis(100));
+    let count = (pointed(), asked());
+    shell.wait(std::time::Duration::from_millis(100));
+    assert_eq!(
+        (pointed(), asked()),
+        count,
+        "R4: at the column's end, nothing goes on"
+    );
+    shell.mouse(Up, above, none);
+}
+
+/// S1 to S4: the pointer's state is worked out only on a frame that shows the model as it is, and
+/// only while the selection is the one it set. Events before the next paint (a press, its moves
+/// and its release in one dispatch) wait for that paint; a key that sets the selection during a
+/// press or a drag ends it; a second press counts only on the frame the first was made on; a
+/// right button does not end the left button's held control. And the double press's rule: a
+/// word's end belongs to the word.
+fn stale_frames(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let left = gpui::MouseButton::Left;
+    let quick =
+        |shell: &mut Shell,
+         parts: &[(crate::gui::harness::MouseInput, gpui::Point<gpui::Pixels>)]| {
+            let events = parts
+                .iter()
+                .map(|(part, at)| pointer_event(*part, *at, none, left))
+                .collect();
+            shell.pointer_batch(events);
+        };
+    // S1: the second paragraph open; a press on the first (drawn), a move onto the open one and
+    // the release before a paint: the release waits for the frame that shows the press.
+    let words = "Birches by the path\n\nOld map on the table";
+    let pair = show(shell, words);
+    let note = pair.note.clone();
+    let open = words.find("map").unwrap();
+    pair.reset(shell, Which::Note, words, open..open, false);
+    let first = drawn(shell, "Birches");
+    let from = gpui::point(first.left(), first.center().y);
+    let to = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(open, cx).expect("the open block");
+            gpui::point(bounds.left(), bounds.center().y)
+        })
+    };
+    quick(shell, &[(Down, from), (Move, to), (Up, to)]);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        0..open,
+        "S1: a quick drag from drawn words into the open block"
+    );
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("Q{}", &words[open..]),
+        "and a letter"
+    );
+    // S1: in a drag, a move into the next paragraph and back, and the release, before a paint.
+    let anchor = words.find("by").unwrap();
+    let path = words.find("path").unwrap();
+    pair.reset(shell, Which::Note, words, anchor..anchor, false);
+    let (from, next, last) = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let place = |at| {
+                let bounds = note.bounds_at(at, cx).expect("the open block");
+                gpui::point(bounds.left(), bounds.center().y)
+            };
+            (place(anchor), place(anchor + 2), place(path))
+        })
+    };
+    let map = drawn(shell, "Old map");
+    let over = gpui::point(map.left() + px(1.0), map.center().y);
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, next, none);
+    quick(shell, &[(Move, over), (Move, last), (Up, last)]);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        anchor..path,
+        "S1: the release reads the frame that shows the last move"
+    );
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("{}Q{}", &words[..anchor], &words[path..]),
+        "and a letter replaces only that"
+    );
+    // S2: a key that sets the selection during a drag ends it; the release changes nothing.
+    let pair = show(shell, DRAG_NOTE);
+    let note = pair.note.clone();
+    let gate = DRAG_NOTE.find("gate").unwrap();
+    for (key, wanted) in [
+        (
+            "left",
+            (
+                gate..gate,
+                format!("{}Q{}", &DRAG_NOTE[..gate], &DRAG_NOTE[gate..]),
+            ),
+        ),
+        (
+            "right",
+            (
+                gate + 4..gate + 4,
+                format!("{}Q{}", &DRAG_NOTE[..gate + 4], &DRAG_NOTE[gate + 4..]),
+            ),
+        ),
+        ("ctrl-a", (0..DRAG_NOTE.len(), "Q".to_owned())),
+        // Keys that set no selection: the drag goes on, and the release keeps its selection.
+        (
+            "escape",
+            (
+                gate..gate + 4,
+                format!("{}Q{}", &DRAG_NOTE[..gate], &DRAG_NOTE[gate + 4..]),
+            ),
+        ),
+        (
+            "ctrl-c",
+            (
+                gate..gate + 4,
+                format!("{}Q{}", &DRAG_NOTE[..gate], &DRAG_NOTE[gate + 4..]),
+            ),
+        ),
+    ] {
+        pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+        let (from, to) = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let place = |at| {
+                    let bounds = note.bounds_at(at, cx).expect("the open block");
+                    gpui::point(bounds.left(), bounds.center().y)
+                };
+                (place(gate), place(gate + 4))
+            })
+        };
+        shell.mouse(Down, from, none);
+        shell.mouse(Move, to, none);
+        assert_eq!(
+            pair.state(shell, Which::Note).1,
+            gate..gate + 4,
+            "the drag over gate"
+        );
+        shell.press(key);
+        shell.mouse(Up, to, none);
+        assert_eq!(
+            pair.state(shell, Which::Note).1,
+            wanted.0,
+            "S2: {key} during a drag: the release keeps the selection the key left"
+        );
+        shell.type_text("Q");
+        assert_eq!(
+            pair.state(shell, Which::Note).0,
+            wanted.1,
+            "S2: {key}, then a letter"
+        );
+    }
+    // S2: a key during a press on words (Shift+End), or on a control, then a move: no drag.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let from = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(4, cx).expect("the open block");
+            gpui::point(bounds.left(), bounds.center().y)
+        })
+    };
+    shell.mouse(Down, from, none);
+    shell.press("shift-end");
+    let keyed = pair.state(shell, Which::Note).1;
+    shell.mouse(Move, gpui::point(from.x + px(10.0), from.y), none);
+    shell.mouse(Up, gpui::point(from.x + px(10.0), from.y), none);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        keyed,
+        "S2: Shift+End during a press: the move does not drag"
+    );
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box").center();
+    shell.mouse(Down, task, none);
+    shell.press("ctrl-a");
+    let to = drawn(shell, "The end of the road").center();
+    shell.mouse(Move, to, none);
+    shell.mouse(Up, to, none);
+    // (The box has the keyboard: the key is the box's, and the note's caret stays.)
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        0..0,
+        "S2: a key during a press on a control: the move does not drag"
+    );
+    // S4: the right button pressed and released over a held task box ends nothing of it.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box").center();
+    shell.mouse(Down, task, none);
+    shell.pointer_batch(vec![
+        pointer_event(Down, task, none, gpui::MouseButton::Right),
+        pointer_event(Up, task, none, gpui::MouseButton::Right),
+    ]);
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        DRAG_NOTE,
+        "S4: the right release does not tick the box"
+    );
+    shell.mouse(Up, task, none);
+    // A press that ends without its release ends the held box too: the window stops being the
+    // active one, a load (of the same words), or the keyboard leaves during a drag from the box
+    // that comes back to it. The release the window still gets ticks nothing.
+    for case in ["window", "load", "blur"] {
+        pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+        let task = shell.bounds("Open").expect("the open task box").center();
+        shell.mouse(Down, task, none);
+        match case {
+            "window" => shell.focus_window_again(),
+            "load" => {
+                let load = pair.write(|draft| {
+                    draft.versions.loaded(&mut draft.words, DRAG_NOTE);
+                });
+                let follow = pair.note.clone();
+                shell.update(move |_, window, cx| follow.follow(&load, window, cx));
+            }
+            _ => {
+                let away = drawn(shell, "The end of the road").center();
+                shell.mouse(Move, away, none);
+                shell.update(|root, window, cx| window.focus(&root.focus, cx));
+                shell.settle();
+                shell.mouse(Move, task, none);
+            }
+        }
+        shell.mouse(Up, task, none);
+        assert_eq!(
+            pair.state(shell, Which::Note).0,
+            DRAG_NOTE,
+            "a press ended by the {case} does not tick the box at its release"
+        );
+    }
+    // The double press, by the library text area's word rule (rule 1): at a word's end (the
+    // stop after `The`) the blank after it; in a number with a dot, the digits before the dot.
+    let words = "The gate's key is red.  Coin: 3.50 GP.";
+    let pair = show(shell, words);
+    let coin = words.find("3.50").unwrap();
+    for (at, wanted, what) in [
+        (3, 3..4, "at a word's end: the blank after it"),
+        (coin, coin..coin + 1, "in 3.50: the 3"),
+    ] {
+        pair.reset(shell, Which::Note, words, 0..0, false);
+        let note = pair.note.clone();
+        let at = shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(at, cx).expect("the open block");
+            gpui::point(bounds.left() + px(0.5), bounds.center().y)
+        });
+        shell.click_at_count(at, 1);
+        shell.click_at_count(at, 2);
+        assert_eq!(
+            pair.state(shell, Which::Note).1,
+            wanted,
+            "a double press {what}"
+        );
+    }
+    // S3: a second press counts only on the frame the first was made on: after the wheel, a
+    // load or an edit, it is a first press where the pointer is.
+    let words: String = (0..75)
+        .map(|n| format!("Lantern{n} on the riverbank.\n\n"))
+        .collect();
+    let pair = show(shell, &words);
+    let note = pair.note.clone();
+    for case in ["wheel", "load", "edit"] {
+        pair.reset(shell, Which::Note, &words, 0..0, false);
+        let at = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let bounds = note.bounds_at(2, cx).expect("the first row");
+                gpui::point(bounds.left(), bounds.center().y)
+            })
+        };
+        shell.click_at_count(at, 1);
+        match case {
+            "wheel" => {
+                shell.scroll(
+                    at,
+                    gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-50.0))),
+                    none,
+                );
+            }
+            "load" => {
+                let now = words.replacen("on the", "by the", 1);
+                let load = pair.write(|draft| {
+                    draft.versions.loaded(&mut draft.words, &now);
+                });
+                let follow = note.clone();
+                shell.update(move |_, window, cx| follow.follow(&load, window, cx));
+            }
+            // A letter at the caret the first press left (the view stays).
+            _ => shell.type_text("x"),
+        }
+        let wanted = stop_under(shell, &note, at);
+        shell.click_at_count(at, 2);
+        let (now, selection, _) = pair.state(shell, Which::Note);
+        assert!(
+            selection.contains(&wanted) || selection.end == wanted,
+            "S3: after the {case}, the second press acts at the pointer ({wanted}): {selection:?}"
+        );
+        assert!(
+            now[selection.clone()].chars().all(char::is_alphanumeric),
+            "S3: one word ({case}): {:?}",
+            &now[selection]
+        );
+    }
+    // A paint that moves the document (here a narrower column, so the rows wrap again) while a
+    // drag is held and the pointer is at rest: the head is worked out again where the pointer
+    // is, and a letter replaces what is under it now.
+    let words = "Ash and elm and birch stand by the gate of the old mill, and the slow river \
+                 turns its wheel under a grey sky all day long.\n\nThe end of the road";
+    let pair = show(shell, words);
+    let note = pair.note.clone();
+    pair.reset(shell, Which::Note, words, 0..0, false);
+    let (from, held) = {
+        let note = note.clone();
+        let end = words.find("long").unwrap();
+        shell.update(move |_, _, cx| {
+            let first = note.bounds_at(4, cx).expect("the open block");
+            let last = note.bounds_at(end, cx).expect("the open block");
+            (
+                gpui::point(first.left(), first.center().y),
+                gpui::point(last.left() + px(0.5), last.center().y),
+            )
+        })
+    };
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, held, none);
+    let before = pair.state(shell, Which::Note).1;
+    NOTE_WIDTH.with(|kept| kept.set(320.0));
+    shell.update(|_, window, _| window.refresh());
+    shell.settle();
+    let under = stop_under(shell, &note, held);
+    assert_ne!(
+        before.end, under,
+        "the narrower column puts another byte under the pointer"
+    );
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        4..under,
+        "a paint that moved the document works the head out again"
+    );
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("{}Q{}", &words[..4], &words[under..]),
+        "a letter replaces what is under the pointer"
+    );
+    shell.mouse(Up, held, none);
+    NOTE_WIDTH.with(|kept| kept.set(520.0));
+    shell.update(|_, window, _| window.refresh());
+    shell.settle();
+}
+
+/// R7's layout checks, independent of the editor's answer for a point: a drag from the note's
+/// start held on a quote's bar, left of a list item's mark, on a table's border, past the last
+/// line (no line break at its end), in the gap between two blocks, on a section rule, and right
+/// of a soft-wrapped row, each holds its head at the byte the layout says (each from the same
+/// frame: the note open at its start).
+fn drawn_edges(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let words = "Top words.\n\n> Quote face.\n\n- Oats in a sack\n\n| Who | Where |\n| --- | --- |\n| Wolf | Den |\n\n---\n\nLast words.";
+    let pair = show(shell, words);
+    pair.reset(shell, Which::Note, words, 0..0, false);
+    let note = pair.note.clone();
+    // A drag from the note's start held at `position` on that frame: the hold's head there.
+    let pressed = |shell: &mut Shell, text: &str, position: gpui::Point<gpui::Pixels>| {
+        pair.reset(shell, Which::Note, text, 0..0, false);
+        let note = pair.note.clone();
+        let start = shell.update(move |_, _, cx| {
+            let first = note.bounds_at(0, cx).expect("the open block");
+            gpui::point(first.left(), first.center().y)
+        });
+        shell.mouse(Down, start, none);
+        shell.mouse(Move, position, none);
+        let note = pair.note.clone();
+        let (holding, head) = shell.update(move |_, _, cx| {
+            note.model(cx, |model| {
+                (
+                    model.holding(),
+                    model.selection().map(|held| held.head.get()),
+                )
+            })
+        });
+        shell.mouse(Up, position, none);
+        assert!(holding, "a drag to {position:?} holds");
+        head.expect("a held head")
+    };
+    for (shown, wanted, x) in [
+        ("Quote face.", "Quote", -4.0),
+        ("Oats in a sack", "Oats", -5.0),
+        ("Wolf", "| Wolf", 0.0),
+    ] {
+        pair.reset(shell, Which::Note, words, 0..0, false);
+        let bounds = drawn(shell, shown);
+        let at = gpui::point(bounds.left() + px(x), bounds.center().y);
+        assert_eq!(
+            Some(pressed(shell, words, at)),
+            words.find(wanted),
+            "left of {shown:?}: its row's start"
+        );
+    }
+    pair.reset(shell, Which::Note, words, 0..0, false);
+    let last = drawn(shell, "Last words.");
+    assert_eq!(
+        pressed(
+            shell,
+            words,
+            gpui::point(last.right() + px(16.0), last.center().y)
+        ),
+        words.len(),
+        "right of the last line, which has no line break"
+    );
+    pair.reset(shell, Which::Note, words, 0..0, false);
+    let (oats, quote) = (drawn(shell, "Oats in a sack"), drawn(shell, "Quote face."));
+    let gap = gpui::point(oats.left(), (quote.bottom() + oats.top()) / 2.0);
+    let hit = pressed(shell, words, gap);
+    assert!(
+        (words.find("face.").unwrap() + 5..=words.find("Oats").unwrap()).contains(&hit),
+        "in the gap between two blocks: {hit}"
+    );
+    pair.reset(shell, Which::Note, words, 0..0, false);
+    let rule = words.find("---\n\nLast").unwrap();
+    let row = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.drawn_point(rule, cx).expect("the rule's row"))
+    };
+    assert_eq!(
+        pressed(
+            shell,
+            words,
+            gpui::point(row.x + px(60.0), row.y + Type::Prose.line() / 2.0)
+        ),
+        rule,
+        "on a section rule"
+    );
+    pair.reset(shell, Which::Note, words, 0..0, false);
+    let (head, wolf) = (drawn(shell, "Who"), drawn(shell, "Wolf"));
+    assert_eq!(
+        Some(pressed(
+            shell,
+            words,
+            gpui::point(head.left() - px(1.0), wolf.center().y)
+        )),
+        words.find("| Wolf"),
+        "on a table's border"
+    );
+    let text = "standing by the ferry ".repeat(12);
+    pair.reset(shell, Which::Note, &text, 0..0, false);
+    let (wrap, right) = {
+        let note = note.clone();
+        let text = text.clone();
+        shell.update(move |_, _, cx| {
+            let first = note.bounds_at(0, cx).expect("the first letter");
+            let wrap = (1..text.len())
+                .find(|at| {
+                    note.bounds_at(*at, cx)
+                        .is_some_and(|b| b.top() > first.top())
+                })
+                .expect("a soft wrap");
+            (
+                wrap,
+                gpui::point(note.scroll(cx).bounds().right() - px(1.0), first.center().y),
+            )
+        })
+    };
+    // As the library text area reads it: right of a soft-wrapped row is the byte the next
+    // row starts at.
+    assert_eq!(
+        pressed(shell, &text, right),
+        wrap,
+        "right of a soft-wrapped row: the next row's first byte"
+    );
+    // A quote inside a list item, a list after it and a last paragraph: a press on the first
+    // stop of each drawn row puts the caret at that stop's byte; a drag from the open quote's
+    // first line to its last selects between them.
+    let words = "Upstream.\n\n- > Otters swim here.\n  > Across two lines.\n\n- Gather the ropes\n\nTurn back.";
+    let pair = show(shell, words);
+    let note = pair.note.clone();
+    for word in ["Otters", "Gather", "Turn"] {
+        pair.reset(shell, Which::Note, words, 0..0, false);
+        let wanted = words.find(word).expect("the word");
+        let at = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                note.drawn_stops(cx)
+                    .into_iter()
+                    .find(|stop| stop.0 == wanted)
+                    .map(|(_, x, top, _)| gpui::point(x + px(0.5), top + Type::Prose.line() / 2.0))
+            })
+        }
+        .expect("a stop at the word");
+        shell.mouse(Down, at, none);
+        shell.mouse(Up, at, none);
+        assert_eq!(
+            pair.state(shell, Which::Note).1,
+            wanted..wanted,
+            "a press on the first stop of {word}"
+        );
+    }
+    let first = words.find("Otters").expect("the quote");
+    let last = words.find("Across").expect("its second line") + 4;
+    pair.reset(shell, Which::Note, words, first..last, false);
+    let (from, to) = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let stop = |at| {
+                let bounds = note.bounds_at(at, cx).expect("the open quote");
+                gpui::point(bounds.left(), bounds.center().y)
+            };
+            (stop(first), stop(last))
+        })
+    };
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, to, none);
+    shell.mouse(Up, to, none);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        first..last,
+        "a drag over the open quote's lines"
+    );
+}
+
+/// One left (or `button`) pointer event at `at`, for a batch quicker than a frame
+/// (`Shell::pointer_batch`).
+fn pointer_event(
+    part: crate::gui::harness::MouseInput,
+    at: gpui::Point<gpui::Pixels>,
+    modifiers: gpui::Modifiers,
+    button: gpui::MouseButton,
+) -> gpui::PlatformInput {
+    use crate::gui::harness::MouseInput::{Down, Exit, Move, Up};
+    match part {
+        Down => gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            position: at,
+            button,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        Move => gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: at,
+            pressed_button: Some(button),
+            modifiers,
+        }),
+        Up => gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            position: at,
+            button,
+            modifiers,
+            click_count: 1,
+        }),
+        Exit => gpui::PlatformInput::MouseExited(gpui::MouseExitEvent {
+            position: at,
+            pressed_button: Some(button),
+            modifiers,
+        }),
+    }
+}
+
+/// D1 to D8: the editor owns every drag. The anchor is the pressed character and the head the
+/// note's byte under the pointer (the editor's one answer for a point, read in the frame on
+/// screen before each move), in any block and outside the text; the blocks the selection
+/// touches show as source. Each case compares with that answer, so a drag that stops at a
+/// block's edge, or a head read from another layout, fails.
+fn drags(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let pair = show(shell, DRAG_NOTE);
+    let note = pair.note.clone();
+    let under =
+        |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| stop_under(shell, &note, position);
+    let seat = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())))
+    };
+    let selection = |shell: &mut Shell| {
+        let (words, selection, reversed) = pair.state(shell, Which::Note);
+        assert_eq!(words, DRAG_NOTE, "a drag changes no word");
+        (selection, reversed)
+    };
+    // The selection a hold from `anchor` to `head` ends with: grown to take both marks of a
+    // pair or neither (the model's rule, checked there). Every hold here reaches past the seat
+    // it held, so the seat does not matter.
+    let ended = |shell: &mut Shell, anchor: usize, head: usize| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            note.model(cx, |model| {
+                let drawn = model.drawn_range(anchor, head, None);
+                (drawn.range(), drawn.reversed())
+            })
+        })
+    };
+    // During a hold: the seat is the one before the press, and the Reader shows the selection
+    // less the seat.
+    let holds = |shell: &mut Shell, seat_before: Option<Range<usize>>, case: &str| {
+        let note = note.clone();
+        let (holding, seat, selection, shown) = shell.update(move |_, _, cx| {
+            note.model(cx, |model| {
+                (
+                    model.holding(),
+                    model.seat().map(|seat| seat.range()),
+                    model.selection().map(|selection| selection.range()),
+                    model.drawn_selection(),
+                )
+            })
+        });
+        assert!(holding, "{case}: the model holds");
+        assert_eq!(seat, seat_before, "{case}: no block opened or closed");
+        let selection = selection.expect("a selection");
+        let less: Vec<Range<usize>> = match &seat {
+            Some(seat) => [
+                selection.start..selection.end.min(seat.start),
+                selection.start.max(seat.end)..selection.end,
+            ]
+            .into_iter()
+            .filter(|range| range.start < range.end)
+            .collect(),
+            None => vec![selection],
+        };
+        assert_eq!(
+            shown, less,
+            "{case}: the Reader shows the selection less the seat"
+        );
+    };
+    let left = gpui::MouseButton::Left;
+    let quick =
+        |shell: &mut Shell,
+         parts: &[(crate::gui::harness::MouseInput, gpui::Point<gpui::Pixels>)]| {
+            let events = parts
+                .iter()
+                .map(|(part, at)| pointer_event(*part, *at, none, left))
+                .collect();
+            shell.pointer_batch(events);
+        };
+    // R2: a press, its move and its release quicker than a frame (one dispatch, no paint
+    // between) select as a slow drag does: the window's listeners are part of every paint.
+    // In the open text:
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let spot = |shell: &mut Shell, at: usize| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(at, cx).expect("in the open block");
+            gpui::point(bounds.left(), bounds.center().y)
+        })
+    };
+    let (from, to) = (spot(shell, 3), spot(shell, 9));
+    quick(shell, &[(Down, from), (Move, to), (Up, to)]);
+    assert_eq!(
+        selection(shell),
+        (3..9, false),
+        "R2: a quick drag in the open text"
+    );
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("{}Q{}", &DRAG_NOTE[..3], &DRAG_NOTE[9..]),
+        "R2: and a letter replaces it"
+    );
+    shell.press("ctrl-z");
+    // From a drawn word to another drawn block: the press opens its block, and the move and the
+    // release read the frame on screen (drawn rows), not yet drawn again.
+    pair.reset(
+        shell,
+        Which::Note,
+        DRAG_NOTE,
+        DRAG_NOTE.len()..DRAG_NOTE.len(),
+        false,
+    );
+    let word = drawn(shell, "Ash and elm");
+    let from = gpui::point(word.left() + px(30.0), word.center().y);
+    let oats = drawn(shell, "Oats from the mill");
+    let to = gpui::point(oats.left() + px(20.0), oats.center().y);
+    let anchor = under(shell, from);
+    // The head is the byte under the release on the frame before it: nothing opened during the
+    // hold.
+    let head = under(shell, to);
+    quick(shell, &[(Down, from), (Move, to), (Up, to)]);
+    assert_eq!(
+        selection(shell),
+        ended(shell, anchor, head),
+        "R2: a quick drag from a drawn word"
+    );
+    // A right press in the open text is the text area's: its menu opens at the pressed byte.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let at = spot(shell, 6);
+    shell.pointer_batch(vec![
+        pointer_event(Down, at, none, gpui::MouseButton::Right),
+        pointer_event(Up, at, none, gpui::MouseButton::Right),
+    ]);
+    let menu = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.input(cx).read(cx).context_menu_offset())
+    };
+    assert!(menu.is_some(), "a right press opens the text area's menu");
+    shell.press("escape");
+    // A press in the open text brings the keyboard back from another control.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let plain = pair.plain.clone();
+    shell.update(move |_, window, cx| plain.focus(window, cx));
+    let at = spot(shell, 3);
+    shell.click_at(at);
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("AshQ{}", &DRAG_NOTE[3..]),
+        "the press gave the note the keyboard"
+    );
+    assert_eq!(
+        pair.state(shell, Which::Plain).0,
+        DRAG_NOTE,
+        "and the plain editor kept its words"
+    );
+    pair.reset(
+        shell,
+        Which::Note,
+        DRAG_NOTE,
+        DRAG_NOTE.len()..DRAG_NOTE.len(),
+        false,
+    );
+    // D1: from a drawn word in the first paragraph, over the list, into the table.
+    let word = drawn(shell, "Ash and elm");
+    let start = gpui::point(word.left() + px(30.0), word.center().y);
+    let anchor = under(shell, start);
+    assert!((1..6).contains(&anchor), "the pressed character: {anchor}");
+    let seat_before = seat(shell);
+    shell.mouse(Down, start, none);
+    assert_eq!(seat(shell), seat_before, "a press opens nothing");
+    let oats = drawn(shell, "Oats from the mill");
+    let over = gpui::point(oats.left() + px(20.0), oats.center().y);
+    // The head is the byte under the pointer on the frame on screen: the same frame as before
+    // the press, as nothing opens while the button is held.
+    let head = under(shell, over);
+    shell.mouse(Move, over, none);
+    assert_eq!(
+        selection(shell),
+        (anchor..head, false),
+        "D1: anchor to the pointer"
+    );
+    let oats_at = DRAG_NOTE.find("Oats").unwrap();
+    assert!(
+        (oats_at..oats_at + 9).contains(&head),
+        "the head in the list: {head}"
+    );
+    holds(shell, seat_before.clone(), "D1");
+    // On through the table into the code block.
+    let code = drawn(shell, "let toll = 3;");
+    let into = gpui::point(code.left() + px(20.0), code.center().y);
+    let head = under(shell, into);
+    shell.mouse(Move, into, none);
+    let toll = DRAG_NOTE.find("let toll").unwrap();
+    assert_eq!(
+        selection(shell),
+        (anchor..head, false),
+        "D1: into the code block"
+    );
+    assert!(
+        (toll..toll + 13).contains(&head),
+        "the head in the code: {head}"
+    );
+    holds(shell, seat_before.clone(), "D1, into the code");
+    // A selection across four blocks, held: the Reader tints the drawn rows; the open block (the
+    // last line) stays source.
+    shell.capture("note-editor__01-drag-across-blocks__1200x800");
+    // Quiet frames with the button held and the pointer at rest: nothing is worked out again.
+    let pointed = super::POINTED.with(Cell::get);
+    for _ in 0..3 {
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+    }
+    assert_eq!(
+        super::POINTED.with(Cell::get),
+        pointed,
+        "a frame with the pointer at rest reads no point"
+    );
+    assert_eq!(selection(shell), (anchor..head, false), "and moves nothing");
+    // D2: back into the list: the selection gets smaller, and the Reader shows less.
+    let back = gpui::point(oats.left() + px(8.0), oats.center().y);
+    let head = under(shell, back);
+    shell.mouse(Move, back, none);
+    assert_eq!(selection(shell), (anchor..head, false), "D2: smaller");
+    assert!(
+        (oats_at..oats_at + 4).contains(&head),
+        "in the list: {head}"
+    );
+    holds(shell, seat_before.clone(), "D2");
+    // D3: the pointer outside the text. Left of the column on the code block's row: that row's
+    // start; right of it: its end; above the first row: the note's start; below the last row,
+    // over the plain editor under the note: the note's end; the drag goes on through all.
+    // The column's view (the target "Note editor" can be the open block's text area).
+    let frame = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.scroll(cx).bounds()
+    });
+    let code = drawn(shell, "let toll = 3;");
+    let left = gpui::point(frame.left() - px(30.0), code.center().y);
+    let head = under(shell, left);
+    shell.mouse(Move, left, none);
+    assert_eq!(head, toll, "left of the column: the row's start");
+    assert_eq!(selection(shell), (anchor..head, false), "D3: left");
+    let right = gpui::point(frame.right() + px(30.0), code.center().y);
+    let head = under(shell, right);
+    shell.mouse(Move, right, none);
+    assert_eq!(
+        head,
+        toll + "let toll = 3;".len(),
+        "right of it: the row's end"
+    );
+    assert_eq!(selection(shell), (anchor..head, false), "D3: right");
+    let above = gpui::point(frame.center().x, frame.top() - px(20.0));
+    let head = under(shell, above);
+    shell.mouse(Move, above, none);
+    assert_eq!(head, 0, "above the first row: the note's start");
+    assert_eq!(selection(shell), (0..anchor, true), "D3: above, reversed");
+    let plain = shell.bounds("Plain editor").expect("the plain editor");
+    let below = gpui::point(plain.center().x, plain.top() + px(40.0));
+    let head = under(shell, below);
+    shell.mouse(Move, below, none);
+    assert_eq!(head, DRAG_NOTE.len(), "below the last row: the note's end");
+    holds(shell, seat_before, "D3");
+    shell.mouse(Up, below, none);
+    assert_eq!(
+        selection(shell),
+        (anchor..DRAG_NOTE.len(), false),
+        "D3: the release over another part of the window ends the drag there"
+    );
+    assert!(
+        seat(shell).is_some_and(|open| open.start <= anchor && open.end >= DRAG_NOTE.len() - 1),
+        "at the release the blocks the selection touches open: {:?}",
+        seat(shell)
+    );
+    // D7: the selection is one as Shift and the arrows make. Ctrl+C copies its source; a letter
+    // replaces it in one Undo step.
+    shell.press("ctrl-c");
+    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some(&DRAG_NOTE[anchor..]),
+        "D7: the source is copied"
+    );
+    shell.type_text("Z");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("{}Z", &DRAG_NOTE[..anchor]),
+        "D7: a letter replaces the selection"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        DRAG_NOTE,
+        "D7: one Undo step"
+    );
+    // D6: Shift+press then a drag: the anchor stays, the head follows the pointer.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 3..3, false);
+    let end = drawn(shell, "The end of the road");
+    let shifted = gpui::point(end.left() + px(10.0), end.center().y);
+    let head = under(shell, shifted);
+    shell.click_at_with(shifted, gpui::Modifiers::shift());
+    assert_eq!(
+        selection(shell),
+        (3..head, false),
+        "D6: Shift+press extends, at its release"
+    );
+    // Shift+press then a drag: the anchor stays, and the head follows the pointer.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 3..3, false);
+    shell.mouse(Down, shifted, gpui::Modifiers::shift());
+    assert_eq!(
+        selection(shell),
+        (3..3, false),
+        "D6: nothing before the release"
+    );
+    let oats = drawn(shell, "Oats from the mill");
+    let over = gpui::point(oats.left() + px(8.0), oats.center().y);
+    let head = under(shell, over);
+    shell.mouse(Move, over, gpui::Modifiers::shift());
+    shell.mouse(Up, over, gpui::Modifiers::shift());
+    assert_eq!(
+        selection(shell),
+        ended(shell, 3, head),
+        "D6: and a drag goes on from the anchor"
+    );
+    // D7: an arrow collapses it.
+    shell.press("left");
+    assert_eq!(
+        selection(shell),
+        (3..3, false),
+        "D7: Left collapses to the start"
+    );
+    // R5: Shift+press on a control then a drag: the anchor is the selection's, as on words.
+    for (name, control) in [("task box", "Open"), ("link", "ferry")] {
+        pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+        let at = shell.bounds(control).expect("the control").center();
+        shell.mouse(Down, at, gpui::Modifiers::shift());
+        let end = drawn(shell, "The end of the road");
+        let to = gpui::point(end.left() + px(10.0), end.center().y);
+        shell.mouse(Move, to, gpui::Modifiers::shift());
+        shell.mouse(Up, to, gpui::Modifiers::shift());
+        let (range, _) = selection(shell);
+        assert_eq!(
+            range.start, 0,
+            "R5: Shift+press on a {name} keeps the anchor"
+        );
+        shell.type_text("Q");
+        assert_eq!(
+            pair.state(shell, Which::Note).0,
+            format!("Q{}", &DRAG_NOTE[range.end..]),
+            "R5: and the letter replaces from it ({name})"
+        );
+        shell.press("ctrl-z");
+    }
+    // D5: a press on a task box that moves past the slop is a drag: it selects, and the box does
+    // not change. A press and release with no move ticks it (A1).
+    pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+    let task = shell.bounds("Open").expect("the open task box");
+    // The box is drawn before its words: a drag from it starts at its words.
+    let anchor = DRAG_NOTE.find("Pay the").expect("the task's words");
+    shell.mouse(Down, task.center(), none);
+    let slop = gpui::point(task.center().x + px(2.0), task.center().y);
+    shell.mouse(Move, slop, none);
+    assert_eq!(
+        selection(shell),
+        (0..0, false),
+        "D5: within the slop, a press"
+    );
+    let end = drawn(shell, "The end of the road");
+    let away = gpui::point(end.left() + px(10.0), end.center().y);
+    let head = under(shell, away);
+    shell.mouse(Move, away, none);
+    shell.mouse(Up, away, none);
+    assert_eq!(
+        selection(shell),
+        ended(shell, anchor, head),
+        "D5: a drag from the box selects"
+    );
+    // D5: a press on a link that moves past the slop selects (the World reader's case checks
+    // that its note link is not followed).
+    pair.reset(
+        shell,
+        Which::Note,
+        DRAG_NOTE,
+        DRAG_NOTE.len()..DRAG_NOTE.len(),
+        false,
+    );
+    let link = shell.bounds("ferry").expect("the drawn link");
+    let anchor = under(shell, link.center());
+    shell.mouse(Down, link.center(), none);
+    let word = drawn(shell, "Ash and elm");
+    let to = gpui::point(word.left() + px(4.0), word.center().y);
+    let head = under(shell, to);
+    shell.mouse(Move, to, none);
+    shell.mouse(Up, to, none);
+    assert_eq!(
+        selection(shell),
+        ended(shell, anchor, head),
+        "D5: a drag from a link selects, the link whole"
+    );
+    // D8: a load in the middle of a drag ends it: the next move changes nothing.
+    pair.reset(shell, Which::Note, DRAG_NOTE, toll..toll, false);
+    let word = drawn(shell, "Ash and elm");
+    let start = gpui::point(word.left() + px(30.0), word.center().y);
+    shell.mouse(Down, start, none);
+    let oats = drawn(shell, "Oats from the mill");
+    shell.mouse(
+        Move,
+        gpui::point(oats.left() + px(20.0), oats.center().y),
+        none,
+    );
+    let loaded = DRAG_NOTE.replacen("Ash", "Fir", 1);
+    pair.other_words(shell, &loaded);
+    shell.settle();
+    let after_load = pair.state(shell, Which::Note);
+    let end = drawn(shell, "The end of the road");
+    shell.mouse(
+        Move,
+        gpui::point(end.left() + px(10.0), end.center().y),
+        none,
+    );
+    shell.mouse(Up, end.center(), none);
+    assert_eq!(
+        pair.state(shell, Which::Note),
+        after_load,
+        "D8: a load ends the drag"
+    );
+    // D8: a keyboard edit in the middle of a drag ends it too.
+    pair.reset(shell, Which::Note, DRAG_NOTE, toll..toll, false);
+    shell.mouse(Down, start, none);
+    let oats = drawn(shell, "Oats from the mill");
+    shell.mouse(
+        Move,
+        gpui::point(oats.left() + px(20.0), oats.center().y),
+        none,
+    );
+    shell.type_text("Q");
+    let after_edit = pair.state(shell, Which::Note);
+    let end = drawn(shell, "The end of the road");
+    shell.mouse(
+        Move,
+        gpui::point(end.left() + px(10.0), end.center().y),
+        none,
+    );
+    shell.mouse(Up, end.center(), none);
+    assert_eq!(
+        pair.state(shell, Which::Note),
+        after_edit,
+        "D8: an edit ends the drag"
+    );
+    held_controls(shell, &pair);
+    // D4: with the button held below the column, the column scrolls toward the pointer and the
+    // head follows; the release stops it.
+    let pair = show(shell, NOTE);
+    let note = pair.note.clone();
+    let word = drawn(shell, "The Ashford Road");
+    let start = gpui::point(word.left() + px(10.0), word.center().y);
+    shell.mouse(Down, start, none);
+    let column = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.scroll(cx).bounds()
+    });
+    let below = gpui::point(column.center().x, column.bottom() + px(30.0));
+    shell.mouse(Move, below, none);
+    let held = pair.state(shell, Which::Note).1;
+    let offset = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).offset().y)
+    };
+    let top = offset(shell);
+    shell.wait(std::time::Duration::from_millis(100));
+    let scrolled = offset(shell);
+    assert!(
+        scrolled < top,
+        "D4: the column scrolled toward the pointer: {top:?} to {scrolled:?}"
+    );
+    let now = pair.state(shell, Which::Note).1;
+    assert!(
+        now.start == held.start && now.end > held.end,
+        "D4: the head followed: {held:?} to {now:?}"
+    );
+    shell.mouse(Up, below, none);
+    let released = offset(shell);
+    shell.wait(std::time::Duration::from_millis(300));
+    assert_eq!(offset(shell), released, "D4: the release stops the scroll");
+    // D1 through a block the caller manages (World's Splat data): it opens whole.
+    MANAGED.with(|kept| kept.set(Some(managed)));
+    let words = "Before the data.\n\n> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14\n\nAfter the data.\n\nLast line.\n";
+    let pair = show(shell, words);
+    pair.reset(shell, Which::Note, words, words.len()..words.len(), false);
+    let note = pair.note.clone();
+    let under =
+        |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| stop_under(shell, &note, position);
+    let before = drawn(shell, "Before the data");
+    let start = gpui::point(before.left() + px(10.0), before.center().y);
+    let anchor = under(shell, start);
+    shell.mouse(Down, start, none);
+    let after = drawn(shell, "After the data");
+    let over = gpui::point(after.left() + px(10.0), after.center().y);
+    // Nothing opens during the hold: the head is the byte under the pointer on this frame.
+    let head = under(shell, over);
+    shell.mouse(Move, over, none);
+    assert!(
+        head >= words.find("After").unwrap(),
+        "the head in the block after: {head}"
+    );
+    shell.mouse(Up, over, none);
+    assert_eq!(
+        pair.state(shell, Which::Note),
+        (words.to_owned(), anchor..head, false),
+        "D1: through the managed block"
+    );
+    let block = words.find("> [!note]").unwrap()..words.find("\n\nAfter").unwrap();
+    let seat =
+        shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())));
+    assert!(
+        seat.as_ref()
+            .is_some_and(|seat| seat.start <= block.start && seat.end >= block.end),
+        "the managed block opens whole: {seat:?}"
+    );
+    MANAGED.with(|kept| kept.set(None));
+}
+
+/// D1, D2 and D4 on a page's note editor (`note`), in its host's scroll: a press on the drawn
+/// words `from` and a drag onto the drawn words `to` (a later block) select from the pressed
+/// character to the one under the pointer, and no block opens while the button is held; back
+/// over `from`'s block, the selection is smaller; held below the host's column, the column
+/// scrolls toward the pointer and the head follows (the note must be taller than its column);
+/// the release stops it and opens the blocks the selection touches. Each head is the byte under
+/// the pointer on the frame on screen, which the hold does not change, read from the caret stops
+/// (`stop_under`). Words come from `words`, the note's words.
+pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from: &str, to: &str) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let under =
+        |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| stop_under(shell, note, position);
+    let read = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let read = note.read(cx);
+            let seat = note.model(cx, |model| model.seat().map(|seat| seat.range()));
+            (read.words.to_string(), read.selection, read.reversed, seat)
+        })
+    };
+    let column = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).bounds())
+    };
+    // The words drawn in this editor's column (World and Lookup can show one note).
+    let drawn = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(drawn, bounds)| drawn.contains(words) && column.contains(&bounds.center()))
+            .map(|(_, bounds)| bounds)
+            .unwrap_or_else(|| panic!("{words:?} is drawn in the column {column:?}"))
+    };
+    let geometry = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let rows = note
+                .drawn_rows(cx)
+                .into_iter()
+                .map(|r| (r.top, r.bottom, r.stops))
+                .collect::<Vec<_>>();
+            (note.model(cx, |m| m.seat()), rows, note.drawn_stops(cx))
+        })
+    };
+    let start = drawn(shell, from);
+    let start = gpui::point(start.left() + px(4.0), start.center().y);
+    let anchor = under(shell, start);
+    let initial = read(shell);
+    let original_offset = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).offset())
+    };
+    let over = drawn(shell, to);
+    let over = gpui::point(over.left() + px(10.0), over.center().y);
+    {
+        // A press on the host's scroll bar keeps the caret and scrolls: the thumb at the top,
+        // a press on the track below it.
+        let h = note.clone();
+        shell.update(move |_, window, cx| {
+            h.scroll(cx).set_offset(gpui::point(px(0.), px(0.)));
+            window.refresh();
+        });
+        let h = note.clone();
+        let (at_start, max, viewport) = shell.update(move |_, _, cx| {
+            let scroll = h.scroll(cx);
+            (scroll.offset(), scroll.max_offset().y, scroll.bounds())
+        });
+        assert!(max > px(0.), "the track must be active");
+        let p = gpui::point(viewport.right() - px(4.), viewport.bottom() - px(5.));
+        shell.update(move |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: p,
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        });
+        shell.mouse(Down, p, none);
+        shell.mouse(Up, p, none);
+        let h = note.clone();
+        let after = shell.update(move |_, _, cx| h.scroll(cx).offset());
+        let selected = read(shell).1;
+        assert_eq!(
+            selected, initial.1,
+            "a press on the scroll bar keeps the caret"
+        );
+        assert_ne!(after, at_start, "a press on the track scrolls");
+        let h = note.clone();
+        shell.update(move |_, window, cx| {
+            h.scroll(cx).set_offset(original_offset);
+            window.refresh();
+        });
+    }
+    let expected = stop_under(shell, note, start)..stop_under(shell, note, over);
+    for fast in [false, true] {
+        let parts = [Burst::Down(start, 1), Burst::Move(over), Burst::Up(over, 1)];
+        if fast {
+            shell.pointer_batch(parts.into_iter().flat_map(Burst::batched).collect());
+        } else {
+            for part in parts {
+                shell.pointer_batch(part.batched());
+            }
+        }
+        assert_eq!(read(shell).1, expected, "host release, fast={fast}");
+        shell.type_text("Q");
+        let after = format!("{}Q{}", &words[..expected.start], &words[expected.end..]);
+        assert_eq!(read(shell).0, after, "host replacement, fast={fast}");
+        shell.press("ctrl-z");
+        assert_eq!(read(shell).0, words);
+        let note = note.clone();
+        let range = initial.1.clone();
+        let reversed = initial.2;
+        shell.update(move |_, window, cx| {
+            note.select_with_direction(range, reversed, window, cx);
+            note.scroll(cx).set_offset(original_offset);
+            window.refresh();
+        });
+    }
+    let seat_before = read(shell).3;
+    let previous = geometry(shell);
+    shell.mouse(Down, start, none);
+    assert_eq!(geometry(shell), previous, "host geometry after press");
+    let over = drawn(shell, to);
+    let over = gpui::point(over.left() + px(10.0), over.center().y);
+    let head = stop_under(shell, note, over);
+    shell.mouse(Move, over, none);
+    assert_eq!(
+        geometry(shell),
+        previous,
+        "host geometry during forward drag"
+    );
+    let (now, selection, reversed, seat) = read(shell);
+    assert_eq!(now, words, "a drag changes no word");
+    assert_eq!(
+        (selection, reversed),
+        (anchor..head, false),
+        "D1: to the pointer"
+    );
+    let block = words.find(to).expect("the later words");
+    assert!(
+        head >= block,
+        "D1: the head in the later block: {head} for {block}"
+    );
+    assert_eq!(
+        seat, seat_before,
+        "D1: no block opens while the button is held"
+    );
+    // D2: back onto the first block's words: smaller.
+    let back = gpui::point(start.x + px(12.0), start.y);
+    let head = stop_under(shell, note, back);
+    shell.mouse(Move, back, none);
+    assert_eq!(
+        geometry(shell),
+        previous,
+        "host geometry during reverse drag"
+    );
+    let (_, selection, reversed, seat) = read(shell);
+    assert_eq!((selection, reversed), (anchor..head, false), "D2: smaller");
+    assert_eq!(seat, seat_before, "D2: still no block opens");
+    // D4: held below the column, the column scrolls toward the pointer and the head follows.
+    let below = gpui::point(back.x, column.bottom() + px(30.0));
+    shell.mouse(Move, below, none);
+    let offset = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx).offset().y)
+    };
+    let (top, held) = (offset(shell), read(shell).1);
+    shell.wait(std::time::Duration::from_millis(100));
+    let (scrolled, now) = (offset(shell), read(shell).1);
+    assert!(
+        scrolled < top,
+        "D4: the column scrolled: {top:?} to {scrolled:?}"
+    );
+    assert!(
+        now.start == held.start && now.end > held.end,
+        "D4: the head followed: {held:?} to {now:?}"
+    );
+    shell.mouse(Up, below, none);
+    let released = offset(shell);
+    let (_, selection, _, seat) = read(shell);
+    assert!(
+        seat.as_ref()
+            .is_some_and(|seat| seat.start <= selection.start && seat.end >= selection.end),
+        "D1: at the release the blocks the selection touches are source: {seat:?} for {selection:?}"
+    );
+    shell.wait(std::time::Duration::from_millis(300));
+    assert_eq!(offset(shell), released, "D4: the release stops the scroll");
+    // From the first byte shown to the note's end, held past the column's bottom until the
+    // column reaches it; a letter replaces it all, and Ctrl+Z gives it back.
+    let first = {
+        let note = note.clone();
+        shell.update(move |_, window, cx| {
+            let first = note.window(cx);
+            note.set_caret(first, window, cx);
+            first
+        })
+    };
+    let at = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(first, cx).expect("the first byte shown");
+            gpui::point(bounds.left(), bounds.center().y)
+        })
+    };
+    shell.mouse(Down, at, none);
+    let past = gpui::point(column.center().x, column.bottom() + px(90.0));
+    shell.mouse(Move, past, none);
+    for _ in 0..180 {
+        if read(shell).1.end == words.len() {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(20));
+    }
+    shell.mouse(Up, past, none);
+    assert_eq!(read(shell).1, first..words.len(), "D4: to the note's end");
+    shell.type_text("Q");
+    assert_eq!(
+        read(shell).0,
+        format!("{}Q", &words[..first]),
+        "a letter replaces it"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(read(shell).0, words, "Ctrl+Z gives it back");
 }
 
 /// Where the Reader drew words that hold `words`.
+/// The byte under `at` on the frame on screen, read from the caret stops the test measures
+/// (`NoteHandle::drawn_stops`), not from the editor's answer for a point: on the row nearest the
+/// point, the stop nearest it.
+/// The byte under `at` on the frame on screen, read from its caret stops alone
+/// (`NoteHandle::drawn_stops`), never from the editor's own answer for a point: the row nearest
+/// `at`; on a drawn row, its stop nearest `at` (of two as near, the first); on a row of the open
+/// block, the library text area's rule: the first stop at or right of `at`, or the one before
+/// it when that is nearer (a tie goes before), and past the row's last letter its end. The
+/// expected byte of every pointer test comes from here.
+pub(crate) fn stop_under(
+    shell: &mut Shell,
+    note: &NoteHandle,
+    at: gpui::Point<gpui::Pixels>,
+) -> usize {
+    let note = note.clone();
+    let (stops, seat, open_line) = shell.update(move |_, _, cx| {
+        (
+            note.drawn_stops(cx),
+            note.model(cx, |model| model.seat().map(|seat| seat.range())),
+            note.input(cx).read(cx).line_height(),
+        )
+    });
+    // The open block's bytes, its end too (the row after its last line break is its own).
+    let in_seat = |byte: usize| {
+        seat.as_ref()
+            .is_some_and(|seat| seat.start <= byte && byte <= seat.end)
+    };
+    // Each stop's row: from its top, as tall as a line of its text (the open block's own).
+    let height = |byte: usize| match open_line {
+        Some(line) if in_seat(byte) => line,
+        _ => Type::Prose.line(),
+    };
+    let first = stops
+        .iter()
+        .map(|stop| stop.2)
+        .fold(px(f32::MAX), |a, b| a.min(b));
+    let last = stops
+        .iter()
+        .map(|stop| stop.2 + height(stop.0))
+        .fold(px(f32::MIN), |a, b| a.max(b));
+    // Above the first row: the start of what is shown; below the last: the note's end.
+    if at.y < first {
+        return stops
+            .iter()
+            .map(|stop| stop.0)
+            .min()
+            .expect("a caret stop on the frame");
+    }
+    if at.y >= last {
+        return stops
+            .iter()
+            .map(|stop| stop.0)
+            .max()
+            .expect("a caret stop on the frame");
+    }
+    let row_gap = |stop: &&(usize, gpui::Pixels, gpui::Pixels, RowName)| {
+        let (top, bottom) = (stop.2, stop.2 + height(stop.0));
+        if at.y < top {
+            f32::from(top - at.y)
+        } else if at.y >= bottom {
+            f32::from(at.y - bottom) + 0.25
+        } else {
+            0.0
+        }
+    };
+    let nearest = stops
+        .iter()
+        .map(|stop| row_gap(&stop))
+        .fold(f32::MAX, f32::min);
+    let mut row: Vec<_> = stops
+        .iter()
+        .filter(|stop| row_gap(stop) <= nearest + 0.01)
+        .collect();
+    // On one row: the stops at the nearest row's top.
+    let top = row
+        .iter()
+        .map(|stop| stop.2)
+        .fold(px(f32::MAX), |a, b| a.min(b));
+    row.retain(|stop| (stop.2 - top).abs() < px(0.5));
+    let open = seat.is_some() && row.iter().all(|stop| in_seat(stop.0));
+    if !open {
+        return row
+            .iter()
+            .min_by(|a, b| f32::from((a.1 - at.x).abs()).total_cmp(&f32::from((b.1 - at.x).abs())))
+            .map(|stop| stop.0)
+            .expect("a caret stop on the frame");
+    }
+    // The open block's row: its end (its last byte: a soft wrap's stop at the row's end can be
+    // measured on the next row), and its letters' places left to right.
+    row.sort_by_key(|stop| stop.0);
+    let (end, letters) = row.split_last().expect("a caret stop on the frame");
+    let mut letters: Vec<_> = letters.iter().filter(|stop| stop.0 < end.0).collect();
+    letters.sort_by(|a, b| f32::from(a.1).total_cmp(&f32::from(b.1)));
+    let (mut before, mut before_x) = match letters.first() {
+        Some(first) => (first.0, first.1),
+        None => return end.0,
+    };
+    for stop in &letters {
+        if stop.1 >= at.x {
+            return if stop.1 - at.x < at.x - before_x {
+                stop.0
+            } else {
+                before
+            };
+        }
+        (before, before_x) = (stop.0, stop.1);
+    }
+    // A row of one byte: its end past the letter's middle.
+    if end.0 - letters[0].0 == 1 && letters.len() == 1 {
+        return if at.x - letters[0].1 > (end.1 - letters[0].1) / 2.0 {
+            end.0
+        } else {
+            letters[0].0
+        };
+    }
+    end.0
+}
+
 fn drawn(shell: &mut Shell, words: &str) -> gpui::Bounds<gpui::Pixels> {
     shell
         .texts()
@@ -1530,6 +3609,11 @@ enum Walk {
     OwnWrite(u64),
     /// New words from elsewhere (a new load) with a selection the number picks.
     Load(u64),
+    /// A drag the number picks, then a letter (`walk_drag`). Only the drag seeds have it.
+    Drag(u64),
+    /// A press, its moves, the wheel or a narrower column, its release and a second press, all before one
+    /// frame, the number picks; then a letter (`walk_burst`). Only the drag seeds have it.
+    Burst(u64),
     /// The caret at the end of the list, task or quote line this number picks (a program's
     /// caret in both editors), then Enter (`markdown_keys`).
     ListEnter(u64),
@@ -1550,6 +3634,48 @@ enum Walk {
     /// The note a link names is written, or removed, and the link index loads again (the plain
     /// editor: no step). Issue 982's walk of changes.
     LinkIndex,
+    /// A pointer gesture inside the open block, made in both editors at the places of the same
+    /// two bytes, the number picks them (`walk_gesture`); then a letter. Only the gesture walk
+    /// has it.
+    Gesture(Gesture, u64),
+}
+
+/// A pointer gesture inside the open block (`Walk::Gesture`): what the library text area does
+/// natively in the plain editor, the note editor does by its own rules (rule 1 of the pointer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Gesture {
+    /// A press and its release at byte `a`.
+    Click,
+    /// Two presses at byte `a`.
+    Double,
+    /// Three presses at byte `a`.
+    Triple,
+    /// A press with Shift at byte `a`.
+    ShiftClick,
+    /// A press at byte `a`, a drag to byte `b`, the release there.
+    Drag,
+    /// A press at byte `a`, a drag to byte `b`, then left of `b`'s row, the release there.
+    DragLeft,
+    /// A press at byte `a`, a drag to byte `b`, then right of `b`'s row, the release there.
+    DragRight,
+    /// A click at byte `a`, a second press there held and dragged to byte `b`.
+    DoubleDrag,
+    /// Two clicks at byte `a`, a third press there held and dragged to byte `b`.
+    TripleDrag,
+}
+
+impl Gesture {
+    const ALL: [Self; 9] = [
+        Self::Click,
+        Self::Double,
+        Self::Triple,
+        Self::ShiftClick,
+        Self::Drag,
+        Self::DragLeft,
+        Self::DragRight,
+        Self::DoubleDrag,
+        Self::TripleDrag,
+    ];
 }
 
 impl Walk {
@@ -1572,11 +3698,22 @@ impl Walk {
             Self::Load(_) => &mut counts.load,
             Self::ListEnter(_) => &mut counts.list_enter,
             Self::MarkKey(_) => &mut counts.mark_key,
+            Self::Drag(_) => &mut counts.drag,
+            Self::Burst(_) => &mut counts.burst,
             Self::Scroll(_) => &mut counts.scroll,
             Self::Width(_) => &mut counts.width,
             Self::Scale(_) => &mut counts.scale,
             Self::Figure(_) => &mut counts.figure,
             Self::LinkIndex => &mut counts.link_index,
+            Self::Gesture(Gesture::Click, _) => &mut counts.click,
+            Self::Gesture(Gesture::Double, _) => &mut counts.double,
+            Self::Gesture(Gesture::Triple, _) => &mut counts.triple,
+            Self::Gesture(Gesture::ShiftClick, _) => &mut counts.shift_click,
+            Self::Gesture(Gesture::Drag, _) => &mut counts.source_drag,
+            Self::Gesture(Gesture::DragLeft, _) => &mut counts.drag_left,
+            Self::Gesture(Gesture::DragRight, _) => &mut counts.drag_right,
+            Self::Gesture(Gesture::DoubleDrag, _) => &mut counts.double_drag,
+            Self::Gesture(Gesture::TripleDrag, _) => &mut counts.triple_drag,
         };
         *kind += 1;
     }
@@ -1600,6 +3737,8 @@ struct StepCounts {
     load: usize,
     list_enter: usize,
     mark_key: usize,
+    drag: usize,
+    burst: usize,
     /// Issue 982's long walk: a scroll of the note's column, a page key.
     scroll: usize,
     page: usize,
@@ -1608,6 +3747,16 @@ struct StepCounts {
     scale: usize,
     figure: usize,
     link_index: usize,
+    /// The gesture walk: each pointer gesture inside the open block (`Gesture`).
+    click: usize,
+    double: usize,
+    triple: usize,
+    shift_click: usize,
+    source_drag: usize,
+    drag_left: usize,
+    drag_right: usize,
+    double_drag: usize,
+    triple_drag: usize,
 }
 
 impl std::ops::AddAssign for StepCounts {
@@ -1627,12 +3776,23 @@ impl std::ops::AddAssign for StepCounts {
             load,
             list_enter,
             mark_key,
+            drag,
+            burst,
             scroll,
             page,
             width,
             scale,
             figure,
             link_index,
+            click,
+            double,
+            triple,
+            shift_click,
+            source_drag,
+            drag_left,
+            drag_right,
+            double_drag,
+            triple_drag,
         } = other;
         self.key += key;
         self.typed += typed;
@@ -1648,12 +3808,23 @@ impl std::ops::AddAssign for StepCounts {
         self.load += load;
         self.list_enter += list_enter;
         self.mark_key += mark_key;
+        self.drag += drag;
+        self.burst += burst;
         self.scroll += scroll;
         self.page += page;
         self.width += width;
         self.scale += scale;
         self.figure += figure;
         self.link_index += link_index;
+        self.click += click;
+        self.double += double;
+        self.triple += triple;
+        self.shift_click += shift_click;
+        self.source_drag += source_drag;
+        self.drag_left += drag_left;
+        self.drag_right += drag_right;
+        self.double_drag += double_drag;
+        self.triple_drag += triple_drag;
     }
 }
 
@@ -1683,32 +3854,85 @@ impl StepCounts {
             scale,
             figure,
             link_index,
+            drag,
+            burst,
+            click,
+            double,
+            triple,
+            shift_click,
+            source_drag,
+            drag_left,
+            drag_right,
+            double_drag,
+            triple_drag,
         } = self;
-        // (kind, ran, [floor on plain words, floor on markup]): about four fifths of what the
-        // seeds give.
-        // The long walk's floors are about four fifths of what its seeds give too.
-        // The walk of changes has floors of its own (`CHANGE_FLOOR`).
+        // (kind, ran, [floor on plain words, on markup, on the long walk, on the walk of changes,
+        // in the drag seeds, in the gesture walk]): about four fifths of what the seeds give. The long walk and the
+        // walk of changes have floors of their own (`LONG_FLOOR`, `CHANGE_FLOOR`).
         let table = [
-            ("key", key, [1800, 1800, LONG_FLOOR[0], CHANGE_FLOOR[0]]),
-            ("typed", typed, [420, 420, LONG_FLOOR[1], CHANGE_FLOOR[1]]),
-            ("paste", paste, [55, 55, 0, 0]),
-            ("compose", compose, [130, 130, 0, 0]),
-            ("commit", commit, [75, 70, 0, 0]),
-            ("press", press, [22, 0, LONG_FLOOR[2], 0]),
-            ("press_end", press_end, [17, 0, LONG_FLOOR[3], 0]),
-            ("twice", twice, [20, 22, 0, 0]),
-            ("tab_away", tab_away, [0, 45, 0, 0]),
-            ("tab_away_composing", tab_away_composing, [25, 27, 0, 0]),
-            ("own_write", own_write, [27, 28, 0, 0]),
-            ("load", load, [24, 25, 0, 0]),
-            ("list_enter", list_enter, [0, 32, 0, 0]),
-            ("mark_key", mark_key, [0, 40, 0, 0]),
-            ("scroll", scroll, [0, 0, LONG_FLOOR[4], CHANGE_FLOOR[2]]),
-            ("page", page, [0, 0, LONG_FLOOR[5], CHANGE_FLOOR[3]]),
-            ("width", width, [0, 0, 0, CHANGE_FLOOR[4]]),
-            ("scale", scale, [0, 0, 0, CHANGE_FLOOR[5]]),
-            ("figure", figure, [0, 0, 0, CHANGE_FLOOR[6]]),
-            ("link_index", link_index, [0, 0, 0, CHANGE_FLOOR[7]]),
+            (
+                "key",
+                key,
+                [1800, 1800, LONG_FLOOR[0], CHANGE_FLOOR[0], 0, 0],
+            ),
+            (
+                "typed",
+                typed,
+                [420, 420, LONG_FLOOR[1], CHANGE_FLOOR[1], 0, 0],
+            ),
+            ("paste", paste, [55, 55, 0, 0, 0, 0]),
+            ("compose", compose, [130, 130, 0, 0, 0, 0]),
+            ("commit", commit, [75, 70, 0, 0, 0, 0]),
+            ("press", press, [22, 0, LONG_FLOOR[2], 0, 0, 0]),
+            ("press_end", press_end, [17, 0, LONG_FLOOR[3], 0, 0, 0]),
+            ("twice", twice, [20, 22, 0, 0, 0, 0]),
+            ("tab_away", tab_away, [0, 45, 0, 0, 0, 0]),
+            (
+                "tab_away_composing",
+                tab_away_composing,
+                [25, 27, 0, 0, 0, 0],
+            ),
+            ("own_write", own_write, [27, 28, 0, 0, 0, 0]),
+            ("load", load, [24, 25, 0, 0, 0, 0]),
+            ("list_enter", list_enter, [0, 32, 0, 0, 0, 0]),
+            ("mark_key", mark_key, [0, 40, 0, 0, 0, 0]),
+            (
+                "scroll",
+                scroll,
+                [0, 0, LONG_FLOOR[4], CHANGE_FLOOR[2], 0, 0],
+            ),
+            ("page", page, [0, 0, LONG_FLOOR[5], CHANGE_FLOOR[3], 0, 0]),
+            ("width", width, [0, 0, 0, CHANGE_FLOOR[4], 0, 0]),
+            ("scale", scale, [0, 0, 0, CHANGE_FLOOR[5], 0, 0]),
+            ("figure", figure, [0, 0, 0, CHANGE_FLOOR[6], 0, 0]),
+            ("link_index", link_index, [0, 0, 0, CHANGE_FLOOR[7], 0, 0]),
+            ("drag", drag, [0, 0, 0, 0, 57, 0]),
+            ("burst", burst, [0, 0, 0, 0, BURST_FLOOR, 0]),
+            ("click", click, [0, 0, 0, 0, 0, GESTURE_FLOOR[0]]),
+            ("double", double, [0, 0, 0, 0, 0, GESTURE_FLOOR[1]]),
+            ("triple", triple, [0, 0, 0, 0, 0, GESTURE_FLOOR[2]]),
+            (
+                "shift_click",
+                shift_click,
+                [0, 0, 0, 0, 0, GESTURE_FLOOR[3]],
+            ),
+            (
+                "source_drag",
+                source_drag,
+                [0, 0, 0, 0, 0, GESTURE_FLOOR[4]],
+            ),
+            ("drag_left", drag_left, [0, 0, 0, 0, 0, GESTURE_FLOOR[5]]),
+            ("drag_right", drag_right, [0, 0, 0, 0, 0, GESTURE_FLOOR[6]]),
+            (
+                "double_drag",
+                double_drag,
+                [0, 0, 0, 0, 0, GESTURE_FLOOR[7]],
+            ),
+            (
+                "triple_drag",
+                triple_drag,
+                [0, 0, 0, 0, 0, GESTURE_FLOOR[8]],
+            ),
         ];
         let walk = walk as usize;
         table
@@ -2050,6 +4274,1117 @@ fn walk_press_end(
     shell.click_at(spot);
     landed[n] = Some(pair.state(shell, Which::Note).1.end);
     Ok(())
+}
+
+/// A drag (D1, D3, D7), checked against the layout, not against the editor's own answer for a
+/// point (`byte_at`): in the note (whose run comes first), a press on a caret stop that `pick`
+/// chooses, moves through more points (stops, left and right of the column, above it, below it
+/// over the plain editor), and the release at a target read from the frame on screen just before
+/// it. A caret stop is a byte and the place its caret is drawn (`NoteHandle::drawn_stops`: the
+/// text area's `range_to_bounds` in the open block, the drawn rows' `rows` elsewhere). The
+/// selection's anchor must be the pressed stop's byte, and its head the byte under the release
+/// point on the settled frame after the release, read from that frame's stops: a stop's byte;
+/// left or right of a row, that row's first or last stop; above the first row, the note's start;
+/// below the last, its end. A stop drawn at the same place as another (hidden markup, a soft wrap)
+/// may give either. No word may change. Then a letter replaces the selection; the plain editor
+/// takes the note's selection and the letter.
+fn walk_drag(
+    pair: &Pair,
+    shell: &mut Shell,
+    which: Which,
+    pick: u64,
+    synced: &Synced,
+    n: usize,
+) -> Result<(), String> {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    if which == Which::Plain {
+        let Some(Some((range, reversed))) = synced.borrow().get(n).cloned() else {
+            return Err("the drag's selection was not kept".to_owned());
+        };
+        let plain = pair.plain.clone();
+        shell.update(move |_, _, cx| plain.select_with_direction(range, reversed, cx));
+        shell.type_text("Q");
+        return Ok(());
+    }
+    let none = gpui::Modifiers::default();
+    let note = pair.note.clone();
+    let now_words = |shell: &mut Shell| pair.state(shell, Which::Note).0;
+    let line = Type::Prose.line() / 2.0;
+    // The column's view (the target "Note editor" can be the open block's text area).
+    let view = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| (note.scroll(cx).bounds(), note.scroll(cx).offset()))
+    };
+    let plain = shell.bounds("Plain editor").ok_or("no plain editor")?;
+    // The caret stops of the frame on screen: byte, place, row.
+    let stops = |shell: &mut Shell| {
+        let note = note.clone();
+        let (frame, _) = view(shell);
+        let stops: Vec<(usize, gpui::Point<gpui::Pixels>, RowName)> = shell
+            .update(move |_, _, cx| note.drawn_stops(cx))
+            .into_iter()
+            .map(|(at, x, top, row)| (at, gpui::point(x, top + line), row))
+            .collect();
+        (frame, stops)
+    };
+    // The bytes whose stops are drawn where `stop` is (the same row, the same x).
+    let same_place = |stops: &[(usize, gpui::Point<gpui::Pixels>, RowName)],
+                      stop: &(usize, gpui::Point<gpui::Pixels>, RowName)| {
+        stops
+            .iter()
+            .filter(|other| {
+                other.2 == stop.2
+                    && (other.1.x - stop.1.x).abs() < px(0.5)
+                    && (other.1.y - stop.1.y).abs() < px(0.5)
+            })
+            .map(|other| other.0)
+            .collect::<Vec<usize>>()
+    };
+    let in_view = |frame: gpui::Bounds<gpui::Pixels>, at: gpui::Point<gpui::Pixels>| {
+        at.y > frame.top() && at.y < frame.bottom() && at.x < frame.right() - px(4.0)
+    };
+    // A list item's mark is drawn as a stop at its line's start, and a point on it gives the
+    // item's words (a press on a mark goes to its words): no target of the oracle.
+    let marked = |words: &str, at: usize| {
+        let line = words[at.min(words.len())..].trim_start_matches(' ');
+        (at == 0 || words[..at].ends_with('\n'))
+            && (["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
+                || line.split_once(['.', ')']).is_some_and(|(number, rest)| {
+                    !number.is_empty()
+                        && number.bytes().all(|b| b.is_ascii_digit())
+                        && rest.starts_with(' ')
+                }))
+    };
+    let mut rng = Seeded(pick | 1);
+    let (frame, all) = stops(shell);
+    let shown: Vec<_> = all
+        .iter()
+        .filter(|stop| in_view(frame, stop.1) && !marked(&now_words(shell), stop.0))
+        .copied()
+        .collect();
+    if shown.is_empty() {
+        return Err(format!(
+            "no caret stop in the view {frame:?}: {} stops",
+            all.len()
+        ));
+    }
+    let pressed = shown[(rng.next() % shown.len() as u64) as usize];
+    let press = gpui::point(pressed.1.x + px(0.5), pressed.1.y);
+    // The stop the press reads (on an open block's row, past its last letter's place is its
+    // end: `stop_under`), and the bytes drawn at its place.
+    let read = |shell: &mut Shell,
+                at: gpui::Point<gpui::Pixels>,
+                near: &(usize, gpui::Point<gpui::Pixels>, RowName),
+                all: &[(usize, gpui::Point<gpui::Pixels>, RowName)]| {
+        let byte = stop_under(shell, &note, at);
+        let stop = all
+            .iter()
+            .find(|stop| stop.0 == byte && stop.2 == near.2)
+            .copied()
+            .unwrap_or(*near);
+        same_place(all, &stop)
+    };
+    let anchors = read(shell, press, &pressed, &all);
+    let at_press = all.clone();
+    // The seat the hold keeps: a range inside it is the source's own selection.
+    let seat_before = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())))
+    };
+    shell.mouse(Down, press, none);
+    // After the press (it commits marked letters where they are).
+    let words = pair.state(shell, Which::Note).0;
+    let mut way = Seeded(pick.rotate_left(17) | 1);
+    for _ in 0..1 + way.next() % 3 {
+        let (frame, all) = stops(shell);
+        let shown: Vec<_> = all.iter().filter(|stop| in_view(frame, stop.1)).collect();
+        let Some(at) = shown.get((way.next() % shown.len().max(1) as u64) as usize) else {
+            break;
+        };
+        let at = at.1;
+        let to = match way.next() % 6 {
+            0 => gpui::point(frame.left() - px(30.0), at.y),
+            1 => gpui::point(frame.right() + px(30.0), at.y),
+            2 => gpui::point(at.x, frame.top() - px(20.0)),
+            3 => gpui::point(plain.center().x, plain.top() + px(40.0)),
+            _ => at,
+        };
+        shell.mouse(Move, to, none);
+    }
+    // Past the slop, so the walk's drag is a drag.
+    shell.mouse(Move, gpui::point(press.x, press.y + line * 6.0), none);
+    // The target, from the frame on screen now; the release is there.
+    let (frame, offset) = view(shell);
+    let (_, all) = stops(shell);
+    let shown: Vec<_> = all
+        .iter()
+        .filter(|stop| in_view(frame, stop.1) && !marked(&now_words(shell), stop.0))
+        .copied()
+        .collect();
+    let target = shown
+        .get((way.next() % shown.len().max(1) as u64) as usize)
+        .cloned()
+        .ok_or("no caret stop in view for the target")?;
+    let row: Vec<_> = all
+        .iter()
+        .filter(|stop| stop.2 == target.2 && !marked(&now_words(shell), stop.0))
+        .copied()
+        .collect();
+    let first = row
+        .iter()
+        .min_by(|a, b| f32::from(a.1.x).total_cmp(&f32::from(b.1.x)));
+    let last = row
+        .iter()
+        .max_by(|a, b| f32::from(a.1.x).total_cmp(&f32::from(b.1.x)));
+    let lowest = all.iter().map(|stop| stop.1.y).max().unwrap_or(frame.top());
+    let below = gpui::point(plain.center().x, plain.top() + px(40.0));
+    let (release, heads): (_, Vec<usize>) = match way.next() % 5 {
+        0 if first.is_some() => {
+            let first = first.expect("a stop");
+            let mut heads = same_place(&all, first);
+            heads.push(row.iter().map(|stop| stop.0).min().expect("a stop"));
+            (gpui::point(frame.left() - px(30.0), target.1.y), heads)
+        }
+        // A row's last stop, or the one before it where the row goes on after a soft wrap.
+        1 if last.is_some() => {
+            let last = last.expect("a stop");
+            let mut heads = same_place(&all, last);
+            let before = row
+                .iter()
+                .filter(|stop| stop.1.x < last.1.x - px(0.5))
+                .max_by(|a, b| f32::from(a.1.x).total_cmp(&f32::from(b.1.x)));
+            heads.extend(before.map(|stop| stop.0));
+            // The drawn rows give a soft wrap's byte to the row it starts: right of the row
+            // before, the pointer is at that byte.
+            heads.extend(
+                all.iter()
+                    .map(|stop| stop.0)
+                    .filter(|&at| at > last.0)
+                    .min(),
+            );
+            (gpui::point(frame.right() + px(30.0), target.1.y), heads)
+        }
+        2 if offset.y == px(0.0) => (gpui::point(target.1.x, frame.top() - px(20.0)), vec![0]),
+        3 if lowest + line < below.y => (below, vec![words.len()]),
+        _ => {
+            let release = gpui::point(target.1.x + px(0.5), target.1.y);
+            (release, read(shell, release, &target, &all))
+        }
+    };
+    shell.mouse(Up, release, none);
+    let (now, selection, reversed) = pair.state(shell, Which::Note);
+    if now != words {
+        return Err(format!("the drag changed the words to {now:?}"));
+    }
+    // The head is one value: the byte under the release point on the frame before the release
+    // (the hold opens no block, so the release reads that frame), from that frame's caret stops;
+    // above the first row and below the last, the note's start and end. The selection is the
+    // range from the anchor to it, grown to take both marks of a pair or neither
+    // (`NoteModel::drawn_range`, the release's own rule, checked on its own in the model).
+    // A byte with no stop of its own (hidden markup) next to an expected stop, with no stop
+    // between them, is drawn at that stop's place.
+    let near = |stops: &[(usize, gpui::Point<gpui::Pixels>, RowName)], wanted: &[usize]| {
+        let stop = |at: usize| stops.iter().any(|stop| stop.0 == at);
+        let mut near: Vec<usize> = wanted.to_vec();
+        for &at in wanted {
+            let up = (at + 1..=words.len())
+                .filter(|b| words.is_char_boundary(*b))
+                .take_while(|b| !stop(*b));
+            let down = (0..at)
+                .rev()
+                .filter(|b| words.is_char_boundary(*b))
+                .take_while(|b| !stop(*b));
+            near.extend(up.chain(down));
+        }
+        near.sort_unstable();
+        near.dedup();
+        near
+    };
+    let (anchors_near, heads_near) = (near(&at_press, &anchors), near(&all, &heads));
+    let mapped: Vec<(Range<usize>, bool)> = {
+        let note = note.clone();
+        let (anchors_near, heads_near) = (anchors_near.clone(), heads_near.clone());
+        let seat_before = seat_before.clone();
+        shell.update(move |_, _, cx| {
+            note.model(cx, |model| {
+                anchors_near
+                    .iter()
+                    .flat_map(|&anchor| {
+                        let seat = seat_before.clone();
+                        heads_near.iter().map(move |&head| {
+                            let drawn = model.drawn_range(anchor, head, seat.clone());
+                            (drawn.range(), drawn.reversed())
+                        })
+                    })
+                    .collect()
+            })
+        })
+    };
+    if !mapped.contains(&(selection.clone(), reversed)) {
+        return Err(format!(
+            "the drag from {press:?} (stop bytes {anchors:?}) released at {release:?} (aimed at stop bytes {heads:?} on the frame before it) selected {selection:?} (reversed: {reversed}); stops near on that frame: {:?}",
+            all.iter()
+                .filter(|stop| [selection.start, selection.end]
+                    .iter()
+                    .any(|b| stop.0.abs_diff(*b) <= 5))
+                .collect::<Vec<_>>()
+        ));
+    }
+    {
+        let mut synced = synced.borrow_mut();
+        synced.resize(n + 1, None);
+        synced[n] = Some((selection, reversed));
+    }
+    shell.type_text("Q");
+    Ok(())
+}
+
+/// One part of a burst (`walk_burst`).
+#[derive(Clone, Copy, Debug)]
+enum Burst {
+    /// The left button goes down here, as the `n`th press of a quick series.
+    Down(gpui::Point<gpui::Pixels>, usize),
+    /// The pointer moves here with the left button held.
+    Move(gpui::Point<gpui::Pixels>),
+    /// The left button comes up here, after the `n`th press of a quick series.
+    Up(gpui::Point<gpui::Pixels>, usize),
+    /// The wheel here, by this many pixels toward the note's end.
+    Wheel(gpui::Point<gpui::Pixels>, f32),
+    /// The note's column is this wide from here on (its rows wrap again).
+    Width(f32),
+}
+
+impl Burst {
+    /// The part as the window gets it.
+    fn batched(self) -> Vec<crate::gui::harness::Batched> {
+        use crate::gui::harness::Batched;
+        use gpui::{MouseButton::Left, PlatformInput};
+        let modifiers = gpui::Modifiers::default();
+        match self {
+            Self::Down(position, click_count) => {
+                vec![Batched::Input(PlatformInput::MouseDown(
+                    gpui::MouseDownEvent {
+                        button: Left,
+                        position,
+                        modifiers,
+                        click_count,
+                        first_mouse: false,
+                    },
+                ))]
+            }
+            Self::Move(position) => {
+                vec![Batched::Input(PlatformInput::MouseMove(
+                    gpui::MouseMoveEvent {
+                        position,
+                        pressed_button: Some(Left),
+                        modifiers,
+                    },
+                ))]
+            }
+            Self::Up(position, click_count) => {
+                vec![Batched::Input(PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: Left,
+                    position,
+                    modifiers,
+                    click_count,
+                }))]
+            }
+            Self::Wheel(position, down) => {
+                vec![Batched::Input(PlatformInput::Scroll(gpui::ScrollEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-down))),
+                    modifiers,
+                    ..Default::default()
+                }))]
+            }
+            Self::Width(width) => vec![Batched::Then(Box::new(move |window, _| {
+                NOTE_WIDTH.with(|kept| kept.set(width));
+                window.refresh();
+            }))],
+        }
+    }
+}
+
+/// The source ranges of the links in `words` (`[words](target)`, `[[note]]`, `![[note]]`), with
+/// the byte before each: a press on one follows it, and a burst's presses are on words.
+fn link_ranges(words: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    while let Some(open) = words[from..].find('[').map(|at| from + at) {
+        let rest = &words[open..];
+        let end = if rest.starts_with("[[") {
+            rest.find("]]").map(|close| open + close + 2)
+        } else {
+            rest.find("](")
+                .and_then(|mid| rest[mid..].find(')').map(|close| open + mid + close + 1))
+        };
+        match end {
+            Some(end) if !words[open..end].contains('\n') => {
+                ranges.push(open.saturating_sub(1)..end);
+                from = end;
+            }
+            _ => from = open + 1,
+        }
+    }
+    ranges
+}
+
+/// A burst (C): in the note (whose run comes first), a press on a caret stop that `pick`
+/// chooses, one to four moves (left or right of the column, onto another stop, below it over
+/// the plain editor, back to the press), maybe the wheel or a narrower column among them,
+/// the release, and maybe a second press near the first: all before one frame
+/// (`Shell::pointer_batch`). The oracle is the same parts one at a time with a settle after each
+/// (the drag steps check that path against the layout), from the same words, selection, scroll
+/// and width: the words, the selection and its direction must be equal, and after a letter the
+/// words too. The walk goes on from the settled run; the plain editor takes its selection and
+/// the letter.
+fn walk_burst(
+    pair: &Pair,
+    shell: &mut Shell,
+    which: Which,
+    pick: u64,
+    synced: &Synced,
+    n: usize,
+) -> Result<(), String> {
+    if which == Which::Plain {
+        let Some(Some((range, reversed))) = synced.borrow().get(n).cloned() else {
+            return Err("the burst's selection was not kept".to_owned());
+        };
+        let plain = pair.plain.clone();
+        shell.update(move |_, _, cx| plain.select_with_direction(range, reversed, cx));
+        shell.type_text("Q");
+        return Ok(());
+    }
+    let note = pair.note.clone();
+    let line = Type::Prose.line() / 2.0;
+    let (words, selection, reversed) = pair.state(shell, Which::Note);
+    let width = NOTE_WIDTH.with(Cell::get);
+    let (frame, offset) = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| (note.scroll(cx).bounds(), note.scroll(cx).offset()))
+    };
+    let plain = shell.bounds("Plain editor").ok_or("no plain editor")?;
+    let drawn = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.drawn_stops(cx))
+    };
+    let stops = drawn(shell);
+    let links = link_ranges(&words);
+    let in_view: Vec<(usize, gpui::Point<gpui::Pixels>)> = stops
+        .iter()
+        .map(|(at, x, top, _)| (*at, gpui::point(*x, *top + line)))
+        .filter(|(_, place)| {
+            place.y > frame.top() && place.y < frame.bottom() && place.x < frame.right() - px(4.0)
+        })
+        .collect();
+    // A press is on words (a press on a link follows it); a move may end anywhere: on a link's
+    // edge, a table's row, a figure.
+    let shown: Vec<gpui::Point<gpui::Pixels>> = in_view
+        .iter()
+        .filter(|(at, _)| {
+            !links
+                .iter()
+                .any(|link| link.start <= *at && *at <= link.end)
+        })
+        .map(|(_, place)| *place)
+        .collect();
+    let anywhere: Vec<gpui::Point<gpui::Pixels>> =
+        in_view.iter().map(|(_, place)| *place).collect();
+    if shown.is_empty() {
+        return Err(format!("no caret stop in the view {frame:?}"));
+    }
+    let mut rng = Seeded(pick | 1);
+    let stop = |rng: &mut Seeded| shown[(rng.next() % shown.len() as u64) as usize];
+    let target = |rng: &mut Seeded| anywhere[(rng.next() % anywhere.len() as u64) as usize];
+    let press = {
+        let at = stop(&mut rng);
+        gpui::point(at.x + px(0.5), at.y)
+    };
+    let mut parts = vec![Burst::Down(press, 1)];
+    let mut at = press;
+    for _ in 0..1 + rng.next() % 4 {
+        at = match rng.next() % 6 {
+            0 => gpui::point(frame.left() - px(30.0), stop(&mut rng).y),
+            1 => gpui::point(frame.right() + px(30.0), stop(&mut rng).y),
+            2 => gpui::point(plain.center().x, plain.top() + px(40.0)),
+            3 => press,
+            _ => target(&mut rng),
+        };
+        parts.push(Burst::Move(at));
+    }
+    // A wheel or a narrower column among the moves (after the press, before the release). No
+    // key: a key and the pointer in one frame is not ordinary input (`stale_frames` has keys
+    // during a held press and a drag, each on a settled frame).
+    let mut extras = Vec::new();
+    if rng.next().is_multiple_of(3) {
+        let down = if rng.next().is_multiple_of(2) {
+            40.0
+        } else {
+            -40.0
+        };
+        extras.push(Burst::Wheel(at, down));
+    }
+    if rng.next().is_multiple_of(4) {
+        extras.push(Burst::Width(width - 140.0));
+    }
+    for extra in extras {
+        let place = 1 + (rng.next() % parts.len() as u64) as usize;
+        // The wheel turns where the pointer is then.
+        let extra = match extra {
+            Burst::Wheel(_, down) => {
+                let pointer = parts[..place]
+                    .iter()
+                    .rev()
+                    .find_map(|part| match part {
+                        Burst::Down(at, _) | Burst::Move(at) => Some(*at),
+                        _ => None,
+                    })
+                    .unwrap_or(press);
+                Burst::Wheel(pointer, down)
+            }
+            extra => extra,
+        };
+        parts.insert(place, extra);
+    }
+    parts.push(Burst::Up(at, 1));
+    if rng.next().is_multiple_of(3) {
+        let again = gpui::point(press.x + px(1.0), press.y);
+        parts.extend([Burst::Down(again, 2), Burst::Up(again, 2)]);
+    }
+    // Both runs from the same frame: the words (as a load: no pointer record is left), the
+    // selection, the scroll and the width.
+    let restore = |shell: &mut Shell| {
+        NOTE_WIDTH.with(|kept| kept.set(width));
+        pair.reset(shell, Which::Note, &words, selection.clone(), reversed);
+        let note = note.clone();
+        shell.update(move |_, window, cx| {
+            note.scroll(cx).set_offset(offset);
+            window.refresh();
+        });
+        if drawn(shell) != stops {
+            return Err("the burst's frame could not be made again".to_owned());
+        }
+        Ok(())
+    };
+    let mut seen = Vec::new();
+    for together in [true, false] {
+        restore(shell)?;
+        let seat_before = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                note.model(cx, |model| model.seat().map(|seat| seat.range()))
+            })
+        };
+        if together {
+            let mut batch = Vec::new();
+            for part in parts.iter() {
+                batch.extend(part.batched());
+            }
+            shell.pointer_batch(batch);
+        } else {
+            // While the first press's button is held, no block opens or closes: the seat is the
+            // one before the press, and the drawn rows show the selection less the seat, with
+            // the paint's own boxes.
+            let seat_now = |shell: &mut Shell| {
+                let note = note.clone();
+                shell.update(move |_, _, cx| {
+                    note.model(cx, |model| model.seat().map(|seat| seat.range()))
+                })
+            };
+            let seat = seat_now(shell);
+            let tinted = || crate::gui::kit::markdown::TINTED.with(|tinted| tinted.take());
+            for (index, part) in parts.iter().enumerate() {
+                tinted();
+                shell.pointer_batch(part.batched());
+                let held = parts[..=index]
+                    .iter()
+                    .all(|part| !matches!(part, Burst::Up(..)));
+                if !held {
+                    continue;
+                }
+                if seat_now(shell) != seat {
+                    return Err(format!(
+                        "the seat changed from {seat:?} while the button was held, after {:?}",
+                        &parts[..=index]
+                    ));
+                }
+                let painted = tinted();
+                let note = note.clone();
+                let words = words.clone();
+                let (shown, less, boxes) = shell.update(move |_, window, cx| {
+                    let (selection, seat, shown) = note.model(cx, |model| {
+                        (
+                            model.selection().map(|selection| selection.range()),
+                            model.seat().map(|seat| seat.range()),
+                            model.drawn_selection(),
+                        )
+                    });
+                    let less = selection.map_or(Vec::new(), |selection| {
+                        let Some(seat) = seat else {
+                            return vec![selection];
+                        };
+                        [
+                            selection.start..selection.end.min(seat.start),
+                            selection.start.max(seat.end)..selection.end,
+                        ]
+                        .into_iter()
+                        .filter(|range| range.start < range.end)
+                        .collect()
+                    });
+                    let holding = note.model(cx, |model| model.holding());
+                    let boxes: Vec<_> = shown
+                        .iter()
+                        .flat_map(|range| note.tint(&words, range.clone(), window, cx))
+                        .collect();
+                    let less = if holding { less } else { Vec::new() };
+                    (shown, less, boxes)
+                });
+                if shown != less || !painted.ends_with(&boxes) {
+                    return Err(format!(
+                        "while held after {:?}: the Reader shows {shown:?} (painted {} boxes, its rule {}), the selection less the seat is {less:?}",
+                        &parts[..=index],
+                        painted.len(),
+                        boxes.len()
+                    ));
+                }
+            }
+        }
+        let state = pair.state(shell, Which::Note);
+        shell.type_text("Q");
+        let typed = pair.state(shell, Which::Note).0;
+        // A range that reached past the seat was read on drawn rows: the letter replaced whole
+        // constructs or none, so no pair lost one mark. (One inside it is the source's own.)
+        let inside = seat_before
+            .as_ref()
+            .is_some_and(|seat| seat.start <= state.1.start && state.1.end <= seat.end);
+        if let (false, Err(fault)) = (inside, cuts_no_pair(&words, &state.1)) {
+            return Err(format!(
+                "the burst {parts:?} selected {:?}, which {fault}",
+                state.1
+            ));
+        }
+        seen.push((state, typed));
+    }
+    NOTE_WIDTH.with(|kept| kept.set(width));
+    shell.update(|_, window, _| window.refresh());
+    let (batched, settled) = (&seen[0], &seen[1]);
+    if batched != settled {
+        return Err(format!(
+            "the burst {parts:?} before one frame gave {batched:?}, one part a frame {settled:?}"
+        ));
+    }
+    let ((now, selection, reversed), _) = settled.clone();
+    if now != words {
+        return Err(format!("the burst {parts:?} changed the words to {now:?}"));
+    }
+    let mut synced = synced.borrow_mut();
+    synced.resize(n + 1, None);
+    synced[n] = Some((selection, reversed));
+    Ok(())
+}
+
+/// What the note's pass of a gesture step chose and gave (`walk_gesture`): the two bytes, the
+/// pointer's offsets from their caret places, and the selection before the letter. The plain
+/// editor's pass makes the same gesture at the same bytes and must give the same selection.
+#[derive(Clone, Debug)]
+struct Gestured {
+    bytes: (usize, usize),
+    nudge: (f32, f32),
+    /// How far the pointer moves while the first press is held, and between the presses.
+    tremor: (f32, f32),
+    /// The open block's bytes in the note.
+    block: Range<usize>,
+    selected: (Range<usize>, bool),
+    /// The plain editor's pass gave another selection: what differed.
+    fault: Option<String>,
+    /// Where the note's pass pressed.
+    places: String,
+}
+
+/// Rule 1 of the pointer: a gesture inside the open block gives what the library text area
+/// gives for it. The note's pass (first) picks two bytes `a` and `b` of the open block and an
+/// offset of the pointer from each caret place (`pick`); each editor then gets the gesture at
+/// its own places of those bytes (its own text area's caret places, read from its own layout:
+/// the two text areas are as wide, so they wrap alike), one part a frame. The plain editor's
+/// selection and its direction must be the note's; then a letter replaces it in both.
+fn walk_gesture(
+    pair: &Pair,
+    shell: &mut Shell,
+    which: Which,
+    (gesture, pick): (Gesture, u64),
+    kept: &mut Vec<Option<Gestured>>,
+    n: usize,
+) -> Result<(), String> {
+    use gpui::{MouseButton::Left, PlatformInput};
+    let (note, plain) = (pair.note.clone(), pair.plain.clone());
+    // The open block's bytes in the note, and where its text area's byte 0 is.
+    let seat = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range()))
+    });
+    let (bytes, nudge, tremor) = match which {
+        Which::Note => {
+            let seat = seat.clone().ok_or("no block is open")?;
+            let words = pair.state(shell, which).0;
+            // The block's edges and each row's last character and end: where a word or a line
+            // can reach past the block, or a row's end decides.
+            let edges = {
+                let (note, text) = (note.clone(), words[seat.clone()].to_owned());
+                let start = seat.start;
+                shell.update(move |_, _, cx| {
+                    let input = note.input(cx);
+                    let input = input.read(cx);
+                    let mut edges = vec![start, start + text.len()];
+                    let mut last = None;
+                    for at in (0..=text.len()).filter(|at| text.is_char_boundary(*at)) {
+                        let top = input.range_to_bounds(&(at..at)).map(|caret| caret.top());
+                        if top != last && at > 0 {
+                            let before =
+                                splat_content_ui::note_editor::floor_boundary(&text, at - 1);
+                            edges.extend([start + before, start + at]);
+                        }
+                        last = top;
+                    }
+                    edges
+                })
+            };
+            let mut rng = Seeded(pick | 1);
+            let mut byte = || {
+                let at = if rng.next().is_multiple_of(3) {
+                    rng.pick(&edges)
+                } else {
+                    seat.start + (rng.next() % (seat.len() as u64 + 1)) as usize
+                };
+                splat_content_ui::note_editor::floor_boundary(&words, at)
+            };
+            let bytes = (byte(), byte());
+            // Where between the byte's caret place and the next character's: at the place, and
+            // inside the glyph at 10 to 90 percent of the way (a ligature's or an emoji's too).
+            // Not exactly on a glyph's edge nor on the middle between two: there the library
+            // decides by bits finer than the window's pixel grid (`place` moves "at the place"
+            // a twentieth of a pixel right; `the_limits_of_the_open_block_hit_test`).
+            let ways = [0.0, 0.1, 0.3, 0.49, 0.7, 0.9];
+            let nudge = (rng.pick(&ways), rng.pick(&ways));
+            // A hand's tremor: while the first press is held, and between the presses, inside
+            // the platform's double-click allowance (gpui-pre-linux `DOUBLE_CLICK_DISTANCE`,
+            // 5 px). Each editor gets the same.
+            let tremor = (
+                rng.pick(&[0.0, 0.0, 0.5, 1.0, 2.0]),
+                rng.pick(&[0.0, 0.0, 1.0, 3.0, 4.0, 5.0]),
+            );
+            (bytes, nudge, tremor)
+        }
+        Which::Plain => {
+            let Some(Some(chosen)) = kept.get(n) else {
+                return Err("the note's gesture was not kept".to_owned());
+            };
+            (chosen.bytes, chosen.nudge, chosen.tremor)
+        }
+    };
+    let start = match which {
+        Which::Note => seat.clone().ok_or("no block is open")?.start,
+        Which::Plain => 0,
+    };
+    // Each place from this editor's own text area: a byte's caret place, moved right by the
+    // nudge, at its row's middle; left and right of `b`'s row, outside the text area.
+    let places = shell.update(move |_, window, cx| {
+        let viewport = window.viewport_size();
+        let input = match which {
+            Which::Note => note.input(cx),
+            Which::Plain => plain.input(),
+        };
+        let input = input.read(cx);
+        let text = input.value().to_string();
+        // A byte's caret place, then `way` of the way to the next character's caret place on
+        // its row: inside the glyph (a ligature's or an emoji's too). At a row's end, right of
+        // the place by `way` of 8 px.
+        let place = |at: usize, way: f32| {
+            let local = splat_content_ui::note_editor::floor_boundary(&text, at - start);
+            let caret = input.range_to_bounds(&(local..local))?;
+            let next = text[local..]
+                .chars()
+                .next()
+                .filter(|letter| *letter != '\n')
+                .and_then(|letter| {
+                    let after = local + letter.len_utf8();
+                    input.range_to_bounds(&(after..after))
+                })
+                .filter(|after| (after.top() - caret.top()).abs() < px(0.5))
+                .map_or(caret.left() + px(8.0), |after| after.left());
+            let off_edge = if way == 0.0 { px(0.05) } else { px(0.0) };
+            Some(gpui::point(
+                caret.left() + (next - caret.left()) * way + off_edge,
+                caret.center().y,
+            ))
+        };
+        let frame = input.input_bounds();
+        let (a, b) = (place(bytes.0, nudge.0)?, place(bytes.1, nudge.1)?);
+        // A press outside the window reaches no editor: each point is inside it.
+        let inside = |at: gpui::Point<gpui::Pixels>| {
+            at.x >= px(0.0) && at.y >= px(0.0) && at.x < viewport.width && at.y < viewport.height
+        };
+        if !inside(a)
+            || !inside(b)
+            || !inside(gpui::point(frame.left() - px(24.0), b.y))
+            || !inside(gpui::point(frame.right() + px(24.0), b.y))
+        {
+            return None;
+        }
+        Some((
+            a,
+            b,
+            gpui::point(frame.left() - px(24.0), b.y),
+            gpui::point(frame.right() + px(24.0), b.y),
+        ))
+    });
+    let (a, b, left, right) = places.ok_or_else(|| {
+        format!("bytes {bytes:?} have no caret place inside the window in {which:?}")
+    })?;
+    let down = |at, clicks, shift: bool| {
+        PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: Left,
+            position: at,
+            modifiers: gpui::Modifiers {
+                shift,
+                ..Default::default()
+            },
+            click_count: clicks,
+            first_mouse: false,
+        })
+    };
+    let up = |at, clicks| {
+        PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: Left,
+            position: at,
+            modifiers: Default::default(),
+            click_count: clicks,
+        })
+    };
+    let moved = |at| {
+        PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: at,
+            pressed_button: Some(Left),
+            modifiers: Default::default(),
+        })
+    };
+    // A double or triple press trembles (`tremor`): the first press moves while held, and the
+    // later presses come where the pointer went between.
+    let (shake, between) = match gesture {
+        Gesture::Double | Gesture::Triple | Gesture::DoubleDrag | Gesture::TripleDrag => tremor,
+        Gesture::Click
+        | Gesture::ShiftClick
+        | Gesture::Drag
+        | Gesture::DragLeft
+        | Gesture::DragRight => (0.0, 0.0),
+    };
+    let shaken = gpui::point(a.x + px(shake), a.y);
+    let again = gpui::point(a.x + px(between), a.y);
+    let hover = |at| {
+        PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Default::default(),
+        })
+    };
+    let clicks = |count: usize| {
+        let mut parts = Vec::new();
+        for n in 1..=count {
+            if n == 1 {
+                parts.push(down(a, 1, false));
+                if shake != 0.0 {
+                    parts.push(moved(shaken));
+                }
+                parts.push(up(shaken, 1));
+                if count > 1 {
+                    parts.push(hover(again));
+                }
+            } else {
+                parts.extend([down(again, n, false), up(again, n)]);
+            }
+        }
+        parts
+    };
+    let held = |count: usize, to: &[gpui::Point<gpui::Pixels>]| {
+        let mut parts = clicks(count - 1);
+        if count == 1 {
+            parts.push(down(a, 1, false));
+        } else {
+            if count == 2 {
+                parts.push(hover(again));
+            }
+            parts.push(down(again, count, false));
+        }
+        parts.extend(to.iter().map(|at| moved(*at)));
+        parts.push(up(*to.last().expect("a place"), count));
+        parts
+    };
+    let parts = match gesture {
+        Gesture::Click => clicks(1),
+        Gesture::Double => clicks(2),
+        Gesture::Triple => clicks(3),
+        Gesture::ShiftClick => vec![down(a, 1, true), up(a, 1)],
+        Gesture::Drag => held(1, &[b]),
+        Gesture::DragLeft => held(1, &[b, left]),
+        Gesture::DragRight => held(1, &[b, right]),
+        Gesture::DoubleDrag => held(2, &[b]),
+        Gesture::TripleDrag => held(3, &[b]),
+    };
+    for part in parts {
+        shell.pointer_batch(vec![crate::gui::harness::Batched::Input(part)]);
+    }
+    let (now, selection, reversed) = pair.state(shell, which);
+    match which {
+        Which::Note => {
+            kept.resize(n + 1, None);
+            kept[n] = Some(Gestured {
+                bytes,
+                nudge,
+                tremor,
+                block: seat.clone().ok_or("no block is open")?,
+                selected: (selection, reversed),
+                fault: None,
+                places: format!("{a:?}, {b:?}, {left:?}, {right:?}"),
+            });
+        }
+        Which::Plain => {
+            let kept = kept[n].as_mut().expect("kept above");
+            // The plain editor holds the whole note; the open block's text area holds the
+            // block's text alone. The library's word and line rules never join across a line
+            // break, and a block ends at one, so the plain editor's selection clipped to the
+            // block is the text area's in the block's text: at a block's end a double press
+            // takes no line break. The plain editor then holds that selection.
+            let block = kept.block.clone();
+            let clip = |at: usize| at.clamp(block.start, block.end);
+            let clipped = clip(selection.start)..clip(selection.end);
+            let (selection, reversed) = if clipped == selection {
+                (selection, reversed)
+            } else {
+                let reversed = reversed && !clipped.is_empty();
+                let (plain, range) = (pair.plain.clone(), clipped.clone());
+                shell.update(move |_, _, cx| plain.select_with_direction(range, reversed, cx));
+                (clipped, reversed)
+            };
+            if kept.selected != (selection.clone(), reversed) {
+                // The words around the two bytes, as the plain editor holds them now.
+                let around = |at: usize| {
+                    let at = splat_content_ui::note_editor::floor_boundary(&now, at);
+                    let from =
+                        splat_content_ui::note_editor::floor_boundary(&now, at.saturating_sub(8));
+                    let to = splat_content_ui::note_editor::floor_boundary(
+                        &now,
+                        (at + 8).min(now.len()),
+                    );
+                    format!("{:?}|{:?}", &now[from..at], &now[at..to])
+                };
+                kept.fault = Some(format!(
+                    "{gesture:?} from byte {} ({}) to byte {} ({}) (nudged {nudge:?}, tremor {tremor:?}): the note editor selected {:?} (pressed at {}), the library text area {:?} (at {a:?}, {b:?}, {left:?}, {right:?})",
+                    bytes.0,
+                    around(bytes.0),
+                    bytes.1,
+                    around(bytes.1),
+                    kept.selected,
+                    kept.places,
+                    (selection, reversed),
+                ));
+            }
+        }
+    }
+    shell.type_text("Q");
+    Ok(())
+}
+
+/// A word longer than the word rule looks (128 characters on each side).
+const LONG_WORD: &str = "ferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferryman";
+
+/// The gesture walk's notes: paragraphs of plain words, with numbers with dots, marks next to
+/// words, lines that wrap, and blanks at line ends (a paragraph's line that ends in spaces).
+fn gesture_note(seed: u64) -> String {
+    // Ligatures (`ffi`, `fi`, `fl`), letters with accents of their own (`ï`, `é`), an emoji of
+    // one glyph, a tab; and now and then `LONG_WORD`, past the word rule's 128 characters. A
+    // joined emoji, a combining accent and right-to-left words come second (`AGENTS.md`): their
+    // rule is weaker, and `the_limits_of_the_open_block_hit_test` holds them.
+    const WORDS: &[&str] = &[
+        "ford",
+        "ferryman",
+        "toll",
+        "12.50",
+        "3.5",
+        "v2.0",
+        "(east)",
+        "road,",
+        "gate.",
+        "river;",
+        "naïve",
+        "élan",
+        "north-west",
+        "a/b",
+        "\"dawn\"",
+        "why?",
+        "now!",
+        "x_y",
+        "1,200",
+        "rope:",
+        "lantern",
+        "moss",
+        "and",
+        "the",
+        "at",
+        "by",
+        "official",
+        "fish",
+        "waffle",
+        "🚀",
+        "a\tb",
+    ];
+    let mut rng = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut note = String::new();
+    for paragraph in 0..3 {
+        if paragraph > 0 {
+            note.push_str("\n\n");
+        }
+        let lines = 1 + rng.next() % 2;
+        for line in 0..lines {
+            if line > 0 {
+                note.push('\n');
+            }
+            let count = 3 + rng.next() % 14;
+            let mut words: Vec<&str> = (0..count).map(|_| rng.pick(WORDS)).collect();
+            if rng.next().is_multiple_of(5) {
+                words.push(LONG_WORD);
+            }
+            note.push_str(&words.join(" "));
+            // Blanks at the line's end.
+            if rng.next().is_multiple_of(3) {
+                note.push_str(rng.pick(&[" ", "  ", "   "]));
+            }
+        }
+    }
+    note
+}
+
+/// The gesture walk's steps: mostly gestures, between them moves, letters and presses that
+/// open another block.
+fn gesture_walk_steps(seed: u64, count: usize) -> Vec<Walk> {
+    let mut rng = Seeded(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+    let mut steps = Vec::new();
+    while steps.len() < count {
+        match rng.next() % 100 {
+            0..12 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
+            12..20 => steps.push(Walk::Type(rng.pick(WALK_PLAIN_LETTERS))),
+            20..28 => steps.push(Walk::Press(rng.next())),
+            _ => steps.push(Walk::Gesture(rng.pick(&Gesture::ALL), rng.next())),
+        }
+    }
+    steps
+}
+
+/// The gesture walk's seeds and length, and the floor of each gesture: about four fifths of
+/// what the seeds give.
+const GESTURE_SEEDS: std::ops::Range<u64> = 1..9;
+const GESTURE_LENGTH: usize = 40;
+const GESTURE_FLOOR: [usize; 9] = [28, 15, 18, 20, 19, 20, 17, 18, 21];
+
+/// Rule 1 of the pointer on every seed of the gesture walk, each on a note of its own
+/// (`gesture_note`): every step agrees with the plain editor, and each gesture ran its floor.
+fn gesture_seeds(pair: &Pair, shell: &mut Shell) {
+    // The walk compares two layouts: they must wrap alike, or the walk fails here. Lines that
+    // end near the width, and each paragraph of each seed's note.
+    let mut lines: Vec<String> = (4..18)
+        .flat_map(|n| {
+            ["", "i", "il", "ill", ".", "..", " the", " for"]
+                .map(|extra| format!("{}{extra} gate", "ferry ".repeat(n)))
+        })
+        .collect();
+    for seed in GESTURE_SEEDS {
+        lines.extend(gesture_note(seed).split("\n\n").map(str::to_owned));
+    }
+    let unlike: Vec<String> = lines
+        .iter()
+        .filter_map(|words| {
+            let (note, plain) = (
+                pair.rows(shell, Which::Note, words),
+                pair.rows(shell, Which::Plain, words),
+            );
+            (note != plain).then(|| format!("{words:?}: note rows {note:?}, plain rows {plain:?}"))
+        })
+        .collect();
+    assert!(
+        unlike.is_empty(),
+        "the two editors wrap alike:\n{}",
+        unlike.join("\n")
+    );
+    let mut counts = WalkCounts::default();
+    let mut failed = Vec::new();
+    for seed in GESTURE_SEEDS {
+        let words = gesture_note(seed);
+        let steps = gesture_walk_steps(seed, GESTURE_LENGTH);
+        match random_walk(pair, shell, &words, seed, &steps) {
+            Ok(walked) => counts += walked,
+            Err(fault) => failed.push(fault),
+        }
+    }
+    eprintln!("gesture walk compared: {counts:?}");
+    assert!(
+        failed.is_empty(),
+        "a gesture inside the open block gives what the library text area gives:\n{}",
+        failed.join("\n")
+    );
+    let short = counts.kinds.short(WalkOf::Gesture);
+    assert!(short.is_empty(), "each gesture ran its floor: {short:#?}");
+}
+
+/// The walk's steps with drags in a stream of their own (`Walk::Drag`): the steps of
+/// `walk_steps` are the same as for its seeds without drags, and a drag goes before about one in
+/// six of them. Not right after marked letters: the press commits them, and the bytes the drag
+/// is checked against are read before it (a press during a composition is K6's).
+fn walk_drag_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
+    let mut drags = Seeded(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+    // The bursts' own stream: the other steps, drags among them, are the ones the seed gave
+    // before bursts were walked.
+    let mut bursts = Seeded(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+    let mut steps: Vec<Walk> = Vec::new();
+    for step in walk_steps(seed, count, plain) {
+        let marked = matches!(steps.last(), Some(Walk::Compose(_)));
+        if drags.next().is_multiple_of(6) && !marked {
+            steps.push(Walk::Drag(drags.next()));
+        }
+        if bursts.next().is_multiple_of(6) && !marked {
+            steps.push(Walk::Burst(bursts.next()));
+        }
+        steps.push(step);
+    }
+    steps
+}
+
+/// The drag seeds' walks, then one failure naming each seed that disagreed; the drags ran at
+/// least their floor (`StepCounts::short`).
+fn walk_drag_seeds(shell: &mut Shell, forms: &[String; 2], seeds: std::ops::Range<u64>) {
+    let mut counts = WalkCounts::default();
+    let mut failed = Vec::new();
+    for seed in seeds.clone() {
+        let words = &forms[(seed % 2) as usize];
+        let steps = walk_drag_steps(seed, WALK_DRAG_LENGTH, false);
+        // Each seed on a pair of its own: no scroll or record of a seed before it.
+        let pair = show(shell, words);
+        match random_walk(&pair, shell, words, seed, &steps) {
+            Ok(walked) => counts += walked,
+            Err(fault) => failed.push(fault),
+        }
+    }
+    eprintln!(
+        "drag walk of {} seeds compared: {counts:?}",
+        seeds.end - seeds.start
+    );
+    assert!(
+        failed.is_empty(),
+        "the note editor and the plain editor agree on every drag seed:\n{}",
+        failed.join("\n")
+    );
+    let short = counts.kinds.short(WalkOf::Drag);
+    assert!(
+        short.is_empty(),
+        "the drag seeds ran their floor of drags: {short:#?}"
+    );
 }
 
 /// A row's name: its block's source start and its line in the block.
@@ -2512,6 +5847,8 @@ fn random_walk(
     // Where each figure step wrote its figure, in the note's pass, for the plain editor's.
     let mut figure_at: Vec<Option<usize>> = Vec::new();
     let synced: Synced = Rc::default();
+    // What the note's pass of each gesture step chose and gave, for the plain editor's.
+    let mut gestured: Vec<Option<Gestured>> = Vec::new();
     let mut run: Option<VerticalRun> = None;
     for which in [Which::Note, Which::Plain] {
         // The walk of changes: each pass starts at the same widths and display scale.
@@ -2721,6 +6058,32 @@ fn random_walk(
                 }
                 Walk::PressEnd(pick) => walk_press_end(pair, shell, which, pick, &mut landed, n)
                     .map_err(|fault| format!("seed {seed}, step {n} ({step:?}): {fault}"))?,
+                Walk::Burst(pick) => {
+                    walk_burst(pair, shell, which, pick, &synced, n).map_err(|fault| {
+                        format!(
+                            "seed {seed}, step {n} ({step:?}), after {:?}: {fault}",
+                            &steps[n.saturating_sub(4)..n]
+                        )
+                    })?;
+                }
+                Walk::Gesture(gesture, pick) => {
+                    walk_gesture(pair, shell, which, (gesture, pick), &mut gestured, n).map_err(
+                        |fault| {
+                            format!(
+                                "seed {seed}, step {n} ({step:?}) on {words:?}, after {:?}: {fault}",
+                                &steps[n.saturating_sub(4)..n]
+                            )
+                        },
+                    )?;
+                }
+                Walk::Drag(pick) => {
+                    walk_drag(pair, shell, which, pick, &synced, n).map_err(|fault| {
+                        format!(
+                            "seed {seed}, step {n} ({step:?}), after {:?}: {fault}",
+                            &steps[n.saturating_sub(4)..n]
+                        )
+                    })?;
+                }
                 Walk::Twice(key, letter) => {
                     // The note's move is checked by rule V against the drawn document before it
                     // (the same independent reading as a vertical key's): the plain editor then
@@ -2914,6 +6277,16 @@ fn random_walk(
         seen.push(states);
     }
     for (n, (note, plain)) in seen[0].iter().zip(&seen[1]).enumerate() {
+        if let Some(Some(Gestured {
+            fault: Some(fault), ..
+        })) = gestured.get(n)
+        {
+            return Err(format!(
+                "seed {seed}, step {n} ({:?}) on {words:?}, after {:?}: {fault}",
+                steps[n],
+                &steps[n.saturating_sub(4)..n]
+            ));
+        }
         if note != plain {
             return Err(format!(
                 "seed {seed}, step {n} ({:?}) from {start}, after {:?}: the note editor gave {note:?}, the plain editor {plain:?}",
@@ -2962,6 +6335,10 @@ enum WalkOf {
     Long = 2,
     /// Issue 982's walk of changes on a long note with links and figures.
     Changes = 3,
+    /// The drag seeds: only their drags and bursts have a floor.
+    Drag = 4,
+    /// The gesture walk: only its gestures have a floor.
+    Gesture = 5,
 }
 
 /// The long walk's floors: keys, letters, presses, presses at a row's end, scrolls, page keys,
@@ -3005,11 +6382,11 @@ fn walk_seeds_with(
         failed.join("\n")
     );
     let mut short = counts.kinds.short(walk);
-    let rule_v = [0, 0, LONG_FLOOR[6], CHANGE_FLOOR[8]][walk as usize];
+    let rule_v = [0, 0, LONG_FLOOR[6], CHANGE_FLOOR[8], 0, 0][walk as usize];
     if counts.rule_v < rule_v {
         short.push(format!("rule V: {} checks, floor {rule_v}", counts.rule_v));
     }
-    let heights = [0, 0, LONG_FLOOR[7], CHANGE_FLOOR[9]][walk as usize];
+    let heights = [0, 0, LONG_FLOOR[7], CHANGE_FLOOR[9], 0, 0][walk as usize];
     if counts.heights < heights {
         short.push(format!(
             "heights: {} checks, floor {heights}",
@@ -3026,6 +6403,12 @@ fn walk_seeds_with(
 /// The walk's seeds: each failed once while the walk was built, and is kept as a fixed case.
 const WALK_SEEDS: std::ops::Range<u64> = 1..23;
 const WALK_LENGTH: usize = 150;
+/// The drag seeds (`walk_drag_steps`) and their length.
+const WALK_DRAG_SEEDS: std::ops::Range<u64> = 1..9;
+const WALK_DRAG_LENGTH: usize = 60;
+/// The bursts the drag seeds must run (`StepCounts::short`): about four fifths of what they
+/// give.
+const BURST_FLOOR: usize = 65;
 
 /// S8 on words with no markup, in both forms (the seed picks the form): every step agrees,
 /// Up and Down too.
@@ -3037,6 +6420,25 @@ fn a_random_walk_on_plain_words_agrees_with_the_plain_editor() {
     pair.match_plain_wrap(&mut shell);
     let forms = forms_of(PLAIN_NOTE);
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, true);
+}
+
+/// Rule 1 of the pointer: each gesture inside the open block gives what the library text area
+/// gives, on notes of their own (`gesture_seeds`), and the review's cases of it. The window is
+/// tall enough to show both editors whole: a press outside the window reaches neither.
+#[test]
+fn gestures_in_the_open_block_agree_with_the_plain_editor() {
+    let mut shell = Shell::with_size(
+        "gpui-note-editor-gestures",
+        Seed::Campaign,
+        gpui::size(px(1200.0), px(1300.0)),
+    );
+    let pair = show(&mut shell, PLAIN_NOTE);
+    pair.reset(&mut shell, Which::Note, PLAIN_NOTE, 0..0, false);
+    pair.match_plain_wrap(&mut shell);
+    gesture_seeds(&pair, &mut shell);
+    a_double_press_in_a_price(&mut shell);
+    a_held_double_press_keeps_its_word(&mut shell);
+    a_drag_right_of_a_wrapped_row(&mut shell);
 }
 
 /// S8 on the markup fixture, in both forms: every step but Up and Down agrees (a drawn
@@ -3684,14 +7086,21 @@ fn a_composition_ends_where_it_is_before_a_move() {
         (river..river + 14).contains(&selection.start),
         "and the press placed the caret in the pressed block: {selection:?}"
     );
-    // A task box press.
+    // A task box press: the composition ends where it is, which makes the words another
+    // document than the one the box was pressed in, so that release does nothing (a held control
+    // acts only in the document it was pressed in); the next press changes the box.
     compose(&mut shell, end);
     shell.click("Done");
-    let words = pair.state(&mut shell, Which::Note).0;
     assert_eq!(
-        words,
+        pair.state(&mut shell, Which::Note).0,
+        ended(end),
+        "a task box: the composition ended, and the box stayed"
+    );
+    shell.click("Done");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).0,
         ended(end).replacen("- [x] Feed", "- [ ] Feed", 1),
-        "a task box: the composition ended, then the box changed"
+        "a task box: the next press changed it"
     );
     // A composition, then a press below the last block: the letters stay where they were
     // composed, and the caret goes to the note's end as it is after them (the press brings no
@@ -3942,6 +7351,19 @@ fn a_quiet_frame_does_nothing() {
         count(),
         before,
         "a quiet frame: no split, no set_value, no prepare"
+    );
+    // Not a quiet frame: the art index coming in prepares the words again and splits the note
+    // once (the signature of a rare failure of the check above, when a load ends during it).
+    let before = count();
+    shell.update(|root, _, cx| {
+        crate::art::use_index(&root.ctx, std::sync::Arc::default());
+        cx.notify();
+    });
+    let after = count();
+    assert_eq!(
+        (after.0 - before.0, after.1 - before.1, after.2 - before.2),
+        (1, 0, 1),
+        "the art index: one prepare and one split"
     );
     // The Reader keys its blocks on the note's string, not a hash of it: a change through each
     // door is drawn, each one at the same length.
@@ -4839,4 +8261,1960 @@ fn typing_while_a_far_image_loads() {
         Some(r.bounds.size.height),
         "typing during a far image load preserves document height"
     );
+}
+
+/// The mixed note the selection tint checks draw: `NOTE` (a heading, words with hidden markup
+/// and a link whose target is hidden, a list with marks, a quote, a table, a code block, a rule,
+/// a comment, blank lines, a wrapped paragraph), then a figure (`controls_art`) and a line.
+fn tint_note() -> String {
+    format!("{NOTE}\n*Watchtower* ([image](https://a/watchtower.png))\n\nLast line.\n")
+}
+
+/// The source line of `words` that holds byte `at`: its start and its end (its line break, or
+/// the end of the words).
+fn line_around(words: &str, at: usize) -> Range<usize> {
+    let start = words[..at].rfind('\n').map_or(0, |at| at + 1);
+    let end = words[at..].find('\n').map_or(words.len(), |n| at + n);
+    start..end
+}
+
+/// The oracle of `a_selection_is_tinted_on_the_drawn_rows`, worked out from the drawn rows and
+/// the words' caret places alone (`NoteHandle::drawn_rows`, `NoteHandle::drawn_carets`: the
+/// layout's own positions and the source on each side), not from the tint: each box `range`
+/// gives (top, left, right, height) and whether a line break's cell ends it (its width is the
+/// tint's own). Words: each drawn character whose source the range holds (a thing with no
+/// source of its own, a link's icon, when it holds its anchor byte), a row's characters one box, with a cell when the break of the row's line is in the range. A row with no words
+/// is told by its line: a blank line or a comment, a cell when its break is in the range; a list
+/// item's mark, when the range holds the line's start; a table row, the rule, the figure, whole
+/// when the range holds any of its bytes before its break.
+#[allow(clippy::type_complexity)]
+fn tint_oracle(
+    words: &str,
+    (rows, carets): (
+        &[crate::gui::kit::markdown::DrawnRow],
+        &[(
+            gpui::Pixels,
+            gpui::Pixels,
+            Vec<(usize, usize, gpui::Pixels)>,
+            bool,
+        )],
+    ),
+    range: &Range<usize>,
+) -> Vec<(f32, f32, Option<f32>, f32, bool)> {
+    let mut boxes = Vec::new();
+    let holds = |at: usize| range.start <= at && at < range.end;
+    let meets = |bytes: Range<usize>| bytes.start < range.end && range.start < bytes.end;
+    for row in rows {
+        let (top, height) = (f32::from(row.top), f32::from(row.bottom - row.top));
+        let first = row.stops.iter().map(|stop| stop.0).min().expect("a stop");
+        let line = line_around(words, first);
+        let text = &words[line.clone()];
+        let lone = row.stops.len() == 1;
+        let list_item = ["- [ ] ", "- [x] ", "  - "]
+            .iter()
+            .any(|lead| text.starts_with(lead));
+        let x = f32::from(row.stops[0].1);
+        let whole = |bytes: Range<usize>, boxes: &mut Vec<_>| {
+            if meets(bytes) {
+                boxes.push((top, x, None, height, false));
+            }
+        };
+        match () {
+            () if lone && (text.trim().is_empty() || text.starts_with("<!--")) => {
+                if line.end < words.len() && holds(line.end) {
+                    boxes.push((top, x, Some(x), height, true));
+                }
+            }
+            () if lone && list_item && first == line.start => {
+                if holds(first) {
+                    boxes.push((top, x, None, height, false));
+                }
+            }
+            () if lone && text.starts_with('|') => {
+                // The header row holds the delimiter line under it.
+                let next = line_around(words, (line.end + 1).min(words.len()));
+                let end = if words[next.clone()].starts_with("| ---") {
+                    next.end
+                } else {
+                    line.end
+                };
+                whole(line.start..end, &mut boxes);
+            }
+            () if lone && (text == "---" || text.starts_with("*Watchtower*")) => {
+                whole(line.clone(), &mut boxes);
+            }
+            // Words: from the caret places below.
+            () => {}
+        }
+    }
+    // Words: each drawn character between two caret places is tinted when the range holds its
+    // source (from the source after the place before it to the source before the place after
+    // it; a thing with no source of its own, when the range holds its place); a row's tinted
+    // characters make its box. A line's last row ends in a cell when its line break is in the
+    // range.
+    for (top, bottom, places, ends_line) in carets {
+        let (top, height) = (f32::from(*top), f32::from(*bottom - *top));
+        let mut span: Option<(f32, f32)> = None;
+        for pair in places.windows(2) {
+            let ((_, after, from), (before, _, to)) = (pair[0], pair[1]);
+            if to - from > px(0.01)
+                && range.start <= after
+                && before <= range.end
+                && (after < before || before < range.end)
+            {
+                let (from, to) = (f32::from(from), f32::from(to));
+                span =
+                    Some(span.map_or((from, to), |(left, right)| (left.min(from), right.max(to))));
+            }
+        }
+        let Some(&(last, _, end)) = places.last() else {
+            continue;
+        };
+        let end = f32::from(end);
+        let cell = *ends_line && words[last..].find('\n').is_some_and(|at| holds(last + at));
+        match (span, cell) {
+            (Some((left, right)), true) if (right - end).abs() < 0.5 => {
+                boxes.push((top, left, Some(right), height, true));
+            }
+            (Some((left, right)), true) => {
+                boxes.push((top, left, Some(right), height, false));
+                boxes.push((top, end, Some(end), height, true));
+            }
+            (Some((left, right)), false) => boxes.push((top, left, Some(right), height, false)),
+            (None, true) => boxes.push((top, end, Some(end), height, true)),
+            (None, false) => {}
+        }
+    }
+    boxes
+}
+
+/// Issue 983, part 1: the Reader paints a source range on its drawn rows. For each kind of
+/// block of a mixed note (and ranges whose ends lie in hidden markup), and for seeded random
+/// ranges, the boxes the paint's function gives (`NoteHandle::tint`) are the oracle's, worked
+/// out from the drawn rows' caret stops (`tint_oracle`), row by row: the same tops, lefts,
+/// rights and heights; a line break's cell is one space wide, the same on every prose row.
+#[test]
+fn a_selection_is_tinted_on_the_drawn_rows() {
+    let mut shell = Shell::new("gpui-note-editor-tint", Seed::Campaign);
+    let _art = controls_art(&mut shell);
+    let words = tint_note();
+    let pair = show(&mut shell, &words);
+    let note = pair.note.clone();
+    let at = |what: &str| {
+        words
+            .find(what)
+            .unwrap_or_else(|| panic!("{what:?} is in the note"))
+    };
+    // A range for each kind, then ranges whose ends lie inside hidden markup.
+    let mut ranges = vec![
+        at("## Tonight")..at("The party"),
+        at("The party")..at("- [ ]"),
+        at("- [ ]")..at("> The river"),
+        at("> The river")..at("| Name"),
+        at("| Name")..at("```"),
+        at("```")..at("---"),
+        at("---")..at("![["),
+        at("![[")..at("## Later"),
+        at("A long")..at("The end"),
+        at("*Watchtower*")..words.len(),
+        at("Brindle") - 1..at("Hollow**") + 7,
+        at("](https://") + 3..at("[[Mara") + 3,
+        at("- [x]") + 1..at("Oats") + 2,
+        at("| HP") + 2..at("| 11"),
+        0..words.len(),
+    ];
+    let mut rng = Seeded(0x05EE_D983 | 1);
+    for _ in 0..240 {
+        let start = (rng.next() % (words.len() as u64 + 1)) as usize;
+        let end = start + (rng.next() % (words.len() - start + 1) as u64) as usize;
+        ranges.push(start..end);
+    }
+    // The drawn rows and where each byte's caret is drawn: the layout stays while the ranges are
+    // asked about.
+    // The drawn rows and the words' caret places: the layout stays while the ranges are asked
+    // about.
+    let (rows, carets) = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| (note.drawn_rows(cx), note.drawn_carets(cx)))
+    };
+    assert!(
+        rows.len() > 30,
+        "the whole note is drawn: {} rows",
+        rows.len()
+    );
+    let mut cells = Vec::new();
+    let mut kinds = [0usize; 3];
+    for range in ranges {
+        let tint = {
+            let (note, words, range) = (note.clone(), words.clone(), range.clone());
+            shell.update(move |_, window, cx| note.tint(&words, range, window, cx))
+        };
+        let want = tint_oracle(&words, (&rows, &carets), &range);
+        let mut got: Vec<_> = tint.iter().collect();
+        got.sort_by(|a, b| {
+            f32::from(a.top())
+                .total_cmp(&f32::from(b.top()))
+                .then(f32::from(a.left()).total_cmp(&f32::from(b.left())))
+        });
+        assert_eq!(
+            got.len(),
+            want.len(),
+            "{range:?}: as many boxes as the oracle's\n got {got:?}\nwant {want:?}"
+        );
+        let mut want = want;
+        want.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        for (got, (top, left, right, height, cell)) in got.into_iter().zip(want) {
+            let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+            let (g_top, g_left, g_right, g_height) = (
+                f32::from(got.top()),
+                f32::from(got.left()),
+                f32::from(got.right()),
+                f32::from(got.size.height),
+            );
+            assert!(
+                near(g_top, top) && near(g_left, left) && near(g_height, height),
+                "{range:?}: a box at ({g_left}, {g_top}) {g_height} high, the oracle's at \
+                 ({left}, {top}) {height} high"
+            );
+            match (right, cell) {
+                (Some(right), true) => cells.push((height, g_right - right)),
+                (Some(right), false) => assert!(
+                    near(g_right, right),
+                    "{range:?}: the box at ({left}, {top}) ends at {g_right}, the oracle's at \
+                     {right}"
+                ),
+                (None, _) => assert!(g_right > g_left, "{range:?}: a whole row has width"),
+            }
+            kinds[match (right, cell) {
+                (_, true) => 0,
+                (Some(_), false) => 1,
+                (None, _) => 2,
+            }] += 1;
+        }
+    }
+    // A cell is one space of its line's own type (the prose's, a code block's): narrower than
+    // half its row's height, and the prose's on most rows.
+    assert!(
+        cells
+            .iter()
+            .all(|(height, width)| *width > 2.0 && *width < height / 2.0),
+        "every cell is a space wide: {cells:?}"
+    );
+    let mut widths = std::collections::HashMap::new();
+    for (_, width) in &cells {
+        *widths
+            .entry((width * 100.0).round() as i64)
+            .or_insert(0usize) += 1;
+    }
+    let prose = widths.values().copied().max().unwrap_or(0);
+    assert!(
+        prose * 2 > cells.len(),
+        "most cells are one width, the prose's space: {widths:?}"
+    );
+    assert!(
+        kinds.iter().all(|count| *count > 20),
+        "the ranges tinted cells, words and whole rows: {kinds:?}"
+    );
+}
+
+/// Issue 983, part 1: the tint's cost. A frame with no range paints no box; with the whole of a
+/// long note selected, the paint draws the function's boxes, only on the rows built near the
+/// view (`markdown::rows_built`), not on the rows of the whole note.
+#[test]
+fn a_selection_tints_only_the_rows_built() {
+    let mut shell = Shell::new("gpui-note-editor-tint-cost", Seed::Campaign);
+    let words: String = (0..400)
+        .map(|n| format!("Row {n} keeps the **road** in view.\n\n"))
+        .collect();
+    let pair = show(&mut shell, &words);
+    let tinted = || crate::gui::kit::markdown::TINTED.with(|tinted| tinted.take());
+    tinted();
+    for _ in 0..3 {
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+    }
+    assert!(tinted().is_empty(), "no range: no box is painted");
+    super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = Some(0..words.len()));
+    let built = crate::gui::kit::markdown::rows_built(&mut shell);
+    tinted();
+    shell.update(|_, window, _| window.refresh());
+    shell.settle();
+    let painted = tinted();
+    let note = pair.note.clone();
+    let words_now = words.clone();
+    let (function, column) = shell.update(move |_, window, cx| {
+        (
+            note.tint(&words_now, 0..words_now.len(), window, cx),
+            note.scroll(cx).bounds(),
+        )
+    });
+    super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = None);
+    assert!(!function.is_empty(), "the whole note selected tints rows");
+    assert!(
+        painted.ends_with(&function),
+        "the paint draws the function's boxes: painted {} boxes, the function {}",
+        painted.len(),
+        function.len()
+    );
+    // The rows built: those that cross the column's view and one view height above and below.
+    let view = column.size.height;
+    assert!(
+        function.iter().all(|bounds| {
+            bounds.bottom() >= column.top() - view - px(1.0)
+                && bounds.top() <= column.bottom() + view + px(1.0)
+        }),
+        "every box is on a row built near the view {column:?}"
+    );
+    // Each row built gives its words' box and its line break's cell (merged) or a blank line's
+    // cell: no more boxes than rows built, far fewer than the note's rows.
+    assert!(
+        function.len() <= built.built && built.built * 4 < built.rows,
+        "{} boxes for {} rows built of {}",
+        function.len(),
+        built.built,
+        built.rows
+    );
+    // During a hold and after its release, on still paints.
+    a_long_range_tints_only_built_rows(&mut shell);
+    a_hold_over_a_long_table(&mut shell);
+}
+
+/// Captures of a selection tinted on the drawn rows across every kind of block (a wrapped
+/// paragraph, a heading, a list with marks, a quote, a table, a code block, a figure, blank
+/// lines, a link whose target is hidden), at a 960 px and a 1920 px wide window.
+#[test]
+fn a_selection_tint_captures() {
+    let words = tint_note();
+    for (window, note_width, name) in [
+        (
+            (960.0, 1080.0),
+            380.0,
+            "note-editor-tint__01-across-every-block__960x1080",
+        ),
+        (
+            (1920.0, 1080.0),
+            1100.0,
+            "note-editor-tint__01-across-every-block__1920x1080",
+        ),
+    ] {
+        let mut shell = Shell::with_size(
+            "gpui-note-editor-tint-captures",
+            Seed::Campaign,
+            gpui::size(px(window.0), px(window.1)),
+        );
+        let _art = controls_art(&mut shell);
+        NOTE_WIDTH.with(|kept| kept.set(note_width));
+        NOTE_HEIGHT.with(|kept| kept.set(920.0));
+        let start = words.find("Tonight").unwrap() + 3;
+        let end = words.find("Last line").unwrap() + 4;
+        super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = Some(start..end));
+        let pair = show(&mut shell, &words);
+        shell.settle();
+        shell.capture(name);
+        // Scrolled to the end: the figure and the lines after it.
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            let scroll = note.scroll(cx);
+            scroll.set_offset(gpui::point(px(0.0), -scroll.max_offset().y));
+            window.refresh();
+        });
+        shell.settle();
+        shell.capture(&name.replace("__01-across-every-block__", "__02-scrolled-to-the-end__"));
+        super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = None);
+        hold_captures(&mut shell, &words, name);
+        NOTE_WIDTH.with(|kept| kept.set(520.0));
+        NOTE_HEIGHT.with(|kept| kept.set(560.0));
+    }
+}
+
+/// Captures of holds, the button held: from the open block into the drawn blocks (the text area
+/// shows its part, the Reader the rest); in a note at rest (the Reader shows it all); from the
+/// open last line up across the figure and the table. `name` is the size's first capture.
+fn hold_captures(shell: &mut Shell, words: &str, name: &str) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let line = Type::Prose.line() / 2.0;
+    // The caret stop of byte `at`, drawn or in the open block.
+    let stop = |shell: &mut Shell, note: &NoteHandle, at: usize| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            note.drawn_stops(cx)
+                .into_iter()
+                .find(|stop| stop.0 == at)
+                .map(|(_, x, top, _)| gpui::point(x + px(0.5), top + line))
+                .expect("a stop at the byte")
+        })
+    };
+    let capture = |shell: &mut Shell, part: &str| {
+        shell.capture(&name.replace("__01-across-every-block__", part));
+    };
+    // From the open block into the drawn blocks.
+    let pair = show(shell, words);
+    let open = words.find("The party left").unwrap() + 4;
+    pair.reset(shell, Which::Note, words, open..open, false);
+    let from = stop(shell, &pair.note, open);
+    let to = stop(shell, &pair.note, words.find("Oats").unwrap() + 2);
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, to, none);
+    capture(shell, "__03-hold-from-the-open-block__");
+    shell.mouse(Up, to, none);
+    // In a note at rest.
+    let pair = show(shell, words);
+    let from = stop(shell, &pair.note, words.find("The party left").unwrap() + 4);
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, to, none);
+    capture(shell, "__04-hold-at-rest__");
+    shell.mouse(Up, to, none);
+    // From the open last line up across the figure and the table, to the highest row shown.
+    let pair = show(shell, words);
+    let last = words.find("Last line").unwrap() + 2;
+    pair.reset(shell, Which::Note, words, last..last, false);
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| {
+        let scroll = note.scroll(cx);
+        scroll.set_offset(gpui::point(px(0.0), -scroll.max_offset().y));
+        window.refresh();
+    });
+    shell.settle();
+    let from = stop(shell, &pair.note, last);
+    let top = {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| {
+            let frame = note.scroll(cx).bounds();
+            note.drawn_stops(cx)
+                .into_iter()
+                .filter(|stop| stop.2 > frame.top() + line)
+                .min_by(|a, b| f32::from(a.2).total_cmp(&f32::from(b.2)))
+                .map(|(_, x, top, _)| gpui::point(x + px(0.5), top + line))
+                .expect("a row shown")
+        })
+    };
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, top, none);
+    capture(shell, "__05-hold-across-the-figure-and-the-table__");
+    shell.mouse(Up, top, none);
+}
+
+/// Whether `range` of `words` cuts no pair the Reader draws (a link, an image, an emphasis, a
+/// strong, a strikethrough, a code span: both marks or neither), no table row at its ends and no
+/// HTML block at its ends: a parse of its own, for the walks' check after a letter replaced it.
+fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    if range.is_empty() {
+        return Ok(());
+    }
+    let events: Vec<_> = Parser::new_ext(
+        words,
+        splat_content_ui::note_editor::markdown_keys::OUTLINE_OPTIONS,
+    )
+    .into_offset_iter()
+    .collect();
+    let meets = |part: &Range<usize>| part.start < range.end && range.start < part.end;
+    let inside = |at: usize, block: &Range<usize>| block.start < at && at < block.end;
+    let trimmed =
+        |block: &Range<usize>| block.start..block.start + words[block.clone()].trim_end().len();
+    for (n, (event, outer)) in events.iter().enumerate() {
+        let marks = match event {
+            Event::Start(
+                Tag::Emphasis
+                | Tag::Strong
+                | Tag::Strikethrough
+                | Tag::Link { .. }
+                | Tag::Image { .. },
+            ) => {
+                let mut depth = 0;
+                let mut inner: Option<Range<usize>> = None;
+                for (event, within) in &events[n + 1..] {
+                    match event {
+                        Event::Start(_) => depth += 1,
+                        Event::End(_) if depth == 0 => break,
+                        Event::End(_) => depth -= 1,
+                        _ => {}
+                    }
+                    inner = Some(inner.map_or(within.clone(), |inner| {
+                        inner.start.min(within.start)..inner.end.max(within.end)
+                    }));
+                }
+                let inner = inner.unwrap_or(outer.end..outer.end);
+                Some((outer.start..inner.start, inner.end..outer.end))
+            }
+            Event::Code(_) => {
+                let code = &words[outer.clone()];
+                let open = code.len() - code.trim_start_matches('`').len();
+                let close = (code.len() - code.trim_end_matches('`').len()).min(code.len() - open);
+                Some((
+                    outer.start..outer.start + open,
+                    outer.end - close..outer.end,
+                ))
+            }
+            Event::Start(Tag::HtmlBlock) => {
+                let block = trimmed(outer);
+                if inside(range.start, &block) || inside(range.end, &block) {
+                    return Err(format!("ends inside the HTML block {block:?}"));
+                }
+                None
+            }
+            Event::Start(Tag::Table(_)) => {
+                let table = trimmed(outer);
+                for at in [range.start, range.end] {
+                    let start = words[..at]
+                        .rfind('\n')
+                        .map_or(0, |n| n + 1)
+                        .max(table.start);
+                    let end = words[at..]
+                        .find('\n')
+                        .map_or(words.len(), |n| at + n)
+                        .min(table.end);
+                    if inside(at, &table) && start < at && at < end {
+                        return Err(format!("ends inside the table row {start}..{end}"));
+                    }
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some((open, close)) = marks
+            && (meets(&open) || meets(&close))
+            && !(range.start <= open.start && close.end <= range.end)
+        {
+            return Err(format!("holds one mark of the pair {open:?}, {close:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// The third review's faults of the first build, each a case. (1) A drag from an open table's
+/// row to a point below, slow (a paint after each event) or fast (all before one paint), gives
+/// one range: the anchor to the byte under the point on the frame before the release, taken by
+/// the release's rule; a letter replaces exactly it. (2) A scroll between two presses, with the
+/// first press's button held or after its release, makes the second press a first press: a caret
+/// at the byte the pointer shows. (3) A second press on a word beside a link acts on that word,
+/// slow, before a paint, and with a hover after; quiet frames after it work out nothing. (4) A
+/// key during a hold acts on the whole range (Copy).
+#[test]
+fn the_held_pointer_review_cases() {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let mut shell = Shell::new("gpui-note-editor-held-review", Seed::Campaign);
+    // (1)
+    let words = "| Name | Where |\n| --- | --- |\n| Wolf | Beside the narrow river below the distant gate |\n| Oak | Field |\n\nThe ferryman waits.";
+    let pair = show(&mut shell, words);
+    let note = pair.note.clone();
+    let anchor = words.find("Name").unwrap() + 2;
+    for dy in (30..134).step_by(8) {
+        let mut ranges = Vec::new();
+        for fast in [false, true] {
+            pair.reset(&mut shell, Which::Note, words, anchor..anchor, false);
+            let (from, to, seat) = {
+                let note = note.clone();
+                shell.update(move |_, _, cx| {
+                    let bounds = note.bounds_at(anchor, cx).expect("the open table");
+                    let frame = note.scroll(cx).bounds();
+                    let to =
+                        gpui::point(frame.left() + px(46.0), bounds.center().y + px(dy as f32));
+                    (
+                        gpui::point(bounds.left(), bounds.center().y),
+                        to,
+                        note.model(cx, |model| model.seat().map(|seat| seat.range())),
+                    )
+                })
+            };
+            let head = stop_under(&mut shell, &note, to);
+            if fast {
+                shell.pointer_batch(
+                    [(Down, from), (Move, to), (Up, to)]
+                        .into_iter()
+                        .map(|(part, at)| pointer_event(part, at, none, gpui::MouseButton::Left))
+                        .collect(),
+                );
+            } else {
+                shell.mouse(Down, from, none);
+                shell.mouse(Move, to, none);
+                shell.mouse(Up, to, none);
+            }
+            let wanted = {
+                let note = note.clone();
+                shell.update(move |_, _, cx| {
+                    note.model(cx, |model| {
+                        let drawn = model.drawn_range(anchor, head, seat);
+                        (drawn.range(), drawn.reversed())
+                    })
+                })
+            };
+            let (now, selection, reversed) = pair.state(&mut shell, Which::Note);
+            assert_eq!(now, words);
+            assert_eq!(
+                (selection.clone(), reversed),
+                wanted,
+                "(1) dy {dy}, fast {fast}: the byte under the point before the release"
+            );
+            shell.type_text("Q");
+            assert_eq!(
+                pair.state(&mut shell, Which::Note).0,
+                format!("{}Q{}", &words[..selection.start], &words[selection.end..]),
+                "(1) dy {dy}, fast {fast}: a letter replaces exactly the range"
+            );
+            shell.press("ctrl-z");
+            assert_eq!(pair.state(&mut shell, Which::Note).0, words);
+            ranges.push(selection);
+        }
+        assert_eq!(ranges[0], ranges[1], "(1) dy {dy}: slow and fast agree");
+    }
+    // (2)
+    let words: String = (0..75)
+        .map(|n| format!("Lantern{n} on the riverbank.\n\n"))
+        .collect();
+    for before_release in [true, false] {
+        let pair = show(&mut shell, &words);
+        pair.reset(&mut shell, Which::Note, &words, 0..0, false);
+        let note = pair.note.clone();
+        let at = shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(2, cx).expect("the first row");
+            gpui::point(bounds.left(), bounds.center().y)
+        });
+        shell.mouse(Down, at, none);
+        if !before_release {
+            shell.mouse(Up, at, none);
+        }
+        let mut shown = None;
+        for by in [-23., -4., -4., -4., -4., -4., -4., -4.] {
+            shell.scroll(
+                at,
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
+                none,
+            );
+            shown = shell
+                .texts()
+                .into_iter()
+                .find(|(text, bounds)| {
+                    text.starts_with("Lantern")
+                        && !text.starts_with("Lantern0 ")
+                        && bounds.contains(&at)
+                })
+                .map(|(text, _)| text);
+            if shown.is_some() {
+                break;
+            }
+        }
+        let shown = shown.expect("another row under the pointer");
+        let expected = words.find(&shown).unwrap() + 2;
+        if before_release {
+            shell.mouse(Up, at, none);
+        }
+        shell.click_at_count(at, 2);
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).1,
+            expected..expected,
+            "(2) a scroll {} the first release: the second press is a first press at {shown:?}",
+            if before_release { "before" } else { "after" }
+        );
+    }
+    // (3)
+    let words = "A quiet start.\n\nThe [map](https://example.org/maps/river) shows the ford today.\n\nLast line.";
+    let ford = words.find("ford").unwrap();
+    let pair = show(&mut shell, words);
+    let note = pair.note.clone();
+    for mode in ["slow", "before a paint", "with a hover after"] {
+        pair.reset(&mut shell, Which::Note, words, 0..0, false);
+        let at = {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let (_, x, top, _) = note
+                    .drawn_stops(cx)
+                    .into_iter()
+                    .find(|stop| stop.0 == ford + 1)
+                    .expect("a stop in ford");
+                gpui::point(x + px(0.25), top + Type::Prose.line() / 2.0)
+            })
+        };
+        let parts = [
+            Burst::Down(at, 1),
+            Burst::Up(at, 1),
+            Burst::Down(at, 2),
+            Burst::Up(at, 2),
+        ];
+        if mode == "slow" {
+            for part in parts {
+                shell.pointer_batch(part.batched());
+            }
+        } else {
+            let mut batch: Vec<_> = parts.into_iter().flat_map(Burst::batched).collect();
+            if mode == "with a hover after" {
+                batch.push(crate::gui::harness::Batched::Input(
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: gpui::point(at.x + px(48.0), at.y),
+                        pressed_button: None,
+                        modifiers: none,
+                    }),
+                ));
+            }
+            shell.pointer_batch(batch);
+        }
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).1,
+            ford..ford + 4,
+            "(3) {mode}: the second press selects ford"
+        );
+        let (pointed, asked) = (
+            super::POINTED.with(Cell::get),
+            super::FRAMES_ASKED.with(Cell::get),
+        );
+        for _ in 0..30 {
+            shell.display_frame(std::time::Duration::from_secs_f64(1.0 / 60.0));
+        }
+        assert_eq!(
+            (
+                super::POINTED.with(Cell::get),
+                super::FRAMES_ASKED.with(Cell::get)
+            ),
+            (pointed, asked),
+            "(3) {mode}: quiet frames after it work out nothing"
+        );
+        shell.type_text("Q");
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).0,
+            format!("{}Q{}", &words[..ford], &words[ford + 4..]),
+            "(3) {mode}: a letter replaces the word"
+        );
+        shell.press("ctrl-z");
+    }
+    // (4) A key during a hold ends it first, so the key acts on the whole range: Ctrl+C copies
+    // the range's source, not only its part in the open block.
+    let words = "Ash and elm by the gate.\n\nOats from the mill.\n\nThe end.";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 3..3, false);
+    let note = pair.note.clone();
+    let holding = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.holding()))
+    };
+    let from = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(3, cx).expect("the open block");
+            gpui::point(bounds.left(), bounds.center().y)
+        })
+    };
+    let oats = drawn(&mut shell, "Oats from");
+    let to = gpui::point(oats.left() + px(20.0), oats.center().y);
+    let head = stop_under(&mut shell, &note, to);
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, to, none);
+    assert!(holding(&mut shell), "(4) a hold");
+    shell.press("ctrl-c");
+    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some(&words[3..head]),
+        "(4) Copy during a hold copies the whole range"
+    );
+    assert!(!holding(&mut shell), "(4) the key ended the hold");
+    shell.mouse(Up, to, none);
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        3..head,
+        "(4) the release after it changes nothing more"
+    );
+    // (5) to (8): the review of the frozen hold.
+    a_waiting_click_keeps_its_release(&mut shell);
+    a_blur_ends_a_hold_at_rest(&mut shell);
+    each_key_ends_an_open_hold(&mut shell);
+    the_clip_survives_a_blink(&mut shell);
+}
+
+/// Item 2 of the review: a click that waited for a paint keeps the place of its release: a move with the button up after it is a hover.
+fn a_waiting_click_keeps_its_release(shell: &mut Shell) {
+    use crate::gui::harness::Batched;
+    let words = (0..80)
+        .map(|n| format!("Lantern{n} and the ferryman.\n\n"))
+        .collect::<String>();
+    let pair = show(shell, &words);
+    let mut samples = Vec::new();
+    for hover in [false, true] {
+        pair.reset(shell, Which::Note, &words, 0..0, false);
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            note.scroll(cx).set_offset(gpui::point(px(0.), px(0.)));
+            window.refresh();
+        });
+        let row = drawn(shell, "Lantern2 and");
+        let at = gpui::point(row.left() + px(30.), row.center().y);
+        let first = drawn(shell, "Lantern1 and").center();
+        let mut events: Vec<_> = [
+            Burst::Down(first, 1),
+            Burst::Up(first, 1),
+            Burst::Down(at, 1),
+            Burst::Up(at, 1),
+        ]
+        .into_iter()
+        .flat_map(Burst::batched)
+        .collect();
+        if hover {
+            events.push(Batched::Input(gpui::PlatformInput::MouseMove(
+                gpui::MouseMoveEvent {
+                    position: gpui::point(at.x + px(75.), at.y),
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                },
+            )));
+        }
+        shell.pointer_batch(events);
+        let selection = pair.state(shell, Which::Note).1;
+        shell.type_text("Q");
+        samples.push((selection, pair.state(shell, Which::Note).0));
+    }
+    assert!(samples[0].0.is_empty(), "the control is a click");
+    assert_eq!(
+        samples[1].0,
+        samples[0].0,
+        "a hover after the button came up changed the click into a selection; typed result starts {:?}",
+        &samples[1].1[..120]
+    );
+    assert_eq!(samples[0].1, samples[1].1);
+}
+
+/// Rule 1: a double press inside `12.50` in the open block selects what the library text area selects (`12`).
+fn a_double_press_in_a_price(shell: &mut Shell) {
+    let words = "Price 12.50 at the ford.";
+    let pair = show(shell, words);
+    let mut samples = Vec::new();
+    for which in [Which::Plain, Which::Note] {
+        pair.reset(shell, which, words, 0..0, false);
+        let (plain, note) = (pair.plain.clone(), pair.note.clone());
+        let at = shell.update(move |_, _, cx| {
+            let input = if which == Which::Note {
+                note.input(cx)
+            } else {
+                plain.input().clone()
+            };
+            let bounds = input.read(cx).range_to_bounds(&(7..7)).unwrap();
+            gpui::point(bounds.left(), bounds.center().y)
+        });
+        shell.click_at_count(at, 1);
+        shell.click_at_count(at, 2);
+        let selected = pair.state(shell, which).1;
+        shell.type_text("Q");
+        samples.push((selected, pair.state(shell, which).0));
+    }
+    assert_eq!(
+        samples[1], samples[0],
+        "double press inside the integer part of the price"
+    );
+}
+
+/// Item 3 of the review: in a note at rest (no text area has the keyboard), the keyboard leaving the frame while the editor is hidden ends the hold.
+fn a_blur_ends_a_hold_at_rest(shell: &mut Shell) {
+    let words = "At the ford.\n\nThe ferryman waits.";
+    let pair = show(shell, words);
+    let a = drawn(shell, "At the ford.").center();
+    let b = drawn(shell, "The ferryman waits.").center();
+    shell.hold_and_move(a, b);
+    let state = |shell: &mut Shell| {
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            (
+                note.model(cx, |m| (m.holding(), m.seat())),
+                note.focused(window, cx),
+            )
+        })
+    };
+    assert_eq!(state(shell), ((true, None), true));
+    let plain = pair.plain.clone();
+    let view = shell.update(move |root, window, cx| {
+        let view = root.pages.reader.preview.take().unwrap();
+        plain.focus(window, cx);
+        cx.notify();
+        view
+    });
+    shell.mouse(crate::gui::harness::MouseInput::Up, b, Default::default());
+    shell.update(move |root, _, cx| {
+        root.pages.reader.preview = Some(view);
+        cx.notify();
+    });
+    assert!(!state(shell).1, "focus left the note");
+    assert!(
+        !state(shell).0.0,
+        "the frame lost focus with a drag still held"
+    );
+    // A keystroke anywhere in the window while the editor is hidden (a bound key the note does
+    // not take, as Ctrl+J that closes the Notes panel): the hold ends, before the key acts.
+    let pair = show(shell, words);
+    shell.hold_and_move(a, b);
+    let holding = |shell: &mut Shell| {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.holding()))
+    };
+    assert!(holding(shell), "a hold in a note at rest");
+    let view = shell.update(move |root, _, cx| {
+        let view = root.pages.reader.preview.take().unwrap();
+        cx.notify();
+        view
+    });
+    shell.press("ctrl-j");
+    shell.mouse(crate::gui::harness::MouseInput::Up, b, Default::default());
+    shell.update(move |root, _, cx| {
+        root.pages.reader.preview = Some(view);
+        cx.notify();
+    });
+    shell.settle();
+    assert!(!holding(shell), "a keystroke in the window ended the hold");
+}
+
+/// Rule 1: a second press held and dragged keeps the first word whole, as in the library text area.
+fn a_held_double_press_keeps_its_word(shell: &mut Shell) {
+    let words = "Ash ferryman waits here.";
+    let pair = show(shell, words);
+    let mut samples = Vec::new();
+    for which in [Which::Plain, Which::Note] {
+        pair.reset(shell, which, words, 0..0, false);
+        let (plain, note) = (pair.plain.clone(), pair.note.clone());
+        let (start, end) = shell.update(move |_, _, cx| {
+            let input = if which == Which::Note {
+                note.input(cx)
+            } else {
+                plain.input().clone()
+            };
+            let at = |i| {
+                let bounds = input.read(cx).range_to_bounds(&(i..i)).unwrap();
+                gpui::point(bounds.left(), bounds.center().y)
+            };
+            (at(7), at(17))
+        });
+        shell.click_at_count(start, 1);
+        for part in [Burst::Down(start, 2), Burst::Move(end), Burst::Up(end, 2)] {
+            shell.pointer_batch(part.batched());
+        }
+        let selected = pair.state(shell, which).1;
+        shell.type_text("Q");
+        samples.push((selected, pair.state(shell, which).0));
+    }
+    assert_eq!(
+        samples[1], samples[0],
+        "the second press was held and dragged"
+    );
+}
+
+/// Rule 1: a drag to the right of a soft-wrapped row of the open block ends at the byte the library text area gives (the next row’s first byte).
+fn a_drag_right_of_a_wrapped_row(shell: &mut Shell) {
+    let words = "The ferryman waits at the ford. ".repeat(8);
+    let pair = show(shell, &words);
+    pair.match_plain_wrap(shell);
+    let mut samples = Vec::new();
+    for which in [Which::Plain, Which::Note] {
+        pair.reset(shell, which, &words, 0..0, false);
+        let (plain, note) = (pair.plain.clone(), pair.note.clone());
+        let (from, to) = shell.update(move |_, _, cx| {
+            let input = if which == Which::Note {
+                note.input(cx)
+            } else {
+                plain.input()
+            };
+            let input = input.read(cx);
+            let first = input.range_to_bounds(&(3..3)).unwrap();
+            let frame = input.input_bounds();
+            let pos = gpui::point(frame.right() - px(0.5), first.center().y);
+            (gpui::point(first.left(), first.center().y), pos)
+        });
+        shell.hold_and_move(from, to);
+        shell.mouse(crate::gui::harness::MouseInput::Up, to, Default::default());
+        let selected = pair.state(shell, which).1;
+        shell.type_text("Q");
+        samples.push((selected, pair.state(shell, which).0));
+    }
+    assert_eq!(
+        samples[1], samples[0],
+        "replacing the first wrapped line from the same character"
+    );
+}
+
+/// Ruling (a stated limit): a paint during a hold visits every hit of the rows built; a table is one row of the document and is built whole, so a hold that touches a table of 2,000 rows visits about 2,000 hits a paint, and a short table a few.
+fn a_hold_over_a_long_table(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let mut counts = Vec::new();
+    for rows in [20, 2000] {
+        let words = format!(
+            "At the ford.\n\n| Item | Count |\n|---|---|\n{}\nThe end.",
+            "| Long rope and the other gear of the ferry | 14 |\n".repeat(rows)
+        );
+        let pair = show(shell, &words);
+        let from = drawn(shell, "At the ford.").center();
+        let to = drawn(shell, "Long rope").center();
+        shell.mouse(Down, from, Default::default());
+        shell.mouse(Move, to, Default::default());
+        let note = pair.note.clone();
+        assert!(shell.update(move |_, _, cx| note.model(cx, |m| m.holding())));
+        let count = || super::TINT_VISITS.with(Cell::get);
+        let before = count();
+        shell.frame_cost(2);
+        let two = count() - before;
+        let before = count();
+        shell.frame_cost(1);
+        let one = count() - before;
+        counts.push(two - one);
+        shell.mouse(Up, to, Default::default());
+        let before = count();
+        shell.frame_cost(2);
+        assert_eq!(count(), before, "release ended the tint");
+    }
+    // The limit as it is: a short table is a few visits a paint; one of 2,000 rows is one visit
+    // for each of its rows (it is built whole), and no more.
+    assert!(
+        counts[0] < 100 && (2000..2100).contains(&counts[1]),
+        "a still paint during a hold visits each hit of the rows built once: {counts:?}"
+    );
+}
+
+/// Each key during a hold from the open block ends the hold, and the release after it changes nothing.
+fn each_key_ends_an_open_hold(shell: &mut Shell) {
+    let words = "At the ford.\n\nThe ferryman waits.";
+    let pair = show(shell, words);
+    for key in [
+        "Q",
+        "left",
+        "shift-right",
+        "ctrl-a",
+        "ctrl-c",
+        "ctrl-x",
+        "ctrl-v",
+        "ctrl-z",
+        "escape",
+        "tab",
+        "enter",
+        "ctrl-b",
+    ] {
+        pair.reset(shell, Which::Note, words, 3..3, false);
+        let note = pair.note.clone();
+        let from = shell.update(move |_, _, cx| {
+            let b = note.bounds_at(3, cx).unwrap();
+            gpui::point(b.left(), b.center().y)
+        });
+        let to = drawn(shell, "The ferryman").center();
+        shell.hold_and_move(from, to);
+        let note = pair.note.clone();
+        let held = |shell: &mut Shell| {
+            let note = note.clone();
+            shell.update(move |_, _, cx| note.model(cx, |m| m.holding()))
+        };
+        assert!(held(shell), "{key} setup");
+        if key == "Q" {
+            shell.type_text("Q");
+        } else {
+            shell.press(key);
+        }
+        assert!(!held(shell), "{key} did not end the held range");
+        let after = pair.state(shell, Which::Note);
+        shell.mouse(crate::gui::harness::MouseInput::Up, to, Default::default());
+        assert_eq!(pair.state(shell, Which::Note), after, "release after {key}");
+    }
+}
+
+/// A hold over a long note tints only the rows built on a still paint, and nothing after the release.
+fn a_long_range_tints_only_built_rows(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let words = format!(
+        "Start here.\n\n{}The ferryman waits at the final gate.",
+        "Lanterns mark the path to the river.\n\n".repeat(2800)
+    );
+    let pair = show(shell, &words);
+    pair.reset(shell, Which::Note, &words, 0..0, false);
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| {
+        let scroll = note.scroll(cx);
+        scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y));
+        window.refresh();
+    });
+    let last = drawn(shell, "The ferryman waits at the final gate.");
+    let from = gpui::point(last.left() + px(8.), last.center().y);
+    let to = gpui::point(last.right() - px(12.), last.center().y);
+    shell.mouse(Down, from, gpui::Modifiers::shift());
+    shell.mouse(Move, to, gpui::Modifiers::shift());
+    let before = pair.state(shell, Which::Note).1;
+    assert!(before.start == 0 && before.end >= 100_000, "{before:?}");
+    let measure = |shell: &mut Shell| {
+        let count = || super::TINT_VISITS.with(Cell::get);
+        let before = count();
+        shell.frame_cost(2);
+        let two = count() - before;
+        let before = count();
+        shell.frame_cost(1);
+        two - (count() - before)
+    };
+    let held = measure(shell);
+    assert!(held > 0 && held < 300, "{held} hits per still frame");
+    shell.mouse(Up, to, gpui::Modifiers::shift());
+    assert_eq!(pair.state(shell, Which::Note).1, before);
+    assert_eq!(measure(shell), 0);
+    eprintln!(
+        "{} selected bytes; {held} tint hit visits per still frame, 0 after release",
+        before.len()
+    );
+}
+
+/// During a hold the text area shows exactly the clip of the selection, also after its caret blinks and it is notified.
+fn the_clip_survives_a_blink(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let words = "First paragraph.\n\nMiddle seat\ncontinues here.\n\nLast paragraph.";
+    let pair = show(shell, words);
+    let middle = words.find("Middle").unwrap();
+    let last = words.find("Last").unwrap();
+    for (from, to) in [
+        (5, 1),
+        (last + 1, last + 8),
+        (last + 8, 1),
+        (middle + 3, 3),
+        (middle + 4, middle + 11),
+    ] {
+        pair.reset(shell, Which::Note, words, middle..middle, false);
+        let note = pair.note.clone();
+        let (a, b) = shell.update(move |_, _, cx| {
+            let stops = note.drawn_stops(cx);
+            let at = |i| {
+                let (_, x, top, _) = stops.iter().find(|s| s.0 == i).unwrap();
+                gpui::point(*x + px(0.1), *top + Type::Prose.line() / 2.)
+            };
+            (at(from), at(to))
+        });
+        shell.mouse(Down, a, Default::default());
+        shell.mouse(Move, b, Default::default());
+        let before = pair.state(shell, Which::Note);
+        let note = pair.note.clone();
+        let clip = |shell: &mut Shell| {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let field = note.input(cx);
+                let wanted = note.model(cx, |m| (m.holding(), m.view().unwrap().selection));
+                let shown = field.read(cx).selected_range();
+                assert!(wanted.0);
+                assert_eq!(shown, wanted.1.range());
+                assert_eq!(field.read(cx).is_selection_reversed(), wanted.1.reversed());
+                field.update(cx, |_, cx| cx.notify());
+            });
+        };
+        clip(shell);
+        shell.wait(std::time::Duration::from_millis(1600));
+        clip(shell);
+        assert_eq!(pair.state(shell, Which::Note), before);
+        shell.mouse(Up, b, Default::default());
+        assert_eq!(pair.state(shell, Which::Note), before);
+    }
+}
+
+/// D1, D3 and D7 on the markup fixture, in both forms: drags across every kind of block and
+/// outside the text, and bursts (a press, its moves and its release quicker than a frame), each
+/// step agreeing with the plain editor (`walk_drag_seeds`).
+#[test]
+fn drags_and_bursts_across_blocks_agree_with_the_plain_editor() {
+    let mut shell = Shell::new("gpui-note-editor-walk-markup", Seed::Campaign);
+    walk_drag_seeds(&mut shell, &forms(), WALK_DRAG_SEEDS);
+}
+
+/// Rule 1 of the pointer on each kind of English text the hit test must equal (letters with
+/// accents of their own, ligatures, a tab, blank lines and rows, a text's ends, an empty block,
+/// a word past the word rule, a task's source): a click, a double and a triple press, a Shift
+/// click and a drag of each, from beside a byte's caret place, give what the library text area
+/// gives; and a click at each pixel across a ligature word does.
+#[test]
+fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
+    let mut shell = Shell::new("gpui-note-editor-letters", Seed::Campaign);
+    let pair = show(&mut shell, "Ready.");
+    pair.match_plain_wrap(&mut shell);
+    for (words, a) in [
+        ("The official office sells fish.", 4),
+        ("Élan déjà à côté.", 0),
+    ] {
+        for dx in 0..36 {
+            let [note, plain] = click_right_of(&pair, &mut shell, words, a, dx as f32);
+            assert_eq!(note, plain, "{words:?}: a click {dx} px right of byte {a}");
+        }
+    }
+    let mut bad = Vec::new();
+    let mut total = 0;
+    let cases = [
+        ("multi", "Élan déjà à côté.".to_owned(), vec![0, 2, 6, 10]),
+        (
+            "ligature",
+            "The official office sells fish.".to_owned(),
+            vec![4, 5, 6, 7, 14, 15, 16, 27],
+        ),
+        ("tab", "Pay\tthe toll.".to_owned(), vec![2, 3, 4, 5]),
+        (
+            "blank-line",
+            "```\nA\n   \n\nB\n```".to_owned(),
+            vec![6, 7, 9, 10],
+        ),
+        ("ends", "First and last.".to_owned(), vec![0, 14, 15]),
+        ("empty", String::new(), vec![0]),
+        (
+            "wrap-blank",
+            "Ferry road with blanks   ".repeat(4),
+            vec![24, 30, 52, 56, 75],
+        ),
+        ("long-word", "a".repeat(275), vec![1, 126, 128, 137]),
+        (
+            "task-source",
+            "- [ ] Pay the ferryman.".to_owned(),
+            vec![2, 3, 4],
+        ),
+    ];
+    for (name, words, bytes) in cases {
+        for a in bytes {
+            assert!(words.is_char_boundary(a), "{name} at {a}");
+            for kind in 0..9 {
+                let mut samples = Vec::new();
+                for which in [Which::Note, Which::Plain] {
+                    pair.reset(&mut shell, which, &words, a..a, false);
+                    let (note, plain) = (pair.note.clone(), pair.plain.clone());
+                    let (start, end, width) = shell.update(move |_, _, cx| {
+                        let input = if which == Which::Note {
+                            note.input(cx)
+                        } else {
+                            plain.input()
+                        };
+                        let input = input.read(cx);
+                        let caret = input.range_to_bounds(&(a..a)).unwrap();
+                        let frame = input.input_bounds();
+                        let p = gpui::point(caret.left() + px(1.0), caret.center().y);
+                        let x = match kind {
+                            4 => p.x + px(1.),
+                            5 => frame.left() + px(0.25),
+                            6 => frame.right() - px(0.25),
+                            _ => (p.x + px(18.)).min(frame.right() - px(0.25)),
+                        };
+                        (p, gpui::point(x, p.y), frame.size.width)
+                    });
+                    let count = match kind {
+                        1 | 7 => 2,
+                        2 | 8 => 3,
+                        _ => 1,
+                    };
+                    if kind == 3 {
+                        shell.click_at_with(
+                            start,
+                            gpui::Modifiers {
+                                shift: true,
+                                ..Default::default()
+                            },
+                        );
+                    } else if kind <= 2 {
+                        for n in 1..=count {
+                            shell.click_at_count(start, n);
+                        }
+                    } else {
+                        for n in 1..count {
+                            shell.click_at_count(start, n);
+                        }
+                        for part in [
+                            Burst::Down(start, count),
+                            Burst::Move(end),
+                            Burst::Up(end, count),
+                        ] {
+                            shell.pointer_batch(part.batched());
+                        }
+                    }
+                    let (_, r, rev) = pair.state(&mut shell, which);
+                    shell.type_text("Q");
+                    samples.push((r, rev, pair.state(&mut shell, which).0, width));
+                }
+                total += 1;
+                if samples[0] != samples[1] {
+                    bad.push(format!(
+                        "{name} byte {a} kind {kind}: note {:?}, native {:?}",
+                        samples[0], samples[1]
+                    ));
+                }
+            }
+        }
+    }
+    eprintln!("{} mismatches in {total} gestures", bad.len());
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn an_editor_at_rest_watches_no_key() {
+    use gpui::EntityInputHandler as _;
+    let mut shell = Shell::new("gpui-review-observer", Seed::Campaign);
+    let words = "The gate.\n\nAt the ford.";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Plain, words, 0..0, false);
+    // All callbacks for one physical key, including the app's other note editors.
+    let count = |shell: &mut Shell| {
+        super::moves::KEYSTROKES.with(|n| n.set(0));
+        shell.type_text("k");
+        super::moves::KEYSTROKES.with(Cell::get)
+    };
+    let initial = count(&mut shell);
+    let kept = shell.update(|_, window, cx| {
+        (0..30)
+            .map(|_| NoteHandle::new("", window, cx))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(initial, 0, "an editor at rest watches no key");
+    assert_eq!(
+        count(&mut shell),
+        initial,
+        "thirty editors at rest watch no key"
+    );
+    drop(kept);
+    shell.settle();
+    assert_eq!(count(&mut shell), initial);
+    assert_eq!(
+        pair.state(&mut shell, Which::Plain).0,
+        format!("kkk{words}")
+    );
+    assert_eq!(pair.state(&mut shell, Which::Note).0, words);
+    // Compose in the foreign editor, then send a bound key while the marked text is open.
+    let input = pair.plain.input();
+    shell.update(move |_, window, cx| {
+        input.update(cx, |i, cx| {
+            i.replace_and_mark_text_in_range(None, "é", None, window, cx)
+        })
+    });
+    shell.press("right");
+    let input = pair.plain.input();
+    shell.update(move |_, window, cx| {
+        input.update(cx, |i, cx| i.replace_text_in_range(None, "東", window, cx))
+    });
+    assert!(pair.state(&mut shell, Which::Plain).0.contains('東'));
+    assert_eq!(pair.state(&mut shell, Which::Note).0, words);
+}
+
+#[test]
+fn a_hover_after_a_press_lost_while_hidden_opens_nothing() {
+    use crate::gui::harness::{
+        Batched,
+        MouseInput::{Down, Up},
+    };
+    let mut shell = Shell::new("gpui-review-hidden-press", Seed::Campaign);
+    let words = "At the ford.\n\nThe ferryman waits.";
+    let pair = show(&mut shell, words);
+    let at = drawn(&mut shell, "The ferryman waits.").center();
+    shell.mouse(Down, at, Default::default());
+    let plain = pair.plain.clone();
+    let view = shell.update(move |root, window, cx| {
+        let view = root.pages.reader.preview.take().unwrap();
+        plain.focus(window, cx);
+        cx.notify();
+        view
+    });
+    shell.mouse(Up, at, Default::default());
+    shell.update(move |root, _, cx| {
+        root.pages.reader.preview = Some(view);
+        cx.notify();
+    });
+    shell.pointer_batch(vec![Batched::Input(gpui::PlatformInput::MouseMove(
+        gpui::MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Default::default(),
+        },
+    ))]);
+    let note = pair.note.clone();
+    let state =
+        shell.update(move |_, window, cx| (note.model(cx, |m| m.seat()), note.focused(window, cx)));
+    assert_eq!(
+        state,
+        (None, false),
+        "a passive hover after the lost press cannot open or focus a block"
+    );
+}
+
+/// A press in a page's host around its note editor (`frame`: the host's text bounds) left,
+/// right, above or below the rows, and one on the host's scroll bar, keeps the caret, each from
+/// the caret at the window's start; the selection and the scroll are put back after each.
+/// `own`: the edges where that point is the note's own, as on `main` (the room below the last
+/// block puts the caret at the note's end; the open block's text area takes a press in it).
+pub(crate) fn a_press_in_the_hosts_padding_keeps_the_caret(
+    shell: &mut Shell,
+    note: &NoteHandle,
+    frame: gpui::Bounds<gpui::Pixels>,
+    host: &str,
+    own: &[&str],
+) {
+    let mut moved = Vec::new();
+    for name in ["left", "right", "above", "below", "bar"]
+        .into_iter()
+        .filter(|name| !own.contains(name))
+    {
+        let h = note.clone();
+        let (kept, offset, first) = shell
+            .update(move |_, _, cx| (h.read(cx).selection, h.scroll(cx).offset(), h.window(cx)));
+        let h = note.clone();
+        shell.update(move |_, window, cx| {
+            h.set_caret(first, window, cx);
+            h.focus(window, cx);
+        });
+        let h = note.clone();
+        let (row, column) =
+            shell.update(move |_, _, cx| (h.bounds_at(first, cx).unwrap(), h.scroll(cx).bounds()));
+        let y = row.center().y;
+        let at = match name {
+            "left" => gpui::point(frame.left() + px(0.75), y),
+            "right" => gpui::point(frame.right() - px(0.75), y),
+            "above" => gpui::point(row.left() + px(2.), frame.top() + px(0.25)),
+            "below" => gpui::point(row.left() + px(2.), frame.bottom() - px(0.25)),
+            _ => gpui::point(column.right() - px(1.), column.center().y),
+        };
+        shell.click_at(at);
+        let h = note.clone();
+        let after = shell.update(move |_, _, cx| h.read(cx).selection);
+        if after != (first..first) {
+            moved.push(format!(
+                "{name}: {at:?} in {frame:?} gave {after:?}, not {first}"
+            ));
+        }
+        let h = note.clone();
+        shell.update(move |_, window, cx| {
+            h.select(kept, window, cx);
+            h.scroll(cx).set_offset(offset);
+            window.refresh();
+        });
+    }
+    assert!(
+        moved.is_empty(),
+        "{host}: a press around the rows keeps the caret:\n{}",
+        moved.join("\n")
+    );
+}
+
+/// A click `dx` px right of byte `a`'s caret place in each editor, holding `words` with the
+/// keyboard: the selection each gave, the note's first.
+fn click_right_of(
+    pair: &Pair,
+    shell: &mut Shell,
+    words: &str,
+    a: usize,
+    dx: f32,
+) -> [Range<usize>; 2] {
+    [Which::Note, Which::Plain].map(|which| {
+        pair.reset(shell, which, words, 0..0, false);
+        let (note, plain) = (pair.note.clone(), pair.plain.clone());
+        let point = shell.update(move |_, _, cx| {
+            let input = match which {
+                Which::Note => note.input(cx),
+                Which::Plain => plain.input(),
+            };
+            let caret = input
+                .read(cx)
+                .range_to_bounds(&(a..a))
+                .expect("a caret place");
+            gpui::point(caret.left() + px(dx), caret.center().y)
+        });
+        shell.click_at(point);
+        pair.state(shell, which).1
+    })
+}
+
+/// The stated limits of the open block's hit test (`source_hit`), each held here so that a
+/// change to them shows. Text of the second tier (`AGENTS.md`): a joined emoji and a letter
+/// with a combining accent never take the caret inside them, and a click lands within one
+/// grapheme of the library's answer; in right-to-left letters the note lands on a letter's
+/// boundary in the word, not always the library's. At the exact middle between two glyph
+/// edges, the library decides by bits finer than the window's pixel grid: the note gives one
+/// of the two sides.
+#[test]
+fn the_limits_of_the_open_block_hit_test() {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let mut shell = Shell::new("gpui-note-editor-hit-limits", Seed::Campaign);
+    let pair = show(&mut shell, "Ready.");
+    pair.match_plain_wrap(&mut shell);
+    let boundaries = |words: &str| -> Vec<usize> {
+        words
+            .grapheme_indices(true)
+            .map(|(at, _)| at)
+            .chain([words.len()])
+            .collect()
+    };
+    // A conjunct of an Indic script is one grapheme of several glyphs: there the glyph under
+    // the pointer can start inside the grapheme.
+    for (words, a) in [
+        ("At 👩\u{200d}🚀 camp.", 3),
+        ("A e\u{301}lan ends.", 2),
+        ("A नमस्ते end.", 2),
+    ] {
+        let kept = boundaries(words);
+        // How many boundaries are at or before a byte: one grapheme apart is one step.
+        let step = |at: usize| kept.iter().filter(|kept| **kept <= at).count();
+        for dx in 0..60 {
+            let [note, plain] = click_right_of(&pair, &mut shell, words, a, dx as f32);
+            assert!(
+                kept.contains(&note.start),
+                "{words:?} +{dx}px: the note's caret {note:?} is on a grapheme boundary"
+            );
+            assert!(
+                step(note.start).abs_diff(step(plain.start)) <= 1,
+                "{words:?} +{dx}px: the note's caret {note:?} is within one grapheme of the library's {plain:?}"
+            );
+        }
+    }
+    let words = "A אבגד end.";
+    let kept = boundaries(words);
+    let mut differ = 0;
+    for dx in 0..36 {
+        let [note, plain] = click_right_of(&pair, &mut shell, words, 2, dx as f32);
+        assert!(kept.contains(&note.start), "{words:?} +{dx}px: {note:?}");
+        if (2..=10).contains(&plain.start) {
+            assert!(
+                (2..=10).contains(&note.start),
+                "{words:?} +{dx}px: the note's caret {note:?} is in the word, as the library's {plain:?}"
+            );
+        }
+        differ += usize::from(note != plain);
+    }
+    assert!(
+        differ > 0,
+        "right-to-left letters: the stated difference is gone; say so in docs/design-system.md"
+    );
+    // Right of a soft-wrapped row: the text area's byte (the next row's first), and the note
+    // draws its caret at that row's start, where the text area draws its own at the end of the
+    // row the pointer was on (no public setter takes the caret's side).
+    let words = "The ferryman waits at the ford. ".repeat(8);
+    let [note_at, plain_at] = {
+        let (note, plain) = (pair.note.clone(), pair.plain.clone());
+        [Which::Note, Which::Plain].map(|which| {
+            pair.reset(&mut shell, which, &words, 0..0, false);
+            let (note, plain) = (note.clone(), plain.clone());
+            let point = shell.update(move |_, _, cx| {
+                let input = match which {
+                    Which::Note => note.input(cx),
+                    Which::Plain => plain.input(),
+                };
+                let input = input.read(cx);
+                let first = input.range_to_bounds(&(3..3)).unwrap();
+                gpui::point(input.input_bounds().right() - px(0.5), first.center().y)
+            });
+            shell.click_at(point);
+            pair.state(&mut shell, which).1
+        })
+    };
+    assert_eq!(
+        note_at, plain_at,
+        "right of a wrapped row: the text area's byte"
+    );
+    let note = pair.note.clone();
+    let (caret, row_start) = shell.update(move |_, _, cx| {
+        let input = note.input(cx);
+        let start = input.read(cx).range_to_bounds(&(0..0)).unwrap();
+        (note.drawn_caret(cx).expect("the drawn caret"), start)
+    });
+    assert!(
+        caret.top() > row_start.top() && caret.left() <= row_start.left() + px(1.0),
+        "the note draws the caret at the next row's start: {caret:?}"
+    );
+    // Exactly on the left edge of a row's last glyph: the glyph's byte or the row's end.
+    let words = "Pay the fish.";
+    let last = words.len() - 1;
+    let note = pair.note.clone();
+    pair.reset(&mut shell, Which::Note, words, 0..0, false);
+    let point = shell.update(move |_, _, cx| {
+        let caret = note
+            .input(cx)
+            .read(cx)
+            .range_to_bounds(&(last..last))
+            .unwrap();
+        gpui::point(caret.left(), caret.center().y)
+    });
+    shell.click_at(point);
+    let selected = pair.state(&mut shell, Which::Note).1;
+    assert!(
+        selected == (last..last) || selected == (words.len()..words.len()),
+        "on the last glyph's edge: {selected:?}"
+    );
+    // The exact middle between a glyph's left edge and the next glyph's.
+    let words = "The official office sells fish.";
+    for a in (0..words.len() - 1).filter(|at| words.is_char_boundary(*at)) {
+        let after = a + words[a..].chars().next().map_or(1, char::len_utf8);
+        let note = pair.note.clone();
+        pair.reset(&mut shell, Which::Note, words, 0..0, false);
+        let (point, sides) = shell.update(move |_, _, cx| {
+            let input = note.input(cx);
+            let input = input.read(cx);
+            let place = |at: usize| input.range_to_bounds(&(at..at)).map(|caret| caret.left());
+            let (left, right) = (place(a).unwrap(), place(after).unwrap());
+            let row = input.range_to_bounds(&(a..a)).unwrap().center().y;
+            // The next glyph's byte: the last byte whose caret place is the next glyph's.
+            let next = (after..words.len())
+                .rfind(|at| words.is_char_boundary(*at) && place(*at) == Some(right))
+                .unwrap_or(after);
+            (gpui::point(left + (right - left) / 2.0, row), [a, next])
+        });
+        shell.click_at(point);
+        let selected = pair.state(&mut shell, Which::Note).1;
+        assert!(
+            sides.iter().any(|side| (*side..*side) == selected),
+            "{words:?}: the middle of byte {a}'s glyph gives one of {sides:?}, not {selected:?}"
+        );
+    }
+}
+
+/// A press in the frame of a note at rest, beside its rows (left, right, above): the note
+/// takes the keyboard and opens at its start, as focus opens it; below the last block (the
+/// room there), the caret goes to the note's end.
+#[test]
+fn a_press_beside_a_note_at_rest() {
+    let words = "At the ford.\n\nThe ferryman waits.";
+    for name in ["left", "right", "above", "below"] {
+        let mut shell = Shell::new("gpui-review-rest-edges", Seed::Campaign);
+        let pair = show(&mut shell, words);
+        let frame = shell.bounds("Note editor").unwrap();
+        let first = drawn(&mut shell, "At the ford.");
+        let last = drawn(&mut shell, "The ferryman waits.");
+        let at = match name {
+            "left" => gpui::point(frame.left() + px(0.75), last.center().y),
+            "right" => gpui::point(frame.right() - px(0.75), last.center().y),
+            "above" => gpui::point(first.left() + px(2.), frame.top() + px(0.25)),
+            _ => gpui::point(last.left() + px(2.), last.bottom() + px(8.)),
+        };
+        shell.click_at(at);
+        let note = pair.note.clone();
+        let (selected, focused) =
+            shell.update(move |_, window, cx| (note.read(cx).selection, note.focused(window, cx)));
+        let caret = if name == "below" { words.len() } else { 0 };
+        assert_eq!(
+            (pair.state(&mut shell, Which::Note).0, selected, focused),
+            (words.to_owned(), caret..caret, true),
+            "a press {name} of a note at rest"
+        );
+    }
+}
+
+#[test]
+fn a_key_during_a_press_on_a_control_changes_no_word() {
+    use crate::gui::harness::MouseInput::{Down, Up};
+    let mut shell = Shell::new("gpui-frozen-box-key", Seed::Campaign);
+    let pair = show(&mut shell, DRAG_NOTE);
+    let mut failed = Vec::new();
+    for key in ["escape", "ctrl-c", "ctrl-home", "ctrl-j", "right"] {
+        let end = DRAG_NOTE.len();
+        pair.reset(&mut shell, Which::Note, DRAG_NOTE, end..end, false);
+        let at = shell.bounds("Open").unwrap().center();
+        shell.mouse(Down, at, Default::default());
+        shell.press(key);
+        shell.mouse(Up, at, Default::default());
+        let words = pair.state(&mut shell, Which::Note).0;
+        if words != DRAG_NOTE {
+            failed.push((key, words));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn a_hover_after_a_press_lost_to_another_field_keeps_its_keys() {
+    use crate::gui::harness::MouseInput::{Down, Up};
+    let mut shell = Shell::new("gpui-frozen-return-from-field", Seed::Campaign);
+    let words = "At the ford.\n\nThe ferryman waits.";
+    let pair = show(&mut shell, words);
+    let spot = drawn(&mut shell, "The ferryman waits.").center();
+    shell.mouse(Down, spot, Default::default());
+    // Hide just the note. Keep the other text field on screen and focus it.
+    let p = pair.plain.clone();
+    let pw = pair.plain_words.clone();
+    let original = shell.update(move |root, _, cx| {
+        let original = root.pages.reader.preview.take().unwrap();
+        root.pages.reader.preview = Some(Rc::new(move |_, _, _| {
+            let changed = pw.clone();
+            TextEditor::new("plain-editor", pw.borrow().clone())
+                .handle(&p)
+                .name("Plain editor")
+                .markdown_source()
+                .fill()
+                .on_change(move |s, _, _| *changed.borrow_mut() = s.to_owned())
+                .into_any_element()
+        }));
+        cx.notify();
+        original
+    });
+    let p = pair.plain.clone();
+    shell.update(move |_, window, cx| {
+        p.focus(window, cx);
+        p.set_caret(0, cx);
+    });
+    shell.mouse(Up, spot, Default::default());
+    let p = pair.plain.clone();
+    assert!(shell.update(move |_, window, cx| p.focused(window, cx)));
+    shell.update(move |root, _, cx| {
+        root.pages.reader.preview = Some(original);
+        cx.notify();
+    });
+    let p = pair.plain.clone();
+    assert!(shell.update(move |_, window, cx| p.focused(window, cx)));
+    // The mouse returned after release. No button is down.
+    shell.update(move |_, window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: spot,
+                pressed_button: None,
+                modifiers: Default::default(),
+            }),
+            cx,
+        );
+    });
+    shell.type_text("Q");
+    let n = pair.state(&mut shell, Which::Note);
+    let p = pair.state(&mut shell, Which::Plain);
+    assert_eq!(
+        (n.0, p.0),
+        (words.to_owned(), format!("Q{words}")),
+        "the focused field gets the letter after a hover"
+    );
+}
+
+#[test]
+fn a_double_press_in_a_long_word_takes_128_letters_on_each_side() {
+    let mut shell = Shell::new("gpui-review-word-cap", Seed::Campaign);
+    let words = "a".repeat(275);
+    let pair = show(&mut shell, &words);
+    pair.match_plain_wrap(&mut shell);
+    let mut selections = Vec::new();
+    for which in [Which::Note, Which::Plain] {
+        pair.reset(&mut shell, which, &words, 137..137, false);
+        let (n, p) = (pair.note.clone(), pair.plain.clone());
+        let at = shell.update(move |_, _, cx| {
+            let f = if which == Which::Note {
+                n.input(cx)
+            } else {
+                p.input()
+            };
+            let b = f.read(cx).range_to_bounds(&(137..137)).unwrap();
+            gpui::point(b.left(), b.center().y)
+        });
+        shell.click_at_count(at, 1);
+        shell.click_at_count(at, 2);
+        selections.push(pair.state(&mut shell, which).1);
+    }
+    assert_eq!(selections[1], 9..266);
+    assert_eq!(
+        selections[0], selections[1],
+        "128 characters on either side"
+    );
+}
+
+/// What the library text area's own left press did (gpui-base `on_mouse_down`, state.rs:2845),
+/// now that the editor takes the press: each part that a DM can see, as a case. Its right press
+/// is still the text area's own.
+#[test]
+fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let mut shell = Shell::new("gpui-note-editor-press-parts", Seed::Campaign);
+    let words = "The gate is open.";
+    let pair = show(&mut shell, words);
+    let note = pair.note.clone();
+    let place = |shell: &mut Shell, at: usize| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let caret = note.bounds_at(at, cx).expect("the open block");
+            gpui::point(caret.left() + px(1.0), caret.center().y)
+        })
+    };
+    // (state.rs:2892) The input method's Esc leaves an empty marked range: a press then still
+    // places the caret.
+    pair.reset(&mut shell, Which::Note, words, 17..17, false);
+    let composing = note.clone();
+    shell.update(move |_, window, cx| {
+        composing.compose("é", window, cx);
+        composing.compose("", window, cx);
+    });
+    let at = place(&mut shell, 4);
+    shell.click_at(at);
+    assert_eq!(
+        pair.state(&mut shell, Which::Note),
+        (words.to_owned(), 4..4, false),
+        "a press after the input method's Esc places the caret"
+    );
+    // (state.rs:2865) A press ends the typing group: elsewhere in the block, and at the caret's
+    // own place.
+    for (name, to) in [("elsewhere", 4), ("at the caret", words.len() + 2)] {
+        pair.reset(&mut shell, Which::Note, words, 17..17, false);
+        shell.type_text("ab");
+        let at = if to > words.len() {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let caret = note.bounds_at(to, cx).expect("the open block");
+                gpui::point(caret.left() + px(4.0), caret.center().y)
+            })
+        } else {
+            place(&mut shell, to)
+        };
+        shell.click_at(at);
+        shell.type_text("cd");
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).0,
+            format!("{words}ab"),
+            "a press {name} ends the typing group: Undo takes only the letters after it"
+        );
+    }
+    // (state.rs:2875) The window's own text selection does not start at the press.
+    pair.reset(&mut shell, Which::Note, words, 17..17, false);
+    let at = place(&mut shell, 4);
+    shell.mouse(Down, at, none);
+    assert!(
+        shell.update(|_, _, cx| gpui_component::GlobalState::is_text_selection_suppressed(cx)),
+        "a press in the open block keeps the window's text selection from starting"
+    );
+    shell.mouse(Up, at, none);
+    // (state.rs:2924, 2968) The right button is the text area's: a right press outside the
+    // selection moves the caret there, one inside keeps it, and the menu opens at the release.
+    for (name, at, kept) in [("outside", 13, 13..13), ("inside", 6, 4..8)] {
+        pair.reset(&mut shell, Which::Note, words, 4..8, false);
+        let point = place(&mut shell, at);
+        let menu = |shell: &mut Shell| {
+            let note = note.clone();
+            shell.update(move |_, _, cx| note.input(cx).read(cx).context_menu_offset())
+        };
+        let before = menu(&mut shell);
+        shell.pointer_batch(vec![pointer_event(
+            Down,
+            point,
+            none,
+            gpui::MouseButton::Right,
+        )]);
+        if before.is_none() {
+            assert!(menu(&mut shell).is_none(), "{name}: no menu at the press");
+        }
+        shell.pointer_batch(vec![pointer_event(
+            Up,
+            point,
+            none,
+            gpui::MouseButton::Right,
+        )]);
+        assert!(
+            menu(&mut shell).is_some(),
+            "{name}: the menu opens at the release"
+        );
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).1,
+            kept,
+            "a right press {name} the selection"
+        );
+        shell.press("escape");
+    }
+    // (state.rs:2972) A drag that comes back to its press: an empty selection, not reversed.
+    pair.reset(&mut shell, Which::Note, words, 17..17, false);
+    let (from, back) = (place(&mut shell, 8), place(&mut shell, 4));
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, back, none);
+    shell.mouse(Move, from, none);
+    shell.mouse(Up, from, none);
+    assert_eq!(
+        pair.state(&mut shell, Which::Note),
+        (words.to_owned(), 8..8, false),
+        "a drag back to its press leaves a caret, not reversed"
+    );
+}
+
+/// A double or triple press reads its word or line in the text its press is in: the open
+/// block's (as its text area holds it) or a drawn block's own source, never across a block's
+/// edge. Right of a paragraph's last character, a double press leaves the caret at the
+/// paragraph's end and the blank line stays; a triple press takes the paragraph's line.
+#[test]
+fn a_double_press_reads_its_word_in_its_own_block() {
+    let mut shell = Shell::with_size(
+        "gpui-note-editor-block-end",
+        Seed::Campaign,
+        gpui::size(px(1200.), px(1300.)),
+    );
+    let words = "Open gate.\n\nNext room.";
+    let pair = show(&mut shell, words);
+    // Open: the first paragraph. Drawn: the last one is open, the first is drawn.
+    for (place, open_at) in [("open", 2), ("drawn", 14)] {
+        for (count, wanted) in [(2, 10..10), (3, 0..10)] {
+            pair.reset(&mut shell, Which::Note, words, open_at..open_at, false);
+            let point = if place == "open" {
+                let note = pair.note.clone();
+                shell.update(move |_, _, cx| {
+                    let end = note.bounds_at(10, cx).expect("the open paragraph's end");
+                    gpui::point(end.left() + px(10.), end.center().y)
+                })
+            } else {
+                let note = pair.note.clone();
+                let end = shell
+                    .update(move |_, _, cx| note.drawn_point(10, cx))
+                    .expect("the drawn paragraph's end");
+                let row = drawn(&mut shell, "Open gate.");
+                gpui::point(end.x + px(3.), row.center().y)
+            };
+            for click in 1..=count {
+                shell.click_at_count(point, click);
+            }
+            let selected = pair.state(&mut shell, Which::Note).1;
+            assert_eq!(
+                selected, wanted,
+                "{place}: press {count} right of a paragraph's end stays in the paragraph"
+            );
+            shell.type_text("Q");
+            let typed = pair.state(&mut shell, Which::Note).0;
+            assert!(
+                typed.ends_with("\n\nNext room."),
+                "{place}: press {count}: the blank line after the paragraph stays: {typed:?}"
+            );
+        }
+    }
+}
+
+/// A second press is what the platform's click count says it is: a tremor of the pointer while
+/// the first press is held, or a move between the two presses inside the platform's allowance
+/// (gpui-pre-linux `DOUBLE_CLICK_DISTANCE`, 5 px), still makes a double press, in the note as in
+/// the plain editor.
+#[test]
+fn a_double_press_is_the_platforms_count() {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let mut shell = Shell::with_size(
+        "gpui-note-editor-click-count",
+        Seed::Campaign,
+        gpui::size(px(1200.), px(1300.)),
+    );
+    let words = "The ferryman waits.";
+    let pair = show(&mut shell, words);
+    pair.match_plain_wrap(&mut shell);
+    for (name, held, second) in [
+        ("still", 0., 0.),
+        ("a 1 px tremor while held", 1., 1.),
+        ("3 px between", 0., 3.),
+        ("4 px between", 0., 4.),
+        ("5 px between", 0., 5.),
+    ] {
+        let mut seen = Vec::new();
+        for which in [Which::Note, Which::Plain] {
+            pair.reset(&mut shell, which, words, 0..0, false);
+            let (note, plain) = (pair.note.clone(), pair.plain.clone());
+            let at = shell.update(move |_, _, cx| {
+                let input = match which {
+                    Which::Note => note.input(cx),
+                    Which::Plain => plain.input(),
+                };
+                let caret = input.read(cx).range_to_bounds(&(8..8)).unwrap();
+                gpui::point(caret.left() + px(0.5), caret.center().y)
+            });
+            let moved = |by: f32| gpui::point(at.x + px(by), at.y);
+            shell.mouse(Down, at, Default::default());
+            if held != 0. {
+                shell.mouse(Move, moved(held), Default::default());
+            }
+            shell.mouse(Up, moved(held), Default::default());
+            if second != held {
+                shell.pointer_batch(vec![crate::gui::harness::Batched::Input(
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: moved(second),
+                        pressed_button: None,
+                        modifiers: Default::default(),
+                    }),
+                )]);
+            }
+            shell.click_at_count(moved(second), 2);
+            let selected = pair.state(&mut shell, which);
+            shell.type_text("Q");
+            seen.push((selected, pair.state(&mut shell, which).0));
+        }
+        assert_eq!(
+            seen[0], seen[1],
+            "{name}: the note does what the plain editor does"
+        );
+        assert_eq!(
+            seen[0].0.1,
+            4..12,
+            "{name}: a double press selects the word"
+        );
+    }
 }

@@ -69,6 +69,9 @@ thread_local! {
     /// it through `PlacedReport::silent`).
     pub(crate) static STOP_ROWS: RefCell<HashMap<String, std::collections::HashSet<usize>>> =
         RefCell::new(HashMap::new());
+    /// The boxes each placed document painted to show a selection, in paint order (a test
+    /// reads and clears it).
+    pub(crate) static TINTED: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
     /// What the last placed document on this thread placed (a test reads it).
     pub(crate) static LAST_PLACED: RefCell<Option<PlacedReport>> = const { RefCell::new(None) };
     /// While set, each placed document also lays out every drawn row afresh, for a test of the
@@ -455,6 +458,9 @@ pub(super) struct Placement {
     /// The document's top, in window coordinates.
     pub top: Pixels,
     pub placed: Placed,
+    /// The rows are where the next frame puts them: the heights were complete for this width,
+    /// and no row built came out at another height (else the next frame places them again).
+    pub settled: bool,
 }
 
 impl Placement {
@@ -572,6 +578,8 @@ pub(super) struct PlacedRows {
     /// The measure key, with the width of the last layout (none before the first).
     pub key: MeasureKey,
     pub presses: Option<Rc<Presses>>,
+    /// The source bytes to show selected, and the source (`Markdown::selections`).
+    pub selection: Option<(Vec<Range<usize>>, gpui::SharedString)>,
     pub jump: Option<Jump>,
     /// The drawn rows that hold a Tab stop, and the row whose stop had the keyboard in the last
     /// frame.
@@ -585,6 +593,24 @@ pub(super) struct PlacedRows {
     /// The state context and the note the document is: each frame it reports to a heading
     /// request for its note whether its heights were complete (`markdown_view::painted`).
     pub request: Option<(crate::state_context::StateContext, Option<uuid::Uuid>)>,
+}
+
+/// A space's width in a font at a size, for a selected line break's cell (`source::tint`): a
+/// row with no words takes the prose type's, as the open block's text area draws its source.
+pub(super) fn space_width(
+    window: &Window,
+) -> impl Fn(Option<(gpui::FontId, Pixels)>) -> Pixels + use<> {
+    use crate::gui::theme::Type;
+    let text = window.text_system().clone();
+    let prose = {
+        let mut font = gpui::font(Type::Prose.family());
+        font.weight = Type::Prose.weight();
+        (text.resolve_font(&font), Type::Prose.size())
+    };
+    move |font| {
+        let (id, size) = font.unwrap_or(prose);
+        text.layout_width(id, size, ' ')
+    }
 }
 
 /// A row's element: in the flow (`None`: as wide as the document), or alone at `width`.
@@ -815,6 +841,7 @@ impl Element for PlacedRows {
                 layout,
                 top: bounds.top(),
                 placed,
+                settled: complete && !changed,
             });
         }
         elements
@@ -830,6 +857,19 @@ impl Element for PlacedRows {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // The selection behind the words, from the hits this frame's prepaint recorded.
+        if let (Some(presses), Some((ranges, source))) = (&self.presses, &self.selection) {
+            let color = crate::gui::theme::colors().selection;
+            let space = space_width(window);
+            for bounds in ranges
+                .iter()
+                .flat_map(|range| presses.tint(source, range, &space))
+            {
+                #[cfg(test)]
+                TINTED.with(|tinted| tinted.borrow_mut().push(bounds));
+                window.paint_quad(gpui::fill(bounds, color));
+            }
+        }
         for element in elements {
             element.paint(window, cx);
         }

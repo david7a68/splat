@@ -199,11 +199,15 @@ impl Seat {
         (self.start <= at && at <= self.end).then(|| SeatByte(at.0 - self.start.0))
     }
 
-    fn view(self, selection: Selection) -> Option<ViewSelection> {
-        Some(ViewSelection {
-            anchor: self.seat(selection.anchor)?,
-            head: self.seat(selection.head)?,
-        })
+    /// `selection` clipped to the seat, as the view holds it: each end outside the seat at the
+    /// seat's edge on its side. A selection inside the seat is itself; during a hold
+    /// (`Mode::Holding`) it is the hold's part in the seat.
+    fn clip(self, selection: Selection) -> ViewSelection {
+        let clip = |at: NoteByte| SeatByte(at.0.clamp(self.start.0, self.end.0) - self.start.0);
+        ViewSelection {
+            anchor: clip(selection.anchor),
+            head: clip(selection.head),
+        }
     }
 
     /// The note's selection at the seat's selection `view`.
@@ -531,6 +535,15 @@ pub enum Mode {
     AtRest,
     /// The seat is shown as source, the selection in it.
     Open { selection: Selection, seat: Seat },
+    /// The left button is held over a drag: the selection runs where the pointer took it, and
+    /// the seat stays the one the note had when the hold started (`None`: the note was at rest),
+    /// so no block opens or closes under the pointer. The view shows the selection's part in
+    /// the seat (`Seat::clip`); the Reader shows the rest (`NoteModel::drawn_selection`). Only
+    /// `ModeMove::Hold` keeps it: every other move ends it.
+    Holding {
+        selection: Selection,
+        seat: Option<Seat>,
+    },
 }
 
 /// A move of the mode (`Mode::next`).
@@ -545,6 +558,8 @@ enum ModeMove {
     Widen(Toward),
     /// The seat becomes the derived one.
     Settle,
+    /// Hold this selection: the seat stays as it is (`Mode::Holding`).
+    Hold(Selection),
 }
 
 impl Mode {
@@ -556,6 +571,29 @@ impl Mode {
             seat: derived(segments, selection),
         };
         match (self, to) {
+            (Mode::AtRest | Mode::Holding { seat: None, .. }, ModeMove::Hold(selection)) => {
+                Mode::Holding {
+                    selection,
+                    seat: None,
+                }
+            }
+            (
+                Mode::Open { seat, .. }
+                | Mode::Holding {
+                    seat: Some(seat), ..
+                },
+                ModeMove::Hold(selection),
+            ) => Mode::Holding {
+                selection,
+                seat: Some(seat),
+            },
+            // Every other move ends a hold: it acts on the note open at the hold's selection, in
+            // the seat it held (the derived one when it held none).
+            (Mode::Holding { selection, seat }, to) => Mode::Open {
+                selection,
+                seat: seat.unwrap_or_else(|| derived(segments, selection)),
+            }
+            .next(to, segments, window),
             (_, ModeMove::Open(selection)) => open(selection),
             (Mode::AtRest, _) => Mode::AtRest,
             (Mode::Open { .. }, ModeMove::Place(selection)) => open(selection),
@@ -654,6 +692,16 @@ pub struct Revision(u64);
 pub struct Stamped<T> {
     value: T,
     revision: Revision,
+}
+
+impl<T> Stamped<T> {
+    /// Another value kept for the same words.
+    pub fn map<U>(self, map: impl FnOnce(T) -> U) -> Stamped<U> {
+        Stamped {
+            value: map(self.value),
+            revision: self.revision,
+        }
+    }
 }
 
 /// The rule that finds where a view's part of the note starts, a byte of the words (the Notes
@@ -757,16 +805,62 @@ impl NoteModel {
     pub fn selection(&self) -> Option<Selection> {
         match self.mode {
             Mode::AtRest => None,
-            Mode::Open { selection, .. } => Some(selection),
+            Mode::Open { selection, .. } | Mode::Holding { selection, .. } => Some(selection),
         }
     }
 
-    /// The seat, once open.
+    /// The bytes a press at `at` reads a word or a line in, as a text area reads them in its own
+    /// text: the open seat's when `at` is in it (the text the text area holds), else the segment
+    /// a caret at `at` opens (a drawn block's own source, which the click opens). So a double
+    /// press at a block's end never takes the blank line after it.
+    pub fn press_text(&self, at: NoteByte) -> std::ops::Range<usize> {
+        match self.seat() {
+            Some(seat) if seat.start <= at && at <= seat.end => seat.range(),
+            Some(_) | None => self.segments[owner(&self.segments, at.0)].text.clone(),
+        }
+    }
+
+    /// The seat, once open; during a hold, the one it holds (`None`: the note was at rest).
     pub fn seat(&self) -> Option<Seat> {
         match self.mode {
-            Mode::AtRest => None,
-            Mode::Open { seat, .. } => Some(seat),
+            Mode::AtRest | Mode::Holding { seat: None, .. } => None,
+            Mode::Open { seat, .. }
+            | Mode::Holding {
+                seat: Some(seat), ..
+            } => Some(seat),
         }
+    }
+
+    /// Whether the left button holds a drag's selection (`Mode::Holding`).
+    pub fn holding(&self) -> bool {
+        match self.mode {
+            Mode::AtRest | Mode::Open { .. } => false,
+            Mode::Holding { .. } => true,
+        }
+    }
+
+    /// The selected bytes the Reader shows on its drawn rows: during a hold, the selection
+    /// less the seat (the text area shows that part); else none, as the selection is inside the
+    /// seat. At most two ranges, one each side of the seat.
+    pub fn drawn_selection(&self) -> Vec<Range<usize>> {
+        let (selection, seat) = match self.mode {
+            Mode::AtRest | Mode::Open { .. } => return Vec::new(),
+            Mode::Holding { selection, seat } => (selection.range(), seat),
+        };
+        let Some(seat) = seat else {
+            return vec![selection]
+                .into_iter()
+                .filter(|r| !r.is_empty())
+                .collect();
+        };
+        let seat = seat.range();
+        [
+            selection.start..selection.end.min(seat.start),
+            selection.start.max(seat.end)..selection.end,
+        ]
+        .into_iter()
+        .filter(|range| range.start < range.end)
+        .collect()
     }
 
     #[cfg(test)]
@@ -782,13 +876,19 @@ impl NoteModel {
     }
 
     /// What the view must show, once open.
+    /// During a hold, the seat it holds, the hold's part in it (`Seat::clip`).
     pub fn view(&self) -> Option<View<'_>> {
-        let Mode::Open { selection, seat } = self.mode else {
-            return None;
+        let (selection, seat) = match self.mode {
+            Mode::AtRest | Mode::Holding { seat: None, .. } => return None,
+            Mode::Open { selection, seat }
+            | Mode::Holding {
+                selection,
+                seat: Some(seat),
+            } => (selection, seat),
         };
         Some(View {
             text: &self.source[seat.range()],
-            selection: seat.view(selection).unwrap_or_default(),
+            selection: seat.clip(selection),
         })
     }
 
@@ -815,12 +915,9 @@ impl NoteModel {
         }
         self.managed = managed;
         self.resplit();
-        if let Mode::Open { selection, .. } = self.mode {
-            self.mode = Mode::Open {
-                selection,
-                seat: derived(&self.segments, selection),
-            };
-        }
+        // Open, the seat becomes the segments the selection touches (a hold ends); at rest
+        // nothing opens.
+        self.go(ModeMove::Settle);
     }
 
     pub fn revision(&self) -> Revision {
@@ -922,9 +1019,15 @@ impl NoteModel {
         let block = |at: usize| self.segments[owner(&self.segments, at)].text.start;
         let held = match self.mode {
             Mode::AtRest => part.start,
-            Mode::Open { selection, seat } => {
-                block(selection.range().start).min(block(seat.start.0))
-            }
+            Mode::Open { selection, seat }
+            | Mode::Holding {
+                selection,
+                seat: Some(seat),
+            } => block(selection.range().start).min(block(seat.start.0)),
+            Mode::Holding {
+                selection,
+                seat: None,
+            } => block(selection.range().start),
         };
         NoteByte(part.start.min(held))
     }
@@ -932,15 +1035,17 @@ impl NoteModel {
     /// The view reports its text and selection. When they equal what the model holds, nothing
     /// happens; a change of the text is an edit of the seat, which comes back for the draft to
     /// take (`Taken::Edited`); a change of the selection alone is a caret move. At rest there is
-    /// no view.
+    /// no view. During a hold, the view that holds the hold's part in the seat (`view`) is the
+    /// same; anything else it holds is a move or an edit, which ends the hold.
     pub fn take_view(&mut self, text: &str, selection: ViewSelection) -> Taken {
         let original = text;
-        let Mode::Open {
-            selection: before,
-            seat,
-        } = self.mode
-        else {
-            return Taken::Same;
+        let (before, seat, held) = match self.mode {
+            Mode::AtRest | Mode::Holding { seat: None, .. } => return Taken::Same,
+            Mode::Open { selection, seat } => (selection, seat, false),
+            Mode::Holding {
+                selection,
+                seat: Some(seat),
+            } => (selection, seat, true),
         };
         // A paste with line endings: the words the model takes have `\n` only, the selection
         // moved with them (the text area is given those words back, `sync`).
@@ -952,6 +1057,9 @@ impl NoteModel {
         };
         let text = text.as_ref();
         let old = &self.source[seat.range()];
+        if held && old == text && selection == seat.clip(before) {
+            return Taken::Same;
+        }
         if old == text {
             let now = self.clip(seat.selection(selection));
             if now == before {
@@ -1007,8 +1115,10 @@ impl NoteModel {
     /// Open at the window's start when at rest (the note took the keyboard); else nothing
     /// changes.
     pub fn open(&mut self) {
-        if self.mode == Mode::AtRest {
-            self.go(ModeMove::Open(self.caret(self.window().0)));
+        match self.mode {
+            Mode::AtRest => self.go(ModeMove::Open(self.caret(self.window().0))),
+            // A hold ends at the DM's next move (`settle`), before this.
+            Mode::Open { .. } | Mode::Holding { .. } => {}
         }
     }
 
@@ -1179,9 +1289,69 @@ impl NoteModel {
         }
     }
 
-    /// The seat becomes the derived one: the segments the selection touches.
+    /// The seat becomes the derived one: the segments the selection touches. A hold ends here,
+    /// its range taken as the selection (`end_hold`).
     pub fn settle(&mut self) {
-        self.go(ModeMove::Settle);
+        match self.mode {
+            Mode::AtRest | Mode::Open { .. } => self.go(ModeMove::Settle),
+            Mode::Holding { .. } => self.end_hold(None),
+        }
+    }
+
+    /// Hold the selection from `anchor` to `head` (clipped, `byte`): the seat stays as it is
+    /// (`Mode::Holding`), so no block opens or closes while the left button is held.
+    pub fn hold(&mut self, anchor: NoteByte, head: NoteByte) {
+        let selection = Selection {
+            anchor: self.byte(anchor.0),
+            head: self.byte(head.0),
+        };
+        self.go(ModeMove::Hold(selection));
+    }
+
+    /// The hold ends, its head at `head` (`None`: where it is): its range becomes the selection
+    /// in one move, and the seat derives from it. A range that reaches past the held seat was read
+    /// on drawn rows: it grows to take both marks of a pair or neither (`select_drawn`); one inside
+    /// the seat is the source's own selection, as the text area makes it. Nothing when no hold
+    /// goes on.
+    pub fn end_hold(&mut self, head: Option<NoteByte>) {
+        let Mode::Holding { selection, seat } = self.mode else {
+            return;
+        };
+        let head = head.map_or(selection.head, |head| self.byte(head.0));
+        let selection = self.select_drawn(selection.anchor, head, seat.map(Seat::range));
+        self.since = Since::Move;
+        self.go(ModeMove::Open(selection));
+    }
+
+    /// The selection a hold from byte `anchor` to byte `head` ends with (`end_hold`), clipped
+    /// (`byte`), when the seat it held was `seat` (`None`: the note was at rest).
+    pub fn drawn_range(&self, anchor: usize, head: usize, seat: Option<Range<usize>>) -> Selection {
+        self.select_drawn(self.byte(anchor), self.byte(head), seat)
+    }
+
+    /// The selection from `anchor` to `head` (`head` the caret); when its range reaches past
+    /// `seat`, grown so that it holds both marks of a pair or neither
+    /// (`markdown_keys::select_drawn`).
+    fn select_drawn(
+        &self,
+        anchor: NoteByte,
+        head: NoteByte,
+        seat: Option<Range<usize>>,
+    ) -> Selection {
+        let (anchor, head) = (anchor.0, head.0);
+        let range = anchor.min(head)..anchor.max(head);
+        if seat.is_some_and(|seat| seat.start <= range.start && range.end <= seat.end) {
+            return self.select(range, head < anchor);
+        }
+        // The managed blocks are drawn as one line each: an end inside one takes it whole.
+        let wholes: Vec<Range<usize>> = self
+            .segments
+            .iter()
+            .filter(|segment| segment.kind == BlockKind::Managed)
+            .map(|segment| segment.text.clone())
+            .collect();
+        let grown = markdown_keys::select_drawn(&self.source, range, &wholes);
+        self.select(grown, head < anchor)
     }
 }
 

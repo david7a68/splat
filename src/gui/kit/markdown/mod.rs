@@ -27,7 +27,7 @@ mod rows;
 pub(crate) use parse::PREPARES;
 pub(crate) use parse::heading_type;
 #[cfg(test)]
-pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED};
+pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, TINTED};
 mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES};
@@ -57,8 +57,9 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-type OnTaskPress = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-type OnPressSource = Rc<dyn Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App)>;
+/// A task box's `[` byte and whether it is drawn done.
+type OnTaskPress = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
+type OnPressSource = Rc<dyn Fn(Option<usize>, &gpui::MouseDownEvent, &mut Window, &mut App)>;
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
 
@@ -97,6 +98,8 @@ pub struct Markdown {
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
     hole: Option<Hole>,
+    /// The source bytes shown selected on the drawn rows (`selection`), none empty.
+    selection: Vec<Range<usize>>,
     /// Blocks whose source starts before this byte are not drawn (`start`).
     start: usize,
     written: bool,
@@ -120,13 +123,48 @@ fn in_hole(range: &Range<usize>, at: usize) -> bool {
 /// there would give it (`Markdown::source_probe`). The document fills it each time it is laid out
 /// with press handling; nothing more is done per frame than a press handler already costs.
 #[derive(Clone, Default)]
-pub struct SourceProbe(Rc<std::cell::RefCell<Option<Rc<source::Presses>>>>);
+pub struct SourceProbe(
+    Rc<std::cell::RefCell<Option<Rc<source::Presses>>>>,
+    /// The document's kept state, whose held control `let_go` lets go of.
+    Rc<std::cell::RefCell<Option<gpui::WeakEntity<Prepared>>>>,
+);
 
 impl SourceProbe {
-    /// The source byte at `position` in window coordinates, from the last layout.
+    /// The caller's press ended without its release (a load, the window stopped being the active
+    /// one, the keyboard left during a drag): the control held under it lets go, so the release
+    /// that may still come does nothing (`release`).
+    pub fn let_go(&self, cx: &mut App) {
+        let kept = self.1.borrow().as_ref().and_then(gpui::WeakEntity::upgrade);
+        if let Some(kept) = kept
+            && kept.read(cx).held.is_some()
+        {
+            kept.update(cx, |kept, _| kept.held = None);
+        }
+    }
+
+    /// The source byte at `position` in window coordinates, from the last layout, as a press
+    /// there gives it (a control under the point does not stop it). A point in a row the layout
+    /// did not build (one far from the view) gives `None`.
     pub fn at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
         let presses = self.0.borrow().clone()?;
-        presses.source_at_point(position, true).map(|at| at.0)
+        presses.source_at_point(position, false).map(|at| at.0)
+    }
+
+    /// Whether the last layout placed the rows where the next one will: their heights were
+    /// complete for its width and none of the rows it built came out at another height. A frame
+    /// that is not settled asks for the next one.
+    pub fn settled(&self) -> bool {
+        self.0
+            .borrow()
+            .as_ref()
+            .is_none_or(|presses| presses.settled())
+    }
+
+    /// The document's top and bottom in window coordinates, from the last layout: all its rows'
+    /// heights and the hole's, the rows it did not build too.
+    pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
+        let presses = self.0.borrow().clone()?;
+        presses.document_extent()
     }
 
     /// Where the caret at source byte `at` of drawn words is, from the last layout (window
@@ -143,6 +181,30 @@ impl SourceProbe {
         let presses = self.0.borrow().clone()?;
         let skip = source::SourceByte(skip.start)..source::SourceByte(skip.end);
         presses.row_beside(edge, down, skip).map(DrawnRow::from)
+    }
+
+    /// The boxes the last layout's paint gives `range` of `source` (the document's words)
+    /// selected (`Markdown::selection`): the paint's own function, for tests.
+    #[cfg(test)]
+    pub(crate) fn tint(
+        &self,
+        source: &str,
+        range: Range<usize>,
+        window: &Window,
+    ) -> Vec<gpui::Bounds<Pixels>> {
+        let Some(presses) = self.0.borrow().clone() else {
+            return Vec::new();
+        };
+        presses.tint(source, &range, &placed::space_width(window))
+    }
+
+    /// Every caret place of the drawn words in the last layout (`source::CaretRow`), for tests.
+    #[cfg(test)]
+    pub(crate) fn carets(&self) -> Vec<source::CaretRow> {
+        self.0
+            .borrow()
+            .as_ref()
+            .map_or_else(Vec::new, |presses| presses.carets())
     }
 
     /// Every row of the drawn document in the last layout, top to bottom.
@@ -183,9 +245,9 @@ impl std::convert::From<source::DrawnRow> for DrawnRow {
 enum BlockRows {
     /// The rows of its words' layout (`Presses::words`).
     Words,
-    /// One row per source line, at the line's start (`Presses::lines`).
-    SourceLines,
-    /// One row, at the block's source start.
+    /// One row per source line, at the line's start, drawn as the look says (`Presses::lines`).
+    SourceLines(source::Look),
+    /// One row with ink, at the block's source start.
     OneRow,
     /// One row per table row (`Presses::row`).
     TableRows,
@@ -196,7 +258,8 @@ enum BlockRows {
 fn block_rows(block: &Block) -> BlockRows {
     match block {
         Block::Gap(_) | Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) => BlockRows::None,
-        Block::Blank | Block::Hidden { .. } | Block::Rule => BlockRows::SourceLines,
+        Block::Blank | Block::Hidden { .. } => BlockRows::SourceLines(source::Look::Blank),
+        Block::Rule => BlockRows::SourceLines(source::Look::Whole),
         // A managed block is drawn as one line, however many lines its source has.
         Block::Figures(..) | Block::Managed(_) => BlockRows::OneRow,
         Block::Paragraph(_) => BlockRows::Words,
@@ -228,6 +291,7 @@ impl Markdown {
             on_press_source: None,
             on_task_press: None,
             hole: None,
+            selection: Vec::new(),
             start: 0,
             written: false,
             managed: None,
@@ -306,11 +370,13 @@ impl Markdown {
         self
     }
 
-    /// A left press on this document that none of its controls takes reports the byte of the
-    /// source (the string given to `Markdown::new`) nearest the pointer, on a character boundary.
+    /// A left press on this document reports the byte of the source (the string given to
+    /// `Markdown::new`) nearest the pointer, on a character boundary; a press on one of its
+    /// controls (a link, a task box, a Roll button, the hole) reports `None`, and a press in a
+    /// field that keeps its own pointer (a typed roll) reports nothing.
     pub fn on_press_source(
         mut self,
-        handler: impl Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+        handler: impl Fn(Option<usize>, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_press_source = Some(Rc::new(handler));
         self
@@ -324,6 +390,27 @@ impl Markdown {
             range,
             element: element.into_any_element(),
         });
+        self
+    }
+
+    /// Show source bytes `range` selected on the drawn rows, behind their words: each drawn
+    /// character whose source is in it, a one-space cell at the end of each drawn line whose line
+    /// break is in it (as the text area shows a selected line break), a list item's mark when it
+    /// holds the line's start, and a figure, a managed block, a rule or a table row whole when it
+    /// holds any of its bytes (a table by whole rows, not cells). A quote's bar is never tinted.
+    /// The hole shows its own; only the rows built for the view are tinted, so a frame costs
+    /// O(rows built), and nothing with none.
+    pub fn selection(self, range: Option<Range<usize>>) -> Self {
+        self.selections(range)
+    }
+
+    /// Show each of `ranges` selected, by the rule of `selection` (a selection the hole cuts in
+    /// two: the parts on its two sides).
+    pub fn selections(mut self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
+        self.selection = ranges
+            .into_iter()
+            .filter(|range| !range.is_empty())
+            .collect();
         self
     }
 
@@ -357,10 +444,11 @@ impl Markdown {
         self
     }
 
-    /// A press on a list item's task box reports the source byte of its `[` and does nothing else.
+    /// A press and release on a list item's task box (or Enter or Space on it) reports the source
+    /// byte of its `[` and whether the box was drawn done, and does nothing else.
     pub fn on_task_press(
         mut self,
-        handler: impl Fn(usize, &mut Window, &mut App) + 'static,
+        handler: impl Fn(usize, bool, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_task_press = Some(Rc::new(handler));
         self
@@ -427,6 +515,89 @@ impl PartialEq for PreparedWords {
     }
 }
 
+/// A control of the document that acts at the release of a press on it, as a click: the one
+/// list of them, so each goes through `hold` and `release`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Control {
+    /// A task box, by its `[` byte.
+    Task(usize),
+    /// A link, by its paragraph and its place in it.
+    Link(usize, usize),
+    /// A figure, by its block and its place in it.
+    Figure(usize, usize),
+    /// A roll table's Roll button, by its block.
+    Roll(usize),
+}
+
+/// The one held press on a control: the control, the preparation of the document it was
+/// pressed in, and where. Made only by `hold`, taken only by `release`.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    control: Control,
+    generation: u64,
+    origin: gpui::Point<Pixels>,
+}
+
+/// How far a press may move and still be a click on a control (a drag past it selects).
+const CLICK_SLOP: Pixels = px(3.0);
+
+/// A left press on `control`: the document holds it, with the preparation it was pressed in.
+fn hold(kept: &Entity<Prepared>, control: Control, event: &gpui::MouseDownEvent, cx: &mut App) {
+    kept.update(cx, |kept, _| {
+        kept.held = Some(Held {
+            control,
+            generation: kept.generation,
+            origin: event.position,
+        });
+    });
+}
+
+/// Whether a click on `control` acts: Enter or Space always; a release only when it ends the
+/// press held on this control in this same preparation of the words, within `CLICK_SLOP` of the
+/// press. The held press is gone after any release.
+fn release(
+    kept: &Entity<Prepared>,
+    control: Control,
+    event: &gpui::ClickEvent,
+    cx: &mut App,
+) -> bool {
+    let gpui::ClickEvent::Mouse(click) = event else {
+        return true;
+    };
+    kept.update(cx, |kept, _| {
+        let held = kept.held.take();
+        held.is_some_and(|held| {
+            let (at, now) = (held.origin, click.up.position);
+            // Only the left button's release ends the left button's press.
+            click.down.button == gpui::MouseButton::Left
+                && click.up.button == gpui::MouseButton::Left
+                && held.control == control
+                && held.generation == kept.generation
+                && (now.x - at.x).abs().max((now.y - at.y).abs()) <= CLICK_SLOP
+        })
+    })
+}
+
+/// `element` acts by `act` at a click: a release that ends its own held press (`release`), or
+/// Enter or Space.
+fn acts_at_release<E: gpui::StatefulInteractiveElement>(
+    element: E,
+    kept: &Entity<Prepared>,
+    control: Control,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> E {
+    let (down, up) = (kept.clone(), kept.clone());
+    element
+        .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
+            hold(&down, control, event, cx);
+        })
+        .on_click(move |event, window, cx| {
+            if release(&up, control, event, cx) {
+                act(window, cx);
+            }
+        })
+}
+
 /// The drawn rows that hold a Tab stop, kept with the stops they were found for: links and
 /// figures (`jump_in`), task boxes (`on_task_press`).
 type KeptTabRows = ((bool, bool), Rc<Vec<usize>>);
@@ -461,6 +632,11 @@ struct Prepared {
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
+    /// Which preparation of the words this is: it goes up at every prepare, so a press held
+    /// across a reload belongs to another document than its release (`Held`).
+    generation: u64,
+    /// The control a held left press is on (`hold`, `release`).
+    held: Option<Held>,
     /// Each link's hover words and accessible name, by its paragraph and its place: a note
     /// link's are found in the link index, so they are kept with the blocks (made again with
     /// them, when the words, the document or the index change), not found on each frame.
@@ -510,6 +686,7 @@ impl RenderOnce for Markdown {
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
         let track_source = on_press_source.is_some()
+            || !self.selection.is_empty()
             || self.on_task_press.is_some()
             || self.hole.is_some()
             || self.written
@@ -570,6 +747,7 @@ impl RenderOnce for Markdown {
                 kept.headings = Rc::new(headings);
                 kept.tab_rows = None;
                 kept.key = Some(key);
+                kept.generation += 1;
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.source = prepared.source.map(Rc::new);
                 kept.rows = Rc::new(prepared.rows);
@@ -585,11 +763,12 @@ impl RenderOnce for Markdown {
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
-        let presses = on_press_source
-            .as_ref()
-            .map(|_| Rc::new(source::Presses::default()));
+        // The drawn rows' geometry: for presses, and for a selection to show on them.
+        let presses = (on_press_source.is_some() || !self.selection.is_empty())
+            .then(|| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
+            *probe.1.borrow_mut() = Some(kept.downgrade());
         }
         // The width tables share: the whole document's in a wide reader, else the measure's.
         let table_width = width.map(|width| {
@@ -745,6 +924,8 @@ impl RenderOnce for Markdown {
             hole: hole_row,
             key: measure,
             presses: presses.clone(),
+            selection: (!self.selection.is_empty())
+                .then(|| (self.selection.clone(), self.source.clone())),
             jump,
             tab_rows: placed::TabRows(tab_rows),
             focused,
@@ -766,7 +947,20 @@ impl RenderOnce for Markdown {
                 }
             }),
         };
-        let mut document = div().relative().flex().flex_col().w_full().child(placed);
+        // A key while a control's press is held lets go of it (Escape, or any other): its release
+        // does nothing.
+        let keyed = kept.clone();
+        let mut document = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .w_full()
+            .capture_key_down(move |_, _, cx| {
+                if keyed.read(cx).held.is_some() {
+                    keyed.update(cx, |kept, _| kept.held = None);
+                }
+            })
+            .child(placed);
         if !self.wide_tables
             && let Some(measure) = self.measure
         {
@@ -790,11 +984,14 @@ impl RenderOnce for Markdown {
             let reset = presses.clone();
             document = document
                 .capture_any_mouse_down(move |_, _, _| reset.reset_control())
-                .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-                    if let Some(at) = presses.source_at(event.position) {
-                        handler(at.0, event, window, cx);
-                    }
-                });
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    move |event, window, cx| match presses.source_at(event.position) {
+                        source::Pressed::Words(at) => handler(Some(at.0), event, window, cx),
+                        source::Pressed::Control => handler(None, event, window, cx),
+                        source::Pressed::Field => {}
+                    },
+                );
         }
         if let Some(viewing) = kept.read(cx).viewing.clone() {
             let kept = kept.clone();
@@ -1388,10 +1585,15 @@ impl Draw {
             return element;
         };
         let range = block.range.clone();
-        let lines = match block_rows(kind) {
-            BlockRows::SourceLines => block.lines.clone(),
-            BlockRows::OneRow => block.lines.first().copied().into_iter().collect(),
-            BlockRows::Words | BlockRows::TableRows | BlockRows::None => Vec::new(),
+        let (lines, look) = match block_rows(kind) {
+            BlockRows::SourceLines(look) => (block.lines.clone(), look),
+            BlockRows::OneRow => (
+                block.lines.first().copied().into_iter().collect(),
+                source::Look::Whole,
+            ),
+            BlockRows::Words | BlockRows::TableRows | BlockRows::None => {
+                (Vec::new(), source::Look::Whole)
+            }
         };
         div()
             .child(element)
@@ -1399,7 +1601,7 @@ impl Draw {
                 if lines.is_empty() {
                     presses.block(bounds[0], range.clone());
                 } else {
-                    presses.lines(bounds[0], range.clone(), &lines);
+                    presses.lines(bounds[0], range.clone(), &lines, look);
                 }
             })
             .into_any_element()
@@ -1420,7 +1622,6 @@ impl Draw {
         #[cfg(test)]
         self.report_stop_row(at);
         let name = if done { "Done" } else { "Open" };
-        let keyboard = handler.clone();
         let control = div()
             .id(self.child_id(format!("task-{at}")))
             .absolute()
@@ -1435,15 +1636,16 @@ impl Draw {
             .aria_label(name)
             .aria_toggled(gpui::accesskit::Toggled::from(done))
             .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
-            .map(|control| source::control(control, self.presses.as_ref()))
-            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                handler(source, window, cx)
-            })
-            .on_click(move |event, window, cx| {
-                if matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                    keyboard(source, window, cx);
-                }
-            });
+            .map(|control| source::control(control, self.presses.as_ref()));
+        // At the release, as a link acts: a press that becomes a drag over the note selects, and
+        // the box does not change. It acts only in the preparation it was pressed in, so `done`
+        // is the state the DM pressed.
+        let control = acts_at_release(
+            control,
+            &self.kept,
+            Control::Task(source),
+            move |window, cx| handler(source, done, window, cx),
+        );
         Some(super::target(control, name))
     }
 
@@ -1678,7 +1880,7 @@ impl Draw {
                 // The target is the words' own box (at least `MIN_TARGET` high): two links side
                 // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
                 // the words, and takes no press.
-                let mut element = div()
+                let element = div()
                     .id(self.child_id(format!("link-{at}-{index}-{line}")))
                     .absolute()
                     .left(bounds.left())
@@ -1699,10 +1901,13 @@ impl Draw {
                                 .border_color(c.focus),
                         )
                     })
-                    .on_click(move |_, window, cx| {
-                        press(window, cx);
-                    })
                     .map(|element| source::control(element, self.presses.as_ref()));
+                let mut element = acts_at_release(
+                    element,
+                    &self.kept,
+                    Control::Link(at, index),
+                    move |window, cx| press(window, cx),
+                );
                 if let Some(tip) = &tip {
                     element = element.tooltip(super::tooltip::tip(tip.clone()));
                 }
@@ -1788,7 +1993,7 @@ impl Draw {
                 let open = {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone(), focus.clone());
-                    move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    move |window: &mut Window, cx: &mut App| {
                         let viewing = viewer::Viewing::new(
                             viewing.0.clone(),
                             viewing.1.clone(),
@@ -1813,7 +2018,9 @@ impl Draw {
                         })
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
-                        .on_click(open)
+                        .map(|figure| {
+                            acts_at_release(figure, &self.kept, Control::Figure(at, n), open)
+                        })
                         .map(|figure| source::control(figure, self.presses.as_ref()))
                         .child(
                             img(path.clone())
@@ -1981,23 +2188,39 @@ impl Draw {
                     .flex_wrap()
                     .items_center()
                     .gap(S)
+                    // The typed roll field keeps its own pointer (its own drag selects its
+                    // words); the Roll button is a control of the document.
                     .when_some(self.presses.clone(), |row, presses| {
                         row.on_children_prepainted(move |bounds, _, _| {
-                            for bounds in bounds {
+                            for bounds in bounds.into_iter().skip(1) {
                                 presses.ignore(bounds);
                             }
                         })
                     })
-                    .child(
-                        super::Button::secondary(
-                            self.child_id(format!("roll-{at}")),
-                            format!("Roll {}", marker.dice),
-                        )
-                        .track(&roll_focus)
-                        .icon(icons::DICE)
-                        .density(crate::gui::theme::Density::Read)
-                        .on_click(move |_, window, _| ask(None, window)),
-                    )
+                    .child({
+                        let (down, up) = (self.kept.clone(), self.kept.clone());
+                        div()
+                            .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
+                                hold(&down, Control::Roll(at), event, cx);
+                            })
+                            .child(
+                                super::Button::secondary(
+                                    self.child_id(format!("roll-{at}")),
+                                    format!("Roll {}", marker.dice),
+                                )
+                                .track(&roll_focus)
+                                .icon(icons::DICE)
+                                .density(crate::gui::theme::Density::Read)
+                                .on_click(
+                                    move |event, window, cx| {
+                                        if release(&up, Control::Roll(at), event, cx) {
+                                            ask(None, window);
+                                        }
+                                    },
+                                ),
+                            )
+                            .map(|button| source::control(button, self.presses.as_ref()))
+                    })
                     .child(
                         super::TextField::new(self.child_id(format!("typed-{at}")), typed)
                             .on_focused(typed_focused)

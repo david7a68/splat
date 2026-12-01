@@ -130,23 +130,9 @@ fn show_scrolled(
     scroll
 }
 
-/// Wait for the campaign's content index, and for Lookup's check of the files, which run on
-/// threads. A check that finds the files changed loads the index again, and a new index
-/// prepares a note again (its links may resolve differently), so a count of prepares taken while
-/// a check is in flight can count that load. Waits on each one's result, not on a clock.
+/// Wait for the campaign's content index (`Shell::wait_for_index`).
 fn with_index(shell: &mut Shell) {
-    for _ in 0..600 {
-        if shell.read(|root| root.app.lookup.index().is_some() && !root.app.lookup.busy()) {
-            shell.settle();
-            return;
-        }
-        // An index read in flight: block on its result (`Lookup::wait_for_load`).
-        shell.update(|root, _, _| root.app.lookup.wait_for_load());
-        // The files' check has no result to block on: give its thread real time.
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("the content index never loaded");
+    shell.wait_for_index();
 }
 
 /// Press the start of the linked paragraph whose words start with `start`.
@@ -184,7 +170,7 @@ fn a_note_link_opens_its_note_in_lookup() {
             // Compact prose has 22 px lines: the target is still 24 px high.
             .compact()
             .jump_in(column)
-            .on_press_source(move |at, _, _, _| observed.borrow_mut().push(at))
+            .on_press_source(move |at, _, _, _| observed.borrow_mut().extend(at))
             .into_any_element()
     });
     let link = shell.bounds("The home country").expect("the link's target");
@@ -467,7 +453,7 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         let observe = observe.clone();
         kit::markdown("hole", SOURCE)
-            .on_press_source(move |_, _, _, _| observe.set(true))
+            .on_press_source(move |at, _, _, _| observe.set(observe.get() || at.is_some()))
             .hole(
                 draw.borrow().clone(),
                 kit::text(Type::Prose, colors().text, "The replacement"),
@@ -580,8 +566,8 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
             .written()
             .start(rendered.get())
             .source_probe(&drawn)
-            .on_task_press(move |at, _, _| ticked.set(Some(at)))
-            .on_press_source(move |at, _, _, _| clicked.set(Some(at)))
+            .on_task_press(move |at, _, _, _| ticked.set(Some(at)))
+            .on_press_source(move |at, _, _, _| clicked.set(at))
             .into_any_element()
     });
     let last_at = PARTS.find("End here").unwrap();
@@ -750,7 +736,7 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         let on_words = on_words.clone();
         kit::markdown("tasks", SOURCE)
             .compact()
-            .on_task_press(move |at, _, _| on_task.borrow_mut().push(at))
+            .on_task_press(move |at, _, _, _| on_task.borrow_mut().push(at))
             .on_press_source(move |at, event, _, _| {
                 on_words.borrow_mut().push((at, event.click_count))
             })
@@ -764,10 +750,12 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         &[SOURCE.find('[').unwrap()],
         "a task press reports its opening bracket"
     );
-    assert!(
-        words.borrow().is_empty(),
-        "a task press belongs only to the task"
+    assert_eq!(
+        words.borrow().as_slice(),
+        &[(None, 1)],
+        "a task press is a control's: it gives no source byte"
     );
+    words.borrow_mut().clear();
     let drawn = shell
         .texts()
         .into_iter()
@@ -777,9 +765,79 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
     shell.click_at_count(gpui::point(drawn.left() + px(1.0), drawn.center().y), 2);
     assert_eq!(
         words.borrow().as_slice(),
-        &[(SOURCE.find("Count").unwrap(), 2)],
+        &[(Some(SOURCE.find("Count").unwrap()), 2)],
         "a word press reports the same click count"
     );
+    // R1: a held task box and a held link act only at a release that ends their own press in
+    // the same preparation of the words: not after new art or new words, not at a release on
+    // the other control, not after a key; a press held long acts. With a jump column (it takes
+    // the keys) and without one. The campaign's index is in first: one that lands during the
+    // long hold prepares the words again, and the release rightly does nothing.
+    use crate::gui::harness::MouseInput::{Down, Up};
+    use std::cell::Cell;
+    let none = gpui::Modifiers::default();
+    with_index(&mut shell);
+    for jump in [true, false] {
+        let source = Rc::new(RefCell::new(
+            "- [ ] Shut the gate\n\nFollow [Map](https://example.org/map) today.\n\nLast line."
+                .to_owned(),
+        ));
+        let (tasks, links) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (shown, on_task, on_link) = (source.clone(), tasks.clone(), links.clone());
+        show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+            let (on_task, on_link) = (on_task.clone(), on_link.clone());
+            let document = kit::markdown("held-controls", shown.borrow().clone())
+                .on_task_press(move |_, _, _, _| on_task.set(on_task.get() + 1))
+                .on_target(move |_, _, _| on_link.set(on_link.get() + 1));
+            if jump {
+                document.jump_in(column).into_any_element()
+            } else {
+                document.into_any_element()
+            }
+        });
+        for (name, other) in [("Open", "Map"), ("Map", "Open")] {
+            for case in [
+                "new art",
+                "new words",
+                "the other control",
+                "a key",
+                "held long",
+            ] {
+                let at = shell.bounds(name).expect(name).center();
+                let before = (tasks.get(), links.get());
+                shell.mouse(Down, at, none);
+                match case {
+                    "new words" => {
+                        source.borrow_mut().push('X');
+                        shell.update(|_, _, cx| cx.notify());
+                    }
+                    "new art" => shell.update(|root, _, cx| {
+                        crate::art::use_index(&root.ctx, std::sync::Arc::default());
+                        cx.notify();
+                    }),
+                    "held long" => shell.wait(std::time::Duration::from_millis(1500)),
+                    "a key" => shell.press("escape"),
+                    _ => {}
+                }
+                let release = if case == "the other control" {
+                    shell.bounds(other).expect(other).center()
+                } else {
+                    at
+                };
+                shell.mouse(Up, release, none);
+                let acted = (tasks.get() - before.0, links.get() - before.1);
+                let wanted = match (name, case) {
+                    ("Open", "held long") => (1, 0),
+                    ("Map", "held long") => (0, 1),
+                    _ => (0, 0),
+                };
+                assert_eq!(
+                    acted, wanted,
+                    "R1: {name} held, {case} (jump column: {jump})"
+                );
+            }
+        }
+    }
 }
 
 /// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close
@@ -814,16 +872,46 @@ fn a_figure_opens_full_size() {
     let first = source.borrow().clone();
     let pressed = Rc::new(std::cell::Cell::new(0));
     let observe = pressed.clone();
+    let figure_probe = kit::markdown::SourceProbe::default();
+    let probe = figure_probe.clone();
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
         let observe = observe.clone();
         kit::markdown("keep", note.borrow().clone())
-            .on_press_source(move |_, _, _, _| observe.set(observe.get() + 1))
+            .source_probe(&probe)
+            .on_press_source(move |at, _, _, _| {
+                if at.is_some() {
+                    observe.set(observe.get() + 1);
+                }
+            })
             .entry("The keep")
             .jump_in(column)
             .into_any_element()
     });
     let full = kit::markdown::FULL_SIZE;
     assert!(shell.bounds(full).is_none(), "the figure shows in place");
+    // R7: a point on the figure is its source line's (a drag onto it reaches it).
+    let figure = shell.bounds("The keep").expect("the figure");
+    assert_eq!(
+        figure_probe.at(figure.center()),
+        Some(0),
+        "a point on the figure gives its source line"
+    );
+    // R1: a press on the figure held across a change of the words opens nothing at its
+    // release; a click opens it.
+    use crate::gui::harness::MouseInput::{Down, Up};
+    shell.mouse(Down, figure.center(), gpui::Modifiers::default());
+    let before = source.borrow().clone();
+    *source.borrow_mut() = format!("{before}\nOne more line.\n");
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    shell.mouse(Up, figure.center(), gpui::Modifiers::default());
+    assert!(
+        shell.bounds(full).is_none(),
+        "R1: a figure held across a change of the words does not open"
+    );
+    *source.borrow_mut() = before;
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
     shell.click("The keep");
     assert_eq!(pressed.get(), 0, "a figure press reports no source byte");
     let shown = shell
@@ -961,7 +1049,11 @@ fn a_dice_link_and_a_roll_table_roll() {
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         let observe = observe.clone();
         kit::markdown("gate", source.clone())
-            .on_press_source(move |_, _, _, _| observe.set(observe.get() + 1))
+            .on_press_source(move |at, _, _, _| {
+                if at.is_some() {
+                    observe.set(observe.get() + 1);
+                }
+            })
             .into_any_element()
     });
     shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Mechanics"));
@@ -1758,7 +1850,7 @@ fn kept_heights_carry_over_block_changes() {
             .start(from.get())
             .written()
             .jump_in(handle)
-            .on_task_press(|_, _, _| {})
+            .on_task_press(|_, _, _, _| {})
             .into_any_element()
     });
     CHECK_EVERY_ROW.with(|x| x.set(true));
@@ -1998,7 +2090,7 @@ fn every_control_row_is_a_tab_row() {
             show_scrolled(&mut shell, 420., move |handle| {
                 let mut m = kit::markdown("mixed-control-stops", body.clone()).written();
                 if tasks {
-                    m = m.on_task_press(|_, _, _| {});
+                    m = m.on_task_press(|_, _, _, _| {});
                 }
                 if linked {
                     m = m.jump_in(handle);
