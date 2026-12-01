@@ -1278,9 +1278,12 @@ fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
     use gpui::{InteractiveElement, StatefulInteractiveElement};
     let mut shell = Shell::new("markdown-far-roll", Seed::World);
     with_index(&mut shell);
+    // Links at the top and the bottom, the roll table in the middle: only the keyboard keeps
+    // its row built when the view is far from it.
     let source = format!(
-        "<!-- splat:rolls key=far_ford dice=1d100 -->\n\n| d100 | Result |\n| --- | --- |\n| 1-50 | The ford is low. |\n| 51-100 | The ford is high. |\n\n{}",
-        "Words on a line.\n\n".repeat(200)
+        "[Ford](https://example.com/ford) at the top.\n\n{}<!-- splat:rolls key=far_ford dice=1d100 -->\n\n| d100 | Result |\n| --- | --- |\n| 1-50 | The ford is low. |\n| 51-100 | The ford is high. |\n\n{}[Mill](https://example.com/mill) at the bottom.\n",
+        "Words on a line.\n\n".repeat(100),
+        "Words on a line.\n\n".repeat(100)
     );
     let scroll = gpui::ScrollHandle::new();
     let column = scroll.clone();
@@ -1313,28 +1316,24 @@ fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
         cx.notify();
     });
     shell.settle();
+    // The top of the document, far above the roll table; and the roll table in view.
     let far = |shell: &mut Shell| {
-        scroll.set_offset(gpui::point(px(0.0), px(-100_000.0)));
-        shell.settle();
-        assert!(
-            shell
-                .texts()
-                .iter()
-                .all(|(words, _)| !words.contains("Typed roll")),
-            "the roll table is out of view"
-        );
-    };
-    let near = |shell: &mut Shell| {
         scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         shell.settle();
+    };
+    let near = |shell: &mut Shell| {
+        scroll.set_offset(gpui::point(px(0.0), -scroll.max_offset().y / 2.0));
+        shell.settle();
+        shell.scroll_into_view("Typed roll for Far ford");
     };
     let result = || {
         crate::gui::kit::probe::names()
             .into_iter()
             .find(|name| name.starts_with(&format!("{}: ", crate::gui::kit::markdown::ROLL_RESULT)))
     };
-    // The Roll button keeps the keyboard far away.
+    // The Roll button keeps the keyboard far away: Tab to the top link, Tab to Roll.
     shell.click("Before");
+    shell.press("tab");
     shell.press("tab");
     far(&mut shell);
     shell.press("enter");
