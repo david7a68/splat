@@ -50,6 +50,9 @@ pub struct Button {
     line_start: bool,
     full_width: bool,
     focus: Option<gpui::FocusHandle>,
+    /// The ring shows while it has the keyboard however it came (`focus_handle`), not only
+    /// after a key (`track`).
+    ring_always: bool,
     on_click: Option<OnClick>,
 }
 
@@ -71,6 +74,7 @@ impl Button {
             line_start: false,
             full_width: false,
             focus: None,
+            ring_always: false,
             on_click: None,
         }
     }
@@ -80,6 +84,14 @@ impl Button {
     /// however the keyboard came to it (a press opened the dialog), so the DM sees what Enter
     /// does.
     pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self.ring_always = true;
+        self
+    }
+
+    /// Keep its keyboard focus in `handle`, so the caller can ask whether it has the keyboard
+    /// (a Reader keeps the row that holds it drawn). Its ring is any button's: after a key.
+    pub fn track(mut self, handle: &gpui::FocusHandle) -> Self {
         self.focus = Some(handle.clone());
         self
     }
@@ -294,7 +306,9 @@ impl RenderOnce for Button {
             .when_some(self.focus.clone(), |button, handle| {
                 button
                     .track_focus(&handle.tab_stop(enabled))
-                    .focus(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
+                    .when(self.ring_always, |button| {
+                        button.focus(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
+                    })
             })
             .role(gpui::Role::Button)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))

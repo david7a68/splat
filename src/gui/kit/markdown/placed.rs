@@ -533,6 +533,9 @@ pub(super) struct PlacedRows {
     /// frame.
     pub tab_rows: TabRows,
     pub focused: Option<usize>,
+    /// The row of the figure the viewer shows: the keyboard goes back to it when the viewer
+    /// closes.
+    pub viewing: Option<usize>,
     /// The document's true width, kept for the next frame (it asks for one when it changed).
     pub width: OnWidth,
 }
@@ -714,11 +717,12 @@ impl Element for PlacedRows {
                 super::scroll_to(&jump.column, top, window);
             }
         }
-        let stops = self.tab_rows.reach(
+        let mut stops = self.tab_rows.reach(
             self.first,
             self.focused,
             layout.hole.as_ref().map(|(covered, _)| covered),
         );
+        stops.extend(self.viewing);
         let placed = Placed::new(&layout, band, &stops);
         // In row order, wherever a row came from: GPUI's Tab order is the order the frame
         // registers the focus handles in.

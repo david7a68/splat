@@ -734,6 +734,11 @@ impl RenderOnce for Markdown {
             jump,
             tab_rows: placed::TabRows(tab_rows),
             focused,
+            viewing: kept
+                .read(cx)
+                .viewing
+                .as_ref()
+                .map(|viewing| rows::row_of(&rows, viewing.at.0).0),
             // The document's width, for the next frame's prose type, table columns and heights.
             width: Rc::new(move |width: Pixels, window: &mut Window, cx: &mut App| {
                 let changed = measured
@@ -787,7 +792,13 @@ impl RenderOnce for Markdown {
                 })
             };
             let close: super::OnAct = Rc::new(move |window: &mut Window, cx: &mut App| {
-                kept.update(cx, |kept, _| kept.viewing = None);
+                // The keyboard goes back to the figure: its row is the focused one, so the next
+                // frame builds it wherever the view is.
+                kept.update(cx, |kept, _| {
+                    if let Some(viewing) = kept.viewing.take() {
+                        kept.focused = Some(rows::row_of(&kept.rows, viewing.at.0).0);
+                    }
+                });
                 // The keyboard goes back to the figure that opened it.
                 window.focus(&opener, cx);
                 window.refresh();
@@ -1819,7 +1830,7 @@ impl Draw {
         at: usize,
         table: &parse::Table,
         marker: &Result<crate::roll_table::Marker, String>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let marker = match marker {
@@ -1880,6 +1891,14 @@ impl Draw {
             .ctx
             .as_ref()
             .and_then(|ctx| crate::roll_table::result_in(ctx, reader, &marker.key));
+        // Where the keyboard is among its controls: the row that holds it stays drawn.
+        let roll_focus = self.focus_of(format!("roll-focus-{at}"), at, window, cx);
+        let typed_focused = {
+            let (kept, row) = (self.kept.clone(), rows::row_of(&self.rows, at).0);
+            move |_: &mut Window, cx: &mut App| {
+                kept.update(cx, |kept, _| kept.focused = Some(row));
+            }
+        };
         let c = colors();
         div()
             .flex()
@@ -1903,12 +1922,14 @@ impl Draw {
                             self.child_id(format!("roll-{at}")),
                             format!("Roll {}", marker.dice),
                         )
+                        .track(&roll_focus)
                         .icon(icons::DICE)
                         .density(crate::gui::theme::Density::Read)
                         .on_click(move |_, window, _| ask(None, window)),
                     )
                     .child(
                         super::TextField::new(self.child_id(format!("typed-{at}")), typed)
+                            .on_focused(typed_focused)
                             .placeholder("Typed roll")
                             .name(format!(
                                 "Typed roll for {}",

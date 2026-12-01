@@ -4429,3 +4429,34 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
         );
     }
 }
+
+/// Issue 982: what a quiet frame and one key cost with the whole of a 100 KB note selected
+/// (Ctrl+A): the open block is every row of the note. A report, not a check.
+#[test]
+#[ignore = "a timing report, not a check: run by hand"]
+fn select_all_cost_report() {
+    use std::time::Instant;
+    let mut shell = Shell::new("gpui-note-editor-select-all", Seed::Campaign);
+    let note: String = (0..1000)
+        .map(|n| {
+            format!(
+                "## Scene {n}\n\nThe party met **Mara {n}** at the [[Old Mill]] and spoke of the *river*.\n- [ ] Ask about toll {n}\n"
+            )
+        })
+        .collect();
+    let pair = show(&mut shell, &note);
+    pair.reset(&mut shell, Which::Note, &note, 0..0, false);
+    shell.press("ctrl-a");
+    let quiet = shell.frame_cost(10);
+    let start = Instant::now();
+    shell.press("shift-left");
+    let moved = start.elapsed();
+    let quiet_after = shell.frame_cost(10);
+    let start = Instant::now();
+    shell.type_text("x");
+    let typed = start.elapsed();
+    println!(
+        "select all, 100 KB ({} bytes): one quiet frame {quiet:?}; Shift+Left to settled frame {moved:?}, then a quiet frame {quiet_after:?}; a typed letter in place of the selection {typed:?}",
+        note.len()
+    );
+}

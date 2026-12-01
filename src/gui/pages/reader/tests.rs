@@ -1268,3 +1268,144 @@ fn tab_reaches_links_far_from_the_view() {
     assert_eq!(last, format!("{}Ford 210", kit::markdown::FOCUSED));
     in_view(&mut shell, &last);
 }
+
+/// Issue 982: a long document builds only the rows near its view, yet a control keeps the
+/// keyboard and a typed roll keeps its words when the DM scrolls its row far away. Tab reaches
+/// the Roll button and Enter rolls it from far away; the typed roll takes letters from far away
+/// and keeps them when its row is not built, and Enter then rolls the typed number.
+#[test]
+fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
+    use gpui::{InteractiveElement, StatefulInteractiveElement};
+    let mut shell = Shell::new("markdown-far-roll", Seed::World);
+    with_index(&mut shell);
+    let source = format!(
+        "<!-- splat:rolls key=far_ford dice=1d100 -->\n\n| d100 | Result |\n| --- | --- |\n| 1-50 | The ford is low. |\n| 51-100 | The ford is high. |\n\n{}",
+        "Words on a line.\n\n".repeat(200)
+    );
+    let scroll = gpui::ScrollHandle::new();
+    let column = scroll.clone();
+    let preview: Preview = Rc::new(move |_, _, _| {
+        div()
+            .size_full()
+            .bg(colors().page)
+            .p(L)
+            .flex()
+            .flex_col()
+            .gap(L)
+            .child(kit::Button::secondary("before", "Before"))
+            .child(
+                div()
+                    .id("reader-column")
+                    .w(READER_MEASURE)
+                    .h(px(400.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&column)
+                    .child(
+                        kit::markdown("far-roll", source.clone())
+                            .jump_in(&column)
+                            .into_any_element(),
+                    ),
+            )
+            .into_any_element()
+    });
+    shell.update(|root, _, cx| {
+        root.pages.reader.preview = Some(preview);
+        cx.notify();
+    });
+    shell.settle();
+    let far = |shell: &mut Shell| {
+        scroll.set_offset(gpui::point(px(0.0), px(-100_000.0)));
+        shell.settle();
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .all(|(words, _)| !words.contains("Typed roll")),
+            "the roll table is out of view"
+        );
+    };
+    let near = |shell: &mut Shell| {
+        scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        shell.settle();
+    };
+    let result = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(&format!("{}: ", crate::gui::kit::markdown::ROLL_RESULT)))
+    };
+    // The Roll button keeps the keyboard far away.
+    shell.click("Before");
+    shell.press("tab");
+    far(&mut shell);
+    shell.press("enter");
+    assert!(result().is_some(), "Enter rolled the table from far away");
+    // The typed roll keeps the keyboard and its words.
+    near(&mut shell);
+    shell.click("Typed roll for Far ford");
+    shell.type_text("7");
+    far(&mut shell);
+    shell.type_text("3");
+    near(&mut shell);
+    shell.click("Before");
+    far(&mut shell);
+    near(&mut shell);
+    shell.click("Typed roll for Far ford");
+    shell.press("end");
+    shell.press("enter");
+    let rolled = result().expect("Enter rolled the typed number");
+    assert!(
+        rolled.contains("high"),
+        "the typed 73 kept both its letters: {rolled}"
+    );
+}
+
+/// Issue 982: the figure the viewer shows keeps its row built while the DM's view goes far from
+/// it, so the keyboard goes back to the figure when the viewer closes.
+#[test]
+fn an_open_figure_keeps_its_row_far_from_the_view() {
+    let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(40, 20)
+        .save(root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
+    // Tab stops at the top and the bottom, the figure in the middle.
+    let source = format!(
+        "[Ford](https://example.com/ford) at the top.\n\n{}*The keep* ([image](https://a/map.png))\n\n{}[Mill](https://example.com/mill) at the bottom.\n",
+        "Words on a line.\n\n".repeat(100),
+        "Words on a line.\n\n".repeat(100)
+    );
+    let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        kit::markdown("far-keep", source.clone())
+            .entry("The keep")
+            .jump_in(column)
+            .into_any_element()
+    });
+    let full = kit::markdown::FULL_SIZE;
+    // The figure is halfway down: its row is built once the view is there.
+    scroll.set_offset(gpui::point(px(0.0), -scroll.max_offset().y / 2.0));
+    shell.settle();
+    shell.scroll_into_view("The keep");
+    shell.click("The keep");
+    assert!(shell.bounds(full).is_some(), "a press opens the figure");
+    scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+    shell.settle();
+    assert!(
+        shell.bounds(full).is_some(),
+        "the viewer stays open while the view is far from its figure"
+    );
+    shell.press("escape");
+    assert!(shell.bounds(full).is_none(), "Escape closes it");
+    shell.press("enter");
+    assert!(
+        shell.bounds(full).is_some(),
+        "the figure has the keyboard again, far from the view"
+    );
+}
