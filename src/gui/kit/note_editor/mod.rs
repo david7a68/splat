@@ -321,21 +321,26 @@ impl RenderOnce for NoteEditor {
             // the key that adds a caret or starts a column selection: one caret. A second or
             // third press at the place of a press on a drawn word: the first press's byte, not
             // the character the opened block moved under the pointer.
-            let again = state.clone();
-            let area = area.capture_any_mouse_down(move |event, window, cx| {
-                // Taken: the default is prevented, which the text area's own press (and so its
-                // own drag) and the focus transfer of the elements under it respect; Ctrl+click
-                // on a link in the source still sees the press (`follow_links_in`).
-                if again.update(cx, |state, cx| {
-                    state.input(moves::Input::PressInArea(event), window, cx)
-                }) {
-                    window.prevent_default();
-                }
-            });
             // Ctrl+click resolves the link against the whole note (a reference defined in
             // another block, or above the Notes panel's window).
             let whole = state.clone();
             let whole: field::WholeText = Rc::new(move |cx: &App| whole.read(cx).whole_text());
+            let (again, linked, link_whole) = (state.clone(), input.clone(), whole.clone());
+            let area = area.capture_any_mouse_down(move |event, window, cx| {
+                // A Ctrl+press on a link is held as the link's: within the click's allowance
+                // its release follows the link (`field::link_press`, the link handler's own
+                // test).
+                let link =
+                    field::link_press(&linked, Some(&link_whole), event, window, cx).is_some();
+                // Taken: the default is prevented, which the text area's own press (and so its
+                // own drag) and the focus transfer of the elements under it respect; Ctrl+click
+                // on a link in the source still sees the press (`follow_links_in`).
+                if again.update(cx, |state, cx| {
+                    state.input(moves::Input::PressInArea(event, link), window, cx)
+                }) {
+                    window.prevent_default();
+                }
+            });
             field::follow_links_in(area, &input, &press, self.links.clone(), Some(whole))
                 .into_any_element()
         });

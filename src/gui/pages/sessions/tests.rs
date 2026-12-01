@@ -2197,6 +2197,13 @@ fn notes_panel_beside_another_page() {
         "the panel holds the note from What happened: {slice:?}"
     );
     capture(&mut shell, "session-notes__38-notes-panel__1200x800");
+    if std::env::var_os("RECHECK_HOST_PADDING").is_some() {
+        let h = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
+        let frame = shell.bounds("Note text").unwrap();
+        crate::gui::kit::note_editor::tests::frozen_host_edges(&mut shell, &h, frame, "panel");
+        return;
+    }
+
     // D1, D2 and D4 in the panel's own column; D9: the panel shows a window of the note, and a
     // drag above its first row selects to the window's start, never above it.
     let before = note_words(&mut shell);
@@ -3437,13 +3444,15 @@ fn travel_checks_in_the_plan() {
     let spot = shell
         .update(move |_, _, cx| note.bounds_at(at, cx))
         .unwrap();
-    shell.click_at_with(
-        spot.center(),
-        gpui::Modifiers {
-            control: true,
-            ..Default::default()
-        },
-    );
+    let key = gpui::Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    let p = spot.center();
+    let q = gpui::point(p.x + gpui::px(1.0), p.y);
+    shell.mouse(crate::gui::harness::MouseInput::Down, p, key);
+    shell.mouse(crate::gui::harness::MouseInput::Move, q, key);
+    shell.mouse(crate::gui::harness::MouseInput::Up, q, key);
     assert!(
         shell.read(|root| root.app.lookup.open),
         "the same link works by Ctrl+click in source"

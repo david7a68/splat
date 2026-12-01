@@ -413,22 +413,23 @@ impl Pair {
     }
 
     /// The plain editor's width, set so that its text area's bounds (where it wraps) are the
-    /// open block's (the two text areas' paddings differ).
+    /// open block's (the two text areas' paddings differ), each measured while it has the
+    /// keyboard (a frame's width can change with the keyboard).
     fn match_plain_wrap(&self, shell: &mut Shell) {
         let long = PLAIN_NOTE.find("past the mill").unwrap();
-        self.reset(shell, Which::Note, PLAIN_NOTE, long..long, false);
-        let (note, plain) = (self.note.clone(), self.plain.clone());
-        let widths = move |shell: &mut Shell| {
-            let (note, plain) = (note.clone(), plain.clone());
+        let width = |shell: &mut Shell, which: Which| {
+            self.reset(shell, which, PLAIN_NOTE, long..long, false);
+            let (note, plain) = (self.note.clone(), self.plain.clone());
             shell.update(move |_, _, cx| {
-                (
-                    f32::from(note.input(cx).read(cx).input_bounds().size.width),
-                    f32::from(plain.input().read(cx).input_bounds().size.width),
-                )
+                let input = match which {
+                    Which::Note => note.input(cx),
+                    Which::Plain => plain.input(),
+                };
+                f32::from(input.read(cx).input_bounds().size.width)
             })
         };
         for _ in 0..4 {
-            let (note, plain) = widths(shell);
+            let (note, plain) = (width(shell, Which::Note), width(shell, Which::Plain));
             if (note - plain).abs() < 0.001 {
                 return;
             }
@@ -436,11 +437,36 @@ impl Pair {
             shell.update(|_, window, _| window.refresh());
             shell.settle();
         }
-        let (note, plain) = widths(shell);
+        let (note, plain) = (width(shell, Which::Note), width(shell, Which::Plain));
         assert!(
             (note - plain).abs() < 0.001,
             "the plain editor wraps where the note does: {note} and {plain}"
         );
+    }
+
+    /// Where each display row of `words` starts in `which`'s text area, while it has the
+    /// keyboard and holds `words` as the open block (the note: one paragraph).
+    fn rows(&self, shell: &mut Shell, which: Which, words: &str) -> Vec<usize> {
+        self.reset(shell, which, words, 0..0, false);
+        let (note, plain, len) = (self.note.clone(), self.plain.clone(), words.len());
+        let text = words.to_owned();
+        shell.update(move |_, _, cx| {
+            let input = match which {
+                Which::Note => note.input(cx),
+                Which::Plain => plain.input(),
+            };
+            let input = input.read(cx);
+            let mut starts = Vec::new();
+            let mut last = None;
+            for at in (0..=len).filter(|at| text.is_char_boundary(*at)) {
+                let top = input.range_to_bounds(&(at..at)).map(|caret| caret.top());
+                if top != last {
+                    starts.push(at);
+                    last = top;
+                }
+            }
+            starts
+        })
     }
 
     /// The words and the selection (bytes of the whole note, the caret's side) of `which`.
@@ -2639,6 +2665,48 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     };
     let over = drawn(shell, to);
     let over = gpui::point(over.left() + px(10.0), over.center().y);
+    if std::env::var_os("RECHECK_ACTIVE_BAR").is_some() {
+        // Put the thumb at the top. The bottom of the track then lies outside it.
+        // A click on the thumb itself can keep the scroll offset.
+        let h = note.clone();
+        shell.update(move |_, window, cx| {
+            h.scroll(cx).set_offset(gpui::point(px(0.), px(0.)));
+            window.refresh();
+        });
+        let h = note.clone();
+        let (at_start, max, viewport) = shell.update(move |_, _, cx| {
+            let scroll = h.scroll(cx);
+            (scroll.offset(), scroll.max_offset().y, scroll.bounds())
+        });
+        assert!(max > px(0.), "the track must be active");
+        let p = gpui::point(viewport.right() - px(4.), viewport.bottom() - px(5.));
+        shell.update(move |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: p,
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        });
+        shell.mouse(Down, p, none);
+        shell.mouse(Up, p, none);
+        let h = note.clone();
+        let after = shell.update(move |_, _, cx| h.scroll(cx).offset());
+        let selected = read(shell).1;
+        eprintln!(
+            "ACTIVE BAR max {max:?}, viewport {viewport:?}, scroll {at_start:?} -> {after:?}, caret {:?} -> {selected:?}",
+            initial.1
+        );
+        assert_eq!(selected, initial.1, "a scrollbar click must keep the caret");
+        assert_ne!(after, at_start, "a click on the track scrolls");
+        let h = note.clone();
+        shell.update(move |_, window, cx| {
+            h.scroll(cx).set_offset(original_offset);
+            window.refresh();
+        });
+    }
     let expected = stop_under(shell, note, start)..stop_under(shell, note, over);
     for fast in [false, true] {
         let parts = [Burst::Down(start, 1), Burst::Move(over), Burst::Up(over, 1)];
@@ -4861,8 +4929,10 @@ fn walk_gesture(
                 splat_content_ui::note_editor::floor_boundary(&words, at)
             };
             let bytes = (byte(), byte());
-            let nudges = [0.0, 1.0, 2.5, -1.0, 4.0];
-            let nudge = (rng.pick(&nudges), rng.pick(&nudges));
+            // Where between the byte's caret place and the next character's: at the place, and
+            // inside the glyph at 10 to 90 percent of the way (a ligature's or an emoji's too).
+            let ways = [0.0, 0.1, 0.3, 0.5, 0.7, 0.9];
+            let nudge = (rng.pick(&ways), rng.pick(&ways));
             (bytes, nudge)
         }
         Which::Plain => {
@@ -4884,10 +4954,27 @@ fn walk_gesture(
             Which::Plain => plain.input(),
         };
         let input = input.read(cx);
-        let place = |at: usize, nudge: f32| {
-            input
-                .range_to_bounds(&(at - start..at - start))
-                .map(|caret| gpui::point(caret.left() + px(nudge), caret.center().y))
+        let text = input.value().to_string();
+        // A byte's caret place, then `way` of the way to the next character's caret place on
+        // its row: inside the glyph (a ligature's or an emoji's too). At a row's end, right of
+        // the place by `way` of 8 px.
+        let place = |at: usize, way: f32| {
+            let local = splat_content_ui::note_editor::floor_boundary(&text, at - start);
+            let caret = input.range_to_bounds(&(local..local))?;
+            let next = text[local..]
+                .chars()
+                .next()
+                .filter(|letter| *letter != '\n')
+                .and_then(|letter| {
+                    let after = local + letter.len_utf8();
+                    input.range_to_bounds(&(after..after))
+                })
+                .filter(|after| (after.top() - caret.top()).abs() < px(0.5))
+                .map_or(caret.left() + px(8.0), |after| after.left());
+            Some(gpui::point(
+                caret.left() + (next - caret.left()) * way,
+                caret.center().y,
+            ))
         };
         let frame = input.input_bounds();
         let (a, b) = (place(bytes.0, nudge.0)?, place(bytes.1, nudge.1)?);
@@ -4983,9 +5070,15 @@ fn walk_gesture(
     Ok(())
 }
 
+/// A word longer than the word rule looks (128 characters on each side).
+const LONG_WORD: &str = "ferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferrymanferryman";
+
 /// The gesture walk's notes: paragraphs of plain words, with numbers with dots, marks next to
 /// words, lines that wrap, and blanks at line ends (a paragraph's line that ends in spaces).
 fn gesture_note(seed: u64) -> String {
+    // Ligatures (`ffi`, `fi`, `fl`), an emoji and a joined emoji, a letter with a combining
+    // accent, a tab, a short right-to-left word; and now and then `LONG_WORD`, past the word
+    // rule's 128 characters.
     const WORDS: &[&str] = &[
         "ford",
         "ferryman",
@@ -5013,6 +5106,14 @@ fn gesture_note(seed: u64) -> String {
         "the",
         "at",
         "by",
+        "official",
+        "fish",
+        "waffle",
+        "🚀",
+        "👩\u{200d}🚀",
+        "cafe\u{301}",
+        "a\tb",
+        "שלום",
     ];
     let mut rng = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut note = String::new();
@@ -5026,7 +5127,10 @@ fn gesture_note(seed: u64) -> String {
                 note.push('\n');
             }
             let count = 3 + rng.next() % 14;
-            let words: Vec<&str> = (0..count).map(|_| rng.pick(WORDS)).collect();
+            let mut words: Vec<&str> = (0..count).map(|_| rng.pick(WORDS)).collect();
+            if rng.next().is_multiple_of(5) {
+                words.push(LONG_WORD);
+            }
             note.push_str(&words.join(" "));
             // Blanks at the line's end.
             if rng.next().is_multiple_of(3) {
@@ -5062,6 +5166,32 @@ const GESTURE_FLOOR: [usize; 9] = [28, 15, 18, 20, 19, 20, 17, 18, 21];
 /// Rule 1 of the pointer on every seed of the gesture walk, each on a note of its own
 /// (`gesture_note`): every step agrees with the plain editor, and each gesture ran its floor.
 fn gesture_seeds(pair: &Pair, shell: &mut Shell) {
+    // The walk compares two layouts: they must wrap alike, or the walk fails here. Lines that
+    // end near the width, and each paragraph of each seed's note.
+    let mut lines: Vec<String> = (4..18)
+        .flat_map(|n| {
+            ["", "i", "il", "ill", ".", "..", " the", " for"]
+                .map(|extra| format!("{}{extra} gate", "ferry ".repeat(n)))
+        })
+        .collect();
+    for seed in GESTURE_SEEDS {
+        lines.extend(gesture_note(seed).split("\n\n").map(str::to_owned));
+    }
+    let unlike: Vec<String> = lines
+        .iter()
+        .filter_map(|words| {
+            let (note, plain) = (
+                pair.rows(shell, Which::Note, words),
+                pair.rows(shell, Which::Plain, words),
+            );
+            (note != plain).then(|| format!("{words:?}: note rows {note:?}, plain rows {plain:?}"))
+        })
+        .collect();
+    assert!(
+        unlike.is_empty(),
+        "the two editors wrap alike:\n{}",
+        unlike.join("\n")
+    );
     let mut counts = WalkCounts::default();
     let mut failed = Vec::new();
     for seed in GESTURE_SEEDS {
@@ -9136,3 +9266,508 @@ fn the_clip_survives_a_blink(shell: &mut Shell) {
         assert_eq!(pair.state(shell, Which::Note), before);
     }
 }
+
+#[test]
+fn frozen_recheck_gesture_walk() {
+    let mut shell = Shell::new("gpui-note-editor-walk-plain", Seed::Campaign);
+    let pair = show(&mut shell, PLAIN_NOTE);
+    pair.match_plain_wrap(&mut shell);
+    gesture_seeds(&pair, &mut shell);
+}
+
+#[test]
+fn frozen_mutation_walk() {
+    let mut shell = Shell::new("gpui-note-editor-walk-markup", Seed::Campaign);
+    walk_drag_seeds(&mut shell, &forms(), WALK_DRAG_SEEDS);
+}
+
+#[test]
+fn frozen_recheck_character_gestures() {
+    let mut shell = Shell::new("gpui-frozen-recheck-chars", Seed::Campaign);
+    let pair = show(&mut shell, "Ready.");
+    pair.match_plain_wrap(&mut shell);
+    frozen_match_focused_widths(&pair, &mut shell);
+    let mut bad = Vec::new();
+    let mut total = 0;
+    let cases = [
+        ("multi", "Élan déjà à côté.".to_owned(), vec![0, 2, 6, 10]),
+        (
+            "combining",
+            "A e\u{301}lan ends.".to_owned(),
+            vec![2, 3, 5, 7],
+        ),
+        ("emoji", "At 👩‍🚀 camp.".to_owned(), vec![3, 7, 10, 14]),
+        (
+            "ligature",
+            "The official office sells fish.".to_owned(),
+            vec![4, 5, 6, 7, 14, 15, 16, 27],
+        ),
+        ("RTL", "A אבגד end.".to_owned(), vec![2, 4, 6, 8, 10]),
+        ("tab", "Pay\tthe toll.".to_owned(), vec![2, 3, 4, 5]),
+        (
+            "blank-line",
+            "```\nA\n   \n\nB\n```".to_owned(),
+            vec![6, 7, 9, 10],
+        ),
+        ("ends", "First and last.".to_owned(), vec![0, 14, 15]),
+        ("empty", String::new(), vec![0]),
+        (
+            "wrap-blank",
+            "Ferry road with blanks   ".repeat(4),
+            vec![24, 30, 52, 56, 75],
+        ),
+        ("long-word", "a".repeat(275), vec![1, 126, 128, 137]),
+        (
+            "task-source",
+            "- [ ] Pay the ferryman.".to_owned(),
+            vec![2, 3, 4],
+        ),
+    ];
+    for (name, words, bytes) in cases {
+        for a in bytes {
+            assert!(words.is_char_boundary(a), "{name} at {a}");
+            for kind in 0..9 {
+                let mut samples = Vec::new();
+                for which in [Which::Note, Which::Plain] {
+                    pair.reset(&mut shell, which, &words, a..a, false);
+                    let (note, plain) = (pair.note.clone(), pair.plain.clone());
+                    let (start, end, width) = shell.update(move |_, _, cx| {
+                        let input = if which == Which::Note {
+                            note.input(cx)
+                        } else {
+                            plain.input()
+                        };
+                        let input = input.read(cx);
+                        let caret = input.range_to_bounds(&(a..a)).unwrap();
+                        let frame = input.input_bounds();
+                        let p = gpui::point(caret.left() + px(1.0), caret.center().y);
+                        let x = match kind {
+                            4 => p.x + px(1.),
+                            5 => frame.left() + px(0.25),
+                            6 => frame.right() - px(0.25),
+                            _ => (p.x + px(18.)).min(frame.right() - px(0.25)),
+                        };
+                        (p, gpui::point(x, p.y), frame.size.width)
+                    });
+                    let count = match kind {
+                        1 | 7 => 2,
+                        2 | 8 => 3,
+                        _ => 1,
+                    };
+                    if kind == 3 {
+                        shell.click_at_with(
+                            start,
+                            gpui::Modifiers {
+                                shift: true,
+                                ..Default::default()
+                            },
+                        );
+                    } else if kind <= 2 {
+                        for n in 1..=count {
+                            shell.click_at_count(start, n);
+                        }
+                    } else {
+                        for n in 1..count {
+                            shell.click_at_count(start, n);
+                        }
+                        for part in [
+                            Burst::Down(start, count),
+                            Burst::Move(end),
+                            Burst::Up(end, count),
+                        ] {
+                            shell.pointer_batch(part.batched());
+                        }
+                    }
+                    let (_, r, rev) = pair.state(&mut shell, which);
+                    shell.type_text("Q");
+                    samples.push((r, rev, pair.state(&mut shell, which).0, width));
+                }
+                total += 1;
+                if samples[0] != samples[1] {
+                    bad.push(format!(
+                        "{name} byte {a} kind {kind}: note {:?}, native {:?}",
+                        samples[0], samples[1]
+                    ));
+                }
+            }
+        }
+    }
+    eprintln!("{} mismatches in {total} gestures", bad.len());
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn frozen_recheck_observers() {
+    use gpui::EntityInputHandler as _;
+    let mut shell = Shell::new("gpui-review-observer", Seed::Campaign);
+    let words = "The gate.\n\nAt the ford.";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Plain, words, 0..0, false);
+    // All callbacks for one physical key, including the app's other note editors.
+    let count = |shell: &mut Shell| {
+        super::moves::KEYSTROKES.with(|n| n.set(0));
+        shell.type_text("k");
+        super::moves::KEYSTROKES.with(Cell::get)
+    };
+    let initial = count(&mut shell);
+    let kept = shell.update(|_, window, cx| {
+        (0..30)
+            .map(|_| NoteHandle::new("", window, cx))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(initial, 0, "an editor at rest watches no key");
+    assert_eq!(
+        count(&mut shell),
+        initial,
+        "thirty editors at rest watch no key"
+    );
+    drop(kept);
+    shell.settle();
+    assert_eq!(count(&mut shell), initial);
+    assert_eq!(
+        pair.state(&mut shell, Which::Plain).0,
+        format!("kkk{words}")
+    );
+    assert_eq!(pair.state(&mut shell, Which::Note).0, words);
+    // Compose in the foreign editor, then send a bound key while the marked text is open.
+    let input = pair.plain.input();
+    shell.update(move |_, window, cx| {
+        input.update(cx, |i, cx| {
+            i.replace_and_mark_text_in_range(None, "é", None, window, cx)
+        })
+    });
+    shell.press("right");
+    let input = pair.plain.input();
+    shell.update(move |_, window, cx| {
+        input.update(cx, |i, cx| i.replace_text_in_range(None, "東", window, cx))
+    });
+    assert!(pair.state(&mut shell, Which::Plain).0.contains('東'));
+    assert_eq!(pair.state(&mut shell, Which::Note).0, words);
+}
+
+#[test]
+fn frozen_recheck_hidden_press() {
+    use crate::gui::harness::{
+        Batched,
+        MouseInput::{Down, Up},
+    };
+    let mut shell = Shell::new("gpui-review-hidden-press", Seed::Campaign);
+    let words = "At the ford.\n\nThe ferryman waits.";
+    let pair = show(&mut shell, words);
+    let at = drawn(&mut shell, "The ferryman waits.").center();
+    shell.mouse(Down, at, Default::default());
+    let plain = pair.plain.clone();
+    let view = shell.update(move |root, window, cx| {
+        let view = root.pages.reader.preview.take().unwrap();
+        plain.focus(window, cx);
+        cx.notify();
+        view
+    });
+    shell.mouse(Up, at, Default::default());
+    shell.update(move |root, _, cx| {
+        root.pages.reader.preview = Some(view);
+        cx.notify();
+    });
+    shell.pointer_batch(vec![Batched::Input(gpui::PlatformInput::MouseMove(
+        gpui::MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Default::default(),
+        },
+    ))]);
+    let note = pair.note.clone();
+    let state =
+        shell.update(move |_, window, cx| (note.model(cx, |m| m.seat()), note.focused(window, cx)));
+    assert_eq!(
+        state,
+        (None, false),
+        "a passive hover after the lost press cannot open or focus a block"
+    );
+}
+
+/// Read the editor and the column from their own painted bounds in each revision.
+pub(crate) fn frozen_host_edges(
+    shell: &mut Shell,
+    note: &NoteHandle,
+    frame: gpui::Bounds<gpui::Pixels>,
+    host: &str,
+) {
+    for name in ["left", "right", "above", "below", "bar"] {
+        let h = note.clone();
+        let (r, offset, first) = shell
+            .update(move |_, _, cx| (h.read(cx).selection, h.scroll(cx).offset(), h.window(cx)));
+        let h = note.clone();
+        shell.update(move |_, window, cx| {
+            h.set_caret(first, window, cx);
+            h.focus(window, cx);
+        });
+        let h = note.clone();
+        let (row, column) =
+            shell.update(move |_, _, cx| (h.bounds_at(first, cx).unwrap(), h.scroll(cx).bounds()));
+        let y = row.center().y;
+        let p = match name {
+            "left" => gpui::point(frame.left() + px(0.75), y),
+            "right" => gpui::point(frame.right() - px(0.75), y),
+            "above" => gpui::point(row.left() + px(2.), frame.top() + px(0.25)),
+            "below" => gpui::point(row.left() + px(2.), frame.bottom() - px(0.25)),
+            _ => gpui::point(column.right() - px(1.), column.center().y),
+        };
+        shell.click_at(p);
+        let h = note.clone();
+        let (after, focus, scroll) = shell.update(move |_, window, cx| {
+            (
+                h.read(cx).selection,
+                h.focused(window, cx),
+                h.scroll(cx).offset(),
+            )
+        });
+        eprintln!(
+            "EDGES {host} {name} point={p:?} frame={frame:?} text={row:?} column={column:?} selected={after:?}, focus={focus}, scroll={scroll:?}"
+        );
+        let h = note.clone();
+        shell.update(move |_, window, cx| {
+            h.select(r, window, cx);
+            h.scroll(cx).set_offset(offset);
+            window.refresh();
+        });
+    }
+}
+
+fn frozen_match_focused_widths(pair: &Pair, shell: &mut Shell) {
+    let w = |shell: &mut Shell, which: Which| {
+        pair.reset(shell, which, "At the ford.", 0..0, false);
+        let (note, plain) = (pair.note.clone(), pair.plain.clone());
+        shell.update(move |_, _, cx| {
+            let input = if which == Which::Note {
+                note.input(cx)
+            } else {
+                plain.input()
+            };
+            f32::from(input.read(cx).input_bounds().size.width)
+        })
+    };
+    let note = w(shell, Which::Note);
+    let plain = w(shell, Which::Plain);
+    eprintln!("focused text width before correction: note={note} plain={plain}");
+    PLAIN_WIDTH.with(|p| p.set(p.get() + note - plain));
+    shell.update(|_, window, _| window.refresh());
+    assert!((w(shell, Which::Note) - w(shell, Which::Plain)).abs() < 0.001);
+}
+
+#[test]
+fn frozen_recheck_one_click() {
+    let mut shell = Shell::new("gpui-review-simple-click", Seed::Campaign);
+    let pair = show(&mut shell, "Ready.");
+    pair.match_plain_wrap(&mut shell);
+    frozen_match_focused_widths(&pair, &mut shell);
+    let mut faults = Vec::new();
+    for (words, a) in [
+        ("The official office sells fish.", 4),
+        ("At 👩‍🚀 camp.", 3),
+        ("A אבגד end.", 2),
+        ("A e\u{301}lan ends.", 2),
+    ] {
+        for dx in 0..36 {
+            let mut sample = Vec::new();
+            for which in [Which::Note, Which::Plain] {
+                pair.reset(&mut shell, which, words, 0..0, false);
+                let (n, p) = (pair.note.clone(), pair.plain.clone());
+                let point = shell.update(move |_, _, cx| {
+                    let i = if which == Which::Note {
+                        n.input(cx)
+                    } else {
+                        p.input()
+                    };
+                    let b = i.read(cx).range_to_bounds(&(a..a)).unwrap();
+                    gpui::point(b.left() + px(dx as f32), b.center().y)
+                });
+                shell.click_at(point);
+                let (_, r, d) = pair.state(&mut shell, which);
+                shell.type_text("Q");
+                sample.push((r, d, pair.state(&mut shell, which).0));
+            }
+            if sample[0] != sample[1] {
+                faults.push(format!("{words} +{dx}px: {sample:?}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn frozen_recheck_resting_edges() {
+    for name in ["left", "right", "above", "below"] {
+        let mut shell = Shell::new("gpui-review-rest-edges", Seed::Campaign);
+        let pair = show(&mut shell, "At the ford.\n\nThe ferryman waits.");
+        let frame = shell.bounds("Note editor").unwrap();
+        let first = drawn(&mut shell, "At the ford.");
+        let last = drawn(&mut shell, "The ferryman waits.");
+        let p = match name {
+            "left" => gpui::point(frame.left() + px(0.75), last.center().y),
+            "right" => gpui::point(frame.right() - px(0.75), last.center().y),
+            "above" => gpui::point(first.left() + px(2.), frame.top() + px(0.25)),
+            _ => gpui::point(last.left() + px(2.), last.bottom() + px(8.)),
+        };
+        shell.click_at(p);
+        let n = pair.note.clone();
+        let (r, f) =
+            shell.update(move |_, window, cx| (n.read(cx).selection, n.focused(window, cx)));
+        eprintln!("EDGES rest {name} point={p:?} frame={frame:?} selected={r:?}, focus={f}");
+    }
+}
+
+#[test]
+fn frozen_recheck_bound_key_on_box() {
+    use crate::gui::harness::MouseInput::{Down, Up};
+    let mut shell = Shell::new("gpui-frozen-box-key", Seed::Campaign);
+    let pair = show(&mut shell, DRAG_NOTE);
+    let mut failed = Vec::new();
+    for key in ["escape", "ctrl-c", "ctrl-home", "ctrl-j", "right"] {
+        let end = DRAG_NOTE.len();
+        pair.reset(&mut shell, Which::Note, DRAG_NOTE, end..end, false);
+        let at = shell.bounds("Open").unwrap().center();
+        shell.mouse(Down, at, Default::default());
+        shell.press(key);
+        shell.mouse(Up, at, Default::default());
+        let words = pair.state(&mut shell, Which::Note).0;
+        if words != DRAG_NOTE {
+            failed.push((key, words));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn frozen_recheck_hover_then_type_in_other_field() {
+    use crate::gui::harness::MouseInput::{Down, Up};
+    let mut shell = Shell::new("gpui-frozen-return-from-field", Seed::Campaign);
+    let words = "At the ford.\n\nThe ferryman waits.";
+    let pair = show(&mut shell, words);
+    let spot = drawn(&mut shell, "The ferryman waits.").center();
+    shell.mouse(Down, spot, Default::default());
+    // Hide just the note. Keep the other text field on screen and focus it.
+    let p = pair.plain.clone();
+    let pw = pair.plain_words.clone();
+    let original = shell.update(move |root, _, cx| {
+        let original = root.pages.reader.preview.take().unwrap();
+        root.pages.reader.preview = Some(Rc::new(move |_, _, _| {
+            let changed = pw.clone();
+            TextEditor::new("plain-editor", pw.borrow().clone())
+                .handle(&p)
+                .name("Plain editor")
+                .markdown_source()
+                .fill()
+                .on_change(move |s, _, _| *changed.borrow_mut() = s.to_owned())
+                .into_any_element()
+        }));
+        cx.notify();
+        original
+    });
+    let p = pair.plain.clone();
+    shell.update(move |_, window, cx| {
+        p.focus(window, cx);
+        p.set_caret(0, cx);
+    });
+    shell.mouse(Up, spot, Default::default());
+    let p = pair.plain.clone();
+    assert!(shell.update(move |_, window, cx| p.focused(window, cx)));
+    shell.update(move |root, _, cx| {
+        root.pages.reader.preview = Some(original);
+        cx.notify();
+    });
+    let p = pair.plain.clone();
+    assert!(shell.update(move |_, window, cx| p.focused(window, cx)));
+    // The mouse returned after release. No button is down.
+    shell.update(move |_, window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: spot,
+                pressed_button: None,
+                modifiers: Default::default(),
+            }),
+            cx,
+        );
+    });
+    shell.type_text("Q");
+    let n = pair.state(&mut shell, Which::Note);
+    let p = pair.state(&mut shell, Which::Plain);
+    assert_eq!(
+        (n.0, p.0),
+        (words.to_owned(), format!("Q{words}")),
+        "the focused field gets the letter after a hover"
+    );
+}
+
+#[test]
+fn frozen_recheck_fit_at_focused_widths() {
+    let mut shell = Shell::new("gpui-note-editor-walk-plain", Seed::Campaign);
+    let pair = show(&mut shell, PLAIN_NOTE);
+    pair.match_plain_wrap(&mut shell);
+    let mut bad = Vec::new();
+    for n in 4..18 {
+        for extra in ["", "i", "il", "ill", ".", "..", " the", " for"] {
+            let words = format!("{}{} gate", "ferry ".repeat(n), extra);
+            let mut samples = Vec::new();
+            for which in [Which::Note, Which::Plain] {
+                pair.reset(&mut shell, which, &words, 0..0, false);
+                let (n, p, len) = (pair.note.clone(), pair.plain.clone(), words.len());
+                let breaks = shell.update(move |_, _, cx| {
+                    let field = if which == Which::Note {
+                        n.input(cx)
+                    } else {
+                        p.input()
+                    };
+                    let i = field.read(cx);
+                    let mut breaks = Vec::new();
+                    let mut last = None;
+                    for at in 0..=len {
+                        let y = i.range_to_bounds(&(at..at)).unwrap().top();
+                        if Some(y) != last {
+                            breaks.push(at);
+                            last = Some(y);
+                        }
+                    }
+                    breaks
+                });
+                samples.push(breaks);
+            }
+            if samples[0] != samples[1] {
+                bad.push(format!("{words:?} {samples:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "same focused wraps: {}", bad.join("\n"));
+}
+
+#[test]
+fn frozen_recheck_word_cap() {
+    let mut shell = Shell::new("gpui-review-word-cap", Seed::Campaign);
+    let words = "a".repeat(275);
+    let pair = show(&mut shell, &words);
+    pair.match_plain_wrap(&mut shell);
+    frozen_match_focused_widths(&pair, &mut shell);
+    let mut selections = Vec::new();
+    for which in [Which::Note, Which::Plain] {
+        pair.reset(&mut shell, which, &words, 137..137, false);
+        let (n, p) = (pair.note.clone(), pair.plain.clone());
+        let at = shell.update(move |_, _, cx| {
+            let f = if which == Which::Note {
+                n.input(cx)
+            } else {
+                p.input()
+            };
+            let b = f.read(cx).range_to_bounds(&(137..137)).unwrap();
+            gpui::point(b.left(), b.center().y)
+        });
+        shell.click_at_count(at, 1);
+        shell.click_at_count(at, 2);
+        selections.push(pair.state(&mut shell, which).1);
+    }
+    assert_eq!(selections[1], 9..266);
+    assert_eq!(
+        selections[0], selections[1],
+        "128 characters on either side"
+    );
+}
+
+// The five unchanged GUI probes from the previous review.

@@ -833,8 +833,9 @@ impl RenderOnce for TextEditor {
 /// How far a press may move and still be a click on a link.
 const CLICK_SLOP: gpui::Pixels = gpui::px(3.0);
 
-/// Whether the pointer at `now` is past `CLICK_SLOP` from the press at `at`.
-fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> bool {
+/// Whether the pointer at `now` is past `CLICK_SLOP` from the press at `at`: the one allowance
+/// of a click, a link's in the source and the note editor's alike.
+pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> bool {
     (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
 }
 
@@ -856,12 +857,7 @@ pub(super) fn follow_links_in(
         .relative()
         .child(press_watch(press.clone()))
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-            // Shift and Alt with the key are the input's own selection gestures (extend; add a
-            // caret, or a block selection): they never follow a link.
-            let keys = event.modifiers;
-            let link = (keys.secondary(cx) && !keys.shift && !keys.alt)
-                .then(|| link_at_point(&down_input, whole.as_ref(), event.position, window, cx))
-                .flatten();
+            let link = link_press(&down_input, whole.as_ref(), event, window, cx);
             down.update(cx, |press, _| {
                 press.0 = link.map(|target| (event.position, target));
             });
@@ -874,6 +870,22 @@ pub(super) fn follow_links_in(
                 follow_link(target, &links, window, cx);
             }
         })
+}
+
+/// The link a press follows at its release (`follow_links_in`): a press with Ctrl (Cmd) on a
+/// link's characters. Shift and Alt with the key are the input's own selection gestures (extend;
+/// add a caret, or a block selection): they never follow a link.
+pub(super) fn link_press(
+    input: &Entity<TextareaState>,
+    whole: Option<&WholeText>,
+    event: &gpui::MouseDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<super::markdown::LinkTarget> {
+    let keys = event.modifiers;
+    (keys.secondary(cx) && !keys.shift && !keys.alt)
+        .then(|| link_at_point(input, whole, event.position, window, cx))
+        .flatten()
 }
 
 /// Watches the whole window while a Ctrl+press on a link is held (an element's own move and

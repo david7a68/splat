@@ -48,7 +48,7 @@ pub(crate) use note::SET_VALUES;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pointer {
     Idle,
-    /// The button is held after a press, and the pointer is still within `CLICK_SLOP` of it.
+    /// The button is held after a press, and the pointer is still within the click's allowance (`near`) of it.
     /// A release commits it as a click; a move past the slop starts a hold.
     Pressed(Held),
     /// A left press came while the frame on screen did not show the model as it is (`Answer::
@@ -89,12 +89,51 @@ enum Pointer {
     /// The button is up after a click: a second press near `origin` acts on `at`, while the
     /// frame on screen still puts the words where that click read them (`stamp`: no scroll, load,
     /// edit or move of the document since; the block the click opened does not count). A key, an
-    /// edit or a move past `CLICK_SLOP` ends it.
+    /// edit or a move past the click's allowance (`near`) ends it.
     Released {
         at: Stamped<NoteByte>,
         origin: Point<Pixels>,
         stamp: Stamped<FrameStamp>,
     },
+}
+
+/// The pointer's state as `NoteState` keeps it: at rest, or active with the watch that ends it
+/// at any keystroke in the window (`keystrokes`). An active state without the watch cannot be
+/// written, and a resting editor watches no key.
+enum Tracked {
+    Idle,
+    Active {
+        /// Never `Pointer::Idle` (`NoteState::track`).
+        pointer: Pointer,
+        keys: Subscription,
+    },
+}
+
+impl Tracked {
+    fn now(&self) -> Pointer {
+        match self {
+            Self::Idle => Pointer::Idle,
+            Self::Active { pointer, .. } => *pointer,
+        }
+    }
+}
+
+/// Every keystroke in the editor's window, before it is dispatched (also one bound to an action,
+/// which reaches no key-down listener, and one the note does not take): it ends a press or a
+/// hold, and the record a second press acts on (`Input::KeyDown`).
+fn keystrokes(window: &Window, cx: &mut Context<NoteState>) -> Subscription {
+    let this = cx.weak_entity();
+    let home = window.window_handle();
+    cx.intercept_keystrokes(move |_, window, cx| {
+        if window.window_handle() != home {
+            return;
+        }
+        #[cfg(test)]
+        KEYSTROKES.with(|count| count.set(count.get() + 1));
+        if let Some(this) = this.upgrade() {
+            this.update(cx, |this, cx| this.input(Input::KeyDown, window, cx));
+        }
+    })
 }
 
 /// A press while the button is held and the pointer within the slop (`Pointer::Pressed`): what
@@ -110,7 +149,7 @@ struct Held {
     clicks: usize,
     stamp: Stamped<FrameStamp>,
     /// The pressed byte is the open block's: as in its text area, any move with the button held
-    /// is a drag (elsewhere a press may move `CLICK_SLOP` and stay a press).
+    /// is a drag (elsewhere a press may move the click's allowance (`near`) and stay a press).
     source: bool,
 }
 
@@ -178,8 +217,9 @@ enum Answer {
 /// One move of the pointer's state (`NoteState::pointer`).
 #[derive(Clone, Copy)]
 enum Step<'a> {
-    /// A left press.
-    Down(Press, &'a gpui::MouseDownEvent),
+    /// A left press; `true`: a Ctrl+press on a link in the open block (`field::link_press`),
+    /// held as the link's.
+    Down(Press, &'a gpui::MouseDownEvent, bool),
     /// The pointer moved; `held`: with the left button down.
     Moved(Point<Pixels>, bool),
     /// The left button came up here, anywhere in the window.
@@ -193,17 +233,15 @@ enum Step<'a> {
     Key,
     /// The words were taken whole (a load).
     Load,
-    /// The keyboard left the text area or the editor's frame (the editor was hidden, or another
-    /// control took it).
+    /// The text area lost the keyboard (to a control in the note, or out of the editor).
     Blur,
+    /// The keyboard left the editor: its frame and everything in it (the editor was hidden, or
+    /// a control elsewhere took it). A move of the keyboard inside the frame is none.
+    Leave,
     /// The window stopped being the active one, or the pointer moved while the editor was not
     /// drawn: the release will not come here.
     Cancel,
 }
-
-/// How far the pointer may move and still be at the place of the press before: a press, not a
-/// drag (as GPUI's own drag threshold, a few pixels).
-const CLICK_SLOP: Pixels = px(3.0);
 
 /// How many paints a drag's release waits for a frame that answers (`Pointer::Releasing`); one
 /// is enough unless the drawn rows are measured again then. After them the hold ends where it
@@ -212,6 +250,8 @@ const RELEASE_PAINTS: u8 = 3;
 
 #[cfg(test)]
 thread_local! {
+    /// How many keystrokes reached an editor's watch (`keystrokes`).
+    pub(crate) static KEYSTROKES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times the editor worked out the byte at a point (`NoteState::pointed`): a
     /// frame with the button held and the pointer at rest works out none.
     pub(crate) static POINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -224,8 +264,10 @@ thread_local! {
 const SCROLL_STEP: std::time::Duration = std::time::Duration::from_millis(16);
 const LONGEST_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// Whether `b` is within a click's allowance of `a` (`field::past_slop`, the one allowance: a
+/// press that moves no farther is a press, not a drag).
 fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
-    (a.x - b.x).abs().max((a.y - b.y).abs()) <= CLICK_SLOP
+    !field::past_slop(a, b)
 }
 
 /// The word a double press at byte `at` of `text` selects, by the library text area's rule
@@ -373,8 +415,9 @@ pub(super) enum Input<'a> {
     /// A left press on a drawn block (`Press::At` on its words, `Press::Control` on a
     /// control), or below the last block or on an empty note (`Press::End`).
     Press(Press, &'a gpui::MouseDownEvent),
-    /// A press inside the open block, any button, before the text area sees it.
-    PressInArea(&'a gpui::MouseDownEvent),
+    /// A press inside the open block, any button, before the text area sees it; `true`: a
+    /// Ctrl+press on a link (`field::link_press`).
+    PressInArea(&'a gpui::MouseDownEvent, bool),
     /// A drawn task box whose `[` is at this source byte was pressed and released (or Enter or
     /// Space on it); `true`: it was drawn done.
     Task(usize, bool),
@@ -388,8 +431,10 @@ pub(super) enum Input<'a> {
     Cancel,
     /// The text area changed (an edit, a caret move, its notify).
     TextArea,
-    /// The keyboard left the text area, or the editor (its frame and the text area in it).
+    /// The text area lost the keyboard.
     Blur,
+    /// The keyboard left the editor (its frame and everything in it).
+    Leave,
     /// The frame took the keyboard (Tab reached a note at rest).
     Focus,
 }
@@ -433,8 +478,9 @@ pub struct NoteState {
     asked: Option<BodyRevision>,
     /// A flush waits for the end of the event (`defer_flush`).
     flush_waits: bool,
-    /// The mouse on the note: a held press, or the record a second press acts on.
-    pointer: Pointer,
+    /// The mouse on the note: a held press, or the record a second press acts on, with the
+    /// keystroke watch it keeps while it is not `Idle` (`Tracked`).
+    pointer: Tracked,
     /// The run of Up and Down keys going on (`Run`).
     goal: Option<Stamped<Run>>,
     /// How many of the DM's inputs came, counted in one place (`input`): a run holds only from
@@ -493,23 +539,8 @@ impl NoteState {
             // area has it, or from the text area): as the text area's blur. A move between the
             // frame and its text area is none.
             cx.on_focus_out(&focus, window, |this: &mut Self, _, window, cx| {
-                this.input(Input::Blur, window, cx);
+                this.input(Input::Leave, window, cx);
             }),
-            // Every keystroke in this window, before it is dispatched (also one bound to an
-            // action, which reaches no key-down listener, and one the note does not take): it
-            // ends a press or a hold, and the record a second press acts on.
-            {
-                let this = cx.weak_entity();
-                let home = window.window_handle();
-                cx.intercept_keystrokes(move |_, window, cx| {
-                    if window.window_handle() != home {
-                        return;
-                    }
-                    if let Some(this) = this.upgrade() {
-                        this.update(cx, |this, cx| this.input(Input::KeyDown, window, cx));
-                    }
-                })
-            },
             // Another window took the mouse and the keyboard: a press or drag here ends.
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 if !window.is_window_active() {
@@ -526,7 +557,7 @@ impl NoteState {
             on_step: None,
             asked: None,
             flush_waits: false,
-            pointer: Pointer::Idle,
+            pointer: Tracked::Idle,
             goal: None,
             inputs: 0,
             links: Links::default(),
@@ -587,10 +618,10 @@ impl NoteState {
                 self.key(key, window, cx)
             }
             Input::KeyDown => self.pointer(Step::Key, window, cx),
-            Input::Press(press, event) => self.pointer(Step::Down(press, event), window, cx),
-            Input::PressInArea(event) => {
+            Input::Press(press, event) => self.pointer(Step::Down(press, event, false), window, cx),
+            Input::PressInArea(event, link) => {
                 if event.button == gpui::MouseButton::Left {
-                    self.pointer(Step::Down(Press::At, event), window, cx)
+                    self.pointer(Step::Down(Press::At, event, link), window, cx)
                 } else {
                     // The text area's own menu: after the DM's move ended a composition and
                     // took its words.
@@ -622,9 +653,15 @@ impl NoteState {
                 self.pointer(Step::Blur, window, cx);
                 false
             }
+            Input::Leave => {
+                self.note.dm(window, cx, |_, _, _| ());
+                self.press.update(cx, LinkPress::drop);
+                self.pointer(Step::Leave, window, cx);
+                false
+            }
             Input::Focus => {
                 let at_rest = self.note.read().seat().is_none();
-                match self.pointer {
+                match self.pointer.now() {
                     // A press on a note at rest gave the frame the keyboard: its release opens
                     // the note, where it lands.
                     Pointer::Pressed(_)
@@ -875,15 +912,20 @@ impl NoteState {
     /// words it is of; not yet while that frame does not show the model as it is now (a press,
     /// a key or a scroll since the last paint), or while its drawn rows are not where the next
     /// frame puts them (`SourceProbe::settled`: a resize, or rows measured for the first time).
-    fn pointed(&self, position: Point<Pixels>, cx: &App) -> Answer {
+    fn pointed(&self, position: Point<Pixels>, window: &mut Window, cx: &mut App) -> Answer {
         #[cfg(test)]
         POINTED.with(|count| count.set(count.get() + 1));
         if self.shown != Some(self.showing()) || !self.probe.settled() {
             return Answer::NotYet;
         }
         let model = self.note.read();
-        let input = self.note.input().read(cx);
-        match byte_at(model, &self.probe, input, (position, self.scroll.bounds())) {
+        let input = self.note.input().clone();
+        match byte_at(
+            model,
+            &self.probe,
+            (&input, window, cx),
+            (position, self.scroll.bounds()),
+        ) {
             Some(at) => Answer::At(model.stamp(at)),
             None => Answer::Nothing,
         }
@@ -931,7 +973,7 @@ impl NoteState {
         use Pointer::{Dragging, Idle, Pressed, Released, Releasing, Waiting};
         // A drag is over once the model holds no more: a key, a write or a load ended the hold
         // (the model's own fact, no flag here). A control the drag started on lets go.
-        let was = match self.pointer {
+        let was = match self.pointer.now() {
             Dragging { .. } | Releasing { .. } if !self.note.read().holding() => {
                 self.probe.let_go(cx);
                 Idle
@@ -944,17 +986,20 @@ impl NoteState {
             // it is held: the same press.
             (
                 Pressed(Held { origin, .. }) | Waiting { origin, .. },
-                Step::Down(Press::Control, event),
+                Step::Down(Press::Control, event, _),
             ) if origin == event.position => (was, false),
-            (Idle | Pressed(_) | Waiting { .. } | Released { .. }, Step::Down(press, event)) => {
-                let next = self.press(press, was, event, window, cx);
+            (
+                Idle | Pressed(_) | Waiting { .. } | Released { .. },
+                Step::Down(press, event, link),
+            ) => {
+                let next = self.press(press, was, (event, link), window, cx);
                 (next, !matches!(press, Press::Control))
             }
             // A press while a drag holds (its release was not seen, or not worked out yet): the
             // hold ends first.
-            (Dragging { .. } | Releasing { .. }, Step::Down(press, event)) => {
+            (Dragging { .. } | Releasing { .. }, Step::Down(press, event, link)) => {
                 self.end_hold(window, cx);
-                let next = self.press(press, Idle, event, window, cx);
+                let next = self.press(press, Idle, (event, link), window, cx);
                 (next, !matches!(press, Press::Control))
             }
             (Idle, Step::Moved(..) | Step::Up(_)) => (Idle, false),
@@ -1099,16 +1144,40 @@ impl NoteState {
             // left the note (the editor was hidden, or another control took it). The hold ends
             // where it is, the keyboard stays where it went, and a control the drag started on
             // lets go. (A load ended the hold.)
-            (Dragging { .. } | Releasing { .. }, Step::Load | Step::Cancel | Step::Blur) => {
+            (
+                Dragging { .. } | Releasing { .. },
+                Step::Load | Step::Cancel | Step::Blur | Step::Leave,
+            ) => {
                 self.settle_hold(window, cx);
                 self.probe.let_go(cx);
                 (Idle, false)
             }
             // A press on a control takes the keyboard for itself: that press goes on.
             (Idle | Pressed(_) | Waiting { .. } | Released { .. }, Step::Blur) => (was, false),
+            // The keyboard left the editor: a press ends without its release, and a control
+            // held under it lets go, so a release elsewhere and a later hover act on nothing.
+            (Pressed(_), Step::Leave) => {
+                self.probe.let_go(cx);
+                (Idle, false)
+            }
+            (Idle | Waiting { .. } | Released { .. }, Step::Leave) => (Idle, false),
         };
-        self.pointer = next;
+        self.track(next, window, cx);
         took
+    }
+
+    /// The pointer's next state, with the keystroke watch it keeps while not `Idle`: made when
+    /// it leaves `Idle`, dropped when it comes back.
+    fn track(&mut self, next: Pointer, window: &mut Window, cx: &mut Context<Self>) {
+        let was = std::mem::replace(&mut self.pointer, Tracked::Idle);
+        self.pointer = match (next, was) {
+            (Pointer::Idle, _) => Tracked::Idle,
+            (pointer, Tracked::Active { keys, .. }) => Tracked::Active { pointer, keys },
+            (pointer, Tracked::Idle) => Tracked::Active {
+                pointer,
+                keys: keystrokes(window, cx),
+            },
+        };
     }
 
     /// Work the pointer's state out again right after this paint (`Step::Resolve`).
@@ -1130,7 +1199,7 @@ impl NoteState {
         &mut self,
         press: Press,
         was: Pointer,
-        event: &gpui::MouseDownEvent,
+        (event, link): (&gpui::MouseDownEvent, bool),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pointer {
@@ -1157,7 +1226,7 @@ impl NoteState {
                 let model = self.note.read();
                 Answer::At(model.stamp(model.byte(model.source().len())))
             }
-            (None, Press::At | Press::Control) => self.pointed(origin, cx),
+            (None, Press::At | Press::Control) => self.pointed(origin, window, cx),
         };
         let pressed = match answer {
             Answer::At(pressed) => pressed,
@@ -1196,7 +1265,9 @@ impl NoteState {
             Press::At | Press::End => self.keyboard_to_note(window, cx),
         }
         let model = self.note.read();
+        // A Ctrl+press on a link is held as the link's control: within the click's allowance.
         let source = matches!(press, Press::At)
+            && !link
             && model.seat().is_some_and(|seat| {
                 model
                     .read(&at)
@@ -1214,7 +1285,7 @@ impl NoteState {
         })
     }
 
-    /// A click's release (within `CLICK_SLOP` of the press): on a control, nothing (the control
+    /// A click's release (within the click's allowance (`near`) of the press): on a control, nothing (the control
     /// acts at the release); on words or below the last block, one move of the DM's: the press's
     /// selection (`Grip`: the caret at the pressed byte, read on the frame on screen at the
     /// press, where nothing opened since; Shift's range; a second press's word or a third
@@ -1269,7 +1340,7 @@ impl NoteState {
             click_count: clicks,
             first_mouse: false,
         };
-        let next = match self.press(press, Idle, &event, window, cx) {
+        let next = match self.press(press, Idle, (&event, false), window, cx) {
             Pressed(held) if !held.still(pointer) => {
                 let next = self.drag_to(held.grip, pointer, None, window, cx);
                 self.keyboard_to_note(window, cx);
@@ -1316,7 +1387,7 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pointer {
-        let answer = self.pointed(position, cx);
+        let answer = self.pointed(position, window, cx);
         let resolved = match answer {
             Answer::At(_) | Answer::Nothing => Some(self.showing()),
             Answer::NotYet => None,
@@ -1377,7 +1448,7 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pointer {
-        let answer = self.pointed(position, cx);
+        let answer = self.pointed(position, window, cx);
         if let Answer::NotYet = answer
             && paints + 1 < RELEASE_PAINTS
         {
@@ -2055,10 +2126,12 @@ fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) 
 fn byte_at(
     model: &NoteModel,
     probe: &SourceProbe,
-    input: &TextareaState,
+    (input, window, cx): (&Entity<TextareaState>, &mut Window, &mut App),
     (position, column): (Point<Pixels>, gpui::Bounds<Pixels>),
 ) -> Option<NoteByte> {
-    let area = model.seat().map(|seat| (seat, input.input_bounds()));
+    let area = model
+        .seat()
+        .map(|seat| (seat, input.read(cx).input_bounds()));
     let drawn = probe.document_extent();
     let top = [drawn.map(|(top, _)| top), area.map(|area| area.1.top())]
         .into_iter()
@@ -2091,11 +2164,13 @@ fn byte_at(
     };
     if bounds.top() <= y && y < bounds.bottom() {
         let text = model.view()?.text;
-        let map = input.display_map();
-        let line = input.line_height()?.max(px(1.0));
-        let row = ((y - bounds.top()) / line).floor().max(0.0) as usize;
-        let row = row.min(map.display_row_count().saturating_sub(1));
-        let at = pointer_on_row(input, map, text, row, position.x);
+        let row = {
+            let input = input.read(cx);
+            let line = input.line_height()?.max(px(1.0));
+            let row = ((y - bounds.top()) / line).floor().max(0.0) as usize;
+            row.min(input.display_map().display_row_count().saturating_sub(1))
+        };
+        let at = source_hit((input, window, cx), text, row, position);
         return Some(model.byte(seat.note(SeatByte::new(at)).get()));
     }
     let (start, end) = (seat.start().get(), seat.end().get());
@@ -2255,69 +2330,129 @@ pub(super) fn closest_on_row(
     (nearest, false)
 }
 
-/// The byte under `x` on display row `row` of the open block, as the library text area reads
-/// a press or a drag there (GPUI's `ShapedLine::closest_index_for_x` on the row, through
-/// gpui-base's `closest_index_for_position`): the first character whose caret place is at or
-/// past `x`, or the one before it when that is nearer (a tie goes before); past the last
-/// character's caret place, the row's end, which on a row that goes on after a soft wrap is the
-/// next row's first byte. A row of one byte: its end past the byte's middle. So right of a
-/// wrapped row is the byte where the next row starts, as in the text area (Up and Down keep
-/// their own rule, `closest_on_row`).
-fn pointer_on_row(
-    input: &TextareaState,
-    map: &library::DisplayMap,
-    text: &str,
-    row: usize,
-    x: Pixels,
-) -> usize {
+/// The first byte of display row `row` of `text` and its end: the next row's first byte at a
+/// soft wrap, else the line's end (the library's display map).
+fn row_bytes(map: &library::DisplayMap, text: &str, row: usize) -> (usize, usize) {
     let start_point = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row, 0));
     let start = point_byte(text, start_point.line, start_point.col);
     let line_end = text[start..]
         .find('\n')
         .map_or(text.len(), |newline| start + newline);
-    let end = if row + 1 < map.display_row_count() {
+    if row + 1 < map.display_row_count() {
         let next = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row + 1, 0));
         if next.line == start_point.line {
-            point_byte(text, next.line, next.col).min(line_end)
-        } else {
-            line_end
+            return (start, point_byte(text, next.line, next.col).min(line_end));
         }
-    } else {
-        line_end
-    };
-    // Each character's place: its glyph's left edge as the text area draws it (a character
-    // whose own bounds are missing, where its styles split: its caret's place).
-    let places: Vec<(usize, Pixels, Pixels)> = text[start..end]
-        .char_indices()
-        .filter_map(|(offset, letter)| {
-            let at = start + offset;
-            let caret = input.range_to_bounds(&(at..at));
-            let own = input.range_to_bounds(&(at..at + letter.len_utf8()));
-            let left = own.or(caret)?.left();
-            let right = own.map_or(left, |own| own.right());
-            Some((at, left, right))
-        })
-        .collect();
-    // The row's left edge, where the row's places are measured from.
-    let left = places
-        .first()
-        .map_or(input.input_bounds().left(), |place| place.1);
-    let (mut before, mut before_x) = (start, left);
-    for &(at, place, _) in &places {
-        if place >= x {
-            return if place - x < x - before_x { at } else { before };
-        }
-        (before, before_x) = (at, place);
     }
-    match places.as_slice() {
-        [(_, left, right)] if end - start == 1 => {
-            if x - *left > (*right - *left) / 2.0 {
-                end
+    (start, line_end)
+}
+
+/// Byte offset of `text` at `units` UTF-16 units from its start.
+fn utf16_byte(text: &str, units: usize) -> usize {
+    let mut counted = 0;
+    for (at, letter) in text.char_indices() {
+        if counted >= units {
+            return at;
+        }
+        counted += letter.len_utf16();
+    }
+    text.len()
+}
+
+/// How far a glyph may reach to each side of a point (`source_hit`): wider than any glyph.
+const GLYPH_REACH: f32 = 96.0;
+
+/// The byte of the open block's `text` under `position` on display row `row`, as the library
+/// text area reads a press or a drag there (gpui-base `resolve_mouse_position`, state.rs:3896,
+/// with GPUI's `ShapedLine::closest_index_for_x`: both private to them). Built on the library's
+/// one public answer for a point, `character_index_for_point` (state.rs:5387), which gives the
+/// glyph under a point (GPUI's `index_for_x`) in UTF-16 units, or nothing right of the row and
+/// outside the text area. The adapter: the glyph's left and right edges are where that answer
+/// changes (found by halving); then the half-glyph rule of `closest_index_for_x`: the next
+/// glyph's byte when its edge is strictly nearer than this glyph's, else this glyph's; past the
+/// row's last glyph, the row's end (the next row's first byte at a soft wrap), and a row of one
+/// byte its end past the glyph's middle. Glyphs, not characters: a ligature, an emoji or a letter
+/// with its accent is one, and right-to-left text is read in the order it is drawn. Left of the
+/// row is its start, right of it its end.
+fn source_hit(
+    (input, window, cx): (&Entity<TextareaState>, &mut Window, &mut App),
+    text: &str,
+    row: usize,
+    position: Point<Pixels>,
+) -> usize {
+    use gpui::EntityInputHandler as _;
+    let (start, end, left) = {
+        let input = input.read(cx);
+        let (start, end) = row_bytes(input.display_map(), text, row);
+        let left = input
+            .range_to_bounds(&(start..start))
+            .map_or(input.input_bounds().left(), |caret| caret.left());
+        (start, end, left)
+    };
+    let mut glyph = |x: Pixels| {
+        input
+            .update(cx, |input, cx| {
+                input.character_index_for_point(point(x, position.y), window, cx)
+            })
+            .map(|units| utf16_byte(text, units))
+            .filter(|at| (start..end).contains(at))
+    };
+    let x = position.x;
+    let Some(here) = glyph(x) else {
+        return if x < left { start } else { end };
+    };
+    // Where the answer stops being `here`, from `inside` toward `outside`.
+    let mut edge = |inside: Pixels, outside: Pixels| {
+        let (mut inside, mut outside) = (inside, outside);
+        for _ in 0..16 {
+            let middle = (inside + outside) / 2.0;
+            if glyph(middle) == Some(here) {
+                inside = middle;
             } else {
-                start
+                outside = middle;
             }
         }
-        _ => end,
+        (outside, glyph(outside))
+    };
+    let (right, next) = edge(x, x + px(GLYPH_REACH));
+    // The glyph's left edge: its caret place, where that is at or left of the pointer (exact,
+    // so a pointer on the edge is on this glyph, as in GPUI); else where the answer changes.
+    let caret = input
+        .read(cx)
+        .range_to_bounds(&(here..here))
+        .map(|caret| caret.left())
+        .filter(|caret| *caret <= x && x - *caret < px(GLYPH_REACH));
+    let here_left = match caret {
+        Some(caret) => caret,
+        None if here == start => left,
+        None => {
+            let mut glyph = |x: Pixels| {
+                input
+                    .update(cx, |input, cx| {
+                        input.character_index_for_point(point(x, position.y), window, cx)
+                    })
+                    .map(|units| utf16_byte(text, units))
+            };
+            let (mut inside, mut outside) = (x, x - px(GLYPH_REACH));
+            for _ in 0..16 {
+                let middle = (inside + outside) / 2.0;
+                if glyph(middle) == Some(here) {
+                    inside = middle;
+                } else {
+                    outside = middle;
+                }
+            }
+            outside
+        }
+    };
+    if x <= here_left {
+        return here;
+    }
+    match next {
+        Some(next) if right - x < x - here_left => next,
+        Some(_) => here,
+        None if end - start == 1 && x - here_left <= (right - here_left) / 2.0 => start,
+        None => end,
     }
 }
 

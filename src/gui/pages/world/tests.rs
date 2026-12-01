@@ -1878,6 +1878,19 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         words(&mut shell).is_some_and(|words| words.ends_with(" Holds the bridge.")),
         "7: Ctrl+Y gives it back"
     );
+    if std::env::var_os("RECHECK_HOST_PADDING").is_some() {
+        shell.update(|root, _, _| root.app.lookup.close());
+        let h = shell.update(move |root, window, cx| {
+            root.pages
+                .world
+                .jump
+                .editor(campaign.id, faction, window, cx)
+        });
+        let frame = shell.bounds("Text").unwrap();
+        crate::gui::kit::note_editor::tests::frozen_host_edges(&mut shell, &h, frame, "world");
+        return;
+    }
+
     // D1, D2 and D4 in Lookup's editor and in World's (its pane's column, `scroll_in`), on words
     // long enough to scroll (invented words).
     let lines: String = (1..=40)
