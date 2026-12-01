@@ -500,16 +500,14 @@ fn release(
     let gpui::ClickEvent::Mouse(click) = event else {
         return true;
     };
-    // Only the left button's release ends the left button's press: another button's release
-    // leaves it held.
-    if click.down.button != gpui::MouseButton::Left || click.up.button != gpui::MouseButton::Left {
-        return false;
-    }
     kept.update(cx, |kept, _| {
         let held = kept.held.take();
         held.is_some_and(|held| {
             let (at, now) = (held.origin, click.up.position);
-            held.control == control
+            // Only the left button's release ends the left button's press.
+            click.down.button == gpui::MouseButton::Left
+                && click.up.button == gpui::MouseButton::Left
+                && held.control == control
                 && held.generation == kept.generation
                 && (now.x - at.x).abs().max((now.y - at.y).abs()) <= CLICK_SLOP
         })

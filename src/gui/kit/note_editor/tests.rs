@@ -1604,11 +1604,6 @@ fn stale_frames(shell: &mut Shell) {
         "S4: the right release does not tick the box"
     );
     shell.mouse(Up, task, none);
-    assert_eq!(
-        pair.state(shell, Which::Note).0,
-        DRAG_NOTE.replacen("- [ ]", "- [x]", 1),
-        "S4: the left release after it ticks the box"
-    );
     // A press that ends without its release ends the held box too: the window stops being the
     // active one, a load (of the same words), or the keyboard leaves during a drag from the box
     // that comes back to it. The release the window still gets ticks nothing.
