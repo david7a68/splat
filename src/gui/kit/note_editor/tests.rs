@@ -1118,6 +1118,9 @@ pub(crate) fn controls_art(shell: &mut Shell) -> tempfile::TempDir {
 pub(crate) fn long_presses_act(shell: &mut Shell, note: &NoteHandle, rolls: bool) {
     use crate::gui::harness::MouseInput::{Down, Up};
     let none = gpui::Modifiers::default();
+    // The campaign's index is in first: one that lands during a long hold prepares the words
+    // again, and the release rightly does nothing.
+    shell.wait_for_index();
     {
         let note = note.clone();
         shell.update(move |_, window, cx| note.set_caret(0, window, cx));
