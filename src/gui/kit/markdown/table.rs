@@ -254,11 +254,18 @@ pub(super) fn draw(
                 let Some(start) = block.rows.get(row).copied() else {
                     return line;
                 };
+                // The row's own bytes: to the next row's start, the last to the block's end.
+                let end = block.rows.get(row + 1).copied().unwrap_or(block.range.end);
                 let presses = presses.clone();
                 let range = block.range.clone();
                 line.relative()
                     .child(super::source::position(move |bounds| {
-                        presses.row(bounds, range.clone(), start);
+                        presses.row(
+                            bounds,
+                            range.clone(),
+                            start..end,
+                            super::source::Look::Whole,
+                        );
                     }))
             })
             .children(positions.map(|position| cell(row, position)))

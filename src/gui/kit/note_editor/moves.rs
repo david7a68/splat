@@ -2567,6 +2567,36 @@ impl NoteHandle {
         self.0.read(cx).probe.point(at)
     }
 
+    /// Every caret place of the drawn words in the last layout, row by row (top, bottom, and
+    /// each place's source bytes on its two sides and its x), for tests.
+    #[cfg(test)]
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn drawn_carets(
+        &self,
+        cx: &App,
+    ) -> Vec<(Pixels, Pixels, Vec<(usize, usize, Pixels)>, bool)> {
+        self.0.read(cx).probe.carets()
+    }
+
+    /// The drawn document's rows in the last layout, for tests.
+    #[cfg(test)]
+    pub(crate) fn drawn_rows(&self, cx: &App) -> Vec<DrawnRow> {
+        self.0.read(cx).probe.rows()
+    }
+
+    /// The boxes the Reader paints to show `range` of `words` selected, from the last layout
+    /// (`SourceProbe::tint`), for tests.
+    #[cfg(test)]
+    pub(crate) fn tint(
+        &self,
+        words: &str,
+        range: Range<usize>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<gpui::Bounds<Pixels>> {
+        self.0.read(cx).probe.tint(words, range, window)
+    }
+
     /// The frame's own focus handle, for tests.
     #[cfg(test)]
     pub(crate) fn frame_focus(&self, cx: &App) -> FocusHandle {

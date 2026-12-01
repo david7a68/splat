@@ -1,6 +1,7 @@
 //! A paragraph's words that measure where each link's words are laid out (`LinkBoxes`), so the
-//! next frame can put a pressable, focusable target over each link (`Draw::link_target`). Reader
-//! words cannot be selected or copied yet (`docs/design-system.md`, Known gaps).
+//! next frame can put a pressable, focusable target over each link (`Draw::link_target`). The
+//! same boxes show a selected range (`source::tint`); Reader words cannot be selected or copied by
+//! themselves yet (`docs/design-system.md`, Known gaps).
 use super::source::{Map, Recorder, SourceRange};
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
@@ -164,7 +165,7 @@ impl Element for Words {
 }
 
 /// The boxes, one per line, that the words at `range` take, relative to `origin`.
-fn line_boxes(
+pub(super) fn line_boxes(
     layout: &gpui::TextLayout,
     range: Range<usize>,
     text: &str,

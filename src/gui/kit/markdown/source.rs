@@ -84,6 +84,34 @@ impl Map {
         }))
     }
 
+    /// The shown bytes whose source is in `range`: of an exact stretch, each byte whose source
+    /// byte is in it; a stretch that is not exact (a mark drawn as something else, a link's
+    /// icon at its anchor) whole, when the range holds all of its source. Hidden markup has no shown byte, so a
+    /// range end inside it starts the span at the next shown character, or ends it after the
+    /// last one. An empty span when no shown byte is in the range.
+    pub fn shown_span(&self, range: &SourceRange) -> Range<usize> {
+        let mut span: Option<Range<usize>> = None;
+        for stretch in &self.stretches {
+            let (from, to) = (stretch.source.start.0, stretch.source.end.0);
+            let shown = if stretch.exact {
+                let (low, high) = (from.max(range.start.0), to.min(range.end.0));
+                let at = |byte: usize| stretch.shown.start + (byte - from).min(stretch.shown.len());
+                (low < high).then(|| at(low)..at(high))
+            } else {
+                // A drawn thing with no source of its own (a link's icon) is at its anchor byte.
+                let holds = range.start.0 <= from && to <= range.end.0;
+                (holds && (from < to || from < range.end.0)).then(|| stretch.shown.clone())
+            };
+            if let Some(shown) = shown {
+                span = Some(match span {
+                    Some(span) => span.start.min(shown.start)..span.end.max(shown.end),
+                    None => shown,
+                });
+            }
+        }
+        span.unwrap_or(0..0)
+    }
+
     pub fn range(&self, range: Range<usize>) -> SourceRange {
         let start = self
             .at(ShownByte(range.start), false)
@@ -354,15 +382,23 @@ impl Recorder {
     }
 
     /// A drawn block of source lines with no words (a blank run, a hidden block, a rule, a
-    /// figure): one row per line, each at its line's start (rule V: every drawn block gives its
-    /// rows to the document's one sequence of rows).
-    pub fn lines(&self, bounds: Bounds<Pixels>, range: SourceRange, lines: &[SourceByte]) {
+    /// figure), drawn as `look`: one row per line, each at its line's start (rule V: every drawn
+    /// block gives its rows to the document's one sequence of rows). The last row runs to the
+    /// block's end.
+    pub fn lines(
+        &self,
+        bounds: Bounds<Pixels>,
+        range: SourceRange,
+        lines: &[SourceByte],
+        look: Look,
+    ) {
         let count = lines.len().max(1);
         let height = bounds.size.height / count as f32;
         for (n, start) in lines.iter().enumerate() {
             let top = bounds.top() + height * n as f32;
             let row = Bounds::new(point(bounds.left(), top), size(bounds.size.width, height));
-            self.row(row, range.clone(), *start);
+            let end = lines.get(n + 1).copied().unwrap_or(range.end);
+            self.row(row, range.clone(), *start..end, look);
         }
         if lines.is_empty() {
             self.block(bounds, range);
@@ -379,8 +415,10 @@ impl Recorder {
         self.push(bounds, range, HitKind::Mark(start));
     }
 
-    pub fn row(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
-        self.push(bounds, range, HitKind::Row(start));
+    /// One drawn row of block `range`: its own source bytes `line` (a source line, a table
+    /// row), drawn as `look`.
+    pub fn row(&self, bounds: Bounds<Pixels>, range: SourceRange, line: SourceRange, look: Look) {
+        self.push(bounds, range, HitKind::Row(line, look));
     }
 
     pub fn words(&self, layout: TextLayout, text: SharedString, map: Rc<Map>, range: SourceRange) {
@@ -397,12 +435,25 @@ struct Hit {
 }
 
 enum HitKind {
+    /// A block drawn as one with no rows of its own (field rows, words with no map).
     Block,
-    Row(SourceByte),
+    /// One drawn row and its own source bytes (a source line, a table row, a figure).
+    Row(SourceRange, Look),
     /// A list item's mark: a stop of the item's first row for Up and Down (rule V), its line's
     /// start; no press target.
     Mark(SourceByte),
     Words(TextLayout, SharedString, Rc<Map>),
+}
+
+/// How a drawn row with no words shows a selection over its source bytes (`tint`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    /// It has ink (a figure, a managed block, a rule, a table row): its whole bounds, when the
+    /// selection holds any of its bytes before its line break.
+    Whole,
+    /// It has no ink (a blank line, a hidden line or comment): a one-space cell at its start,
+    /// when the selection holds its line break.
+    Blank,
 }
 
 /// One row of the drawn document (rule V), as the last layout placed it: its top and bottom in
@@ -430,7 +481,8 @@ impl Hit {
         };
         match &self.kind {
             HitKind::Block => one(self.range.start),
-            HitKind::Row(start) | HitKind::Mark(start) => one(*start),
+            HitKind::Row(line, _) => one(line.start),
+            HitKind::Mark(start) => one(*start),
             HitKind::Words(layout, text, map) => word_rows(layout, text, map, &self.range),
         }
     }
@@ -520,7 +572,7 @@ impl Presses {
                 }
                 layout.position_for_index(shown)
             }
-            HitKind::Row(start) if *start == at => Some(hit.bounds.origin),
+            HitKind::Row(line, _) if line.start == at => Some(hit.bounds.origin),
             _ => None,
         };
         // The words that hold the byte; else the words that end at it.
@@ -698,7 +750,7 @@ impl Presses {
                                 .clamp(hit.range.start, hit.range.end),
                         );
                     }
-                    HitKind::Row(start) => return Some(*start),
+                    HitKind::Row(line, _) => return Some(line.start),
                     // A press on an item's mark goes to its words.
                     HitKind::Mark(_) => {}
                     HitKind::Block => above = Some((hit.bounds.bottom(), hit.range.start)),
@@ -708,6 +760,227 @@ impl Presses {
             }
         }
         above.map(|(_, at)| at).or(first).or(Some(SourceByte(0)))
+    }
+}
+
+/// Tests: every caret place of the drawn words, row by row: the row's top and bottom, and each
+/// shown position on it from its start to its end (a soft wrap's too, where the row ends) with
+/// the source bytes on its two sides and its x. Unlike `DrawnRow` stops, no place is left out
+/// for a source byte seen before, so a drawn thing with no source of its own keeps both edges.
+/// The last says whether the row ends its line (no soft wrap comes after it).
+#[cfg(test)]
+pub(crate) type CaretRow = (Pixels, Pixels, Vec<(usize, usize, Pixels)>, bool);
+
+#[cfg(test)]
+impl Presses {
+    pub fn carets(&self) -> Vec<CaretRow> {
+        let mut rows = Vec::new();
+        for hit in self.hits.borrow().iter() {
+            let HitKind::Words(layout, text, map) = &hit.kind else {
+                continue;
+            };
+            let origin = layout.bounds().origin;
+            let height = layout.line_height();
+            let side = |shown: usize, left: bool| {
+                map.at(ShownByte(shown), left)
+                    .unwrap_or(hit.range.start)
+                    .clamp(hit.range.start, hit.range.end)
+                    .0
+            };
+            let (mut top, mut start) = (origin.y, 0);
+            for line in layout.line_layouts().iter() {
+                let len = line.len().min(text.len().saturating_sub(start));
+                let words = &text[start..start + len];
+                let ends = line
+                    .wrap_boundaries()
+                    .iter()
+                    .map(|wrap| line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index)
+                    .chain([len]);
+                let mut row_start = 0;
+                for (n, row_end) in ends.enumerate() {
+                    let places: Vec<_> = (row_start..=row_end)
+                        .filter(|at| words.is_char_boundary(*at))
+                        .map(|at| {
+                            let x = if at == row_start {
+                                px(0.0)
+                            } else {
+                                line.position_for_index(at, height).map_or(px(0.0), |p| p.x)
+                            };
+                            (
+                                side(start + at, true),
+                                side(start + at, false),
+                                origin.x + x,
+                            )
+                        })
+                        .collect();
+                    let row_top = top + height * n as f32;
+                    rows.push((row_top, row_top + height, places, row_end == len));
+                    row_start = row_end;
+                }
+                top += line.size(height).height;
+                start += len + 1;
+            }
+        }
+        rows
+    }
+}
+
+/// A space's width in a font at a size, for a selected line break's cell; `None`: in the prose
+/// type, for a row with no words.
+pub(super) type SpaceWidth<'a> = &'a dyn Fn(Option<(gpui::FontId, Pixels)>) -> Pixels;
+
+impl Presses {
+    /// The boxes that show source bytes `range` selected on the rows this frame built (`tint`),
+    /// in window coordinates.
+    pub fn tint(
+        &self,
+        source: &str,
+        range: &Range<usize>,
+        space: SpaceWidth<'_>,
+    ) -> Vec<Bounds<Pixels>> {
+        let range = SourceByte(range.start)..SourceByte(range.end);
+        tint(&self.hits.borrow(), source, &range, space)
+    }
+}
+
+/// The boxes that show `range` of `source` selected, from one frame's hits: the one rule for
+/// each kind of hit. Words are tinted from the first drawn character in the range to the last,
+/// line by line; a drawn line whose line break is in the range ends in a one-space cell, as the
+/// text area shows a selected line break. A list item's mark is tinted when the range holds its
+/// line's start; a row with ink of its own (a figure, a managed block, a rule, a table row)
+/// whole, when the range holds any of its bytes before its line break; a row with none (a blank
+/// line, a hidden line) by its line break's cell. Only the rows built have hits: it costs
+/// O(rows built).
+fn tint(
+    hits: &[Hit],
+    source: &str,
+    range: &SourceRange,
+    space: SpaceWidth<'_>,
+) -> Vec<Bounds<Pixels>> {
+    let mut boxes = Vec::new();
+    let meets = |bytes: &SourceRange| bytes.start < range.end && range.start < bytes.end;
+    let holds = |at: SourceByte| range.start <= at && at < range.end;
+    for hit in hits.iter().filter(|hit| meets(&hit.range)) {
+        match &hit.kind {
+            HitKind::Words(layout, text, map) => {
+                let words = Drawn { layout, text, map };
+                words.tint((source, &hit.range), range, space, &mut boxes);
+            }
+            HitKind::Row(line, look) => match look {
+                Look::Whole => {
+                    if meets(&before_break(source, line)) {
+                        boxes.push(hit.bounds);
+                    }
+                }
+                Look::Blank => {
+                    if line_break(source, line).is_some_and(holds) {
+                        let width = space(None);
+                        let cell =
+                            Bounds::new(hit.bounds.origin, size(width, hit.bounds.size.height));
+                        add_cell(&mut boxes, cell);
+                    }
+                }
+            },
+            HitKind::Mark(start) => {
+                if holds(*start) {
+                    boxes.push(hit.bounds);
+                }
+            }
+            HitKind::Block => {
+                if meets(&before_break(source, &hit.range)) {
+                    boxes.push(hit.bounds);
+                }
+            }
+        }
+    }
+    boxes
+}
+
+/// The line break that ends source line `line`, if it has one.
+fn line_break(source: &str, line: &SourceRange) -> Option<SourceByte> {
+    let last = line
+        .end
+        .0
+        .checked_sub(1)
+        .filter(|last| *last >= line.start.0)?;
+    (source.as_bytes().get(last) == Some(&b'\n')).then_some(SourceByte(last))
+}
+
+/// Source line `line` without its line break.
+fn before_break(source: &str, line: &SourceRange) -> SourceRange {
+    line.start..line_break(source, line).unwrap_or(line.end)
+}
+
+/// A line break's cell: it extends a box that ends where it starts on its row, else stands alone.
+fn add_cell(boxes: &mut Vec<Bounds<Pixels>>, cell: Bounds<Pixels>) {
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
+    match boxes
+        .iter_mut()
+        .rev()
+        .find(|bounds| near(bounds.top(), cell.top()) && near(bounds.right(), cell.left()))
+    {
+        Some(bounds) => bounds.size.width += cell.size.width,
+        None => boxes.push(cell),
+    }
+}
+
+/// Drawn words, as one frame laid them out.
+struct Drawn<'a> {
+    layout: &'a TextLayout,
+    text: &'a str,
+    map: &'a Map,
+}
+
+impl Drawn<'_> {
+    /// The words' part of `tint`: the drawn characters whose source is in `range`, a box per
+    /// laid-out row (`words::line_boxes`); and the cell of each line whose break is in it. `block`
+    /// is the words' block: its source and its bytes.
+    fn tint(
+        &self,
+        block: (&str, &SourceRange),
+        range: &SourceRange,
+        space: SpaceWidth<'_>,
+        boxes: &mut Vec<Bounds<Pixels>>,
+    ) {
+        let (source, bytes) = block;
+        let span = self.map.shown_span(range);
+        let origin = self.layout.bounds().origin;
+        let first = boxes.len();
+        if span.start < span.end {
+            boxes.extend(
+                super::words::line_boxes(self.layout, span, self.text, origin)
+                    .into_iter()
+                    .map(|bounds| Bounds::new(bounds.origin + origin, bounds.size)),
+            );
+        }
+        let height = self.layout.line_height();
+        let mut start = 0;
+        for line in self.layout.line_layouts().iter() {
+            let end = start + line.len().min(self.text.len().saturating_sub(start));
+            // The line's break: the first after its last drawn character (hidden markup may come
+            // between), in the block.
+            let after = self
+                .map
+                .at(ShownByte(end), true)
+                .map_or(bytes.start, |at| at.clamp(bytes.start, bytes.end));
+            let found = source
+                .get(after.0..bytes.end.0)
+                .and_then(|rest| rest.find('\n'))
+                .map(|at| SourceByte(after.0 + at));
+            if found.is_some_and(|at| range.start <= at && at < range.end)
+                && let Some(place) = self.layout.position_for_index(end)
+            {
+                let font = line
+                    .runs()
+                    .first()
+                    .map(|run| (run.font_id, line.font_size()));
+                let cell = Bounds::new(place, size(space(font), height));
+                let mut row = boxes.split_off(first);
+                add_cell(&mut row, cell);
+                boxes.append(&mut row);
+            }
+            start = end + 1;
+        }
     }
 }
 

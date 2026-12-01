@@ -583,9 +583,20 @@ fn document(
     if let Some(on_note) = links.on_note.clone() {
         reader = reader.on_note(move |note, window, cx| on_note(note, window, cx));
     }
+    // Tests and captures show a selection on the drawn rows (`SHOWN_SELECTION`).
+    #[cfg(test)]
+    let reader = reader.selection(SHOWN_SELECTION.with(|shown| shown.borrow().clone()));
     match (seat, area) {
         (Some(seat), Some(area)) => reader.hole(seat, area),
         _ => reader,
     }
     .into_any_element()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The source bytes the note's Reader shows selected (`Markdown::selection`), for tests and
+    /// captures: nothing in the app passes one yet.
+    pub(crate) static SHOWN_SELECTION: std::cell::RefCell<Option<Range<usize>>> =
+        const { std::cell::RefCell::new(None) };
 }

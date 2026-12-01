@@ -27,7 +27,7 @@ mod rows;
 pub(crate) use parse::PREPARES;
 pub(crate) use parse::heading_type;
 #[cfg(test)]
-pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED};
+pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, TINTED};
 mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES};
@@ -98,6 +98,8 @@ pub struct Markdown {
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
     hole: Option<Hole>,
+    /// The source bytes shown selected on the drawn rows (`selection`).
+    selection: Option<Range<usize>>,
     /// Blocks whose source starts before this byte are not drawn (`start`).
     start: usize,
     written: bool,
@@ -181,6 +183,30 @@ impl SourceProbe {
         presses.row_beside(edge, down, skip).map(DrawnRow::from)
     }
 
+    /// The boxes the last layout's paint gives `range` of `source` (the document's words)
+    /// selected (`Markdown::selection`): the paint's own function, for tests.
+    #[cfg(test)]
+    pub(crate) fn tint(
+        &self,
+        source: &str,
+        range: Range<usize>,
+        window: &Window,
+    ) -> Vec<gpui::Bounds<Pixels>> {
+        let Some(presses) = self.0.borrow().clone() else {
+            return Vec::new();
+        };
+        presses.tint(source, &range, &placed::space_width(window))
+    }
+
+    /// Every caret place of the drawn words in the last layout (`source::CaretRow`), for tests.
+    #[cfg(test)]
+    pub(crate) fn carets(&self) -> Vec<source::CaretRow> {
+        self.0
+            .borrow()
+            .as_ref()
+            .map_or_else(Vec::new, |presses| presses.carets())
+    }
+
     /// Every row of the drawn document in the last layout, top to bottom.
     pub fn rows(&self) -> Vec<DrawnRow> {
         let Some(presses) = self.0.borrow().clone() else {
@@ -219,9 +245,9 @@ impl std::convert::From<source::DrawnRow> for DrawnRow {
 enum BlockRows {
     /// The rows of its words' layout (`Presses::words`).
     Words,
-    /// One row per source line, at the line's start (`Presses::lines`).
-    SourceLines,
-    /// One row, at the block's source start.
+    /// One row per source line, at the line's start, drawn as the look says (`Presses::lines`).
+    SourceLines(source::Look),
+    /// One row with ink, at the block's source start.
     OneRow,
     /// One row per table row (`Presses::row`).
     TableRows,
@@ -232,7 +258,8 @@ enum BlockRows {
 fn block_rows(block: &Block) -> BlockRows {
     match block {
         Block::Gap(_) | Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) => BlockRows::None,
-        Block::Blank | Block::Hidden { .. } | Block::Rule => BlockRows::SourceLines,
+        Block::Blank | Block::Hidden { .. } => BlockRows::SourceLines(source::Look::Blank),
+        Block::Rule => BlockRows::SourceLines(source::Look::Whole),
         // A managed block is drawn as one line, however many lines its source has.
         Block::Figures(..) | Block::Managed(_) => BlockRows::OneRow,
         Block::Paragraph(_) => BlockRows::Words,
@@ -264,6 +291,7 @@ impl Markdown {
             on_press_source: None,
             on_task_press: None,
             hole: None,
+            selection: None,
             start: 0,
             written: false,
             managed: None,
@@ -362,6 +390,18 @@ impl Markdown {
             range,
             element: element.into_any_element(),
         });
+        self
+    }
+
+    /// Show source bytes `range` selected on the drawn rows, behind their words: each drawn
+    /// character whose source is in it, a one-space cell at the end of each drawn line whose line
+    /// break is in it (as the text area shows a selected line break), a list item's mark when it
+    /// holds the line's start, and a figure, a managed block, a rule or a table row whole when it
+    /// holds any of its bytes (a table by whole rows, not cells). A quote's bar is never tinted.
+    /// The hole shows its own; only the rows built for the view are tinted, so a frame costs
+    /// O(rows built), and nothing with none.
+    pub fn selection(mut self, range: Option<Range<usize>>) -> Self {
+        self.selection = range.filter(|range| !range.is_empty());
         self
     }
 
@@ -637,6 +677,7 @@ impl RenderOnce for Markdown {
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
         let track_source = on_press_source.is_some()
+            || self.selection.is_some()
             || self.on_task_press.is_some()
             || self.hole.is_some()
             || self.written
@@ -713,9 +754,9 @@ impl RenderOnce for Markdown {
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
-        let presses = on_press_source
-            .as_ref()
-            .map(|_| Rc::new(source::Presses::default()));
+        // The drawn rows' geometry: for presses, and for a selection to show on them.
+        let presses = (on_press_source.is_some() || self.selection.is_some())
+            .then(|| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
             *probe.1.borrow_mut() = Some(kept.downgrade());
@@ -874,6 +915,10 @@ impl RenderOnce for Markdown {
             hole: hole_row,
             key: measure,
             presses: presses.clone(),
+            selection: self
+                .selection
+                .clone()
+                .map(|range| (range, self.source.clone())),
             jump,
             tab_rows: placed::TabRows(tab_rows),
             focused,
@@ -1533,10 +1578,15 @@ impl Draw {
             return element;
         };
         let range = block.range.clone();
-        let lines = match block_rows(kind) {
-            BlockRows::SourceLines => block.lines.clone(),
-            BlockRows::OneRow => block.lines.first().copied().into_iter().collect(),
-            BlockRows::Words | BlockRows::TableRows | BlockRows::None => Vec::new(),
+        let (lines, look) = match block_rows(kind) {
+            BlockRows::SourceLines(look) => (block.lines.clone(), look),
+            BlockRows::OneRow => (
+                block.lines.first().copied().into_iter().collect(),
+                source::Look::Whole,
+            ),
+            BlockRows::Words | BlockRows::TableRows | BlockRows::None => {
+                (Vec::new(), source::Look::Whole)
+            }
         };
         div()
             .child(element)
@@ -1544,7 +1594,7 @@ impl Draw {
                 if lines.is_empty() {
                     presses.block(bounds[0], range.clone());
                 } else {
-                    presses.lines(bounds[0], range.clone(), &lines);
+                    presses.lines(bounds[0], range.clone(), &lines, look);
                 }
             })
             .into_any_element()
