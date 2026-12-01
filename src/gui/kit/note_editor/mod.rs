@@ -400,12 +400,13 @@ impl RenderOnce for NoteEditor {
         // here, also before the next paint. The release that ends a drag stops there: no control
         // under the pointer acts on it (its click fires only in the release's later phase). And
         // one step of the pointer's state for the paint itself (a drag's scroll and its head).
+        // It covers the document, so its bounds are where this paint put it (`moves::Place`).
         let watch = {
             let state = state.clone();
             gpui::canvas(
                 |_, _, _| {},
-                move |_, _, window, cx| {
-                    state.update(cx, |state, cx| state.painted_frame(window, cx));
+                move |bounds, _, window, cx| {
+                    state.update(cx, |state, cx| state.painted_frame(bounds, window, cx));
                     let moves = state.clone();
                     window.on_mouse_event(
                         move |event: &gpui::MouseMoveEvent, phase, window, cx| {
@@ -435,7 +436,9 @@ impl RenderOnce for NoteEditor {
                 },
             )
             .absolute()
-            .size_0()
+            .top_0()
+            .left_0()
+            .size_full()
         };
         // After the selection changed, the caret's line comes into view once it is laid out.
         let after = reveal.then(|| {

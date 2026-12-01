@@ -95,13 +95,25 @@ enum Pointer {
 }
 
 /// What one paint of the editor showed (`NoteState::painted_frame`), with the words' revision
-/// as its stamp: the open block, the window and the column's scroll. The drawn rows and the text
-/// area's rows answer a point only while the model and the column are these (`Answer`).
+/// as its stamp: the open block, the window, the column's scroll and where the document was
+/// (`Place`). The drawn rows and the text area's rows answer a point only while the model and the
+/// column are these (`Answer`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shown {
     seat: Option<Seat>,
     window: NoteByte,
     offset: Point<Pixels>,
+    place: Place,
+}
+
+/// Where a paint put the document in the window: its top left corner and its width. Only a paint
+/// moves it (a resize, a panel above it that grew), so between two paints it is the last paint's,
+/// as the drawn rows and the text area's rows are; a paint that moves it is a frame that moved
+/// under a held pointer (`NoteState::drag_frame`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Place {
+    origin: Point<Pixels>,
+    width: Pixels,
 }
 
 /// The editor's answer for a point: the byte there; nothing there (the frame on screen is the
@@ -316,6 +328,8 @@ pub struct NoteState {
     painted: Option<Stamped<Painted>>,
     /// What the last paint of the editor showed: the frame a point is answered on (`Answer`).
     shown: Option<Stamped<Shown>>,
+    /// Where the last paint put the document (`Place`).
+    place: Place,
     /// The drawn blocks' byte of the note at a point (`Markdown::source_probe`).
     probe: SourceProbe,
     /// The column the note scrolls in: its own, or the caller's (`NoteEditor::scroll_in`).
@@ -378,6 +392,7 @@ impl NoteState {
             links: Links::default(),
             painted: None,
             shown: None,
+            place: Place::default(),
             probe: SourceProbe::default(),
             scroll: ScrollHandle::new(),
             managed: None,
@@ -671,13 +686,15 @@ impl NoteState {
     }
 
     /// The frame the editor would show now: the model's open block and window, and the
-    /// column's scroll, stamped with the words.
+    /// column's scroll, stamped with the words; the document where the last paint put it (only a
+    /// paint moves it).
     fn showing(&self) -> Stamped<Shown> {
         let model = self.note.read();
         model.stamp(Shown {
             seat: model.seat(),
             window: model.window(),
             offset: self.scroll.offset(),
+            place: self.place,
         })
     }
 
@@ -937,11 +954,19 @@ impl NoteState {
                 | Settling { .. }
                 | Released { .. },
                 Step::Load | Step::Cancel,
-            ) => (Idle, false),
+            ) => {
+                // The press ends without its release: a control held under it lets go too, so
+                // a release the window still gets does not act on it.
+                self.probe.let_go(cx);
+                (Idle, false)
+            }
             // The keyboard left the note during a drag: the editor was hidden, or another
-            // control took it; the release will not come here. A press on a control takes the
-            // keyboard for itself: that press goes on.
-            (Dragging { .. } | Settling { .. }, Step::Blur) => (Idle, false),
+            // control took it; the release will not come here, and a control the drag started
+            // on lets go. A press on a control takes the keyboard for itself: that press goes on.
+            (Dragging { .. } | Settling { .. }, Step::Blur) => {
+                self.probe.let_go(cx);
+                (Idle, false)
+            }
             (Idle | Pressed { .. } | Waiting { .. } | Released { .. }, Step::Blur) => (was, false),
         };
         self.pointer = next;
@@ -1170,15 +1195,17 @@ impl NoteState {
             return Pointer::Idle;
         }
         // The head again after this paint when it was not worked out, or when the words, the
-        // window or the scroll changed under the pointer since. Not for a block the drag itself
-        // opened: the next move reads it (a head worked out again there could open and close
-        // blocks without end).
+        // window, the scroll or the document's place changed under the pointer since. Not for a
+        // block the drag itself opened: the next move reads it (a head worked out again there
+        // could open and close blocks without end).
         let model = self.note.read();
         let worked = resolved.and_then(|resolved| model.read(&resolved).copied());
         let shown = self.shown.and_then(|shown| model.read(&shown).copied());
         let moved = match (worked, shown) {
             (Some(worked), Some(shown)) => {
-                worked.offset != shown.offset || worked.window != shown.window
+                worked.offset != shown.offset
+                    || worked.window != shown.window
+                    || worked.place != shown.place
             }
             _ => true,
         };
@@ -1225,9 +1252,19 @@ impl NoteState {
         }
     }
 
-    /// The editor was painted: what this paint shows is recorded (`Shown`, the frame a point is
-    /// answered on), then one step of the pointer's state (`Step::Painted`), inside the paint.
-    pub(super) fn painted_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The editor was painted with the document at `bounds`: what this paint shows is recorded
+    /// (`Shown`, the frame a point is answered on), then one step of the pointer's state
+    /// (`Step::Painted`), inside the paint.
+    pub(super) fn painted_frame(
+        &mut self,
+        bounds: gpui::Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.place = Place {
+            origin: bounds.origin,
+            width: bounds.size.width,
+        };
         self.shown = Some(self.showing());
         let now = cx.background_executor().now();
         note::painting(|| self.pointer(Step::Painted(now), window, cx));

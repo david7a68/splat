@@ -117,9 +117,25 @@ fn in_hole(range: &Range<usize>, at: usize) -> bool {
 /// there would give it (`Markdown::source_probe`). The document fills it each time it is laid out
 /// with press handling; nothing more is done per frame than a press handler already costs.
 #[derive(Clone, Default)]
-pub struct SourceProbe(Rc<std::cell::RefCell<Option<Rc<source::Presses>>>>);
+pub struct SourceProbe(
+    Rc<std::cell::RefCell<Option<Rc<source::Presses>>>>,
+    /// The document's kept state, whose held control `let_go` lets go of.
+    Rc<std::cell::RefCell<Option<gpui::WeakEntity<Prepared>>>>,
+);
 
 impl SourceProbe {
+    /// The caller's press ended without its release (a load, the window stopped being the active
+    /// one, the keyboard left during a drag): the control held under it lets go, so the release
+    /// that may still come does nothing (`release`).
+    pub fn let_go(&self, cx: &mut App) {
+        let kept = self.1.borrow().as_ref().and_then(gpui::WeakEntity::upgrade);
+        if let Some(kept) = kept
+            && kept.read(cx).held.is_some()
+        {
+            kept.update(cx, |kept, _| kept.held = None);
+        }
+    }
+
     /// The source byte at `position` in window coordinates, from the last layout, as a press
     /// there gives it (a control under the point does not stop it).
     pub fn at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
@@ -655,6 +671,7 @@ impl RenderOnce for Markdown {
             .map(|_| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
+            *probe.1.borrow_mut() = Some(kept.downgrade());
         }
         // The width tables share: the whole document's in a wide reader, else the measure's.
         let table_width = width.map(|width| {

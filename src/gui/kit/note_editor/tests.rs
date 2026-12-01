@@ -1396,6 +1396,37 @@ fn stale_frames(shell: &mut Shell) {
         "S4: the right release does not tick the box"
     );
     shell.mouse(Up, task, none);
+    // A press that ends without its release ends the held box too: the window stops being the
+    // active one, a load (of the same words), or the keyboard leaves during a drag from the box
+    // that comes back to it. The release the window still gets ticks nothing.
+    for case in ["window", "load", "blur"] {
+        pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
+        let task = shell.bounds("Open").expect("the open task box").center();
+        shell.mouse(Down, task, none);
+        match case {
+            "window" => shell.focus_window_again(),
+            "load" => {
+                let load = pair.write(|draft| {
+                    draft.versions.loaded(&mut draft.words, DRAG_NOTE);
+                });
+                let follow = pair.note.clone();
+                shell.update(move |_, window, cx| follow.follow(&load, window, cx));
+            }
+            _ => {
+                let away = drawn(shell, "The end of the road").center();
+                shell.mouse(Move, away, none);
+                shell.update(|root, window, cx| window.focus(&root.focus, cx));
+                shell.settle();
+                shell.mouse(Move, task, none);
+            }
+        }
+        shell.mouse(Up, task, none);
+        assert_eq!(
+            pair.state(shell, Which::Note).0,
+            DRAG_NOTE,
+            "a press ended by the {case} does not tick the box at its release"
+        );
+    }
     // The double press: a word's end belongs to the word (at the stop after `The`).
     let words = "The gate's key is red.  Coin: 3.50 GP.";
     let pair = show(shell, words);
@@ -1464,6 +1495,55 @@ fn stale_frames(shell: &mut Shell) {
             &now[selection]
         );
     }
+    // A paint that moves the document (here a narrower column, so the rows wrap again) while a
+    // drag is held and the pointer is at rest: the head is worked out again where the pointer
+    // is, and a letter replaces what is under it now.
+    let words = "Ash and elm and birch stand by the gate of the old mill, and the slow river \
+                 turns its wheel under a grey sky all day long.\n\nThe end of the road";
+    let pair = show(shell, words);
+    let note = pair.note.clone();
+    pair.reset(shell, Which::Note, words, 0..0, false);
+    let (from, held) = {
+        let note = note.clone();
+        let end = words.find("long").unwrap();
+        shell.update(move |_, _, cx| {
+            let first = note.bounds_at(4, cx).expect("the open block");
+            let last = note.bounds_at(end, cx).expect("the open block");
+            (
+                gpui::point(first.left(), first.center().y),
+                gpui::point(last.left() + px(0.5), last.center().y),
+            )
+        })
+    };
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, held, none);
+    let before = pair.state(shell, Which::Note).1;
+    NOTE_WIDTH.with(|kept| kept.set(320.0));
+    shell.update(|_, window, _| window.refresh());
+    shell.settle();
+    let under = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.byte_at_point(held, cx).expect("an answer"))
+    };
+    assert_ne!(
+        before.end, under,
+        "the narrower column puts another byte under the pointer"
+    );
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        4..under,
+        "a paint that moved the document works the head out again"
+    );
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        format!("{}Q{}", &words[..4], &words[under..]),
+        "a letter replaces what is under the pointer"
+    );
+    shell.mouse(Up, held, none);
+    NOTE_WIDTH.with(|kept| kept.set(520.0));
+    shell.update(|_, window, _| window.refresh());
+    shell.settle();
 }
 
 /// R7's layout checks, independent of the editor's answer for a point: a point on a quote's
