@@ -1300,7 +1300,7 @@ fn file_formats_flagged_value() {
 fn world_entry_rolls_and_links_to_a_heading() {
     links_to_a_heading("##");
     // Issue 982: the Reader places this heading only once its rows' heights are known, so the
-    // request lives until it lands.
+    // request lives until the note's first complete frame.
     links_to_a_heading("###");
     repeated_and_missing_headings();
     headings_the_reader_draws_anywhere();

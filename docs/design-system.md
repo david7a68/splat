@@ -1053,10 +1053,15 @@ state (a typed roll, the open figure); a wide table's sideways scroll is the row
 start when the row has been out of the built rows. The cost of a frame is bounded for one document. World,
 Lookup and the Library draw a plain note or an entry as one document for each `##` section, and each keeps its
 own first and last Tab-stop rows built, so a frame's cost grows with the sections that hold links (issue 1003).
-A typed jump to a heading of a note lands on the first heading of that name that the note's documents draw
-(from the part shown on, not under the open block), once the rows' heights are known; until then it stays
-wanted. It ends when it lands, when the DM goes to another note or another jump replaces it, or when the note's
-words change.
+A typed jump to a heading of a note (`markdown_view::want_heading`) lands on the first heading of that name that
+the note's documents draw (from the part shown on, not under the open block). A document lands it only in a
+frame in which its rows' heights are complete. The request lives until the note's first complete frame: the
+first frame in which every document of the note that was painted had complete heights. It ends with that
+frame, landed or not, so a later change (a sync that adds the heading, a section opened later, a caret moved off
+the heading) moves nothing. The host ends it sooner when the DM goes to another note, and another jump replaces
+it. A request for a note that no document paints lives until its host ends it. The request is the note's, not
+a pane's: when two panes show the note, the one painted first lands it (issue 1004). A figure whose image is
+still loading counts as complete: when the image comes, the heading moves down by the image's height.
 
 | Call | Use |
 | --- | --- |
