@@ -742,13 +742,16 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     shell.click_at_count(at, 2);
     let (_, selection, _) = pair.state(&mut shell, Which::Note);
     assert!(
-        selection.contains(&pressed) || selection.end == pressed,
+        selection.contains(&pressed),
         "the word of the pressed byte {pressed}: {selection:?}"
     );
+    // By the text area's word rule (rule 1): letters and digits, or blanks (the blank after a
+    // word is a word of its own).
+    let chosen = &NOTE[selection.clone()];
     assert!(
-        NOTE[selection.clone()].chars().all(char::is_alphanumeric) && !selection.is_empty(),
-        "one word: {:?}",
-        &NOTE[selection.clone()]
+        !chosen.is_empty()
+            && (chosen.chars().all(char::is_alphanumeric) || chosen.chars().all(|c| c == ' ')),
+        "one word: {chosen:?}"
     );
     shell.click_at_count(at, 3);
     let paragraph = NOTE.find("The party left").unwrap();
@@ -1856,35 +1859,47 @@ fn stale_frames(shell: &mut Shell) {
     shell.settle();
 }
 
-/// R7's layout checks, independent of the editor's answer for a point: a press on a quote's
-/// bar, left of a list item's mark, on a table's border, past the last line (no line break at
-/// its end), in the gap between two blocks, on a section rule, and right of a soft-wrapped row,
-/// each puts the caret at the byte the layout says (each from the same frame: the note open at
-/// its start).
+/// R7's layout checks, independent of the editor's answer for a point: a drag from the note's
+/// start held on a quote's bar, left of a list item's mark, on a table's border, past the last
+/// line (no line break at its end), in the gap between two blocks, on a section rule, and right
+/// of a soft-wrapped row, each holds its head at the byte the layout says (each from the same
+/// frame: the note open at its start).
 fn drawn_edges(shell: &mut Shell) {
-    use crate::gui::harness::MouseInput::{Down, Up};
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
     let none = gpui::Modifiers::default();
     let words = "Top words.\n\n> Quote face.\n\n- Oats in a sack\n\n| Who | Where |\n| --- | --- |\n| Wolf | Den |\n\n---\n\nLast words.";
     let pair = show(shell, words);
     pair.reset(shell, Which::Note, words, 0..0, false);
     let note = pair.note.clone();
-    // A press and its release at `position` on that frame: the caret it leaves.
+    // A drag from the note's start held at `position` on that frame: the hold's head there.
     let pressed = |shell: &mut Shell, text: &str, position: gpui::Point<gpui::Pixels>| {
         pair.reset(shell, Which::Note, text, 0..0, false);
-        shell.mouse(Down, position, none);
+        let note = pair.note.clone();
+        let start = shell.update(move |_, _, cx| {
+            let first = note.bounds_at(0, cx).expect("the open block");
+            gpui::point(first.left(), first.center().y)
+        });
+        shell.mouse(Down, start, none);
+        shell.mouse(Move, position, none);
+        let note = pair.note.clone();
+        let (holding, head) = shell.update(move |_, _, cx| {
+            note.model(cx, |model| {
+                (
+                    model.holding(),
+                    model.selection().map(|held| held.head.get()),
+                )
+            })
+        });
         shell.mouse(Up, position, none);
-        let (_, selection, _) = pair.state(shell, Which::Note);
-        assert!(
-            selection.is_empty(),
-            "a press leaves a caret: {selection:?}"
-        );
-        selection.end
+        assert!(holding, "a drag to {position:?} holds");
+        head.expect("a held head")
     };
     for (shown, wanted, x) in [
         ("Quote face.", "Quote", -4.0),
         ("Oats in a sack", "Oats", -5.0),
         ("Wolf", "| Wolf", 0.0),
     ] {
+        pair.reset(shell, Which::Note, words, 0..0, false);
         let bounds = drawn(shell, shown);
         let at = gpui::point(bounds.left() + px(x), bounds.center().y);
         assert_eq!(
@@ -1893,6 +1908,7 @@ fn drawn_edges(shell: &mut Shell) {
             "left of {shown:?}: its row's start"
         );
     }
+    pair.reset(shell, Which::Note, words, 0..0, false);
     let last = drawn(shell, "Last words.");
     assert_eq!(
         pressed(
@@ -1903,6 +1919,7 @@ fn drawn_edges(shell: &mut Shell) {
         words.len(),
         "right of the last line, which has no line break"
     );
+    pair.reset(shell, Which::Note, words, 0..0, false);
     let (oats, quote) = (drawn(shell, "Oats in a sack"), drawn(shell, "Quote face."));
     let gap = gpui::point(oats.left(), (quote.bottom() + oats.top()) / 2.0);
     let hit = pressed(shell, words, gap);
@@ -1910,6 +1927,7 @@ fn drawn_edges(shell: &mut Shell) {
         (words.find("face.").unwrap() + 5..=words.find("Oats").unwrap()).contains(&hit),
         "in the gap between two blocks: {hit}"
     );
+    pair.reset(shell, Which::Note, words, 0..0, false);
     let rule = words.find("---\n\nLast").unwrap();
     let row = {
         let note = note.clone();
@@ -1924,6 +1942,7 @@ fn drawn_edges(shell: &mut Shell) {
         rule,
         "on a section rule"
     );
+    pair.reset(shell, Which::Note, words, 0..0, false);
     let (head, wolf) = (drawn(shell, "Who"), drawn(shell, "Wolf"));
     assert_eq!(
         Some(pressed(
@@ -1963,7 +1982,6 @@ fn drawn_edges(shell: &mut Shell) {
     // A quote inside a list item, a list after it and a last paragraph: a press on the first
     // stop of each drawn row puts the caret at that stop's byte; a drag from the open quote's
     // first line to its last selects between them.
-    use crate::gui::harness::MouseInput::Move;
     let words = "Upstream.\n\n- > Otters swim here.\n  > Across two lines.\n\n- Gather the ropes\n\nTurn back.";
     let pair = show(shell, words);
     let note = pair.note.clone();
