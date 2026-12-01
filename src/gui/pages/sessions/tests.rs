@@ -2739,6 +2739,35 @@ fn notes_panel_beside_another_page() {
     capture(&mut shell, "session-notes-panel__02-conflict__1200x800");
     shell.click("Close notes");
     assert!(!shell.read(|root| root.app.sessions.notes_open));
+    // Issue 982: a long note builds only the rows near the view, in Write, in Read and in the
+    // panel.
+    use crate::gui::kit::markdown::rows_built;
+    let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let words = format!(
+        "# Session\n\n## What happened\n\n{}",
+        "Words on the road.\n\n".repeat(300)
+    );
+    set_note(&mut shell, &words);
+    let write = rows_built(&mut shell);
+    assert!(
+        write.rows >= 300 && write.built < 100,
+        "Write builds only the rows near its view: {write:?}"
+    );
+    shell.click("Read");
+    let read = rows_built(&mut shell);
+    assert!(
+        read.rows >= 300 && read.built < 100,
+        "Read builds only the rows near its view: {read:?}"
+    );
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    let panel = rows_built(&mut shell);
+    assert!(
+        panel.rows >= 300 && panel.built < 100,
+        "The Notes panel builds only the rows near its view: {panel:?}"
+    );
 }
 
 /// `/` at a word's start opens the command menu at the note; its letters narrow it; Escape

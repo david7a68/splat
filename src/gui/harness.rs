@@ -845,3 +845,23 @@ impl Shell {
             .expect("the window")
     }
 }
+
+impl Shell {
+    /// Runs `update`, then draws four frames before the executor can deliver an image that is
+    /// loading (`settle` would let it arrive).
+    pub(crate) fn draw_before_delivery(
+        &mut self,
+        update: impl FnOnce(&mut SplatRoot, &mut Context<SplatRoot>),
+    ) {
+        let root = self.root.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                root.update(cx, update);
+                for _ in 0..4 {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                }
+            })
+            .expect("window");
+    }
+}

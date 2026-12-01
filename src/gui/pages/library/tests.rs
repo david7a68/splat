@@ -2545,10 +2545,11 @@ fn library_navigation() {
     // and a wiki link to that id in the rule: nothing tells the two files apart, so the link
     // opens neither, and the rule stays open.
     let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
-    // The spell has a `Recovery` heading far down, as the rule will.
+    // The spell has a `Recovery` heading far down, as the rule will, and an `Embers` heading
+    // its Reader draws, far down too.
     let filler = "The watch keeps the road clear of ash.\n\n".repeat(40);
     let spell_text = format!(
-        "{}\n\n{filler}## Recovery\n\nThe ash settles.\n",
+        "{}\n\n{filler}### Embers\n\nThe embers glow.\n\n{filler}## Recovery\n\nThe ash settles.\n",
         std::fs::read_to_string(&spell).unwrap()
     );
     std::fs::write(&spell, &spell_text).unwrap();
@@ -2569,6 +2570,7 @@ fn library_navigation() {
         &path,
         format!(
             "{text}\n[[{spell_id}|Watch by id]]\n\n[[{spell_id}#Recovery|Watch to recovery]]\n\n\
+             [[{spell_id}#Embers|Watch to embers]]\n\n\
              {filler}## Recovery\n\nThe watch rests.\n"
         ),
     )
@@ -2604,20 +2606,68 @@ fn library_navigation() {
         offset,
         "a link that opens nothing does not scroll the rule to its heading"
     );
-    // Without the copy, the link opens the spell at its heading.
+    // Without the copy, the link opens the spell at its heading: one its Reader draws, on the
+    // spell's first show (issue 982: the request lives until the Reader places the heading),
+    // and, back in the rule, one the entry draws.
     std::fs::remove_file(&copy_path).unwrap();
     reload(&mut shell);
-    let link = crate::gui::kit::probe::find_all("Watch to recovery")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .expect("the wiki link to a heading");
-    shell.click_at(link.center());
-    shell.settle();
-    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    // At the column's top, or in its view when the entry ends before a view's height below it.
+    let heading_shown = |shell: &mut Shell, heading: &str| {
+        let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == heading)
+            .is_some_and(|(_, bounds)| {
+                bounds.top() >= column.top() - gpui::px(1.0) && bounds.bottom() <= column.bottom()
+            })
+    };
+    for (link, heading) in [
+        ("Watch to embers", "Embers"),
+        ("Watch to recovery", "Recovery"),
+    ] {
+        let target = crate::gui::kit::probe::find_all(link)
+            .into_iter()
+            .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+            .expect("the wiki link to a heading");
+        shell.click_at(target.center());
+        shell.settle();
+        assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+        assert!(
+            shell.read(|root| root.pages.library.reader_scroll.offset().y) < gpui::px(-200.0)
+                && heading_shown(&mut shell, heading),
+            "a link that opens its entry jumps to the heading {heading}"
+        );
+        shell.press("alt-left");
+        shell.update(|root, _, _| {
+            root.pages
+                .library
+                .reader_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        });
+        shell.settle();
+        assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    }
+    // A stated limit (issue 1003): an entry draws one Reader for each `##` section, and each
+    // keeps its own first and last Tab-stop rows built, so many short linked sections build
+    // every row.
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    for n in 0..180 {
+        text.push_str(&format!(
+            "\n\n## Room {n}\n\nSee [the ford {n}](https://example.com/ford).\n"
+        ));
+    }
+    std::fs::write(&path, text).unwrap();
+    reload(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    let sections = crate::gui::kit::markdown::rows_built(&mut shell);
     assert!(
-        shell.read(|root| root.pages.library.reader_scroll.offset().y) < gpui::px(0.0),
-        "a link that opens its entry jumps to the heading"
+        sections.documents >= 180 && sections.built >= 180,
+        "each section's Reader builds its Tab-stop row (issue 1003): {sections:?}"
     );
+    a_heading_added_on_disk_does_not_jump();
+    a_second_copy_with_the_heading_does_not_jump();
+    a_link_to_a_missing_heading_ends_at_once();
 }
 
 /// Scenario `share-to-package`, step 01: a campaign rule that needs a campaign note, copied to
@@ -3827,4 +3877,135 @@ fn a_spell_description_link_comes_into_view_on_tab() {
         }
     }
     panic!("Tab never reached the Spell descriptions link");
+}
+
+/// A link to a heading the spell lacks moves nothing; a sync that adds it later moves nothing.
+fn a_heading_added_on_disk_does_not_jump() {
+    let mut shell = Shell::new("library-navigation", Seed::Campaign);
+    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
+    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
+    let old = std::fs::read_to_string(&spell).unwrap();
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    let id = splat::content::Entry::parse("Spells/Ashfall.md", &old)
+        .unwrap()
+        .id;
+    text.push_str(&format!("\n\n[[{id}#Lantern ford|Find ford]]\n"));
+    std::fs::write(path, text).unwrap();
+    library(&mut shell);
+    scope(&mut shell, "Ashen Marches");
+    open_row(&mut shell, "Ash Exposure · ");
+    let at = crate::gui::kit::probe::find_all("Find ford")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .unwrap();
+    shell.click_at(at.center());
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    let start = shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    assert_eq!(start, px(0.), "the link moved nothing");
+    let fill = "Trail conditions.\n\n".repeat(70);
+    std::fs::write(spell, format!("{old}\n\n{fill}### Lantern ford\n\n{fill}")).unwrap();
+    reload(&mut shell);
+    let end = shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    assert!(
+        end > px(-500.),
+        "adding a missing heading on disk does not request a jump"
+    );
+}
+
+/// A second file with the spell's id and the heading opens at its top: the request ended with
+/// the first file's complete frame.
+fn a_second_copy_with_the_heading_does_not_jump() {
+    let mut shell = Shell::new("library-navigation", Seed::Campaign);
+    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
+    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
+    let old = std::fs::read_to_string(&spell).unwrap();
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    let id = splat::content::Entry::parse("Spells/Ashfall.md", &old)
+        .unwrap()
+        .id;
+    text.push_str(&format!("\n\n[[{id}#Lantern ford|Find ford]]\n"));
+    std::fs::write(path, text).unwrap();
+    library(&mut shell);
+    scope(&mut shell, "Ashen Marches");
+    open_row(&mut shell, "Ash Exposure · ");
+    let at = crate::gui::kit::probe::find_all("Find ford")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .unwrap();
+    shell.click_at(at.center());
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    let second = spell.with_file_name("Ashfall Copy.md");
+    let fill = "Trail conditions.\n\n".repeat(70);
+    let renamed = crate::content_workspace::patch_fields(
+        &old,
+        &[("splat_name", Some("Ashfall Copy".into()))],
+    )
+    .unwrap();
+    std::fs::write(
+        second,
+        format!("{renamed}\n\n{fill}### Lantern ford\n\n{fill}"),
+    )
+    .unwrap();
+    reload(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    open_row(&mut shell, "Ashfall Copy · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall Copy"));
+    let end = shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    assert!(
+        end > px(-500.),
+        "selecting a second file with the same id must not scroll to the first file's missing heading"
+    );
+}
+
+/// A link to a heading the spell lacks leaves no request after the spell's complete frame, through
+/// Back, Forward, a second press and a search.
+fn a_link_to_a_missing_heading_ends_at_once() {
+    let mut shell = Shell::new("library-navigation", Seed::Campaign);
+    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
+    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
+    let old = std::fs::read_to_string(&spell).unwrap();
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    let id = splat::content::Entry::parse("Spells/Ashfall.md", &old)
+        .unwrap()
+        .id;
+    text.push_str(&format!("\n\n[[{id}#Lantern ford|Find ford]]\n"));
+    std::fs::write(path, text).unwrap();
+    library(&mut shell);
+    scope(&mut shell, "Ashen Marches");
+    open_row(&mut shell, "Ash Exposure · ");
+    let at = crate::gui::kit::probe::find_all("Find ford")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .unwrap();
+    shell.click_at(at.center());
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+
+    // Ashfall has no Lantern ford: the request ends with the spell's complete frame.
+    let wanted = |shell: &mut Shell| shell.read(|root| crate::markdown_view::wanted(&root.ctx));
+    assert_eq!(
+        shell.read(|root| root.pages.library.reader_scroll.offset().y),
+        px(0.)
+    );
+    assert_eq!(wanted(&mut shell), None);
+    shell.press("alt-left");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    assert_eq!(wanted(&mut shell), None);
+    shell.press("alt-right");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    assert_eq!(wanted(&mut shell), None);
+    shell.press("alt-left");
+    let at = crate::gui::kit::probe::find_all("Find ford")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .unwrap();
+    shell.click_at(at.center());
+    assert_eq!(wanted(&mut shell), None);
+    search(&mut shell, "Fireball");
+    assert_eq!(open_name(&mut shell).as_deref(), None);
+    assert_eq!(wanted(&mut shell), None);
+    scope(&mut shell, "Everything");
+    search(&mut shell, "Fireball");
+    open_row(&mut shell, "Fireball · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
+    assert_eq!(wanted(&mut shell), None);
 }

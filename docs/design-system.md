@@ -1039,7 +1039,28 @@ under the element id, and made again only when the words, mode, document, link i
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note
 editor) costs a quiet frame no pass over them. The document draws by rows: a row is the blocks of one segment of
 the note (`note_editor::segments`: a paragraph, a heading, one list item, a table, a code block, a blank run),
-made with the blocks, and each row draws its own piece of the bars of the quotes that hold it.
+made with the blocks, and each row draws its own piece of the bars of the quotes that hold it. The document
+places its rows itself (`kit::markdown::placed`): it keeps each row's height, and builds, lays out and paints
+only the rows near what is visible of it (the part the content mask shows, and one view height above and below
+it), the open block's rows in the note editor, the row whose control has the keyboard, the row of the figure
+the viewer shows, and the rows whose Tab stops the keyboard can reach next. A host passes nothing for this. A
+row whose height is not known yet (a load, an edit, a new width) is laid out in the document's flow, so the
+document is as tall as its rows in every frame. A link or figure in a row that is not built has no target that
+frame; Tab still reaches it (the rows that hold the next and previous Tab stop are built), but two Tab presses in
+one frame can pass over stops between two far rows. What a row keeps for the DM lives in the document's kept
+state (a typed roll, the open figure); a wide table's sideways scroll is the row's own, and goes back to its
+start when the row has been out of the built rows. The cost of a frame is bounded for one document. World,
+Lookup and the Library draw a plain note or an entry as one document for each `##` section, and each keeps its
+own first and last Tab-stop rows built, so a frame's cost grows with the sections that hold links (issue 1003).
+A typed jump to a heading of a note (`markdown_view::want_heading`) lands on the first heading of that name that
+the note's documents draw (from the part shown on, not under the open block). A document lands it only in a
+frame in which its rows' heights are complete. The request lives until the note's first complete frame: the
+first frame in which every document of the note that was painted had complete heights. It ends with that
+frame, landed or not, so a later change (a sync that adds the heading, a section opened later, a caret moved off
+the heading) moves nothing. The host ends it sooner when the DM goes to another note, and another jump replaces
+it. A request for a note that no document paints lives until its host ends it. The request is the note's, not
+a pane's: when two panes show the note, the one painted first lands it (issue 1004). A figure whose image is
+still loading counts as complete: when the image comes, the heading moves down by the image's height.
 
 | Call | Use |
 | --- | --- |

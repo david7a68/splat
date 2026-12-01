@@ -1025,6 +1025,24 @@ fn world_text_is_written_where_it_is_read() {
     shell.capture("world-text__03-sections-written__1200x800");
     click_starting(&mut shell, "Ferry notes");
     shell.capture("world-text__04-sections-in-a-plain-note__1200x800");
+    // Issue 982: a long text builds only the rows near the view, in World and in Lookup.
+    use crate::gui::kit::markdown::rows_built;
+    let body = "Words on the road.\n\n".repeat(300);
+    let fern = flat_entry(&mut shell, "NPCs/Fern.md", "Fern", "splat_type: npc", &body);
+    reload(&mut shell, Some(fern));
+    shell.update(move |root, _, _| root.app.world_page.press_note(fern));
+    let world = rows_built(&mut shell);
+    assert!(
+        world.rows >= 600 && world.built < 100,
+        "World builds only the rows near its view: {world:?}"
+    );
+    shell.click("Timeline");
+    look_up(&mut shell, "Fern");
+    let lookup = rows_built(&mut shell);
+    assert!(
+        lookup.rows >= 600 && lookup.built < 100,
+        "Lookup builds only the rows near its view: {lookup:?}"
+    );
 }
 
 /// A note that cannot be read: the header's count opens its repair, which saves the fixed text
@@ -1274,9 +1292,32 @@ fn file_formats_flagged_value() {
 }
 
 /// An NPC is read as every entry is (`view::show_with_related`): its dice roll for it, and a
-/// note link in its words opens the note it names at the heading it names.
+/// note link in its words opens the note it names at the heading it names, in World and in
+/// Lookup, on the note's first show: a heading World draws (`##`) and one the Reader draws
+/// (`###`). Of two headings with one name, the link reaches the first one drawn; a link to a
+/// heading the note does not have moves nothing, then or later.
 #[test]
 fn world_entry_rolls_and_links_to_a_heading() {
+    links_to_a_heading("##");
+    // Issue 982: the Reader places this heading only once its rows' heights are known, so the
+    // request lives until the note's first complete frame.
+    links_to_a_heading("###");
+    repeated_and_missing_headings();
+    headings_the_reader_draws_anywhere();
+    plain_sections_build_their_tab_rows();
+    a_link_reaches_the_heading_drawn_beside_the_caret();
+    a_first_open_of_an_editable_note_reaches_its_heading();
+    a_missing_heading_ends_with_the_complete_frame();
+    two_panes_of_one_note();
+    a_heading_in_a_closed_section_does_not_jump();
+    links_to_missing_headings_end_at_once();
+    a_heading_under_the_selection_ends_the_request();
+    a_link_to_the_heading_under_the_caret();
+    a_section_mark_and_a_reader_heading_of_one_name();
+}
+
+/// The steps of `world_entry_rolls_and_links_to_a_heading`, with the heading at `level`.
+fn links_to_a_heading(level: &str) {
     let mut shell = world("world-entry-links", default_size());
     let check = splat::content::dice_text::RollLink::d20(
         splat::content::dice_text::D20::Check,
@@ -1305,7 +1346,7 @@ fn world_entry_rolls_and_links_to_a_heading() {
     std::fs::write(
         root(&mut shell).join("Night Watch.md"),
         format!(
-            "# Night Watch\n\n{}## Later that night\n\nThe end.\n",
+            "# Night Watch\n\n{}{level} Later that night\n\nThe end.\n",
             "Words on a line.\n\n".repeat(60)
         ),
     )
@@ -1328,7 +1369,9 @@ fn world_entry_rolls_and_links_to_a_heading() {
             .is_some(),
         "the dice link rolled for Gate Warden"
     );
-    shell.capture("world-entry-links__01-npc-with-dice-and-link__1200x800");
+    if level == "##" {
+        shell.capture("world-entry-links__01-npc-with-dice-and-link__1200x800");
+    }
     // The note link opens Night Watch in World, scrolled to its heading.
     let link = shell
         .bounds(&paragraph("Night roster"))
@@ -1361,7 +1404,9 @@ fn world_entry_rolls_and_links_to_a_heading() {
         night_at < px(-200.0),
         "the reader scrolled to Later that night: {night_at:?}"
     );
-    shell.capture("world-entry-links__02-note-at-its-heading__1200x800");
+    if level == "##" {
+        shell.capture("world-entry-links__02-note-at-its-heading__1200x800");
+    }
     // Each note keeps its own place: another long note opens at its top, and the first one
     // comes back where the DM left it.
     shell.update(|root, _, _| root.app.world_page.press_note(warden));
@@ -1378,6 +1423,243 @@ fn world_entry_rolls_and_links_to_a_heading() {
         night_at,
         "Night Watch keeps its place"
     );
+    // Lookup's search for the heading opens the note at it, on the note's first show there.
+    shell.click("Timeline");
+    shell.click("Lookup");
+    shell.insert_text("Later that night");
+    shell.settle();
+    assert_eq!(
+        lookup_shows(&mut shell).as_deref(),
+        Some("Night Watch"),
+        "Lookup opened the heading's note"
+    );
+    let lookup_at = shell.update(|root, _, _| root.pages.lookup.jump.scroll(night).offset().y);
+    assert!(
+        lookup_at < px(-200.0),
+        "Lookup scrolled to Later that night ({level}): {lookup_at:?}"
+    );
+}
+
+/// A stated limit (issue 1003): World and Lookup draw a plain note as one Reader for each `##`
+/// section, and each keeps its own first and last Tab-stop rows built, so a note of many short
+/// linked sections builds every row.
+fn plain_sections_build_their_tab_rows() {
+    use crate::gui::kit::markdown::rows_built;
+    let mut shell = world("world-entry-links", default_size());
+    let shell = &mut shell;
+    let mut body = "# Roadbook\n\n".to_owned();
+    for n in 0..180 {
+        body.push_str(&format!(
+            "## Room {n}\n\nSee [the ford {n}](https://example.com/ford).\n\n"
+        ));
+    }
+    std::fs::write(root(shell).join("Roadbook.md"), body).unwrap();
+    reload(shell, None);
+    let id = note_id(shell, "Roadbook");
+    shell.update(move |root, _, _| root.app.world_page.press_note(id));
+    for host in ["World", "Lookup"] {
+        if host == "Lookup" {
+            shell.click("Timeline");
+            look_up(shell, "Roadbook");
+        }
+        let sections = rows_built(shell);
+        assert!(
+            sections.documents >= 180 && sections.built >= 180,
+            "{host}: each section's Reader builds its Tab-stop row (issue 1003): {sections:?}"
+        );
+    }
+}
+
+/// A World note with two `Camp` headings and a link to each name it has and one it lacks: with
+/// the caret in the first `Camp`, the link reaches the second; a link to `Ford`, which the note
+/// does not have, ends its request, and a `Ford` the DM types later does not move the note.
+fn repeated_and_missing_headings() {
+    let mut shell = world("world-duplicate-camp", default_size());
+    let body = format!(
+        "### Camp\n\n[[Fern#Camp|Camp link]]\n\n[[Fern#Ford|Ford link]]\n\n{}### Camp\n\nSecond camp.\n\n{}",
+        "On the road.\n\n".repeat(90),
+        "After camp.\n\n".repeat(30)
+    );
+    let id = flat_entry(&mut shell, "NPCs/Fern.md", "Fern", "splat_type: npc", &body);
+    // Another note with a `Ford`, far down.
+    std::fs::write(
+        root(&mut shell).join("Ford Ledger.md"),
+        format!(
+            "# Ford Ledger\n\n{}### Ford\n\nThe other ford.\n",
+            "A ledger line.\n\n".repeat(60)
+        ),
+    )
+    .unwrap();
+    reload(&mut shell, Some(id));
+    let ledger = note_id(&mut shell, "Ford Ledger");
+    shell.update(move |root, _, _| root.app.world_page.press_note(id));
+    shell.settle();
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().id);
+    let caret = move |shell: &mut Shell, words: &'static str| {
+        shell.update(move |root, window, cx| {
+            let note = root.pages.world.jump.editor(campaign, id, window, cx);
+            let at = note.read(cx).words.find(words).unwrap() + 4;
+            note.set_caret(at, window, cx);
+            note.focus(window, cx);
+        });
+        shell.settle();
+    };
+    let offset =
+        |shell: &mut Shell| shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
+    let press = |shell: &mut Shell, link: &str| {
+        let seen = shell
+            .texts()
+            .into_iter()
+            .find(|(words, _)| words.contains(link))
+            .unwrap_or_else(|| panic!("{link} is drawn"))
+            .1;
+        shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));
+        shell.settle();
+    };
+    caret(&mut shell, "### Camp");
+    press(&mut shell, "Camp link");
+    let camp = offset(&mut shell);
+    assert!(
+        camp < px(-500.0),
+        "the link goes to the drawn Camp heading: {camp:?}"
+    );
+    // A heading the note does not have: the request ends at once, and nothing moves.
+    shell.update(|root, _, _| {
+        root.pages
+            .world
+            .jump
+            .scroll(id)
+            .set_offset(gpui::point(px(0.0), px(0.0)))
+    });
+    caret(&mut shell, "### Camp");
+    press(&mut shell, "Ford link");
+    assert_eq!(
+        shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+        None,
+        "a request for a heading the note lacks ends with the note's complete frame"
+    );
+    let ford = offset(&mut shell);
+    assert!(
+        ford > px(-500.0),
+        "a link to a heading the note lacks moves nothing: {ford:?}"
+    );
+    // A request for Fern's Ford while Fern is not shown lives; Lookup shows another note with
+    // a Ford: the request is not that note's.
+    shell.click("Timeline");
+    look_up(&mut shell, "Ford Ledger");
+    shell.update(move |root, _, cx| {
+        crate::markdown_view::want_heading(&root.ctx, Some((id, "Ford".into())));
+        cx.notify();
+    });
+    shell.settle();
+    let other = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(ledger).offset().y);
+    assert_eq!(
+        (
+            other,
+            shell.read(|root| crate::markdown_view::wanted(&root.ctx))
+        ),
+        (px(0.0), Some((id, "Ford".to_owned()))),
+        "another note's Ford does not take the request"
+    );
+    shell.update(|root, _, _| crate::markdown_view::want_heading(&root.ctx, None));
+    shell.click("World");
+    // The DM types that heading at the end, then moves the caret away: the note stays put.
+    shell.update(move |root, window, cx| {
+        let note = root.pages.world.jump.editor(campaign, id, window, cx);
+        let end = note.read(cx).words.len();
+        note.set_caret(end, window, cx);
+        note.focus(window, cx);
+    });
+    shell.type_text("\n\n### Ford\n\nThe ford.\n");
+    caret(&mut shell, "### Camp");
+    let after = offset(&mut shell);
+    assert!(
+        after > px(-500.0),
+        "a later typed Ford heading does not take the ended request: {after:?}"
+    );
+}
+
+/// A link to a heading inside a quote, inside a list item, and to a heading with inline marks
+/// by its drawn words: each opens its note at the heading, in World and in Lookup, on the
+/// note's first show.
+fn headings_the_reader_draws_anywhere() {
+    let mut shell = world("world-entry-links", default_size());
+    let filler = "Words on a line.\n\n".repeat(60);
+    let cases = [
+        (
+            "Quote Note",
+            "> ### Under the bridge\n>\n> Quiet water.",
+            "Under the bridge",
+        ),
+        (
+            "List Note",
+            "- ### Past the gate\n\n  The gate.",
+            "Past the gate",
+        ),
+        (
+            "Mark Note",
+            "## The **old** mill\n\nThe wheel.",
+            "The old mill",
+        ),
+    ];
+    let mut links = String::from("\n# Linker\n\n");
+    for (name, heading, words) in cases {
+        std::fs::write(
+            root(&mut shell).join(format!("{name}.md")),
+            format!("# {name}\n\n{filler}{heading}\n\n{filler}"),
+        )
+        .unwrap();
+        links.push_str(&format!("[[{name}#{words}|To {name}]]\n\n"));
+    }
+    let linker = splat::character::stable_id("NPCs/Linker.md");
+    let file = root(&mut shell).join("NPCs/Linker.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        splat::content::formats::fixture(
+            "World.md",
+            &format!(
+                "splat_id: {linker}\nsplat_kind: world\nsplat_name: Linker\nsplat_world:\n  type: npc\n"
+            ),
+            &links,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    reload(&mut shell, Some(linker));
+    for (name, _, words) in cases {
+        let note = note_id(&mut shell, name);
+        shell.update(move |root, _, _| root.app.world_page.press_note(linker));
+        shell.settle();
+        let link = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|found| found.starts_with(&format!("To {name}")))
+            .and_then(|found| shell.bounds(&found))
+            .unwrap_or_else(|| panic!("the link to {name}"));
+        shell.click_at(gpui::point(link.left() + px(8.0), link.top() + px(10.0)));
+        shell.settle();
+        let world = shell.update(move |root, _, _| root.pages.world.jump.scroll(note).offset().y);
+        assert!(
+            world < px(-200.0),
+            "World opens {name} at {words}: {world:?}"
+        );
+        shell.click("Timeline");
+        shell.update(|root, _, _| {
+            root.app.lookup.clear_search();
+            root.app.lookup.open = false;
+        });
+        shell.click("Lookup");
+        shell.insert_text(words);
+        shell.settle();
+        let lookup = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(note).offset().y);
+        assert!(
+            lookup < px(-200.0),
+            "Lookup opens {name} at {words}: {lookup:?}, {:?} {:?}",
+            lookup_shows(&mut shell),
+            shell.read(|root| root.app.lookup.query().to_owned())
+        );
+        shell.click("World");
+    }
 }
 
 /// The held NPC's card names the campaign's table it used; the table's link opens that note,
@@ -2445,4 +2727,398 @@ fn world_part_of_safety() {
     assert!(shell.bounds("Edit in Obsidian").is_some());
     shell.capture("world-part-of-safety__07-unread-groups-edit-repair-link__1200x800");
     shell.click("Cancel");
+}
+
+/// Of two headings with one name, one under the open block, the link reaches the drawn one.
+fn a_link_reaches_the_heading_drawn_beside_the_caret() {
+    let mut shell = world("world-duplicate-camp", default_size());
+    let body = format!(
+        "### Camp\n\n[[Fern#Camp|Camp link]]\n\n{}### Camp\n\nSecond camp.\n\n{}",
+        "On the road.\n\n".repeat(90),
+        "After camp.\n\n".repeat(30)
+    );
+    let id = flat_entry(&mut shell, "NPCs/Fern.md", "Fern", "splat_type: npc", &body);
+    reload(&mut shell, Some(id));
+    shell.update(move |root, _, _| root.app.world_page.press_note(id));
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().id);
+    shell.update(move |root, window, cx| {
+        let note = root.pages.world.jump.editor(campaign, id, window, cx);
+        let at = note.read(cx).words.find("### Camp").unwrap() + 4;
+        note.set_caret(at, window, cx);
+        note.focus(window, cx);
+    });
+    let seen = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.contains("Camp link"))
+        .expect("link visible")
+        .1;
+    shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));
+    let offset = shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
+    assert!(
+        offset < px(-500.0),
+        "the World link goes to the drawn Camp heading: {offset:?}"
+    );
+}
+
+/// An editable note opened for the first time by a link reaches the Reader's far heading.
+fn a_first_open_of_an_editable_note_reaches_its_heading() {
+    let mut shell = world("world-entry-links", default_size());
+    let from = flat_entry(
+        &mut shell,
+        "NPCs/Linker.md",
+        "Linker",
+        "splat_type: npc",
+        "[[Fern#Ford|Find Ford]]\n",
+    );
+    let to = flat_entry(
+        &mut shell,
+        "NPCs/Fern.md",
+        "Fern",
+        "splat_type: npc",
+        &format!(
+            "{}### Ford\n\n{}",
+            "On the road.\n\n".repeat(65),
+            "More words.\n\n".repeat(50)
+        ),
+    );
+    reload(&mut shell, Some(to));
+    shell.update(|root, _, _| root.app.world_page.press_note(from));
+    let link = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.contains("Find Ford"))
+        .unwrap()
+        .1;
+    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    assert_eq!(shell.read(|root| root.app.world_page.selected()), Some(to));
+    let offset = shell.update(|root, _, _| root.pages.world.jump.scroll(to).offset().y);
+    assert!(
+        offset < px(-500.),
+        "first visit to a typed NPC linked at its H3: {offset:?}"
+    );
+}
+
+/// A request for a heading the note lacks ends with the note's complete frame: after the DM
+/// leaves World and a sync adds the heading, Lookup opens the note at its top.
+fn a_missing_heading_ends_with_the_complete_frame() {
+    let mut shell = world("world-entry-links", default_size());
+    let from = flat_entry(
+        &mut shell,
+        "NPCs/Linker.md",
+        "Linker",
+        "splat_type: npc",
+        "[[Trailbook#Ford|Find Ford]]\n",
+    );
+    let path = root(&mut shell).join("Trailbook.md");
+    let before = format!("# Trailbook\n\n{}", "On the road.\n\n".repeat(70));
+    std::fs::write(&path, &before).unwrap();
+    reload(&mut shell, None);
+    let id = note_id(&mut shell, "Trailbook");
+    shell.update(|root, _, _| root.app.world_page.press_note(from));
+    let link = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.contains("Find Ford"))
+        .unwrap()
+        .1;
+    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    assert_eq!(shell.read(|root| root.app.world_page.selected()), Some(id));
+    shell.click("Session");
+    shell.click("New session");
+    shell.type_text("Night crossing");
+    shell.click("Create session");
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    assert!(shell.read(|root| root.app.sessions.notes_open));
+    shell.click("Close notes");
+    std::fs::write(
+        &path,
+        format!("{before}### Ford\n\n{}", "After the ford.\n\n".repeat(70)),
+    )
+    .unwrap();
+    reload(&mut shell, Some(id));
+    look_up(&mut shell, "Trailbook");
+    let y = shell.update(|root, _, _| root.pages.lookup.jump.scroll(id).offset().y);
+    assert_eq!(
+        y,
+        px(0.),
+        "opening a note by name after sync must start Lookup at its top"
+    );
+}
+
+/// One note in World and in Lookup at once: the pane that paints first lands the request.
+fn two_panes_of_one_note() {
+    let mut shell = world("world-entry-links", default_size());
+    let path = root(&mut shell).join("Trailbook.md");
+    std::fs::write(
+        &path,
+        format!(
+            "# Trailbook\n\n{}### Lantern ford\n\n{}",
+            "On the road.\n\n".repeat(70),
+            "After the ford.\n\n".repeat(70)
+        ),
+    )
+    .unwrap();
+    reload(&mut shell, None);
+    let id = note_id(&mut shell, "Trailbook");
+    shell.update(|root, _, _| root.app.world_page.press_note(id));
+    shell.click("Lookup");
+    shell.insert_text("Lantern ford");
+    shell.settle();
+    assert_eq!(lookup_shows(&mut shell).as_deref(), Some("Trailbook"));
+    let (world, lookup) = shell.update(|root, _, _| {
+        (
+            root.pages.world.jump.scroll(id).offset().y,
+            root.pages.lookup.jump.scroll(id).offset().y,
+        )
+    });
+    // Issue 1004: the request is the note's, not a pane's, so World, painted first, lands
+    // Lookup's search and Lookup stays at the top. The same on `main`.
+    assert!(
+        world < px(-500.) && lookup == px(0.),
+        "World took Lookup's jump (issue 1004): World {world:?}, Lookup {lookup:?}"
+    );
+}
+
+/// A link to a heading in a rule's closed Source text section does not jump, and opening the
+/// section later shows its start.
+fn a_heading_in_a_closed_section_does_not_jump() {
+    let mut shell = world("world-entry-links", default_size());
+    let from = flat_entry(
+        &mut shell,
+        "NPCs/Linker.md",
+        "Linker",
+        "splat_type: npc",
+        "[[Lantern rule#Ford|Find Ford]]\n",
+    );
+    let target = Uuid::from_u128(0xf0ad);
+    let file = root(&mut shell).join("Lantern rule.md");
+    let filler = "Trail conditions.\n\n".repeat(90);
+    std::fs::write(&file,format!("---\nsplat_schema: 2\nsplat_id: {target}\nsplat_kind: rule\nsplat_name: Lantern rule\nsplat_reading:\n  title: Lantern rule\n  summary: Rain on the trail.\n---\n\n# Lantern rule\n\n## Source text\n\n{filler}### Ford\n\n{filler}")).unwrap();
+    reload(&mut shell, Some(target));
+    shell.update(|root, _, _| root.app.world_page.press_note(from));
+    let link = shell
+        .texts()
+        .into_iter()
+        .find(|(s, _)| s.contains("Find Ford"))
+        .unwrap()
+        .1;
+    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    assert_eq!(
+        shell.read(|root| root.app.world_page.selected()),
+        Some(target)
+    );
+    let before = shell.update(|root, _, _| root.pages.world.jump.scroll(target).offset().y);
+    shell.click("Source text");
+    let after = shell.update(|root, _, _| root.pages.world.jump.scroll(target).offset().y);
+    assert_eq!(before, px(0.), "the link moved nothing");
+    assert!(
+        after > px(-500.),
+        "opening Source text should show its start"
+    );
+}
+
+/// Links to headings the note lacks, pressed one after another, leave no request.
+fn links_to_missing_headings_end_at_once() {
+    let mut shell = world("world-entry-links", default_size());
+    let from = flat_entry(
+        &mut shell,
+        "NPCs/Linker.md",
+        "Linker",
+        "splat_type: npc",
+        "[[Road Log#Ford|Find ford]]\n",
+    );
+    let dir = root(&mut shell);
+    std::fs::write(dir.join("Road Log.md"),"# Road Log\n\n[[Road Log#Mill|Find mill]] here.\n\n[[Other book|Other book without heading]] here.\n").unwrap();
+    std::fs::write(dir.join("Other book.md"), "# Other book\n\nOther words.\n").unwrap();
+    reload(&mut shell, None);
+    let id = note_id(&mut shell, "Road Log");
+    shell.update(|root, _, _| root.app.world_page.press_note(from));
+    let press = |shell: &mut Shell, words: &str| {
+        let link = shell
+            .texts()
+            .into_iter()
+            .find(|(s, _)| s.contains(words))
+            .unwrap_or_else(|| panic!("no text {words}"))
+            .1;
+        shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    };
+    let wanted = |shell: &mut Shell| shell.read(|root| crate::markdown_view::wanted(&root.ctx));
+    // Road Log has neither heading: each request ends with the note's complete frame.
+    press(&mut shell, "Find ford");
+    assert_eq!(shell.read(|root| root.app.world_page.selected()), Some(id));
+    assert_eq!(wanted(&mut shell), None, "Ford");
+    press(&mut shell, "Find mill");
+    assert_eq!(wanted(&mut shell), None, "Mill");
+    press(&mut shell, "Other book without heading");
+    assert_eq!(wanted(&mut shell), None);
+    shell.update(|root, _, _| root.app.world_page.press_note(id));
+    assert_eq!(wanted(&mut shell), None);
+    assert_eq!(
+        shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y),
+        px(0.)
+    );
+}
+
+/// A heading only under the open selection is not drawn: the request ends with the frame, and a
+/// quiet frame then looks at no heading.
+fn a_heading_under_the_selection_ends_the_request() {
+    let mut totals = Vec::new();
+    for count in [16, 48] {
+        let mut shell = world("world-duplicate-camp", default_size());
+        let body = format!(
+            "[[Fern#Camp|Camp link]]\n\n{}After the camps.\n",
+            "### Camp\n\n".repeat(count)
+        );
+        let id = flat_entry(&mut shell, "NPCs/Fern.md", "Fern", "splat_type: npc", &body);
+        reload(&mut shell, Some(id));
+        shell.update(|root, _, _| root.app.world_page.press_note(id));
+        shell.update(|root, window, cx| {
+            let campaign = root.app.campaigns.active_campaign().unwrap().id;
+            let note = root.pages.world.jump.editor(campaign, id, window, cx);
+            let words = note.read(cx).words;
+            note.select_with_direction(
+                words.find("### Camp").unwrap()..words.find("After the camps").unwrap() - 1,
+                true,
+                window,
+                cx,
+            );
+            note.focus(window, cx);
+        });
+        let link = shell
+            .texts()
+            .into_iter()
+            .find(|(s, _)| s.contains("Camp link"))
+            .expect("link is visible near selection start")
+            .1;
+        shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+        assert_eq!(
+            shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+            None,
+            "{count} Camps: the request ended with the note's complete frame"
+        );
+        crate::gui::kit::markdown::HEADING_VISITS.with(|v| v.set(0));
+        shell.frame_cost(2);
+        totals.push(crate::gui::kit::markdown::HEADING_VISITS.with(|v| v.get()));
+    }
+    assert_eq!(totals, [0, 0], "a quiet frame looks at no heading");
+}
+
+/// A link, from another note, to the heading under the note's open block.
+fn a_link_to_the_heading_under_the_caret() {
+    let mut shell = world("world-duplicate-camp", default_size());
+    let body = format!(
+        "Start of the road.\n\n{}### Camp\n\n{}",
+        "On the road.\n\n".repeat(60),
+        "After the camp.\n\n".repeat(60)
+    );
+    let id = flat_entry(&mut shell, "NPCs/Fern.md", "Fern", "splat_type: npc", &body);
+    let path = root(&mut shell).join("Trailbook.md");
+    std::fs::write(path, "# Trailbook\n\n[[Fern#Camp|Find camp]] here.\n").unwrap();
+    reload(&mut shell, Some(id));
+    let from = note_id(&mut shell, "Trailbook");
+    shell.update(|root, _, _| root.app.world_page.press_note(id));
+    shell.update(|root, window, cx| {
+        let campaign = root.app.campaigns.active_campaign().unwrap().id;
+        let note = root.pages.world.jump.editor(campaign, id, window, cx);
+        let at = note.read(cx).words.find("### Camp").unwrap() + 4;
+        note.set_caret(at, window, cx);
+        note.focus(window, cx);
+    });
+    shell.update(|root, _, _| {
+        root.pages
+            .world
+            .jump
+            .scroll(id)
+            .set_offset(gpui::point(px(0.), px(0.)))
+    });
+    shell.update(|root, _, _| root.app.world_page.press_note(from));
+    let link = shell
+        .texts()
+        .into_iter()
+        .find(|(s, _)| s.contains("Find camp"))
+        .unwrap()
+        .1;
+    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    assert_eq!(shell.read(|root| root.app.world_page.selected()), Some(id));
+    let pending = shell.read(|root| crate::markdown_view::wanted(&root.ctx));
+    let early = shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
+    shell.update(|root, window, cx| {
+        let campaign = root.app.campaigns.active_campaign().unwrap().id;
+        let note = root.pages.world.jump.editor(campaign, id, window, cx);
+        note.set_caret(1, window, cx);
+        note.focus(window, cx);
+    });
+    let after = shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
+    // Camp is under the open block (the caret), so the Reader does not draw it: the request ends
+    // with the note's complete frame, and a later caret move does not jump. The same on `main`.
+    assert_eq!(
+        (pending, early, after),
+        (None, px(0.), px(0.)),
+        "a link to the heading under the caret moves nothing"
+    );
+}
+
+/// A `##` section mark that World draws and an earlier `###` heading of the same name that the
+/// Reader draws, on the note's first show.
+fn a_section_mark_and_a_reader_heading_of_one_name() {
+    let mut shell = world("world-entry-links", default_size());
+    let from = flat_entry(
+        &mut shell,
+        "NPCs/Linker.md",
+        "Linker",
+        "splat_type: npc",
+        "[[Fern#Camp|Find camp]]\n",
+    );
+    let to = flat_entry(
+        &mut shell,
+        "NPCs/Fern.md",
+        "Fern",
+        "splat_type: npc",
+        &format!(
+            "{}### Camp\n\nFirst camp.\n\n{}## Camp\n\nSecond camp.\n\n{}",
+            "On the road.\n\n".repeat(40),
+            "Between camps.\n\n".repeat(60),
+            "After camp.\n\n".repeat(60)
+        ),
+    );
+    reload(&mut shell, Some(to));
+    shell.update(|root, _, _| root.app.world_page.press_note(from));
+    let link = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.contains("Find camp"))
+        .unwrap()
+        .1;
+    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    shell.settle();
+    let (offset, top) = shell.update(|root, _, _| {
+        let scroll = root.pages.world.jump.scroll(to);
+        (scroll.offset().y, scroll.bounds().top())
+    });
+    let texts = shell.texts();
+    let at = |words: &str| {
+        texts
+            .iter()
+            .find(|(w, _)| w.contains(words))
+            .map(|(_, b)| b.top() - top)
+    };
+    // The Reader lands it on the earlier `###` heading before World's section mark: the view
+    // shows the first Camp at its top, as on `main`.
+    assert!(offset < px(-500.), "the link moved the view: {offset:?}");
+    assert!(
+        at("First camp.").is_some_and(|y| y > px(0.) && y < px(100.)),
+        "the first Camp is at the view's top: {:?}",
+        at("First camp.")
+    );
+    assert_eq!(
+        at("Second camp."),
+        None,
+        "the section's Camp is out of view"
+    );
+    assert_eq!(
+        shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+        None
+    );
 }

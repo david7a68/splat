@@ -185,6 +185,7 @@ pub struct TextField {
     on_enter: Option<super::OnAct>,
     on_escape: Option<super::OnAct>,
     on_blur: Option<super::OnAct>,
+    on_focused: Option<super::OnAct>,
     focus: Option<FocusAt>,
     text_type: Option<Type>,
     search: bool,
@@ -206,6 +207,7 @@ impl TextField {
             on_enter: None,
             on_escape: None,
             on_blur: None,
+            on_focused: None,
             focus: None,
             text_type: None,
             search: false,
@@ -283,6 +285,13 @@ impl TextField {
     }
 
     /// Focus left the field (a length that the event takes when the DM moves on).
+    /// Told on each frame it is drawn with the keyboard (a Reader keeps the row that holds it
+    /// drawn).
+    pub fn on_focused(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_focused = Some(Rc::new(handler));
+        self
+    }
+
     pub fn on_blur(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_blur = Some(Rc::new(handler));
         self
@@ -352,6 +361,9 @@ impl RenderOnce for TextField {
             None => {}
         }
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        if focused && let Some(on_focused) = &self.on_focused {
+            on_focused(window, cx);
+        }
         let name = self
             .name
             .clone()

@@ -12,6 +12,7 @@ use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::library::model::ReaderView;
 use crate::library::view::NoLinks;
 use crate::lookup::ContentIndex;
+use crate::markdown_view::HeadingAsk;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
@@ -526,6 +527,12 @@ fn read_body(
             cx.notify();
         },
     );
+    // The reader's heading request ends when this is not its entry.
+    HeadingAsk::shown(
+        &mut root.pages.library.asked,
+        &root.ctx,
+        view.entry.as_ref().map(|entry| entry.id),
+    );
     let follow = follow_note(index, view, cx);
     let reader = EntryView::new(
         ElementId::Name(format!("library-body-{}", view.note).into()),
@@ -570,16 +577,26 @@ fn follow_note(
     let link_index = index.clone();
     let from = view.entry.as_ref().map(|entry| entry.id);
     cx.listener(move |root, note: &str, _, cx| {
-        let heading = match link_index
+        let target = match link_index
             .as_ref()
             .map(|index| index.resolve_link(note, from))
         {
-            Some(crate::world::Go::Item(_, heading)) => heading,
+            Some(crate::world::Go::Item(at, heading)) => link_index
+                .as_ref()
+                .map(|index| (index.items[at].entry.id, heading)),
             _ => None,
         };
-        // The heading is the destination's: only a link that opened its entry jumps to it.
-        if root.app.library.follow_link(note, link_index.as_deref()) {
-            crate::markdown_view::want_heading(&root.ctx, heading);
+        // The heading is the destination's: only a link that opened its entry jumps to it, and
+        // the reader that shows the entry (here, or Lookup beside a draft) keeps the request.
+        if root.app.library.follow_link(note, link_index.as_deref())
+            && let Some((id, heading)) = target
+        {
+            let asked = if root.app.library.peek == Some(id) {
+                &mut root.pages.lookup.jump.asked
+            } else {
+                &mut root.pages.library.asked
+            };
+            *asked = HeadingAsk::ask(&root.ctx, id, heading);
         }
         cx.notify();
     })

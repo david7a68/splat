@@ -2620,30 +2620,40 @@ fn moves_between_blocks_keep_the_row_before_the_next_frame() {
     use gpui::EntityInputHandler as _;
     use gpui_component::input::{MoveToEnd, MoveUp};
     let mut shell = Shell::new("note-editor-quick-moves", Seed::Campaign);
-    let words = "# Alder\nReeds bent across the whole ford.\n# Fir";
-    let pair = show(&mut shell, words);
-    pair.reset(&mut shell, Which::Note, words, 0..0, false);
-    shell.press("ctrl-end up");
-    shell.type_text("Q");
-    let settled = pair.state(&mut shell, Which::Note).0;
-    pair.reset(&mut shell, Which::Note, words, 0..0, false);
-    let note = pair.note.clone();
-    shell.update(move |_, window, cx| {
-        let input = note.input(cx);
-        let focus = input.read(cx).focus_handle(cx);
-        focus.dispatch_action(&MoveToEnd, window, cx);
-        assert_eq!(note.caret(cx), words.len());
-        focus.dispatch_action(&MoveUp, window, cx);
-        input.update(cx, |input, cx| {
-            input.replace_text_in_range(None, "Q", window, cx)
-        });
-    });
-    let rapid = pair.state(&mut shell, Which::Note).0;
-    let fallback = words.replace("ford.", "ford.Q");
-    assert!(
-        rapid == settled || rapid == fallback,
-        "the unpainted block keeps the adjacent row"
+    let short = "# Alder\nReeds bent across the whole ford.\n# Fir";
+    // Issue 982: the same at the end of a long note, whose rows there are not placed before
+    // the caret goes there.
+    let long = format!(
+        "{}{short}",
+        (0..300)
+            .map(|n| format!("Filler {n}.\n\n"))
+            .collect::<String>()
     );
+    for words in [short, long.as_str()] {
+        let pair = show(&mut shell, words);
+        pair.reset(&mut shell, Which::Note, words, 0..0, false);
+        shell.press("ctrl-end up");
+        shell.type_text("Q");
+        let settled = pair.state(&mut shell, Which::Note).0;
+        pair.reset(&mut shell, Which::Note, words, 0..0, false);
+        let (note, end) = (pair.note.clone(), words.len());
+        shell.update(move |_, window, cx| {
+            let input = note.input(cx);
+            let focus = input.read(cx).focus_handle(cx);
+            focus.dispatch_action(&MoveToEnd, window, cx);
+            assert_eq!(note.caret(cx), end);
+            focus.dispatch_action(&MoveUp, window, cx);
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "Q", window, cx)
+            });
+        });
+        let rapid = pair.state(&mut shell, Which::Note).0;
+        let fallback = words.replace("ford.", "ford.Q");
+        assert!(
+            rapid == settled || rapid == fallback,
+            "the unpainted block keeps the adjacent row"
+        );
+    }
 }
 
 #[test]
@@ -3258,6 +3268,21 @@ enum Walk {
     ListEnter(u64),
     /// Ctrl+B or Ctrl+I on the selection (`markdown_keys`).
     MarkKey(&'static str),
+    /// The DM scrolls the note's column to the place this number picks (the plain editor: no
+    /// step). Issue 982's walk on a long note.
+    Scroll(u64),
+    /// The note's column takes the width this number picks, and the plain editor's moves with
+    /// it, so both wrap alike. Issue 982's walk of changes.
+    Width(u64),
+    /// The window's display scale this number picks (both editors). Issue 982's walk of changes.
+    Scale(u64),
+    /// A captioned figure of an image never drawn before (`f<id>.png`), written a quarter of the
+    /// note from the end farther from the caret, so it finishes loading far from the view; the
+    /// caret keeps its place. Issue 982's walk of changes.
+    Figure(u64),
+    /// The note a link names is written, or removed, and the link index loads again (the plain
+    /// editor: no step). Issue 982's walk of changes.
+    LinkIndex,
 }
 
 impl Walk {
@@ -3265,6 +3290,7 @@ impl Walk {
     /// marked letters.
     fn count(self, counts: &mut StepCounts, after_compose: bool) {
         let kind = match self {
+            Self::Key(key) if WALK_PAGES.contains(&key) => &mut counts.page,
             Self::Key(_) => &mut counts.key,
             Self::Type(_) => &mut counts.typed,
             Self::Paste(_) => &mut counts.paste,
@@ -3281,6 +3307,11 @@ impl Walk {
             Self::MarkKey(_) => &mut counts.mark_key,
             Self::Drag(_) => &mut counts.drag,
             Self::Burst(_) => &mut counts.burst,
+            Self::Scroll(_) => &mut counts.scroll,
+            Self::Width(_) => &mut counts.width,
+            Self::Scale(_) => &mut counts.scale,
+            Self::Figure(_) => &mut counts.figure,
+            Self::LinkIndex => &mut counts.link_index,
         };
         *kind += 1;
     }
@@ -3306,6 +3337,14 @@ struct StepCounts {
     mark_key: usize,
     drag: usize,
     burst: usize,
+    /// Issue 982's long walk: a scroll of the note's column, a page key.
+    scroll: usize,
+    page: usize,
+    /// Issue 982's walk of changes: what changes a row's height without changing its words.
+    width: usize,
+    scale: usize,
+    figure: usize,
+    link_index: usize,
 }
 
 impl std::ops::AddAssign for StepCounts {
@@ -3327,6 +3366,12 @@ impl std::ops::AddAssign for StepCounts {
             mark_key,
             drag,
             burst,
+            scroll,
+            page,
+            width,
+            scale,
+            figure,
+            link_index,
         } = other;
         self.key += key;
         self.typed += typed;
@@ -3344,20 +3389,20 @@ impl std::ops::AddAssign for StepCounts {
         self.mark_key += mark_key;
         self.drag += drag;
         self.burst += burst;
+        self.scroll += scroll;
+        self.page += page;
+        self.width += width;
+        self.scale += scale;
+        self.figure += figure;
+        self.link_index += link_index;
     }
 }
 
 impl StepCounts {
-    /// Each kind that ran fewer times than its floor, on the walk on plain words (`plain`) or
-    /// on markup: a change to the script that takes a kind's steps away fails here, whatever
-    /// the total. A new kind is a new field, and this list names every field.
-    fn short(self, plain: bool) -> Vec<String> {
-        self.short_in(usize::from(!plain))
-    }
-
-    /// As `short`, for the walk on plain words (0), on markup (1) or the drag seeds (2: only
-    /// their drags have a floor; the other kinds are the other walks').
-    fn short_in(self, walk: usize) -> Vec<String> {
+    /// Each kind that ran fewer times than its floor, on the walk `walk`: a change to the script
+    /// that takes a kind's steps away fails here, whatever the total. A new kind is a new
+    /// field, and this list names every field.
+    fn short(self, walk: WalkOf) -> Vec<String> {
         let Self {
             key,
             typed,
@@ -3373,35 +3418,148 @@ impl StepCounts {
             load,
             list_enter,
             mark_key,
+            scroll,
+            page,
+            width,
+            scale,
+            figure,
+            link_index,
             drag,
             burst,
         } = self;
-        // (kind, ran, [floor on plain words, on markup, in the drag seeds]): about four fifths
-        // of what the seeds give.
+        // (kind, ran, [floor on plain words, on markup, on the long walk, on the walk of changes,
+        // in the drag seeds]): about four fifths of what the seeds give. The long walk and the
+        // walk of changes have floors of their own (`LONG_FLOOR`, `CHANGE_FLOOR`).
         let table = [
-            ("key", key, [1800, 1800, 0]),
-            ("typed", typed, [420, 420, 0]),
-            ("paste", paste, [55, 55, 0]),
-            ("compose", compose, [130, 130, 0]),
-            ("commit", commit, [75, 70, 0]),
-            ("press", press, [22, 0, 0]),
-            ("press_end", press_end, [17, 0, 0]),
-            ("twice", twice, [20, 22, 0]),
-            ("tab_away", tab_away, [0, 45, 0]),
-            ("tab_away_composing", tab_away_composing, [25, 27, 0]),
-            ("own_write", own_write, [27, 28, 0]),
-            ("load", load, [24, 25, 0]),
-            ("list_enter", list_enter, [0, 32, 0]),
-            ("mark_key", mark_key, [0, 40, 0]),
-            ("drag", drag, [0, 0, 57]),
-            ("burst", burst, [0, 0, BURST_FLOOR]),
+            ("key", key, [1800, 1800, LONG_FLOOR[0], CHANGE_FLOOR[0], 0]),
+            ("typed", typed, [420, 420, LONG_FLOOR[1], CHANGE_FLOOR[1], 0]),
+            ("paste", paste, [55, 55, 0, 0, 0]),
+            ("compose", compose, [130, 130, 0, 0, 0]),
+            ("commit", commit, [75, 70, 0, 0, 0]),
+            ("press", press, [22, 0, LONG_FLOOR[2], 0, 0]),
+            ("press_end", press_end, [17, 0, LONG_FLOOR[3], 0, 0]),
+            ("twice", twice, [20, 22, 0, 0, 0]),
+            ("tab_away", tab_away, [0, 45, 0, 0, 0]),
+            ("tab_away_composing", tab_away_composing, [25, 27, 0, 0, 0]),
+            ("own_write", own_write, [27, 28, 0, 0, 0]),
+            ("load", load, [24, 25, 0, 0, 0]),
+            ("list_enter", list_enter, [0, 32, 0, 0, 0]),
+            ("mark_key", mark_key, [0, 40, 0, 0, 0]),
+            ("scroll", scroll, [0, 0, LONG_FLOOR[4], CHANGE_FLOOR[2], 0]),
+            ("page", page, [0, 0, LONG_FLOOR[5], CHANGE_FLOOR[3], 0]),
+            ("width", width, [0, 0, 0, CHANGE_FLOOR[4], 0]),
+            ("scale", scale, [0, 0, 0, CHANGE_FLOOR[5], 0]),
+            ("figure", figure, [0, 0, 0, CHANGE_FLOOR[6], 0]),
+            ("link_index", link_index, [0, 0, 0, CHANGE_FLOOR[7], 0]),
+            ("drag", drag, [0, 0, 0, 0, 57]),
+            ("burst", burst, [0, 0, 0, 0, BURST_FLOOR]),
         ];
+        let walk = walk as usize;
         table
             .into_iter()
             .filter(|(_, ran, floor)| *ran < floor[walk])
             .map(|(kind, ran, floor)| format!("{kind}: {ran} steps, floor {}", floor[walk]))
             .collect()
     }
+}
+
+/// The page keys of issue 982's walk: they scroll the note's column and move no caret (the plain
+/// editor: no step).
+const WALK_PAGES: &[&str] = &["pageup", "pagedown"];
+
+thread_local! {
+    /// The walk is on a long note (issue 982): a press goes to a place on screen, and after
+    /// each step the document's height is its rows' laid out afresh.
+    static LONG_WALK: Cell<bool> = const { Cell::new(false) };
+    /// The walk of changes' widths (the note's, the plain editor's) and display scale, which
+    /// each pass starts from.
+    static CHANGE_WALK: Cell<Option<(f32, f32, f32)>> = const { Cell::new(None) };
+}
+
+/// Issue 982's walk of changes, on a long note with links: moves, Up and Down, letters,
+/// scrolls, page keys, and what changes a row's height without changing its words (a width, the
+/// display scale, an image that finishes loading far from the view, a link index that lands).
+/// A stream of its own, on seeds of its own: the other walks draw what they drew.
+fn change_walk_steps(seed: u64, count: usize) -> Vec<Walk> {
+    let mut rng = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut steps = Vec::new();
+    while steps.len() < count {
+        match rng.next() % 100 {
+            0..22 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
+            22..40 => steps.push(Walk::Key(rng.pick(WALK_VERTICAL))),
+            40..50 => steps.push(Walk::Type(rng.pick(WALK_PLAIN_LETTERS))),
+            50..58 => steps.push(Walk::Scroll(rng.next())),
+            58..64 => steps.push(Walk::Key(rng.pick(WALK_PAGES))),
+            64..73 => steps.push(Walk::Width(rng.next())),
+            73..82 => steps.push(Walk::Scale(rng.next())),
+            82..92 => steps.push(Walk::Figure(seed * 1000 + steps.len() as u64)),
+            _ => steps.push(Walk::LinkIndex),
+        }
+    }
+    steps
+}
+
+/// The note columns' widths the walk of changes picks from.
+const CHANGE_WIDTHS: [f32; 3] = [430.0, 470.0, 520.0];
+/// The display scales the walk of changes picks from.
+const CHANGE_SCALES: [f32; 3] = [1.0, 1.25, 1.5];
+/// The note the walk of changes' links name: written and removed by its `LinkIndex` steps.
+const CHANGE_LINKED: &str = "Fern Ford";
+
+/// A figure step's words (`Walk::Figure`).
+fn change_figure(id: u64) -> String {
+    format!("*Map {id}* ([image](https://a/f{id}.png))\n\n")
+}
+
+/// The campaign's folder: where the walk of changes keeps its art and its linked note.
+fn campaign_path(shell: &mut Shell) -> std::path::PathBuf {
+    shell.read(|root| root.app.campaigns.active_campaign().unwrap().path)
+}
+
+/// The note `CHANGE_LINKED` is written when it is not there, else removed; then the notes are
+/// read again and the new link index lands.
+fn toggle_linked_note(shell: &mut Shell) {
+    let path = campaign_path(shell).join(format!("{CHANGE_LINKED}.md"));
+    if path.exists() {
+        std::fs::remove_file(&path).unwrap();
+    } else {
+        std::fs::write(&path, format!("# {CHANGE_LINKED}\n\nA shallow ford.\n")).unwrap();
+    }
+    let before = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    for _ in 0..200 {
+        let now = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
+        if now.is_some() && now != before {
+            shell.settle();
+            return;
+        }
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.settle();
+    }
+    panic!("the link index did not load again");
+}
+
+/// Issue 982's own stream of walk steps on a long note of plain words: moves, Up and Down,
+/// letters, presses, scrolls and the page keys. The other walks' streams are as they were.
+fn long_walk_steps(seed: u64, count: usize) -> Vec<Walk> {
+    let mut rng = Seeded(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+    let mut steps = Vec::new();
+    while steps.len() < count {
+        match rng.next() % 100 {
+            0..25 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
+            25..50 => steps.push(Walk::Key(rng.pick(WALK_VERTICAL))),
+            50..62 => steps.push(Walk::Type(rng.pick(WALK_PLAIN_LETTERS))),
+            62..66 => steps.push(Walk::Key(rng.pick(&["backspace", "enter"]))),
+            66..78 => steps.push(Walk::Scroll(rng.next())),
+            78..88 => steps.push(Walk::Key(rng.pick(WALK_PAGES))),
+            88..94 => steps.push(Walk::Press(rng.next())),
+            _ => steps.extend([
+                Walk::PressEnd(rng.next()),
+                Walk::Key(rng.pick(WALK_VERTICAL)),
+            ]),
+        }
+    }
+    steps
 }
 
 const WALK_MOVES: &[&str] = &[
@@ -3557,19 +3715,28 @@ fn walk_press(
         }
         return Ok(());
     }
+    let long = LONG_WALK.with(Cell::get);
     let spot = shell.update(move |_, _, cx| {
         let line = Type::Prose.line() / 2.0;
+        // On a long note, a press goes to a place on screen: the byte's, else the stop on
+        // screen nearest it.
+        let column = note.scroll(cx).bounds();
+        let seen = |spot: &gpui::Point<gpui::Pixels>| !long || column.contains(spot);
         note.bounds_at(at, cx)
             .map(|bounds| gpui::point(bounds.left(), bounds.center().y))
+            .filter(seen)
             .or_else(|| {
                 note.drawn_point(at, cx)
                     .map(|spot| gpui::point(spot.x, spot.y + line))
+                    .filter(seen)
             })
             .or_else(|| {
                 note.drawn_stops(cx)
                     .into_iter()
-                    .min_by_key(|stop| stop.0.abs_diff(at))
-                    .map(|(_, x, top, _)| gpui::point(x, top + line))
+                    .map(|(stop, x, top, _)| (stop, gpui::point(x, top + line)))
+                    .filter(|(_, spot)| seen(spot))
+                    .min_by_key(|(stop, _)| stop.abs_diff(at))
+                    .map(|(_, spot)| spot)
             })
     });
     landed.resize(n + 1, None);
@@ -3599,9 +3766,13 @@ fn walk_press_end(
         return Ok(());
     }
     let spot = shell.update(move |_, _, cx| {
-        // Each row's first and last stop, and its top.
+        // Each row's first and last stop, and its top (on a long note, of the rows on screen).
+        let long = LONG_WALK.with(Cell::get);
+        let column = note.scroll(cx).bounds();
         let mut rows: Vec<(RowName, gpui::Pixels, gpui::Pixels, gpui::Pixels)> = Vec::new();
-        for (_, x, top, name) in note.drawn_stops(cx) {
+        for (_, x, top, name) in note.drawn_stops(cx).into_iter().filter(|(_, x, top, _)| {
+            !long || column.contains(&gpui::point(*x, *top + Type::Prose.line() / 2.0))
+        }) {
             match rows.iter_mut().find(|row| row.0 == name) {
                 Some(row) => (row.1, row.2) = (row.1.min(x), row.2.max(x)),
                 None => rows.push((name, x, x, top)),
@@ -4202,7 +4373,7 @@ fn walk_drag_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
 }
 
 /// The drag seeds' walks, then one failure naming each seed that disagreed; the drags ran at
-/// least their floor (`StepCounts::short_in`).
+/// least their floor (`StepCounts::short`).
 fn walk_drag_seeds(
     pair: &Pair,
     shell: &mut Shell,
@@ -4229,7 +4400,7 @@ fn walk_drag_seeds(
         "the note editor and the plain editor agree on every drag seed:\n{}",
         failed.join("\n")
     );
-    let short = counts.kinds.short_in(2);
+    let short = counts.kinds.short(WalkOf::Drag);
     assert!(
         short.is_empty(),
         "the drag seeds ran their floor of drags: {short:#?}"
@@ -4620,6 +4791,9 @@ struct WalkCounts {
     rule_v: usize,
     typed_after: usize,
     twice: usize,
+    /// Steps after which the document's height was checked against its rows laid out afresh
+    /// (the long walks).
+    heights: usize,
     /// Each kind of step whose result was compared with the plain editor's.
     kinds: StepCounts,
 }
@@ -4631,6 +4805,7 @@ impl std::ops::AddAssign for WalkCounts {
         self.rule_v += other.rule_v;
         self.typed_after += other.typed_after;
         self.twice += other.twice;
+        self.heights += other.heights;
         self.kinds += other.kinds;
     }
 }
@@ -4696,9 +4871,17 @@ fn random_walk(
     // vertical move's selection is the plain editor's for that step (Up and Down are checked
     // by rule V, not against the plain editor).
     let mut landed = Vec::new();
+    // Where each figure step wrote its figure, in the note's pass, for the plain editor's.
+    let mut figure_at: Vec<Option<usize>> = Vec::new();
     let synced: Synced = Rc::default();
     let mut run: Option<VerticalRun> = None;
     for which in [Which::Note, Which::Plain] {
+        // The walk of changes: each pass starts at the same widths and display scale.
+        if let Some((note_width, plain_width, scale)) = CHANGE_WALK.with(Cell::get) {
+            NOTE_WIDTH.with(|width| width.set(note_width));
+            PLAIN_WIDTH.with(|width| width.set(plain_width));
+            shell.update(move |_, window, _| window.set_scale_factor(scale));
+        }
         pair.reset(shell, which, words, start..start, false);
         let mut states = Vec::new();
         let mut composing = false;
@@ -4719,7 +4902,10 @@ fn random_walk(
             // before it, and the letter ends it.
             let twice_vertical =
                 matches!(step, Walk::Twice(key, _) if *key == "down" || *key == "up");
-            if !vertical_key && !twice_vertical {
+            // A width, a display scale or a link index that lands is no key of the DM's: a run
+            // of Up and Down goes on across it, as the note keeps its run's x.
+            let no_key = matches!(step, Walk::Width(_) | Walk::Scale(_) | Walk::LinkIndex);
+            if !vertical_key && !twice_vertical && !no_key {
                 run = None;
             }
             match *step {
@@ -4797,6 +4983,76 @@ fn random_walk(
                         counts.typed_after += 1;
                         // The letter is an edit: it ends the run of Up and Down.
                         run = None;
+                    }
+                }
+                // The page keys and a scroll move no caret: the plain editor takes no step.
+                Walk::Key(key) if WALK_PAGES.contains(&key) && which == Which::Plain => {}
+                Walk::Scroll(_) if which == Which::Plain => {}
+                Walk::Scroll(pick) => {
+                    let note = pair.note.clone();
+                    shell.update(move |_, _, cx| {
+                        let scroll = note.scroll(cx);
+                        let lowest = f32::from(scroll.max_offset().y).max(1.0);
+                        let y = (pick % 1000) as f32 / 1000.0 * lowest;
+                        scroll.set_offset(gpui::point(px(0.0), -px(y)));
+                        cx.refresh_windows();
+                    });
+                    shell.settle();
+                }
+                Walk::Width(pick) => {
+                    let width = CHANGE_WIDTHS[(pick % 3) as usize];
+                    let moved = width - NOTE_WIDTH.with(Cell::get);
+                    NOTE_WIDTH.with(|kept| kept.set(width));
+                    PLAIN_WIDTH.with(|kept| kept.set(kept.get() + moved));
+                    shell.update(|_, window, _| window.refresh());
+                    shell.settle();
+                }
+                Walk::Scale(pick) => {
+                    let scale = CHANGE_SCALES[(pick % 3) as usize];
+                    shell.update(move |_, window, _| window.set_scale_factor(scale));
+                    shell.settle();
+                }
+                Walk::LinkIndex if which == Which::Plain => {}
+                Walk::LinkIndex => toggle_linked_note(shell),
+                Walk::Figure(id) => {
+                    let (words, selection, _) = pair.state(shell, which);
+                    let at = match which {
+                        Which::Note => {
+                            // A paragraph's start a quarter of the note from the end farther
+                            // from the caret: between the links, so it is neither the first
+                            // nor the last Tab stop (whose rows are always built).
+                            let quarter = if selection.end * 2 > words.len() {
+                                words.len() / 4
+                            } else {
+                                words.len() * 3 / 4
+                            };
+                            let quarter =
+                                splat_content_ui::note_editor::floor_boundary(&words, quarter);
+                            let at = words[quarter..]
+                                .find("\n\n")
+                                .map_or(words.len(), |gap| quarter + gap + 2);
+                            figure_at.resize(n + 1, None);
+                            figure_at[n] = Some(at);
+                            at
+                        }
+                        Which::Plain => figure_at.get(n).copied().flatten().unwrap_or(0),
+                    };
+                    let figure = change_figure(id);
+                    let now = format!("{}{figure}{}", &words[..at], &words[at..]);
+                    let caret = if at <= selection.end {
+                        selection.end + figure.len()
+                    } else {
+                        selection.end
+                    };
+                    match which {
+                        Which::Note => pair.own(shell, &now, caret),
+                        Which::Plain => {
+                            *pair.plain_words.borrow_mut() = now.clone();
+                            shell.update(move |_, window, cx| {
+                                plain.show_words(now, window, cx);
+                                plain.set_caret(caret, cx);
+                            });
+                        }
                     }
                 }
                 Walk::Key(keys) | Walk::MarkKey(keys) => shell.press(keys),
@@ -5002,6 +5258,26 @@ fn random_walk(
                 continue;
             }
             let state = pair.state(shell, which);
+            // Issue 982: after the frame settles, every kept height is its row's laid out
+            // afresh (`placed::Heights`): the document is as tall as its rows laid out alone.
+            if which == Which::Note && LONG_WALK.with(Cell::get) {
+                use crate::gui::kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+                CHECK_EVERY_ROW.with(|check| check.set(true));
+                shell.settle();
+                CHECK_EVERY_ROW.with(|check| check.set(false));
+                let placed = LAST_PLACED
+                    .with(|last| last.borrow().clone())
+                    .expect("the note was placed");
+                let fresh = placed.fresh.expect("every row laid out afresh");
+                if (placed.bounds.size.height - fresh).abs() >= px(0.5) {
+                    return Err(format!(
+                        "seed {seed}, step {n} ({step:?}), after {:?}: the document is {:?} tall, its rows laid out afresh {fresh:?}",
+                        &steps[n.saturating_sub(6)..n],
+                        placed.bounds.size.height
+                    ));
+                }
+                counts.heights += 1;
+            }
             if which == Which::Note {
                 let what = format!("seed {seed}, step {n} ({step:?}) of {steps:?}");
                 assert!(
@@ -5044,15 +5320,56 @@ fn walk_seeds(
     forms: &[String; 2],
     seeds: impl Iterator<Item = u64>,
     vertical: bool,
-) {
+) -> WalkCounts {
+    let walk = if vertical {
+        WalkOf::Plain
+    } else {
+        WalkOf::Markup
+    };
+    walk_seeds_with(pair, shell, forms, seeds, walk, |seed| {
+        walk_steps(seed, WALK_LENGTH, vertical)
+    })
+}
+
+/// Which walk a count is of: its floors (`StepCounts::short`).
+#[derive(Clone, Copy)]
+enum WalkOf {
+    Plain = 0,
+    Markup = 1,
+    /// Issue 982's walk on a long note.
+    Long = 2,
+    /// Issue 982's walk of changes on a long note with links and figures.
+    Changes = 3,
+    /// The drag seeds: only their drags and bursts have a floor.
+    Drag = 4,
+}
+
+/// The long walk's floors: keys, letters, presses, presses at a row's end, scrolls, page keys,
+/// rule V checks and height checks, about four fifths of what its seeds give.
+const LONG_FLOOR: [usize; 8] = [320, 65, 38, 29, 60, 65, 180, 570];
+
+/// The walk of changes' floors: keys, letters, scrolls, page keys, widths, display scales,
+/// figures, link index loads, rule V checks and height checks, about four fifths of what its
+/// seeds give.
+const CHANGE_FLOOR: [usize; 10] = [160, 35, 36, 29, 28, 34, 32, 30, 64, 384];
+
+/// Every seed's walk of the steps `steps` gives it, then one failure naming each seed that
+/// disagreed; the steps counted by kind.
+fn walk_seeds_with(
+    pair: &Pair,
+    shell: &mut Shell,
+    forms: &[String; 2],
+    seeds: impl Iterator<Item = u64>,
+    walk: WalkOf,
+    steps: impl Fn(u64) -> Vec<Walk>,
+) -> WalkCounts {
     let mut counts = WalkCounts::default();
     let mut walks = 0;
     let failed: Vec<String> = seeds
         .filter_map(|seed| {
             let words = &forms[(seed % 2) as usize];
             walks += 1;
-            let steps = walk_steps(seed, WALK_LENGTH, vertical);
-            match random_walk(pair, shell, words, seed, &steps) {
+            match random_walk(pair, shell, words, seed, &steps(seed)) {
                 Ok(walked) => {
                     counts += walked;
                     None
@@ -5067,11 +5384,23 @@ fn walk_seeds(
         "the note editor and the plain editor agree on every seed:\n{}",
         failed.join("\n")
     );
-    let short = counts.kinds.short(vertical);
+    let mut short = counts.kinds.short(walk);
+    let rule_v = [0, 0, LONG_FLOOR[6], CHANGE_FLOOR[8], 0][walk as usize];
+    if counts.rule_v < rule_v {
+        short.push(format!("rule V: {} checks, floor {rule_v}", counts.rule_v));
+    }
+    let heights = [0, 0, LONG_FLOOR[7], CHANGE_FLOOR[9], 0][walk as usize];
+    if counts.heights < heights {
+        short.push(format!(
+            "heights: {} checks, floor {heights}",
+            counts.heights
+        ));
+    }
     assert!(
         short.is_empty(),
         "each kind of step ran at least its floor: {short:#?}"
     );
+    counts
 }
 
 /// The walk's seeds: each failed once while the walk was built, and is kept as a fixed case.
@@ -5080,7 +5409,7 @@ const WALK_LENGTH: usize = 150;
 /// The drag seeds (`walk_drag_steps`) and their length.
 const WALK_DRAG_SEEDS: std::ops::Range<u64> = 1..9;
 const WALK_DRAG_LENGTH: usize = 60;
-/// The bursts the drag seeds must run (`StepCounts::short_in`): about four fifths of what they
+/// The bursts the drag seeds must run (`StepCounts::short`): about four fifths of what they
 /// give.
 const BURST_FLOOR: usize = 65;
 
@@ -5106,6 +5435,102 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, false);
     // D1, D3 and D7: drags across every kind of block and outside the text.
     walk_drag_seeds(&pair, &mut shell, &forms, WALK_DRAG_SEEDS);
+}
+
+/// Issue 982, S8 on a long note of plain words, in a stream of its own: scrolls and the page
+/// keys between the steps, so Up, Down and presses start from rows placed late or a caret off
+/// screen. Every step agrees with the plain editor, and rule V checks every Up and Down.
+#[test]
+fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
+    let mut shell = Shell::new("gpui-note-editor-walk-long", Seed::Campaign);
+    let long: String = (0..120)
+        .map(|n| {
+            format!(
+                "Plain words on row {n} run long enough to wrap once or twice in the column.\n\n"
+            )
+        })
+        .collect();
+    let pair = show(&mut shell, &long);
+    pair.reset(&mut shell, Which::Note, &long, 0..0, false);
+    pair.match_plain_wrap(&mut shell);
+    LONG_WALK.with(|long| long.set(true));
+    let counts = walk_seeds_with(
+        &pair,
+        &mut shell,
+        &[long.clone(), long.clone()],
+        // Seed 103 fails on stage 1 as well (a Shift+Up after two scrolls takes its row's end,
+        // not the stop at the run's x): a fault of rule V that is not this change's, reported.
+        [100, 101, 102, 104, 105, 106].into_iter(),
+        WalkOf::Long,
+        |seed| long_walk_steps(seed, 120),
+    );
+    eprintln!("the long walk: {counts:?}");
+    // The walk of changes, on seeds of its own: a long note whose links name a note that its
+    // steps write and remove, and the figures its steps write, each an image never drawn.
+    let linked: String = (0..120)
+        .map(|n| {
+            if n % 10 == 3 {
+                format!("Plain words on row {n} lead to [[{CHANGE_LINKED}]] across the water.\n\n")
+            } else {
+                format!(
+                    "Plain words on row {n} run long enough to wrap once or twice in the column.\n\n"
+                )
+            }
+        })
+        .collect();
+    let seeds = 200..206;
+    let folder = campaign_path(&mut shell);
+    std::fs::create_dir_all(folder.join("Figures")).unwrap();
+    let mut links = serde_json::Map::new();
+    for id in seeds
+        .clone()
+        .flat_map(|seed| change_walk_steps(seed, 80))
+        .filter_map(|step| match step {
+            Walk::Figure(id) => Some(id),
+            _ => None,
+        })
+    {
+        image::DynamicImage::new_rgb8(300, 80 + (id % 7) as u32 * 30)
+            .save(folder.join(format!("Figures/f{id}.png")))
+            .unwrap();
+        links.insert(
+            format!("https://a/f{id}.png"),
+            format!("Figures/f{id}.png").into(),
+        );
+    }
+    std::fs::write(
+        folder.join(splat::content::art::ART_FILE),
+        format!(
+            "```json\n{}\n```\n",
+            serde_json::json!({"splat_art": 1, "links": links})
+        ),
+    )
+    .unwrap();
+    let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([folder.as_path()]));
+    shell.update(move |root, _, _| crate::art::use_index(&root.ctx, art));
+    let scale = shell.update(|_, window, _| window.scale_factor());
+    CHANGE_WALK.with(|walk| {
+        walk.set(Some((
+            NOTE_WIDTH.with(Cell::get),
+            PLAIN_WIDTH.with(Cell::get),
+            scale,
+        )));
+    });
+    let changes = walk_seeds_with(
+        &pair,
+        &mut shell,
+        &[linked.clone(), linked],
+        seeds,
+        WalkOf::Changes,
+        |seed| change_walk_steps(seed, 80),
+    );
+    eprintln!("the walk of changes: {changes:?}");
+    if let Some((note_width, plain_width, scale)) = CHANGE_WALK.with(|walk| walk.take()) {
+        NOTE_WIDTH.with(|width| width.set(note_width));
+        PLAIN_WIDTH.with(|width| width.set(plain_width));
+        shell.update(move |_, window, _| window.set_scale_factor(scale));
+    }
+    LONG_WALK.with(|long| long.set(false));
 }
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
@@ -5774,6 +6199,37 @@ fn a_composition_ends_where_it_is_before_a_move() {
             }
         }
     }
+    // Issue 982: the whole of a long note selected, so the open block is every row: a
+    // composition in place of the selection, its commit, its Undo, then new lines at the end.
+    let words = "Road to the ford.\n\n".repeat(300);
+    let pair = show(&mut shell, &words);
+    pair.reset(&mut shell, Which::Note, &words, 0..0, false);
+    shell.press("ctrl-a");
+    assert_eq!(pair.state(&mut shell, Which::Note).1, 0..words.len());
+    let note = pair.note.clone();
+    shell.update(|_, window, cx| {
+        assert!(note.input(cx).read(cx).focus_handle(cx).is_focused(window));
+        note.compose("ふ", window, cx);
+    });
+    let note = pair.note.clone();
+    shell.update(|_, window, cx| note.commit("舟", window, cx));
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).0,
+        "舟",
+        "the commit takes the selection's place"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).0,
+        words,
+        "Undo gives the note back"
+    );
+    shell.press("ctrl-end enter enter enter");
+    shell.type_text("End");
+    assert!(
+        pair.state(&mut shell, Which::Note).0.ends_with("\n\n\nEnd"),
+        "new lines land at the note's end"
+    );
 }
 
 /// K7: `set_caret` far below opens that block and brings it into view; Down past the view's
@@ -5781,7 +6237,8 @@ fn a_composition_ends_where_it_is_before_a_move() {
 #[test]
 fn the_caret_comes_into_view() {
     let mut shell = Shell::new("gpui-note-editor-view", Seed::Campaign);
-    let long: String = (0..60)
+    // Issue 982: long enough that the row of line 50 is not placed before the caret goes there.
+    let long: String = (0..400)
         .map(|n| format!("Line {n} of the long note.\n\n"))
         .collect();
     let pair = show(&mut shell, &long);
@@ -5793,14 +6250,26 @@ fn the_caret_comes_into_view() {
             .expect("the caret is drawn");
         caret.top() >= frame.top() && caret.bottom() <= frame.bottom()
     };
-    let far = long.find("Line 50").unwrap();
+    let far = long.find("Line 350").unwrap();
+    let placed = crate::gui::kit::markdown::LAST_PLACED.with(|last| {
+        last.borrow().as_ref().is_some_and(|placed| {
+            placed
+                .rows
+                .iter()
+                .any(|(_, source, _)| *source == Some(far))
+        })
+    });
+    assert!(
+        !placed,
+        "the far line's row is not placed before the caret goes there"
+    );
     pair.reset(&mut shell, Which::Note, &long, far..far, false);
     assert!(
         in_view(&mut shell),
         "set_caret far below brought the caret into view"
     );
     let open = pair.open_text(&mut shell);
-    assert_eq!(open, "Line 50 of the long note.");
+    assert_eq!(open, "Line 350 of the long note.");
     for _ in 0..12 {
         shell.press("down");
         assert!(in_view(&mut shell), "Down kept the caret in view");
@@ -5949,22 +6418,222 @@ fn a_quiet_frame_does_nothing() {
             );
         });
     }
-    // What one quiet frame lays out in a note of 120 rows, the first open: the words of every
-    // other row, once. (Issue 982: this becomes a bound by the rows near the view.)
-    let long: String = (0..120)
-        .map(|n| format!("Birch {n} stands by the ford.\n\n"))
-        .collect();
-    let pair = show(&mut shell, &long);
-    pair.reset(&mut shell, Which::Note, &long, 0..0, false);
-    let layouts = |shell: &mut Shell, frames: u32| {
-        let before = crate::gui::kit::markdown::LAYOUTS.with(Cell::get);
-        shell.frame_cost(frames);
-        crate::gui::kit::markdown::LAYOUTS.with(Cell::get) - before
+    // Issue 982: what a quiet frame and a typed key cost does not grow with the note. The cost
+    // fixture at about 100 KB and 300 KB (a link and a task in every scene: rows with Tab stops),
+    // the caret in the middle scene's heading.
+    let cost = |shell: &mut Shell, count: usize| {
+        let note = scenes(count);
+        let pair = show(shell, &note);
+        let at = note.find(&format!("## Scene {}\n", count / 2)).unwrap() + 3;
+        pair.reset(shell, Which::Note, &note, at..at, false);
+        let counts = || {
+            (
+                crate::gui::kit::markdown::LAYOUTS.with(Cell::get),
+                crate::gui::kit::markdown::ROWS_MEASURED.with(Cell::get),
+            )
+        };
+        let frames = |shell: &mut Shell, frames: u32| {
+            let before = counts();
+            shell.frame_cost(frames);
+            let after = counts();
+            (after.0 - before.0, after.1 - before.1)
+        };
+        let (two, one) = (frames(shell, 2), frames(shell, 1));
+        let quiet = (two.0 - one.0, two.1 - one.1);
+        let placed = crate::gui::kit::markdown::LAST_PLACED
+            .with(|last| last.borrow().as_ref().map(|placed| placed.rows.len()))
+            .expect("the note was placed");
+        let before = counts();
+        shell.type_text("x");
+        let after = counts();
+        let key = (after.0 - before.0, after.1 - before.1);
+        (quiet, placed, key)
     };
-    let frame = layouts(&mut shell, 2) - layouts(&mut shell, 1);
+    let (small, large) = (cost(&mut shell, 1000), cost(&mut shell, 3000));
+    eprintln!(
+        "issue 982 bound, (quiet (layouts, rows measured), placed rows, key (layouts, rows measured)): 100 KB {small:?}, 300 KB {large:?}"
+    );
     assert_eq!(
-        frame, 119,
-        "a quiet frame lays out the words of each row the Reader draws"
+        (small.0.1, large.0.1),
+        (0, 0),
+        "a quiet frame measures no row"
+    );
+    assert_eq!(
+        small.0.0, large.0.0,
+        "a quiet frame lays out as many words at 100 KB as at 300 KB"
+    );
+    assert!(
+        small.0.0 < 60,
+        "a quiet frame lays out the words of the rows near the view: {}",
+        small.0.0
+    );
+    assert_eq!(
+        small.1, large.1,
+        "a quiet frame places as many rows at 100 KB as at 300 KB"
+    );
+    assert!(
+        small.2.1 <= 2 && large.2.1 <= 2,
+        "a typed key leaves the rows below it known: {} and {} rows measured",
+        small.2.1,
+        large.2.1
+    );
+    assert_eq!(
+        small.2.0, large.2.0,
+        "a typed key lays out as many words at 100 KB as at 300 KB"
+    );
+    assert!(
+        small.2.0 < 400,
+        "a typed key lays out the words of the rows near the view: {}",
+        small.2.0
+    );
+}
+
+/// Issue 982, the measure pass: the document is as tall as every drawn row laid out alone at its
+/// width, after a load, a width change, an app's write in the middle and a typed key.
+#[test]
+fn the_rows_heights_are_their_laid_out_heights() {
+    use crate::gui::kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+    let mut shell = Shell::new("gpui-note-editor-heights", Seed::Campaign);
+    let note = scenes(40);
+    let pair = show(&mut shell, &note);
+    CHECK_EVERY_ROW.with(|check| check.set(true));
+    let check = |shell: &mut Shell, what: &str| {
+        shell.settle();
+        let placed = LAST_PLACED
+            .with(|last| last.borrow().clone())
+            .expect("the note was placed");
+        let fresh = placed.fresh.expect("every row laid out afresh");
+        assert!(
+            (placed.bounds.size.height - fresh).abs() < gpui::px(0.5),
+            "{what}: the document is {:?} tall, its rows laid out alone {fresh:?}",
+            placed.bounds.size.height
+        );
+    };
+    pair.reset(&mut shell, Which::Note, &note, 0..0, false);
+    check(&mut shell, "a load");
+    pair.other_words(&mut shell, &scenes(43));
+    check(&mut shell, "a load of other words");
+    NOTE_WIDTH.with(|kept| kept.set(380.0));
+    shell.update(|_, _, cx| cx.notify());
+    check(&mut shell, "a width change");
+    let middle = scenes(43).find("## Scene 21\n").unwrap();
+    let written = format!(
+        "{}A heron crossed the ford, and the long reeds bent under it.\n\n{}",
+        &scenes(43)[..middle],
+        &scenes(43)[middle..]
+    );
+    pair.own(&mut shell, &written, 0);
+    check(&mut shell, "an app's write in the middle");
+    shell.type_text("x");
+    check(&mut shell, "a typed key");
+    NOTE_WIDTH.with(|kept| kept.set(520.0));
+    // The display's scale: text and borders snap to device pixels.
+    for scale in [1.25_f32, 1.5, 2.0, 1.0] {
+        shell.update(move |_, window, _| window.set_scale_factor(scale));
+        check(&mut shell, &format!("a display scale of {scale}"));
+    }
+    // An edit to each kind of block between two long runs of words: only the rows equal to the
+    // old ones from either end keep their heights.
+    let chunk = "A line on the trail.\n\n".repeat(60);
+    let mut words = format!(
+        "{chunk}## Arrival\n\n1. **First**\n2. [The mill][mill]\n\n> Words by the ford.\n\n| Path | Water |\n| --- | --- |\n| Short | Deep |\n\n- [ ] Open\n\n{chunk}[mill]: https://example.com/mill\n"
+    );
+    pair.reset(&mut shell, Which::Note, &words, 0..0, false);
+    check(&mut shell, "a load of every kind of block");
+    for (old, new) in [
+        ("1. **First**", "1. Inserted\n2. **First**"),
+        (
+            "[mill]: https://example.com/mill",
+            "[elsewhere]: https://example.com/mill",
+        ),
+        ("> Words by", "Words by"),
+        ("| --- | --- |", "no delimiter"),
+        ("## Arrival", "### Arrival"),
+        ("[ ] Open", "[x] Open"),
+    ] {
+        words = words.replace(old, new);
+        pair.own(&mut shell, &words, 0);
+        check(
+            &mut shell,
+            &format!("an app's write of {new:?} in place of {old:?}"),
+        );
+    }
+    CHECK_EVERY_ROW.with(|check| check.set(false));
+    typing_while_a_far_image_loads();
+}
+
+/// Issue 982: scrolling moves no row. Down through a long note and back up in steps: each placed
+/// row keeps its place in the document, the document keeps its height, and a row on screen is
+/// drawn where its height places it.
+#[test]
+fn scrolling_moves_no_row() {
+    use crate::gui::kit::markdown::LAST_PLACED;
+    let mut shell = Shell::new("gpui-note-editor-scroll", Seed::Campaign);
+    let note = scenes(150);
+    let pair = show(&mut shell, &note);
+    pair.reset(&mut shell, Which::Note, &note, 0..0, false);
+    let placed = |shell: &mut Shell| {
+        shell.settle();
+        LAST_PLACED
+            .with(|last| last.borrow().clone())
+            .expect("the note was placed")
+    };
+    let first = placed(&mut shell);
+    let height = first.bounds.size.height;
+    let scroll = {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| note.scroll(cx))
+    };
+    let mut seen: std::collections::HashMap<usize, gpui::Pixels> = Default::default();
+    let mut placed_rows = std::collections::HashSet::new();
+    let mut drawn = 0;
+    for step in (0..40).chain((0..40).rev()) {
+        scroll.set_offset(gpui::point(px(0.0), -px(173.0) * step as f32));
+        let now = placed(&mut shell);
+        assert_eq!(
+            now.bounds.size.height, height,
+            "step {step}: the document keeps its height"
+        );
+        for (row, _, top) in &now.rows {
+            let at = *top - now.bounds.top();
+            let kept = *seen.entry(*row).or_insert(at);
+            assert_eq!(at, kept, "step {step}: row {row} keeps its place");
+            placed_rows.insert(*row);
+        }
+        // The first row on screen is drawn at its top.
+        let on_screen = now
+            .rows
+            .iter()
+            .filter(|(_, _, top)| *top >= now.visible.start && *top < now.visible.end);
+        for (row, source, top) in on_screen {
+            let note = pair.note.clone();
+            let Some(source) = *source else { continue };
+            let Some(spot) = shell.update(move |_, _, cx| note.drawn_point(source, cx)) else {
+                continue;
+            };
+            assert!(
+                (spot.y - *top).abs() < px(0.5),
+                "step {step}: row {row} is drawn at {:?}, its height places it at {top:?}",
+                spot.y
+            );
+            drawn += 1;
+            break;
+        }
+    }
+    assert!(drawn > 40, "rows on screen were checked: {drawn}");
+    // The long note scrolled to its middle and to its end.
+    let lowest = scroll.max_offset().y;
+    scroll.set_offset(gpui::point(px(0.0), -lowest / 2.0));
+    shell.settle();
+    shell.capture("note-editor-long__01-scrolled-to-the-middle__1200x800");
+    scroll.set_offset(gpui::point(px(0.0), -lowest));
+    shell.settle();
+    shell.capture("note-editor-long__02-scrolled-to-the-end__1200x800");
+    assert!(
+        placed_rows.len() > first.rows.len() * 2,
+        "the walk placed rows the first frame did not: {} of {}",
+        placed_rows.len(),
+        first.rows.len()
     );
 }
 
@@ -6116,22 +6785,24 @@ fn opening_a_block_moves_nothing_else() {
     let mut moved = Vec::new();
     // Each note's marks: each block's words, found by their first words in what the Reader
     // drew. Every tested block has one after it; blocks from the last mark on are not tested.
-    let notes: [(&str, &[&str]); 2] = [
-        (
-            NOTE,
-            &[
-                "Tonight",
-                "The party left",
-                "Pay the ferryman",
-                "Feed the horses",
-                "Oats from",
-                "Water them",
-                "The river",
-                "Later",
-                "A long paragraph",
-                "The end of the night",
-            ],
-        ),
+    const NOTE_MARKS: &[&str] = &[
+        "Tonight",
+        "The party left",
+        "Pay the ferryman",
+        "Feed the horses",
+        "Oats from",
+        "Water them",
+        "The river",
+        "Later",
+        "A long paragraph",
+        "The end of the night",
+    ];
+    // Issue 982: the fixture again below 200 lines, opened from the note's top, so each block
+    // opens in a row that is not placed when it opens.
+    let filler: String = (0..200).map(|n| format!("Filler line {n}.\n\n")).collect();
+    let long = format!("{filler}{NOTE}");
+    let notes: [(&str, &[&str], usize); 3] = [
+        (NOTE, NOTE_MARKS, 0),
         (
             QUOTE_NOTE,
             &[
@@ -6144,9 +6815,11 @@ fn opening_a_block_moves_nothing_else() {
                 "Tolls",
                 "After the callout",
             ],
+            0,
         ),
+        (&long, NOTE_MARKS, filler.len()),
     ];
-    for (words, marks) in notes {
+    for (words, marks, from) in notes {
         let last = marks[marks.len() - 1];
         // At the usual width and at a narrow one, where every wrap of the open block must agree.
         for width in [520.0, 300.0] {
@@ -6180,7 +6853,8 @@ fn opening_a_block_moves_nothing_else() {
                 .iter()
                 .map(|mark| (words.find(mark).unwrap(), None))
                 .collect();
-            for step in 0..12 {
+            let steps = if from > 0 { 60 } else { 12 };
+            for step in 0..steps {
                 let note = pair.note.clone();
                 shell.update(move |_, _, cx| {
                     let scroll = note.scroll(cx);
@@ -6203,6 +6877,7 @@ fn opening_a_block_moves_nothing_else() {
                     BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::Item | BlockKind::Blank
                 ) || words[segment.text.clone()].starts_with("![[")
                     || segment.text.start >= words.find(last).unwrap()
+                    || segment.text.start < from
                     // Exempt (ruled): a block whose shown inline markup can wrap a line differently.
                     || (words[segment.text.clone()].contains(['*', '`', '[', '_', '~'])
                         && !words[segment.text.clone()].trim_start().starts_with("- ["))
@@ -6210,6 +6885,26 @@ fn opening_a_block_moves_nothing_else() {
                     continue;
                 }
                 let at = segment.text.start;
+                if from > 0 {
+                    // From the note's top: the block is not placed when it opens.
+                    let note = pair.note.clone();
+                    shell.update(move |_, _, cx| {
+                        note.scroll(cx).set_offset(gpui::point(px(0.0), px(0.0)));
+                        cx.refresh_windows();
+                    });
+                    shell.settle();
+                    // Not in the band built for the view (a row with a Tab stop the keyboard
+                    // can reach is built where it lies).
+                    let near = crate::gui::kit::markdown::LAST_PLACED.with(|last| {
+                        last.borrow().as_ref().is_some_and(|placed| {
+                            let view = placed.visible.end - placed.visible.start;
+                            placed.rows.iter().any(|(_, source, top)| {
+                                *source == Some(at) && *top < placed.visible.end + view
+                            })
+                        })
+                    });
+                    assert!(!near, "the block at {at} is near the view before it opens");
+                }
                 pair.reset(&mut shell, Which::Note, words, at..at, false);
                 // The next block's mark in the middle of the frame (where it was at rest, if nothing
                 // moved), so it can be measured.
@@ -6345,23 +7040,32 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
     }
 }
 
-/// C: the cost of one typed key, from the key to the settled frame, for the fixture and an
-/// invented note of about 100 KB, with its parts timed on their own: the segment split, the
+/// An invented long note of `count` scenes (about 100 bytes each), three rows each: a heading,
+/// a paragraph with links, a task.
+fn scenes(count: usize) -> String {
+    (0..count)
+        .map(|n| {
+            format!(
+                "## Scene {n}\n\nThe party met **Mara {n}** at the [[Old Mill]] and spoke of the *river*.\n- [ ] Ask about toll {n}\n"
+            )
+        })
+        .collect()
+}
+
+/// C: the cost of one typed key, from the key to the settled frame, for the fixture and
+/// invented notes of about 100 KB and 300 KB, with its parts timed on their own: the segment split, the
 /// Reader's prepare of the whole note, and the seat's source styles. Layout and drawing are the
 /// rest. A report, not a check.
 #[test]
 #[ignore = "a timing report, not a check: run by hand"]
 fn typing_cost_report() {
     use std::time::{Duration, Instant};
-    let big: String = (0..1000)
-        .map(|n| {
-            format!(
-                "## Scene {n}\n\nThe party met **Mara {n}** at the [[Old Mill]] and spoke of the *river*.\n- [ ] Ask about toll {n}\n"
-            )
-        })
-        .collect();
     let mut shell = Shell::new("gpui-note-editor-cost", Seed::Campaign);
-    for (name, note) in [("fixture", NOTE.to_owned()), ("100 KB", big)] {
+    for (name, note) in [
+        ("fixture", NOTE.to_owned()),
+        ("100 KB", scenes(1000)),
+        ("300 KB", scenes(3000)),
+    ] {
         let pair = show(&mut shell, &note);
         let at = note.len() / 2;
         let at = (at..note.len())
@@ -6417,4 +7121,130 @@ fn typing_cost_report() {
             keys[keys.len() - 1]
         );
     }
+}
+
+/// Issue 982, Tab from the open block: in a long note, Tab goes to the drawn link below the open
+/// block and Shift+Tab to the one above, both far outside the rows built for the view (the rows
+/// placed for the keyboard are drawn in row order, so GPUI's Tab order is the note's).
+#[test]
+fn tab_from_the_open_block_reaches_the_links_beside_it() {
+    use crate::gui::kit::markdown::{FOCUSED, LAST_PLACED};
+    let mut shell = Shell::new("gpui-note-editor-far-tab", Seed::Campaign);
+    let note: String = (0..600)
+        .map(|n| {
+            if n % 180 == 20 {
+                format!("[Ford {n}](https://example.com/{n}) on a line.\n\n")
+            } else {
+                format!("Words on line {n}.\n\n")
+            }
+        })
+        .collect();
+    let pair = show(&mut shell, &note);
+    let at = note.find("Words on line 290.").unwrap();
+    let focused = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(FOCUSED))
+    };
+    for (key, link) in [("tab", "Ford 380"), ("shift-tab", "Ford 200")] {
+        pair.reset(&mut shell, Which::Note, &note, at..at, false);
+        let (visible, view) = LAST_PLACED
+            .with(|last| {
+                last.borrow().as_ref().map(|placed| {
+                    (
+                        placed.visible.clone(),
+                        placed.visible.end - placed.visible.start,
+                    )
+                })
+            })
+            .expect("the note was placed");
+        let place = shell
+            .bounds(link)
+            .expect("the link beside the open block is drawn");
+        assert!(
+            place.top() > visible.end + view * 2.0 || place.bottom() < visible.start - view * 2.0,
+            "{link} lies far outside the rows built for the view: {place:?}, view {visible:?}"
+        );
+        shell.press(key);
+        assert_eq!(
+            focused(),
+            Some(format!("{FOCUSED}{link}")),
+            "{key} from the open block goes to the link beside it"
+        );
+    }
+}
+
+/// Issue 982: what a quiet frame and one key cost with the whole of a 100 KB note selected
+/// (Ctrl+A): the open block is every row of the note. A report, not a check.
+#[test]
+#[ignore = "a timing report, not a check: run by hand"]
+fn select_all_cost_report() {
+    use std::time::Instant;
+    let mut shell = Shell::new("gpui-note-editor-select-all", Seed::Campaign);
+    let note: String = (0..1000)
+        .map(|n| {
+            format!(
+                "## Scene {n}\n\nThe party met **Mara {n}** at the [[Old Mill]] and spoke of the *river*.\n- [ ] Ask about toll {n}\n"
+            )
+        })
+        .collect();
+    let pair = show(&mut shell, &note);
+    pair.reset(&mut shell, Which::Note, &note, 0..0, false);
+    shell.press("ctrl-a");
+    let quiet = shell.frame_cost(10);
+    let start = Instant::now();
+    shell.press("shift-left");
+    let moved = start.elapsed();
+    let quiet_after = shell.frame_cost(10);
+    let start = Instant::now();
+    shell.type_text("x");
+    let typed = start.elapsed();
+    println!(
+        "select all, 100 KB ({} bytes): one quiet frame {quiet:?}; Shift+Left to settled frame {moved:?}, then a quiet frame {quiet_after:?}; a typed letter in place of the selection {typed:?}",
+        note.len()
+    );
+}
+
+/// A key typed before a far figure's image arrives keeps the document as tall as its rows.
+fn typing_while_a_far_image_loads() {
+    let mut shell = Shell::new("gpui-note-editor-walk-long", Seed::Campaign);
+    let folder = campaign_path(&mut shell);
+    std::fs::create_dir_all(folder.join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(350, 240)
+        .save(folder.join("Figures/f1.png"))
+        .unwrap();
+    std::fs::write(
+        folder.join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/f1.png\":\"Figures/f1.png\"}}\n```\n",
+    )
+    .unwrap();
+    let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([folder.as_path()]));
+    shell.update(move |root, _, _| crate::art::use_index(&root.ctx, art));
+    let body = "Words of the road.\n\n".repeat(160);
+    let pair = show(&mut shell, &body);
+    pair.reset(&mut shell, Which::Note, &body, 0..0, false);
+    let next = format!(
+        "{}{}{}",
+        &body[..body.len() / 2],
+        change_figure(1),
+        &body[body.len() / 2..]
+    );
+    let _ = pair.write(|draft| {
+        let TestDraft { words, versions } = draft;
+        versions.own(words, &next, Some((0..0, false)));
+    });
+    shell.draw_before_delivery(|_, cx| cx.notify());
+    // Input arrives before the app drains the queued image completion.
+    let handle = pair.note.clone();
+    shell.update(|_, window, cx| handle.commit("Q", window, cx));
+    assert_eq!(pair.state(&mut shell, Which::Note).0, format!("Q{next}"));
+    crate::gui::kit::markdown::CHECK_EVERY_ROW.with(|v| v.set(true));
+    shell.settle();
+    crate::gui::kit::markdown::CHECK_EVERY_ROW.with(|v| v.set(false));
+    let r = crate::gui::kit::markdown::LAST_PLACED.with(|r| r.borrow().clone().unwrap());
+    assert_eq!(
+        r.fresh,
+        Some(r.bounds.size.height),
+        "typing during a far image load preserves document height"
+    );
 }

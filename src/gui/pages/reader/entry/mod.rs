@@ -359,10 +359,12 @@ impl Out<'_> {
     pub fn heading(&mut self, title: impl Into<SharedString>) {
         let title = title.into();
         if let (Some(handle), Some(ctx)) = (&self.jump, &self.ctx)
-            && crate::markdown_view::wanted_heading(ctx, &title)
+            && crate::markdown_view::is_wanted(ctx, self.document, &title)
         {
-            self.items
-                .push(kit::markdown::jump_here(handle.clone()).into_any_element());
+            self.items.push(
+                kit::markdown::jump_here(handle.clone(), ctx.clone(), self.document, title.clone())
+                    .into_any_element(),
+            );
         }
         let first = self.items.is_empty();
         self.push(parts::section_heading(title, first));
