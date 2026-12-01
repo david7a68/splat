@@ -1543,9 +1543,9 @@ enum Walk {
     Width(u64),
     /// The window's display scale this number picks (both editors). Issue 982's walk of changes.
     Scale(u64),
-    /// A captioned figure of an image never drawn before (`f<id>.png`), written at the end of
-    /// the note farther from the caret, so it finishes loading far from the view; the caret
-    /// keeps its place. Issue 982's walk of changes.
+    /// A captioned figure of an image never drawn before (`f<id>.png`), written a quarter of the
+    /// note from the end farther from the caret, so it finishes loading far from the view; the
+    /// caret keeps its place. Issue 982's walk of changes.
     Figure(u64),
     /// The note a link names is written, or removed, and the link index loads again (the plain
     /// editor: no step). Issue 982's walk of changes.
@@ -2656,11 +2656,19 @@ fn random_walk(
                     let (words, selection, _) = pair.state(shell, which);
                     let at = match which {
                         Which::Note => {
-                            let at = if selection.end * 2 > words.len() {
-                                0
+                            // A paragraph's start a quarter of the note from the end farther
+                            // from the caret: between the links, so it is neither the first
+                            // nor the last Tab stop (whose rows are always built).
+                            let quarter = if selection.end * 2 > words.len() {
+                                words.len() / 4
                             } else {
-                                words.len()
+                                words.len() * 3 / 4
                             };
+                            let quarter =
+                                splat_content_ui::note_editor::floor_boundary(&words, quarter);
+                            let at = words[quarter..]
+                                .find("\n\n")
+                                .map_or(words.len(), |gap| quarter + gap + 2);
                             figure_at.resize(n + 1, None);
                             figure_at[n] = Some(at);
                             at
