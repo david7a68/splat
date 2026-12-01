@@ -3001,10 +3001,13 @@ moves the blocks below it.
   on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - A press on a drawn word puts the caret at that character and opens its block. A second press at the same
-  place selects the word, a third its line. Shift+press extends the selection to the pressed word. A press
+  place selects the word, a third its line; a word's end (the stop between its last letter and a blank
+  after it) belongs to the word, in the open and the drawn text alike. A second or third press counts only
+  on the frame the first was made on: after a scroll, a load or an edit it is a first press where the
+  pointer is. Shift+press extends the selection to the pressed word. A press
   below the last block puts the caret at the end. A control in a drawn block (a link, a task box, a figure, a
   Roll button) acts at its release, as a click: only when the release is on it, within 3 px of the press, in
-  the same preparation of the words it was pressed in. A load in between (even one that a sync makes, or a
+  the same preparation of the words it was pressed in, and only by the left button's release. A load in between (even one that a sync makes, or a
   composition's end), a key, or a move past 3 px (a drag) lets go of it, and its release does nothing. A
   task box sets the box to the state it was drawn with flipped (ticked or not, one Undo step), and does
   nothing when the box is already so. The pointer is the text pointer over the words and the hand over links
@@ -3021,7 +3024,11 @@ moves the blocks below it.
   release. Held above or below the column, the column scrolls toward the pointer in the editor's own frames,
   as fast as a text field's own drag; it stops at the column's end, when the pointer comes back, at the
   release, and when the editor is not drawn, the note loses the keyboard, or the window is no longer the
-  active one. A press, its moves and its release quicker than a frame select as a slow drag does. A press
+  active one. A point is answered only on a frame that shows the note as it is: a move, a release or a
+  press that comes before the next paint (a mouse sends many moves for each frame) waits for that paint, so
+  a press, its moves and its release quicker than a frame select as a slow drag does. A press or a drag owns
+  the selection only while it is the one it set: a key, the app or an edit that sets another ends it, and
+  its release changes nothing; any key ends a press. A press
   that moves no more than 3 px is a press. The selection after the release is one Shift and the arrows make
   (copy, replace in one Undo step, collapse). A load of the file, or an edit by the keyboard or the app,
   ends a drag. A frame with the pointer and the column at rest works out nothing.
