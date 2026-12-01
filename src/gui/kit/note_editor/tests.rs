@@ -6351,8 +6351,6 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
     let pair = show(&mut shell, NOTE);
     let forms = forms();
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, false);
-    // D1, D3 and D7: drags across every kind of block and outside the text.
-    walk_drag_seeds(&mut shell, &forms, WALK_DRAG_SEEDS);
 }
 
 /// Issue 982, S8 on a long note of plain words, in a stream of its own: scrolls and the page
@@ -9303,8 +9301,11 @@ fn the_clip_survives_a_blink(shell: &mut Shell) {
     }
 }
 
+/// D1, D3 and D7 on the markup fixture, in both forms: drags across every kind of block and
+/// outside the text, and bursts (a press, its moves and its release quicker than a frame), each
+/// step agreeing with the plain editor (`walk_drag_seeds`).
 #[test]
-fn frozen_mutation_walk() {
+fn drags_and_bursts_across_blocks_agree_with_the_plain_editor() {
     let mut shell = Shell::new("gpui-note-editor-walk-markup", Seed::Campaign);
     walk_drag_seeds(&mut shell, &forms(), WALK_DRAG_SEEDS);
 }
@@ -10005,4 +10006,3 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
         "a drag back to its press leaves a caret, not reversed"
     );
 }
-
