@@ -141,17 +141,28 @@ impl SourceProbe {
     }
 
     /// The source byte at `position` in window coordinates, from the last layout, as a press
-    /// there gives it (a control under the point does not stop it).
+    /// there gives it (a control under the point does not stop it). A point in a row the layout
+    /// did not build (one far from the view) gives `None`.
     pub fn at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
         let presses = self.0.borrow().clone()?;
         presses.source_at_point(position, false).map(|at| at.0)
     }
 
-    /// The top of the highest drawn block and the bottom of the lowest, in window coordinates,
-    /// from the last layout.
-    pub fn extent(&self) -> Option<(Pixels, Pixels)> {
+    /// Whether the last layout placed the rows where the next one will: their heights were
+    /// complete for its width and none of the rows it built came out at another height. A frame
+    /// that is not settled asks for the next one.
+    pub fn settled(&self) -> bool {
+        self.0
+            .borrow()
+            .as_ref()
+            .is_none_or(|presses| presses.settled())
+    }
+
+    /// The document's top and bottom in window coordinates, from the last layout: all its rows'
+    /// heights and the hole's, the rows it did not build too.
+    pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
         let presses = self.0.borrow().clone()?;
-        presses.extent()
+        presses.document_extent()
     }
 
     /// Where the caret at source byte `at` of drawn words is, from the last layout (window

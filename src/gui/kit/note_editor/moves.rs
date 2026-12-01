@@ -737,16 +737,17 @@ impl NoteState {
 
     /// The note's byte under `position` in the frame on screen (`byte_at`), stamped with the
     /// words it is of; not yet while that frame does not show the model as it is now (a press,
-    /// a key or a scroll since the last paint).
+    /// a key or a scroll since the last paint), or while its drawn rows are not where the next
+    /// frame puts them (`SourceProbe::settled`: a resize, or rows measured for the first time).
     fn pointed(&self, position: Point<Pixels>, cx: &App) -> Answer {
         #[cfg(test)]
         POINTED.with(|count| count.set(count.get() + 1));
-        if self.shown != Some(self.showing()) {
+        if self.shown != Some(self.showing()) || !self.probe.settled() {
             return Answer::NotYet;
         }
         let model = self.note.read();
         let input = self.note.input().read(cx);
-        match byte_at(model, &self.probe, input, position) {
+        match byte_at(model, &self.probe, input, (position, self.scroll.bounds())) {
             Some(at) => Answer::At(model.stamp(at)),
             None => Answer::Nothing,
         }
@@ -1948,20 +1949,22 @@ fn press_anchor(
 /// frame on screen (`painted`), in window coordinates. In the open block, the text area's row at
 /// that height and its stop nearest the pointer's x, as Up and Down place a caret on a row
 /// (`closest_on_row`); elsewhere, the drawn blocks' byte there (`SourceProbe::at`). Left or
-/// right of a row, its start or end; above the first row shown, the window's start; below the
-/// last, the note's end. The screen's order is the note's, so a point above the open block is
-/// never past its start, and one below it never before its end. `None` while the frame on screen
-/// is not of these words and this window, and on the painted open block once another opened
-/// since the paint (its rows are laid out again). It costs the drawn blocks' hits and one row of
-/// the text area.
+/// right of a row, its start or end; above the document's top, the window's start; below its
+/// bottom, the note's end. Inside the document but past the column's top or bottom (`column`),
+/// the row at that edge of the column: only the rows near the view are built, and the edge
+/// scroll brings the next ones. The screen's order is the note's, so a point above the open
+/// block is never past its start, and one below it never before its end. `None` while the frame
+/// on screen is not of these words and this window, and on the painted open block once another
+/// opened since the paint (its rows are laid out again). It costs the drawn blocks' hits and one
+/// row of the text area.
 fn byte_at(
     model: &NoteModel,
     probe: &SourceProbe,
     input: &TextareaState,
-    position: Point<Pixels>,
+    (position, column): (Point<Pixels>, gpui::Bounds<Pixels>),
 ) -> Option<NoteByte> {
     let area = model.seat().map(|seat| (seat, input.input_bounds()));
-    let drawn = probe.extent();
+    let drawn = probe.document_extent();
     let top = [drawn.map(|(top, _)| top), area.map(|area| area.1.top())]
         .into_iter()
         .flatten()
@@ -1980,6 +1983,14 @@ fn byte_at(
     if y >= bottom {
         return Some(model.byte(model.source().len()));
     }
+    // Inside the document, the pointer reads the column's part of it that is shown.
+    let shown = top.max(column.top())..bottom.min(column.bottom());
+    let y = if shown.start < shown.end {
+        y.clamp(shown.start, shown.end - px(0.5))
+    } else {
+        y
+    };
+    let position = point(position.x, y);
     let Some((seat, bounds)) = area else {
         return probe.at(position).map(|at| model.byte(at));
     };

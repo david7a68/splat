@@ -455,6 +455,9 @@ pub(super) struct Placement {
     /// The document's top, in window coordinates.
     pub top: Pixels,
     pub placed: Placed,
+    /// The rows are where the next frame puts them: the heights were complete for this width,
+    /// and no row built came out at another height (else the next frame places them again).
+    pub settled: bool,
 }
 
 impl Placement {
@@ -815,6 +818,7 @@ impl Element for PlacedRows {
                 layout,
                 top: bounds.top(),
                 placed,
+                settled: complete && !changed,
             });
         }
         elements

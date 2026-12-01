@@ -652,12 +652,20 @@ impl Presses {
             .map_or(Pressed::Control, Pressed::Words)
     }
 
-    /// The top of the highest hit and the bottom of the lowest.
-    pub fn extent(&self) -> Option<(Pixels, Pixels)> {
-        let hits = self.hits.borrow();
-        let top = hits.iter().map(|hit| hit.bounds.top()).min()?;
-        let bottom = hits.iter().map(|hit| hit.bounds.bottom()).max()?;
-        Some((top, bottom))
+    /// Whether the frame placed the rows where the next one will (`placed::Placement::settled`).
+    pub fn settled(&self) -> bool {
+        self.placement
+            .borrow()
+            .as_ref()
+            .is_none_or(|placement| placement.settled)
+    }
+
+    /// The document's top and bottom, in window coordinates, from the placement: the heights'
+    /// total, the rows not built too (their hits are not recorded).
+    pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
+        let placement = self.placement.borrow();
+        let placement = placement.as_ref()?;
+        Some((placement.top, placement.top + placement.layout.total()))
     }
 
     /// The source byte the drawn words nearest `position` were made from, outside a mouse event

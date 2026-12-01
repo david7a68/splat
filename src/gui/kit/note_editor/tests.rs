@@ -1267,6 +1267,33 @@ fn long_drags(shell: &mut Shell) {
         distances[0] > 100.0 && (distances[0] - distances[1]).abs() < 3.0,
         "R4: one second past the edge scrolls as far at 60 Hz as at 144 Hz: {distances:?}"
     );
+    // The pointer far below the column, past the rows built near the view, with the note going on
+    // below them: the head is the byte of the column's last row shown, never the note's end; the
+    // edge scroll then brings the next rows, and the head goes on with them.
+    let (bounds, held) = hold(shell);
+    let far = gpui::point(held.x, bounds.bottom() + bounds.size.height * 2.0);
+    shell.mouse(Move, far, none);
+    let edge = gpui::point(held.x, bounds.bottom() - px(1.0));
+    let shown_last = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.byte_at_point(edge, cx).expect("an answer"))
+    };
+    let head = pair.state(shell, Which::Note).1.end;
+    assert!(
+        head < words.len() && head == shown_last,
+        "far below the column, the head is the last row shown ({shown_last}), not the note's \
+         end ({}): {head}",
+        words.len()
+    );
+    for _ in 0..30 {
+        shell.display_frame(frame(60.0));
+    }
+    let later = pair.state(shell, Which::Note).1.end;
+    assert!(
+        head < later && later < words.len(),
+        "the edge scroll brought the next rows: {head} then {later}"
+    );
+    shell.mouse(Up, far, none);
     // A right press and release during a drag: the text area's menu opens at the pointer; the
     // left release after it changes nothing more.
     let (_, held) = hold(shell);
