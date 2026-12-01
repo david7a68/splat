@@ -1082,7 +1082,10 @@ fn a_hold_ends_with_whole_pairs() {
     let source = "Ride to [the ford](ford.md) now.\n";
     let mut model = NoteModel::new(source);
     let the = source.find("the").unwrap();
-    model.hold(NoteByte::new(source.find("now").unwrap()), NoteByte::new(the));
+    model.hold(
+        NoteByte::new(source.find("now").unwrap()),
+        NoteByte::new(the),
+    );
     model.end_hold(None);
     let link = source.find('[').unwrap();
     assert_eq!(
@@ -1099,7 +1102,10 @@ fn a_hold_inside_the_seat_keeps_its_bytes() {
     let mut model = NoteModel::new(source);
     model.set_selection(Selection::caret(1));
     let inner = source.find("strong").unwrap();
-    model.hold(NoteByte::new(inner + 2), NoteByte::new(source.find(" word").unwrap() + 2));
+    model.hold(
+        NoteByte::new(inner + 2),
+        NoteByte::new(source.find(" word").unwrap() + 2),
+    );
     model.end_hold(None);
     assert_eq!(
         model.selection().unwrap().range(),

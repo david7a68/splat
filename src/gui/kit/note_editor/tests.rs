@@ -1346,7 +1346,10 @@ fn long_drags(shell: &mut Shell) {
         pointer_event(Down, held, none, gpui::MouseButton::Right),
         pointer_event(Up, held, none, gpui::MouseButton::Right),
     ]);
-    assert!(!holding(shell), "a right press on a drawn row ends the hold");
+    assert!(
+        !holding(shell),
+        "a right press on a drawn row ends the hold"
+    );
     let ended = pair.state(shell, Which::Note);
     shell.mouse(Up, held, none);
     assert_eq!(
@@ -1356,7 +1359,9 @@ fn long_drags(shell: &mut Shell) {
     );
     let note_focus = {
         let note = note.clone();
-        shell.update(move |_, window, cx| note.input(cx).read(cx).focus_handle(cx).is_focused(window))
+        shell.update(move |_, window, cx| {
+            note.input(cx).read(cx).focus_handle(cx).is_focused(window)
+        })
     };
     assert!(note_focus, "the open block has the keyboard");
     shell.press("escape");
@@ -2090,7 +2095,10 @@ fn drags(shell: &mut Shell) {
             .collect(),
             None => vec![selection],
         };
-        assert_eq!(shown, less, "{case}: the Reader shows the selection less the seat");
+        assert_eq!(
+            shown, less,
+            "{case}: the Reader shows the selection less the seat"
+        );
     };
     let left = gpui::MouseButton::Left;
     let quick =
@@ -2248,7 +2256,10 @@ fn drags(shell: &mut Shell) {
     let head = at_point(shell, back);
     shell.mouse(Move, back, none);
     assert_eq!(selection(shell), (anchor..head, false), "D2: smaller");
-    assert!((oats_at..oats_at + 4).contains(&head), "in the list: {head}");
+    assert!(
+        (oats_at..oats_at + 4).contains(&head),
+        "in the list: {head}"
+    );
     holds(shell, seat_before.clone(), "D2");
     // D3: the pointer outside the text. Left of the column on the code block's row: that row's
     // start; right of it: its end; above the first row: the note's start; below the last row,
@@ -2330,7 +2341,11 @@ fn drags(shell: &mut Shell) {
     // Shift+press then a drag: the anchor stays, and the head follows the pointer.
     pair.reset(shell, Which::Note, DRAG_NOTE, 3..3, false);
     shell.mouse(Down, shifted, gpui::Modifiers::shift());
-    assert_eq!(selection(shell), (3..3, false), "D6: nothing before the release");
+    assert_eq!(
+        selection(shell),
+        (3..3, false),
+        "D6: nothing before the release"
+    );
     let oats = drawn(shell, "Oats from the mill");
     let over = gpui::point(oats.left() + px(8.0), oats.center().y);
     let head = at_point(shell, over);
@@ -2601,7 +2616,10 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
         head >= block,
         "D1: the head in the later block: {head} for {block}"
     );
-    assert_eq!(seat, seat_before, "D1: no block opens while the button is held");
+    assert_eq!(
+        seat, seat_before,
+        "D1: no block opens while the button is held"
+    );
     // D2: back onto the first block's words: smaller.
     let back = gpui::point(start.x + px(12.0), start.y);
     let head = stop_under(shell, note, back);
@@ -4124,7 +4142,9 @@ fn walk_drag(
         return Err(format!(
             "the drag from {press:?} (stop bytes {anchors:?}) released at {release:?} (aimed at stop bytes {heads:?} on the frame before it) selected {selection:?} (reversed: {reversed}); stops near on that frame: {:?}",
             all.iter()
-                .filter(|stop| [selection.start, selection.end].iter().any(|b| stop.0.abs_diff(*b) <= 5))
+                .filter(|stop| [selection.start, selection.end]
+                    .iter()
+                    .any(|b| stop.0.abs_diff(*b) <= 5))
                 .collect::<Vec<_>>()
         ));
     }
@@ -7820,7 +7840,11 @@ fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
     for (n, (event, outer)) in events.iter().enumerate() {
         let marks = match event {
             Event::Start(
-                Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. },
+                Tag::Emphasis
+                | Tag::Strong
+                | Tag::Strikethrough
+                | Tag::Link { .. }
+                | Tag::Image { .. },
             ) => {
                 let mut depth = 0;
                 let mut inner: Option<Range<usize>> = None;
@@ -7842,7 +7866,10 @@ fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
                 let code = &words[outer.clone()];
                 let open = code.len() - code.trim_start_matches('`').len();
                 let close = (code.len() - code.trim_end_matches('`').len()).min(code.len() - open);
-                Some((outer.start..outer.start + open, outer.end - close..outer.end))
+                Some((
+                    outer.start..outer.start + open,
+                    outer.end - close..outer.end,
+                ))
             }
             Event::Start(Tag::HtmlBlock) => {
                 let block = trimmed(outer);
@@ -7854,8 +7881,14 @@ fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
             Event::Start(Tag::Table(_)) => {
                 let table = trimmed(outer);
                 for at in [range.start, range.end] {
-                    let start = words[..at].rfind('\n').map_or(0, |n| n + 1).max(table.start);
-                    let end = words[at..].find('\n').map_or(words.len(), |n| at + n).min(table.end);
+                    let start = words[..at]
+                        .rfind('\n')
+                        .map_or(0, |n| n + 1)
+                        .max(table.start);
+                    let end = words[at..]
+                        .find('\n')
+                        .map_or(words.len(), |n| at + n)
+                        .min(table.end);
                     if inside(at, &table) && start < at && at < end {
                         return Err(format!("ends inside the table row {start}..{end}"));
                     }
@@ -7901,7 +7934,8 @@ fn the_held_pointer_review_cases() {
                 shell.update(move |_, _, cx| {
                     let bounds = note.bounds_at(anchor, cx).expect("the open table");
                     let frame = note.scroll(cx).bounds();
-                    let to = gpui::point(frame.left() + px(46.0), bounds.center().y + px(dy as f32));
+                    let to =
+                        gpui::point(frame.left() + px(46.0), bounds.center().y + px(dy as f32));
                     (
                         gpui::point(bounds.left(), bounds.center().y),
                         to,
@@ -8000,8 +8034,7 @@ fn the_held_pointer_review_cases() {
         );
     }
     // (3)
-    let words =
-        "A quiet start.\n\nThe [map](https://example.org/maps/river) shows the ford today.\n\nLast line.";
+    let words = "A quiet start.\n\nThe [map](https://example.org/maps/river) shows the ford today.\n\nLast line.";
     let ford = words.find("ford").unwrap();
     let pair = show(&mut shell, words);
     let note = pair.note.clone();
@@ -8054,7 +8087,10 @@ fn the_held_pointer_review_cases() {
             shell.display_frame(std::time::Duration::from_secs_f64(1.0 / 60.0));
         }
         assert_eq!(
-            (super::POINTED.with(Cell::get), super::FRAMES_ASKED.with(Cell::get)),
+            (
+                super::POINTED.with(Cell::get),
+                super::FRAMES_ASKED.with(Cell::get)
+            ),
             (pointed, asked),
             "(3) {mode}: quiet frames after it work out nothing"
         );

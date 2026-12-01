@@ -973,7 +973,8 @@ fn drawn_constructs(
             Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. }
         )
     };
-    let trimmed = |range: &Range<usize>| range.start..range.start + source[range.clone()].trim_end().len();
+    let trimmed =
+        |range: &Range<usize>| range.start..range.start + source[range.clone()].trim_end().len();
     let (mut marks, mut tables, mut html) = (Vec::new(), Vec::new(), Vec::new());
     for (n, (event, range)) in events.iter().enumerate() {
         match event {
@@ -1000,7 +1001,10 @@ fn drawn_constructs(
                 let open = code.len() - code.trim_start_matches('`').len();
                 let close = code.len() - code.trim_end_matches('`').len();
                 let close = close.min(code.len() - open);
-                marks.push((range.start..range.start + open, range.end - close..range.end));
+                marks.push((
+                    range.start..range.start + open,
+                    range.end - close..range.end,
+                ));
             }
             Event::Start(Tag::Table(_)) => tables.push(trimmed(range)),
             Event::Start(Tag::HtmlBlock) => html.push(trimmed(range)),
@@ -1033,8 +1037,14 @@ fn cuts_nothing(source: &str, range: &Range<usize>) -> Result<(), String> {
             if !inside(at, table) {
                 continue;
             }
-            let start = source[..at].rfind('\n').map_or(0, |n| n + 1).max(table.start);
-            let end = source[at..].find('\n').map_or(source.len(), |n| at + n).min(table.end);
+            let start = source[..at]
+                .rfind('\n')
+                .map_or(0, |n| n + 1)
+                .max(table.start);
+            let end = source[at..]
+                .find('\n')
+                .map_or(source.len(), |n| at + n)
+                .min(table.end);
             if start < at && at < end {
                 return Err(format!("an end inside the table row {start}..{end}"));
             }

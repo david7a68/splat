@@ -837,7 +837,10 @@ impl NoteModel {
             Mode::Holding { selection, seat } => (selection.range(), seat),
         };
         let Some(seat) = seat else {
-            return vec![selection].into_iter().filter(|r| !r.is_empty()).collect();
+            return vec![selection]
+                .into_iter()
+                .filter(|r| !r.is_empty())
+                .collect();
         };
         let seat = seat.range();
         [

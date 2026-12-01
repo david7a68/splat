@@ -214,8 +214,8 @@ impl Note {
         self.model.settle();
         let result = act(&mut self.model, window, cx);
         // The DM's move moved the caret: same words, another selection, or a hold's own.
-        let moved = self.model.revision() == before.0
-            && (held || self.model.selection() != before.1);
+        let moved =
+            self.model.revision() == before.0 && (held || self.model.selection() != before.1);
         self.after(before, window, cx);
         if moved && let Some(on_move) = self.on_move.clone() {
             on_move(window, cx);

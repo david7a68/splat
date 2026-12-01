@@ -829,11 +829,10 @@ impl NoteState {
             // The open block took this press in its capture phase; the drawn document then hears
             // it as a press on its hole (a control). The left button cannot go down twice while
             // it is held: the same press.
-            (Pressed(Held { origin, .. }) | Waiting { origin, .. }, Step::Down(Press::Control, event))
-                if origin == event.position =>
-            {
-                (was, false)
-            }
+            (
+                Pressed(Held { origin, .. }) | Waiting { origin, .. },
+                Step::Down(Press::Control, event),
+            ) if origin == event.position => (was, false),
             (Idle | Pressed(_) | Waiting { .. } | Released { .. }, Step::Down(press, event)) => {
                 let next = self.press(press, was, event, window, cx);
                 (next, !matches!(press, Press::Control))
@@ -901,10 +900,9 @@ impl NoteState {
                 },
                 false,
             ),
-            (Dragging { anchor, frame, .. }, Step::Moved(position, true)) => (
-                self.drag_to(anchor, position, frame, window, cx),
-                false,
-            ),
+            (Dragging { anchor, frame, .. }, Step::Moved(position, true)) => {
+                (self.drag_to(anchor, position, frame, window, cx), false)
+            }
             // The release: the hold ends after the next paint, at the byte under it there. A
             // release that ends a drag stops here: no control under the pointer acts on it.
             (Dragging { anchor, .. }, Step::Up(position)) => {
