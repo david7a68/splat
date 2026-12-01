@@ -1303,6 +1303,7 @@ fn world_entry_rolls_and_links_to_a_heading() {
     // request lives until it lands.
     links_to_a_heading("###");
     repeated_and_missing_headings();
+    headings_the_reader_draws_anywhere();
     plain_sections_build_their_tab_rows();
 }
 
@@ -1471,7 +1472,17 @@ fn repeated_and_missing_headings() {
         "After camp.\n\n".repeat(30)
     );
     let id = flat_entry(&mut shell, "NPCs/Fern.md", "Fern", "splat_type: npc", &body);
+    // Another note with a `Ford`, far down.
+    std::fs::write(
+        root(&mut shell).join("Ford Ledger.md"),
+        format!(
+            "# Ford Ledger\n\n{}### Ford\n\nThe other ford.\n",
+            "A ledger line.\n\n".repeat(60)
+        ),
+    )
+    .unwrap();
     reload(&mut shell, Some(id));
+    let ledger = note_id(&mut shell, "Ford Ledger");
     shell.update(move |root, _, _| root.app.world_page.press_note(id));
     shell.settle();
     let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().id);
@@ -1513,17 +1524,31 @@ fn repeated_and_missing_headings() {
     });
     caret(&mut shell, "### Camp");
     press(&mut shell, "Ford link");
+    let waiting = || Some((id, "Ford".to_owned()));
     assert_eq!(
         shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
-        None,
-        "a request for a heading the note lacks ends"
+        waiting(),
+        "a request for a heading the note lacks waits"
     );
     let ford = offset(&mut shell);
     assert!(
         ford > px(-500.0),
         "a link to a heading the note lacks moves nothing: {ford:?}"
     );
-    // The DM types that heading at the end, then moves the caret away: the note stays put.
+    // Lookup beside it shows another note with a `Ford`: the request is not that note's.
+    look_up(&mut shell, "Ford Ledger");
+    let other = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(ledger).offset().y);
+    assert_eq!(
+        (
+            other,
+            shell.read(|root| crate::markdown_view::wanted(&root.ctx))
+        ),
+        (px(0.0), waiting()),
+        "another note's Ford does not take the request"
+    );
+    shell.click("World");
+    // The DM types that heading at the end: the words change, so the request ends; then the
+    // caret moves away and the note stays put.
     shell.update(move |root, window, cx| {
         let note = root.pages.world.jump.editor(campaign, id, window, cx);
         let end = note.read(cx).words.len();
@@ -1531,12 +1556,100 @@ fn repeated_and_missing_headings() {
         note.focus(window, cx);
     });
     shell.type_text("\n### Ford\n\nThe ford.\n");
+    assert_eq!(
+        shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+        None,
+        "a change of the note's words ends the request"
+    );
     caret(&mut shell, "### Camp");
     let after = offset(&mut shell);
     assert!(
         after > px(-500.0),
         "a later typed Ford heading does not take the ended request: {after:?}"
     );
+}
+
+/// A link to a heading inside a quote, inside a list item, and to a heading with inline marks
+/// by its drawn words: each opens its note at the heading, in World and in Lookup, on the
+/// note's first show.
+fn headings_the_reader_draws_anywhere() {
+    let mut shell = world("world-entry-links", default_size());
+    let filler = "Words on a line.\n\n".repeat(60);
+    let cases = [
+        (
+            "Quote Note",
+            "> ### Under the bridge\n>\n> Quiet water.",
+            "Under the bridge",
+        ),
+        (
+            "List Note",
+            "- ### Past the gate\n\n  The gate.",
+            "Past the gate",
+        ),
+        (
+            "Mark Note",
+            "## The **old** mill\n\nThe wheel.",
+            "The old mill",
+        ),
+    ];
+    let mut links = String::from("\n# Linker\n\n");
+    for (name, heading, words) in cases {
+        std::fs::write(
+            root(&mut shell).join(format!("{name}.md")),
+            format!("# {name}\n\n{filler}{heading}\n\n{filler}"),
+        )
+        .unwrap();
+        links.push_str(&format!("[[{name}#{words}|To {name}]]\n\n"));
+    }
+    let linker = splat::character::stable_id("NPCs/Linker.md");
+    let file = root(&mut shell).join("NPCs/Linker.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        splat::content::formats::fixture(
+            "World.md",
+            &format!(
+                "splat_id: {linker}\nsplat_kind: world\nsplat_name: Linker\nsplat_world:\n  type: npc\n"
+            ),
+            &links,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    reload(&mut shell, Some(linker));
+    for (name, _, words) in cases {
+        let note = note_id(&mut shell, name);
+        shell.update(move |root, _, _| root.app.world_page.press_note(linker));
+        shell.settle();
+        let link = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|found| found.starts_with(&format!("To {name}")))
+            .and_then(|found| shell.bounds(&found))
+            .unwrap_or_else(|| panic!("the link to {name}"));
+        shell.click_at(gpui::point(link.left() + px(8.0), link.top() + px(10.0)));
+        shell.settle();
+        let world = shell.update(move |root, _, _| root.pages.world.jump.scroll(note).offset().y);
+        assert!(
+            world < px(-200.0),
+            "World opens {name} at {words}: {world:?}"
+        );
+        shell.click("Timeline");
+        shell.update(|root, _, _| {
+            root.app.lookup.clear_search();
+            root.app.lookup.open = false;
+        });
+        shell.click("Lookup");
+        shell.insert_text(words);
+        shell.settle();
+        let lookup = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(note).offset().y);
+        assert!(
+            lookup < px(-200.0),
+            "Lookup opens {name} at {words}: {lookup:?}, {:?} {:?}",
+            lookup_shows(&mut shell),
+            shell.read(|root| root.app.lookup.query().to_owned())
+        );
+        shell.click("World");
+    }
 }
 
 /// The held NPC's card names the campaign's table it used; the table's link opens that note,

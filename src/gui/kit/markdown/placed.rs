@@ -550,6 +550,8 @@ pub(super) struct Jump {
     pub row: usize,
     pub below: Pixels,
     pub wanted: String,
+    /// The note the document is (`Markdown::document`): a request is landed only by its note.
+    pub document: Option<uuid::Uuid>,
     pub ctx: crate::state_context::StateContext,
 }
 
@@ -752,7 +754,7 @@ impl Element for PlacedRows {
         };
         if complete && let Some(jump) = &self.jump {
             // Taken only from complete heights: until then it stays wanted.
-            if crate::markdown_view::wanted_heading(&jump.ctx, &jump.wanted) {
+            if crate::markdown_view::wanted_heading(&jump.ctx, jump.document, &jump.wanted) {
                 let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
                 super::scroll_to(&jump.column, top, window);
             }

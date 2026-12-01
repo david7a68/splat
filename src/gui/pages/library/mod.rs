@@ -50,9 +50,9 @@ pub struct State {
     list_scroll: UniformListScrollHandle,
     /// The reader's scroll, which a typed jump to a heading moves.
     reader_scroll: gpui::ScrollHandle,
-    /// The reader's heading request, kept until a reader lands it, the reader shows another
-    /// entry or other words, or the entry has no heading with its name (`HeadingAsk::shown`).
-    asked: Option<crate::markdown_view::HeadingAsk<uuid::Uuid>>,
+    /// The reader's heading request, kept until a reader of its entry lands it, or the reader
+    /// shows another entry or other words (`HeadingAsk::shown`).
+    asked: Option<crate::markdown_view::HeadingAsk<crate::markdown_view::NoteVersion>>,
     /// The row of the entry list that Up and Down gave the keyboard to (the keyboard moves row
     /// to row and the row shows whole), and its focus.
     pub(super) row: Option<usize>,

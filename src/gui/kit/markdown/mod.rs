@@ -691,7 +691,7 @@ impl RenderOnce for Markdown {
             .clone()
             .zip(ctx.clone())
             .and_then(|(column, ctx)| {
-                let wanted = crate::markdown_view::wanted(&ctx)?;
+                let wanted = crate::markdown_view::wanted_in(&ctx, self.document)?;
                 // The first of the headings with its name that this document draws: from the
                 // start on, and not under the hole.
                 let (row, below) = *kept
@@ -710,6 +710,7 @@ impl RenderOnce for Markdown {
                     row,
                     below,
                     wanted,
+                    document: self.document,
                     ctx,
                 })
             });
@@ -891,11 +892,12 @@ fn section_rule() -> impl IntoElement {
 pub fn jump_here(
     handle: ScrollHandle,
     ctx: StateContext,
+    document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
     canvas(
         move |bounds: Bounds<Pixels>, window, _| {
-            if crate::markdown_view::wanted_heading(&ctx, &heading) {
+            if crate::markdown_view::wanted_heading(&ctx, document, &heading) {
                 scroll_to(&handle, bounds.top(), window);
             }
         },
@@ -1791,9 +1793,9 @@ impl Draw {
                         .id(self.child_id(format!("figure-{at}-{n}")))
                         .max_w_full()
                         .rounded(RADIUS_CONTROL)
+                        .relative()
                         .cursor_pointer()
                         .when(self.column.is_some(), |figure| figure.track_focus(&focus))
-                        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
                         .on_click(open)
@@ -1804,6 +1806,21 @@ impl Draw {
                                 .max_h(px(520.0))
                                 .object_fit(ObjectFit::Contain),
                         )
+                        // The ring on a layer of its own, as a link's: the keyboard on a
+                        // figure changes no height (`placed::Heights`).
+                        .when(ring, |figure| {
+                            figure.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .rounded(RADIUS_CONTROL)
+                                    .border(FOCUS_WIDTH)
+                                    .border_color(c.focus),
+                            )
+                        })
                         .children(reveal),
                     name.clone(),
                 )

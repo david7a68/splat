@@ -527,13 +527,16 @@ fn read_body(
             cx.notify();
         },
     );
-    // The reader's heading request ends when this is not its entry or its words.
+    // The reader's heading request ends when this is not its entry or its words. The draft's
+    // revision versions the words the reader shows.
     HeadingAsk::shown(
         &mut root.pages.library.asked,
         &root.ctx,
-        view.entry
-            .as_ref()
-            .map(|entry| (&entry.id, entry.body.as_str())),
+        view.entry.as_ref().map(|entry| {
+            (entry.id, (view.draft_revision, None), || {
+                std::borrow::Cow::Borrowed(entry.body.as_str())
+            })
+        }),
     );
     let follow = follow_note(index, view, cx);
     let reader = EntryView::new(

@@ -1046,6 +1046,9 @@ Read the row for your class level. A slot is spent when you cast a spell of that
     }
 }
 
+/// The note the typed-jump checks' documents are.
+const NOTE_ID: uuid::Uuid = uuid::Uuid::from_u128(0x982);
+
 #[test]
 fn a_typed_jump_scrolls_to_its_heading() {
     let mut shell = Shell::new("markdown-links", Seed::Empty);
@@ -1073,6 +1076,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
     );
     let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
         kit::markdown("long", long.clone())
+            .document(NOTE_ID)
             .jump_in(handle)
             .into_any_element()
     });
@@ -1091,7 +1095,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
     );
     let prepares = crate::gui::kit::markdown::PREPARES.with(std::cell::Cell::get);
     shell.update(|root, _, cx| {
-        crate::markdown_view::want_heading(&root.ctx, Some("Later that night".into()));
+        crate::markdown_view::want_heading(&root.ctx, Some((NOTE_ID, "Later that night".into())));
         cx.notify();
     });
     shell.settle();
@@ -1167,13 +1171,14 @@ fn a_typed_jump_scrolls_to_its_heading() {
     let (from, words) = (start.clone(), source.clone());
     let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
         kit::markdown("camp", words.clone())
+            .document(NOTE_ID)
             .written()
             .start(from.get())
             .jump_in(handle)
             .into_any_element()
     });
     shell.update(|root, _, cx| {
-        crate::markdown_view::want_heading(&root.ctx, Some("Camp".into()));
+        crate::markdown_view::want_heading(&root.ctx, Some((NOTE_ID, "Camp".into())));
         cx.notify();
     });
     shell.settle();
@@ -1485,6 +1490,19 @@ fn an_open_figure_keeps_its_row_far_from_the_view() {
     assert!(
         shell.bounds(full).is_some(),
         "the figure has the keyboard again, far from the view"
+    );
+    // The figure's ring is on a layer of its own: the keyboard on it changes no height, so its
+    // row's kept height is true after the keyboard goes elsewhere, the row far from the view.
+    shell.press("escape");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    CHECK_EVERY_ROW.with(|check| check.set(true));
+    shell.settle();
+    let placed = LAST_PLACED.with(|last| last.borrow().clone().unwrap());
+    CHECK_EVERY_ROW.with(|check| check.set(false));
+    assert_eq!(
+        placed.bounds.size.height,
+        placed.fresh.unwrap(),
+        "the keyboard's ring on a figure changes no height"
     );
 }
 

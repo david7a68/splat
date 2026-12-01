@@ -91,13 +91,14 @@ fn without_campaign(
     };
     let item = &index.items[position];
     let id = item.entry.id;
-    // A heading a link asked for in this entry (a Library link that opened here) lives until
-    // it lands, this reader shows another entry or other words, or the entry has no such
-    // heading.
+    // A heading a link asked for in this entry (a Library link that opened here) lives until a
+    // reader of the entry lands it, or this reader shows another entry or other words.
     crate::markdown_view::HeadingAsk::shown(
         &mut root.pages.lookup.jump.asked,
         &root.ctx,
-        Some((&id, &item.entry.body)),
+        Some((id, (index.generation(), None), || {
+            std::borrow::Cow::Borrowed(item.entry.body.as_str())
+        })),
     );
     // The entry by its id, in the index at the press.
     let open = cx.listener(

@@ -639,6 +639,19 @@ impl Texts {
         waiting
     }
 
+    /// The revision of the note's draft words, when the note has a draft: a cheap version of
+    /// them (`markdown_view::HeadingAsk`).
+    pub fn revision(
+        &self,
+        campaign: Uuid,
+        id: Uuid,
+    ) -> Option<crate::note_editor::history::BodyRevision> {
+        self.store
+            .borrow_mut()
+            .find(campaign, id)
+            .map(|text| text.draft.body.revision())
+    }
+
     /// The draft's words of the note (`Copy draft text`).
     pub fn words_of(&self, campaign: Uuid, id: Uuid) -> Option<String> {
         self.store
