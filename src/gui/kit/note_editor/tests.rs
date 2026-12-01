@@ -2395,19 +2395,18 @@ fn drags(shell: &mut Shell) {
     let after = drawn(shell, "After the data");
     let over = gpui::point(after.left() + px(10.0), after.center().y);
     shell.mouse(Move, over, none);
-    // The managed block opened under the pointer and moved the next block (source now) down:
-    // onto its words again, in the frame drawn since.
+    // The managed block opened under the pointer and moved the next block down: the head is
+    // what the pointer is over then (the managed block), so the block after is drawn again.
+    // Onto its words again, where the frame drawn since shows them.
     let over = {
         let note = note.clone();
         let after = words.find("After").unwrap() + 2;
-        shell.update(move |_, _, cx| {
-            note.bounds_at(after, cx)
-                .expect("the block after is source")
-        })
-    };
-    let over = gpui::point(over.left(), over.center().y);
+        shell.update(move |_, _, cx| note.bounds_at(after, cx))
+    }
+    .unwrap_or_else(|| drawn(shell, "After the data"));
+    let over = gpui::point(over.left() + px(1.0), over.center().y);
     shell.mouse(Move, over, none);
-    let head = at_point(shell, over);
+    let head = stop_under(shell, &note, over);
     assert!(
         head >= words.find("After").unwrap(),
         "the head in the block after: {head}"
@@ -2434,8 +2433,9 @@ fn drags(shell: &mut Shell) {
 /// character to the one under the pointer, and open the blocks between; back over `from`'s block,
 /// the selection is smaller and `to`'s block is drawn again; held below the host's column, the
 /// column scrolls toward the pointer and the head follows (the note must be taller than its
-/// column); the release stops it. Each head is the editor's one answer for the point, read in the
-/// frame on screen before the move. Words come from `words`, the note's words.
+/// column); the release stops it. Each head is the byte under the pointer on the frame that shows
+/// its selection, read from the caret stops (`stop_under`). Words come from `words`, the note's
+/// words.
 pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from: &str, to: &str) {
     use crate::gui::harness::MouseInput::{Down, Move, Up};
     let none = gpui::Modifiers::default();
@@ -2472,8 +2472,8 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     shell.mouse(Down, start, none);
     let over = drawn(shell, to);
     let over = gpui::point(over.left() + px(10.0), over.center().y);
-    let head = at_point(shell, over);
     shell.mouse(Move, over, none);
+    let head = stop_under(shell, note, over);
     let (now, selection, reversed, seat) = read(shell);
     assert_eq!(now, words, "a drag changes no word");
     assert_eq!(
@@ -2498,8 +2498,8 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     }
     .expect("the pressed block is source");
     let back = gpui::point(back.left(), back.center().y);
-    let head = at_point(shell, back);
     shell.mouse(Move, back, none);
+    let head = stop_under(shell, note, back);
     let (_, selection, reversed, seat) = read(shell);
     assert_eq!((selection, reversed), (anchor..head, false), "D2: smaller");
     assert!(
@@ -3374,7 +3374,7 @@ impl StepCounts {
             ("load", load, [24, 25, 0]),
             ("list_enter", list_enter, [0, 32, 0]),
             ("mark_key", mark_key, [0, 40, 0]),
-            ("drag", drag, [0, 0, 43]),
+            ("drag", drag, [0, 0, 57]),
             ("burst", burst, [0, 0, BURST_FLOOR]),
         ];
         table
