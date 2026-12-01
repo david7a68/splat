@@ -28,8 +28,11 @@ use std::time::Duration;
 /// that comes between two events with no frame drawn (a column that is narrower from then on).
 pub(crate) enum Batched {
     Input(PlatformInput),
-    Then(Box<dyn FnOnce(&mut Window, &mut gpui::App)>),
+    Then(Change),
 }
+
+/// A change of the app's own inside a batch (`Batched::Then`).
+pub(crate) type Change = Box<dyn FnOnce(&mut Window, &mut gpui::App)>;
 
 impl From<PlatformInput> for Batched {
     fn from(input: PlatformInput) -> Self {
