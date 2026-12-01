@@ -806,6 +806,7 @@ impl RenderOnce for TextEditor {
             frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
         }
         if self.markdown {
+            frame = super::markdown_source::keys(frame, &input);
             frame = frame.relative().child(section_rules(
                 input,
                 state.read(cx).rules.clone(),

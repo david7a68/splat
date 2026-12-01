@@ -9,6 +9,7 @@
 //! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
 use super::super::markdown::{DrawnRow, SourceProbe};
+use super::super::markdown_source::{ToggleEmphasis, ToggleStrong};
 use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
 use crate::gui::theme::{Type, colors};
 use gpui::{
@@ -19,6 +20,7 @@ use gpui::{
 use gpui_component::input::{self as library, InputEvent, TextareaState};
 use note::Note;
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
+use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::{
     BlockKind, Follow, NoteByte, NoteModel, PartRule, Seat, SeatByte, Selection, Stamped, Toward,
     floor_boundary, slice,
@@ -365,7 +367,19 @@ impl NoteState {
 
     fn dispatch(&mut self, input: Input<'_>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match input {
-            Input::Key(key) => self.key(key, window, cx),
+            Input::Key(key) => {
+                // While the input method holds marked text, each key does what
+                // `Key::while_composing` says.
+                let key = if self.note.composing(window, cx) {
+                    match key.while_composing() {
+                        Some(key) => key,
+                        None => return true,
+                    }
+                } else {
+                    key
+                };
+                self.key(key, window, cx)
+            }
             Input::KeyDown => self.pointer(Step::Key, window, cx),
             Input::Press(press, event) => self.pointer(Step::Down(press, event), window, cx),
             Input::PressInArea(event) => {
@@ -1012,6 +1026,20 @@ impl NoteState {
                 true
             }
             Key::Swallow => true,
+            Key::Markdown(key) => {
+                let edit = self
+                    .note
+                    .dm(window, cx, |model, _, _| model.markdown_key(key));
+                match edit {
+                    Some(edit) => {
+                        self.note.edited(edit);
+                        true
+                    }
+                    // Enter where no rule applies is the text area's line break; Ctrl+B and
+                    // Ctrl+I do nothing there.
+                    None => key != MarkdownKey::Enter,
+                }
+            }
         }
     }
 
@@ -1639,6 +1667,23 @@ pub(super) enum Key {
     /// Ctrl+Enter: follow the link at the caret, resolved against the whole note; elsewhere
     /// nothing (no line is added).
     FollowLink,
+    /// Enter, Ctrl+B or Ctrl+I: the rule's one edit (`NoteModel::markdown_key`); where no rule
+    /// applies, Enter is the text area's line break.
+    Markdown(MarkdownKey),
+}
+
+impl Key {
+    /// The key while the input method holds marked text (`NoteState::dispatch`). A Markdown key
+    /// that rewrites the words is taken and does nothing (`None`): the composition goes on, as
+    /// in a plain text area. Enter is the text area's line break. Every other key acts as
+    /// always; `Note::dm` ends the composition first.
+    const fn while_composing(self) -> Option<Self> {
+        match self {
+            Self::Markdown(MarkdownKey::Enter) => Some(Self::Native),
+            Self::Markdown(_) => None,
+            key => Some(key),
+        }
+    }
 }
 
 const fn edge(toward: Toward, test: Test, reach: Reach) -> Key {
@@ -1710,7 +1755,10 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<library::MovePageDown>(frame, state, Key::Page(End));
     let frame = take::<gpui_base::input::AddCursorAbove>(frame, state, Key::Swallow);
     let frame = take::<gpui_base::input::AddCursorBelow>(frame, state, Key::Swallow);
-    // Enter: a new line natively; Ctrl+Enter follows the link at the caret, or does nothing.
+    let frame = take::<ToggleStrong>(frame, state, Key::Markdown(MarkdownKey::Strong));
+    let frame = take::<ToggleEmphasis>(frame, state, Key::Markdown(MarkdownKey::Emphasis));
+    // Enter: a list, a task list or a quote goes on (`markdown_keys`), else a new line natively;
+    // Shift+Enter a new line natively; Ctrl+Enter follows the link at the caret, or does nothing.
     let state = state.clone();
     frame.capture_action(move |action: &library::Enter, window, cx| {
         if !state.read(cx).owns_keys(window, cx) {
@@ -1718,8 +1766,10 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
         }
         let key = if action.secondary {
             Key::FollowLink
-        } else {
+        } else if action.shift {
             Key::Native
+        } else {
+            Key::Markdown(MarkdownKey::Enter)
         };
         if state.update(cx, |state, cx| state.input(Input::Key(key), window, cx)) {
             cx.stop_propagation();

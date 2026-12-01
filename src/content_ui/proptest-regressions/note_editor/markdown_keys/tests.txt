@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0705a2d91f0ccd484cc62db5d5781c16e4bde59fa0be7885a19c2a386a7d9f44 # shrinks to source = "\n\n** \n\n \n\n***word**Ünï**`c`** ", picks = (9773773299007919022, 16740931264135190853), aimed = false, reversed = false, strong = false
+cc 405ca9da328a905abdcbc538dcbb1b6cac4e0a3b88abae504adf7c6c7dce80d1 # shrinks to source = "999999999. - > [!note]\n\t> \n", pick = 5880055134585951975, aimed = true
+cc a06d25a737b0a4a7bcf8515ee7e27d701ecb99b9ee8a912f3390b49e3bcd401a # shrinks to source = "- \n\t1. ", pick = 4150353436232963575, aimed = false
+cc 6a56e66a0aecae01c0706c95a5c23365bdec4e446eefa46727865dc1f01d1002 # shrinks to source = "*****\n\n- ***<!-- x -->\n- `c`**\n\n- **", picks = (8631703262225475204, 1547970257779699848), aimed = true, reversed = false, strong = false
+cc adcfc94e899c66d76e4838ec1c7f302baefd8b2369e3c6e321f589db505cc5ac # shrinks to source = "***<!-- x -->**`c`*", picks = (3963105505448340843, 13579374717280240901), aimed = true, reversed = false, strong = false

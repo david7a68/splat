@@ -32,6 +32,7 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
 use std::ops::Range;
 
 pub mod history;
+pub mod markdown_keys;
 use history::{Change, Edit, Joining};
 
 /// The parser options of the Reader's parse, shared so a segment is a block as the Reader
@@ -1093,6 +1094,47 @@ impl NoteModel {
         self.resplit();
         self.last_change = None;
         Some(Edit::SetTask { at, done })
+    }
+
+    /// A key that rewrites the Markdown around the selection (`markdown_keys`): its one edit is
+    /// made here and comes back for the draft, and the selection is the one it leaves. `None`,
+    /// and nothing changes, when the key's rule does not apply (or nothing is open). A block
+    /// the caller manages (`Managed`) is its data: no rule rewrites it.
+    pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Edit> {
+        let selection = self.selection()?;
+        let managed =
+            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
+        if managed(selection.range().start) || managed(selection.range().end) {
+            return None;
+        }
+        let edit = markdown_keys::markdown_key(
+            key,
+            &self.source,
+            selection.range(),
+            selection.reversed(),
+        )?;
+        let Edit::Replace {
+            range, text, after, ..
+        } = &edit
+        else {
+            return None;
+        };
+        self.source.replace_range(range.clone(), text);
+        self.resplit();
+        self.last_change = Some((
+            self.revision,
+            Change {
+                at: range.start,
+                old: range.len(),
+                new: text.len(),
+            },
+        ));
+        let after = Selection {
+            anchor: self.in_words(after.anchor.0),
+            head: self.in_words(after.head.0),
+        };
+        self.go(ModeMove::Place(after));
+        Some(edit)
     }
 
     /// Widen the seat by the next segment toward `toward`. False when none lies there (or

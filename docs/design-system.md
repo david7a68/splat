@@ -2970,26 +2970,61 @@ moves the blocks below it.
   the note handles is one row of its key table, and each acts as the DM's move: an input method's
   composition ends first, its text kept where it was typed, and the model takes the text area's words.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
+- Markdown keys, in the session note and in a template alike: each rule is one function of the words
+  and the selection (`markdown_keys`), and both editors call it. The one claim: **a Markdown key
+  changes the Reader's outline by the delta it declares and by nothing else, or it does not act.**
+  The outline comes from the parse (the Reader's options, with `[[links]]` read as links): every
+  block, table part, link and image with its target, code span, inline HTML, hard break, task box
+  and link definition, and every word with its emphasis and the element it is in. A tight list and
+  a loose one have the same outline. The parse decides what a line's marks are, never a text
+  pattern. Enter with the caret after the marks of a list item or quote, on a line with words,
+  splits the line at the caret (a selection on the line goes first), and the new line starts with
+  the same blanks and marks: the same bullet, the next number, an empty task box; its delta is one
+  new item in the same list, with the words after the caret (a quote: no new element). On a line
+  with marks and no words, Enter takes the marks away (delta: that item goes), or a nested item
+  moves out one level, to its parent item's marker (delta: the item is now in the parent's list).
+  Everywhere else Enter is a plain line break, as Shift+Enter always is: in code (a fence not
+  closed yet runs to the end of the note), a table, HTML or a comment, and wherever its result
+  would change more than its delta (a paragraph below that would become code, words above that
+  would become a heading, a quote paragraph that would split in two). Ctrl+B puts `**` around the
+  selection and Ctrl+I puts `*`; when those marks are already there, the key takes them away. The
+  delta: every word in the selection gains (or loses) the one emphasis, and nothing else changes,
+  so marks that would change a link's target, end a heading or touch words the Reader does not
+  show do nothing. `*` and `**` are not confused: Ctrl+I on `**word**` gives `***word***`. Blanks
+  at the selection's ends and a line's marks stay outside the marks, and the selection stays on
+  its words. With no selection the key puts in a pair, the caret between; between an empty pair,
+  it takes the pair away. The pair is no element of the parse: its own stars, and a rule or a
+  paragraph of stars alone that it makes on a blank line, are its own; anything else it would
+  change makes the key do nothing. The same key again gives back the words. Each key is one Undo
+  step, and Undo gives back the words and the selection from before it. While the input method
+  holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition goes
+  on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
+  After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - A press on a drawn word puts the caret at that character and opens its block. A second press at the same
   place selects the word, a third its line. Shift+press extends the selection to the pressed word. A press
-  below the last block puts the caret at the end. A press and release on a link follows it, as in Read; on a
-  task box it sets the box to the state the DM saw at the press flipped (ticked or not, one Undo step), and
-  does nothing when the box is already so (a write or another view changed it first); on a Roll button it
-  rolls. The pointer is the text pointer over the words and the hand over links and task boxes.
+  below the last block puts the caret at the end. A control in a drawn block (a link, a task box, a figure, a
+  Roll button) acts at its release, as a click: only when the release is on it, within 3 px of the press, in
+  the same preparation of the words it was pressed in. A load in between (even one that a sync makes, or a
+  composition's end), a key, or a move past 3 px (a drag) lets go of it, and its release does nothing. A
+  task box sets the box to the state it was drawn with flipped (ticked or not, one Undo step), and does
+  nothing when the box is already so. The pointer is the text pointer over the words and the hand over links
+  and task boxes.
 - A drag selects as in any text editor, across blocks: the editor owns every drag, in the drawn blocks and in
-  the open source alike (the text area never starts its own). The anchor is the pressed character, the head
-  the character under the pointer in any block, and every block the selection touches opens as source;
-  moving back makes the selection smaller and draws a block again. Outside the text, left or right of a row
-  is its start or end, above the first row shown the start of what the editor shows (the Notes panel's
-  window), below the last row the note's end; the drag goes on over the rest of the window and ends at the
-  release, wherever it is. Held above or below the column, the column scrolls toward the pointer, as fast as a
-  text field's own drag. A press that moves no more than 3 px is a press; past that, a press on a link, a
-  task box or a Roll button is a drag that selects, and the control does not act. Shift+press then a drag
-  goes on from the selection's anchor; a second or third press then a drag selects by character from the
-  first press's byte. The selection after the release is one Shift and the arrows make (copy, replace in one
-  Undo step, collapse). A load of the file, or an edit by the keyboard or the app, ends a drag. The head is
-  worked out at each pointer move and scroll tick from the frame on screen; a frame with the pointer at rest
-  works out nothing.
+  the open source alike (the text area never starts its own). Every press, on words or on a control, takes
+  its anchor from one place: the pressed character; with Shift, the selection's anchor; for a second or third
+  press, the first press's character. The head is the character under the pointer in the frame on screen, in
+  any block; every block the selection touches opens as source, and moving back makes the selection smaller
+  and draws a block again. Outside the text, left or right of a row is its start or end, above the first row
+  shown the start of what the editor shows (the Notes panel's window), below the last row the note's end;
+  the drag goes on over the rest of the window. The head is worked out again when the pointer moves, after a
+  paint that shows the column scrolled under the pointer (the wheel, a key, the drag's own scroll), and at the
+  release. Held above or below the column, the column scrolls toward the pointer in the editor's own frames,
+  as fast as a text field's own drag; it stops at the column's end, when the pointer comes back, at the
+  release, and when the editor is not drawn, the note loses the keyboard, or the window is no longer the
+  active one. A press, its moves and its release quicker than a frame select as a slow drag does. A press
+  that moves no more than 3 px is a press. The selection after the release is one Shift and the arrows make
+  (copy, replace in one Undo step, collapse). A load of the file, or an edit by the keyboard or the app,
+  ends a drag. A frame with the pointer and the column at rest works out nothing.
 - The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
 (at most 75 characters per line).
 Write keeps the same left-aligned READER_MEASURE as Read (at most 75 characters per line), inside a
