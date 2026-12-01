@@ -2545,10 +2545,11 @@ fn library_navigation() {
     // and a wiki link to that id in the rule: nothing tells the two files apart, so the link
     // opens neither, and the rule stays open.
     let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
-    // The spell has a `Recovery` heading far down, as the rule will.
+    // The spell has a `Recovery` heading far down, as the rule will, and an `Embers` heading
+    // its Reader draws, far down too.
     let filler = "The watch keeps the road clear of ash.\n\n".repeat(40);
     let spell_text = format!(
-        "{}\n\n{filler}## Recovery\n\nThe ash settles.\n",
+        "{}\n\n{filler}### Embers\n\nThe embers glow.\n\n{filler}## Recovery\n\nThe ash settles.\n",
         std::fs::read_to_string(&spell).unwrap()
     );
     std::fs::write(&spell, &spell_text).unwrap();
@@ -2569,6 +2570,7 @@ fn library_navigation() {
         &path,
         format!(
             "{text}\n[[{spell_id}|Watch by id]]\n\n[[{spell_id}#Recovery|Watch to recovery]]\n\n\
+             [[{spell_id}#Embers|Watch to embers]]\n\n\
              {filler}## Recovery\n\nThe watch rests.\n"
         ),
     )
@@ -2604,20 +2606,48 @@ fn library_navigation() {
         offset,
         "a link that opens nothing does not scroll the rule to its heading"
     );
-    // Without the copy, the link opens the spell at its heading.
+    // Without the copy, the link opens the spell at its heading: one its Reader draws, on the
+    // spell's first show (issue 982: the request lives until the Reader places the heading),
+    // and, back in the rule, one the entry draws.
     std::fs::remove_file(&copy_path).unwrap();
     reload(&mut shell);
-    let link = crate::gui::kit::probe::find_all("Watch to recovery")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .expect("the wiki link to a heading");
-    shell.click_at(link.center());
-    shell.settle();
-    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
-    assert!(
-        shell.read(|root| root.pages.library.reader_scroll.offset().y) < gpui::px(0.0),
-        "a link that opens its entry jumps to the heading"
-    );
+    // At the column's top, or in its view when the entry ends before a view's height below it.
+    let heading_shown = |shell: &mut Shell, heading: &str| {
+        let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == heading)
+            .is_some_and(|(_, bounds)| {
+                bounds.top() >= column.top() - gpui::px(1.0) && bounds.bottom() <= column.bottom()
+            })
+    };
+    for (link, heading) in [
+        ("Watch to embers", "Embers"),
+        ("Watch to recovery", "Recovery"),
+    ] {
+        let target = crate::gui::kit::probe::find_all(link)
+            .into_iter()
+            .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+            .expect("the wiki link to a heading");
+        shell.click_at(target.center());
+        shell.settle();
+        assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+        assert!(
+            shell.read(|root| root.pages.library.reader_scroll.offset().y) < gpui::px(-200.0)
+                && heading_shown(&mut shell, heading),
+            "a link that opens its entry jumps to the heading {heading}"
+        );
+        shell.press("alt-left");
+        shell.update(|root, _, _| {
+            root.pages
+                .library
+                .reader_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        });
+        shell.settle();
+        assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    }
 }
 
 /// Scenario `share-to-package`, step 01: a campaign rule that needs a campaign note, copied to

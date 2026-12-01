@@ -442,8 +442,8 @@ struct Prepared {
     /// Each row's height, for one measure key (`placed::Heights`).
     heights: Rc<std::cell::RefCell<placed::Heights>>,
     /// Each heading's row and how far below the row's top a typed jump to it lands, by its
-    /// words in lower case: the first of equal ones.
-    headings: Rc<HashMap<String, (usize, Pixels)>>,
+    /// words in lower case: every one of equal ones, in order.
+    headings: Rc<HashMap<String, Vec<(usize, Pixels)>>>,
     /// The drawn rows that hold a Tab stop, for the stops the document has (its links and
     /// figures, its task boxes): made again with the rows.
     tab_rows: Option<KeptTabRows>,
@@ -692,11 +692,20 @@ impl RenderOnce for Markdown {
             .zip(ctx.clone())
             .and_then(|(column, ctx)| {
                 let wanted = crate::markdown_view::wanted(&ctx)?;
-                let (row, below) = *kept.read(cx).headings.get(&wanted.to_ascii_lowercase())?;
-                let covered = hole_row
-                    .as_ref()
-                    .is_some_and(|hole| hole.covered.contains(&row));
-                (row >= first && !covered).then_some(placed::Jump {
+                // The first of the headings with its name that this document draws: from the
+                // start on, and not under the hole.
+                let (row, below) = *kept
+                    .read(cx)
+                    .headings
+                    .get(&wanted.to_ascii_lowercase())?
+                    .iter()
+                    .find(|(row, _)| {
+                        *row >= first
+                            && !hole_row
+                                .as_ref()
+                                .is_some_and(|hole| hole.covered.contains(row))
+                    })?;
+                Some(placed::Jump {
                     column,
                     row,
                     below,
@@ -873,13 +882,23 @@ fn section_rule() -> impl IntoElement {
         .mt(SECTION_RULE_GAP)
 }
 
-/// An empty mark where a typed jump lands: as it is laid out, its column scrolls it to its top.
-/// A reader that draws a heading outside a document (an entry's section, a note's section) puts
-/// one before it when `markdown_view::wanted_heading` says the jump is for that heading. A
-/// document's own headings land by its rows' heights (`placed::Jump`).
-pub fn jump_here(handle: ScrollHandle) -> impl IntoElement {
+/// An empty mark where a typed jump to `heading` lands: as it is laid out, it lands the request
+/// (`markdown_view::wanted_heading`) and its column scrolls it to its top. A reader that draws a
+/// heading outside a document (an entry's section, a note's section) puts one before it when
+/// `markdown_view::is_wanted` says the request is for that heading. The marks and the
+/// documents' own headings (`placed::Jump`) land in their prepaint, in the page's order, so the
+/// first drawn heading with the name takes the request.
+pub fn jump_here(
+    handle: ScrollHandle,
+    ctx: StateContext,
+    heading: SharedString,
+) -> impl IntoElement {
     canvas(
-        move |bounds: Bounds<Pixels>, window, _| scroll_to(&handle, bounds.top(), window),
+        move |bounds: Bounds<Pixels>, window, _| {
+            if crate::markdown_view::wanted_heading(&ctx, &heading) {
+                scroll_to(&handle, bounds.top(), window);
+            }
+        },
         |_, _, _, _| {},
     )
     .w_full()
@@ -899,8 +918,8 @@ fn scroll_to(handle: &ScrollHandle, top: Pixels, window: &mut Window) {
 }
 
 /// Each heading's row and how far below the row's top its jump lands (the gaps drawn before it
-/// in the row), by its words in lower case; the first of equal ones.
-fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, (usize, Pixels)> {
+/// in the row), by its words in lower case; every one of equal ones, in order.
+fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, Vec<(usize, Pixels)>> {
     let mut headings = HashMap::new();
     for (at, row) in rows.iter().enumerate() {
         let mut below = px(0.0);
@@ -910,7 +929,8 @@ fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, (usize, Pixels)> 
                 Block::Heading(words) => {
                     headings
                         .entry(words.trim().to_ascii_lowercase())
-                        .or_insert((at, below));
+                        .or_insert_with(Vec::new)
+                        .push((at, below));
                 }
                 _ => {}
             }

@@ -29,25 +29,89 @@ pub fn send_lookup_link(ctx: &StateContext, words: String) {
     ctx.set(CLICKED_LOOKUP, words);
 }
 
-/// Ask the next draw to scroll to this heading. `None` ends the request.
+/// Ask a draw to scroll to this heading: it replaces any request. `None` ends the request.
+///
+/// A request lives until exactly one of: a reader lands it (`wanted_heading`, in a frame whose
+/// heights are complete); the DM goes to another note, or another request replaces it; the
+/// shown note's words change; the shown note has no heading with that name. The host that
+/// asked ends it for the last three (`HeadingAsk::shown`); no host ends it because a frame
+/// passed.
 pub fn want_heading(ctx: &StateContext, heading: Option<String>) {
     ctx.put(WANTED_HEADING, heading);
 }
 
 /// The heading a draw was asked to show, if any: a reader finds it among its own headings
-/// before it takes it (`wanted_heading`).
+/// before it lands it (`wanted_heading`).
 pub fn wanted(ctx: &StateContext) -> Option<String> {
     ctx.get(WANTED_HEADING)
 }
 
-/// True once, for the heading a draw was asked to show.
+/// Whether the request is for `heading`, without landing it.
+pub fn is_wanted(ctx: &StateContext, heading: &str) -> bool {
+    ctx.get(WANTED_HEADING)
+        .is_some_and(|wanted| wanted.eq_ignore_ascii_case(heading.trim()))
+}
+
+/// The jump to `heading` lands: true once, when the request was for it, and the request ends.
+/// Only the code that scrolls to the heading in this frame calls it.
 pub fn wanted_heading(ctx: &StateContext, heading: &str) -> bool {
-    let wanted = ctx.get(WANTED_HEADING);
-    if wanted.is_some_and(|wanted| wanted.eq_ignore_ascii_case(heading.trim())) {
+    if is_wanted(ctx, heading) {
         want_heading(ctx, None);
         return true;
     }
     false
+}
+
+/// A host's side of its heading request (`want_heading`): the note it asked for, the heading,
+/// and the words that note had when the request was checked against them.
+#[derive(Debug)]
+pub struct HeadingAsk<K> {
+    note: K,
+    heading: String,
+    words: Option<String>,
+}
+
+impl<K: PartialEq> HeadingAsk<K> {
+    /// Ask for `heading` of note `note`, in place of any request; `None` ends the request.
+    pub fn ask(ctx: &StateContext, note: K, heading: Option<String>) -> Option<Self> {
+        want_heading(ctx, heading.clone());
+        heading.map(|heading| Self {
+            note,
+            heading,
+            words: None,
+        })
+    }
+
+    /// The host shows `shown`: a note and its words, or no note. The request ends when the
+    /// note is another, when its words are not the ones it was checked against, or (checked
+    /// once, at the first show) when they have no heading with its name. A request a reader
+    /// landed or another one replaced is no longer this host's.
+    pub fn shown(this: &mut Option<Self>, ctx: &StateContext, shown: Option<(&K, &str)>) {
+        let Some(ask) = this else {
+            return;
+        };
+        if wanted(ctx).as_deref() != Some(ask.heading.as_str()) {
+            *this = None;
+            return;
+        }
+        let keep = shown.is_some_and(|(note, words)| {
+            ask.note == *note
+                && match &ask.words {
+                    Some(checked) => checked == words,
+                    None => {
+                        let found = crate::note_draft::headings::headings(words)
+                            .section(words, &ask.heading)
+                            .is_some();
+                        ask.words = found.then(|| words.to_owned());
+                        found
+                    }
+                }
+        });
+        if !keep {
+            want_heading(ctx, None);
+            *this = None;
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

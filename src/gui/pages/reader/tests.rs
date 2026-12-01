@@ -1156,6 +1156,31 @@ fn a_typed_jump_scrolls_to_its_heading() {
             "{name} is in view going back"
         );
     }
+    // Two headings with one name, the first before the part drawn (the Notes panel's window):
+    // the jump reaches the second, the first the document draws.
+    let source = format!(
+        "## Camp\n\nAbove the window.\n\n{}## Camp\n\n{}",
+        "On the trail.\n\n".repeat(90),
+        "Rest.\n\n".repeat(90)
+    );
+    let start = source.find("On the trail").unwrap();
+    let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
+        kit::markdown("camp", source.clone())
+            .written()
+            .start(start)
+            .jump_in(handle)
+            .into_any_element()
+    });
+    shell.update(|root, _, cx| {
+        crate::markdown_view::want_heading(&root.ctx, Some("Camp".into()));
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        scroll.offset().y < px(-500.0),
+        "the jump lands on the Camp in the drawn part: {:?}",
+        scroll.offset().y
+    );
 }
 
 /// Issue 982: a long document builds only the rows near its view, and the rows that hold the
@@ -1516,34 +1541,6 @@ fn probe1000_sectioned_entry_cost() {
     assert_eq!(
         samples[0], samples[1],
         "quiet sectioned entry word layouts, 60 and 180 rooms: {samples:?}"
-    );
-}
-
-#[test]
-fn probe1000_same_heading_before_start() {
-    let mut shell = Shell::new("markdown-repeated-heading", Seed::Empty);
-    with_index(&mut shell);
-    let source = format!(
-        "## Camp\n\nAbove window.\n\n{}## Camp\n\n{}",
-        "On the trail.\n\n".repeat(90),
-        "Rest.\n\n".repeat(90)
-    );
-    let start = source.find("On the trail").unwrap();
-    let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
-        kit::markdown("camp", source.clone())
-            .written()
-            .start(start)
-            .jump_in(handle)
-            .into_any_element()
-    });
-    shell.update(|root, _, cx| {
-        crate::markdown_view::want_heading(&root.ctx, Some("Camp".into()));
-        cx.notify();
-    });
-    assert!(
-        scroll.offset().y < px(-500.0),
-        "must land on Camp in the shown source; offset {:?}",
-        scroll.offset().y
     );
 }
 

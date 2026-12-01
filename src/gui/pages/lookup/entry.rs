@@ -91,6 +91,14 @@ fn without_campaign(
     };
     let item = &index.items[position];
     let id = item.entry.id;
+    // A heading a link asked for in this entry (a Library link that opened here) lives until
+    // it lands, this reader shows another entry or other words, or the entry has no such
+    // heading.
+    crate::markdown_view::HeadingAsk::shown(
+        &mut root.pages.lookup.jump.asked,
+        &root.ctx,
+        Some((&id, &item.entry.body)),
+    );
     // The entry by its id, in the index at the press.
     let open = cx.listener(
         |root: &mut SplatRoot, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
