@@ -3047,8 +3047,10 @@ moves the blocks below it.
   On a row of the open block, a point past the last character's left edge is the row's end: right of a
   soft-wrapped row that is the next row's first byte. A second or third press counts only while the frame
   puts the words where the first press read them: after a scroll (also one while the button was held), a
-  load, an edit, a key or the keyboard leaving the note it is a first press where the pointer is. A first
-  press that moved while held (a drag of a few characters, or none) still counts as the first click. Shift+press extends the selection to the
+  load, an edit, a key or the keyboard leaving the note it is a first press where the pointer is. In the
+  open block a first press that moved while held (a drag of a few characters, or none) still counts as
+  the first click, while that block is the one open; a drag from drawn text does not (its release opened
+  the blocks it touched). Shift+press extends the selection to the
   pressed character. A press that waited for a paint (it came before the frame showed the last click)
   keeps the place of its release: a later move with the button up is a hover. A press below the last
   block puts the caret at the end. A press or a release does not

@@ -101,7 +101,7 @@ enum Pointer {
 }
 
 /// A press's record, for the press after it: its byte, the frame it was read on (`stamp`: no scroll, load, edit or move of the document since; a block that its release
-/// opened does not count), and whether it was in the open block. A second press in the open
+/// opened does not count), whether it was in the open block, and that block. A second press in the open
 /// block reads its own byte, as the library text area does; one after a press on drawn text
 /// acts on that press's byte, since the click opened the block and moved the words under the
 /// pointer.
@@ -110,6 +110,8 @@ struct Record {
     at: Stamped<NoteByte>,
     stamp: Stamped<FrameStamp>,
     source: bool,
+    /// The open block when the press was made.
+    seat: Option<Seat>,
 }
 
 /// The pointer's state as `NoteState` keeps it: at rest, or active with the watch that ends it
@@ -169,6 +171,23 @@ struct Held {
     stamp: Stamped<FrameStamp>,
     /// The pressed byte is the open block's (`Held::drags`).
     source: bool,
+    /// The open block at the press.
+    seat: Option<Seat>,
+}
+
+impl Record {
+    /// What a drag leaves for the press after it. In the open block, its press's record: a
+    /// drag of a few characters, or none, is still a click the platform may count (the library
+    /// clears nothing at a release). From drawn text, none: the release opened the blocks it
+    /// touched, so its press's byte is no longer under the pointer (a press there that moves
+    /// no more than 3 px is a click, and keeps its record).
+    fn after_drag(self) -> Pointer {
+        if self.source {
+            Pointer::Released { record: self }
+        } else {
+            Pointer::Idle
+        }
+    }
 }
 
 impl Held {
@@ -178,6 +197,7 @@ impl Held {
             at: self.at,
             stamp: self.stamp,
             source: self.source,
+            seat: self.seat,
         }
     }
 
@@ -988,6 +1008,22 @@ impl NoteState {
                 .contains(&position)
     }
 
+    /// Whether a press's record still holds for the press after it: the same words, and the
+    /// column not scrolled since. A record of a press on drawn text also needs the document
+    /// where it was (its byte is acted on, so the words under the pointer must not have moved).
+    /// One in the open block needs that block still open, alone (a drag's release that opened
+    /// other blocks moved the words under the pointer); the second press reads its own byte.
+    fn holds(&self, record: &Record) -> bool {
+        let model = self.note.read();
+        match model.read(&record.stamp) {
+            Some(read) if record.source => {
+                read.offset == self.scroll.offset() && model.seat() == record.seat
+            }
+            Some(_) => record.stamp == self.stamp(),
+            None => false,
+        }
+    }
+
     /// Open at byte 0 when at rest, and give the text area the keyboard.
     fn open_with_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.note.dm(window, cx, |model, _, _| model.open());
@@ -1047,9 +1083,14 @@ impl NoteState {
             }
             // A press while a drag holds (its release was not seen, or not worked out yet): the
             // hold ends first.
-            (Dragging { .. } | Releasing { .. }, Step::Down(press, event, link)) => {
+            // The drag's record goes on to this press, as after its release (`released`): the
+            // platform's count says whether it is a second press.
+            (
+                Dragging { record, .. } | Releasing { record, .. },
+                Step::Down(press, event, link),
+            ) => {
                 self.end_hold(window, cx);
-                let next = self.press(press, Idle, (event, link), window, cx);
+                let next = self.press(press, record.after_drag(), (event, link), window, cx);
                 (next, !matches!(press, Press::Control))
             }
             (Idle, Step::Moved(..) | Step::Up(_)) => (Idle, false),
@@ -1289,7 +1330,7 @@ impl NoteState {
         // text area takes it so), while the record it acts on still holds: no scroll, load or
         // edit since, and the keyboard did not leave the note (that ended the record).
         let record = match was {
-            Pointer::Released { record } if event.click_count >= 2 && record.stamp == stamp => {
+            Pointer::Released { record } if event.click_count >= 2 && self.holds(&record) => {
                 Some(record)
             }
             Pointer::Idle
@@ -1368,6 +1409,7 @@ impl NoteState {
             clicks,
             stamp,
             source,
+            seat: model.seat(),
         })
     }
 
@@ -1557,9 +1599,7 @@ impl NoteState {
             }
         });
         self.end_hold(window, cx);
-        // The press's record stays for the next press: a drag of a few characters, or none, is
-        // still a click the platform may count (the library clears nothing at a release).
-        Pointer::Released { record }
+        record.after_drag()
     }
 
     /// The hold ends where it is, as a move of the DM's (`Note::dm` settles it: its range is the
