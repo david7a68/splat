@@ -576,7 +576,11 @@ impl Presses {
         };
         let mut nearest: Vec<(f32, &Hit)> = hits
             .iter()
-            .filter(|hit| beside.as_ref().is_none_or(|beside| beside.contains(&hit.row)))
+            .filter(|hit| {
+                beside
+                    .as_ref()
+                    .is_none_or(|beside| beside.contains(&hit.row))
+            })
             .filter(|hit| !inside(hit) && reaches(hit))
             .map(|hit| (past(hit.bounds.top(), hit.bounds.bottom()).max(0.0), hit))
             .collect();

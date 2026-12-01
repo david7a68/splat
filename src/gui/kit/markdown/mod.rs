@@ -25,9 +25,9 @@ mod placed;
 mod rows;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
+pub(crate) use parse::heading_type;
 #[cfg(test)]
 pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED};
-pub(crate) use parse::heading_type;
 mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES};
@@ -427,6 +427,10 @@ impl PartialEq for PreparedWords {
     }
 }
 
+/// The drawn rows that hold a Tab stop, kept with the stops they were found for: links and
+/// figures (`jump_in`), task boxes (`on_task_press`).
+type KeptTabRows = ((bool, bool), Rc<Vec<usize>>);
+
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
@@ -442,7 +446,7 @@ struct Prepared {
     headings: Rc<HashMap<String, (usize, Pixels)>>,
     /// The drawn rows that hold a Tab stop, for the stops the document has (its links and
     /// figures, its task boxes): made again with the rows.
-    tab_rows: Option<((bool, bool), Rc<Vec<usize>>)>,
+    tab_rows: Option<KeptTabRows>,
     /// The row whose Tab stop has the keyboard, as the rows built in this frame found it: the
     /// next frame places it and the stops beside it (`placed::TabRows::reach`).
     focused: Option<usize>,
@@ -686,10 +690,7 @@ impl RenderOnce for Markdown {
             .zip(ctx.clone())
             .and_then(|(column, ctx)| {
                 let wanted = crate::markdown_view::wanted(&ctx)?;
-                let (row, below) = *kept
-                    .read(cx)
-                    .headings
-                    .get(&wanted.to_ascii_lowercase())?;
+                let (row, below) = *kept.read(cx).headings.get(&wanted.to_ascii_lowercase())?;
                 let covered = hole_row
                     .as_ref()
                     .is_some_and(|hole| hole.covered.contains(&row));
@@ -705,20 +706,18 @@ impl RenderOnce for Markdown {
         // document has; and the row whose stop had the keyboard in the last frame.
         let linked = self.jump.is_some();
         let ticked = self.on_task_press.is_some();
-        let tab_rows = kept.update(cx, |kept, _| {
-            match &kept.tab_rows {
-                Some((stops, tab_rows)) if *stops == (linked, ticked) => tab_rows.clone(),
-                _ => {
-                    let tab_rows = Rc::new(
-                        rows.iter()
-                            .enumerate()
-                            .filter(|(_, row)| row.stops.any(linked, ticked))
-                            .map(|(at, _)| at)
-                            .collect::<Vec<_>>(),
-                    );
-                    kept.tab_rows = Some(((linked, ticked), tab_rows.clone()));
-                    tab_rows
-                }
+        let tab_rows = kept.update(cx, |kept, _| match &kept.tab_rows {
+            Some((stops, tab_rows)) if *stops == (linked, ticked) => tab_rows.clone(),
+            _ => {
+                let tab_rows = Rc::new(
+                    rows.iter()
+                        .enumerate()
+                        .filter(|(_, row)| row.stops.any(linked, ticked))
+                        .map(|(at, _)| at)
+                        .collect::<Vec<_>>(),
+                );
+                kept.tab_rows = Some(((linked, ticked), tab_rows.clone()));
+                tab_rows
             }
         });
         let focused = kept.update(cx, |kept, _| kept.focused.take());
@@ -1185,7 +1184,6 @@ impl Draw {
         }
         focus
     }
-
 
     /// One row: its blocks, in the block quotes that hold it, or nothing when none of its blocks
     /// draws. A row of one element is that element. A row in a hole (`hidden`) draws no words,

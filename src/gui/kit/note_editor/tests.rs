@@ -897,7 +897,9 @@ fn moves_between_blocks_keep_the_row_before_the_next_frame() {
     // the caret goes there.
     let long = format!(
         "{}{short}",
-        (0..300).map(|n| format!("Filler {n}.\n\n")).collect::<String>()
+        (0..300)
+            .map(|n| format!("Filler {n}.\n\n"))
+            .collect::<String>()
     );
     for words in [short, long.as_str()] {
         let pair = show(&mut shell, words);
@@ -1739,8 +1741,7 @@ fn walk_press_end(
         let column = note.scroll(cx).bounds();
         let mut rows: Vec<(RowName, gpui::Pixels, gpui::Pixels, gpui::Pixels)> = Vec::new();
         for (_, x, top, name) in note.drawn_stops(cx).into_iter().filter(|(_, x, top, _)| {
-            !long
-                || column.contains(&gpui::point(*x, *top + Type::Prose.line() / 2.0))
+            !long || column.contains(&gpui::point(*x, *top + Type::Prose.line() / 2.0))
         }) {
             match rows.iter_mut().find(|row| row.0 == name) {
                 Some(row) => (row.1, row.2) = (row.1.min(x), row.2.max(x)),
@@ -3143,10 +3144,16 @@ fn the_caret_comes_into_view() {
     let far = long.find("Line 350").unwrap();
     let placed = crate::gui::kit::markdown::LAST_PLACED.with(|last| {
         last.borrow().as_ref().is_some_and(|placed| {
-            placed.rows.iter().any(|(_, source, _)| *source == Some(far))
+            placed
+                .rows
+                .iter()
+                .any(|(_, source, _)| *source == Some(far))
         })
     });
-    assert!(!placed, "the far line's row is not placed before the caret goes there");
+    assert!(
+        !placed,
+        "the far line's row is not placed before the caret goes there"
+    );
     pair.reset(&mut shell, Which::Note, &long, far..far, false);
     assert!(
         in_view(&mut shell),
@@ -3321,7 +3328,9 @@ fn a_quiet_frame_does_nothing() {
         (quiet, placed, key)
     };
     let (small, large) = (cost(&mut shell, 1000), cost(&mut shell, 3000));
-    eprintln!("issue 982 bound, (quiet (layouts, rows measured), placed rows, key (layouts, rows measured)): 100 KB {small:?}, 300 KB {large:?}");
+    eprintln!(
+        "issue 982 bound, (quiet (layouts, rows measured), placed rows, key (layouts, rows measured)): 100 KB {small:?}, 300 KB {large:?}"
+    );
     assert_eq!(
         (small.0.1, large.0.1),
         (0, 0),
@@ -3636,9 +3645,7 @@ fn opening_a_block_moves_nothing_else() {
     ];
     // Issue 982: the fixture again below 200 lines, opened from the note's top, so each block
     // opens in a row that is not placed when it opens.
-    let filler: String = (0..200)
-        .map(|n| format!("Filler line {n}.\n\n"))
-        .collect();
+    let filler: String = (0..200).map(|n| format!("Filler line {n}.\n\n")).collect();
     let long = format!("{filler}{NOTE}");
     let notes: [(&str, &[&str], usize); 3] = [
         (NOTE, NOTE_MARKS, 0),
@@ -3989,12 +3996,17 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
         pair.reset(&mut shell, Which::Note, &note, at..at, false);
         let (visible, view) = LAST_PLACED
             .with(|last| {
-                last.borrow()
-                    .as_ref()
-                    .map(|placed| (placed.visible.clone(), placed.visible.end - placed.visible.start))
+                last.borrow().as_ref().map(|placed| {
+                    (
+                        placed.visible.clone(),
+                        placed.visible.end - placed.visible.start,
+                    )
+                })
             })
             .expect("the note was placed");
-        let place = shell.bounds(link).expect("the link beside the open block is drawn");
+        let place = shell
+            .bounds(link)
+            .expect("the link beside the open block is drawn");
         assert!(
             place.top() > visible.end + view * 2.0 || place.bottom() < visible.start - view * 2.0,
             "{link} lies far outside the rows built for the view: {place:?}, view {visible:?}"

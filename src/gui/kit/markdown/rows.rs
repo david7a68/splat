@@ -45,10 +45,9 @@ impl Stops {
     fn of(block: &Block) -> Self {
         match block {
             Block::Paragraph(paragraph) => Self {
-                links: paragraph
-                    .links
-                    .iter()
-                    .any(|(_, target)| !matches!(target, crate::markdown_view::LinkTarget::Missing)),
+                links: paragraph.links.iter().any(|(_, target)| {
+                    !matches!(target, crate::markdown_view::LinkTarget::Missing)
+                }),
                 tasks: paragraph.task.is_some() && paragraph.task_source.is_some(),
                 ..Self::default()
             },
@@ -181,9 +180,11 @@ pub(super) fn same(old: Document<'_>, a: usize, new: Document<'_>, b: usize) -> 
     one.quotes == other.quotes
         && one.blocks.len() == other.blocks.len()
         && (one.blocks.end == old.blocks.len()) == (other.blocks.end == new.blocks.len())
-        && one.blocks.clone().zip(other.blocks.clone()).all(|(x, y)| {
-            old.blocks[x].drawn_eq(&new.blocks[y]) && lines(old, x) == lines(new, y)
-        })
+        && one
+            .blocks
+            .clone()
+            .zip(other.blocks.clone())
+            .all(|(x, y)| old.blocks[x].drawn_eq(&new.blocks[y]) && lines(old, x) == lines(new, y))
 }
 
 /// The first of `rows` whose source starts at or after byte `at`: every row before it starts

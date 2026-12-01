@@ -287,7 +287,10 @@ impl Block {
                     compact,
                     rolls,
                 } = &**a;
-                *rows == b.rows && *columns == b.columns && *compact == b.compact && *rolls == b.rolls
+                *rows == b.rows
+                    && *columns == b.columns
+                    && *compact == b.compact
+                    && *rolls == b.rolls
             }
             (Block::Fields(a), Block::Fields(b)) => a == b,
             (

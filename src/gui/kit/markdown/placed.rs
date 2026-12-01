@@ -458,7 +458,6 @@ impl Placement {
     }
 }
 
-
 /// The drawn rows that hold a Tab stop, in order: made once in the prepare, for the Tab stops the
 /// document has (`rows::Stops`).
 pub(super) struct TabRows(pub Rc<Vec<usize>>);
@@ -514,6 +513,9 @@ pub(super) struct Jump {
     pub ctx: crate::state_context::StateContext,
 }
 
+/// Keeps the document's true width for the next frame (`PlacedRows::width`).
+pub(super) type OnWidth = Rc<dyn Fn(Pixels, &mut Window, &mut App)>;
+
 /// The document's rows, placed by the element itself (see the module).
 pub(super) struct PlacedRows {
     pub id: ElementId,
@@ -532,7 +534,7 @@ pub(super) struct PlacedRows {
     pub tab_rows: TabRows,
     pub focused: Option<usize>,
     /// The document's true width, kept for the next frame (it asks for one when it changed).
-    pub width: Rc<dyn Fn(Pixels, &mut Window, &mut App)>,
+    pub width: OnWidth,
 }
 
 /// A row's element: in the flow (`None`: as wide as the document), or alone at `width`.
@@ -601,9 +603,11 @@ impl Element for PlacedRows {
         for part in &flow.parts {
             let (id, element) = match part {
                 Part::Run(_, height) => {
-                    let mut style = Style::default();
+                    let mut style = Style {
+                        flex_shrink: 0.0,
+                        ..Style::default()
+                    };
                     style.size.height = (*height).into();
-                    style.flex_shrink = 0.0;
                     (window.request_layout(style, [], cx), None)
                 }
                 Part::Row(at) => {
@@ -617,7 +621,10 @@ impl Element for PlacedRows {
                     let Some(hole) = self.hole.take() else {
                         continue;
                     };
-                    let quotes = self.rows.get(hole.covered.start).map_or(0, |row| row.quotes);
+                    let quotes = self
+                        .rows
+                        .get(hole.covered.start)
+                        .map_or(0, |row| row.quotes);
                     let hidden = self.rows[hole.covered.clone()]
                         .iter()
                         .filter_map(|row| self.draw.row(row, true, window, cx))
@@ -638,18 +645,16 @@ impl Element for PlacedRows {
                 element,
             });
         }
-        let mut style = Style::default();
-        style.display = gpui::Display::Flex;
-        style.flex_direction = gpui::FlexDirection::Column;
+        let mut style = Style {
+            display: gpui::Display::Flex,
+            flex_direction: gpui::FlexDirection::Column,
+            ..Style::default()
+        };
         style.size.width = relative(1.0).into();
         let children = laid.iter().map(|laid| laid.id).collect::<Vec<_>>();
         (
             window.request_layout(style, children, cx),
-            Requested {
-                flow,
-                laid,
-                covers,
-            },
+            Requested { flow, laid, covers },
         )
     }
 
@@ -691,11 +696,7 @@ impl Element for PlacedRows {
             .heights
             .borrow_mut()
             .measure(&requested.flow, &readings);
-        let layout = Layout::new(
-            &measured,
-            self.first,
-            requested.covers.clone().zip(hole),
-        );
+        let layout = Layout::new(&measured, self.first, requested.covers.clone().zip(hole));
         // The visible part: what clips the document, inside it.
         let mask = window.content_mask().bounds;
         let view = mask.size.height;
@@ -815,10 +816,12 @@ impl PlacedRows {
                     Slot::Hole => None,
                 })
                 .collect(),
-            hole: placed
-                .slots()
-                .contains(&Slot::Hole)
-                .then(|| (bounds.top() + layout.top(Slot::Hole), layout.height(Slot::Hole))),
+            hole: placed.slots().contains(&Slot::Hole).then(|| {
+                (
+                    bounds.top() + layout.top(Slot::Hole),
+                    layout.height(Slot::Hole),
+                )
+            }),
             fresh,
         };
         LAST_PLACED.with(|last| *last.borrow_mut() = Some(report));
