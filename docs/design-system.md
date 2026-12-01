@@ -1050,7 +1050,11 @@ document is as tall as its rows in every frame. A link or figure in a row that i
 frame; Tab still reaches it (the rows that hold the next and previous Tab stop are built), but two Tab presses in
 one frame can pass over stops between two far rows. What a row keeps for the DM lives in the document's kept
 state (a typed roll, the open figure); a wide table's sideways scroll is the row's own, and goes back to its
-start when the row has been out of the built rows.
+start when the row has been out of the built rows. The cost of a frame is bounded for one document. World,
+Lookup and the Library draw a plain note or an entry as one document for each `##` section, and each keeps its
+own first and last Tab-stop rows built, so a frame's cost grows with the sections that hold links (issue 1003).
+A typed jump to a heading lands on the first heading of that name the page draws (from the part shown on, not
+under the open block), once the rows' heights are known; until then it stays wanted.
 
 | Call | Use |
 | --- | --- |
