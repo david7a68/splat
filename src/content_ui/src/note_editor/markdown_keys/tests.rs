@@ -1052,3 +1052,34 @@ fn cuts_nothing(source: &str, range: &Range<usize>) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// `select_drawn_cuts_no_construct` on fixed notes with every kind of pair (nested emphasis,
+/// links of each form, an image in a link, footnotes, a task list, a table, an HTML block), at
+/// every range: the review's cases.
+#[test]
+fn select_drawn_cuts_no_construct_in_fixed_notes() {
+    let cases = [
+        "Before ***deep [map](url) text*** after",
+        "Before *line breaks\nwith [map][path] here* after\n\n[path]: /dest",
+        "Meet [[Reed Ferry|the ferry]] before noon.",
+        "A [![boat](boat.png)](/boats) and `x ** y` here.",
+        "A [^point] and [map][ferry].\n\n[^point]: words\n\n[ferry]: /path",
+        "# Oak\n\n- [ ] Go\n\n> Cross the river",
+        "| Header |\n|---|\n| ~~map~~ |",
+        "Before\n\n<div>\nwords\n</div>\n\nAfter",
+    ];
+    for words in cases {
+        for start in 0..=words.len() {
+            for end in start..=words.len() {
+                let grown = select_drawn(words, start..end, &[]);
+                assert!(grown.start <= start && end <= grown.end);
+                assert_eq!(select_drawn(words, grown.clone(), &[]), grown);
+                assert_eq!(
+                    cuts_nothing(words, &grown),
+                    Ok(()),
+                    "{words:?} {start}..{end}"
+                );
+            }
+        }
+    }
+}

@@ -2227,12 +2227,7 @@ fn notes_panel_beside_another_page() {
         .1;
     use crate::gui::harness::MouseInput::{Down, Move, Up};
     let press = gpui::point(words.left() + gpui::px(4.0), words.center().y);
-    let anchor = shell
-        .update({
-            let panel = panel.clone();
-            move |_, _, cx| panel.byte_at_point(press, cx)
-        })
-        .expect("an answer");
+    let anchor = crate::gui::kit::note_editor::tests::stop_under(&mut shell, &panel, press);
     let none = gpui::Modifiers::default();
     shell.mouse(Down, press, none);
     let above = gpui::point(press.x, column.top() - gpui::px(20.0));

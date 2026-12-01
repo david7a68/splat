@@ -860,6 +860,8 @@ fn tint(
     let mut boxes = Vec::new();
     let meets = |bytes: &SourceRange| bytes.start < range.end && range.start < bytes.end;
     let holds = |at: SourceByte| range.start <= at && at < range.end;
+    #[cfg(test)]
+    crate::gui::kit::note_editor::TINT_VISITS.with(|visits| visits.set(visits.get() + hits.len()));
     for hit in hits.iter().filter(|hit| meets(&hit.range)) {
         match &hit.kind {
             HitKind::Words(layout, text, map) => {

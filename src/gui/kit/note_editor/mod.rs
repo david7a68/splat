@@ -492,12 +492,16 @@ impl RenderOnce for NoteEditor {
         if self.fill {
             frame = frame.h_full();
         }
-        // A key ends the record a second press acts on.
-        let keyed = state.clone();
-        frame = frame.capture_key_down(move |_, window, cx| {
-            keyed.update(cx, |state, cx| {
-                state.input(moves::Input::KeyDown, window, cx)
-            });
+        // A left press in the frame beside the document (its padding left or right of the rows),
+        // which no block takes: a press at that point, which is the start or the end of the row
+        // beside it (`moves::byte_at`), as a text area takes a press in its own padding.
+        let beside = state.clone();
+        frame = frame.on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+            if beside.read(cx).beside(event.position) {
+                beside.update(cx, |state, cx| {
+                    state.input(moves::Input::Press(moves::Press::At, event), window, cx)
+                });
+            }
         });
         frame = moves::keys(frame, &state);
         let frame = target(frame, name);
@@ -604,4 +608,11 @@ thread_local! {
     /// hold's, for the tests of the tint's rules.
     pub(crate) static SHOWN_SELECTION: std::cell::RefCell<Option<Range<usize>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many hits the Reader's tint visited (`source::tint`): one per hit of the rows built,
+    /// on each paint that tints.
+    pub(crate) static TINT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

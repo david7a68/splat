@@ -1085,7 +1085,7 @@ still loading counts as complete: when the image comes, the heading moves down b
 | `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
 | `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window). It works alone; a hole wholly above the start draws nothing |
 | `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point and the drawn rows (`DrawnRow`) can be asked outside a mouse event (the note editor's Up and Down) |
-| `.selection(Some(range))` | Shows the source range selected on the drawn rows, in `selection` behind the words: each drawn character whose source is in it (hidden markup has none, so an end inside it starts or stops the tint at the next drawn character); a one-space cell at the end of a drawn line whose line break is in it, and on a blank line, as the text area shows a selected line break; a list item's mark when it holds the line's start; a figure, a managed block, a rule and a table row whole when it holds any of their bytes (a table by whole rows, not cells). A quote's bar is never tinted. The hole shows its own selection. Only the rows built for the view are tinted (`source::tint`): a frame with no range does nothing more, one with a range costs the rows built |
+| `.selection(Some(range))` | Shows the source range selected on the drawn rows, in `selection` behind the words: each drawn character whose source is in it (hidden markup has none, so an end inside it starts or stops the tint at the next drawn character); a one-space cell at the end of a drawn line whose line break is in it, and on a blank line, as the text area shows a selected line break; a list item's mark when it holds the line's start; a figure, a managed block, a rule and a table row whole when it holds any of their bytes (a table by whole rows, not cells). A quote's bar is never tinted. The hole shows its own selection. Only the rows built for the view are tinted (`source::tint`): a frame with no range does nothing more, one with a range costs the rows built. A limit: a table is one row of the document and is built whole, so a paint whose range touches a table of 2,000 rows visits 2,000 of them |
 
 **Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
 run's side panel and campaign entries:
@@ -3030,13 +3030,22 @@ moves the blocks below it.
   from the press to the release (the hold). The note's frame keeps its words in place when it takes the
   keyboard (a press on a note at rest gives it): its edge's extra width at focus is room it keeps without
   it (`field::steady_frame`). A press changes nothing in the note; its release, as a click,
-  puts the caret at the character under the pointer and opens its block. A second press at the same place
-  selects the word, a third its line, of the first press's character, also when the second press comes
-  before the next frame; a word's end (the stop between its last letter and a blank after it) belongs to
-  the word, in the open and the drawn text alike. A second or third press counts only while the frame
+  puts the caret at the character under the pointer and opens its block. **A gesture that starts and ends
+  inside the open block gives what the text area gives for it** (a click, a double or triple press,
+  Shift+press, a drag, a drag left or right of a row, a double or triple press held and dragged): the
+  editor owns the gesture and follows the text area's own rules. A second press at the same place selects
+  the word, a third its line, of the first press's character, also when the second press comes before the
+  next frame, by the text area's word rule on the source, in the open and the drawn text alike: letters,
+  digits and `_` make a word, a run of blanks is one, and any other character is one alone, so a double
+  press at a word's end selects the blank after it and one in `12.50` selects `12`. A drag after a double
+  press keeps that word whole and moves by character; after a triple press it moves from the line's start.
+  On a row of the open block, a point past the last character's left edge is the row's end: right of a
+  soft-wrapped row that is the next row's first byte. A second or third press counts only while the frame
   puts the words where the first press read them: after a scroll (also one while the button was held), a
   load or an edit it is a first press where the pointer is. Shift+press extends the selection to the
-  pressed character. A press below the last block puts the caret at the end. A press or a release does not
+  pressed character. A press that waited for a paint (it came before the frame showed the last click)
+  keeps the place of its release: a later move with the button up is a hover. A press below the last
+  block puts the caret at the end. A press or a release does not
   scroll the column: the caret is where the pointer is. A control in a drawn block (a link, a task box, a
   figure, a Roll button) acts at its release, as a click: only when the release is on it, within 3 px of
   the press, in the same preparation of the words it was pressed in, and only by the left button's
@@ -3064,8 +3073,10 @@ moves the blocks below it.
   an image, emphasis, strong, strikethrough, a code span), an HTML block, a comment or a managed block
   whole, and a table's rows whole at its ends; list and heading marks are no pairs. Then, in one move, it
   is the selection and the blocks it touches open; the column scrolls only when the head's line is out of
-  view. A key during the hold ends it the same way first, so the key (Copy, a letter, Escape) acts on the
-  whole range. A press, its moves and its release quicker than a frame select as a slow drag to the same
+  view. Any keystroke in the window during a press or a hold ends it the same way first, before the key
+  acts (also a key bound to another action, as Ctrl+J, and also while the editor is hidden), so a key of
+  the open note (Copy, a letter, Escape) acts on the whole range. So does the keyboard leaving the editor,
+  from its text area or, in a note at rest, from its frame; then the keyboard stays where it went. A press, its moves and its release quicker than a frame select as a slow drag to the same
   point does. A press that moves no more than 3 px is a press. The selection after the release is one Shift
   and the arrows make (copy, replace in one Undo step, collapse). A load of the file, or an edit by the
   keyboard or the app, ends a hold where it is. A frame with the pointer and the column at rest works out
