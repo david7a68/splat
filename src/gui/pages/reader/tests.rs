@@ -1167,6 +1167,9 @@ fn a_typed_jump_scrolls_to_its_heading() {
 fn tab_reaches_links_far_from_the_view() {
     use gpui::{InteractiveElement, StatefulInteractiveElement};
     let mut shell = Shell::new("markdown-far-tab", Seed::Empty);
+    // A new link index prepares the document again, and its links have no targets for a frame:
+    // wait for it, so a Tab press meets drawn links.
+    with_index(&mut shell);
     // A link every 60 lines, each more than a view (and a band of views) from the next.
     let long: String = (0..240)
         .map(|n| {
