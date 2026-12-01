@@ -170,7 +170,7 @@ pub(crate) struct Jump {
     /// its top the first time and where the DM left it after that, whatever other notes did.
     scrolls: Vec<(Uuid, gpui::ScrollHandle)>,
     /// This reader's heading request, kept until its note's first complete frame ends it, or the
-    /// reader shows another note (`HeadingAsk::shown`).
+    /// reader no longer shows that note (`pages::end_heading_asks`).
     pub(crate) asked: Option<HeadingAsk>,
     /// The fields of the reader that own Escape while they have the keyboard (the Log field,
     /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
@@ -324,7 +324,6 @@ pub(crate) fn render_reader(
     if heading.is_some() {
         jump.asked = HeadingAsk::ask(&ctx, id, heading);
     }
-    HeadingAsk::shown(&mut jump.asked, &ctx, Some(id));
     let scroll = jump.scroll(id);
     let log_focused = jump.focused(&[Field::Log], window, cx);
     let form_focused = jump.focused(&[Field::Status], window, cx);

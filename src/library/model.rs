@@ -1508,6 +1508,15 @@ impl Library {
         self.loaded.as_ref()?.notes.get(self.selected?)
     }
 
+    /// The entry the reader shows: the open note's entry, none while a form or Edit Markdown
+    /// is in the reader's place.
+    pub fn reading(&self) -> Option<uuid::Uuid> {
+        if self.form || self.new_form || self.source {
+            return None;
+        }
+        self.open_note()?.entry.as_ref().map(|entry| entry.id)
+    }
+
     /// The open entry's file, whole (its owner's folder and its path), or its path for a
     /// built-in entry: as a test names the entry it expects open.
     pub fn open_file(&self) -> Option<std::path::PathBuf> {

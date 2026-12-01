@@ -2668,6 +2668,7 @@ fn library_navigation() {
     a_heading_added_on_disk_does_not_jump();
     a_second_copy_with_the_heading_does_not_jump();
     a_link_to_a_missing_heading_ends_at_once();
+    a_request_for_an_unpainted_entry_ends_with_a_form();
 }
 
 /// Scenario `share-to-package`, step 01: a campaign rule that needs a campaign note, copied to
@@ -3954,6 +3955,62 @@ fn a_second_copy_with_the_heading_does_not_jump() {
     assert!(
         end > px(-500.),
         "selecting a second file with the same id must not scroll to the first file's missing heading"
+    );
+}
+
+/// A rule that holds only its title paints no Reader, so a link's request for its heading lives
+/// until the page ends it. The page ends it when the New entry form takes the reader's place,
+/// though the form draws no Reader either. A sync then adds the heading, and the DM opens the
+/// rule from its list row: it opens at its top.
+fn a_request_for_an_unpainted_entry_ends_with_a_form() {
+    let mut shell = Shell::new("library-navigation", Seed::Campaign);
+    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
+    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
+    let full = std::fs::read_to_string(&path).unwrap();
+    let id = splat::content::Entry::parse("Rules/Ash Exposure.md", &full)
+        .unwrap()
+        .id;
+    let head = &full[..full.find("# Ash Exposure").unwrap()];
+    std::fs::write(&path, format!("{head}# Ash Exposure\n")).unwrap();
+    let source = std::fs::read_to_string(&spell).unwrap();
+    std::fs::write(&spell, format!("{source}\n\n[[{id}#Beacon|Find beacon]]\n")).unwrap();
+    library(&mut shell);
+    scope(&mut shell, "Ashen Marches");
+    open_row(&mut shell, "Ashfall · ");
+    let at = crate::gui::kit::probe::find_all("Find beacon")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .unwrap();
+    shell.click_at(at.center());
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    let scroll = shell.read(|root| root.pages.library.reader_scroll.clone());
+    assert_eq!(
+        (
+            scroll.offset().y,
+            shell.read(|root| crate::markdown_view::wanted(&root.ctx))
+        ),
+        (px(0.), Some((id, "Beacon".to_owned()))),
+        "the rule opens at its top, and no Reader of it ends the request"
+    );
+    // The New entry form in the reader's place, which draws no Reader.
+    shell.click("New entry");
+    assert!(shell.read(|root| root.app.library.forms().1));
+    shell.click("id:library-new-cancel");
+    let filler = "Out on the road.\n\n".repeat(70);
+    std::fs::write(
+        &path,
+        format!("{full}\n\n{filler}### Beacon\n\nThe gate opened.\n\n{filler}"),
+    )
+    .unwrap();
+    reload(&mut shell);
+    // The rule from its list row: no link asks for a heading.
+    open_row(&mut shell, "Ash Exposure · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    let beacon = shell.texts().iter().any(|(words, _)| words == "Beacon");
+    assert_eq!(
+        (scroll.offset().y, beacon),
+        (px(0.), false),
+        "the request ended with the form, so the rule opens at its top"
     );
 }
 

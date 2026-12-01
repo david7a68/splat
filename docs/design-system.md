@@ -1057,8 +1057,11 @@ the note's documents draw (from the part shown on, not under the open block). A 
 frame in which its rows' heights are complete. The request lives until the note's first complete frame: the
 first frame in which every document of the note that was painted had complete heights. It ends with that
 frame, landed or not, so a later change (a sync that adds the heading, a section opened later, a caret moved off
-the heading) moves nothing. The host ends it sooner when the DM goes to another note, and another jump replaces
-it. A request for a note that no document paints lives until its host ends it. The request is the note's, not
+the heading) moves nothing. The host ends it sooner when its reader no longer shows the note: another note,
+another view in the reader's place (a found note, a session's text, a repair, a form), another page or a closed
+panel. Each frame, before anything draws, World, Lookup and the Library say from their state what their reader
+shows (`pages::end_heading_asks`), so no view can skip it. Another jump replaces it. A request for a note that
+no document paints lives until its host ends it. The request is the note's, not
 a pane's: when two panes show the note, the one painted first lands it (issue 1004). A figure whose image is
 still loading counts as complete: when the image comes, the heading moves down by the image's height.
 

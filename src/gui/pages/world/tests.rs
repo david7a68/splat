@@ -1308,6 +1308,8 @@ fn world_entry_rolls_and_links_to_a_heading() {
     a_link_reaches_the_heading_drawn_beside_the_caret();
     a_first_open_of_an_editable_note_reaches_its_heading();
     a_missing_heading_ends_with_the_complete_frame();
+    a_request_for_an_unpainted_note_ends_with_another_view("World");
+    a_request_for_an_unpainted_note_ends_with_another_view("Lookup");
     two_panes_of_one_note();
     a_heading_in_a_closed_section_does_not_jump();
     links_to_missing_headings_end_at_once();
@@ -2844,6 +2846,133 @@ fn a_missing_heading_ends_with_the_complete_frame() {
         y,
         px(0.),
         "opening a note by name after sync must start Lookup at its top"
+    );
+}
+
+/// A note that holds only its title paints no Reader, so a link's request for its heading lives
+/// until the host ends it. The host ends it when it shows a view that is not that note's reader,
+/// though that view draws no Reader either: in World the repair editor of another file, in
+/// Lookup a session's text. A sync then adds the heading, and the DM selects the note by name:
+/// it opens at its top.
+fn a_request_for_an_unpainted_note_ends_with_another_view(host: &str) {
+    let mut shell = world("world-entry-links", default_size());
+    let dir = root(&mut shell);
+    let file = dir.join("Hollow ledger.md");
+    std::fs::write(&file, "# Hollow ledger\n\n").unwrap();
+    let from = flat_entry(
+        &mut shell,
+        "NPCs/Guide.md",
+        "Guide",
+        "splat_type: npc",
+        "A route.\n\n[[Hollow ledger#Beacon|Find beacon]]\n",
+    );
+    if host == "World" {
+        // A file that does not parse, for the repair editor.
+        let broken = splat::character::stable_id("NPCs/Broken.md");
+        std::fs::write(
+            dir.join("NPCs/Broken.md"),
+            format!(
+                "---\nsplat_id: {broken}\nsplat_kind: world\nsplat_name: [Broken\n---\n\n# Broken\n"
+            ),
+        )
+        .unwrap();
+    }
+    reload(&mut shell, Some(from));
+    let ledger = note_id(&mut shell, "Hollow ledger");
+    if host == "Lookup" {
+        shell.click("Session");
+        shell.click("New session");
+        shell.type_text("Amethyst chronicles");
+        shell.click("Create session");
+        shell.update(|root, _, cx| {
+            root.app
+                .sessions
+                .gv_note_set("An amethyst watchtower marked the pass.");
+            root.app.sessions.flush();
+            cx.notify();
+        });
+        shell.click("Timeline");
+        shell.click("Lookup");
+        shell.update(|root, _, cx| {
+            root.app.lookup.open_id(from);
+            cx.notify();
+        });
+    } else {
+        shell.update(|root, _, _| root.app.world_page.press_note(from));
+    }
+    let link = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == "Find beacon")
+        .unwrap()
+        .1;
+    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    let scroll = shell.update(|root, _, _| {
+        if host == "Lookup" {
+            root.pages.lookup.jump.scroll(ledger)
+        } else {
+            root.pages.world.jump.scroll(ledger)
+        }
+    });
+    let shows = |shell: &mut Shell| {
+        if host == "Lookup" {
+            lookup_shows(shell) == Some("Hollow ledger".to_owned())
+        } else {
+            shell.read(|root| root.app.world_page.selected()) == Some(ledger)
+        }
+    };
+    assert!(shows(&mut shell), "{host} shows the ledger");
+    assert_eq!(
+        (
+            scroll.offset().y,
+            shell.read(|root| crate::markdown_view::wanted(&root.ctx))
+        ),
+        (px(0.), Some((ledger, "Beacon".to_owned()))),
+        "{host}: the ledger opens at its top, and no Reader of it ends the request"
+    );
+    // Another view, which draws no Reader.
+    if host == "Lookup" {
+        shell.update(|root, _, cx| {
+            root.app.lookup.set_query("amethyst watchtower");
+            cx.notify();
+        });
+        assert!(shell.read(|root| matches!(
+            root.app.lookup.showing(),
+            crate::lookup::panel_view::Showing::Written(_)
+        )));
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words.contains("watchtower marked the pass"))
+        );
+    } else {
+        shell.click("1 note cannot be read");
+        assert!(shell.read(|root| root.app.world_page.repair_open("NPCs/Broken.md")));
+    }
+    let filler = "On the road.\n\n".repeat(75);
+    std::fs::write(
+        &file,
+        format!("# Hollow ledger\n\n{filler}### Beacon\n\n{filler}"),
+    )
+    .unwrap();
+    reload(&mut shell, Some(ledger));
+    // The ledger by its name alone: no link asks for a heading.
+    if host == "Lookup" {
+        shell.update(|root, _, cx| {
+            root.app.lookup.set_query("Hollow ledger");
+            cx.notify();
+        });
+    } else {
+        shell.update(|root, _, _| root.app.world_page.press_note(ledger));
+    }
+    shell.settle();
+    assert!(shows(&mut shell), "{host} shows the ledger again");
+    let beacon = shell.texts().iter().any(|(words, _)| words == "Beacon");
+    assert_eq!(
+        (scroll.offset().y, beacon),
+        (px(0.), false),
+        "{host}: the request ended with the other view, so the ledger opens at its top"
     );
 }
 
