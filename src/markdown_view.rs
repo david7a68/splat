@@ -100,7 +100,9 @@ impl Frame {
 /// complete heights. In that frame a reader (or a section's heading mark) of the note that draws
 /// the heading lands it (`wanted_heading`); if none does, it ends with the frame. A frame in
 /// which a reader of the note was not complete, or no reader of it was painted, keeps it. The
-/// host that asked also ends it when the DM goes to another note (`HeadingAsk::shown`).
+/// host that asked also ends it when its reader no longer shows the note: another note, another
+/// view in the reader's place, another page or a closed panel (`HeadingAsk::shown`, which the
+/// GUI calls once a frame with what each host shows).
 pub fn want_heading(ctx: &StateContext, request: Option<(uuid::Uuid, String)>) {
     ctx.put(
         WANTED_HEADING,
@@ -194,9 +196,10 @@ impl HeadingAsk {
         heading.map(|heading| Self { note, heading })
     }
 
-    /// The host shows the note `shown` (or none): the request ends when it is another note. A
-    /// request a reader landed, one that ended with its note's complete frame, and one another
-    /// request replaced are no longer this host's.
+    /// The host's reader shows the note `shown` (none: the host shows something else, or
+    /// nothing): the request ends when it is another note. A request a reader landed, one that
+    /// ended with its note's complete frame, and one another request replaced are no longer this
+    /// host's.
     pub fn shown(this: &mut Option<Self>, ctx: &StateContext, shown: Option<uuid::Uuid>) {
         let Some(ask) = this else {
             return;

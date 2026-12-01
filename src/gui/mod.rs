@@ -353,6 +353,9 @@ impl SplatRoot {
         app.route_rolls(ctx);
         app.route(ctx);
         app.follow_page_change();
+        // After the routing above, which can change what a reader shows.
+        pages::end_heading_asks(self);
+        let Self { app, ctx, .. } = self;
         if app.close_after_apply && app.campaign_content.applying() {
             ctx.request_repaint();
         }

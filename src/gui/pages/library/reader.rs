@@ -527,12 +527,6 @@ fn read_body(
             cx.notify();
         },
     );
-    // The reader's heading request ends when this is not its entry.
-    HeadingAsk::shown(
-        &mut root.pages.library.asked,
-        &root.ctx,
-        view.entry.as_ref().map(|entry| entry.id),
-    );
     let follow = follow_note(index, view, cx);
     let reader = EntryView::new(
         ElementId::Name(format!("library-body-{}", view.note).into()),
