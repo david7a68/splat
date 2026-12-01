@@ -3033,16 +3033,22 @@ moves the blocks below it.
   puts the caret at the character under the pointer and opens its block. **A gesture that starts and ends
   inside the open block gives what the text area gives for it** (a click, a double or triple press,
   Shift+press, a drag, a drag left or right of a row, a double or triple press held and dragged): the
-  editor owns the gesture and follows the text area's own rules. A second press at the same place selects
-  the word, a third its line, of the first press's character, also when the second press comes before the
-  next frame, by the text area's word rule on the source, in the open and the drawn text alike: letters,
-  digits and `_` make a word, a run of blanks is one, and any other character is one alone, so a double
-  press at a word's end selects the blank after it and one in `12.50` selects `12`. A drag after a double
+  editor owns the gesture and follows the text area's own rules. A second press selects the word, a third its
+  line: whether a press is a second or a third is the platform's click count, as for the text area (on
+  Linux, within 5 px and 400 ms of the last press). In the open block it is the word at the second press's
+  own character; after a press on drawn text it is the first press's character (the click opened the
+  block and moved the words), also when the second press comes before the next frame. The word and the
+  line are read by the text area's rules in the text of the press's own block: the open block's, as its
+  text area holds it, or a drawn block's own source, never across a block's edge, so a double press right
+  of a paragraph's end leaves the caret there and takes no blank line. Letters, digits and `_` make a
+  word, a run of blanks is one, and any other character is one alone, so a double press at a word's end
+  selects the blank after it and one in `12.50` selects `12`. A drag after a double
   press keeps that word whole and moves by character; after a triple press it moves from the line's start.
   On a row of the open block, a point past the last character's left edge is the row's end: right of a
   soft-wrapped row that is the next row's first byte. A second or third press counts only while the frame
   puts the words where the first press read them: after a scroll (also one while the button was held), a
-  load or an edit it is a first press where the pointer is. Shift+press extends the selection to the
+  load, an edit, a key or the keyboard leaving the note it is a first press where the pointer is. A first
+  press that moved while held (a drag of a few characters, or none) still counts as the first click. Shift+press extends the selection to the
   pressed character. A press that waited for a paint (it came before the frame showed the last click)
   keeps the place of its release: a later move with the button up is a hover. A press below the last
   block puts the caret at the end. A press or a release does not
@@ -3077,7 +3083,7 @@ moves the blocks below it.
   acts (also a key bound to another action, as Ctrl+J, and also while the editor is hidden), so a key of
   the open note (Copy, a letter, Escape) acts on the whole range. So does the keyboard leaving the editor,
   from its text area or, in a note at rest, from its frame; then the keyboard stays where it went. A press, its moves and its release quicker than a frame select as a slow drag to the same
-  point does. A press that moves no more than 3 px is a press. The selection after the release is one Shift
+  point does. On drawn text, a press that moves no more than 3 px is a press. The selection after the release is one Shift
   and the arrows make (copy, replace in one Undo step, collapse). A load of the file, or an edit by the
   keyboard or the app, ends a hold where it is. A frame with the pointer and the column at rest works out
   nothing.

@@ -85,6 +85,16 @@ pub struct EditAnswer {
     pub now: Snapshot,
 }
 
+/// A press the editor took in the open block is its own: the default is prevented, so the text
+/// area's own press (and so its own drag) and the elements under it leave it alone, and the
+/// window's own text selection (the root's layer) does not start at it, as the text area's
+/// press kept it from starting. Every handler that takes such a press calls this.
+fn claim_press(window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    gpui_component::GlobalState::init(cx);
+    gpui_component::GlobalState::suppress_text_selection(cx);
+}
+
 /// The room gpui-base's text area keeps at the right of its text: it wraps at its text bounds less
 /// this (`RIGHT_MARGIN` in its `element.rs`, private). The open block's text area is that much
 /// wider, so it wraps at the Reader's width (`wrap_sweep` proves it).
@@ -334,15 +344,11 @@ impl RenderOnce for NoteEditor {
                     field::link_press(&linked, Some(&link_whole), event, window, cx).is_some();
                 // Taken: the default is prevented, which the text area's own press (and so its
                 // own drag) and the focus transfer of the elements under it respect; Ctrl+click
-                // on a link in the source still sees the press (`follow_links_in`). The text
-                // area's press kept the window's own text selection (the root's layer) from
-                // starting at it; the press is the editor's now, so the editor does that.
+                // on a link in the source still sees the press (`follow_links_in`).
                 if again.update(cx, |state, cx| {
                     state.input(moves::Input::PressInArea(event, link), window, cx)
                 }) {
-                    window.prevent_default();
-                    gpui_component::GlobalState::init(cx);
-                    gpui_component::GlobalState::suppress_text_selection(cx);
+                    claim_press(window, cx);
                 }
             });
             field::follow_links_in(area, &input, &press, self.links.clone(), Some(whole))
@@ -506,11 +512,13 @@ impl RenderOnce for NoteEditor {
         // rows. Around it (the frame's padding, the bar's lane) a press is the host's.
         let clipped = state.clone();
         frame = frame.on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-            if !window.default_prevented() && clipped.read(cx).in_open_area(event.position, cx) {
-                clipped.update(cx, |state, cx| {
+            if !window.default_prevented()
+                && clipped.read(cx).in_open_area(event.position, cx)
+                && clipped.update(cx, |state, cx| {
                     state.input(moves::Input::PressInArea(event, false), window, cx)
-                });
-                window.prevent_default();
+                })
+            {
+                claim_press(window, cx);
             }
         });
         frame = moves::keys(frame, &state);

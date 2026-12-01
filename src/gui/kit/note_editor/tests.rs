@@ -4890,6 +4890,10 @@ fn walk_burst(
 struct Gestured {
     bytes: (usize, usize),
     nudge: (f32, f32),
+    /// How far the pointer moves while the first press is held, and between the presses.
+    tremor: (f32, f32),
+    /// The open block's bytes in the note.
+    block: Range<usize>,
     selected: (Range<usize>, bool),
     /// The plain editor's pass gave another selection: what differed.
     fault: Option<String>,
@@ -4918,13 +4922,39 @@ fn walk_gesture(
         let note = note.clone();
         move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range()))
     });
-    let (bytes, nudge) = match which {
+    let (bytes, nudge, tremor) = match which {
         Which::Note => {
             let seat = seat.clone().ok_or("no block is open")?;
             let words = pair.state(shell, which).0;
+            // The block's edges and each row's last character and end: where a word or a line
+            // can reach past the block, or a row's end decides.
+            let edges = {
+                let (note, text) = (note.clone(), words[seat.clone()].to_owned());
+                let start = seat.start;
+                shell.update(move |_, _, cx| {
+                    let input = note.input(cx);
+                    let input = input.read(cx);
+                    let mut edges = vec![start, start + text.len()];
+                    let mut last = None;
+                    for at in (0..=text.len()).filter(|at| text.is_char_boundary(*at)) {
+                        let top = input.range_to_bounds(&(at..at)).map(|caret| caret.top());
+                        if top != last && at > 0 {
+                            let before =
+                                splat_content_ui::note_editor::floor_boundary(&text, at - 1);
+                            edges.extend([start + before, start + at]);
+                        }
+                        last = top;
+                    }
+                    edges
+                })
+            };
             let mut rng = Seeded(pick | 1);
             let mut byte = || {
-                let at = seat.start + (rng.next() % (seat.len() as u64 + 1)) as usize;
+                let at = if rng.next().is_multiple_of(3) {
+                    rng.pick(&edges)
+                } else {
+                    seat.start + (rng.next() % (seat.len() as u64 + 1)) as usize
+                };
                 splat_content_ui::note_editor::floor_boundary(&words, at)
             };
             let bytes = (byte(), byte());
@@ -4935,17 +4965,24 @@ fn walk_gesture(
             // a twentieth of a pixel right; `the_limits_of_the_open_block_hit_test`).
             let ways = [0.0, 0.1, 0.3, 0.49, 0.7, 0.9];
             let nudge = (rng.pick(&ways), rng.pick(&ways));
-            (bytes, nudge)
+            // A hand's tremor: while the first press is held, and between the presses, inside
+            // the platform's double-click allowance (gpui-pre-linux `DOUBLE_CLICK_DISTANCE`,
+            // 5 px). Each editor gets the same.
+            let tremor = (
+                rng.pick(&[0.0, 0.0, 0.5, 1.0, 2.0]),
+                rng.pick(&[0.0, 0.0, 1.0, 3.0, 4.0, 5.0]),
+            );
+            (bytes, nudge, tremor)
         }
         Which::Plain => {
             let Some(Some(chosen)) = kept.get(n) else {
                 return Err("the note's gesture was not kept".to_owned());
             };
-            (chosen.bytes, chosen.nudge)
+            (chosen.bytes, chosen.nudge, chosen.tremor)
         }
     };
     let start = match which {
-        Which::Note => seat.ok_or("no block is open")?.start,
+        Which::Note => seat.clone().ok_or("no block is open")?.start,
         Which::Plain => 0,
     };
     // Each place from this editor's own text area: a byte's caret place, moved right by the
@@ -4986,7 +5023,11 @@ fn walk_gesture(
         let inside = |at: gpui::Point<gpui::Pixels>| {
             at.x >= px(0.0) && at.y >= px(0.0) && at.x < viewport.width && at.y < viewport.height
         };
-        if !inside(a) || !inside(b) || !inside(gpui::point(frame.right() + px(24.0), b.y)) {
+        if !inside(a)
+            || !inside(b)
+            || !inside(gpui::point(frame.left() - px(24.0), b.y))
+            || !inside(gpui::point(frame.right() + px(24.0), b.y))
+        {
             return None;
         }
         Some((
@@ -5026,14 +5067,53 @@ fn walk_gesture(
             modifiers: Default::default(),
         })
     };
+    // A double or triple press trembles (`tremor`): the first press moves while held, and the
+    // later presses come where the pointer went between.
+    let (shake, between) = match gesture {
+        Gesture::Double | Gesture::Triple | Gesture::DoubleDrag | Gesture::TripleDrag => tremor,
+        Gesture::Click
+        | Gesture::ShiftClick
+        | Gesture::Drag
+        | Gesture::DragLeft
+        | Gesture::DragRight => (0.0, 0.0),
+    };
+    let shaken = gpui::point(a.x + px(shake), a.y);
+    let again = gpui::point(a.x + px(between), a.y);
+    let hover = |at| {
+        PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Default::default(),
+        })
+    };
     let clicks = |count: usize| {
-        (1..=count)
-            .flat_map(|n| [down(a, n, false), up(a, n)])
-            .collect::<Vec<_>>()
+        let mut parts = Vec::new();
+        for n in 1..=count {
+            if n == 1 {
+                parts.push(down(a, 1, false));
+                if shake != 0.0 {
+                    parts.push(moved(shaken));
+                }
+                parts.push(up(shaken, 1));
+                if count > 1 {
+                    parts.push(hover(again));
+                }
+            } else {
+                parts.extend([down(again, n, false), up(again, n)]);
+            }
+        }
+        parts
     };
     let held = |count: usize, to: &[gpui::Point<gpui::Pixels>]| {
         let mut parts = clicks(count - 1);
-        parts.push(down(a, count, false));
+        if count == 1 {
+            parts.push(down(a, 1, false));
+        } else {
+            if count == 2 {
+                parts.push(hover(again));
+            }
+            parts.push(down(again, count, false));
+        }
         parts.extend(to.iter().map(|at| moved(*at)));
         parts.push(up(*to.last().expect("a place"), count));
         parts
@@ -5059,6 +5139,8 @@ fn walk_gesture(
             kept[n] = Some(Gestured {
                 bytes,
                 nudge,
+                tremor,
+                block: seat.clone().ok_or("no block is open")?,
                 selected: (selection, reversed),
                 fault: None,
                 places: format!("{a:?}, {b:?}, {left:?}, {right:?}"),
@@ -5066,6 +5148,22 @@ fn walk_gesture(
         }
         Which::Plain => {
             let kept = kept[n].as_mut().expect("kept above");
+            // The plain editor holds the whole note; the open block's text area holds the
+            // block's text alone. The library's word and line rules never join across a line
+            // break, and a block ends at one, so the plain editor's selection clipped to the
+            // block is the text area's in the block's text: at a block's end a double press
+            // takes no line break. The plain editor then holds that selection.
+            let block = kept.block.clone();
+            let clip = |at: usize| at.clamp(block.start, block.end);
+            let clipped = clip(selection.start)..clip(selection.end);
+            let (selection, reversed) = if clipped == selection {
+                (selection, reversed)
+            } else {
+                let reversed = reversed && !clipped.is_empty();
+                let (plain, range) = (pair.plain.clone(), clipped.clone());
+                shell.update(move |_, _, cx| plain.select_with_direction(range, reversed, cx));
+                (clipped, reversed)
+            };
             if kept.selected != (selection.clone(), reversed) {
                 // The words around the two bytes, as the plain editor holds them now.
                 let around = |at: usize| {
@@ -5079,7 +5177,7 @@ fn walk_gesture(
                     format!("{:?}|{:?}", &now[from..at], &now[at..to])
                 };
                 kept.fault = Some(format!(
-                    "{gesture:?} from byte {} ({}) to byte {} ({}) (nudged {nudge:?}): the note editor selected {:?} (pressed at {}), the library text area {:?} (at {a:?}, {b:?}, {left:?}, {right:?})",
+                    "{gesture:?} from byte {} ({}) to byte {} ({}) (nudged {nudge:?}, tremor {tremor:?}): the note editor selected {:?} (pressed at {}), the library text area {:?} (at {a:?}, {b:?}, {left:?}, {right:?})",
                     bytes.0,
                     around(bytes.0),
                     bytes.1,
