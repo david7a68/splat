@@ -7811,7 +7811,8 @@ fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
 /// the release's rule; a letter replaces exactly it. (2) A scroll between two presses, with the
 /// first press's button held or after its release, makes the second press a first press: a caret
 /// at the byte the pointer shows. (3) A second press on a word beside a link acts on that word,
-/// slow, before a paint, and with a hover after; quiet frames after it work out nothing.
+/// slow, before a paint, and with a hover after; quiet frames after it work out nothing. (4) A
+/// key during a hold acts on the whole range (Copy).
 #[test]
 fn the_held_pointer_review_cases() {
     use crate::gui::harness::MouseInput::{Down, Move, Up};
@@ -7996,4 +7997,44 @@ fn the_held_pointer_review_cases() {
         );
         shell.press("ctrl-z");
     }
+    // (4) A key during a hold ends it first, so the key acts on the whole range: Ctrl+C copies
+    // the range's source, not only its part in the open block.
+    let words = "Ash and elm by the gate.\n\nOats from the mill.\n\nThe end.";
+    let pair = show(&mut shell, words);
+    pair.reset(&mut shell, Which::Note, words, 3..3, false);
+    let note = pair.note.clone();
+    let holding = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.holding()))
+    };
+    let from = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let bounds = note.bounds_at(3, cx).expect("the open block");
+            gpui::point(bounds.left(), bounds.center().y)
+        })
+    };
+    let oats = drawn(&mut shell, "Oats from");
+    let to = gpui::point(oats.left() + px(20.0), oats.center().y);
+    let head = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.byte_at_point(to, cx).expect("an answer"))
+    };
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, to, none);
+    assert!(holding(&mut shell), "(4) a hold");
+    shell.press("ctrl-c");
+    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some(&words[3..head]),
+        "(4) Copy during a hold copies the whole range"
+    );
+    assert!(!holding(&mut shell), "(4) the key ended the hold");
+    shell.mouse(Up, to, none);
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        3..head,
+        "(4) the release after it changes nothing more"
+    );
 }

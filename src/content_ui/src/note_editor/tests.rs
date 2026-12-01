@@ -991,8 +991,12 @@ fn a_hold_shows_its_part_in_the_seat() {
     assert_eq!(view.selection, clip, "the hold's part in the seat");
     assert_eq!(doc.model.drawn_selection(), vec![8..five + 2]);
     // The text area shows that part: nothing moved, and the hold goes on.
-    assert_eq!(doc.take("One two.", clip), Taken::Same);
-    assert!(doc.model.holding());
+    assert_eq!(
+        doc.take("One two.", clip),
+        Taken::Same,
+        "the text area shows the hold's part: no move"
+    );
+    assert!(doc.model.holding(), "the hold goes on");
     // Back toward the anchor and past it: the part follows.
     doc.model.hold(NoteByte::new(4), NoteByte::new(1));
     assert_eq!(
