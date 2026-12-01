@@ -9736,7 +9736,7 @@ fn the_limits_of_the_open_block_hit_test() {
             // The next glyph's byte: the last byte whose caret place is the next glyph's.
             let next = (after..words.len())
                 .filter(|at| words.is_char_boundary(*at) && place(*at) == Some(right))
-                .last()
+                .next_back()
                 .unwrap_or(after);
             (gpui::point(left + (right - left) / 2.0, row), [a, next])
         });
