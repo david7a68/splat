@@ -817,8 +817,8 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 
 The GPUI app does not yet meet these rules:
 
-- Reader text cannot be selected or copied by itself yet: the Reader only shows a range its caller
-  selected (`Markdown::selection`), and a table's tint takes whole rows, not cells. A sheet's roll
+- Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
+  (`Markdown::selection`), and a table's tint takes whole rows, not cells. A sheet's roll
   numbers and attack tiles (Party, the Run's linked sheet) are not Tab stops: no reader column there brings
   them into view. A dice link or tile
   has no right-click mode menu (Shift and Ctrl still
@@ -3026,44 +3026,48 @@ moves the blocks below it.
   holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition goes
   on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
-- A press on a drawn word puts the caret at that character and opens its block. A second press at the same
-  place selects the word, a third its line; a word's end (the stop between its last letter and a blank
-  after it) belongs to the word, in the open and the drawn text alike. A second or third press counts only
-  on the frame the first was made on: after a scroll, a load or an edit it is a first press where the
-  pointer is. Shift+press extends the selection to the pressed word. A press
-  below the last block puts the caret at the end. A press does not scroll the column: the caret is where
-  the pointer is. A control in a drawn block (a link, a task box, a figure, a
-  Roll button) acts at its release, as a click: only when the release is on it, within 3 px of the press, in
-  the same preparation of the words it was pressed in, and only by the left button's release. A load in between (even one that a sync makes, or a
-  composition's end), a key, a move past 3 px (a drag), or a press that ends without its release (the
-  window is no longer the active one, or the note loses the keyboard during a drag) lets go of it, and its
-  release does nothing. A press held long is still a click. A
-  task box sets the box to the state it was drawn with flipped (ticked or not, one Undo step), and does
-  nothing when the box is already so. The pointer is the text pointer over the words and the hand over links
-  and task boxes.
+- While the left button is held, no block opens or closes: the rows under the pointer stay where they are
+  from the press to the release (the hold). A press changes nothing in the note; its release, as a click,
+  puts the caret at the character under the pointer and opens its block. A second press at the same place
+  selects the word, a third its line, of the first press's character, also when the second press comes
+  before the next frame; a word's end (the stop between its last letter and a blank after it) belongs to
+  the word, in the open and the drawn text alike. A second or third press counts only while the frame
+  puts the words where the first press read them: after a scroll (also one while the button was held), a
+  load or an edit it is a first press where the pointer is. Shift+press extends the selection to the
+  pressed character. A press below the last block puts the caret at the end. A press or a release does not
+  scroll the column: the caret is where the pointer is. A control in a drawn block (a link, a task box, a
+  figure, a Roll button) acts at its release, as a click: only when the release is on it, within 3 px of
+  the press, in the same preparation of the words it was pressed in, and only by the left button's
+  release. A load in between (even one that a sync makes, or a composition's end), a key, a move past 3 px
+  (a drag), or a press that ends without its release (the window is no longer the active one, or the note
+  loses the keyboard during a drag) lets go of it, and its release does nothing. A press held long is
+  still a click. A task box sets the box to the state it was drawn with flipped (ticked or not, one Undo
+  step), and does nothing when the box is already so. The pointer is the text pointer over the words and
+  the hand over links and task boxes.
 - A drag selects as in any text editor, across blocks: the editor owns every drag, in the drawn blocks and in
   the open source alike (the text area never starts its own). Every press, on words or on a control, takes
   its anchor from one place: the pressed character; with Shift, the selection's anchor; for a second or third
-  press, the first press's character. The head is the character under the pointer in the frame on screen, in
-  any block; every block the selection touches opens as source, and moving back makes the selection smaller
-  and draws a block again. Outside the text, left or right of a row is its start or end, above the first row
-  shown the start of what the editor shows (the Notes panel's window), below the last row the note's end;
-  the drag goes on over the rest of the window. The head is worked out again when the pointer moves, after a
-  paint that shows the column scrolled or the document moved under the pointer (the wheel, a key, the drag's
-  own scroll, a narrower column), after a paint that shows blocks the drag's own selection opened or closed
-  (four times at most at one pointer), and at the release. The head after the release is the character under
-  the pointer on the frame that shows the drag's selection: the release is worked out again after the next
-  paint, and a press that comes before that paint acts after it, on that frame. Held above or below the column, the column scrolls toward the pointer in the editor's own frames,
-  as fast as a text field's own drag; it stops at the column's end, when the pointer comes back, at the
-  release, and when the editor is not drawn, the note loses the keyboard, or the window is no longer the
-  active one. A point is answered only on a frame that shows the note as it is: a move, a release or a
-  press that comes before the next paint (a mouse sends many moves for each frame) waits for that paint, so
-  a press, its moves and its release quicker than a frame select as a slow drag does. A press or a drag owns
-  the selection only while it is the one it set: a key, the app or an edit that sets another ends it, and
-  its release changes nothing; any key ends a press. A press
-  that moves no more than 3 px is a press. The selection after the release is one Shift and the arrows make
-  (copy, replace in one Undo step, collapse). A load of the file, or an edit by the keyboard or the app,
-  ends a drag. A frame with the pointer and the column at rest works out nothing.
+  press, the first press's character. During the hold the head is the character under the pointer in the
+  frame on screen, in any block, and the block that was open stays open: its part of the selection shows
+  in the source, the rest on the drawn rows (Reader text is selected only this way; a table's rows, a
+  figure, a managed block and a rule show whole). Outside the text, left or right of a row is its start or
+  end, above the first row shown the start of what the editor shows (the Notes panel's window), below the
+  last row the note's end; the drag goes on over the rest of the window. The head is read again when the
+  pointer moves and after a paint that shows the column scrolled or the document moved under the pointer
+  (the wheel, the drag's own scroll, a narrower column). Held above or below the column, the column scrolls
+  toward the pointer in the editor's own frames, as fast as a text field's own drag; it stops at the
+  column's end, when the pointer comes back, at the release, and when the editor is not drawn, the note
+  loses the keyboard, or the window is no longer the active one. At the release the head is the character
+  under the pointer on that frame, and the range takes both marks of a pair or neither (a link, a wikilink,
+  an image, emphasis, strong, strikethrough, a code span), an HTML block, a comment or a managed block
+  whole, and a table's rows whole at its ends; list and heading marks are no pairs. Then, in one move, it
+  is the selection and the blocks it touches open; the column scrolls only when the head's line is out of
+  view. A key during the hold ends it the same way first, so the key (Copy, a letter, Escape) acts on the
+  whole range. A press, its moves and its release quicker than a frame select as a slow drag to the same
+  point does. A press that moves no more than 3 px is a press. The selection after the release is one Shift
+  and the arrows make (copy, replace in one Undo step, collapse). A load of the file, or an edit by the
+  keyboard or the app, ends a hold where it is. A frame with the pointer and the column at rest works out
+  nothing.
 - The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
 (at most 75 characters per line).
 Write keeps the same left-aligned READER_MEASURE as Read (at most 75 characters per line), inside a

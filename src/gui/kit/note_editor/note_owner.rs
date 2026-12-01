@@ -4,6 +4,8 @@
 //! - [`Note::dm`]: a move of the DM's (a key, a press, Undo). A composition ends first, its
 //!   letters plain where they are; the text area's words and selection go to the model; the seat
 //!   settles; then the move runs on the model; then the text area shows what the model holds.
+//! - [`Note::hold`]: a drag's move while the left button is held: the selection runs, and the
+//!   seat stays (`Mode::Holding`). No settle, so the hold goes on; the DM's next move ends it.
 //! - [`Note::program`]: a write of the program's (words from the caller, a placed caret). The text
 //!   area's words go to the model first (while the input method has marked text, the words
 //!   around it); then the write runs and wins over the marked text.
@@ -158,10 +160,37 @@ impl Note {
 
     /// The text area changed (an edit, a caret move, its notify): the model takes it. Nothing
     /// while the input method has marked text: the end of the composition comes back here.
+    /// During a hold, a text area that shows the hold's part (its own notify after `sync`) is
+    /// no move, and the hold goes on.
     pub(super) fn take(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
-        if !self.composing(window, cx) {
-            self.dm(window, cx, |_, _, _| ());
+        if self.composing(window, cx) {
+            return;
         }
+        if self.model.holding() {
+            self.take_view(cx);
+            if self.model.holding() {
+                return;
+            }
+        }
+        self.dm(window, cx, |_, _, _| ());
+    }
+
+    /// A drag's move while the left button is held (`NoteModel::hold`): the model takes the
+    /// text area first, then the move runs, with no settle, so a hold goes on and the seat
+    /// stays; then the text area shows the hold's part in the seat. The caller is told at the
+    /// hold's end (`dm`), not here.
+    pub(super) fn hold<R>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<NoteState>,
+        act: impl FnOnce(&mut NoteModel) -> R,
+    ) -> R {
+        not_painting();
+        let before = (self.model.revision(), self.model.selection());
+        self.take_view(cx);
+        let result = act(&mut self.model);
+        self.after(before, window, cx);
+        result
     }
 
     /// A move of the DM's (see the module). The seat settles before the move; a move that
@@ -180,10 +209,13 @@ impl Note {
         }
         let before = (self.model.revision(), self.model.selection());
         self.take_view(cx);
+        // A hold ends here: the DM made its selection with the pointer.
+        let held = self.model.holding();
         self.model.settle();
         let result = act(&mut self.model, window, cx);
-        // The DM's move moved the caret: same words, another selection.
-        let moved = self.model.revision() == before.0 && self.model.selection() != before.1;
+        // The DM's move moved the caret: same words, another selection, or a hold's own.
+        let moved = self.model.revision() == before.0
+            && (held || self.model.selection() != before.1);
         self.after(before, window, cx);
         if moved && let Some(on_move) = self.on_move.clone() {
             on_move(window, cx);

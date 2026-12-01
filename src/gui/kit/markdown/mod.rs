@@ -98,8 +98,8 @@ pub struct Markdown {
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
     hole: Option<Hole>,
-    /// The source bytes shown selected on the drawn rows (`selection`).
-    selection: Option<Range<usize>>,
+    /// The source bytes shown selected on the drawn rows (`selection`), none empty.
+    selection: Vec<Range<usize>>,
     /// Blocks whose source starts before this byte are not drawn (`start`).
     start: usize,
     written: bool,
@@ -291,7 +291,7 @@ impl Markdown {
             on_press_source: None,
             on_task_press: None,
             hole: None,
-            selection: None,
+            selection: Vec::new(),
             start: 0,
             written: false,
             managed: None,
@@ -400,8 +400,17 @@ impl Markdown {
     /// holds any of its bytes (a table by whole rows, not cells). A quote's bar is never tinted.
     /// The hole shows its own; only the rows built for the view are tinted, so a frame costs
     /// O(rows built), and nothing with none.
-    pub fn selection(mut self, range: Option<Range<usize>>) -> Self {
-        self.selection = range.filter(|range| !range.is_empty());
+    pub fn selection(self, range: Option<Range<usize>>) -> Self {
+        self.selections(range)
+    }
+
+    /// Show each of `ranges` selected, by the rule of `selection` (a selection the hole cuts in
+    /// two: the parts on its two sides).
+    pub fn selections(mut self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
+        self.selection = ranges
+            .into_iter()
+            .filter(|range| !range.is_empty())
+            .collect();
         self
     }
 
@@ -677,7 +686,7 @@ impl RenderOnce for Markdown {
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
         let track_source = on_press_source.is_some()
-            || self.selection.is_some()
+            || !self.selection.is_empty()
             || self.on_task_press.is_some()
             || self.hole.is_some()
             || self.written
@@ -755,7 +764,7 @@ impl RenderOnce for Markdown {
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
         // The drawn rows' geometry: for presses, and for a selection to show on them.
-        let presses = (on_press_source.is_some() || self.selection.is_some())
+        let presses = (on_press_source.is_some() || !self.selection.is_empty())
             .then(|| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
@@ -915,10 +924,8 @@ impl RenderOnce for Markdown {
             hole: hole_row,
             key: measure,
             presses: presses.clone(),
-            selection: self
-                .selection
-                .clone()
-                .map(|range| (range, self.source.clone())),
+            selection: (!self.selection.is_empty())
+                .then(|| (self.selection.clone(), self.source.clone())),
             jump,
             tab_rows: placed::TabRows(tab_rows),
             focused,

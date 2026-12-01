@@ -694,6 +694,16 @@ pub struct Stamped<T> {
     revision: Revision,
 }
 
+impl<T> Stamped<T> {
+    /// Another value kept for the same words.
+    pub fn map<U>(self, map: impl FnOnce(T) -> U) -> Stamped<U> {
+        Stamped {
+            value: map(self.value),
+            revision: self.revision,
+        }
+    }
+}
+
 /// The rule that finds where a view's part of the note starts, a byte of the words (the Notes
 /// panel: the note from its `What happened` heading on). The caller's words, given once when the
 /// model is made (`NoteModel::with_part`): the model knows no heading of its own.
@@ -1295,6 +1305,12 @@ impl NoteModel {
         let selection = self.select_drawn(selection.anchor, head);
         self.since = Since::Move;
         self.go(ModeMove::Open(selection));
+    }
+
+    /// The selection a hold from byte `anchor` to byte `head` ends with (`end_hold`), clipped
+    /// (`byte`): its range grown to take both marks of a pair or neither.
+    pub fn drawn_range(&self, anchor: usize, head: usize) -> Selection {
+        self.select_drawn(self.byte(anchor), self.byte(head))
     }
 
     /// The selection from `anchor` to `head` (`head` the caret), its range grown so that it holds

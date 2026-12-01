@@ -68,7 +68,7 @@ mod moves;
 pub(crate) mod tests;
 use moves::NoteState;
 #[cfg(test)]
-pub(crate) use moves::{CAPPED, FRAMES_ASKED, POINTED, SET_VALUES};
+pub(crate) use moves::{FRAMES_ASKED, POINTED, SET_VALUES};
 
 /// The DM's edit, in bytes of the whole note, from the view at revision `base`: the draft's
 /// answer, in the same call (`None`: no draft takes edits).
@@ -279,6 +279,7 @@ impl RenderOnce for NoteEditor {
             focused,
             ty,
             hole: seat,
+            selection,
             words,
             start: window_start,
             rules,
@@ -358,7 +359,7 @@ impl RenderOnce for NoteEditor {
             document(
                 &self.id,
                 (words, window_start),
-                seat,
+                (seat, selection),
                 area,
                 &self.links,
                 (self.document, self.entry.clone(), self.managed),
@@ -479,7 +480,7 @@ impl RenderOnce for NoteEditor {
         let mut frame = if in_page {
             page_frame(focused)
         } else {
-            field::frame(focused, Type::Prose.line())
+            field::steady_frame(focused, Type::Prose.line())
         }
         .key_context("NoteEditor")
         .track_focus(&focus.clone().tab_stop(at_rest))
@@ -536,7 +537,7 @@ fn page_frame(focused: bool) -> Div {
 fn document(
     id: &ElementId,
     (words, start): (SharedString, usize),
-    seat: Option<Range<usize>>,
+    (seat, selection): (Option<Range<usize>>, Vec<Range<usize>>),
     area: Option<AnyElement>,
     links: &Links,
     (from, entry, managed): (
@@ -583,9 +584,13 @@ fn document(
     if let Some(on_note) = links.on_note.clone() {
         reader = reader.on_note(move |note, window, cx| on_note(note, window, cx));
     }
-    // Tests and captures show a selection on the drawn rows (`SHOWN_SELECTION`).
+    // During a hold, the selection's part outside the open block, on the drawn rows (the text
+    // area shows the part in it). Tests may show another range there (`SHOWN_SELECTION`).
     #[cfg(test)]
-    let reader = reader.selection(SHOWN_SELECTION.with(|shown| shown.borrow().clone()));
+    let selection = SHOWN_SELECTION
+        .with(|shown| shown.borrow().clone())
+        .map_or(selection, |shown| vec![shown]);
+    let reader = reader.selections(selection);
     match (seat, area) {
         (Some(seat), Some(area)) => reader.hole(seat, area),
         _ => reader,
@@ -595,8 +600,8 @@ fn document(
 
 #[cfg(test)]
 thread_local! {
-    /// The source bytes the note's Reader shows selected (`Markdown::selection`), for tests and
-    /// captures: nothing in the app passes one yet.
+    /// Source bytes the note's Reader shows selected (`Markdown::selection`) in place of the
+    /// hold's, for the tests of the tint's rules.
     pub(crate) static SHOWN_SELECTION: std::cell::RefCell<Option<Range<usize>>> =
         const { std::cell::RefCell::new(None) };
 }

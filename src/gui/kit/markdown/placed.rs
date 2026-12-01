@@ -578,8 +578,8 @@ pub(super) struct PlacedRows {
     /// The measure key, with the width of the last layout (none before the first).
     pub key: MeasureKey,
     pub presses: Option<Rc<Presses>>,
-    /// The source bytes to show selected, and the source (`Markdown::selection`).
-    pub selection: Option<(Range<usize>, gpui::SharedString)>,
+    /// The source bytes to show selected, and the source (`Markdown::selections`).
+    pub selection: Option<(Vec<Range<usize>>, gpui::SharedString)>,
     pub jump: Option<Jump>,
     /// The drawn rows that hold a Tab stop, and the row whose stop had the keyboard in the last
     /// frame.
@@ -858,9 +858,13 @@ impl Element for PlacedRows {
         cx: &mut App,
     ) {
         // The selection behind the words, from the hits this frame's prepaint recorded.
-        if let (Some(presses), Some((range, source))) = (&self.presses, &self.selection) {
+        if let (Some(presses), Some((ranges, source))) = (&self.presses, &self.selection) {
             let color = crate::gui::theme::colors().selection;
-            for bounds in presses.tint(source, range, &space_width(window)) {
+            let space = space_width(window);
+            for bounds in ranges
+                .iter()
+                .flat_map(|range| presses.tint(source, range, &space))
+            {
                 #[cfg(test)]
                 TINTED.with(|tinted| tinted.borrow_mut().push(bounds));
                 window.paint_quad(gpui::fill(bounds, color));

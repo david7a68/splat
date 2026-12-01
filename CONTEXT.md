@@ -241,6 +241,10 @@ An unticked task line in a world note: a fact the DM has not decided.
 A rule entry with `implementation: splat:house_rules` whose `splat_members` hold trackers and day marks. It counts nothing until
 it is in play.
 
+**Hold**:
+In the note editor, the time the left button is held over a drag. The selection follows the pointer, and no
+block opens or closes until the release (or a key) ends the hold; then the selection's blocks open.
+
 **In play**:
 The campaign's list of active house rule notes (`splat_in_play` in `Campaign.md`), with a switch for each note in
 Campaign → Rules and runs. A note that is not in play keeps its history and raises no notice.

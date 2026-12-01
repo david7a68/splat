@@ -1302,12 +1302,27 @@ fn long_drags(shell: &mut Shell) {
         "the edge scroll brought the next rows: {head} then {later}"
     );
     shell.mouse(Up, far, none);
-    // A right press and release during a drag: the text area's menu opens at the pointer; the
-    // left release after it changes nothing more.
+    // A right press and release during a hold: over the open block, the text area's menu opens
+    // at the pointer and the hold ends there (the DM's move), so the left release after it
+    // changes nothing more. Over a drawn row the frame takes the keyboard, which ends the hold
+    // as a blur does; the keyboard comes back to the open block.
+    let holding = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.model(cx, |model| model.holding()))
+    };
     let (_, held) = hold(shell);
+    let open = {
+        let note = note.clone();
+        let word = shell
+            .update(move |_, _, cx| note.bounds_at(6, cx))
+            .expect("the open block");
+        gpui::point(word.left(), word.center().y)
+    };
+    shell.mouse(Move, open, none);
+    assert!(holding(shell), "a hold");
     shell.pointer_batch(vec![
-        pointer_event(Down, held, none, gpui::MouseButton::Right),
-        pointer_event(Up, held, none, gpui::MouseButton::Right),
+        pointer_event(Down, open, none, gpui::MouseButton::Right),
+        pointer_event(Up, open, none, gpui::MouseButton::Right),
     ]);
     let menu = {
         let note = note.clone();
@@ -1315,9 +1330,35 @@ fn long_drags(shell: &mut Shell) {
     };
     assert!(
         menu.is_some(),
-        "a right press during a drag opens the text area's menu"
+        "a right press on the open block during a hold opens the text area's menu"
     );
+    assert!(!holding(shell), "and ends the hold");
+    let ended = pair.state(shell, Which::Note).1;
     shell.mouse(Up, held, none);
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        ended,
+        "the left release after it changes nothing more"
+    );
+    shell.press("escape");
+    let (_, held) = hold(shell);
+    shell.pointer_batch(vec![
+        pointer_event(Down, held, none, gpui::MouseButton::Right),
+        pointer_event(Up, held, none, gpui::MouseButton::Right),
+    ]);
+    assert!(!holding(shell), "a right press on a drawn row ends the hold");
+    let ended = pair.state(shell, Which::Note);
+    shell.mouse(Up, held, none);
+    assert_eq!(
+        pair.state(shell, Which::Note),
+        ended,
+        "the left release after it changes nothing more"
+    );
+    let note_focus = {
+        let note = note.clone();
+        shell.update(move |_, window, cx| note.input(cx).read(cx).focus_handle(cx).is_focused(window))
+    };
+    assert!(note_focus, "the open block has the keyboard");
     shell.press("escape");
     // R4: the editor is not drawn (its host went) during a drag past the edge, and the release
     // comes then: the column does not scroll and the selection stays; drawn again, the first
@@ -2010,6 +2051,46 @@ fn drags(shell: &mut Shell) {
         assert_eq!(words, DRAG_NOTE, "a drag changes no word");
         (selection, reversed)
     };
+    // The selection a hold from `anchor` to `head` ends with: grown to take both marks of a
+    // pair or neither (the model's rule, checked there).
+    let ended = |shell: &mut Shell, anchor: usize, head: usize| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            note.model(cx, |model| {
+                let drawn = model.drawn_range(anchor, head);
+                (drawn.range(), drawn.reversed())
+            })
+        })
+    };
+    // During a hold: the seat is the one before the press, and the Reader shows the selection
+    // less the seat.
+    let holds = |shell: &mut Shell, seat_before: Option<Range<usize>>, case: &str| {
+        let note = note.clone();
+        let (holding, seat, selection, shown) = shell.update(move |_, _, cx| {
+            note.model(cx, |model| {
+                (
+                    model.holding(),
+                    model.seat().map(|seat| seat.range()),
+                    model.selection().map(|selection| selection.range()),
+                    model.drawn_selection(),
+                )
+            })
+        });
+        assert!(holding, "{case}: the model holds");
+        assert_eq!(seat, seat_before, "{case}: no block opened or closed");
+        let selection = selection.expect("a selection");
+        let less: Vec<Range<usize>> = match &seat {
+            Some(seat) => [
+                selection.start..selection.end.min(seat.start),
+                selection.start.max(seat.end)..selection.end,
+            ]
+            .into_iter()
+            .filter(|range| range.start < range.end)
+            .collect(),
+            None => vec![selection],
+        };
+        assert_eq!(shown, less, "{case}: the Reader shows the selection less the seat");
+    };
     let left = gpui::MouseButton::Left;
     let quick =
         |shell: &mut Shell,
@@ -2059,13 +2140,13 @@ fn drags(shell: &mut Shell) {
     let oats = drawn(shell, "Oats from the mill");
     let to = gpui::point(oats.left() + px(20.0), oats.center().y);
     let anchor = at_point(shell, from);
+    // The head is the byte under the release on the frame before it: nothing opened during the
+    // hold.
+    let head = at_point(shell, to);
     quick(shell, &[(Down, from), (Move, to), (Up, to)]);
-    // The head is the byte under the release on the settled frame after it: the list the
-    // selection opened is drawn as its source there.
-    let head = stop_under(shell, &note, to);
     assert_eq!(
         selection(shell),
-        (anchor..head, false),
+        ended(shell, anchor, head),
         "R2: a quick drag from a drawn word"
     );
     // A right press in the open text is the text area's: its menu opens at the pressed byte.
@@ -2110,13 +2191,15 @@ fn drags(shell: &mut Shell) {
     let start = gpui::point(word.left() + px(30.0), word.center().y);
     let anchor = at_point(shell, start);
     assert!((1..6).contains(&anchor), "the pressed character: {anchor}");
+    let seat_before = seat(shell);
     shell.mouse(Down, start, none);
+    assert_eq!(seat(shell), seat_before, "a press opens nothing");
     let oats = drawn(shell, "Oats from the mill");
     let over = gpui::point(oats.left() + px(20.0), oats.center().y);
+    // The head is the byte under the pointer on the frame on screen: the same frame as before
+    // the press, as nothing opens while the button is held.
+    let head = at_point(shell, over);
     shell.mouse(Move, over, none);
-    // The head is the byte under the pointer on the frame that shows its selection (the list it
-    // opened is drawn as its source).
-    let head = stop_under(shell, &note, over);
     assert_eq!(
         selection(shell),
         (anchor..head, false),
@@ -2127,17 +2210,12 @@ fn drags(shell: &mut Shell) {
         (oats_at..oats_at + 9).contains(&head),
         "the head in the list: {head}"
     );
-    let open = seat(shell).expect("open");
-    assert!(
-        open.start <= anchor && open.end >= head,
-        "every block the selection touches is source: {open:?}"
-    );
-    // On through the table into the code block: the move reads the frame drawn after the list
-    // opened.
+    holds(shell, seat_before.clone(), "D1");
+    // On through the table into the code block.
     let code = drawn(shell, "let toll = 3;");
     let into = gpui::point(code.left() + px(20.0), code.center().y);
+    let head = at_point(shell, into);
     shell.mouse(Move, into, none);
-    let head = stop_under(shell, &note, into);
     let toll = DRAG_NOTE.find("let toll").unwrap();
     assert_eq!(
         selection(shell),
@@ -2148,11 +2226,9 @@ fn drags(shell: &mut Shell) {
         (toll..toll + 13).contains(&head),
         "the head in the code: {head}"
     );
-    assert!(
-        seat(shell).is_some_and(|open| open.end >= head),
-        "the table and the code block are source"
-    );
-    // A selection across four blocks, held: each touched block is source, selected.
+    holds(shell, seat_before.clone(), "D1, into the code");
+    // A selection across four blocks, held: the Reader tints the drawn rows; the open block (the
+    // last line) stays source.
     shell.capture("note-editor__01-drag-across-blocks__1200x800");
     // Quiet frames with the button held and the pointer at rest: nothing is worked out again.
     let pointed = super::POINTED.with(Cell::get);
@@ -2166,24 +2242,13 @@ fn drags(shell: &mut Shell) {
         "a frame with the pointer at rest reads no point"
     );
     assert_eq!(selection(shell), (anchor..head, false), "and moves nothing");
-    // D2: back into the list: the selection gets smaller, and the blocks it no longer touches
-    // are drawn again.
-    let back = shell
-        .update({
-            let note = note.clone();
-            move |_, _, cx| note.bounds_at(oats_at + 2, cx)
-        })
-        .expect("the list item is source");
-    let back = gpui::point(back.left(), back.center().y);
+    // D2: back into the list: the selection gets smaller, and the Reader shows less.
+    let back = gpui::point(oats.left() + px(8.0), oats.center().y);
+    let head = at_point(shell, back);
     shell.mouse(Move, back, none);
-    let head = stop_under(shell, &note, back);
     assert_eq!(selection(shell), (anchor..head, false), "D2: smaller");
-    let table = DRAG_NOTE.find("| Name").unwrap();
-    assert!(
-        seat(shell).is_some_and(|open| open.end <= table),
-        "the table and the code block are drawn again: {:?}",
-        seat(shell)
-    );
+    assert!((oats_at..oats_at + 4).contains(&head), "in the list: {head}");
+    holds(shell, seat_before.clone(), "D2");
     // D3: the pointer outside the text. Left of the column on the code block's row: that row's
     // start; right of it: its end; above the first row: the note's start; below the last row,
     // over the plain editor under the note: the note's end; the drag goes on through all.
@@ -2217,11 +2282,17 @@ fn drags(shell: &mut Shell) {
     let head = at_point(shell, below);
     shell.mouse(Move, below, none);
     assert_eq!(head, DRAG_NOTE.len(), "below the last row: the note's end");
+    holds(shell, seat_before, "D3");
     shell.mouse(Up, below, none);
     assert_eq!(
         selection(shell),
         (anchor..DRAG_NOTE.len(), false),
         "D3: the release over another part of the window ends the drag there"
+    );
+    assert!(
+        seat(shell).is_some_and(|open| open.start <= anchor && open.end >= DRAG_NOTE.len() - 1),
+        "at the release the blocks the selection touches open: {:?}",
+        seat(shell)
     );
     // D7: the selection is one as Shift and the arrows make. Ctrl+C copies its source; a letter
     // replaces it in one Undo step.
@@ -2248,27 +2319,25 @@ fn drags(shell: &mut Shell) {
     pair.reset(shell, Which::Note, DRAG_NOTE, 3..3, false);
     let end = drawn(shell, "The end of the road");
     let shifted = gpui::point(end.left() + px(10.0), end.center().y);
-    shell.mouse(Down, shifted, gpui::Modifiers::shift());
-    let head = stop_under(shell, &note, shifted);
+    let head = at_point(shell, shifted);
+    shell.click_at_with(shifted, gpui::Modifiers::shift());
     assert_eq!(
         selection(shell),
         (3..head, false),
-        "D6: Shift+press extends"
+        "D6: Shift+press extends, at its release"
     );
-    // The list is source now: a point on its words in the text area.
-    let over = shell
-        .update({
-            let note = note.clone();
-            move |_, _, cx| note.bounds_at(oats_at + 2, cx)
-        })
-        .expect("the list item is source");
-    let over = gpui::point(over.left(), over.center().y);
+    // Shift+press then a drag: the anchor stays, and the head follows the pointer.
+    pair.reset(shell, Which::Note, DRAG_NOTE, 3..3, false);
+    shell.mouse(Down, shifted, gpui::Modifiers::shift());
+    assert_eq!(selection(shell), (3..3, false), "D6: nothing before the release");
+    let oats = drawn(shell, "Oats from the mill");
+    let over = gpui::point(oats.left() + px(8.0), oats.center().y);
+    let head = at_point(shell, over);
     shell.mouse(Move, over, gpui::Modifiers::shift());
     shell.mouse(Up, over, gpui::Modifiers::shift());
-    let head = stop_under(shell, &note, over);
     assert_eq!(
         selection(shell),
-        (3..head, false),
+        ended(shell, 3, head),
         "D6: and a drag goes on from the anchor"
     );
     // D7: an arrow collapses it.
@@ -2315,12 +2384,12 @@ fn drags(shell: &mut Shell) {
     );
     let end = drawn(shell, "The end of the road");
     let away = gpui::point(end.left() + px(10.0), end.center().y);
+    let head = at_point(shell, away);
     shell.mouse(Move, away, none);
     shell.mouse(Up, away, none);
-    let head = stop_under(shell, &note, away);
     assert_eq!(
         selection(shell),
-        (anchor..head, false),
+        ended(shell, anchor, head),
         "D5: a drag from the box selects"
     );
     // D5: a press on a link that moves past the slop selects (the World reader's case checks
@@ -2337,13 +2406,13 @@ fn drags(shell: &mut Shell) {
     shell.mouse(Down, link.center(), none);
     let word = drawn(shell, "Ash and elm");
     let to = gpui::point(word.left() + px(4.0), word.center().y);
+    let head = at_point(shell, to);
     shell.mouse(Move, to, none);
     shell.mouse(Up, to, none);
-    let head = stop_under(shell, &note, to);
     assert_eq!(
         selection(shell),
-        (head..anchor, true),
-        "D5: a drag from a link selects"
+        ended(shell, anchor, head),
+        "D5: a drag from a link selects, the link whole"
     );
     // D8: a load in the middle of a drag ends it: the next move changes nothing.
     pair.reset(shell, Which::Note, DRAG_NOTE, toll..toll, false);
@@ -2448,19 +2517,9 @@ fn drags(shell: &mut Shell) {
     shell.mouse(Down, start, none);
     let after = drawn(shell, "After the data");
     let over = gpui::point(after.left() + px(10.0), after.center().y);
+    // Nothing opens during the hold: the head is the byte under the pointer on this frame.
+    let head = at_point(shell, over);
     shell.mouse(Move, over, none);
-    // The managed block opened under the pointer and moved the next block down: the head is
-    // what the pointer is over then (the managed block), so the block after is drawn again.
-    // Onto its words again, where the frame drawn since shows them.
-    let over = {
-        let note = note.clone();
-        let after = words.find("After").unwrap() + 2;
-        shell.update(move |_, _, cx| note.bounds_at(after, cx))
-    }
-    .unwrap_or_else(|| drawn(shell, "After the data"));
-    let over = gpui::point(over.left() + px(1.0), over.center().y);
-    shell.mouse(Move, over, none);
-    let head = stop_under(shell, &note, over);
     assert!(
         head >= words.find("After").unwrap(),
         "the head in the block after: {head}"
@@ -2484,12 +2543,12 @@ fn drags(shell: &mut Shell) {
 
 /// D1, D2 and D4 on a page's note editor (`note`), in its host's scroll: a press on the drawn
 /// words `from` and a drag onto the drawn words `to` (a later block) select from the pressed
-/// character to the one under the pointer, and open the blocks between; back over `from`'s block,
-/// the selection is smaller and `to`'s block is drawn again; held below the host's column, the
-/// column scrolls toward the pointer and the head follows (the note must be taller than its
-/// column); the release stops it. Each head is the byte under the pointer on the frame that shows
-/// its selection, read from the caret stops (`stop_under`). Words come from `words`, the note's
-/// words.
+/// character to the one under the pointer, and no block opens while the button is held; back
+/// over `from`'s block, the selection is smaller; held below the host's column, the column
+/// scrolls toward the pointer and the head follows (the note must be taller than its column);
+/// the release stops it and opens the blocks the selection touches. Each head is the byte under
+/// the pointer on the frame on screen, which the hold does not change, read from the caret stops
+/// (`stop_under`). Words come from `words`, the note's words.
 pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from: &str, to: &str) {
     use crate::gui::harness::MouseInput::{Down, Move, Up};
     let none = gpui::Modifiers::default();
@@ -2523,11 +2582,12 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     let start = drawn(shell, from);
     let start = gpui::point(start.left() + px(4.0), start.center().y);
     let anchor = at_point(shell, start);
+    let seat_before = read(shell).3;
     shell.mouse(Down, start, none);
     let over = drawn(shell, to);
     let over = gpui::point(over.left() + px(10.0), over.center().y);
-    shell.mouse(Move, over, none);
     let head = stop_under(shell, note, over);
+    shell.mouse(Move, over, none);
     let (now, selection, reversed, seat) = read(shell);
     assert_eq!(now, words, "a drag changes no word");
     assert_eq!(
@@ -2540,26 +2600,14 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
         head >= block,
         "D1: the head in the later block: {head} for {block}"
     );
-    assert!(
-        seat.as_ref()
-            .is_some_and(|seat| seat.start <= anchor && seat.end >= head),
-        "D1: the blocks the selection touches are source: {seat:?}"
-    );
-    // D2: back onto the first block's words (source now): smaller, the later block drawn again.
-    let back = {
-        let note = note.clone();
-        shell.update(move |_, _, cx| note.bounds_at(anchor + 2, cx))
-    }
-    .expect("the pressed block is source");
-    let back = gpui::point(back.left(), back.center().y);
-    shell.mouse(Move, back, none);
+    assert_eq!(seat, seat_before, "D1: no block opens while the button is held");
+    // D2: back onto the first block's words: smaller.
+    let back = gpui::point(start.x + px(12.0), start.y);
     let head = stop_under(shell, note, back);
+    shell.mouse(Move, back, none);
     let (_, selection, reversed, seat) = read(shell);
     assert_eq!((selection, reversed), (anchor..head, false), "D2: smaller");
-    assert!(
-        seat.as_ref().is_some_and(|seat| seat.end <= block),
-        "D2: the later block is drawn again: {seat:?}"
-    );
+    assert_eq!(seat, seat_before, "D2: still no block opens");
     // D4: held below the column, the column scrolls toward the pointer and the head follows.
     let below = gpui::point(back.x, column.bottom() + px(30.0));
     shell.mouse(Move, below, none);
@@ -2580,6 +2628,12 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     );
     shell.mouse(Up, below, none);
     let released = offset(shell);
+    let (_, selection, _, seat) = read(shell);
+    assert!(
+        seat.as_ref()
+            .is_some_and(|seat| seat.start <= selection.start && seat.end >= selection.end),
+        "D1: at the release the blocks the selection touches are source: {seat:?} for {selection:?}"
+    );
     shell.wait(std::time::Duration::from_millis(300));
     assert_eq!(offset(shell), released, "D4: the release stops the scroll");
     // From the first byte shown to the note's end, held past the column's bottom until the
@@ -4016,110 +4070,53 @@ fn walk_drag(
     if now != words {
         return Err(format!("the drag changed the words to {now:?}"));
     }
-    // The head is one value: the byte under the release point on the settled frame after the
-    // release (the frame that shows the head's own selection, with the blocks it opened or
-    // closed: `Pointer::Dragging`), read from that frame's caret stops. The frame before the
-    // release only aims the release. Above the first row and below the last, the note's start
-    // and end.
-    let (_, after) = stops(shell);
-    // A list item's mark is skipped only where it is drawn as a bullet: in the open block it is
-    // the source's own letter, and left of its row the pointer is at it.
-    let seat = {
-        let note = note.clone();
-        shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())))
-    };
-    let bullet =
-        |at: usize| marked(&now, at) && !seat.as_ref().is_some_and(|seat| seat.contains(&at));
-    let heads_after: Vec<usize> = match heads.as_slice() {
-        [0] if release.y < frame.top() => vec![0],
-        [end] if *end == words.len() && release == below => vec![words.len()],
-        _ => {
-            let rows: Vec<RowName> = after.iter().fold(Vec::new(), |mut rows, stop| {
-                if !rows.contains(&stop.2) && !bullet(stop.0) {
-                    rows.push(stop.2);
-                }
-                rows
-            });
-            // A row's band: a line around its stops' middle; the rows nearest the point.
-            let far = |row: &RowName| {
-                let y = after
-                    .iter()
-                    .find(|stop| stop.2 == *row)
-                    .map(|stop| stop.1.y);
-                y.map_or(f32::MAX, |y| {
-                    f32::from((release.y - y).abs() - line).max(0.0)
-                })
-            };
-            let nearest = rows.iter().map(far).fold(f32::MAX, f32::min);
-            let mut heads = Vec::new();
-            for row in rows.iter().filter(|row| far(row) <= nearest + 0.5) {
-                let on: Vec<_> = after
-                    .iter()
-                    .filter(|stop| stop.2 == *row && !bullet(stop.0))
-                    .copied()
-                    .collect();
-                let by_x =
-                    |a: &&(usize, gpui::Point<gpui::Pixels>, RowName),
-                     b: &&(usize, gpui::Point<gpui::Pixels>, RowName)| {
-                        f32::from(a.1.x).total_cmp(&f32::from(b.1.x))
-                    };
-                let (Some(first), Some(last)) = (on.iter().min_by(by_x), on.iter().max_by(by_x))
-                else {
-                    continue;
-                };
-                if release.x < first.1.x {
-                    heads.extend(same_place(&after, first));
-                    heads.extend(on.iter().map(|stop| stop.0).min());
-                } else if release.x > last.1.x {
-                    heads.extend(same_place(&after, last));
-                    heads.extend(
-                        on.iter()
-                            .filter(|stop| stop.1.x < last.1.x - px(0.5))
-                            .max_by(by_x)
-                            .map(|stop| stop.0),
-                    );
-                    heads.extend(
-                        after
-                            .iter()
-                            .map(|stop| stop.0)
-                            .filter(|&at| at > last.0)
-                            .min(),
-                    );
-                } else {
-                    let gap = |stop: &(usize, gpui::Point<gpui::Pixels>, RowName)| {
-                        f32::from((stop.1.x - release.x).abs())
-                    };
-                    let close = on.iter().map(gap).fold(f32::MAX, f32::min);
-                    for stop in on.iter().filter(|stop| gap(stop) <= close + 0.5) {
-                        heads.extend(same_place(&after, stop));
-                    }
-                }
-            }
-            heads
-        }
-    };
-    let (anchor, head) = if reversed {
-        (selection.end, selection.start)
-    } else {
-        (selection.start, selection.end)
-    };
+    // The head is one value: the byte under the release point on the frame before the release
+    // (the hold opens no block, so the release reads that frame), from that frame's caret stops;
+    // above the first row and below the last, the note's start and end. The selection is the
+    // range from the anchor to it, grown to take both marks of a pair or neither
+    // (`NoteModel::drawn_range`, the release's own rule, checked on its own in the model).
     // A byte with no stop of its own (hidden markup) next to an expected stop, with no stop
     // between them, is drawn at that stop's place.
-    let accepts =
-        |stops: &[(usize, gpui::Point<gpui::Pixels>, RowName)], wanted: &[usize], got: usize| {
-            wanted.contains(&got)
-                || (!stops.iter().any(|stop| stop.0 == got)
-                    && wanted.iter().any(|&wanted| {
-                        let (low, high) = (wanted.min(got), wanted.max(got));
-                        !stops.iter().any(|stop| low < stop.0 && stop.0 < high)
-                    }))
-        };
-    if !accepts(&at_press, &anchors, anchor) || !accepts(&after, &heads_after, head) {
+    let near = |stops: &[(usize, gpui::Point<gpui::Pixels>, RowName)], wanted: &[usize]| {
+        let stop = |at: usize| stops.iter().any(|stop| stop.0 == at);
+        let mut near: Vec<usize> = wanted.to_vec();
+        for &at in wanted {
+            let up = (at + 1..=words.len())
+                .filter(|b| words.is_char_boundary(*b))
+                .take_while(|b| !stop(*b));
+            let down = (0..at)
+                .rev()
+                .filter(|b| words.is_char_boundary(*b))
+                .take_while(|b| !stop(*b));
+            near.extend(up.chain(down));
+        }
+        near.sort_unstable();
+        near.dedup();
+        near
+    };
+    let (anchors_near, heads_near) = (near(&at_press, &anchors), near(&all, &heads));
+    let mapped: Vec<(Range<usize>, bool)> = {
+        let note = note.clone();
+        let (anchors_near, heads_near) = (anchors_near.clone(), heads_near.clone());
+        shell.update(move |_, _, cx| {
+            note.model(cx, |model| {
+                anchors_near
+                    .iter()
+                    .flat_map(|&anchor| {
+                        heads_near.iter().map(move |&head| {
+                            let drawn = model.drawn_range(anchor, head);
+                            (drawn.range(), drawn.reversed())
+                        })
+                    })
+                    .collect()
+            })
+        })
+    };
+    if !mapped.contains(&(selection.clone(), reversed)) {
         return Err(format!(
-            "the drag from {press:?} (stop bytes {anchors:?}) released at {release:?} (aimed at stop bytes {heads:?} on the frame before it; on the settled frame after it {heads_after:?}) selected {selection:?} (reversed: {reversed}); stops near on the settled frame: {:?}",
-            after
-                .iter()
-                .filter(|stop| [anchor, head].iter().any(|b| stop.0.abs_diff(*b) <= 5))
+            "the drag from {press:?} (stop bytes {anchors:?}) released at {release:?} (aimed at stop bytes {heads:?} on the frame before it) selected {selection:?} (reversed: {reversed}); stops near on that frame: {:?}",
+            all.iter()
+                .filter(|stop| [selection.start, selection.end].iter().any(|b| stop.0.abs_diff(*b) <= 5))
                 .collect::<Vec<_>>()
         ));
     }
@@ -4263,24 +4260,32 @@ fn walk_burst(
     };
     let stops = drawn(shell);
     let links = link_ranges(&words);
-    let shown: Vec<gpui::Point<gpui::Pixels>> = stops
+    let in_view: Vec<(usize, gpui::Point<gpui::Pixels>)> = stops
         .iter()
         .map(|(at, x, top, _)| (*at, gpui::point(*x, *top + line)))
-        .filter(|(at, place)| {
-            place.y > frame.top()
-                && place.y < frame.bottom()
-                && place.x < frame.right() - px(4.0)
-                && !links
-                    .iter()
-                    .any(|link| link.start <= *at && *at <= link.end)
+        .filter(|(_, place)| {
+            place.y > frame.top() && place.y < frame.bottom() && place.x < frame.right() - px(4.0)
         })
-        .map(|(_, place)| place)
         .collect();
+    // A press is on words (a press on a link follows it); a move may end anywhere: on a link's
+    // edge, a table's row, a figure.
+    let shown: Vec<gpui::Point<gpui::Pixels>> = in_view
+        .iter()
+        .filter(|(at, _)| {
+            !links
+                .iter()
+                .any(|link| link.start <= *at && *at <= link.end)
+        })
+        .map(|(_, place)| *place)
+        .collect();
+    let anywhere: Vec<gpui::Point<gpui::Pixels>> =
+        in_view.iter().map(|(_, place)| *place).collect();
     if shown.is_empty() {
         return Err(format!("no caret stop in the view {frame:?}"));
     }
     let mut rng = Seeded(pick | 1);
     let stop = |rng: &mut Seeded| shown[(rng.next() % shown.len() as u64) as usize];
+    let target = |rng: &mut Seeded| anywhere[(rng.next() % anywhere.len() as u64) as usize];
     let press = {
         let at = stop(&mut rng);
         gpui::point(at.x + px(0.5), at.y)
@@ -4293,7 +4298,7 @@ fn walk_burst(
             1 => gpui::point(frame.right() + px(30.0), stop(&mut rng).y),
             2 => gpui::point(plain.center().x, plain.top() + px(40.0)),
             3 => press,
-            _ => stop(&mut rng),
+            _ => target(&mut rng),
         };
         parts.push(Burst::Move(at));
     }
@@ -4361,14 +4366,84 @@ fn walk_burst(
             }
             shell.pointer_batch(batch);
         } else {
-            for part in parts.iter() {
-                let batch = part.batched();
-                shell.pointer_batch(batch);
+            // While the first press's button is held, no block opens or closes: the seat is the
+            // one before the press, and the drawn rows show the selection less the seat, with
+            // the paint's own boxes.
+            let seat_now = |shell: &mut Shell| {
+                let note = note.clone();
+                shell.update(move |_, _, cx| {
+                    note.model(cx, |model| model.seat().map(|seat| seat.range()))
+                })
+            };
+            let seat = seat_now(shell);
+            let tinted = || crate::gui::kit::markdown::TINTED.with(|tinted| tinted.take());
+            for (index, part) in parts.iter().enumerate() {
+                tinted();
+                shell.pointer_batch(part.batched());
+                let held = parts[..=index]
+                    .iter()
+                    .all(|part| !matches!(part, Burst::Up(..)));
+                if !held {
+                    continue;
+                }
+                if seat_now(shell) != seat {
+                    return Err(format!(
+                        "the seat changed from {seat:?} while the button was held, after {:?}",
+                        &parts[..=index]
+                    ));
+                }
+                let painted = tinted();
+                let note = note.clone();
+                let words = words.clone();
+                let (shown, wanted) = shell.update(move |_, window, cx| {
+                    let (selection, seat, shown) = note.model(cx, |model| {
+                        (
+                            model.selection().map(|selection| selection.range()),
+                            model.seat().map(|seat| seat.range()),
+                            model.drawn_selection(),
+                        )
+                    });
+                    let less = selection.map_or(Vec::new(), |selection| {
+                        let Some(seat) = seat else {
+                            return vec![selection];
+                        };
+                        [
+                            selection.start..selection.end.min(seat.start),
+                            selection.start.max(seat.end)..selection.end,
+                        ]
+                        .into_iter()
+                        .filter(|range| range.start < range.end)
+                        .collect()
+                    });
+                    let holding = note.model(cx, |model| model.holding());
+                    let boxes: Vec<_> = shown
+                        .iter()
+                        .flat_map(|range| note.tint(&words, range.clone(), window, cx))
+                        .collect();
+                    ((shown, holding.then_some(less).unwrap_or_default()), boxes)
+                });
+                let ((shown, less), boxes) = (shown, wanted);
+                if shown != less || !painted.ends_with(&boxes) {
+                    return Err(format!(
+                        "while held after {:?}: the Reader shows {shown:?} (painted {} boxes, its rule {}), the selection less the seat is {less:?}",
+                        &parts[..=index],
+                        painted.len(),
+                        boxes.len()
+                    ));
+                }
             }
         }
         let state = pair.state(shell, Which::Note);
         shell.type_text("Q");
-        seen.push((state, pair.state(shell, Which::Note).0));
+        let typed = pair.state(shell, Which::Note).0;
+        // The letter replaced whole constructs or none: no pair lost one mark.
+        if let Err(fault) = cuts_no_pair(&words, &state.1) {
+            return Err(format!(
+                "the burst {parts:?} selected {:?}, which {fault}",
+                state.1
+            ));
+        }
+        seen.push((state, typed));
     }
     NOTE_WIDTH.with(|kept| kept.set(width));
     shell.update(|_, window, _| window.refresh());
@@ -4413,19 +4488,15 @@ fn walk_drag_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
 
 /// The drag seeds' walks, then one failure naming each seed that disagreed; the drags ran at
 /// least their floor (`StepCounts::short`).
-fn walk_drag_seeds(
-    pair: &Pair,
-    shell: &mut Shell,
-    forms: &[String; 2],
-    seeds: std::ops::Range<u64>,
-) {
+fn walk_drag_seeds(shell: &mut Shell, forms: &[String; 2], seeds: std::ops::Range<u64>) {
     let mut counts = WalkCounts::default();
     let mut failed = Vec::new();
-    let capped = super::CAPPED.with(Cell::get);
     for seed in seeds.clone() {
         let words = &forms[(seed % 2) as usize];
         let steps = walk_drag_steps(seed, WALK_DRAG_LENGTH, false);
-        match random_walk(pair, shell, words, seed, &steps) {
+        // Each seed on a pair of its own: no scroll or record of a seed before it.
+        let pair = show(shell, words);
+        match random_walk(&pair, shell, words, seed, &steps) {
             Ok(walked) => counts += walked,
             Err(fault) => failed.push(fault),
         }
@@ -4443,13 +4514,6 @@ fn walk_drag_seeds(
     assert!(
         short.is_empty(),
         "the drag seeds ran their floor of drags: {short:#?}"
-    );
-    // The cap on rounds (`ROUNDS`) stopped no head that was still changing: every drag's and
-    // burst's head settled under its own selection's blocks.
-    assert_eq!(
-        super::CAPPED.with(Cell::get) - capped,
-        0,
-        "no drag or burst head was stopped by the cap on rounds"
     );
 }
 
@@ -5473,7 +5537,7 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
     let forms = forms();
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, false);
     // D1, D3 and D7: drags across every kind of block and outside the text.
-    walk_drag_seeds(&pair, &mut shell, &forms, WALK_DRAG_SEEDS);
+    walk_drag_seeds(&mut shell, &forms, WALK_DRAG_SEEDS);
 }
 
 /// Issue 982, S8 on a long note of plain words, in a stream of its own: scrolls and the page
@@ -7646,4 +7710,79 @@ fn a_selection_tint_captures() {
         NOTE_WIDTH.with(|kept| kept.set(520.0));
         NOTE_HEIGHT.with(|kept| kept.set(560.0));
     }
+}
+
+/// Whether `range` of `words` cuts no pair the Reader draws (a link, an image, an emphasis, a
+/// strong, a strikethrough, a code span: both marks or neither), no table row at its ends and no
+/// HTML block at its ends: a parse of its own, for the walks' check after a letter replaced it.
+fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    if range.is_empty() {
+        return Ok(());
+    }
+    let events: Vec<_> = Parser::new_ext(
+        words,
+        splat_content_ui::note_editor::markdown_keys::OUTLINE_OPTIONS,
+    )
+    .into_offset_iter()
+    .collect();
+    let meets = |part: &Range<usize>| part.start < range.end && range.start < part.end;
+    let inside = |at: usize, block: &Range<usize>| block.start < at && at < block.end;
+    let trimmed =
+        |block: &Range<usize>| block.start..block.start + words[block.clone()].trim_end().len();
+    for (n, (event, outer)) in events.iter().enumerate() {
+        let marks = match event {
+            Event::Start(
+                Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. },
+            ) => {
+                let mut depth = 0;
+                let mut inner: Option<Range<usize>> = None;
+                for (event, within) in &events[n + 1..] {
+                    match event {
+                        Event::Start(_) => depth += 1,
+                        Event::End(_) if depth == 0 => break,
+                        Event::End(_) => depth -= 1,
+                        _ => {}
+                    }
+                    inner = Some(inner.map_or(within.clone(), |inner| {
+                        inner.start.min(within.start)..inner.end.max(within.end)
+                    }));
+                }
+                let inner = inner.unwrap_or(outer.end..outer.end);
+                Some((outer.start..inner.start, inner.end..outer.end))
+            }
+            Event::Code(_) => {
+                let code = &words[outer.clone()];
+                let open = code.len() - code.trim_start_matches('`').len();
+                let close = (code.len() - code.trim_end_matches('`').len()).min(code.len() - open);
+                Some((outer.start..outer.start + open, outer.end - close..outer.end))
+            }
+            Event::Start(Tag::HtmlBlock) => {
+                let block = trimmed(outer);
+                if inside(range.start, &block) || inside(range.end, &block) {
+                    return Err(format!("ends inside the HTML block {block:?}"));
+                }
+                None
+            }
+            Event::Start(Tag::Table(_)) => {
+                let table = trimmed(outer);
+                for at in [range.start, range.end] {
+                    let start = words[..at].rfind('\n').map_or(0, |n| n + 1).max(table.start);
+                    let end = words[at..].find('\n').map_or(words.len(), |n| at + n).min(table.end);
+                    if inside(at, &table) && start < at && at < end {
+                        return Err(format!("ends inside the table row {start}..{end}"));
+                    }
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some((open, close)) = marks
+            && (meets(&open) || meets(&close))
+            && !(range.start <= open.start && close.end <= range.end)
+        {
+            return Err(format!("holds one mark of the pair {open:?}, {close:?}"));
+        }
+    }
+    Ok(())
 }

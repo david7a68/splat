@@ -1056,6 +1056,18 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
         .border_color(if focused { c.focus } else { c.field_border })
 }
 
+/// `frame`, with the words in one place whether or not it has the keyboard: the edge's extra
+/// width at focus is room the frame keeps without it. The note editor's frame: a press on a note
+/// at rest gives it the keyboard, and nothing under a held pointer may move.
+pub(super) fn steady_frame(focused: bool, height: gpui::Pixels) -> Div {
+    let room = if focused {
+        gpui::px(0.0)
+    } else {
+        FOCUS_WIDTH - HAIRLINE_WIDTH
+    };
+    frame(focused, height).px(XS + room).py(room)
+}
+
 /// A form field: its caption, its control, its help and its error, then `L`.
 pub fn field(
     caption: impl Into<SharedString>,
