@@ -4429,7 +4429,7 @@ fn walk_burst(
                 let painted = tinted();
                 let note = note.clone();
                 let words = words.clone();
-                let (shown, wanted) = shell.update(move |_, window, cx| {
+                let (shown, less, boxes) = shell.update(move |_, window, cx| {
                     let (selection, seat, shown) = note.model(cx, |model| {
                         (
                             model.selection().map(|selection| selection.range()),
@@ -4454,9 +4454,9 @@ fn walk_burst(
                         .iter()
                         .flat_map(|range| note.tint(&words, range.clone(), window, cx))
                         .collect();
-                    ((shown, holding.then_some(less).unwrap_or_default()), boxes)
+                    let less = if holding { less } else { Vec::new() };
+                    (shown, less, boxes)
                 });
-                let ((shown, less), boxes) = (shown, wanted);
                 if shown != less || !painted.ends_with(&boxes) {
                     return Err(format!(
                         "while held after {:?}: the Reader shows {shown:?} (painted {} boxes, its rule {}), the selection less the seat is {less:?}",
