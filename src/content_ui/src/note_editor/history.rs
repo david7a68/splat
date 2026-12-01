@@ -167,6 +167,9 @@ pub enum Joining {
     /// (`sessions` `new_thought`): a typing group of its own, as after a move, that the next
     /// letters join, as if the DM had typed that key alone.
     NewThought,
+    /// A key that rewrites the Markdown around the caret (`markdown_keys`: Enter in a list,
+    /// Ctrl+B, Ctrl+I): a step of its own, and no edit joins it.
+    Alone,
 }
 
 /// The DM's edit from a view, in bytes of the whole note: an operation with its meaning, so the
@@ -575,7 +578,10 @@ impl Versions {
                 }
             }
             joining => {
-                if matches!(joining, Joining::AfterMove | Joining::NewThought) {
+                if matches!(
+                    joining,
+                    Joining::AfterMove | Joining::NewThought | Joining::Alone
+                ) {
                     self.history.close();
                 }
                 // The break the page put before a new thought is no line the DM typed: the
@@ -585,7 +591,11 @@ impl Versions {
                     _ => &new,
                 };
                 Step {
-                    open: open_of(&old, typed),
+                    open: if joining == Joining::Alone {
+                        Open::Closed
+                    } else {
+                        open_of(&old, typed)
+                    },
                     at: range.start,
                     old,
                     new,

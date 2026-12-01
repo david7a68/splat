@@ -55,6 +55,13 @@ In Write, the note looks as it does in Read, line for line. Click a word, or
 move to it with the arrow keys, and its paragraph, heading or list item shows
 its Markdown in place, ready to edit. The arrow keys move through the whole
 note, and **Ctrl+Z** undoes edits across it. Click a task box to tick it.
+In a list, a task list or a quote, **Enter** starts the next line with the
+same marks: the next bullet or number, or an empty task box. Press **Enter**
+on an empty item to end the list; in a nested list, the item moves out one
+level. **Shift+Enter** adds a plain line break. Select words and press
+**Ctrl+B** to make them bold, or **Ctrl+I** for italics; press the key again
+to take the marks away. With nothing selected, the key adds a pair of marks
+to type between. Templates take the same keys.
 To follow a link from its Markdown, put the caret in it and press
 **Ctrl+Enter**, or **Ctrl**+click it. **Ctrl+Z** also takes back the note's
 own writes (a recording's summary, a fight or group chosen for the plan, a

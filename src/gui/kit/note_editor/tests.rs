@@ -1530,9 +1530,155 @@ enum Walk {
     OwnWrite(u64),
     /// New words from elsewhere (a new load) with a selection the number picks.
     Load(u64),
+    /// The caret at the end of the list, task or quote line this number picks (a program's
+    /// caret in both editors), then Enter (`markdown_keys`).
+    ListEnter(u64),
+    /// Ctrl+B or Ctrl+I on the selection (`markdown_keys`).
+    MarkKey(&'static str),
     /// The DM scrolls the note's column to the place this number picks (the plain editor: no
     /// step). Issue 982's walk on a long note.
     Scroll(u64),
+}
+
+impl Walk {
+    /// The count this step adds to (`StepCounts`); `after_compose`: the step before it put in
+    /// marked letters.
+    fn count(self, counts: &mut StepCounts, after_compose: bool) {
+        let kind = match self {
+            Self::Key(key) if WALK_PAGES.contains(&key) => &mut counts.page,
+            Self::Key(_) => &mut counts.key,
+            Self::Type(_) => &mut counts.typed,
+            Self::Paste(_) => &mut counts.paste,
+            Self::Compose(_) => &mut counts.compose,
+            Self::Commit(_) => &mut counts.commit,
+            Self::Press(_) => &mut counts.press,
+            Self::PressEnd(_) => &mut counts.press_end,
+            Self::Twice(..) => &mut counts.twice,
+            Self::TabAway if after_compose => &mut counts.tab_away_composing,
+            Self::TabAway => &mut counts.tab_away,
+            Self::OwnWrite(_) => &mut counts.own_write,
+            Self::Load(_) => &mut counts.load,
+            Self::ListEnter(_) => &mut counts.list_enter,
+            Self::MarkKey(_) => &mut counts.mark_key,
+            Self::Scroll(_) => &mut counts.scroll,
+        };
+        *kind += 1;
+    }
+}
+
+/// How many steps of each kind the walk compared with the plain editor (`Walk::count`, at the
+/// comparison in `random_walk`), over all its seeds.
+#[derive(Clone, Copy, Debug, Default)]
+struct StepCounts {
+    key: usize,
+    typed: usize,
+    paste: usize,
+    compose: usize,
+    commit: usize,
+    press: usize,
+    press_end: usize,
+    twice: usize,
+    tab_away: usize,
+    tab_away_composing: usize,
+    own_write: usize,
+    load: usize,
+    list_enter: usize,
+    mark_key: usize,
+    /// Issue 982's long walk: a scroll of the note's column, a page key.
+    scroll: usize,
+    page: usize,
+}
+
+impl std::ops::AddAssign for StepCounts {
+    fn add_assign(&mut self, other: Self) {
+        let Self {
+            key,
+            typed,
+            paste,
+            compose,
+            commit,
+            press,
+            press_end,
+            twice,
+            tab_away,
+            tab_away_composing,
+            own_write,
+            load,
+            list_enter,
+            mark_key,
+            scroll,
+            page,
+        } = other;
+        self.key += key;
+        self.typed += typed;
+        self.paste += paste;
+        self.compose += compose;
+        self.commit += commit;
+        self.press += press;
+        self.press_end += press_end;
+        self.twice += twice;
+        self.tab_away += tab_away;
+        self.tab_away_composing += tab_away_composing;
+        self.own_write += own_write;
+        self.load += load;
+        self.list_enter += list_enter;
+        self.mark_key += mark_key;
+        self.scroll += scroll;
+        self.page += page;
+    }
+}
+
+impl StepCounts {
+    /// Each kind that ran fewer times than its floor, on the walk `walk`: a change to the script
+    /// that takes a kind's steps away fails here, whatever the total. A new kind is a new
+    /// field, and this list names every field.
+    fn short(self, walk: WalkOf) -> Vec<String> {
+        let Self {
+            key,
+            typed,
+            paste,
+            compose,
+            commit,
+            press,
+            press_end,
+            twice,
+            tab_away,
+            tab_away_composing,
+            own_write,
+            load,
+            list_enter,
+            mark_key,
+            scroll,
+            page,
+        } = self;
+        // (kind, ran, [floor on plain words, floor on markup]): about four fifths of what the
+        // seeds give.
+        // The long walk's floors are about four fifths of what its seeds give too.
+        let table = [
+            ("key", key, [1800, 1800, LONG_FLOOR[0]]),
+            ("typed", typed, [420, 420, LONG_FLOOR[1]]),
+            ("paste", paste, [55, 55, 0]),
+            ("compose", compose, [130, 130, 0]),
+            ("commit", commit, [75, 70, 0]),
+            ("press", press, [22, 0, LONG_FLOOR[2]]),
+            ("press_end", press_end, [17, 0, LONG_FLOOR[3]]),
+            ("twice", twice, [20, 22, 0]),
+            ("tab_away", tab_away, [0, 45, 0]),
+            ("tab_away_composing", tab_away_composing, [25, 27, 0]),
+            ("own_write", own_write, [27, 28, 0]),
+            ("load", load, [24, 25, 0]),
+            ("list_enter", list_enter, [0, 32, 0]),
+            ("mark_key", mark_key, [0, 40, 0]),
+            ("scroll", scroll, [0, 0, LONG_FLOOR[4]]),
+            ("page", page, [0, 0, LONG_FLOOR[5]]),
+        ];
+        let walk = walk as usize;
+        table
+            .into_iter()
+            .filter(|(_, ran, floor)| *ran < floor[walk])
+            .map(|(kind, ran, floor)| format!("{kind}: {ran} steps, floor {}", floor[walk]))
+            .collect()
+    }
 }
 
 /// The page keys of issue 982's walk: they scroll the note's column and move no caret (the plain
@@ -1596,6 +1742,26 @@ const WALK_LETTERS: &[&str] = &["a", " ", "é", "#", "*", "-", "["];
 /// where a drawn block's row is laid out as its source is.
 const WALK_PLAIN_LETTERS: &[&str] = &["a", " ", "é"];
 
+/// Where each line of `words` that starts with a list marker, a task box or a quote mark ends.
+fn marked_line_ends(words: &str) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut start = 0;
+    for line in words.split('\n') {
+        let marks = line.trim_start_matches([' ', '>']);
+        let quoted = line.trim_start().starts_with('>');
+        let digits = marks.bytes().take_while(u8::is_ascii_digit).count();
+        let listed = ["- ", "* ", "+ "]
+            .iter()
+            .any(|bullet| marks.starts_with(bullet))
+            || (digits > 0 && [". ", ") "].iter().any(|d| marks[digits..].starts_with(d)));
+        if quoted || listed {
+            ends.push(start + line.len());
+        }
+        start += line.len() + 1;
+    }
+    ends
+}
+
 /// A small seeded generator: the same seed gives the same walk.
 struct Seeded(u64);
 
@@ -1620,8 +1786,14 @@ fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
         WALK_LETTERS
     };
     let mut rng = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    // The Markdown keys' own stream, and steps of their own between the others: the seed's
+    // other steps are the ones it gave before these keys were walked.
+    let mut marks = Seeded(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
     let mut steps = Vec::new();
-    while steps.len() < count {
+    // The steps from `rng`: `count` of them (an arm that gives two can make it one more).
+    let mut drawn = 0;
+    while drawn < count {
+        let before = steps.len();
         match rng.next() % 100 {
             0..35 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
             35..55 => {
@@ -1643,7 +1815,6 @@ fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
             }
             // (On markup a press can follow a link or tick a task box: words with no markup.)
             95 if plain => steps.push(Walk::Press(rng.next())),
-            95 => steps.push(Walk::TabAway),
             // Then Up or Down from a row's far end, where a row that goes on after a soft wrap
             // ends.
             96 if plain => {
@@ -1652,13 +1823,23 @@ fn walk_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
                     Walk::Key(rng.pick(WALK_VERTICAL)),
                 ]);
             }
-            96 => steps.push(Walk::TabAway),
+            95 | 96 => steps.push(Walk::TabAway),
             97 => {
                 let moves: &[&str] = &["right", "left", "down", "up"];
                 steps.push(Walk::Twice(rng.pick(moves), rng.pick(letters)));
             }
             98 => steps.push(Walk::OwnWrite(rng.next())),
             _ => steps.push(Walk::Load(rng.next())),
+        }
+        drawn += steps.len() - before;
+        // On markup, the Markdown keys: Ctrl+B and Ctrl+I on the selection there, and Enter at
+        // the end of a list, task or quote line. Never between a composition and its end.
+        if !plain && marks.next().is_multiple_of(32) {
+            steps.push(match marks.next() % 4 {
+                0 => Walk::MarkKey("ctrl-b"),
+                1 => Walk::MarkKey("ctrl-i"),
+                _ => Walk::ListEnter(marks.next()),
+            });
         }
     }
     steps
@@ -2143,8 +2324,8 @@ struct WalkCounts {
     rule_v: usize,
     typed_after: usize,
     twice: usize,
-    scrolled: usize,
-    paged: usize,
+    /// Each kind of step whose result was compared with the plain editor's.
+    kinds: StepCounts,
 }
 
 impl std::ops::AddAssign for WalkCounts {
@@ -2154,8 +2335,7 @@ impl std::ops::AddAssign for WalkCounts {
         self.rule_v += other.rule_v;
         self.typed_after += other.typed_after;
         self.twice += other.twice;
-        self.scrolled += other.scrolled;
-        self.paged += other.paged;
+        self.kinds += other.kinds;
     }
 }
 
@@ -2337,7 +2517,7 @@ fn random_walk(
                     });
                     shell.settle();
                 }
-                Walk::Key(keys) => shell.press(keys),
+                Walk::Key(keys) | Walk::MarkKey(keys) => shell.press(keys),
                 Walk::Type(letters) => shell.type_text(letters),
                 Walk::Paste(words) => {
                     let words = words.to_owned();
@@ -2464,6 +2644,18 @@ fn random_walk(
                         Which::Plain => plain.focus(window, cx),
                     });
                 }
+                Walk::ListEnter(pick) => {
+                    let words = pair.state(shell, which).0;
+                    let ends = marked_line_ends(&words);
+                    if !ends.is_empty() {
+                        let caret = ends[(pick % ends.len() as u64) as usize];
+                        shell.update(move |_, window, cx| match which {
+                            Which::Note => note.set_caret(caret, window, cx),
+                            Which::Plain => plain.set_caret(caret, cx),
+                        });
+                    }
+                    shell.press("enter");
+                }
                 Walk::OwnWrite(pick) | Walk::Load(pick) => {
                     let words = pair.state(shell, which).0;
                     let at = splat_content_ui::note_editor::floor_boundary(
@@ -2536,11 +2728,11 @@ fn random_walk(
         if note.is_some() {
             counts.plain += 1;
         }
+        let after_compose = n > 0 && matches!(steps[n - 1], Walk::Compose(_));
+        steps[n].count(&mut counts.kinds, after_compose);
         match steps[n] {
             Walk::Compose(_) => counts.composed += 1,
             Walk::Twice(..) => counts.twice += 1,
-            Walk::Scroll(_) => counts.scrolled += 1,
-            Walk::Key(key) if WALK_PAGES.contains(&key) => counts.paged += 1,
             _ => {}
         }
     }
@@ -2555,10 +2747,28 @@ fn walk_seeds(
     seeds: impl Iterator<Item = u64>,
     vertical: bool,
 ) -> WalkCounts {
-    walk_seeds_with(pair, shell, forms, seeds, |seed| {
+    let walk = if vertical {
+        WalkOf::Plain
+    } else {
+        WalkOf::Markup
+    };
+    walk_seeds_with(pair, shell, forms, seeds, walk, |seed| {
         walk_steps(seed, WALK_LENGTH, vertical)
     })
 }
+
+/// Which walk a count is of: its floors (`StepCounts::short`).
+#[derive(Clone, Copy)]
+enum WalkOf {
+    Plain = 0,
+    Markup = 1,
+    /// Issue 982's walk on a long note.
+    Long = 2,
+}
+
+/// The long walk's floors: keys, letters, presses, presses at a row's end, scrolls, page keys
+/// and rule V checks, about four fifths of what its seeds give.
+const LONG_FLOOR: [usize; 7] = [320, 65, 38, 29, 60, 65, 180];
 
 /// Every seed's walk of the steps `steps` gives it, then one failure naming each seed that
 /// disagreed; the steps counted by kind.
@@ -2567,6 +2777,7 @@ fn walk_seeds_with(
     shell: &mut Shell,
     forms: &[String; 2],
     seeds: impl Iterator<Item = u64>,
+    walk: WalkOf,
     steps: impl Fn(u64) -> Vec<Walk>,
 ) -> WalkCounts {
     let mut counts = WalkCounts::default();
@@ -2589,6 +2800,17 @@ fn walk_seeds_with(
         failed.is_empty(),
         "the note editor and the plain editor agree on every seed:\n{}",
         failed.join("\n")
+    );
+    let mut short = counts.kinds.short(walk);
+    if counts.rule_v < [0, 0, LONG_FLOOR[6]][walk as usize] {
+        short.push(format!(
+            "rule V: {} checks, floor {}",
+            counts.rule_v, LONG_FLOOR[6]
+        ));
+    }
+    assert!(
+        short.is_empty(),
+        "each kind of step ran at least its floor: {short:#?}"
     );
     counts
 }
@@ -2643,13 +2865,11 @@ fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
         // Seed 103 fails on stage 1 as well (a Shift+Up after two scrolls takes its row's end,
         // not the stop at the run's x): a fault of rule V that is not this change's, reported.
         [100, 101, 102, 104, 105, 106].into_iter(),
+        WalkOf::Long,
         |seed| long_walk_steps(seed, 120),
     );
     LONG_WALK.with(|long| long.set(false));
-    assert!(
-        counts.scrolled > 0 && counts.paged > 0 && counts.rule_v > 0,
-        "the long walk scrolled, paged and moved up and down: {counts:?}"
-    );
+    eprintln!("the long walk: {counts:?}");
 }
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
@@ -2967,6 +3187,157 @@ fn undo_goes_back_across_blocks() {
         synced,
         "the box is still valid Markdown"
     );
+    // Issue 984, in both editors: Enter goes on with a task list and ends it on the empty
+    // item, Ctrl+B and Ctrl+I put marks around a selection, and each key is one Undo step that
+    // gives back the words and the selection from before it. The letters typed before a key are
+    // a step of their own.
+    let words = "Birch\n\n- [x] Count";
+    let typed = "Birch\n\n- [x] Count oaks";
+    let at = |n: usize| n..n;
+    for which in [Which::Note, Which::Plain] {
+        pair.reset(&mut shell, which, words, at(words.len()), false);
+        shell.type_text(" oaks");
+        shell.press("enter");
+        let next = format!("{typed}\n- [ ] ");
+        let went_on = (next.clone(), at(next.len()), false);
+        assert_eq!(
+            pair.state(&mut shell, which),
+            went_on,
+            "{which:?}: Enter makes the next task, its box empty"
+        );
+        shell.press("enter");
+        let ended = format!("{typed}\n");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (ended.clone(), at(ended.len()), false),
+            "{which:?}: Enter on the empty task ends the list"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            went_on,
+            "{which:?}: one Ctrl+Z takes back the list's end"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (typed.to_owned(), at(typed.len()), false),
+            "{which:?}: one Ctrl+Z takes back the next task"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which).0,
+            words,
+            "{which:?}: the letters typed before are a step of their own"
+        );
+        // A5: Shift+Enter is a plain line break, in a list too.
+        pair.reset(&mut shell, which, typed, at(typed.len()), false);
+        shell.press("shift-enter");
+        let broken = format!("{typed}\n");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (broken.clone(), at(broken.len()), false),
+            "{which:?}: Shift+Enter is a plain line break"
+        );
+        let count = words.find("Count").unwrap();
+        pair.reset(&mut shell, which, words, count..count + 5, true);
+        shell.press("ctrl-b");
+        let strong = words.replace("Count", "**Count**");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (strong.clone(), count + 2..count + 7, true),
+            "{which:?}: Ctrl+B puts strong marks around the selection, which stays on its words"
+        );
+        shell.press("ctrl-i");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (
+                words.replace("Count", "***Count***"),
+                count + 3..count + 8,
+                true
+            ),
+            "{which:?}: Ctrl+I adds emphasis to strong words"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (strong.clone(), count + 2..count + 7, true),
+            "{which:?}: one Ctrl+Z takes back the emphasis"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (words.to_owned(), count..count + 5, true),
+            "{which:?}: one Ctrl+Z takes back the strong marks"
+        );
+        // Ctrl+Shift+Z is Redo, as Ctrl+Y is (the plain field's Redo puts the caret at the end
+        // of what it puts back, a known limit).
+        shell.press("ctrl-shift-z");
+        let redone = pair.state(&mut shell, which);
+        assert_eq!(
+            redone.0, strong,
+            "{which:?}: Ctrl+Shift+Z gives the strong marks back"
+        );
+        if which == Which::Note {
+            assert_eq!(redone, (strong.clone(), count + 2..count + 7, true));
+        }
+        // The keys act where the Reader agrees (`markdown_keys` holds the full table): a tab
+        // indented list goes on; Enter in a fence not closed yet, or where an empty item would
+        // turn the words above into a heading, is the plain line break; Ctrl+B across two items
+        // does nothing.
+        for (before, selected, key, after) in [
+            ("- ash\n\t+ birch", "", "enter", "- ash\n\t+ birch\n\t+ "),
+            ("- ```", "", "enter", "- ```\n"),
+            ("Pond\n- fish", "fish", "enter", "Pond\n- \nfish"),
+            (
+                "- ash\n\t+ birch",
+                "ash\n\t+ birch",
+                "ctrl-b",
+                "- ash\n\t+ birch",
+            ),
+            // Marks that would change a link's target or end a heading do nothing; marks
+            // inside a link's words keep its target.
+            (
+                "[[Fireball|Blast]]",
+                "Blast",
+                "ctrl-b",
+                "[[Fireball|**Blast**]]",
+            ),
+            ("[[Fireball]]", "Fireball", "ctrl-b", "[[Fireball]]"),
+            (
+                "[the ford](ferry.md)",
+                "ford](ferry",
+                "ctrl-i",
+                "[the ford](ferry.md)",
+            ),
+            ("Gate\n---", "Gate\n---", "ctrl-b", "Gate\n---"),
+            // Enter in an item does not turn the paragraph below it into code.
+            (
+                "- Watch\n\n    Bring a **torch**.",
+                "\n\n    Bring",
+                "enter",
+                "- Watch\n\n\n    Bring a **torch**.",
+            ),
+        ] {
+            let from = if selected.is_empty() {
+                before.len()
+            } else {
+                before.find(selected).unwrap()
+            };
+            let selection = if key == "enter" {
+                from..from
+            } else {
+                from..from + selected.len()
+            };
+            pair.reset(&mut shell, which, before, selection, false);
+            shell.press(key);
+            assert_eq!(
+                pair.state(&mut shell, which).0,
+                after,
+                "{which:?}: {key} on {before:?}"
+            );
+        }
+    }
 }
 
 impl NoteHandle {
@@ -3120,6 +3491,45 @@ fn a_composition_ends_where_it_is_before_a_move() {
             results[1], results[0],
             "Tab commits the marked text before acting"
         );
+    }
+    // Ctrl+B and Ctrl+I during a composition do nothing: the text stays marked, and the commit
+    // lands where it was composed, in the note and in a plain source field alike.
+    {
+        let pair = show(&mut shell, "- fir");
+        for which in [Which::Note, Which::Plain] {
+            for key in ["ctrl-b", "ctrl-i"] {
+                pair.reset(&mut shell, which, "- fir", 5..5, false);
+                let (note, plain) = (pair.note.clone(), pair.plain.clone());
+                let input = shell.update(move |_, window, cx| match which {
+                    Which::Note => {
+                        note.compose("ふ", window, cx);
+                        note.input(cx)
+                    }
+                    Which::Plain => {
+                        plain.compose("ふ", window, cx);
+                        plain.input()
+                    }
+                });
+                shell.press(key);
+                let held = shell.update(|_, window, cx| {
+                    use gpui::EntityInputHandler as _;
+                    input.update(cx, |input, cx| {
+                        input.marked_text_range(window, cx).is_some()
+                    })
+                });
+                assert!(held, "{which:?} {key}: the text stays marked");
+                let (note, plain) = (pair.note.clone(), pair.plain.clone());
+                shell.update(move |_, window, cx| match which {
+                    Which::Note => note.commit("舟", window, cx),
+                    Which::Plain => plain.commit("舟", window, cx),
+                });
+                assert_eq!(
+                    pair.state(&mut shell, which).0,
+                    "- fir舟",
+                    "{which:?} {key}: the commit lands where it was composed"
+                );
+            }
+        }
     }
 }
 
