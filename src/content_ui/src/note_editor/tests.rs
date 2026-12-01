@@ -888,3 +888,201 @@ fn a_selection_the_change_touches_becomes_a_caret_at_its_end() {
     let selection = doc.model.selection().unwrap();
     assert_eq!((selection.range(), selection.reversed()), (at..at, false));
 }
+
+/// Every move of the mode from a hold: `Hold` keeps the seat it holds; each other move ends the
+/// hold and acts as on the note open at the hold's selection (the seat it held, or the derived
+/// one when it held none).
+#[test]
+fn every_move_from_a_hold() {
+    let source = "One.\n\nTwo **strong**.\n\nThree.\n";
+    let model = NoteModel::new(source);
+    let segments = model.segments().to_vec();
+    let one = derived(&segments, Selection::caret(1));
+    let two = source.find("Two").unwrap();
+    let three = source.find("Three").unwrap();
+    let selection = Selection::of(1..three + 2, false);
+    let held = Mode::Holding {
+        selection,
+        seat: Some(one),
+    };
+    let at_rest = Mode::Holding {
+        selection,
+        seat: None,
+    };
+    let open = |selection: Selection| Mode::Open {
+        selection,
+        seat: derived(&segments, selection),
+    };
+    let other = Selection::of(two..two + 3, true);
+    // Hold: the seat stays, with a seat or without one.
+    assert_eq!(
+        held.next(ModeMove::Hold(other), &segments, 0),
+        Mode::Holding {
+            selection: other,
+            seat: Some(one)
+        }
+    );
+    assert_eq!(
+        at_rest.next(ModeMove::Hold(other), &segments, 0),
+        Mode::Holding {
+            selection: other,
+            seat: None
+        }
+    );
+    assert_eq!(
+        Mode::AtRest.next(ModeMove::Hold(other), &segments, 0),
+        Mode::Holding {
+            selection: other,
+            seat: None
+        },
+        "a hold in a note at rest holds no seat"
+    );
+    assert_eq!(
+        open(Selection::caret(1)).next(ModeMove::Hold(other), &segments, 0),
+        Mode::Holding {
+            selection: other,
+            seat: Some(one)
+        },
+        "a hold keeps the open block"
+    );
+    for from in [held, at_rest] {
+        // Open and Place: that selection, its derived seat.
+        assert_eq!(from.next(ModeMove::Open(other), &segments, 0), open(other));
+        assert_eq!(from.next(ModeMove::Place(other), &segments, 0), open(other));
+        // Settle: the hold's selection, its derived seat.
+        assert_eq!(from.next(ModeMove::Settle, &segments, 0), open(selection));
+    }
+    // Track: the held seat, to its new end; Widen: the held seat, one segment wider.
+    let end = NoteByte::new(one.end().get() + 1);
+    assert_eq!(
+        held.next(ModeMove::Track(other, end), &segments, 0),
+        Mode::Open {
+            selection: other,
+            seat: Seat { end, ..one }
+        }
+    );
+    assert_eq!(
+        held.next(ModeMove::Widen(Toward::End), &segments, 0),
+        Mode::Open {
+            selection,
+            seat: widened(&segments, one, Toward::End, 0).unwrap()
+        }
+    );
+}
+
+/// A hold from the open block into drawn blocks: the seat stays, the view holds the hold's part
+/// in it, and the text area holding exactly that part is no move. Anything else it holds is a
+/// move, which ends the hold; the hold's end takes its range as the selection, and the seat
+/// derives.
+#[test]
+fn a_hold_shows_its_part_in_the_seat() {
+    let source = "One two.\n\nThree four.\n\nFive.\n";
+    let mut doc = Doc::new(source);
+    let three = source.find("Three").unwrap();
+    let five = source.find("Five").unwrap();
+    doc.model.set_selection(Selection::caret(4));
+    let seat = doc.model.seat().unwrap();
+    doc.model.hold(NoteByte::new(4), NoteByte::new(five + 2));
+    assert!(doc.model.holding());
+    assert_eq!(doc.model.seat(), Some(seat), "the seat stays");
+    let view = doc.model.view().unwrap();
+    assert_eq!(view.text, "One two.");
+    let clip = ViewSelection::of(4..8, false);
+    assert_eq!(view.selection, clip, "the hold's part in the seat");
+    assert_eq!(doc.model.drawn_selection(), vec![8..five + 2]);
+    // The text area shows that part: nothing moved, and the hold goes on.
+    assert_eq!(doc.take("One two.", clip), Taken::Same);
+    assert!(doc.model.holding());
+    // Back toward the anchor and past it: the part follows.
+    doc.model.hold(NoteByte::new(4), NoteByte::new(1));
+    assert_eq!(
+        doc.model.view().unwrap().selection,
+        ViewSelection::of(1..4, true)
+    );
+    assert_eq!(doc.model.drawn_selection(), Vec::<Range<usize>>::new());
+    // The text area shows another selection: a move, which ends the hold.
+    doc.model.hold(NoteByte::new(4), NoteByte::new(three + 2));
+    assert_eq!(
+        doc.take("One two.", ViewSelection::of(2..2, false)),
+        Taken::Moved
+    );
+    assert!(!doc.model.holding());
+    assert_eq!(doc.model.selection(), Some(Selection::caret(2)));
+    // The end of a hold: its range is the selection, and the blocks it touches open.
+    doc.model.hold(NoteByte::new(4), NoteByte::new(three + 2));
+    doc.model.end_hold(None);
+    assert!(!doc.model.holding());
+    assert_eq!(
+        doc.model.selection(),
+        Some(Selection::of(4..three + 2, false))
+    );
+    assert_eq!(doc.model.view().unwrap().text, "One two.\n\nThree four.");
+    // A hold that runs above the seat: the Reader shows the parts on both sides.
+    doc.model.set_selection(Selection::caret(three + 1));
+    doc.model.hold(NoteByte::new(five + 1), NoteByte::new(1));
+    assert_eq!(
+        doc.model.drawn_selection(),
+        vec![1..three, three + 11..five + 1]
+    );
+    assert_eq!(
+        doc.model.view().unwrap().selection,
+        ViewSelection::of(0..11, true),
+        "the whole seat, the caret at its start"
+    );
+}
+
+/// A hold in a note at rest: no seat and no view, the Reader shows the whole range; its end
+/// opens the blocks the range touches.
+#[test]
+fn a_hold_at_rest_opens_at_its_end() {
+    let source = "One two.\n\nThree four.\n";
+    let mut doc = Doc::new(source);
+    let three = source.find("Three").unwrap();
+    doc.model.hold(NoteByte::new(three + 3), NoteByte::new(2));
+    assert!(doc.model.holding());
+    assert_eq!(doc.model.seat(), None);
+    assert_eq!(doc.model.view(), None);
+    assert_eq!(doc.model.drawn_selection(), vec![2..three + 3]);
+    assert_eq!(doc.take("x", ViewSelection::default()), Taken::Same);
+    assert!(doc.model.holding(), "no view: nothing ends it");
+    doc.model.end_hold(Some(NoteByte::new(1)));
+    assert_eq!(
+        doc.model.selection(),
+        Some(Selection::of(1..three + 3, true)),
+        "the head where the release put it"
+    );
+    assert_eq!(doc.model.view().unwrap().text, source.trim_end());
+}
+
+/// A hold that stays inside the open block is today's selection: the same view, nothing for the
+/// Reader, and its end keeps the seat.
+#[test]
+fn a_hold_inside_the_open_block_is_the_selection() {
+    let source = "Alpha beta gamma.\n\nDelta.\n";
+    let mut held = NoteModel::new(source);
+    held.set_selection(Selection::caret(3));
+    let mut placed = held.clone();
+    held.hold(NoteByte::new(3), NoteByte::new(12));
+    placed.set_selection(Selection::of(3..12, false));
+    assert_eq!(held.view(), placed.view());
+    assert_eq!(held.seat(), placed.seat());
+    assert_eq!(held.drawn_selection(), Vec::<Range<usize>>::new());
+    held.end_hold(None);
+    assert_eq!(held.mode(), placed.mode());
+}
+
+/// The end of a hold takes both marks of a pair or neither: a head at a link's first drawn
+/// letter takes the `[`.
+#[test]
+fn a_hold_ends_with_whole_pairs() {
+    let source = "Ride to [the ford](ford.md) now.\n";
+    let mut model = NoteModel::new(source);
+    let the = source.find("the").unwrap();
+    model.hold(NoteByte::new(source.find("now").unwrap()), NoteByte::new(the));
+    model.end_hold(None);
+    let link = source.find('[').unwrap();
+    assert_eq!(
+        model.selection(),
+        Some(Selection::of(link..source.find("now").unwrap(), true))
+    );
+}

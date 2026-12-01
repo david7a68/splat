@@ -59,6 +59,86 @@ pub fn markdown_key(
     })
 }
 
+/// Bytes `range` of `words`, grown so that the drawn rows show what a key acts on: a range read
+/// on drawn words never ends inside hidden markup, but it can end at a pair's inner edge, and
+/// then it would hold one mark of the pair and not the other. Read from the parse
+/// (`Reading`), never from a text pattern; it only grows, and a second time changes nothing.
+///
+/// - An inline pair (a link, a wikilink, an image, an emphasis, a strong, a strikethrough, a
+///   code span): a range that holds a byte of one of its marks holds the whole pair.
+/// - An HTML block or comment, and each of `wholes` (the blocks the caller draws as one, a
+///   figure's or a managed block's source): an end inside one moves to its edge, so the range
+///   holds it whole.
+/// - A table: an end inside a row moves to that row's start or end (the Reader shows a table's
+///   rows selected whole).
+///
+/// List marks and heading marks start lines; they are no pairs, and no rule moves an end there.
+/// An empty range (a caret) stays as it is.
+pub fn select_drawn(words: &str, range: Range<usize>, wholes: &[Range<usize>]) -> Range<usize> {
+    let end = floor_boundary(words, range.end.max(range.start));
+    let mut range = floor_boundary(words, range.start.min(range.end)).min(end)..end;
+    if range.is_empty() {
+        return range;
+    }
+    let reading = Reading::of(words);
+    let blocks: Vec<Range<usize>> = reading
+        .nodes
+        .iter()
+        .filter(|node| node.kind == Kind::Tag(TagEnd::HtmlBlock))
+        .map(|node| node.start..node.end)
+        .chain(wholes.iter().cloned())
+        .collect();
+    let tables: Vec<Range<usize>> = reading
+        .nodes
+        .iter()
+        .filter(|node| node.kind == Kind::Tag(TagEnd::Table))
+        .map(|node| node.start..node.end)
+        .collect();
+    let inside = |at: usize, block: &Range<usize>| block.start < at && at < block.end;
+    // Each rule only grows the range, so this ends; a range that one rule grew may meet
+    // another (a link's edge inside a table row).
+    loop {
+        let before = range.clone();
+        let meets = |marks: Range<usize>, range: &Range<usize>| {
+            marks.start < range.end && range.start < marks.end
+        };
+        for (outer, inner) in &reading.pairs {
+            if meets(outer.start..inner.start, &range) || meets(inner.end..outer.end, &range) {
+                range = range.start.min(outer.start)..range.end.max(outer.end);
+            }
+        }
+        for block in &blocks {
+            if inside(range.start, block) {
+                range.start = block.start;
+            }
+            if inside(range.end, block) {
+                range.end = block.end;
+            }
+        }
+        for table in &tables {
+            // The row of the table that holds byte `at`: its source line, inside the table.
+            let row = |at: usize| {
+                line_start(words, at).max(table.start)..line_end(words, at).min(table.end)
+            };
+            if inside(range.start, table) {
+                let row = row(range.start);
+                if inside(range.start, &row) {
+                    range.start = row.start;
+                }
+            }
+            if inside(range.end, table) {
+                let row = row(range.end);
+                if inside(range.end, &row) {
+                    range.end = row.end;
+                }
+            }
+        }
+        if range == before {
+            return range;
+        }
+    }
+}
+
 /// A rule's result: the bytes `range` become the text, and the selection after it.
 type Rewrite = (Range<usize>, String, Range<usize>);
 
@@ -163,6 +243,9 @@ struct Reading<'a> {
     /// Every emphasis, strong and strikethrough: its style, and its first word's start and last
     /// word's end (two of one style side by side are two, not one).
     emphases: Vec<(u8, usize, usize)>,
+    /// Every inline pair (a link, an image, an emphasis, a strong, a strikethrough, a code
+    /// span): its bytes, and the bytes between its two marks (`select_drawn`).
+    pairs: Vec<(Range<usize>, Range<usize>)>,
 }
 
 impl<'a> Reading<'a> {
@@ -197,6 +280,20 @@ impl<'a> Reading<'a> {
                     }
                 }
             };
+        let mut pairs = Vec::new();
+        // The inline pairs open at the event: each one's bytes, and the bytes of what is in it
+        // so far.
+        let mut inlines: Vec<(Range<usize>, Option<Range<usize>>)> = Vec::new();
+        let paired = |end: TagEnd| {
+            matches!(
+                end,
+                TagEnd::Emphasis
+                    | TagEnd::Strong
+                    | TagEnd::Strikethrough
+                    | TagEnd::Link
+                    | TagEnd::Image
+            )
+        };
         let mut parse = Parser::new_ext(words, OUTLINE_OPTIONS).into_offset_iter();
         // A tight list's item holds its words with no paragraph, a loose one's in a paragraph:
         // the reading gives a tight item's words a paragraph of their own, so a list reads the
@@ -204,6 +301,41 @@ impl<'a> Reading<'a> {
         // here, and the furthest byte of its words.
         let mut tight: Option<(usize, usize)> = None;
         for (event, range) in parse.by_ref() {
+            match &event {
+                Event::End(end) if paired(*end) => {
+                    if let Some((outer, inner)) = inlines.pop() {
+                        let inner = inner.unwrap_or(outer.end..outer.end);
+                        pairs.push((outer, inner));
+                    }
+                }
+                _ => {
+                    // What an open pair holds: from its first event to its last one's end.
+                    for (_, inner) in &mut inlines {
+                        *inner = Some(match inner.take() {
+                            Some(held) => held.start.min(range.start)..held.end.max(range.end),
+                            None => range.clone(),
+                        });
+                    }
+                    match &event {
+                        Event::Start(tag) if paired(tag.to_end()) => {
+                            inlines.push((range.clone(), None));
+                        }
+                        // A code span's marks are the backtick runs at its two ends.
+                        Event::Code(_) => {
+                            let code = &words.as_bytes()[range.clone()];
+                            let open = code.iter().take_while(|byte| **byte == b'`').count();
+                            let close = code[open..]
+                                .iter()
+                                .rev()
+                                .take_while(|byte| **byte == b'`')
+                                .count();
+                            let inner = range.start + open..range.end - close;
+                            pairs.push((range.clone(), inner));
+                        }
+                        _ => {}
+                    }
+                }
+            }
             let inline = match &event {
                 Event::Start(tag) => matches!(
                     tag.to_end(),
@@ -356,6 +488,7 @@ impl<'a> Reading<'a> {
             nodes,
             runs,
             emphases,
+            pairs,
         }
     }
 
