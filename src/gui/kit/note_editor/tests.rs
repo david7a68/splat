@@ -2401,8 +2401,8 @@ fn drags(shell: &mut Shell) {
     // not change. A press and release with no move ticks it (A1).
     pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
     let task = shell.bounds("Open").expect("the open task box");
-    // The box is drawn before its words, at its item's start.
-    let anchor = DRAG_NOTE.find("- [ ]").expect("the task item");
+    // The box is drawn before its words: a drag from it starts at its words.
+    let anchor = DRAG_NOTE.find("Pay the").expect("the task's words");
     shell.mouse(Down, task.center(), none);
     let slop = gpui::point(task.center().x + px(2.0), task.center().y);
     shell.mouse(Move, slop, none);
