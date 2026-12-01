@@ -334,11 +334,15 @@ impl RenderOnce for NoteEditor {
                     field::link_press(&linked, Some(&link_whole), event, window, cx).is_some();
                 // Taken: the default is prevented, which the text area's own press (and so its
                 // own drag) and the focus transfer of the elements under it respect; Ctrl+click
-                // on a link in the source still sees the press (`follow_links_in`).
+                // on a link in the source still sees the press (`follow_links_in`). The text
+                // area's press kept the window's own text selection (the root's layer) from
+                // starting at it; the press is the editor's now, so the editor does that.
                 if again.update(cx, |state, cx| {
                     state.input(moves::Input::PressInArea(event, link), window, cx)
                 }) {
                     window.prevent_default();
+                    gpui_component::GlobalState::init(cx);
+                    gpui_component::GlobalState::suppress_text_selection(cx);
                 }
             });
             field::follow_links_in(area, &input, &press, self.links.clone(), Some(whole))
@@ -497,17 +501,6 @@ impl RenderOnce for NoteEditor {
         if self.fill {
             frame = frame.h_full();
         }
-        // A left press in the frame beside the document (its padding left or right of the rows),
-        // which no block takes: a press at that point, which is the start or the end of the row
-        // beside it (`moves::byte_at`), as a text area takes a press in its own padding.
-        let beside = state.clone();
-        frame = frame.on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-            if beside.read(cx).beside(event.position) {
-                beside.update(cx, |state, cx| {
-                    state.input(moves::Input::Press(moves::Press::At, event), window, cx)
-                });
-            }
-        });
         frame = moves::keys(frame, &state);
         let frame = target(frame, name);
         target(frame, element_name(&self.id))

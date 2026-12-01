@@ -2665,9 +2665,9 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     };
     let over = drawn(shell, to);
     let over = gpui::point(over.left() + px(10.0), over.center().y);
-    if std::env::var_os("RECHECK_ACTIVE_BAR").is_some() {
-        // Put the thumb at the top. The bottom of the track then lies outside it.
-        // A click on the thumb itself can keep the scroll offset.
+    {
+        // A press on the host's scroll bar keeps the caret and scrolls: the thumb at the top,
+        // a press on the track below it.
         let h = note.clone();
         shell.update(move |_, window, cx| {
             h.scroll(cx).set_offset(gpui::point(px(0.), px(0.)));
@@ -2695,12 +2695,11 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
         let h = note.clone();
         let after = shell.update(move |_, _, cx| h.scroll(cx).offset());
         let selected = read(shell).1;
-        eprintln!(
-            "ACTIVE BAR max {max:?}, viewport {viewport:?}, scroll {at_start:?} -> {after:?}, caret {:?} -> {selected:?}",
-            initial.1
+        assert_eq!(
+            selected, initial.1,
+            "a press on the scroll bar keeps the caret"
         );
-        assert_eq!(selected, initial.1, "a scrollbar click must keep the caret");
-        assert_ne!(after, at_start, "a click on the track scrolls");
+        assert_ne!(after, at_start, "a press on the track scrolls");
         let h = note.clone();
         shell.update(move |_, window, cx| {
             h.scroll(cx).set_offset(original_offset);
@@ -4997,10 +4996,9 @@ fn walk_gesture(
             gpui::point(frame.right() + px(24.0), b.y),
         ))
     });
-    let (a, b, left, right) =
-        places.ok_or_else(|| {
-            format!("bytes {bytes:?} have no caret place inside the window in {which:?}")
-        })?;
+    let (a, b, left, right) = places.ok_or_else(|| {
+        format!("bytes {bytes:?} have no caret place inside the window in {which:?}")
+    })?;
     let down = |at, clicks, shift: bool| {
         PlatformInput::MouseDown(gpui::MouseDownEvent {
             button: Left,
@@ -5072,8 +5070,12 @@ fn walk_gesture(
                 // The words around the two bytes, as the plain editor holds them now.
                 let around = |at: usize| {
                     let at = splat_content_ui::note_editor::floor_boundary(&now, at);
-                    let from = splat_content_ui::note_editor::floor_boundary(&now, at.saturating_sub(8));
-                    let to = splat_content_ui::note_editor::floor_boundary(&now, (at + 8).min(now.len()));
+                    let from =
+                        splat_content_ui::note_editor::floor_boundary(&now, at.saturating_sub(8));
+                    let to = splat_content_ui::note_editor::floor_boundary(
+                        &now,
+                        (at + 8).min(now.len()),
+                    );
                     format!("{:?}|{:?}", &now[from..at], &now[at..to])
                 };
                 kept.fault = Some(format!(
@@ -9317,7 +9319,10 @@ fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
     let mut shell = Shell::new("gpui-note-editor-letters", Seed::Campaign);
     let pair = show(&mut shell, "Ready.");
     pair.match_plain_wrap(&mut shell);
-    for (words, a) in [("The official office sells fish.", 4), ("Élan déjà à côté.", 0)] {
+    for (words, a) in [
+        ("The official office sells fish.", 4),
+        ("Élan déjà à côté.", 0),
+    ] {
         for dx in 0..36 {
             let [note, plain] = click_right_of(&pair, &mut shell, words, a, dx as f32);
             assert_eq!(note, plain, "{words:?}: a click {dx} px right of byte {a}");
@@ -9426,7 +9431,7 @@ fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
 }
 
 #[test]
-fn frozen_recheck_observers() {
+fn an_editor_at_rest_watches_no_key() {
     use gpui::EntityInputHandler as _;
     let mut shell = Shell::new("gpui-review-observer", Seed::Campaign);
     let words = "The gate.\n\nAt the ford.";
@@ -9475,7 +9480,7 @@ fn frozen_recheck_observers() {
 }
 
 #[test]
-fn frozen_recheck_hidden_press() {
+fn a_hover_after_a_press_lost_while_hidden_opens_nothing() {
     use crate::gui::harness::{
         Batched,
         MouseInput::{Down, Up},
@@ -9514,16 +9519,25 @@ fn frozen_recheck_hidden_press() {
     );
 }
 
-/// Read the editor and the column from their own painted bounds in each revision.
-pub(crate) fn frozen_host_edges(
+/// A press in a page's host around its note editor (`frame`: the host's text bounds) left,
+/// right, above or below the rows, and one on the host's scroll bar, keeps the caret, each from
+/// the caret at the window's start; the selection and the scroll are put back after each.
+/// `own`: the edges where that point is the note's own, as on `main` (the room below the last
+/// block puts the caret at the note's end; the open block's text area takes a press in it).
+pub(crate) fn a_press_in_the_hosts_padding_keeps_the_caret(
     shell: &mut Shell,
     note: &NoteHandle,
     frame: gpui::Bounds<gpui::Pixels>,
     host: &str,
+    own: &[&str],
 ) {
-    for name in ["left", "right", "above", "below", "bar"] {
+    let mut moved = Vec::new();
+    for name in ["left", "right", "above", "below", "bar"]
+        .into_iter()
+        .filter(|name| !own.contains(name))
+    {
         let h = note.clone();
-        let (r, offset, first) = shell
+        let (kept, offset, first) = shell
             .update(move |_, _, cx| (h.read(cx).selection, h.scroll(cx).offset(), h.window(cx)));
         let h = note.clone();
         shell.update(move |_, window, cx| {
@@ -9534,32 +9548,33 @@ pub(crate) fn frozen_host_edges(
         let (row, column) =
             shell.update(move |_, _, cx| (h.bounds_at(first, cx).unwrap(), h.scroll(cx).bounds()));
         let y = row.center().y;
-        let p = match name {
+        let at = match name {
             "left" => gpui::point(frame.left() + px(0.75), y),
             "right" => gpui::point(frame.right() - px(0.75), y),
             "above" => gpui::point(row.left() + px(2.), frame.top() + px(0.25)),
             "below" => gpui::point(row.left() + px(2.), frame.bottom() - px(0.25)),
             _ => gpui::point(column.right() - px(1.), column.center().y),
         };
-        shell.click_at(p);
+        shell.click_at(at);
         let h = note.clone();
-        let (after, focus, scroll) = shell.update(move |_, window, cx| {
-            (
-                h.read(cx).selection,
-                h.focused(window, cx),
-                h.scroll(cx).offset(),
-            )
-        });
-        eprintln!(
-            "EDGES {host} {name} point={p:?} frame={frame:?} text={row:?} column={column:?} selected={after:?}, focus={focus}, scroll={scroll:?}"
-        );
+        let after = shell.update(move |_, _, cx| h.read(cx).selection);
+        if after != (first..first) {
+            moved.push(format!(
+                "{name}: {at:?} in {frame:?} gave {after:?}, not {first}"
+            ));
+        }
         let h = note.clone();
         shell.update(move |_, window, cx| {
-            h.select(r, window, cx);
+            h.select(kept, window, cx);
             h.scroll(cx).set_offset(offset);
             window.refresh();
         });
     }
+    assert!(
+        moved.is_empty(),
+        "{host}: a press around the rows keeps the caret:\n{}",
+        moved.join("\n")
+    );
 }
 
 /// A click `dx` px right of byte `a`'s caret place in each editor, holding `words` with the
@@ -9579,7 +9594,10 @@ fn click_right_of(
                 Which::Note => note.input(cx),
                 Which::Plain => plain.input(),
             };
-            let caret = input.read(cx).range_to_bounds(&(a..a)).expect("a caret place");
+            let caret = input
+                .read(cx)
+                .range_to_bounds(&(a..a))
+                .expect("a caret place");
             gpui::point(caret.left() + px(dx), caret.center().y)
         });
         shell.click_at(point);
@@ -9647,7 +9665,11 @@ fn the_limits_of_the_open_block_hit_test() {
     let note = pair.note.clone();
     pair.reset(&mut shell, Which::Note, words, 0..0, false);
     let point = shell.update(move |_, _, cx| {
-        let caret = note.input(cx).read(cx).range_to_bounds(&(last..last)).unwrap();
+        let caret = note
+            .input(cx)
+            .read(cx)
+            .range_to_bounds(&(last..last))
+            .unwrap();
         gpui::point(caret.left(), caret.center().y)
     });
     shell.click_at(point);
@@ -9684,30 +9706,39 @@ fn the_limits_of_the_open_block_hit_test() {
     }
 }
 
+/// A press in the frame of a note at rest, beside its rows (left, right, above): the note
+/// takes the keyboard and opens at its start, as focus opens it; below the last block (the
+/// room there), the caret goes to the note's end.
 #[test]
-fn frozen_recheck_resting_edges() {
+fn a_press_beside_a_note_at_rest() {
+    let words = "At the ford.\n\nThe ferryman waits.";
     for name in ["left", "right", "above", "below"] {
         let mut shell = Shell::new("gpui-review-rest-edges", Seed::Campaign);
-        let pair = show(&mut shell, "At the ford.\n\nThe ferryman waits.");
+        let pair = show(&mut shell, words);
         let frame = shell.bounds("Note editor").unwrap();
         let first = drawn(&mut shell, "At the ford.");
         let last = drawn(&mut shell, "The ferryman waits.");
-        let p = match name {
+        let at = match name {
             "left" => gpui::point(frame.left() + px(0.75), last.center().y),
             "right" => gpui::point(frame.right() - px(0.75), last.center().y),
             "above" => gpui::point(first.left() + px(2.), frame.top() + px(0.25)),
             _ => gpui::point(last.left() + px(2.), last.bottom() + px(8.)),
         };
-        shell.click_at(p);
-        let n = pair.note.clone();
-        let (r, f) =
-            shell.update(move |_, window, cx| (n.read(cx).selection, n.focused(window, cx)));
-        eprintln!("EDGES rest {name} point={p:?} frame={frame:?} selected={r:?}, focus={f}");
+        shell.click_at(at);
+        let note = pair.note.clone();
+        let (selected, focused) =
+            shell.update(move |_, window, cx| (note.read(cx).selection, note.focused(window, cx)));
+        let caret = if name == "below" { words.len() } else { 0 };
+        assert_eq!(
+            (pair.state(&mut shell, Which::Note).0, selected, focused),
+            (words.to_owned(), caret..caret, true),
+            "a press {name} of a note at rest"
+        );
     }
 }
 
 #[test]
-fn frozen_recheck_bound_key_on_box() {
+fn a_key_during_a_press_on_a_control_changes_no_word() {
     use crate::gui::harness::MouseInput::{Down, Up};
     let mut shell = Shell::new("gpui-frozen-box-key", Seed::Campaign);
     let pair = show(&mut shell, DRAG_NOTE);
@@ -9728,7 +9759,7 @@ fn frozen_recheck_bound_key_on_box() {
 }
 
 #[test]
-fn frozen_recheck_hover_then_type_in_other_field() {
+fn a_hover_after_a_press_lost_to_another_field_keeps_its_keys() {
     use crate::gui::harness::MouseInput::{Down, Up};
     let mut shell = Shell::new("gpui-frozen-return-from-field", Seed::Campaign);
     let words = "At the ford.\n\nThe ferryman waits.";
@@ -9789,7 +9820,7 @@ fn frozen_recheck_hover_then_type_in_other_field() {
 }
 
 #[test]
-fn frozen_recheck_word_cap() {
+fn a_double_press_in_a_long_word_takes_128_letters_on_each_side() {
     let mut shell = Shell::new("gpui-review-word-cap", Seed::Campaign);
     let words = "a".repeat(275);
     let pair = show(&mut shell, &words);
@@ -9815,5 +9846,120 @@ fn frozen_recheck_word_cap() {
     assert_eq!(
         selections[0], selections[1],
         "128 characters on either side"
+    );
+}
+
+/// What the library text area's own left press did (gpui-base `on_mouse_down`, state.rs:2845),
+/// now that the editor takes the press: each part that a DM can see, as a case. Its right press
+/// is still the text area's own.
+#[test]
+fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = gpui::Modifiers::default();
+    let mut shell = Shell::new("gpui-note-editor-press-parts", Seed::Campaign);
+    let words = "The gate is open.";
+    let pair = show(&mut shell, words);
+    let note = pair.note.clone();
+    let place = |shell: &mut Shell, at: usize| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| {
+            let caret = note.bounds_at(at, cx).expect("the open block");
+            gpui::point(caret.left() + px(1.0), caret.center().y)
+        })
+    };
+    // (state.rs:2892) The input method's Esc leaves an empty marked range: a press then still
+    // places the caret.
+    pair.reset(&mut shell, Which::Note, words, 17..17, false);
+    let composing = note.clone();
+    shell.update(move |_, window, cx| {
+        composing.compose("é", window, cx);
+        composing.compose("", window, cx);
+    });
+    let at = place(&mut shell, 4);
+    shell.click_at(at);
+    assert_eq!(
+        pair.state(&mut shell, Which::Note),
+        (words.to_owned(), 4..4, false),
+        "a press after the input method's Esc places the caret"
+    );
+    // (state.rs:2865) A press ends the typing group: elsewhere in the block, and at the caret's
+    // own place.
+    for (name, to) in [("elsewhere", 4), ("at the caret", words.len() + 2)] {
+        pair.reset(&mut shell, Which::Note, words, 17..17, false);
+        shell.type_text("ab");
+        let at = if to > words.len() {
+            let note = note.clone();
+            shell.update(move |_, _, cx| {
+                let caret = note.bounds_at(to, cx).expect("the open block");
+                gpui::point(caret.left() + px(4.0), caret.center().y)
+            })
+        } else {
+            place(&mut shell, to)
+        };
+        shell.click_at(at);
+        shell.type_text("cd");
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).0,
+            format!("{words}ab"),
+            "a press {name} ends the typing group: Undo takes only the letters after it"
+        );
+    }
+    // (state.rs:2875) The window's own text selection does not start at the press.
+    pair.reset(&mut shell, Which::Note, words, 17..17, false);
+    let at = place(&mut shell, 4);
+    shell.mouse(Down, at, none);
+    assert!(
+        shell.update(|_, _, cx| gpui_component::GlobalState::is_text_selection_suppressed(cx)),
+        "a press in the open block keeps the window's text selection from starting"
+    );
+    shell.mouse(Up, at, none);
+    // (state.rs:2924, 2968) The right button is the text area's: a right press outside the
+    // selection moves the caret there, one inside keeps it, and the menu opens at the release.
+    for (name, at, kept) in [("outside", 13, 13..13), ("inside", 6, 4..8)] {
+        pair.reset(&mut shell, Which::Note, words, 4..8, false);
+        let point = place(&mut shell, at);
+        let menu = |shell: &mut Shell| {
+            let note = note.clone();
+            shell.update(move |_, _, cx| note.input(cx).read(cx).context_menu_offset())
+        };
+        let before = menu(&mut shell);
+        shell.pointer_batch(vec![pointer_event(
+            Down,
+            point,
+            none,
+            gpui::MouseButton::Right,
+        )]);
+        if before.is_none() {
+            assert!(menu(&mut shell).is_none(), "{name}: no menu at the press");
+        }
+        shell.pointer_batch(vec![pointer_event(
+            Up,
+            point,
+            none,
+            gpui::MouseButton::Right,
+        )]);
+        assert!(
+            menu(&mut shell).is_some(),
+            "{name}: the menu opens at the release"
+        );
+        assert_eq!(
+            pair.state(&mut shell, Which::Note).1,
+            kept,
+            "a right press {name} the selection"
+        );
+        shell.press("escape");
+    }
+    // (state.rs:2972) A drag that comes back to its press: an empty selection, not reversed.
+    pair.reset(&mut shell, Which::Note, words, 17..17, false);
+    let (from, back) = (place(&mut shell, 8), place(&mut shell, 4));
+    shell.mouse(Down, from, none);
+    shell.mouse(Move, back, none);
+    shell.mouse(Move, from, none);
+    shell.mouse(Up, from, none);
+    assert_eq!(
+        pair.state(&mut shell, Which::Note),
+        (words.to_owned(), 8..8, false),
+        "a drag back to its press leaves a caret, not reversed"
     );
 }

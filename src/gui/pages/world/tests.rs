@@ -1878,19 +1878,6 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         words(&mut shell).is_some_and(|words| words.ends_with(" Holds the bridge.")),
         "7: Ctrl+Y gives it back"
     );
-    if std::env::var_os("RECHECK_HOST_PADDING").is_some() {
-        shell.update(|root, _, _| root.app.lookup.close());
-        let h = shell.update(move |root, window, cx| {
-            root.pages
-                .world
-                .jump
-                .editor(campaign.id, faction, window, cx)
-        });
-        let frame = shell.bounds("Text").unwrap();
-        crate::gui::kit::note_editor::tests::frozen_host_edges(&mut shell, &h, frame, "world");
-        return;
-    }
-
     // D1, D2 and D4 in Lookup's editor and in World's (its pane's column, `scroll_in`), on words
     // long enough to scroll (invented words).
     let lines: String = (1..=40)
@@ -1958,6 +1945,18 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         &long,
         "The ferryman waits",
         "Gulls circle",
+    );
+    // A press in World’s pane padding around the note, or on its scroll bar, keeps the caret.
+    let note = editor(&mut shell, false);
+    shell.settle();
+    let frame = shell.bounds("Text").expect("World’s note editor");
+    crate::gui::kit::note_editor::tests::a_press_in_the_hosts_padding_keeps_the_caret(
+        &mut shell,
+        &note,
+        frame,
+        "world",
+        // The open block’s text area reaches the page’s right edge: a press there is its own.
+        &["right"],
     );
     // D5: a press on a note link that moves past the slop selects, and the link is not
     // followed; a press and release on it follows it.

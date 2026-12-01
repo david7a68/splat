@@ -2197,12 +2197,17 @@ fn notes_panel_beside_another_page() {
         "the panel holds the note from What happened: {slice:?}"
     );
     capture(&mut shell, "session-notes__38-notes-panel__1200x800");
-    if std::env::var_os("RECHECK_HOST_PADDING").is_some() {
-        let h = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
-        let frame = shell.bounds("Note text").unwrap();
-        crate::gui::kit::note_editor::tests::frozen_host_edges(&mut shell, &h, frame, "panel");
-        return;
-    }
+    // A press in the panel's padding around the note, or on its scroll bar, keeps the caret.
+    let h = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
+    let frame = shell.bounds("Note text").unwrap();
+    crate::gui::kit::note_editor::tests::a_press_in_the_hosts_padding_keeps_the_caret(
+        &mut shell,
+        &h,
+        frame,
+        "panel",
+        // The room below the last block: a press there puts the caret at the note’s end.
+        &["below"],
+    );
 
     // D1, D2 and D4 in the panel's own column; D9: the panel shows a window of the note, and a
     // drag above its first row selects to the window's start, never above it.

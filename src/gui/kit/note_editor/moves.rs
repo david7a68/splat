@@ -937,13 +937,6 @@ impl NoteState {
         }
     }
 
-    /// Whether `position` is beside the document the last paint placed: left or right of it,
-    /// where no block takes a press.
-    pub(super) fn beside(&self, position: Point<Pixels>) -> bool {
-        let Place { origin, width } = self.place;
-        width > px(0.0) && (position.x < origin.x || position.x >= origin.x + width)
-    }
-
     /// Open at byte 0 when at rest, and give the text area the keyboard.
     fn open_with_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.note.dm(window, cx, |model, _, _| model.open());
