@@ -79,6 +79,21 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     world::poll(root, window, cx);
 }
 
+/// Once per frame, after the frame logic has routed what each page and Lookup show and before
+/// anything draws: a reader's heading request ends unless its host shows the request's note in
+/// that reader (`HeadingAsk::shown`). Each host's `reading` reads what it shows from its state,
+/// so every way it changes counts, drawn or not.
+pub(crate) fn end_heading_asks(root: &mut SplatRoot) {
+    use crate::markdown_view::HeadingAsk;
+    let ctx = root.ctx.clone();
+    let world = world::reading(root);
+    HeadingAsk::shown(&mut root.pages.world.jump.asked, &ctx, world);
+    let lookup = lookup::reading(root);
+    HeadingAsk::shown(&mut root.pages.lookup.jump.asked, &ctx, lookup);
+    let library = library::reading(root);
+    HeadingAsk::shown(&mut root.pages.library.asked, &ctx, library);
+}
+
 /// The page shown, by its area's `render`. Settings and Campaign keep their header and tabs in
 /// the shell and call their areas per tab (`SplatRoot::settings_page`, `campaign_page`); a page
 /// that needs a campaign shows the shell's no-campaign state while none is open.

@@ -17,13 +17,17 @@
 //!
 //! What a document prepares (its parsed blocks and their rows, its tables' columns) is kept under
 //! its element id and made again only when its words, its mode, its document, the link index, the
-//! art or its width change: a quiet frame parses and measures nothing. The document draws one
-//! element for each row (`rows::Row`: the blocks of one segment of the note).
+//! art or its width change: a quiet frame parses and measures nothing. The document places its
+//! rows itself (`rows::Row`: the blocks of one segment of the note): it knows each row's height,
+//! and builds only the rows near the visible part (`placed`).
 mod parse;
+mod placed;
 mod rows;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
 pub(crate) use parse::heading_type;
+#[cfg(test)]
+pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED};
 mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES};
@@ -423,14 +427,29 @@ impl PartialEq for PreparedWords {
     }
 }
 
+/// The drawn rows that hold a Tab stop, kept with the stops they were found for: links and
+/// figures (`jump_in`), task boxes (`on_task_press`).
+type KeptTabRows = ((bool, bool), Rc<Vec<usize>>);
+
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
     key: Option<PrepareKey>,
     blocks: Rc<Vec<Block>>,
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
-    /// The blocks by segment (`rows::Row`): the document draws one element for each.
+    /// The blocks by segment (`rows::Row`): the document places them (`placed`).
     rows: Rc<Vec<Row>>,
+    /// Each row's height, for one measure key (`placed::Heights`).
+    heights: Rc<std::cell::RefCell<placed::Heights>>,
+    /// Each heading's row and how far below the row's top a typed jump to it lands, by its
+    /// words in lower case: every one of equal ones, in order.
+    headings: Rc<HashMap<String, Vec<(usize, Pixels)>>>,
+    /// The drawn rows that hold a Tab stop, for the stops the document has (its links and
+    /// figures, its task boxes): made again with the rows.
+    tab_rows: Option<KeptTabRows>,
+    /// The row whose Tab stop has the keyboard, as the rows built in this frame found it: the
+    /// next frame places it and the stops beside it (`placed::TabRows::reach`).
+    focused: Option<usize>,
     /// The document's width in the last layout: it chooses the prose type and the tables'
     /// columns.
     width: Option<Pixels>,
@@ -496,6 +515,7 @@ impl RenderOnce for Markdown {
             || self.written
             // The start is found by source ranges.
             || self.start > 0;
+        let art = ctx.as_ref().and_then(crate::art::generation);
         let parsed_source = match (self.written, track_source) {
             (true, _) => parse::Source::Written,
             (false, true) => parse::Source::Tracked,
@@ -509,7 +529,7 @@ impl RenderOnce for Markdown {
             entries: self.entries,
             document: self.document,
             index: index.as_ref().map(|index| index.generation()),
-            art: ctx.as_ref().and_then(crate::art::generation),
+            art,
         };
         let (same, identical) = {
             let kept = kept.read(cx).key.as_ref();
@@ -532,7 +552,23 @@ impl RenderOnce for Markdown {
                 },
             );
             short_links(&mut prepared.blocks, self.entries, window);
+            let headings = headings(&prepared.rows, &prepared.blocks);
             kept.update(cx, |kept, _| {
+                let old = rows::Document {
+                    rows: &kept.rows,
+                    blocks: &kept.blocks,
+                    sources: kept.source.as_deref().map(Vec::as_slice),
+                };
+                let new = rows::Document {
+                    rows: &prepared.rows,
+                    blocks: &prepared.blocks,
+                    sources: prepared.source.as_deref(),
+                };
+                kept.heights
+                    .borrow_mut()
+                    .carry(prepared.rows.len(), |a, b| rows::same(old, a, new, b));
+                kept.headings = Rc::new(headings);
+                kept.tab_rows = None;
                 kept.key = Some(key);
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.source = prepared.source.map(Rc::new);
@@ -563,7 +599,7 @@ impl RenderOnce for Markdown {
                 width.min(self.measure.unwrap_or(width))
             }
         });
-        let draw = Draw {
+        let draw = Rc::new(Draw {
             id: self.id.clone(),
             mode,
             written: self.written,
@@ -606,7 +642,7 @@ impl RenderOnce for Markdown {
             blocks: blocks.clone(),
             rows: rows.clone(),
             source: kept.read(cx).source.clone(),
-        };
+        });
         // A hole wholly above the start is not drawn: nothing of it is shown.
         let above = |range: &Range<usize>| {
             range.end < self.start || (!range.is_empty() && range.end <= self.start)
@@ -620,7 +656,7 @@ impl RenderOnce for Markdown {
             rows::first_from(&rows, self.start)
         };
         // The rows the hole takes the place of, of those drawn.
-        let (hole, covered, mut replacement) = match hole_shown {
+        let (hole, hole_row) = match hole_shown {
             Some(hole) => {
                 let covered = rows::in_range(&rows, &hole.range);
                 let element = div()
@@ -629,69 +665,108 @@ impl RenderOnce for Markdown {
                     .map(|hole| source::control(hole, presses.as_ref()));
                 (
                     Some(hole.range),
-                    covered.start.max(first)..covered.end.max(first),
-                    Some(element.into_any_element()),
+                    Some(placed::HoleRow {
+                        covered: covered.start.max(first)..covered.end.max(first),
+                        element: element.into_any_element(),
+                    }),
                 )
             }
-            None => (None, rows.len()..rows.len(), None),
+            None => (None, None),
         };
-        let mut children = Vec::with_capacity(rows.len().saturating_sub(first) + 1);
-        let mut at = first;
-        while at < rows.len() {
-            if at == covered.start
-                && let Some(element) = replacement.take()
-            {
-                // One row in the place of the rows in the hole, in the quotes that hold the
-                // first of them. Those rows are drawn hidden: a linked paragraph keeps its
-                // links' boxes, a table its columns, at no height.
-                let hidden = rows[covered.clone()]
+        // What a row's height depends on besides its blocks.
+        let measure = placed::MeasureKey {
+            width,
+            mode,
+            written: self.written,
+            table_width,
+            prose_measure: draw.prose_measure,
+            art,
+            scale: window.scale_factor(),
+            rem: window.rem_size(),
+        };
+        // A typed jump to one of the drawn headings: its row's top comes from the heights, and
+        // it is taken once they are complete (`placed::Jump`).
+        let jump = self
+            .jump
+            .clone()
+            .zip(ctx.clone())
+            .and_then(|(column, ctx)| {
+                let wanted = crate::markdown_view::wanted_in(&ctx, self.document)?;
+                // The first of the headings with its name that this document draws: from the
+                // start on, and not under the hole.
+                let (row, below) = *kept
+                    .read(cx)
+                    .headings
+                    .get(&wanted.to_ascii_lowercase())?
                     .iter()
-                    .filter_map(|row| draw.row(row, true, window, cx))
-                    .collect::<Vec<_>>();
-                children.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(quoted(element, rows[at].quotes))
-                        .children(hidden)
-                        .into_any_element(),
+                    .find(|(row, _)| {
+                        #[cfg(test)]
+                        HEADING_VISITS.with(|n| n.set(n.get() + 1));
+                        *row >= first
+                            && !hole_row
+                                .as_ref()
+                                .is_some_and(|hole| hole.covered.contains(row))
+                    })?;
+                Some(placed::Jump {
+                    column,
+                    row,
+                    below,
+                    wanted,
+                    document: self.document,
+                    ctx,
+                })
+            });
+        // The drawn rows that hold a Tab stop, made once for the rows and the stops this
+        // document has; and the row whose stop had the keyboard in the last frame.
+        let linked = self.jump.is_some();
+        let ticked = self.on_task_press.is_some();
+        let tab_rows = kept.update(cx, |kept, _| match &kept.tab_rows {
+            Some((stops, tab_rows)) if *stops == (linked, ticked) => tab_rows.clone(),
+            _ => {
+                let tab_rows = Rc::new(
+                    rows.iter()
+                        .enumerate()
+                        .filter(|(_, row)| row.stops.any(linked, ticked))
+                        .map(|(at, _)| at)
+                        .collect::<Vec<_>>(),
                 );
-                at = covered.end;
-                continue;
+                kept.tab_rows = Some(((linked, ticked), tab_rows.clone()));
+                tab_rows
             }
-            children.extend(draw.row(&rows[at], false, window, cx));
-            at += 1;
-        }
-        // A hole after every row (an empty seat at the note's end).
-        children.extend(replacement);
+        });
+        let focused = kept.update(cx, |kept, _| kept.focused.take());
         let measured = kept.clone();
-        let mut document = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .w_full()
-            .children(children)
-            .child(
-                // The document's width, for the next frame's prose type and table columns.
-                canvas(
-                    move |bounds: Bounds<Pixels>, window, cx| {
-                        let width = bounds.size.width;
-                        let changed = measured
-                            .read(cx)
-                            .width
-                            .is_none_or(|old| (old - width).abs() > px(0.5));
-                        if changed {
-                            measured.update(cx, |kept, _| kept.width = Some(width));
-                            window.on_next_frame(|window, _| window.refresh());
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            );
+        let placed = placed::PlacedRows {
+            id: draw.child_id("rows".to_owned()),
+            draw: draw.clone(),
+            rows: rows.clone(),
+            heights: kept.read(cx).heights.clone(),
+            first,
+            hole: hole_row,
+            key: measure,
+            presses: presses.clone(),
+            jump,
+            tab_rows: placed::TabRows(tab_rows),
+            focused,
+            viewing: kept
+                .read(cx)
+                .viewing
+                .as_ref()
+                .map(|viewing| rows::row_of(&rows, viewing.at.0).0),
+            // The document's width, for the next frame's prose type, table columns and heights.
+            request: ctx.clone().map(|ctx| (ctx, self.document)),
+            width: Rc::new(move |width: Pixels, window: &mut Window, cx: &mut App| {
+                let changed = measured
+                    .read(cx)
+                    .width
+                    .is_none_or(|old| (old - width).abs() > px(0.5));
+                if changed {
+                    measured.update(cx, |kept, _| kept.width = Some(width));
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            }),
+        };
+        let mut document = div().relative().flex().flex_col().w_full().child(placed);
         if !self.wide_tables
             && let Some(measure) = self.measure
         {
@@ -732,7 +807,13 @@ impl RenderOnce for Markdown {
                 })
             };
             let close: super::OnAct = Rc::new(move |window: &mut Window, cx: &mut App| {
-                kept.update(cx, |kept, _| kept.viewing = None);
+                // The keyboard goes back to the figure: its row is the focused one, so the next
+                // frame builds it wherever the view is.
+                kept.update(cx, |kept, _| {
+                    if let Some(viewing) = kept.viewing.take() {
+                        kept.focused = Some(rows::row_of(&kept.rows, viewing.at.0).0);
+                    }
+                });
                 // The keyboard goes back to the figure that opened it.
                 window.focus(&opener, cx);
                 window.refresh();
@@ -805,24 +886,62 @@ fn section_rule() -> impl IntoElement {
         .mt(SECTION_RULE_GAP)
 }
 
-/// An empty mark where a typed jump lands: as it is laid out, its column scrolls it to its top.
-/// A reader that draws a heading outside a document (an entry's section, a note's section) puts
-/// one before it when `markdown_view::wanted_heading` says the jump is for that heading.
-pub fn jump_here(handle: ScrollHandle) -> impl IntoElement {
+/// An empty mark where a typed jump to `heading` lands: as it is laid out, it lands the request
+/// (`markdown_view::wanted_heading`) and its column scrolls it to its top. A reader that draws a
+/// heading outside a document (an entry's section, a note's section) puts one before it when
+/// `markdown_view::is_wanted` says the request is for that heading. The marks and the
+/// documents' own headings (`placed::Jump`) land in their prepaint, in the page's order, so the
+/// first drawn heading with the name takes the request.
+pub fn jump_here(
+    handle: ScrollHandle,
+    ctx: StateContext,
+    document: Option<uuid::Uuid>,
+    heading: SharedString,
+) -> impl IntoElement {
     canvas(
         move |bounds: Bounds<Pixels>, window, _| {
-            let column = handle.bounds();
-            let offset = handle.offset();
-            let below = bounds.top() - column.top();
-            if below.abs() > px(0.5) {
-                handle.set_offset(point(offset.x, offset.y - below));
-                window.on_next_frame(|window, _| window.refresh());
+            if crate::markdown_view::wanted_heading(&ctx, document, &heading) {
+                scroll_to(&handle, bounds.top(), window);
             }
         },
         |_, _, _, _| {},
     )
     .w_full()
     .h(px(0.0))
+}
+
+/// A typed jump: the column scrolls so that window y `top` is at its top. The one way a jump
+/// lands.
+fn scroll_to(handle: &ScrollHandle, top: Pixels, window: &mut Window) {
+    let column = handle.bounds();
+    let offset = handle.offset();
+    let below = top - column.top();
+    if below.abs() > px(0.5) {
+        handle.set_offset(point(offset.x, offset.y - below));
+        window.on_next_frame(|window, _| window.refresh());
+    }
+}
+
+/// Each heading's row and how far below the row's top its jump lands (the gaps drawn before it
+/// in the row), by its words in lower case; every one of equal ones, in order.
+fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, Vec<(usize, Pixels)>> {
+    let mut headings = HashMap::new();
+    for (at, row) in rows.iter().enumerate() {
+        let mut below = px(0.0);
+        for block in &blocks[row.blocks.clone()] {
+            match block {
+                Block::Gap(gap) => below += *gap,
+                Block::Heading(words) => {
+                    headings
+                        .entry(words.trim().to_ascii_lowercase())
+                        .or_insert_with(Vec::new)
+                        .push((at, below));
+                }
+                _ => {}
+            }
+        }
+    }
+    headings
 }
 
 /// Give each short link at least `XL` of width, so its press target
@@ -1072,12 +1191,47 @@ struct Draw {
 }
 
 impl Draw {
+    /// Row of `at` built a Tab stop in this frame (`PlacedReport::silent`, `unlisted`).
+    #[cfg(test)]
+    fn report_stop_row(&self, at: usize) {
+        placed::STOP_ROWS.with(|rows| {
+            rows.borrow_mut()
+                .entry(format!("{:?}", self.id))
+                .or_default()
+                .insert(rows::row_of(&self.rows, at).0);
+        });
+    }
+
     fn child_id(&self, name: String) -> ElementId {
         ElementId::NamedChild(Arc::new(self.id.clone()), name.into())
     }
 
     fn source_of(&self, at: usize) -> Option<&source::BlockSource> {
         self.source.as_ref()?.get(at)?.as_ref()
+    }
+
+    /// The focus handle of a Tab stop of block `at`, kept under `name`. While it has the
+    /// keyboard, its row is kept as the focused one, so the next frame places it and the stops
+    /// beside it (`placed::TabRows::reach`).
+    fn focus_of(
+        &self,
+        name: String,
+        at: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> gpui::FocusHandle {
+        let focus = window
+            .use_keyed_state(self.child_id(name), cx, |_, cx| {
+                // A tracked handle is a tab stop by its own setting, not the element's.
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        if focus.is_focused(window) {
+            let row = rows::row_of(&self.rows, at).0;
+            self.kept.update(cx, |kept, _| kept.focused = Some(row));
+        }
+        focus
     }
 
     /// One row: its blocks, in the block quotes that hold it, or nothing when none of its blocks
@@ -1094,6 +1248,7 @@ impl Draw {
             blocks,
             source: _,
             quotes,
+            stops: _,
         } = row;
         let mut elements = Vec::with_capacity(blocks.len());
         for at in blocks.clone() {
@@ -1153,13 +1308,7 @@ impl Draw {
                         .child(self.source_block(at, block, super::rule().into_any_element()))
                         .into_any_element(),
                 ),
-                Block::Heading(words) if !hidden => self.column.as_ref().and_then(|handle| {
-                    let wanted = self
-                        .ctx
-                        .as_ref()
-                        .is_some_and(|ctx| crate::markdown_view::wanted_heading(ctx, words));
-                    wanted.then(|| jump_here(handle.clone()).into_any_element())
-                }),
+                // A typed jump to a heading lands by the rows' heights (`placed::Jump`).
                 Block::Paragraph(paragraph) => {
                     if hidden && paragraph.links.is_empty() {
                         continue;
@@ -1256,10 +1405,20 @@ impl Draw {
             .into_any_element()
     }
 
-    fn task_box(&self, at: usize, paragraph: &Paragraph, line: Pixels) -> Option<impl IntoElement> {
+    fn task_box(
+        &self,
+        at: usize,
+        paragraph: &Paragraph,
+        line: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<impl IntoElement> {
         let handler = self.on_task_press.as_ref()?.clone();
         let source = paragraph.task_source?.0;
         let done = paragraph.task?;
+        let focus = self.focus_of(format!("task-focus-{at}"), at, window, cx);
+        #[cfg(test)]
+        self.report_stop_row(at);
         let name = if done { "Done" } else { "Open" };
         let keyboard = handler.clone();
         let control = div()
@@ -1270,8 +1429,8 @@ impl Draw {
             .size(MIN_TARGET)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
+            .track_focus(&focus)
             .focusable()
-            .tab_stop(true)
             .role(gpui::Role::CheckBox)
             .aria_label(name)
             .aria_toggled(gpui::accesskit::Toggled::from(done))
@@ -1327,7 +1486,7 @@ impl Draw {
                 })
                 .when_some(
                     (!hidden)
-                        .then(|| self.task_box(at, paragraph, lead.line))
+                        .then(|| self.task_box(at, paragraph, lead.line, window, cx))
                         .flatten(),
                     |mark, task| mark.relative().child(task),
                 )
@@ -1454,17 +1613,7 @@ impl Draw {
         cx: &mut App,
     ) -> Vec<AnyElement> {
         let c = colors();
-        let focus = window
-            .use_keyed_state(
-                self.child_id(format!("link-focus-{at}-{index}")),
-                cx,
-                |_, cx| {
-                    // A tracked handle is a tab stop by its own setting, not the element's.
-                    cx.focus_handle().tab_stop(true)
-                },
-            )
-            .read(cx)
-            .clone();
+        let focus = self.focus_of(format!("link-focus-{at}-{index}"), at, window, cx);
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         // A link that takes the keyboard (Tab) comes into its column's view, in the frame it
         // takes it: only then, so a wheel scroll while it keeps the keyboard is the DM's.
@@ -1566,6 +1715,8 @@ impl Draw {
                     // link into view as it takes the keyboard (`Markdown::jump_in`): a focus the
                     // DM cannot see is worse than none.
                     if self.column.is_some() {
+                        #[cfg(test)]
+                        self.report_stop_row(at);
                         element = element.track_focus(&focus);
                     }
                     element = element.role(gpui::Role::Link).aria_label(name.clone());
@@ -1598,20 +1749,25 @@ impl Draw {
             "" => "Image".to_owned(),
             caption => caption.to_owned(),
         };
+        // An image whose size is not known yet (the cache the image asks has no answer): its
+        // row's height is not final, and it stays in the flow until it is (`placed::Heights`).
+        let loading = paths.iter().any(|path| {
+            let resource = gpui::Resource::Path(path.as_path().into());
+            window
+                .use_asset::<gpui::ImgResourceLoader>(&resource, cx)
+                .is_none()
+        });
+        if loading {
+            let row = rows::row_of(&self.rows, at).0;
+            self.kept.read(cx).heights.borrow_mut().loading(row);
+        }
         div()
             .flex()
             .flex_col()
             .gap(XS)
             .pb(XS)
             .children(paths.iter().enumerate().map(|(n, path)| {
-                let focus = window
-                    .use_keyed_state(
-                        self.child_id(format!("figure-focus-{at}-{n}")),
-                        cx,
-                        |_, cx| cx.focus_handle().tab_stop(true),
-                    )
-                    .read(cx)
-                    .clone();
+                let focus = self.focus_of(format!("figure-focus-{at}-{n}"), at, window, cx);
                 // On Tab it comes into its column's view, in the frame it takes the keyboard.
                 let ring = focus.is_focused(window) && window.last_input_was_keyboard();
                 let shown = window.use_keyed_state(
@@ -1648,9 +1804,13 @@ impl Draw {
                         .id(self.child_id(format!("figure-{at}-{n}")))
                         .max_w_full()
                         .rounded(RADIUS_CONTROL)
+                        .relative()
                         .cursor_pointer()
-                        .when(self.column.is_some(), |figure| figure.track_focus(&focus))
-                        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
+                        .when(self.column.is_some(), |figure| {
+                            #[cfg(test)]
+                            self.report_stop_row(at);
+                            figure.track_focus(&focus)
+                        })
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
                         .on_click(open)
@@ -1661,6 +1821,21 @@ impl Draw {
                                 .max_h(px(520.0))
                                 .object_fit(ObjectFit::Contain),
                         )
+                        // The ring on a layer of its own, as a link's: the keyboard on a
+                        // figure changes no height (`placed::Heights`).
+                        .when(ring, |figure| {
+                            figure.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .rounded(RADIUS_CONTROL)
+                                    .border(FOCUS_WIDTH)
+                                    .border_color(c.focus),
+                            )
+                        })
                         .children(reveal),
                     name.clone(),
                 )
@@ -1710,8 +1885,11 @@ impl Draw {
             matched,
             recorder.as_ref().zip(self.source_of(at)),
         ));
-        if let Some(marker) = &table.rolls {
-            block = block.child(self.roll_control(at, table, marker, window, cx));
+        if let Some(roll) = table.roll() {
+            block = block.child(match roll {
+                Ok(marker) => self.roll_control(at, table, marker, window, cx),
+                Err(error) => warning(&error),
+            });
         }
         block.child(super::gap(S)).into_any_element()
     }
@@ -1727,17 +1905,10 @@ impl Draw {
         &self,
         at: usize,
         table: &parse::Table,
-        marker: &Result<crate::roll_table::Marker, String>,
-        _: &mut Window,
+        marker: &crate::roll_table::Marker,
+        window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let marker = match marker {
-            Ok(marker) => marker,
-            Err(error) => return warning(error),
-        };
-        if let Err(error) = crate::roll_table::table_rows(&marker.dice, &table.rows) {
-            return warning(&error);
-        }
         let reader = self.roll_reader(at);
         let ask = {
             let ctx = self.ctx.clone();
@@ -1789,6 +1960,16 @@ impl Draw {
             .ctx
             .as_ref()
             .and_then(|ctx| crate::roll_table::result_in(ctx, reader, &marker.key));
+        // Where the keyboard is among its controls: the row that holds it stays drawn.
+        #[cfg(test)]
+        self.report_stop_row(at);
+        let roll_focus = self.focus_of(format!("roll-focus-{at}"), at, window, cx);
+        let typed_focused = {
+            let (kept, row) = (self.kept.clone(), rows::row_of(&self.rows, at).0);
+            move |_: &mut Window, cx: &mut App| {
+                kept.update(cx, |kept, _| kept.focused = Some(row));
+            }
+        };
         let c = colors();
         div()
             .flex()
@@ -1812,12 +1993,14 @@ impl Draw {
                             self.child_id(format!("roll-{at}")),
                             format!("Roll {}", marker.dice),
                         )
+                        .track(&roll_focus)
                         .icon(icons::DICE)
                         .density(crate::gui::theme::Density::Read)
                         .on_click(move |_, window, _| ask(None, window)),
                     )
                     .child(
                         super::TextField::new(self.child_id(format!("typed-{at}")), typed)
+                            .on_focused(typed_focused)
                             .placeholder("Typed roll")
                             .name(format!(
                                 "Typed roll for {}",
@@ -2025,4 +2208,39 @@ fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyEl
                 )
         }))
         .into_any_element()
+}
+
+/// Tests: what the placed documents built in a settled frame (`rows_built`).
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct RowsBuilt {
+    /// The rows built, of every document.
+    pub built: usize,
+    /// The rows the documents have.
+    pub rows: usize,
+    /// How many documents were placed.
+    pub documents: usize,
+}
+
+/// Tests: settle, and count what the placed documents built in the last frame.
+#[cfg(test)]
+pub(crate) fn rows_built(shell: &mut crate::gui::harness::Shell) -> RowsBuilt {
+    use placed::ROWS_BUILT;
+    ROWS_BUILT.with(|counts| *counts.borrow_mut() = Some(Default::default()));
+    shell.settle();
+    let counts = ROWS_BUILT.with(|counts| counts.borrow_mut().take().unwrap_or_default());
+    RowsBuilt {
+        built: counts.values().map(|(built, _)| *built).sum(),
+        rows: counts.values().map(|(_, rows)| *rows).sum(),
+        documents: counts.len(),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many places of the wanted heading the Readers looked at (`Markdown::render`).
+    pub(crate) static HEADING_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many Readers were painted with heights not complete while a request for their note
+    /// was waiting (`PlacedRows::prepaint`).
+    pub(crate) static INCOMPLETE_PAINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

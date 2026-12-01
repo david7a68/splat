@@ -308,6 +308,25 @@ fn creature_stat_block_and_its_dice() {
         reached.iter().any(|name| name.ends_with("Rend")),
         "Tab reached the Rend tile: {reached:?}"
     );
+    // Issue 982: a stat block with a long section of its own builds only the rows near the
+    // view.
+    let mut dragon = builtin("definitions/creatures/adult_black_dragon.md");
+    dragon.body.push_str(&format!(
+        "\n\n## Patrol\n\n{}",
+        "Room on the road.\n\n".repeat(300)
+    ));
+    show_entry(
+        &mut shell,
+        READER,
+        dragon,
+        "Creature",
+        Rc::new(Cell::new(None)),
+    );
+    let creature = crate::gui::kit::markdown::rows_built(&mut shell);
+    assert!(
+        creature.rows >= 300 && creature.built < 100,
+        "the stat block builds only the rows near its view: {creature:?}"
+    );
 }
 
 #[test]

@@ -44,6 +44,20 @@ pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context
 /// Once per frame, before anything draws.
 pub(crate) fn poll(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
 
+/// The note the page shows in its reader, from the page's state (`pages::end_heading_asks`):
+/// none on another page, in a checks view, the repair editor, a form or the held NPC's card.
+pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
+    let app = &root.app;
+    if app.page != crate::Page::World || app.campaigns.active_id().is_none() {
+        return None;
+    }
+    let index = app.lookup.index()?;
+    match app.world_page.pane(&index) {
+        crate::world::page::Pane::Note(at) => Some(index.items[at].entry.id),
+        _ => None,
+    }
+}
+
 /// The page and what it acts on in a handler: the open campaign and the loaded notes.
 pub(crate) fn world(root: &SplatRoot) -> Option<(Campaign, Arc<ContentIndex>)> {
     Some((

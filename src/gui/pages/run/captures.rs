@@ -2161,13 +2161,19 @@ fn a_prep_link_comes_into_view_on_tab() {
     );
     let prep = format!(
         "{}{} to lift the gate.\n",
-        "A line of the plan.\n\n".repeat(60),
+        "A line of the plan.\n\n".repeat(300),
         dice.markdown("+6")
     );
     on_run(&mut shell, move |run| {
         run.setup_details = prep;
         run.panel = Panel::Encounter;
     });
+    // Issue 982: the long note builds only the rows near the panel's view.
+    let prep = kit::markdown::rows_built(&mut shell);
+    assert!(
+        prep.rows >= 300 && prep.built < 100,
+        "the Prep panel builds only the rows near its view: {prep:?}"
+    );
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     let key = with_run(&mut shell, |run| {
         run.state.participants[run.selected].key.clone()

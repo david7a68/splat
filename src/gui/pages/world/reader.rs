@@ -5,6 +5,7 @@
 use super::{SplatRoot, act, footer, on_key, on_words};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, Item};
+use crate::markdown_view::HeadingAsk;
 use crate::persistence::Campaign;
 use crate::world::Nav;
 use crate::world::model::{
@@ -162,16 +163,15 @@ impl Host {
     }
 }
 
-/// A reader's scroll columns and the heading a link asked it to show (`want_heading`, for one
-/// draw).
+/// A reader's scroll columns and the heading a link asked it to show (`want_heading`).
 #[derive(Default)]
 pub(crate) struct Jump {
     /// One scroll column for each note read lately, the last read at the end: a note opens at
     /// its top the first time and where the DM left it after that, whatever other notes did.
     scrolls: Vec<(Uuid, gpui::ScrollHandle)>,
-    /// The heading asked for in the last frame: its request ends in the next one, found or not,
-    /// so it cannot reach a heading on another page.
-    pending: Option<String>,
+    /// This reader's heading request, kept until its note's first complete frame ends it, or the
+    /// reader no longer shows that note (`pages::end_heading_asks`).
+    pub(crate) asked: Option<HeadingAsk>,
     /// The fields of the reader that own Escape while they have the keyboard (the Log field,
     /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
     /// the reader asks whether one of them holds the keyboard.
@@ -317,16 +317,12 @@ pub(crate) fn render_reader(
     let c = theme::colors();
     let id = item.entry.id;
     super::super::trackers::history::reader_shows(root, host, id);
-    // A followed link's heading: the text scrolls to it in this frame (`read_in_pane`).
+    // A followed link's heading: the text scrolls to it once its place is known.
     let heading = host.reader(root).take_heading_for(id);
     let ctx = root.ctx.clone();
     let jump = host.jump(root);
-    if let Some(old) = jump.pending.take() {
-        let _ = crate::markdown_view::wanted_heading(&ctx, &old);
-    }
-    if let Some(heading) = heading {
-        crate::markdown_view::want_heading(&ctx, Some(heading.clone()));
-        jump.pending = Some(heading);
+    if heading.is_some() {
+        jump.asked = HeadingAsk::ask(&ctx, id, heading);
     }
     let scroll = jump.scroll(id);
     let log_focused = jump.focused(&[Field::Log], window, cx);
@@ -1706,9 +1702,14 @@ fn note_text(
         if section.title != "Overview" {
             // A followed link's heading: the column scrolls it to its top.
             if let Some(ctx) = &ctx
-                && crate::markdown_view::wanted_heading(ctx, &section.title)
+                && crate::markdown_view::is_wanted(ctx, Some(id), &section.title)
             {
-                column = column.child(kit::markdown::jump_here(scroll.clone()));
+                column = column.child(kit::markdown::jump_here(
+                    scroll.clone(),
+                    ctx.clone(),
+                    Some(id),
+                    section.title.clone().into(),
+                ));
             }
             column = column.child(kit::heading(kit::Heading::Section(&section.title), false));
         }

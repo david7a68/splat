@@ -50,6 +50,9 @@ pub struct State {
     list_scroll: UniformListScrollHandle,
     /// The reader's scroll, which a typed jump to a heading moves.
     reader_scroll: gpui::ScrollHandle,
+    /// The reader's heading request, kept until its entry's first complete frame ends it, or the
+    /// reader no longer shows that entry (`pages::end_heading_asks`).
+    pub(crate) asked: Option<crate::markdown_view::HeadingAsk>,
     /// The row of the entry list that Up and Down gave the keyboard to (the keyboard moves row
     /// to row and the row shows whole), and its focus.
     pub(super) row: Option<usize>,
@@ -80,6 +83,14 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
         KeyBinding::new("space", RowOpen, Some("Library")),
     ]);
     root.pages.library.focus = Some(cx.focus_handle());
+}
+
+/// The entry the page shows in its reader, from the Library's state (`pages::end_heading_asks`):
+/// none on another page, or while a form or Edit Markdown is in the reader's place.
+pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
+    (root.app.page == Page::Library)
+        .then(|| root.app.library.reading())
+        .flatten()
 }
 
 /// Once per frame, before anything draws: what the Library asked of the app (`Splat::show`'s

@@ -117,6 +117,20 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
     }
 }
 
+/// The entry the panel shows in its reader, from Lookup's state (`pages::end_heading_asks`):
+/// none while it is closed, on Trackers, or shows a found note, a session's text, the held NPC's
+/// card or nothing.
+pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
+    let lookup = &root.app.lookup;
+    if !lookup.open || lookup.on_trackers() {
+        return None;
+    }
+    let crate::lookup::panel_view::Showing::Entry(at) = lookup.showing() else {
+        return None;
+    };
+    lookup.index()?.items.get(at).map(|item| item.entry.id)
+}
+
 /// Lookup's panel while `root.app.lookup.open` (`Lookup::show`). The shell gives it the side
 /// panel's width; Trackers is a view of it (`super::trackers::render_view`).
 pub(crate) fn render_panel(
