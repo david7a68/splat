@@ -2648,6 +2648,23 @@ fn library_navigation() {
         shell.settle();
         assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     }
+    // A stated limit (issue 1003): an entry draws one Reader for each `##` section, and each
+    // keeps its own first and last Tab-stop rows built, so many short linked sections build
+    // every row.
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    for n in 0..180 {
+        text.push_str(&format!(
+            "\n\n## Room {n}\n\nSee [the ford {n}](https://example.com/ford).\n"
+        ));
+    }
+    std::fs::write(&path, text).unwrap();
+    reload(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    let sections = crate::gui::kit::markdown::rows_built(&mut shell);
+    assert!(
+        sections.documents >= 180 && sections.built >= 180,
+        "each section's Reader builds its Tab-stop row (issue 1003): {sections:?}"
+    );
 }
 
 /// Scenario `share-to-package`, step 01: a campaign rule that needs a campaign note, copied to
@@ -3857,21 +3874,4 @@ fn a_spell_description_link_comes_into_view_on_tab() {
         }
     }
     panic!("Tab never reached the Spell descriptions link");
-}
-
-#[test]
-fn probe1000_library_rows() {
-    let mut shell = Shell::new("library-navigation", Seed::Campaign);
-    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
-    let mut text = std::fs::read_to_string(&path).unwrap();
-    for n in 0..180 {
-        text.push_str(&format!(
-            "\n\n## Room {n}\n\nSee [the ford {n}](https://example.com/ford).\n"
-        ));
-    }
-    std::fs::write(path, text).unwrap();
-    library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
-    open_row(&mut shell, "Ash Exposure · ");
-    crate::gui::kit::markdown::probe1000_count(&mut shell, "Library linked sections");
 }

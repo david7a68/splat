@@ -59,7 +59,9 @@ pub(super) struct MeasureKey {
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static PROBE_COUNTS: RefCell<Option<HashMap<String, (usize, usize)>>> = RefCell::new(None);
+    /// While set, each placed document's rows built in its last frame and its rows, by its id
+    /// (`markdown::rows_built`).
+    pub(crate) static ROWS_BUILT: RefCell<Option<HashMap<String, (usize, usize)>>> = const { RefCell::new(None) };
     /// How many rows the measure pass laid out on this thread (a test reads it: a quiet frame
     /// measures none, a typed key a few).
     pub(crate) static ROWS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -831,7 +833,7 @@ impl PlacedRows {
         window: &mut Window,
         cx: &mut App,
     ) {
-        PROBE_COUNTS.with(|counts| {
+        ROWS_BUILT.with(|counts| {
             if let Some(counts) = counts.borrow_mut().as_mut() {
                 counts.insert(
                     format!("{:?}", self.id),

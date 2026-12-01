@@ -2176,17 +2176,28 @@ fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyEl
         .into_any_element()
 }
 
+/// Tests: what the placed documents built in a settled frame (`rows_built`).
 #[cfg(test)]
-pub(crate) fn probe1000_count(shell: &mut crate::gui::harness::Shell, host: &str) {
-    use placed::PROBE_COUNTS;
-    PROBE_COUNTS.with(|counts| *counts.borrow_mut() = Some(Default::default()));
+#[derive(Debug)]
+pub(crate) struct RowsBuilt {
+    /// The rows built, of every document.
+    pub built: usize,
+    /// The rows the documents have.
+    pub rows: usize,
+    /// How many documents were placed.
+    pub documents: usize,
+}
+
+/// Tests: settle, and count what the placed documents built in the last frame.
+#[cfg(test)]
+pub(crate) fn rows_built(shell: &mut crate::gui::harness::Shell) -> RowsBuilt {
+    use placed::ROWS_BUILT;
+    ROWS_BUILT.with(|counts| *counts.borrow_mut() = Some(Default::default()));
     shell.settle();
-    let counts = PROBE_COUNTS.with(|counts| counts.borrow_mut().take().unwrap());
-    let built: usize = counts.values().map(|(placed, _)| *placed).sum();
-    let total: usize = counts.values().map(|(_, total)| *total).sum();
-    eprintln!("{host}: {built}/{total} rows in {} Readers", counts.len());
-    if counts.len() < 5 {
-        eprintln!("{counts:?}");
+    let counts = ROWS_BUILT.with(|counts| counts.borrow_mut().take().unwrap_or_default());
+    RowsBuilt {
+        built: counts.values().map(|(built, _)| *built).sum(),
+        rows: counts.values().map(|(_, rows)| *rows).sum(),
+        documents: counts.len(),
     }
-    assert!(total >= 180, "{host}: expected long content");
 }

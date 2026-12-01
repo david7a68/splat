@@ -3796,6 +3796,37 @@ fn a_composition_ends_where_it_is_before_a_move() {
             }
         }
     }
+    // Issue 982: the whole of a long note selected, so the open block is every row: a
+    // composition in place of the selection, its commit, its Undo, then new lines at the end.
+    let words = "Road to the ford.\n\n".repeat(300);
+    let pair = show(&mut shell, &words);
+    pair.reset(&mut shell, Which::Note, &words, 0..0, false);
+    shell.press("ctrl-a");
+    assert_eq!(pair.state(&mut shell, Which::Note).1, 0..words.len());
+    let note = pair.note.clone();
+    shell.update(|_, window, cx| {
+        assert!(note.input(cx).read(cx).focus_handle(cx).is_focused(window));
+        note.compose("ふ", window, cx);
+    });
+    let note = pair.note.clone();
+    shell.update(|_, window, cx| note.commit("舟", window, cx));
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).0,
+        "舟",
+        "the commit takes the selection's place"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).0,
+        words,
+        "Undo gives the note back"
+    );
+    shell.press("ctrl-end enter enter enter");
+    shell.type_text("End");
+    assert!(
+        pair.state(&mut shell, Which::Note).0.ends_with("\n\n\nEnd"),
+        "new lines land at the note's end"
+    );
 }
 
 /// K7: `set_caret` far below opens that block and brings it into view; Down past the view's
@@ -4080,6 +4111,37 @@ fn the_rows_heights_are_their_laid_out_heights() {
     shell.type_text("x");
     check(&mut shell, "a typed key");
     NOTE_WIDTH.with(|kept| kept.set(520.0));
+    // The display's scale: text and borders snap to device pixels.
+    for scale in [1.25_f32, 1.5, 2.0, 1.0] {
+        shell.update(move |_, window, _| window.set_scale_factor(scale));
+        check(&mut shell, &format!("a display scale of {scale}"));
+    }
+    // An edit to each kind of block between two long runs of words: only the rows equal to the
+    // old ones from either end keep their heights.
+    let chunk = "A line on the trail.\n\n".repeat(60);
+    let mut words = format!(
+        "{chunk}## Arrival\n\n1. **First**\n2. [The mill][mill]\n\n> Words by the ford.\n\n| Path | Water |\n| --- | --- |\n| Short | Deep |\n\n- [ ] Open\n\n{chunk}[mill]: https://example.com/mill\n"
+    );
+    pair.reset(&mut shell, Which::Note, &words, 0..0, false);
+    check(&mut shell, "a load of every kind of block");
+    for (old, new) in [
+        ("1. **First**", "1. Inserted\n2. **First**"),
+        (
+            "[mill]: https://example.com/mill",
+            "[elsewhere]: https://example.com/mill",
+        ),
+        ("> Words by", "Words by"),
+        ("| --- | --- |", "no delimiter"),
+        ("## Arrival", "### Arrival"),
+        ("[ ] Open", "[x] Open"),
+    ] {
+        words = words.replace(old, new);
+        pair.own(&mut shell, &words, 0);
+        check(
+            &mut shell,
+            &format!("an app's write of {new:?} in place of {old:?}"),
+        );
+    }
     CHECK_EVERY_ROW.with(|check| check.set(false));
 }
 
@@ -4724,26 +4786,4 @@ fn select_all_cost_report() {
         "select all, 100 KB ({} bytes): one quiet frame {quiet:?}; Shift+Left to settled frame {moved:?}, then a quiet frame {quiet_after:?}; a typed letter in place of the selection {typed:?}",
         note.len()
     );
-}
-
-#[test]
-fn probe1000_tall_hole_input() {
-    let mut shell = Shell::new("gpui-note-editor-view", Seed::Campaign);
-    let words = "Road to the ford.\n\n".repeat(300);
-    let pair = show(&mut shell, &words);
-    pair.reset(&mut shell, Which::Note, &words, 0..0, false);
-    shell.press("ctrl-a");
-    assert_eq!(pair.state(&mut shell, Which::Note).1, 0..words.len());
-    let note = pair.note.clone();
-    shell.update(|_, window, cx| {
-        assert!(note.input(cx).read(cx).focus_handle(cx).is_focused(window));
-        note.compose("ふ", window, cx);
-    });
-    shell.update(|_, window, cx| note.commit("舟", window, cx));
-    assert_eq!(pair.state(&mut shell, Which::Note).0, "舟");
-    shell.press("ctrl-z");
-    assert_eq!(pair.state(&mut shell, Which::Note).0, words);
-    shell.press("ctrl-end enter enter enter");
-    shell.type_text("End");
-    assert!(pair.state(&mut shell, Which::Note).0.ends_with("\n\n\nEnd"));
 }

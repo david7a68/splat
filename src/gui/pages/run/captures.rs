@@ -2161,13 +2161,19 @@ fn a_prep_link_comes_into_view_on_tab() {
     );
     let prep = format!(
         "{}{} to lift the gate.\n",
-        "A line of the plan.\n\n".repeat(60),
+        "A line of the plan.\n\n".repeat(300),
         dice.markdown("+6")
     );
     on_run(&mut shell, move |run| {
         run.setup_details = prep;
         run.panel = Panel::Encounter;
     });
+    // Issue 982: the long note builds only the rows near the panel's view.
+    let prep = kit::markdown::rows_built(&mut shell);
+    assert!(
+        prep.rows >= 300 && prep.built < 100,
+        "the Prep panel builds only the rows near its view: {prep:?}"
+    );
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     let key = with_run(&mut shell, |run| {
         run.state.participants[run.selected].key.clone()
@@ -2196,16 +2202,4 @@ fn a_prep_link_comes_into_view_on_tab() {
         }
     }
     panic!("Tab never reached the Prep link");
-}
-
-#[test]
-fn probe1000_run_prep_rows() {
-    let mut shell = Shell::new("run-prep-links", Seed::Campaign);
-    open_saved(&mut shell, RUN);
-    select(&mut shell, ATTACKER);
-    on_run(&mut shell, move |run| {
-        run.setup_details = "Room on the road.\n\n".repeat(300);
-        run.panel = Panel::Encounter;
-    });
-    kit::markdown::probe1000_count(&mut shell, "Run Prep");
 }
