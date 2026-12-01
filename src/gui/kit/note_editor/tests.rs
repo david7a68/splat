@@ -2941,6 +2941,9 @@ enum Walk {
     Load(u64),
     /// A drag the number picks, then a letter (`walk_drag`). Only the drag seeds have it.
     Drag(u64),
+    /// A press, its moves, the wheel or a key, its release and a second press, all before one
+    /// frame, the number picks; then a letter (`walk_burst`). Only the drag seeds have it.
+    Burst(u64),
     /// The caret at the end of the list, task or quote line this number picks (a program's
     /// caret in both editors), then Enter (`markdown_keys`).
     ListEnter(u64),
@@ -2968,6 +2971,7 @@ impl Walk {
             Self::ListEnter(_) => &mut counts.list_enter,
             Self::MarkKey(_) => &mut counts.mark_key,
             Self::Drag(_) => &mut counts.drag,
+            Self::Burst(_) => &mut counts.burst,
         };
         *kind += 1;
     }
@@ -2992,6 +2996,7 @@ struct StepCounts {
     list_enter: usize,
     mark_key: usize,
     drag: usize,
+    burst: usize,
 }
 
 impl std::ops::AddAssign for StepCounts {
@@ -3012,6 +3017,7 @@ impl std::ops::AddAssign for StepCounts {
             list_enter,
             mark_key,
             drag,
+            burst,
         } = other;
         self.key += key;
         self.typed += typed;
@@ -3028,6 +3034,7 @@ impl std::ops::AddAssign for StepCounts {
         self.list_enter += list_enter;
         self.mark_key += mark_key;
         self.drag += drag;
+        self.burst += burst;
     }
 }
 
@@ -3058,6 +3065,7 @@ impl StepCounts {
             list_enter,
             mark_key,
             drag,
+            burst,
         } = self;
         // (kind, ran, [floor on plain words, on markup, in the drag seeds]): about four fifths
         // of what the seeds give.
@@ -3077,6 +3085,7 @@ impl StepCounts {
             ("list_enter", list_enter, [0, 32, 0]),
             ("mark_key", mark_key, [0, 40, 0]),
             ("drag", drag, [0, 0, 43]),
+            ("burst", burst, [0, 0, BURST_FLOOR]),
         ];
         table
             .into_iter()
@@ -3487,6 +3496,79 @@ fn walk_drag(
     if now != words {
         return Err(format!("the drag changed the words to {now:?}"));
     }
+    // The release is worked out again on the frame that shows its own selection (blocks it
+    // opened or closed: `Pointer::Dragging`): the bytes the release point gives in the frame on
+    // screen now, read from its caret stops the same way. Above the first row and below the
+    // last, as before.
+    let (_, after) = stops(shell);
+    let heads_after: Vec<usize> = match heads.as_slice() {
+        [0] if release.y < frame.top() => vec![0],
+        [end] if *end == words.len() && release == below => vec![words.len()],
+        _ => {
+            let rows: Vec<RowName> = after.iter().fold(Vec::new(), |mut rows, stop| {
+                if !rows.contains(&stop.2) && !marked(&now, stop.0) {
+                    rows.push(stop.2);
+                }
+                rows
+            });
+            // A row's band: a line around its stops' middle; the rows nearest the point.
+            let far = |row: &RowName| {
+                let y = after
+                    .iter()
+                    .find(|stop| stop.2 == *row)
+                    .map(|stop| stop.1.y);
+                y.map_or(f32::MAX, |y| {
+                    f32::from((release.y - y).abs() - line).max(0.0)
+                })
+            };
+            let nearest = rows.iter().map(far).fold(f32::MAX, f32::min);
+            let mut heads = Vec::new();
+            for row in rows.iter().filter(|row| far(row) <= nearest + 0.5) {
+                let on: Vec<_> = after
+                    .iter()
+                    .filter(|stop| stop.2 == *row && !marked(&now, stop.0))
+                    .copied()
+                    .collect();
+                let by_x =
+                    |a: &&(usize, gpui::Point<gpui::Pixels>, RowName),
+                     b: &&(usize, gpui::Point<gpui::Pixels>, RowName)| {
+                        f32::from(a.1.x).total_cmp(&f32::from(b.1.x))
+                    };
+                let (Some(first), Some(last)) = (on.iter().min_by(by_x), on.iter().max_by(by_x))
+                else {
+                    continue;
+                };
+                if release.x < first.1.x {
+                    heads.extend(same_place(&after, first));
+                    heads.extend(on.iter().map(|stop| stop.0).min());
+                } else if release.x > last.1.x {
+                    heads.extend(same_place(&after, last));
+                    heads.extend(
+                        on.iter()
+                            .filter(|stop| stop.1.x < last.1.x - px(0.5))
+                            .max_by(by_x)
+                            .map(|stop| stop.0),
+                    );
+                    heads.extend(
+                        after
+                            .iter()
+                            .map(|stop| stop.0)
+                            .filter(|&at| at > last.0)
+                            .min(),
+                    );
+                } else {
+                    let gap = |stop: &(usize, gpui::Point<gpui::Pixels>, RowName)| {
+                        f32::from((stop.1.x - release.x).abs())
+                    };
+                    let close = on.iter().map(gap).fold(f32::MAX, f32::min);
+                    for stop in on.iter().filter(|stop| gap(stop) <= close + 0.5) {
+                        heads.extend(same_place(&after, stop));
+                    }
+                }
+            }
+            heads
+        }
+    };
     let (anchor, head) = if reversed {
         (selection.end, selection.start)
     } else {
@@ -3503,9 +3585,11 @@ fn walk_drag(
                         !stops.iter().any(|stop| low < stop.0 && stop.0 < high)
                     }))
         };
-    if !accepts(&at_press, &anchors, anchor) || !accepts(&all, &heads, head) {
+    if !accepts(&at_press, &anchors, anchor)
+        || !(accepts(&all, &heads, head) || accepts(&after, &heads_after, head))
+    {
         return Err(format!(
-            "the drag from {press:?} (stop bytes {anchors:?}) released at {release:?} (stop bytes {heads:?}) selected {selection:?} (reversed: {reversed}); stops near: {:?}",
+            "the drag from {press:?} (stop bytes {anchors:?}) released at {release:?} (stop bytes {heads:?}, on the frame after it {heads_after:?}) selected {selection:?} (reversed: {reversed}); stops near: {:?}",
             all.iter()
                 .filter(|stop| [anchor, head].iter().any(|b| stop.0.abs_diff(*b) <= 5))
                 .collect::<Vec<_>>()
@@ -3520,17 +3604,292 @@ fn walk_drag(
     Ok(())
 }
 
+/// One part of a burst (`walk_burst`).
+#[derive(Clone, Copy, Debug)]
+enum Burst {
+    /// The left button goes down here, as the `n`th press of a quick series.
+    Down(gpui::Point<gpui::Pixels>, usize),
+    /// The pointer moves here with the left button held.
+    Move(gpui::Point<gpui::Pixels>),
+    /// The left button comes up here, after the `n`th press of a quick series.
+    Up(gpui::Point<gpui::Pixels>, usize),
+    /// The wheel here, by this many pixels toward the note's end.
+    Wheel(gpui::Point<gpui::Pixels>, f32),
+    /// A key, as GPUI writes it.
+    Key(&'static str),
+    /// The note's column is this wide from here on (its rows wrap again).
+    Width(f32),
+}
+
+impl Burst {
+    /// The part as the window gets it.
+    fn batched(self, shell: &mut Shell) -> Vec<crate::gui::harness::Batched> {
+        use crate::gui::harness::Batched;
+        use gpui::{MouseButton::Left, PlatformInput};
+        let modifiers = gpui::Modifiers::default();
+        match self {
+            Self::Down(position, click_count) => {
+                vec![Batched::Input(PlatformInput::MouseDown(
+                    gpui::MouseDownEvent {
+                        button: Left,
+                        position,
+                        modifiers,
+                        click_count,
+                        first_mouse: false,
+                    },
+                ))]
+            }
+            Self::Move(position) => {
+                vec![Batched::Input(PlatformInput::MouseMove(
+                    gpui::MouseMoveEvent {
+                        position,
+                        pressed_button: Some(Left),
+                        modifiers,
+                    },
+                ))]
+            }
+            Self::Up(position, click_count) => {
+                vec![Batched::Input(PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: Left,
+                    position,
+                    modifiers,
+                    click_count,
+                }))]
+            }
+            Self::Wheel(position, down) => {
+                vec![Batched::Input(PlatformInput::Scroll(gpui::ScrollEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-down))),
+                    modifiers,
+                    ..Default::default()
+                }))]
+            }
+            Self::Key(key) => shell
+                .key_events(key)
+                .into_iter()
+                .map(Batched::from)
+                .collect(),
+            Self::Width(width) => vec![Batched::Then(Box::new(move |window, _| {
+                NOTE_WIDTH.with(|kept| kept.set(width));
+                window.refresh();
+            }))],
+        }
+    }
+}
+
+/// The source ranges of the links in `words` (`[words](target)`, `[[note]]`, `![[note]]`), with
+/// the byte before each: a press on one follows it, and a burst's presses are on words.
+fn link_ranges(words: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    while let Some(open) = words[from..].find('[').map(|at| from + at) {
+        let rest = &words[open..];
+        let end = if rest.starts_with("[[") {
+            rest.find("]]").map(|close| open + close + 2)
+        } else {
+            rest.find("](")
+                .and_then(|mid| rest[mid..].find(')').map(|close| open + mid + close + 1))
+        };
+        match end {
+            Some(end) if !words[open..end].contains('\n') => {
+                ranges.push(open.saturating_sub(1)..end);
+                from = end;
+            }
+            _ => from = open + 1,
+        }
+    }
+    ranges
+}
+
+/// A burst (C): in the note (whose run comes first), a press on a caret stop that `pick`
+/// chooses, one to four moves (left or right of the column, onto another stop, below it over
+/// the plain editor, back to the press), maybe the wheel, a key or a narrower column among them,
+/// the release, and maybe a second press near the first: all before one frame
+/// (`Shell::pointer_batch`). The oracle is the same parts one at a time with a settle after each
+/// (the drag steps check that path against the layout), from the same words, selection, scroll
+/// and width: the words, the selection and its direction must be equal, and after a letter the
+/// words too. The walk goes on from the settled run; the plain editor takes its selection and
+/// the letter.
+fn walk_burst(
+    pair: &Pair,
+    shell: &mut Shell,
+    which: Which,
+    pick: u64,
+    synced: &Synced,
+    n: usize,
+) -> Result<(), String> {
+    if which == Which::Plain {
+        let Some(Some((range, reversed))) = synced.borrow().get(n).cloned() else {
+            return Err("the burst's selection was not kept".to_owned());
+        };
+        let plain = pair.plain.clone();
+        shell.update(move |_, _, cx| plain.select_with_direction(range, reversed, cx));
+        shell.type_text("Q");
+        return Ok(());
+    }
+    let note = pair.note.clone();
+    let line = Type::Prose.line() / 2.0;
+    let (words, selection, reversed) = pair.state(shell, Which::Note);
+    let width = NOTE_WIDTH.with(Cell::get);
+    let (frame, offset) = {
+        let note = note.clone();
+        shell.update(move |_, _, cx| (note.scroll(cx).bounds(), note.scroll(cx).offset()))
+    };
+    let plain = shell.bounds("Plain editor").ok_or("no plain editor")?;
+    let drawn = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.drawn_stops(cx))
+    };
+    let stops = drawn(shell);
+    let links = link_ranges(&words);
+    let shown: Vec<gpui::Point<gpui::Pixels>> = stops
+        .iter()
+        .map(|(at, x, top, _)| (*at, gpui::point(*x, *top + line)))
+        .filter(|(at, place)| {
+            place.y > frame.top()
+                && place.y < frame.bottom()
+                && place.x < frame.right() - px(4.0)
+                && !links
+                    .iter()
+                    .any(|link| link.start <= *at && *at <= link.end)
+        })
+        .map(|(_, place)| place)
+        .collect();
+    if shown.is_empty() {
+        return Err(format!("no caret stop in the view {frame:?}"));
+    }
+    let mut rng = Seeded(pick | 1);
+    let stop = |rng: &mut Seeded| shown[(rng.next() % shown.len() as u64) as usize];
+    let press = {
+        let at = stop(&mut rng);
+        gpui::point(at.x + px(0.5), at.y)
+    };
+    let mut parts = vec![Burst::Down(press, 1)];
+    let mut at = press;
+    for _ in 0..1 + rng.next() % 4 {
+        at = match rng.next() % 6 {
+            0 => gpui::point(frame.left() - px(30.0), stop(&mut rng).y),
+            1 => gpui::point(frame.right() + px(30.0), stop(&mut rng).y),
+            2 => gpui::point(plain.center().x, plain.top() + px(40.0)),
+            3 => press,
+            _ => stop(&mut rng),
+        };
+        parts.push(Burst::Move(at));
+    }
+    // A wheel, a key or a narrower column among the moves (after the press, before the release).
+    let mut extras = Vec::new();
+    if rng.next().is_multiple_of(3) {
+        let down = if rng.next().is_multiple_of(2) {
+            40.0
+        } else {
+            -40.0
+        };
+        extras.push(Burst::Wheel(at, down));
+    }
+    if rng.next().is_multiple_of(3) {
+        extras.push(Burst::Key(rng.pick(&[
+            "shift-end",
+            "left",
+            "right",
+            "ctrl-a",
+        ])));
+    }
+    if rng.next().is_multiple_of(4) {
+        extras.push(Burst::Width(width - 140.0));
+    }
+    for extra in extras {
+        let place = 1 + (rng.next() % parts.len() as u64) as usize;
+        // The wheel turns where the pointer is then.
+        let extra = match extra {
+            Burst::Wheel(_, down) => {
+                let pointer = parts[..place]
+                    .iter()
+                    .rev()
+                    .find_map(|part| match part {
+                        Burst::Down(at, _) | Burst::Move(at) => Some(*at),
+                        _ => None,
+                    })
+                    .unwrap_or(press);
+                Burst::Wheel(pointer, down)
+            }
+            extra => extra,
+        };
+        parts.insert(place, extra);
+    }
+    parts.push(Burst::Up(at, 1));
+    if rng.next().is_multiple_of(3) {
+        let again = gpui::point(press.x + px(1.0), press.y);
+        parts.extend([Burst::Down(again, 2), Burst::Up(again, 2)]);
+    }
+    // Both runs from the same frame: the words (as a load: no pointer record is left), the
+    // selection, the scroll and the width.
+    let restore = |shell: &mut Shell| {
+        NOTE_WIDTH.with(|kept| kept.set(width));
+        pair.reset(shell, Which::Note, &words, selection.clone(), reversed);
+        let note = note.clone();
+        shell.update(move |_, window, cx| {
+            note.scroll(cx).set_offset(offset);
+            window.refresh();
+        });
+        if drawn(shell) != stops {
+            return Err("the burst's frame could not be made again".to_owned());
+        }
+        Ok(())
+    };
+    let mut seen = Vec::new();
+    for together in [true, false] {
+        restore(shell)?;
+        if together {
+            let mut batch = Vec::new();
+            for part in parts.iter() {
+                batch.extend(part.batched(shell));
+            }
+            shell.pointer_batch(batch);
+        } else {
+            for part in parts.iter() {
+                let batch = part.batched(shell);
+                shell.pointer_batch(batch);
+            }
+        }
+        let state = pair.state(shell, Which::Note);
+        shell.type_text("Q");
+        seen.push((state, pair.state(shell, Which::Note).0));
+    }
+    NOTE_WIDTH.with(|kept| kept.set(width));
+    shell.update(|_, window, _| window.refresh());
+    let (batched, settled) = (&seen[0], &seen[1]);
+    if batched != settled {
+        return Err(format!(
+            "the burst {parts:?} before one frame gave {batched:?}, one part a frame {settled:?}"
+        ));
+    }
+    let ((now, selection, reversed), _) = settled.clone();
+    if now != words {
+        return Err(format!("the burst {parts:?} changed the words to {now:?}"));
+    }
+    let mut synced = synced.borrow_mut();
+    synced.resize(n + 1, None);
+    synced[n] = Some((selection, reversed));
+    Ok(())
+}
+
 /// The walk's steps with drags in a stream of their own (`Walk::Drag`): the steps of
 /// `walk_steps` are the same as for its seeds without drags, and a drag goes before about one in
 /// six of them. Not right after marked letters: the press commits them, and the bytes the drag
 /// is checked against are read before it (a press during a composition is K6's).
 fn walk_drag_steps(seed: u64, count: usize, plain: bool) -> Vec<Walk> {
     let mut drags = Seeded(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+    // The bursts' own stream: the other steps, drags among them, are the ones the seed gave
+    // before bursts were walked.
+    let mut bursts = Seeded(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
     let mut steps: Vec<Walk> = Vec::new();
     for step in walk_steps(seed, count, plain) {
         let marked = matches!(steps.last(), Some(Walk::Compose(_)));
         if drags.next().is_multiple_of(6) && !marked {
             steps.push(Walk::Drag(drags.next()));
+        }
+        if bursts.next().is_multiple_of(6) && !marked {
+            steps.push(Walk::Burst(bursts.next()));
         }
         steps.push(step);
     }
@@ -4155,6 +4514,14 @@ fn random_walk(
                 }
                 Walk::PressEnd(pick) => walk_press_end(pair, shell, which, pick, &mut landed, n)
                     .map_err(|fault| format!("seed {seed}, step {n} ({step:?}): {fault}"))?,
+                Walk::Burst(pick) => {
+                    walk_burst(pair, shell, which, pick, &synced, n).map_err(|fault| {
+                        format!(
+                            "seed {seed}, step {n} ({step:?}), after {:?}: {fault}",
+                            &steps[n.saturating_sub(4)..n]
+                        )
+                    })?;
+                }
                 Walk::Drag(pick) => {
                     walk_drag(pair, shell, which, pick, &synced, n).map_err(|fault| {
                         format!(
@@ -4400,6 +4767,9 @@ const WALK_LENGTH: usize = 150;
 /// The drag seeds (`walk_drag_steps`) and their length.
 const WALK_DRAG_SEEDS: std::ops::Range<u64> = 1..9;
 const WALK_DRAG_LENGTH: usize = 60;
+/// The bursts the drag seeds must run (`StepCounts::short_in`): about four fifths of what they
+/// give.
+const BURST_FLOOR: usize = 65;
 
 /// S8 on words with no markup, in both forms (the seed picks the form): every step agrees,
 /// Up and Down too.

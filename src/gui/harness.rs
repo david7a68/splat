@@ -24,6 +24,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// One part of a batch (`Shell::pointer_batch`): a platform event, or a change of the app's own
+/// that comes between two events with no frame drawn (a column that is narrower from then on).
+pub(crate) enum Batched {
+    Input(PlatformInput),
+    Then(Box<dyn FnOnce(&mut Window, &mut gpui::App)>),
+}
+
+impl From<PlatformInput> for Batched {
+    fn from(input: PlatformInput) -> Self {
+        Self::Input(input)
+    }
+}
+
 /// A part of a left-button press (`Shell::mouse`).
 #[derive(Clone, Copy)]
 pub(crate) enum MouseInput {
@@ -477,17 +490,40 @@ impl Shell {
         }
     }
 
-    /// Several pointer events against one painted frame (a press, its moves and its release
-    /// quicker than a frame), then settle.
-    pub(crate) fn pointer_batch(&mut self, events: Vec<PlatformInput>) {
+    /// Several events against one painted frame (a press, its moves and its release quicker than
+    /// a frame; a key or the wheel among them; a change of the app's own between two: `Batched`),
+    /// then settle.
+    pub(crate) fn pointer_batch<E: Into<Batched>>(&mut self, events: Vec<E>) {
         self.cx
             .update_window(self.window, |_, window, cx| {
-                for input in events {
-                    window.dispatch_event(input, cx);
+                for part in events {
+                    match part.into() {
+                        Batched::Input(input) => {
+                            window.dispatch_event(input, cx);
+                        }
+                        Batched::Then(change) => change(window, cx),
+                    }
                 }
             })
             .expect("the window");
         self.settle();
+    }
+
+    /// A key as the keyboard sends it, as GPUI writes it (`"shift-end"`): down, then up, for
+    /// `pointer_batch`.
+    pub(crate) fn key_events(&mut self, keystroke: &str) -> [PlatformInput; 2] {
+        let os = self.cx.update(|cx| cx.platform_info().os);
+        let keystroke = Keystroke::parse_with_os(keystroke, os)
+            .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"))
+            .with_simulated_ime();
+        [
+            PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+        ]
     }
 
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
