@@ -1,0 +1,58 @@
+offload: running on dd-dev (slot 1)
+• Validating lock
+✓ Validating lock in 4.08ms
+• Configuring shell
+• Configuring cachix
+✓ Configuring cachix in 1.22ms
+• Evaluating shell
+✓ Evaluating shell in 8.56ms (cached)
+✓ Configuring shell in 13.5ms
+• Loading tasks
+• Evaluating devenv.config.task.config
+✓ Evaluating devenv.config.task.config in 314µs (cached)
+✓ Loading tasks in 2.21ms
+• Running tasks
+• Running devenv:files:cleanup
+✓ Running devenv:files:cleanup in 10.0ms
+• Running devenv:enterShell
+✓ Running devenv:enterShell in 9.73ms
+• Running devenv:enterTest
+✓ Running devenv:enterTest in 11.0µs (no command)
+✓ Running tasks in 20.0ms
+✨ devenv 2.1.2 is out of date. Please update to 2.2.1: https://devenv.sh/getting-started/#installation
+   Compiling splat v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 34.09s
+     Running unittests src/lib.rs (target/debug/deps/splat-d42eb433dd5007e6)
+
+running 18 tests
+test gui::kit::note_editor::tests::typing_cost_report ... ignored, a timing report, not a check: run by hand
+MESA-EGL: warning: pci id for fd 3: 10de:25a2, driver (null)
+pci id for fd 4: 10de:25a2, driver (null)
+pci id for fd 5: 10de:25a2, driver (null)
+MESA-EGL: warning: egl: failed to create dri2 screen
+MESA-EGL: warning: DRI2: failed to create screen
+test gui::kit::note_editor::tests::the_keyboard_stays_through_a_crossing ... ok
+test gui::kit::note_editor::tests::the_caret_comes_into_view ... ok
+test gui::kit::note_editor::tests::moves_between_blocks_keep_the_row_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::a_move_uses_a_hard_line_added_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::a_hard_line_has_the_same_row_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::segments_and_reader_blocks_start_on_the_same_lines ... ok
+test gui::kit::note_editor::tests::a_heading_seat_takes_the_heading_type ... ok
+test gui::kit::note_editor::tests::a_quiet_frame_does_nothing ... ok
+test gui::kit::note_editor::tests::the_block_with_the_caret_shows_its_source ... ok
+test gui::kit::note_editor::tests::a_composition_ends_where_it_is_before_a_move ... ok
+test gui::kit::note_editor::tests::undo_goes_back_across_blocks ... ok
+test gui::kit::note_editor::tests::opening_a_block_moves_nothing_else ... ok
+test gui::kit::note_editor::tests::a_note_at_rest_opens_on_focus_or_a_press ... ok
+test gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::a_random_walk_on_plain_words_agrees_with_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::the_same_keys_give_the_same_result_as_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::walking_the_note_changes_no_byte has been running for over 60 seconds
+test gui::kit::note_editor::tests::the_same_keys_give_the_same_result_as_the_plain_editor ... ok
+test gui::kit::note_editor::tests::walking_the_note_changes_no_byte ... ok
+test gui::kit::note_editor::tests::a_random_walk_on_plain_words_agrees_with_the_plain_editor ... ok
+test gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor ... ok
+
+test result: ok. 17 passed; 0 failed; 1 ignored; 0 measured; 251 filtered out; finished in 182.84s
+
+Captures: /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/artifacts/screenshots/gpui

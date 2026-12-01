@@ -1137,7 +1137,10 @@ pub(crate) fn long_presses_act(shell: &mut Shell, note: &NoteHandle, rolls: bool
         );
     } else {
         assert!(
-            shell.texts().iter().any(|(words, _)| words.contains("Splat rolls")),
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words.contains("Splat rolls")),
             "the host draws the roll marker as a managed line"
         );
     }
@@ -1237,7 +1240,11 @@ fn long_drags(shell: &mut Shell) {
         for _ in 0..hz as usize {
             shell.display_frame(frame(hz));
         }
-        assert_eq!(asked(), count, "R4: held inside at {hz} Hz, no frame is asked for");
+        assert_eq!(
+            asked(),
+            count,
+            "R4: held inside at {hz} Hz, no frame is asked for"
+        );
         let below = gpui::point(held.x, bounds.bottom() + px(4.0));
         shell.mouse(Move, below, none);
         let top = offset(shell);
@@ -1250,7 +1257,11 @@ fn long_drags(shell: &mut Shell) {
         for _ in 0..hz as usize {
             shell.display_frame(frame(hz));
         }
-        assert_eq!(asked(), count, "R4: after the release at {hz} Hz, no frame is asked for");
+        assert_eq!(
+            asked(),
+            count,
+            "R4: after the release at {hz} Hz, no frame is asked for"
+        );
     }
     assert!(
         distances[0] > 100.0 && (distances[0] - distances[1]).abs() < 3.0,
@@ -1267,7 +1278,10 @@ fn long_drags(shell: &mut Shell) {
         let note = note.clone();
         shell.update(move |_, _, cx| note.input(cx).read(cx).context_menu_offset())
     };
-    assert!(menu.is_some(), "a right press during a drag opens the text area's menu");
+    assert!(
+        menu.is_some(),
+        "a right press during a drag opens the text area's menu"
+    );
     shell.mouse(Up, held, none);
     shell.press("escape");
     // R4: the editor is not drawn (its host went) during a drag past the edge, and the release
@@ -1384,7 +1398,11 @@ fn long_drags(shell: &mut Shell) {
     shell.mouse(Move, held, none);
     let count = (pointed(), asked());
     shell.wait(std::time::Duration::from_millis(100));
-    assert_eq!((pointed(), asked()), count, "R4: back inside, the scroll stops");
+    assert_eq!(
+        (pointed(), asked()),
+        count,
+        "R4: back inside, the scroll stops"
+    );
     shell.mouse(Move, outside, none);
     let load = pair.write(|draft| {
         let next = draft.words.replace("Row 0", "Day 0");
@@ -1394,7 +1412,11 @@ fn long_drags(shell: &mut Shell) {
     shell.update(move |_, window, cx| follow.follow(&load, window, cx));
     let count = (pointed(), asked());
     shell.wait(std::time::Duration::from_millis(100));
-    assert_eq!((pointed(), asked()), count, "R4: a load ends the drag and its scroll");
+    assert_eq!(
+        (pointed(), asked()),
+        count,
+        "R4: a load ends the drag and its scroll"
+    );
     shell.mouse(Up, outside, none);
     let start = {
         let note = note.clone();
@@ -1409,7 +1431,11 @@ fn long_drags(shell: &mut Shell) {
     shell.wait(std::time::Duration::from_millis(100));
     let count = (pointed(), asked());
     shell.wait(std::time::Duration::from_millis(100));
-    assert_eq!((pointed(), asked()), count, "R4: at the column's end, nothing goes on");
+    assert_eq!(
+        (pointed(), asked()),
+        count,
+        "R4: at the column's end, nothing goes on"
+    );
     shell.mouse(Up, above, none);
 }
 
@@ -1853,9 +1879,7 @@ fn drawn_edges(shell: &mut Shell) {
                 note.drawn_stops(cx)
                     .into_iter()
                     .find(|stop| stop.0 == wanted)
-                    .map(|(_, x, top, _)| {
-                        gpui::point(x + px(0.5), top + Type::Prose.line() / 2.0)
-                    })
+                    .map(|(_, x, top, _)| gpui::point(x + px(0.5), top + Type::Prose.line() / 2.0))
             })
         }
         .expect("a stop at the word");
@@ -3794,7 +3818,8 @@ fn walk_drag(
         let note = note.clone();
         shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())))
     };
-    let bullet = |at: usize| marked(&now, at) && !seat.as_ref().is_some_and(|seat| seat.contains(&at));
+    let bullet =
+        |at: usize| marked(&now, at) && !seat.as_ref().is_some_and(|seat| seat.contains(&at));
     let heads_after: Vec<usize> = match heads.as_slice() {
         [0] if release.y < frame.top() => vec![0],
         [end] if *end == words.len() && release == below => vec![words.len()],
@@ -3882,7 +3907,8 @@ fn walk_drag(
     if !accepts(&at_press, &anchors, anchor) || !accepts(&after, &heads_after, head) {
         return Err(format!(
             "the drag from {press:?} (stop bytes {anchors:?}) released at {release:?} (aimed at stop bytes {heads:?} on the frame before it; on the settled frame after it {heads_after:?}) selected {selection:?} (reversed: {reversed}); stops near on the settled frame: {:?}",
-            after.iter()
+            after
+                .iter()
                 .filter(|stop| [anchor, head].iter().any(|b| stop.0.abs_diff(*b) <= 5))
                 .collect::<Vec<_>>()
         ));

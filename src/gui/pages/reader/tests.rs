@@ -808,7 +808,13 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
             }
         });
         for (name, other) in [("Open", "Map"), ("Map", "Open")] {
-            for case in ["new art", "new words", "the other control", "a key", "held long"] {
+            for case in [
+                "new art",
+                "new words",
+                "the other control",
+                "a key",
+                "held long",
+            ] {
                 let at = shell.bounds(name).expect(name).center();
                 let before = (tasks.get(), links.get());
                 shell.mouse(Down, at, none);

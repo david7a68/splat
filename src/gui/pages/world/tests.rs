@@ -1731,7 +1731,11 @@ fn world_log_line_and_the_edit_form_in_lookup() {
     );
     // R1: a roll table in Lookup, its own view or pinned, rolls at a click and at a press held
     // long.
-    let rolled = |shell: &mut Shell| shell.bounds(crate::gui::kit::markdown::ROLL_RESULT).is_some();
+    let rolled = |shell: &mut Shell| {
+        shell
+            .bounds(crate::gui::kit::markdown::ROLL_RESULT)
+            .is_some()
+    };
     for pinned in [false, true] {
         for long in [false, true] {
             let mut shell = world("world-lookup-roll", default_size());

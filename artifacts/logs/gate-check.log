@@ -1,0 +1,225 @@
+offload: running on dd-dev (slot 1)
+• Validating lock
+✓ Validating lock in 4.49ms
+• Configuring shell
+• Configuring cachix
+✓ Configuring cachix in 2.31ms
+• Evaluating shell
+✓ Evaluating shell in 10.6ms (cached)
+✓ Configuring shell in 18.1ms
+• Loading tasks
+• Evaluating devenv.config.task.config
+✓ Evaluating devenv.config.task.config in 175µs (cached)
+✓ Loading tasks in 1.66ms
+• Running tasks
+• Running devenv:files:cleanup
+✓ Running devenv:files:cleanup in 8.40ms
+• Running devenv:enterShell
+✓ Running devenv:enterShell in 7.93ms
+• Running devenv:enterTest
+✓ Running devenv:enterTest in 823ns (no command)
+✓ Running tasks in 16.5ms
+✨ devenv 2.1.2 is out of date. Please update to 2.2.1: https://devenv.sh/getting-started/#installation
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/moves.rs:977:
+                 Step::Resolve,
+             ) => {
+                 let release = if release.owned == selection {
+-                    let next =
+-                        self.drag_to(release.anchor, release.pointer, (None, release.rounds), window, cx);
++                    let next = self.drag_to(
++                        release.anchor,
++                        release.pointer,
++                        (None, release.rounds),
++                        window,
++                        cx,
++                    );
+                     match self.settle(next, true, cx) {
+                         Settling {
+                             anchor,
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/moves.rs:991:
+                             owned,
+                             rounds,
+                         }),
+-                        Idle | Pressed { .. } | Waiting { .. } | Dragging { .. } | Released { .. } => None,
++                        Idle
++                        | Pressed { .. }
++                        | Waiting { .. }
++                        | Dragging { .. }
++                        | Released { .. } => None,
+                     }
+                 } else {
+                     None
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/moves.rs:1053:
+                 (Idle, false)
+             }
+             // A drag's release that a waiting press kept ends as the drag would.
+-            (Waiting { release: Some(_), .. }, Step::Blur) => (
++            (
++                Waiting {
++                    release: Some(_), ..
++                },
++                Step::Blur,
++            ) => (
+                 match was {
+                     Waiting {
+                         press,
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:1137:
+         );
+     } else {
+         assert!(
+-            shell.texts().iter().any(|(words, _)| words.contains("Splat rolls")),
++            shell
++                .texts()
++                .iter()
++                .any(|(words, _)| words.contains("Splat rolls")),
+             "the host draws the roll marker as a managed line"
+         );
+     }
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:1237:
+         for _ in 0..hz as usize {
+             shell.display_frame(frame(hz));
+         }
+-        assert_eq!(asked(), count, "R4: held inside at {hz} Hz, no frame is asked for");
++        assert_eq!(
++            asked(),
++            count,
++            "R4: held inside at {hz} Hz, no frame is asked for"
++        );
+         let below = gpui::point(held.x, bounds.bottom() + px(4.0));
+         shell.mouse(Move, below, none);
+         let top = offset(shell);
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:1250:
+         for _ in 0..hz as usize {
+             shell.display_frame(frame(hz));
+         }
+-        assert_eq!(asked(), count, "R4: after the release at {hz} Hz, no frame is asked for");
++        assert_eq!(
++            asked(),
++            count,
++            "R4: after the release at {hz} Hz, no frame is asked for"
++        );
+     }
+     assert!(
+         distances[0] > 100.0 && (distances[0] - distances[1]).abs() < 3.0,
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:1267:
+         let note = note.clone();
+         shell.update(move |_, _, cx| note.input(cx).read(cx).context_menu_offset())
+     };
+-    assert!(menu.is_some(), "a right press during a drag opens the text area's menu");
++    assert!(
++        menu.is_some(),
++        "a right press during a drag opens the text area's menu"
++    );
+     shell.mouse(Up, held, none);
+     shell.press("escape");
+     // R4: the editor is not drawn (its host went) during a drag past the edge, and the release
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:1384:
+     shell.mouse(Move, held, none);
+     let count = (pointed(), asked());
+     shell.wait(std::time::Duration::from_millis(100));
+-    assert_eq!((pointed(), asked()), count, "R4: back inside, the scroll stops");
++    assert_eq!(
++        (pointed(), asked()),
++        count,
++        "R4: back inside, the scroll stops"
++    );
+     shell.mouse(Move, outside, none);
+     let load = pair.write(|draft| {
+         let next = draft.words.replace("Row 0", "Day 0");
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:1394:
+     shell.update(move |_, window, cx| follow.follow(&load, window, cx));
+     let count = (pointed(), asked());
+     shell.wait(std::time::Duration::from_millis(100));
+-    assert_eq!((pointed(), asked()), count, "R4: a load ends the drag and its scroll");
++    assert_eq!(
++        (pointed(), asked()),
++        count,
++        "R4: a load ends the drag and its scroll"
++    );
+     shell.mouse(Up, outside, none);
+     let start = {
+         let note = note.clone();
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:1409:
+     shell.wait(std::time::Duration::from_millis(100));
+     let count = (pointed(), asked());
+     shell.wait(std::time::Duration::from_millis(100));
+-    assert_eq!((pointed(), asked()), count, "R4: at the column's end, nothing goes on");
++    assert_eq!(
++        (pointed(), asked()),
++        count,
++        "R4: at the column's end, nothing goes on"
++    );
+     shell.mouse(Up, above, none);
+ }
+ 
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:1853:
+                 note.drawn_stops(cx)
+                     .into_iter()
+                     .find(|stop| stop.0 == wanted)
+-                    .map(|(_, x, top, _)| {
+-                        gpui::point(x + px(0.5), top + Type::Prose.line() / 2.0)
+-                    })
++                    .map(|(_, x, top, _)| gpui::point(x + px(0.5), top + Type::Prose.line() / 2.0))
+             })
+         }
+         .expect("a stop at the word");
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:3794:
+         let note = note.clone();
+         shell.update(move |_, _, cx| note.model(cx, |model| model.seat().map(|seat| seat.range())))
+     };
+-    let bullet = |at: usize| marked(&now, at) && !seat.as_ref().is_some_and(|seat| seat.contains(&at));
++    let bullet =
++        |at: usize| marked(&now, at) && !seat.as_ref().is_some_and(|seat| seat.contains(&at));
+     let heads_after: Vec<usize> = match heads.as_slice() {
+         [0] if release.y < frame.top() => vec![0],
+         [end] if *end == words.len() && release == below => vec![words.len()],
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/kit/note_editor/tests.rs:3882:
+     if !accepts(&at_press, &anchors, anchor) || !accepts(&after, &heads_after, head) {
+         return Err(format!(
+             "the drag from {press:?} (stop bytes {anchors:?}) released at {release:?} (aimed at stop bytes {heads:?} on the frame before it; on the settled frame after it {heads_after:?}) selected {selection:?} (reversed: {reversed}); stops near on the settled frame: {:?}",
+-            after.iter()
++            after
++                .iter()
+                 .filter(|stop| [anchor, head].iter().any(|b| stop.0.abs_diff(*b) <= 5))
+                 .collect::<Vec<_>>()
+         ));
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/pages/reader/tests.rs:808:
+             }
+         });
+         for (name, other) in [("Open", "Map"), ("Map", "Open")] {
+-            for case in ["new art", "new words", "the other control", "a key", "held long"] {
++            for case in [
++                "new art",
++                "new words",
++                "the other control",
++                "a key",
++                "held long",
++            ] {
+                 let at = shell.bounds(name).expect(name).center();
+                 let before = (tasks.get(), links.get());
+                 shell.mouse(Down, at, none);
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/pages/sessions/tests.rs:3015:
+     );
+     shell.click("Open");
+     shell.press("ctrl-s");
+-    assert_eq!(review_saved_body(&mut shell), composed.replace("[ ]", "[x]"));
++    assert_eq!(
++        review_saved_body(&mut shell),
++        composed.replace("[ ]", "[x]")
++    );
+     // T1: an outside edit replaces the `/`: the menu closes and the file keeps the outside words.
+     {
+         shell.click("Session");
+Diff in /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/gui/pages/world/tests.rs:1731:
+     );
+     // R1: a roll table in Lookup, its own view or pinned, rolls at a click and at a press held
+     // long.
+-    let rolled = |shell: &mut Shell| shell.bounds(crate::gui::kit::markdown::ROLL_RESULT).is_some();
++    let rolled = |shell: &mut Shell| {
++        shell
++            .bounds(crate::gui::kit::markdown::ROLL_RESULT)
++            .is_some()
++    };
+     for pinned in [false, true] {
+         for long in [false, true] {
+             let mut shell = world("world-lookup-roll", default_size());

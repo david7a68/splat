@@ -3015,7 +3015,10 @@ fn slash_menu_in_the_note() {
     );
     shell.click("Open");
     shell.press("ctrl-s");
-    assert_eq!(review_saved_body(&mut shell), composed.replace("[ ]", "[x]"));
+    assert_eq!(
+        review_saved_body(&mut shell),
+        composed.replace("[ ]", "[x]")
+    );
     // T1: an outside edit replaces the `/`: the menu closes and the file keeps the outside words.
     {
         shell.click("Session");

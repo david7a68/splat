@@ -977,8 +977,13 @@ impl NoteState {
                 Step::Resolve,
             ) => {
                 let release = if release.owned == selection {
-                    let next =
-                        self.drag_to(release.anchor, release.pointer, (None, release.rounds), window, cx);
+                    let next = self.drag_to(
+                        release.anchor,
+                        release.pointer,
+                        (None, release.rounds),
+                        window,
+                        cx,
+                    );
                     match self.settle(next, true, cx) {
                         Settling {
                             anchor,
@@ -991,7 +996,11 @@ impl NoteState {
                             owned,
                             rounds,
                         }),
-                        Idle | Pressed { .. } | Waiting { .. } | Dragging { .. } | Released { .. } => None,
+                        Idle
+                        | Pressed { .. }
+                        | Waiting { .. }
+                        | Dragging { .. }
+                        | Released { .. } => None,
                     }
                 } else {
                     None
@@ -1053,7 +1062,12 @@ impl NoteState {
                 (Idle, false)
             }
             // A drag's release that a waiting press kept ends as the drag would.
-            (Waiting { release: Some(_), .. }, Step::Blur) => (
+            (
+                Waiting {
+                    release: Some(_), ..
+                },
+                Step::Blur,
+            ) => (
                 match was {
                     Waiting {
                         press,

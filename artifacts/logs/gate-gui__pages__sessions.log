@@ -1,0 +1,67 @@
+offload: running on dd-dev (slot 1)
+• Validating lock
+✓ Validating lock in 5.11ms
+• Configuring shell
+• Configuring cachix
+✓ Configuring cachix in 1.16ms
+• Evaluating shell
+✓ Evaluating shell in 9.41ms (cached)
+✓ Configuring shell in 15.1ms
+• Loading tasks
+• Evaluating devenv.config.task.config
+✓ Evaluating devenv.config.task.config in 534µs (cached)
+✓ Loading tasks in 2.34ms
+• Running tasks
+• Running devenv:files:cleanup
+✓ Running devenv:files:cleanup in 8.69ms
+• Running devenv:enterShell
+✓ Running devenv:enterShell in 8.39ms
+• Running devenv:enterTest
+✓ Running devenv:enterTest in 8.34µs (no command)
+✓ Running tasks in 17.5ms
+✨ devenv 2.1.2 is out of date. Please update to 2.2.1: https://devenv.sh/getting-started/#installation
+
+running 32 tests
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running unittests src/lib.rs (target/debug/deps/splat-d42eb433dd5007e6)
+MESA-EGL: warning: pci id for fd 3: 10de:25a2, driver (null)
+pci id for fd 4: 10de:25a2, driver (null)
+pci id for fd 5: 10de:25a2, driver (null)
+MESA-EGL: warning: egl: failed to create dri2 screen
+MESA-EGL: warning: DRI2: failed to create screen
+test gui::pages::sessions::tests::list_toggle_key_and_button ... ok
+test gui::pages::sessions::tests::a_template_field_keeps_its_own_text_history ... ok
+test gui::pages::sessions::tests::plain_evening_small_window ... ok
+test gui::pages::sessions::tests::a_composition_stays_in_its_session_when_last_time_opens ... ok
+test gui::pages::sessions::tests::plan_add_reveals_its_row ... ok
+test gui::pages::sessions::tests::log_from_play ... ok
+test gui::pages::sessions::tests::form_creates_cancels_and_edits ... ok
+test gui::pages::sessions::tests::note_tab_title_line_ends_at_the_note ... ok
+test gui::pages::sessions::tests::plan_add_and_undo ... ok
+test gui::pages::sessions::tests::page_click_after_a_load_types_at_the_drawn_caret ... ok
+test gui::pages::sessions::tests::a_crlf_note_reads_as_its_twin_and_saves_with_lf ... ok
+test gui::pages::sessions::tests::plan_fight_picker_search ... ok
+test gui::pages::sessions::tests::recording_banner_priority ... ok
+test gui::pages::sessions::tests::plan_scene_add_and_tick ... ok
+test gui::pages::sessions::tests::note_frame_keeps_its_dragged_width ... ok
+test gui::pages::sessions::tests::plain_evening_states ... ok
+test gui::pages::sessions::tests::session_carry_over_offered ... ok
+test gui::pages::sessions::tests::template_delete_and_undo ... ok
+test gui::pages::sessions::tests::review_panel_after_whole_page_undo ... ok
+test gui::pages::sessions::tests::plan_group_assembly ... ok
+test gui::pages::sessions::tests::a_load_after_a_run_step_ends_the_new_thought ... ok
+test gui::pages::sessions::tests::plan_scenes_and_their_fold ... ok
+test gui::pages::sessions::tests::review_panel_after_group_rename ... ok
+test gui::pages::sessions::tests::note_typing_saves_at_ctrl_s ... ok
+test gui::pages::sessions::tests::prep_to_table ... ok
+test gui::pages::sessions::tests::session_notes_small_window ... ok
+test gui::pages::sessions::tests::session_notes_main_states ... ok
+test gui::pages::sessions::tests::session_recording_states ... ok
+test gui::pages::sessions::tests::notes_panel_beside_another_page ... ok
+test gui::pages::sessions::tests::slash_menu_in_the_note ... ok
+test gui::pages::sessions::tests::travel_checks_in_the_plan ... ok
+test gui::pages::sessions::tests::the_note_editor_on_the_page ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 237 filtered out; finished in 12.89s
+
+Captures: /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/artifacts/screenshots/gpui
