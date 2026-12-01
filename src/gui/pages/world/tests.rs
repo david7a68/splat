@@ -1709,6 +1709,49 @@ fn world_log_line_and_the_edit_form_in_lookup() {
         Some(ferry),
         "D5: a press and release follows the link"
     );
+    // R1 in Lookup's editor: each control held long acts as a click (Lookup draws the roll
+    // marker as a managed line), and its note link shows the linked note.
+    use crate::gui::kit::note_editor::tests::{controls_art, controls_note, long_presses_act};
+    look_up(&mut shell, "Garrow Watch");
+    let note = editor(&mut shell, true);
+    {
+        let note = note.clone();
+        shell.update(move |_, window, cx| note.focus(window, cx));
+    }
+    shell.press("ctrl-a");
+    let controls = controls_note("Reed Ferry");
+    shell.update(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(controls)));
+    shell.press("ctrl-v");
+    let _art = controls_art(&mut shell);
+    long_presses_act(&mut shell, &note, false);
+    assert_eq!(
+        lookup_shows(&mut shell).as_deref(),
+        Some("Reed Ferry"),
+        "R1: Lookup's note link held long shows its note"
+    );
+    // R1: a roll table in Lookup, its own view or pinned, rolls at a click and at a press held
+    // long.
+    let rolled = |shell: &mut Shell| shell.bounds(crate::gui::kit::markdown::ROLL_RESULT).is_some();
+    for pinned in [false, true] {
+        for long in [false, true] {
+            let mut shell = world("world-lookup-roll", default_size());
+            look_up(&mut shell, "Gate Mechanics");
+            if pinned {
+                shell.press("enter");
+            }
+            let at = shell.scroll_into_view("Roll 1d20");
+            assert!(!rolled(&mut shell), "no roll before the press");
+            shell.mouse(Down, at, gpui::Modifiers::default());
+            if long {
+                shell.wait(std::time::Duration::from_millis(1300));
+            }
+            shell.mouse(Up, at, gpui::Modifiers::default());
+            assert!(
+                rolled(&mut shell),
+                "R1: Lookup's roll table rolls (pinned: {pinned}, held long: {long})"
+            );
+        }
+    }
 }
 
 /// An NPC's optional links stored null, empty or blank: the reader hides an unset place and keeps

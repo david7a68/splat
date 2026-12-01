@@ -1529,6 +1529,20 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
         (format!("{new}G"), new.to_owned()),
         "a load ends the new thought; one Ctrl+Z takes back the letter"
     );
+    // R1 on the Run page's Notes panel: each control held long acts as a click; the note link
+    // opens Lookup.
+    load_note(
+        &mut shell,
+        &crate::gui::kit::note_editor::tests::controls_note("Shrine of Cinders"),
+    );
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    let _art = crate::gui::kit::note_editor::tests::controls_art(&mut shell);
+    let note = shell.update(|root, _, _| super::note::handle(root, true).unwrap());
+    crate::gui::kit::note_editor::tests::long_presses_act(&mut shell, &note, true);
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "R1: the panel's note link held long opens Lookup"
+    );
 }
 
 /// Ctrl+\ hides and shows the session list; the header's toggle does too.
@@ -2977,6 +2991,31 @@ fn slash_menu_in_the_note() {
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.commit("か", window, cx));
     assert_eq!(note_words(&mut shell), "Roll /か🎲 here.");
+    // Marked letters, then a press on a task box: the press ends the composition where it is
+    // (the box acts at a release in the words it was pressed in, and those changed), and the
+    // autosave keeps the letters. A second press ticks the box.
+    shell.click("Session");
+    new_session(&mut shell, "The birch grove");
+    let words = "Birch grove\n\n- [ ] Shut the gate\n\nLast line.";
+    set_note(&mut shell, words);
+    let note = note_handle(&mut shell);
+    let handle = note.clone();
+    shell.update(move |_, window, cx| {
+        handle.set_caret(2, window, cx);
+        handle.focus(window, cx);
+    });
+    shell.update(move |_, window, cx| note.compose("か", window, cx));
+    shell.click("Open");
+    shell.update(|root, _, _| root.app.sessions.save_pending());
+    let composed = words.replacen("Birch", "Biかrch", 1);
+    assert_eq!(
+        review_saved_body(&mut shell),
+        composed,
+        "the press kept the marked letters and the save has them"
+    );
+    shell.click("Open");
+    shell.press("ctrl-s");
+    assert_eq!(review_saved_body(&mut shell), composed.replace("[ ]", "[x]"));
     // T1: an outside edit replaces the `/`: the menu closes and the file keeps the outside words.
     {
         shell.click("Session");

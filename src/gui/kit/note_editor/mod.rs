@@ -68,7 +68,7 @@ mod moves;
 pub(crate) mod tests;
 use moves::NoteState;
 #[cfg(test)]
-pub(crate) use moves::{POINTED, SET_VALUES};
+pub(crate) use moves::{CAPPED, FRAMES_ASKED, POINTED, SET_VALUES};
 
 /// The DM's edit, in bytes of the whole note, from the view at revision `base`: the draft's
 /// answer, in the same call (`None`: no draft takes edits).

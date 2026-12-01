@@ -1,0 +1,78 @@
+offload: running on dd-dev (slot 1)
+• Validating lock
+✓ Validating lock in 5.73ms
+• Configuring shell
+• Configuring cachix
+✓ Configuring cachix in 1.23ms
+• Evaluating shell
+✓ Evaluating shell in 8.49ms (cached)
+✓ Configuring shell in 13.6ms
+• Loading tasks
+• Evaluating devenv.config.task.config
+✓ Evaluating devenv.config.task.config in 456µs (cached)
+✓ Loading tasks in 2.20ms
+• Running tasks
+• Running devenv:files:cleanup
+✓ Running devenv:files:cleanup in 9.72ms
+• Running devenv:enterShell
+✓ Running devenv:enterShell in 10.3ms
+• Running devenv:enterTest
+✓ Running devenv:enterTest in 18.0µs (no command)
+✓ Running tasks in 20.4ms
+✨ devenv 2.1.2 is out of date. Please update to 2.2.1: https://devenv.sh/getting-started/#installation
+   Compiling splat v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a)
+
+running 18 tests
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 33.94s
+     Running unittests src/lib.rs (target/debug/deps/splat-d42eb433dd5007e6)
+test gui::kit::note_editor::tests::typing_cost_report ... ignored, a timing report, not a check: run by hand
+MESA-EGL: warning: pci id for fd 3: 10de:25a2, driver (null)
+pci id for fd 4: 10de:25a2, driver (null)
+pci id for fd 5: 10de:25a2, driver (null)
+MESA-EGL: warning: egl: failed to create dri2 screen
+MESA-EGL: warning: DRI2: failed to create screen
+test gui::kit::note_editor::tests::moves_between_blocks_keep_the_row_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::a_heading_seat_takes_the_heading_type ... ok
+test gui::kit::note_editor::tests::a_quiet_frame_does_nothing ... ok
+test gui::kit::note_editor::tests::segments_and_reader_blocks_start_on_the_same_lines ... ok
+test gui::kit::note_editor::tests::a_move_uses_a_hard_line_added_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::the_keyboard_stays_through_a_crossing ... ok
+test gui::kit::note_editor::tests::undo_goes_back_across_blocks ... ok
+test gui::kit::note_editor::tests::the_block_with_the_caret_shows_its_source ... ok
+test gui::kit::note_editor::tests::the_caret_comes_into_view ... ok
+test gui::kit::note_editor::tests::a_composition_ends_where_it_is_before_a_move ... ok
+test gui::kit::note_editor::tests::a_note_at_rest_opens_on_focus_or_a_press ... FAILED
+
+thread 'gui::kit::note_editor::tests::a_note_at_rest_opens_on_focus_or_a_press' (61948) panicked at src/gui/kit/note_editor/tests.rs:975:9:
+assertion `left == right` failed: R1: a held task box, held long
+  left: "Ash and elm stand by the gate.\n\n- [ ] Pay the [ferry](https://example.com/ferry)\n- Oats from the mill\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\nThe end of the road.\n"
+ right: "Ash and elm stand by the gate.\n\n- [x] Pay the [ferry](https://example.com/ferry)\n- Oats from the mill\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\nThe end of the road.\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test gui::kit::note_editor::tests::a_hard_line_has_the_same_row_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::opening_a_block_moves_nothing_else ... ok
+test gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::a_random_walk_on_plain_words_agrees_with_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::the_same_keys_give_the_same_result_as_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::walking_the_note_changes_no_byte has been running for over 60 seconds
+test gui::kit::note_editor::tests::the_same_keys_give_the_same_result_as_the_plain_editor ... ok
+test gui::kit::note_editor::tests::walking_the_note_changes_no_byte ... ok
+test gui::kit::note_editor::tests::a_random_walk_on_plain_words_agrees_with_the_plain_editor ... ok
+walk of 22 seeds compared: WalkCounts { plain: 3302, composed: 167, rule_v: 666, typed_after: 93, twice: 26, kinds: StepCounts { key: 2266, typed: 531, paste: 70, compose: 167, commit: 97, press: 28, press_end: 22, twice: 26, tab_away: 0, tab_away_composing: 31, own_write: 34, load: 30, list_enter: 0, mark_key: 0, drag: 0, burst: 0 } }
+walk of 22 seeds compared: WalkCounts { plain: 3392, composed: 163, rule_v: 646, typed_after: 104, twice: 28, kinds: StepCounts { key: 2260, typed: 535, paste: 71, compose: 163, commit: 89, press: 0, press_end: 0, twice: 28, tab_away: 56, tab_away_composing: 34, own_write: 35, load: 31, list_enter: 40, mark_key: 50, drag: 0, burst: 0 } }
+drag walk of 8 seeds compared: WalkCounts { plain: 564, composed: 21, rule_v: 94, typed_after: 19, twice: 2, kinds: StepCounts { key: 291, typed: 60, paste: 9, compose: 21, commit: 13, press: 0, press_end: 0, twice: 2, tab_away: 6, tab_away_composing: 5, own_write: 7, load: 7, list_enter: 7, mark_key: 5, drag: 59, burst: 72 } }
+
+thread 'gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor' (61950) panicked at src/gui/kit/note_editor/tests.rs:4185:5:
+the note editor and the plain editor agree on every drag seed:
+seed 1, step 7 (Drag(10941724577146980956)), after [Key("ctrl-backspace"), Burst(934802809150449857), Key("ctrl-x"), Key("shift-down")]: the drag from Point { x: 154.5px, y: 516px } (stop bytes [433]) released at Point { x: 124px, y: 46px } (aimed at stop bytes [198, 198] on the frame before it; on the settled frame after it [193, 193]) selected 192..433 (reversed: true); stops near on the settled frame: [(192, Point { x: 154px, y: 46px }, (192, 0)), (193, Point { x: 158.992px, y: 46px }, (192, 0)), (194, Point { x: 162.72px, y: 46px }, (192, 0)), (195, Point { x: 167.68px, y: 46px }, (192, 0)), (196, Point { x: 175.936px, y: 46px }, (192, 0)), (197, Point { x: 181.056px, y: 46px }, (192, 0)), (428, Point { x: 460.24005px, y: 502px }, (385, 0)), (429, Point { x: 463.96805px, y: 502px }, (385, 0)), (430, Point { x: 468.96005px, y: 502px }, (385, 0)), (431, Point { x: 473.95206px, y: 502px }, (385, 0)), (432, Point { x: 482.432px, y: 502px }, (385, 0)), (433, Point { x: 154px, y: 526px }, (433, 0)), (434, Point { x: 158.624px, y: 526px }, (433, 0)), (435, Point { x: 162.928px, y: 526px }, (433, 0)), (436, Point { x: 167.728px, y: 526px }, (433, 0)), (437, Point { x: 179.04001px, y: 526px }, (433, 0)), (438, Point { x: 184.24px, y: 526px }, (433, 0)), (187, Point { x: 261.312px, y: 22px }, (169, 0)), (188, Point { x: 269.504px, y: 22px }, (169, 0)), (189, Point { x: 283.92px, y: 22px }, (169, 0)), (190, Point { x: 291.984px, y: 22px }, (169, 0)), (191, Point { x: 301.68px, y: 22px }, (169, 0))]
+test gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor ... FAILED
+
+failures:
+
+failures:
+    gui::kit::note_editor::tests::a_note_at_rest_opens_on_focus_or_a_press
+    gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor
+
+test result: FAILED. 15 passed; 2 failed; 1 ignored; 0 measured; 251 filtered out; finished in 173.14s
+
+Captures: /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/artifacts/screenshots/gpui
+error: test failed, to rerun pass `-p splat --lib`

@@ -202,6 +202,13 @@ impl Shell {
         drawn.is_err() || self.cx.update_window(self.window, |_, _, _| ()).is_err()
     }
 
+    /// One display frame `time` after the last: the app's clock moves on and the window is
+    /// drawn once (a frame an animation asked for).
+    pub(crate) fn display_frame(&mut self, time: Duration) {
+        self.cx.advance_clock(time);
+        self.closed_after_a_frame();
+    }
+
     /// Let `time` pass (timers, the background poll), then settle.
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);
@@ -491,7 +498,7 @@ impl Shell {
     }
 
     /// Several events against one painted frame (a press, its moves and its release quicker than
-    /// a frame; a key or the wheel among them; a change of the app's own between two: `Batched`),
+    /// a frame; the wheel among them; a change of the app's own between two: `Batched`),
     /// then settle.
     pub(crate) fn pointer_batch<E: Into<Batched>>(&mut self, events: Vec<E>) {
         self.cx
@@ -507,23 +514,6 @@ impl Shell {
             })
             .expect("the window");
         self.settle();
-    }
-
-    /// A key as the keyboard sends it, as GPUI writes it (`"shift-end"`): down, then up, for
-    /// `pointer_batch`.
-    pub(crate) fn key_events(&mut self, keystroke: &str) -> [PlatformInput; 2] {
-        let os = self.cx.update(|cx| cx.platform_info().os);
-        let keystroke = Keystroke::parse_with_os(keystroke, os)
-            .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"))
-            .with_simulated_ime();
-        [
-            PlatformInput::KeyDown(gpui::KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            }),
-            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
-        ]
     }
 
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`

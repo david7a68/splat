@@ -782,6 +782,68 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         &[(Some(SOURCE.find("Count").unwrap()), 2)],
         "a word press reports the same click count"
     );
+    // R1: a held task box and a held link act only at a release that ends their own press in
+    // the same preparation of the words: not after new art or new words, not at a release on
+    // the other control, not after a key; a press held long acts. With a jump column (it takes
+    // the keys) and without one.
+    use crate::gui::harness::MouseInput::{Down, Up};
+    use std::cell::Cell;
+    let none = gpui::Modifiers::default();
+    for jump in [true, false] {
+        let source = Rc::new(RefCell::new(
+            "- [ ] Shut the gate\n\nFollow [Map](https://example.org/map) today.\n\nLast line."
+                .to_owned(),
+        ));
+        let (tasks, links) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (shown, on_task, on_link) = (source.clone(), tasks.clone(), links.clone());
+        show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+            let (on_task, on_link) = (on_task.clone(), on_link.clone());
+            let document = kit::markdown("held-controls", shown.borrow().clone())
+                .on_task_press(move |_, _, _, _| on_task.set(on_task.get() + 1))
+                .on_target(move |_, _, _| on_link.set(on_link.get() + 1));
+            if jump {
+                document.jump_in(column).into_any_element()
+            } else {
+                document.into_any_element()
+            }
+        });
+        for (name, other) in [("Open", "Map"), ("Map", "Open")] {
+            for case in ["new art", "new words", "the other control", "a key", "held long"] {
+                let at = shell.bounds(name).expect(name).center();
+                let before = (tasks.get(), links.get());
+                shell.mouse(Down, at, none);
+                match case {
+                    "new words" => {
+                        source.borrow_mut().push('X');
+                        shell.update(|_, _, cx| cx.notify());
+                    }
+                    "new art" => shell.update(|root, _, cx| {
+                        crate::art::use_index(&root.ctx, std::sync::Arc::default());
+                        cx.notify();
+                    }),
+                    "held long" => shell.wait(std::time::Duration::from_millis(1500)),
+                    "a key" => shell.press("escape"),
+                    _ => {}
+                }
+                let release = if case == "the other control" {
+                    shell.bounds(other).expect(other).center()
+                } else {
+                    at
+                };
+                shell.mouse(Up, release, none);
+                let acted = (tasks.get() - before.0, links.get() - before.1);
+                let wanted = match (name, case) {
+                    ("Open", "held long") => (1, 0),
+                    ("Map", "held long") => (0, 1),
+                    _ => (0, 0),
+                };
+                assert_eq!(
+                    acted, wanted,
+                    "R1: {name} held, {case} (jump column: {jump})"
+                );
+            }
+        }
+    }
 }
 
 /// A figure opens full size on a press, and with Enter from the keyboard; Escape or Close

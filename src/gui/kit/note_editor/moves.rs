@@ -54,7 +54,9 @@ enum Pointer {
     },
     /// A left press came while the frame on screen did not show the model as it is (`Answer::
     /// NotYet`): it is made at the next paint, at `origin`; `pointer` is where the pointer went
-    /// since, and `up` whether the button came up.
+    /// since, and `up` whether the button came up. `release`: a drag's release that was still
+    /// settling when the press came (`Settling`); the next paints work it out first, so the press
+    /// acts on the frame that shows that drag's selection.
     Waiting {
         press: Press,
         origin: Point<Pixels>,
@@ -62,6 +64,7 @@ enum Pointer {
         clicks: usize,
         pointer: Point<Pixels>,
         up: bool,
+        release: Option<Release>,
     },
     /// The button is held and the pointer moved past the slop: the selection runs from `anchor`
     /// to the byte under the pointer in the frame on screen (`byte_at`), never kept. `pointer` is
@@ -81,9 +84,10 @@ enum Pointer {
         frame: Option<std::time::Instant>,
         rounds: u8,
     },
-    /// The button came up at `pointer` before the frame showed the head's selection (`Answer::
-    /// NotYet`, or the head opened or closed blocks there): the next paints work the head out
-    /// there again, by the rule of `Dragging`, then the drag is over.
+    /// The button came up at `pointer`: the next paints work the head out there again, by the
+    /// rule of `Dragging`, then the drag is over. A release waits for at least one paint after
+    /// it, as a paint can move the document under the pointer (a narrower column) though no
+    /// paint came between the last move and the release.
     Settling {
         anchor: Stamped<NoteByte>,
         pointer: Point<Pixels>,
@@ -98,6 +102,16 @@ enum Pointer {
         origin: Point<Pixels>,
         shown: Stamped<Shown>,
     },
+}
+
+/// A drag's release still to be worked out (`Pointer::Settling`), kept by a press that waits
+/// (`Pointer::Waiting`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Release {
+    anchor: Stamped<NoteByte>,
+    pointer: Point<Pixels>,
+    owned: Option<Selection>,
+    rounds: u8,
 }
 
 /// What one paint of the editor showed (`NoteState::painted_frame`), with the words' revision
@@ -170,6 +184,18 @@ thread_local! {
     /// How many times the editor worked out the byte at a point (`NoteState::pointed`): a
     /// frame with the button held and the pointer at rest works out none.
     pub(crate) static POINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times `ROUNDS` stopped a head that was still changing: its own selection had
+    /// opened or closed blocks under the pointer again. A walk asserts none, so a layout that
+    /// does not settle is seen, not hidden by the cap.
+    pub(crate) static CAPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times a drag past the column's edge asked for the next frame (`drag_frame`).
+    pub(crate) static FRAMES_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts a head that `ROUNDS` stopped while it was still changing (`CAPPED`).
+fn capped() {
+    #[cfg(test)]
+    CAPPED.with(|count| count.set(count.get() + 1));
 }
 
 /// The time the text area's own drag takes for one step of `AutoScroll::compute_delta`; a frame
@@ -816,6 +842,7 @@ impl NoteState {
                     shift,
                     clicks,
                     up,
+                    release,
                     ..
                 },
                 Step::Moved(position, held),
@@ -827,6 +854,7 @@ impl NoteState {
                     clicks,
                     pointer: position,
                     up: up || !held,
+                    release,
                 },
                 false,
             ),
@@ -836,6 +864,7 @@ impl NoteState {
                     origin,
                     shift,
                     clicks,
+                    release,
                     ..
                 },
                 Step::Up(position),
@@ -847,6 +876,7 @@ impl NoteState {
                     clicks,
                     pointer: position,
                     up: true,
+                    release,
                 },
                 false,
             ),
@@ -868,7 +898,7 @@ impl NoteState {
             ) => {
                 let rounds = if position == pointer { rounds } else { 0 };
                 let next = self.drag_to(anchor, position, (frame, rounds), window, cx);
-                (self.settle(next, cx), true)
+                (self.settle(next, false, cx), true)
             }
             (Dragging { .. }, Step::Moved(_, false)) => (Idle, false),
             (Settling { .. }, Step::Moved(..) | Step::Up(_)) => (was, false),
@@ -930,7 +960,55 @@ impl NoteState {
                 Step::Resolve,
             ) => {
                 let next = self.drag_to(anchor, pointer, (None, rounds), window, cx);
-                (self.settle(next, cx), false)
+                (self.settle(next, true, cx), false)
+            }
+            // A drag's release that the press found still settling is worked out first (while the
+            // selection is still the one it set), then the press after the paint that shows it.
+            (
+                Waiting {
+                    press,
+                    origin,
+                    shift,
+                    clicks,
+                    pointer,
+                    up,
+                    release: Some(release),
+                },
+                Step::Resolve,
+            ) => {
+                let release = if release.owned == selection {
+                    let next =
+                        self.drag_to(release.anchor, release.pointer, (None, release.rounds), window, cx);
+                    match self.settle(next, true, cx) {
+                        Settling {
+                            anchor,
+                            pointer,
+                            owned,
+                            rounds,
+                        } => Some(Release {
+                            anchor,
+                            pointer,
+                            owned,
+                            rounds,
+                        }),
+                        Idle | Pressed { .. } | Waiting { .. } | Dragging { .. } | Released { .. } => None,
+                    }
+                } else {
+                    None
+                };
+                cx.notify();
+                (
+                    Waiting {
+                        press,
+                        origin,
+                        shift,
+                        clicks,
+                        pointer,
+                        up,
+                        release,
+                    },
+                    false,
+                )
             }
             (
                 Waiting {
@@ -940,6 +1018,7 @@ impl NoteState {
                     clicks,
                     pointer,
                     up,
+                    release: None,
                 },
                 Step::Resolve,
             ) => (
@@ -973,6 +1052,30 @@ impl NoteState {
                 self.probe.let_go(cx);
                 (Idle, false)
             }
+            // A drag's release that a waiting press kept ends as the drag would.
+            (Waiting { release: Some(_), .. }, Step::Blur) => (
+                match was {
+                    Waiting {
+                        press,
+                        origin,
+                        shift,
+                        clicks,
+                        pointer,
+                        up,
+                        ..
+                    } => Waiting {
+                        press,
+                        origin,
+                        shift,
+                        clicks,
+                        pointer,
+                        up,
+                        release: None,
+                    },
+                    other => other,
+                },
+                false,
+            ),
             (Idle | Pressed { .. } | Waiting { .. } | Released { .. }, Step::Blur) => (was, false),
         };
         self.pointer = next;
@@ -1004,6 +1107,25 @@ impl NoteState {
             Answer::At(pressed) => pressed,
             Answer::Nothing => return Pointer::Idle,
             Answer::NotYet => {
+                // A drag's release still settling is kept, and worked out first.
+                let release = match was {
+                    Pointer::Settling {
+                        anchor,
+                        pointer,
+                        owned,
+                        rounds,
+                    } => Some(Release {
+                        anchor,
+                        pointer,
+                        owned,
+                        rounds,
+                    }),
+                    Pointer::Waiting { release, .. } => release,
+                    Pointer::Idle
+                    | Pointer::Pressed { .. }
+                    | Pointer::Dragging { .. }
+                    | Pointer::Released { .. } => None,
+                };
                 return Pointer::Waiting {
                     press,
                     origin,
@@ -1011,6 +1133,7 @@ impl NoteState {
                     clicks: event.click_count,
                     pointer: origin,
                     up: false,
+                    release,
                 };
             }
         };
@@ -1106,6 +1229,7 @@ impl NoteState {
                 origin,
                 shift,
                 clicks,
+                release,
                 ..
             } => Waiting {
                 press,
@@ -1114,17 +1238,19 @@ impl NoteState {
                 clicks,
                 pointer,
                 up: true,
+                release,
             },
-            Dragging { .. } => self.settle(next, cx),
+            Dragging { .. } => self.settle(next, true, cx),
             Idle | Settling { .. } | Released { .. } => Idle,
         }
     }
 
     /// After a drag's release was worked out (`next`, from `drag_to`): the drag is over once the
-    /// head was worked out on the frame on screen and its selection leaves that frame as it is;
-    /// else the next paints work it out again at the release (`Settling`), by the rule of
-    /// `Pointer::Dragging`: `ROUNDS` times at most for blocks its own selection opened or closed.
-    fn settle(&self, next: Pointer, cx: &mut Context<Self>) -> Pointer {
+    /// head was worked out on a frame painted after the release (`painted`: this is right after a
+    /// paint) and its selection leaves that frame as it is; else the next paints work it out
+    /// again at the release (`Settling`), by the rule of `Pointer::Dragging`: `ROUNDS` times at
+    /// most for blocks its own selection opened or closed.
+    fn settle(&self, next: Pointer, painted: bool, cx: &mut Context<Self>) -> Pointer {
         match next {
             Pointer::Dragging {
                 anchor,
@@ -1139,7 +1265,15 @@ impl NoteState {
                     Some(resolved) if resolved != self.showing() && rounds < ROUNDS => {
                         Some(rounds + 1)
                     }
-                    Some(_) => None,
+                    // The frame on screen showed this head, but a paint since the release may
+                    // still move the document under the pointer.
+                    Some(_) if !painted => Some(rounds),
+                    Some(resolved) => {
+                        if resolved != self.showing() {
+                            capped();
+                        }
+                        None
+                    }
                 };
                 match rounds {
                     Some(rounds) => {
@@ -1252,6 +1386,9 @@ impl NoteState {
                     ..worked
                 } == shown =>
             {
+                if rounds == ROUNDS {
+                    capped();
+                }
                 (rounds < ROUNDS, rounds.saturating_add(1))
             }
             _ => (true, 0),
@@ -1290,6 +1427,8 @@ impl NoteState {
         if y != at.y {
             self.scroll.set_offset(point(at.x, y));
         }
+        #[cfg(test)]
+        FRAMES_ASKED.with(|count| count.set(count.get() + 1));
         window.request_animation_frame();
         Pointer::Dragging {
             anchor,

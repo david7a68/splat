@@ -1,0 +1,119 @@
+offload: running on dd-dev (slot 1)
+• Validating lock
+✓ Validating lock in 7.80ms
+• Configuring shell
+• Configuring cachix
+✓ Configuring cachix in 2.02ms
+• Evaluating shell
+• [35;1mevaluation warning:[0m stdenv.isLinux is deprecated, use stdenv.hostPlatform.isLinux instead
+• [35;1mevaluation warning:[0m stdenv.isDarwin is deprecated, use stdenv.hostPlatform.isDarwin instead
+• [35;1mevaluation warning:[0m stdenv.isAarch64 is deprecated, use stdenv.hostPlatform.isAarch64 instead
+• Building devenv-files-cleanup
+✓ Building devenv-files-cleanup in 39.2ms
+• Building tasks.json
+structuredAttrs is enabled
+✓ Building tasks.json in 28.5ms
+• Building devenv-shell
+Running phase: buildPhase
+✓ Building devenv-shell in 301ms
+• Building devenv-shell-env
+✓ Building devenv-shell-env in 375ms
+✓ Evaluating shell in 2.26s
+✓ Configuring shell in 2.36s
+• Evaluating bash
+✓ Evaluating bash in 1.86ms
+• Loading tasks
+• Evaluating devenv.config.task.config
+✓ Evaluating devenv.config.task.config in 1.85ms
+✓ Loading tasks in 1.97ms
+• Running tasks
+• Running devenv:files:cleanup
+✓ Running devenv:files:cleanup in 7.05ms
+• Running devenv:enterShell
+✓ Running devenv:enterShell in 11.7ms
+• Running devenv:enterTest
+✓ Running devenv:enterTest in 5.86µs (no command)
+✓ Running tasks in 19.0ms
+✨ devenv 2.1.2 is out of date. Please update to 2.2.1: https://devenv.sh/getting-started/#installation
+   Compiling splat-assets v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/crates/assets)
+   Compiling splat-content v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/crates/content)
+   Compiling splat-campaign v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/crates/campaign)
+   Compiling splat-character v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/crates/character)
+   Compiling splat-execution v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/crates/execution)
+   Compiling splat-design v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/design)
+   Compiling splat-trackers v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/trackers)
+   Compiling splat-content-ui v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/content_ui)
+   Compiling splat-party v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/party_support)
+   Compiling splat-session-records v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/session_records)
+   Compiling splat-campaign-packages v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/campaign_packages)
+   Compiling splat-world-page v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/world_page)
+   Compiling splat-library-page v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/library_page)
+   Compiling splat-sessions-ui v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/sessions_ui)
+   Compiling splat-encounters-ui v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/encounters_ui)
+   Compiling splat-party-page v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/src/party_page)
+   Compiling splat v0.1.0 (/home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 13s
+     Running unittests src/lib.rs (target/debug/deps/splat-d42eb433dd5007e6)
+
+running 18 tests
+test gui::kit::note_editor::tests::typing_cost_report ... ignored, a timing report, not a check: run by hand
+MESA-EGL: warning: pci id for fd 3: 10de:25a2, driver (null)
+pci id for fd 5: 10de:25a2, driver (null)
+pci id for fd 4: 10de:25a2, driver (null)
+MESA-EGL: warning: egl: failed to create dri2 screen
+MESA-EGL: warning: DRI2: failed to create screen
+test gui::kit::note_editor::tests::moves_between_blocks_keep_the_row_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::a_move_uses_a_hard_line_added_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::a_heading_seat_takes_the_heading_type ... ok
+test gui::kit::note_editor::tests::the_keyboard_stays_through_a_crossing ... ok
+test gui::kit::note_editor::tests::a_hard_line_has_the_same_row_before_the_next_frame ... ok
+test gui::kit::note_editor::tests::a_quiet_frame_does_nothing ... ok
+test gui::kit::note_editor::tests::a_note_at_rest_opens_on_focus_or_a_press ... FAILED
+test gui::kit::note_editor::tests::segments_and_reader_blocks_start_on_the_same_lines ... ok
+test gui::kit::note_editor::tests::a_composition_ends_where_it_is_before_a_move ... ok
+test gui::kit::note_editor::tests::the_block_with_the_caret_shows_its_source ... ok
+test gui::kit::note_editor::tests::the_caret_comes_into_view ... ok
+test gui::kit::note_editor::tests::undo_goes_back_across_blocks ... ok
+test gui::kit::note_editor::tests::opening_a_block_moves_nothing_else ... ok
+test gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::a_random_walk_on_plain_words_agrees_with_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::the_same_keys_give_the_same_result_as_the_plain_editor has been running for over 60 seconds
+test gui::kit::note_editor::tests::walking_the_note_changes_no_byte has been running for over 60 seconds
+test gui::kit::note_editor::tests::the_same_keys_give_the_same_result_as_the_plain_editor ... ok
+test gui::kit::note_editor::tests::walking_the_note_changes_no_byte ... ok
+test gui::kit::note_editor::tests::a_random_walk_on_plain_words_agrees_with_the_plain_editor ... ok
+test gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor ... FAILED
+
+failures:
+
+---- gui::kit::note_editor::tests::a_note_at_rest_opens_on_focus_or_a_press stdout ----
+
+thread 'gui::kit::note_editor::tests::a_note_at_rest_opens_on_focus_or_a_press' (58694) panicked at src/gui/kit/note_editor/tests.rs:1744:5:
+assertion `left == right` failed: R2: a quick drag from a drawn word
+  left: (4..88, false)
+ right: (4..85, false)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor stdout ----
+walk of 22 seeds compared: WalkCounts { plain: 3392, composed: 163, rule_v: 646, typed_after: 104, twice: 28, kinds: StepCounts { key: 2260, typed: 535, paste: 71, compose: 163, commit: 89, press: 0, press_end: 0, twice: 28, tab_away: 56, tab_away_composing: 34, own_write: 35, load: 31, list_enter: 40, mark_key: 50, drag: 0, burst: 0 } }
+drag walk of 8 seeds compared: WalkCounts { plain: 78, composed: 4, rule_v: 15, typed_after: 4, twice: 0, kinds: StepCounts { key: 42, typed: 11, paste: 0, compose: 4, commit: 2, press: 0, press_end: 0, twice: 0, tab_away: 1, tab_away_composing: 1, own_write: 0, load: 0, list_enter: 0, mark_key: 0, drag: 6, burst: 11 } }
+
+thread 'gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor' (58696) panicked at src/gui/kit/note_editor/tests.rs:3921:5:
+the note editor and the plain editor agree on every drag seed:
+seed 1, step 1 (Burst(3825608052996350135)), after [Paste("Two blocks\n\nof pasted words")]: the burst [Down(Point { x: 306.628px, y: 190px }, 1), Width(380.0), Move(Point { x: 213.312px, y: 46px }), Move(Point { x: 692px, y: 142px }), Move(Point { x: 692px, y: 22px }), Key("right"), Up(Point { x: 692px, y: 22px }, 1)] before one frame gave (("# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from theTwo blocks\n\nof pasted words mill\n\n  Water them at noon.\n\n> The river is high this week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standing stones and the inn where the cook keeps a ledger of every traveller who ever paid in silver.\nShort line.\n\nThe end of the night.", 191..312, true), "# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferrymanQ week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standing stones and the inn where the cook keeps a ledger of every traveller who ever paid in silver.\nShort line.\n\nThe end of the night."), one part a frame (("# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from theTwo blocks\n\nof pasted words mill\n\n  Water them at noon.\n\n> The river is high this week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standing stones and the inn where the cook keeps a ledger of every traveller who ever paid in silver.\nShort line.\n\nThe end of the night.", 312..312, false), "# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from theTwo blocks\n\nof pasted words mill\n\n  Water them at noon.\n\n> The river is high thisQ week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standing stones and the inn where the cook keeps a ledger of every traveller who ever paid in silver.\nShort line.\n\nThe end of the night.")
+seed 2, step 18 (Burst(15343289308587552523)), after [Burst(10032170033747314860), Key("ctrl-right"), Key("shift-up"), Type("[")]: the burst [Down(Point { x: 237.88501px, y: 508px }, 1), Key("right"), Move(Point { x: 692px, y: 110px }), Width(380.0), Move(Point { x: 408px, y: 625px }), Up(Point { x: 408px, y: 625px }, 1)] before one frame gave (("# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from the mill\nQ[ them at noon.\n\n> The river is high this week.\n\n| Name | HPMoss é |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\nQery traveller who ever paid in silver.\nShort line.\n\nThe end of the night.\n-", 191..423, true), "# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferrymanQthe night.\n-"), one part a frame (("# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from the mill\nQ[ them at noon.\n\n> The river is high this week.\n\n| Name | HPMoss é |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\nQery traveller who ever paid in silver.\nShort line.\n\nThe end of the night.\n-", 424..424, false), "# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from the mill\nQ[ them at noon.\n\n> The river is high this week.\n\n| Name | HPMoss é |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\nQery traveller who ever paid in silver.\nShort line.\n\nThe end of tQhe night.\n-")
+seed 3, step 5 (Burst(3712278502254225108)), after [Burst(14732057730971500409), Compose("か"), Commit("か"), Key("enter")]: the burst [Down(Point { x: 270.9px, y: 530px }, 1), Move(Point { x: 270.9px, y: 530px }), Move(Point { x: 124px, y: 99px }), Key("ctrl-a"), Up(Point { x: 124px, y: 99px }, 1)] before one frame gave (("# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from the mill\n\n  Water them at noon.\n\n> The river is high this week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the Qか\nes and the inn where the cook keeps a ledger of every traveller who ever paid in silver.\nShort line.\n\nThe end of the night.", 0..715, false), "Q"), one part a frame (("# The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from the mill\n\n  Water them at noon.\n\n> The river is high this week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the Qか\nes and the inn where the cook keeps a ledger of every traveller who ever paid in silver.\nShort line.\n\nThe end of the night.", 0..715, true), "Q")
+seed 5, step 22 (Burst(12861366420496658777)), after [Key("ctrl-end"), Key("left"), Burst(6089413768735187959), Key("ctrl-home")]: the burst [Down(Point { x: 158.5px, y: 70px }, 1), Move(Point { x: 234.75201px, y: 22px }), Key("shift-end"), Move(Point { x: 124px, y: 94px }), Width(380.0), Up(Point { x: 124px, y: 94px }, 1)] before one frame gave (("Qast, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] PayQ- |\n|*Q", 77..85, false), "Qast, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] Q|*Q"), one part a frame (("Qast, toward [the ford](https://example.com/ford) and [[Mara Quill]].\n\n- [ ] PayQ- |\n|*Q", 69..77, true), "Qast, toward [the ford](https://example.com/ford) and [[Mara Quill]].QPayQ- |\n|*Q")
+seed 6, step 17 (Burst(12088471367764671236)), after [Key("shift-right"), Key("ctrl-x"), Drag(14885546281564883866), Key("down")]: the burst [Down(Point { x: 192.772px, y: 285px }, 1), Move(Point { x: 124px, y: 141px }), Key("ctrl-a"), Up(Point { x: 124px, y: 141px }, 1)] before one frame gave ((" The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://exQa Quill]].\nQ\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from the mill\n\n  Water them at noon.\n\n> The river is high this week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wrQaps over several rowsQin the editor: the road bends pQ end of the night.\nQ", 0..547, false), "Q"), one part a frame ((" The Ashford Road\n\n## Tonight\n\nThe party left **Brindle Hollow** at dawn and took the *old* road east, toward [the ford](https://exQa Quill]].\nQ\n- [ ] Pay the ferryman\n- [x] Feed the horses\n  - Oats from the mill\n\n  Water them at noon.\n\n> The river is high this week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wrQaps over several rowsQin the editor: the road bends pQ end of the night.\nQ", 0..547, true), "Q")
+seed 7, step 68 (Burst(6862153658760687697)), after [MarkKey("ctrl-i"), Key("ctrl-end"), Burst(14225828269631792323), Load(3179016422236396600)]: the burst [Down(Point { x: 292.116px, y: 22px }, 1), Move(Point { x: 124px, y: 22px }), Move(Point { x: 226.256px, y: 22px }), Move(Point { x: 692px, y: 22px }), Key("right"), Width(380.0), Up(Point { x: 692px, y: 22px }, 1)] before one frame gave (("**QQ*Q bloMoss cks\n\nof pasteQか- ", 17..18, false), "**QQ*Q bloMoss ckQ\n\nof pasteQか- "), one part a frame (("**QQ*Q bloMoss cks\n\nof pasteQか- ", 18..18, false), "**QQ*Q bloMoss cksQ\n\nof pasteQか- ")
+seed 8, step 18 (Burst(12634398911401186966)), after [Key("ctrl-x"), ListEnter(16630303611907834437), Key("shift-right"), Key("ctrl-delete")]: the burst [Down(Point { x: 257.428px, y: 190px }, 1), Key("right"), Move(Point { x: 408px, y: 625px }), Wheel(Point { x: 408px, y: 625px }, 40.0), Move(Point { x: 210.352px, y: 70px }), Up(Point { x: 210.352px, y: 70px }, 1)] before one frame gave (("# The Ashford Road\n\n## Tonight\n\nTheTwo blocks\n\nof pasted words party left **Brindle Hollow** at dawMoss n and took the *old* road east, toward [the ford](https://example.com/ford) and [[MarQs \nhigh this week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standingQ traveller who ever paid in silver.\nShort line.\n\nThe end of the night.\n", 38..207, true), "# The Ashford Road\n\n## Tonight\n\nTheTwoQ.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standingQ traveller who ever paid in silver.\nShort line.\n\nThe end of the night.\n"), one part a frame (("# The Ashford Road\n\n## Tonight\n\nTheTwo blocks\n\nof pasted words party left **Brindle Hollow** at dawMoss n and took the *old* road east, toward [the ford](https://example.com/ford) and [[MarQs \nhigh this week.\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standingQ traveller who ever paid in silver.\nShort line.\n\nThe end of the night.\n", 208..208, false), "# The Ashford Road\n\n## Tonight\n\nTheTwo blocks\n\nof pasted words party left **Brindle Hollow** at dawMoss n and took the *old* road east, toward [the ford](https://example.com/ford) and [[MarQs \nhigh this week.Q\n\n| Name | HP |\n| --- | --- |\n| Wolf | 11 |\n\n```\nlet toll = 3;\n```\n\n---\n\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n![[Other note#Heading]]\n\n\n\n## Later\n\nA long paragraph that keeps going so that it wraps over several rows in the editor: the road bends past the mill, the old watchtower, the three standingQ traveller who ever paid in silver.\nShort line.\n\nThe end of the night.\n")
+
+
+failures:
+    gui::kit::note_editor::tests::a_note_at_rest_opens_on_focus_or_a_press
+    gui::kit::note_editor::tests::a_random_walk_on_markup_agrees_with_the_plain_editor
+
+test result: FAILED. 15 passed; 2 failed; 1 ignored; 0 measured; 251 filtered out; finished in 136.76s
+
+error: test failed, to rerun pass `-p splat --lib`
+Captures: /home/david/.t3/worktrees/splat/t3-6b8bf568-bb17a65bf794781a/artifacts/screenshots/gpui

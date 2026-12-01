@@ -3005,10 +3005,13 @@ moves the blocks below it.
   after it) belongs to the word, in the open and the drawn text alike. A second or third press counts only
   on the frame the first was made on: after a scroll, a load or an edit it is a first press where the
   pointer is. Shift+press extends the selection to the pressed word. A press
-  below the last block puts the caret at the end. A control in a drawn block (a link, a task box, a figure, a
+  below the last block puts the caret at the end. A press does not scroll the column: the caret is where
+  the pointer is. A control in a drawn block (a link, a task box, a figure, a
   Roll button) acts at its release, as a click: only when the release is on it, within 3 px of the press, in
   the same preparation of the words it was pressed in, and only by the left button's release. A load in between (even one that a sync makes, or a
-  composition's end), a key, or a move past 3 px (a drag) lets go of it, and its release does nothing. A
+  composition's end), a key, a move past 3 px (a drag), or a press that ends without its release (the
+  window is no longer the active one, or the note loses the keyboard during a drag) lets go of it, and its
+  release does nothing. A press held long is still a click. A
   task box sets the box to the state it was drawn with flipped (ticked or not, one Undo step), and does
   nothing when the box is already so. The pointer is the text pointer over the words and the hand over links
   and task boxes.
@@ -3020,8 +3023,11 @@ moves the blocks below it.
   and draws a block again. Outside the text, left or right of a row is its start or end, above the first row
   shown the start of what the editor shows (the Notes panel's window), below the last row the note's end;
   the drag goes on over the rest of the window. The head is worked out again when the pointer moves, after a
-  paint that shows the column scrolled under the pointer (the wheel, a key, the drag's own scroll), and at the
-  release. Held above or below the column, the column scrolls toward the pointer in the editor's own frames,
+  paint that shows the column scrolled or the document moved under the pointer (the wheel, a key, the drag's
+  own scroll, a narrower column), after a paint that shows blocks the drag's own selection opened or closed
+  (four times at most at one pointer), and at the release. The head after the release is the character under
+  the pointer on the frame that shows the drag's selection: the release is worked out again after the next
+  paint, and a press that comes before that paint acts after it, on that frame. Held above or below the column, the column scrolls toward the pointer in the editor's own frames,
   as fast as a text field's own drag; it stops at the column's end, when the pointer comes back, at the
   release, and when the editor is not drawn, the note loses the keyboard, or the window is no longer the
   active one. A point is answered only on a frame that shows the note as it is: a move, a release or a
