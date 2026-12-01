@@ -3340,6 +3340,12 @@ fn a_quiet_frame_does_nothing() {
         small.1, large.1,
         "a quiet frame places as many rows at 100 KB as at 300 KB"
     );
+    assert!(
+        small.2.1 <= 2 && large.2.1 <= 2,
+        "a typed key leaves the rows below it known: {} and {} rows measured",
+        small.2.1,
+        large.2.1
+    );
     assert_eq!(
         small.2.0, large.2.0,
         "a typed key lays out as many words at 100 KB as at 300 KB"
@@ -3348,12 +3354,6 @@ fn a_quiet_frame_does_nothing() {
         small.2.0 < 400,
         "a typed key lays out the words of the rows near the view: {}",
         small.2.0
-    );
-    assert!(
-        small.2.1 <= 2 && large.2.1 <= 2,
-        "a typed key leaves the rows below it known: {} and {} rows measured",
-        small.2.1,
-        large.2.1
     );
 }
 

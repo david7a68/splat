@@ -1077,14 +1077,16 @@ fn a_typed_jump_scrolls_to_its_heading() {
             .into_any_element()
     });
     assert_eq!(scroll.offset().y, px(0.0));
-    let heading_drawn = |shell: &mut Shell| {
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("Later that night"))
+    // The heading's row: one row for each line before it.
+    let heading_built = || {
+        crate::gui::kit::markdown::LAST_PLACED.with(|last| {
+            last.borrow()
+                .as_ref()
+                .is_some_and(|placed| placed.rows.iter().any(|(row, _, _)| *row == 200))
+        })
     };
     assert!(
-        !heading_drawn(&mut shell),
+        !heading_built(),
         "the heading's row is not built before the jump"
     );
     let prepares = crate::gui::kit::markdown::PREPARES.with(std::cell::Cell::get);
@@ -1104,6 +1106,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
         .find(|(text, _)| text.contains("Later that night"))
         .map(|(_, bounds)| bounds)
         .expect("the heading is drawn after the jump");
+    assert!(heading_built(), "the heading's row is row 200");
     assert!(
         (heading.top() - scroll.bounds().top()).abs() < px(1.0),
         "the heading is at the column's top: {heading:?} in {:?}",
