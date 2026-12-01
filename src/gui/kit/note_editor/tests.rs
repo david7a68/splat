@@ -1538,6 +1538,18 @@ enum Walk {
     /// The DM scrolls the note's column to the place this number picks (the plain editor: no
     /// step). Issue 982's walk on a long note.
     Scroll(u64),
+    /// The note's column takes the width this number picks, and the plain editor's moves with
+    /// it, so both wrap alike. Issue 982's walk of changes.
+    Width(u64),
+    /// The window's display scale this number picks (both editors). Issue 982's walk of changes.
+    Scale(u64),
+    /// A captioned figure of an image never drawn before (`f<id>.png`), written at the end of
+    /// the note farther from the caret, so it finishes loading far from the view; the caret
+    /// keeps its place. Issue 982's walk of changes.
+    Figure(u64),
+    /// The note a link names is written, or removed, and the link index loads again (the plain
+    /// editor: no step). Issue 982's walk of changes.
+    LinkIndex,
 }
 
 impl Walk {
@@ -1561,6 +1573,10 @@ impl Walk {
             Self::ListEnter(_) => &mut counts.list_enter,
             Self::MarkKey(_) => &mut counts.mark_key,
             Self::Scroll(_) => &mut counts.scroll,
+            Self::Width(_) => &mut counts.width,
+            Self::Scale(_) => &mut counts.scale,
+            Self::Figure(_) => &mut counts.figure,
+            Self::LinkIndex => &mut counts.link_index,
         };
         *kind += 1;
     }
@@ -1587,6 +1603,11 @@ struct StepCounts {
     /// Issue 982's long walk: a scroll of the note's column, a page key.
     scroll: usize,
     page: usize,
+    /// Issue 982's walk of changes: what changes a row's height without changing its words.
+    width: usize,
+    scale: usize,
+    figure: usize,
+    link_index: usize,
 }
 
 impl std::ops::AddAssign for StepCounts {
@@ -1608,6 +1629,10 @@ impl std::ops::AddAssign for StepCounts {
             mark_key,
             scroll,
             page,
+            width,
+            scale,
+            figure,
+            link_index,
         } = other;
         self.key += key;
         self.typed += typed;
@@ -1625,6 +1650,10 @@ impl std::ops::AddAssign for StepCounts {
         self.mark_key += mark_key;
         self.scroll += scroll;
         self.page += page;
+        self.width += width;
+        self.scale += scale;
+        self.figure += figure;
+        self.link_index += link_index;
     }
 }
 
@@ -1650,27 +1679,36 @@ impl StepCounts {
             mark_key,
             scroll,
             page,
+            width,
+            scale,
+            figure,
+            link_index,
         } = self;
         // (kind, ran, [floor on plain words, floor on markup]): about four fifths of what the
         // seeds give.
         // The long walk's floors are about four fifths of what its seeds give too.
+        // The walk of changes has floors of its own (`CHANGE_FLOOR`).
         let table = [
-            ("key", key, [1800, 1800, LONG_FLOOR[0]]),
-            ("typed", typed, [420, 420, LONG_FLOOR[1]]),
-            ("paste", paste, [55, 55, 0]),
-            ("compose", compose, [130, 130, 0]),
-            ("commit", commit, [75, 70, 0]),
-            ("press", press, [22, 0, LONG_FLOOR[2]]),
-            ("press_end", press_end, [17, 0, LONG_FLOOR[3]]),
-            ("twice", twice, [20, 22, 0]),
-            ("tab_away", tab_away, [0, 45, 0]),
-            ("tab_away_composing", tab_away_composing, [25, 27, 0]),
-            ("own_write", own_write, [27, 28, 0]),
-            ("load", load, [24, 25, 0]),
-            ("list_enter", list_enter, [0, 32, 0]),
-            ("mark_key", mark_key, [0, 40, 0]),
-            ("scroll", scroll, [0, 0, LONG_FLOOR[4]]),
-            ("page", page, [0, 0, LONG_FLOOR[5]]),
+            ("key", key, [1800, 1800, LONG_FLOOR[0], CHANGE_FLOOR[0]]),
+            ("typed", typed, [420, 420, LONG_FLOOR[1], CHANGE_FLOOR[1]]),
+            ("paste", paste, [55, 55, 0, 0]),
+            ("compose", compose, [130, 130, 0, 0]),
+            ("commit", commit, [75, 70, 0, 0]),
+            ("press", press, [22, 0, LONG_FLOOR[2], 0]),
+            ("press_end", press_end, [17, 0, LONG_FLOOR[3], 0]),
+            ("twice", twice, [20, 22, 0, 0]),
+            ("tab_away", tab_away, [0, 45, 0, 0]),
+            ("tab_away_composing", tab_away_composing, [25, 27, 0, 0]),
+            ("own_write", own_write, [27, 28, 0, 0]),
+            ("load", load, [24, 25, 0, 0]),
+            ("list_enter", list_enter, [0, 32, 0, 0]),
+            ("mark_key", mark_key, [0, 40, 0, 0]),
+            ("scroll", scroll, [0, 0, LONG_FLOOR[4], CHANGE_FLOOR[2]]),
+            ("page", page, [0, 0, LONG_FLOOR[5], CHANGE_FLOOR[3]]),
+            ("width", width, [0, 0, 0, CHANGE_FLOOR[4]]),
+            ("scale", scale, [0, 0, 0, CHANGE_FLOOR[5]]),
+            ("figure", figure, [0, 0, 0, CHANGE_FLOOR[6]]),
+            ("link_index", link_index, [0, 0, 0, CHANGE_FLOOR[7]]),
         ];
         let walk = walk as usize;
         table
@@ -1686,8 +1724,75 @@ impl StepCounts {
 const WALK_PAGES: &[&str] = &["pageup", "pagedown"];
 
 thread_local! {
-    /// The walk is on a long note (issue 982): a press goes to a place on screen.
+    /// The walk is on a long note (issue 982): a press goes to a place on screen, and after
+    /// each step the document's height is its rows' laid out afresh.
     static LONG_WALK: Cell<bool> = const { Cell::new(false) };
+    /// The walk of changes' widths (the note's, the plain editor's) and display scale, which
+    /// each pass starts from.
+    static CHANGE_WALK: Cell<Option<(f32, f32, f32)>> = const { Cell::new(None) };
+}
+
+/// Issue 982's walk of changes, on a long note with links: moves, Up and Down, letters,
+/// scrolls, page keys, and what changes a row's height without changing its words (a width, the
+/// display scale, an image that finishes loading far from the view, a link index that lands).
+/// A stream of its own, on seeds of its own: the other walks draw what they drew.
+fn change_walk_steps(seed: u64, count: usize) -> Vec<Walk> {
+    let mut rng = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut steps = Vec::new();
+    while steps.len() < count {
+        match rng.next() % 100 {
+            0..22 => steps.push(Walk::Key(rng.pick(WALK_MOVES))),
+            22..40 => steps.push(Walk::Key(rng.pick(WALK_VERTICAL))),
+            40..50 => steps.push(Walk::Type(rng.pick(WALK_PLAIN_LETTERS))),
+            50..58 => steps.push(Walk::Scroll(rng.next())),
+            58..64 => steps.push(Walk::Key(rng.pick(WALK_PAGES))),
+            64..73 => steps.push(Walk::Width(rng.next())),
+            73..82 => steps.push(Walk::Scale(rng.next())),
+            82..92 => steps.push(Walk::Figure(seed * 1000 + steps.len() as u64)),
+            _ => steps.push(Walk::LinkIndex),
+        }
+    }
+    steps
+}
+
+/// The note columns' widths the walk of changes picks from.
+const CHANGE_WIDTHS: [f32; 3] = [430.0, 470.0, 520.0];
+/// The display scales the walk of changes picks from.
+const CHANGE_SCALES: [f32; 3] = [1.0, 1.25, 1.5];
+/// The note the walk of changes' links name: written and removed by its `LinkIndex` steps.
+const CHANGE_LINKED: &str = "Fern Ford";
+
+/// A figure step's words (`Walk::Figure`).
+fn change_figure(id: u64) -> String {
+    format!("*Map {id}* ([image](https://a/f{id}.png))\n\n")
+}
+
+/// The campaign's folder: where the walk of changes keeps its art and its linked note.
+fn campaign_path(shell: &mut Shell) -> std::path::PathBuf {
+    shell.read(|root| root.app.campaigns.active_campaign().unwrap().path)
+}
+
+/// The note `CHANGE_LINKED` is written when it is not there, else removed; then the notes are
+/// read again and the new link index lands.
+fn toggle_linked_note(shell: &mut Shell) {
+    let path = campaign_path(shell).join(format!("{CHANGE_LINKED}.md"));
+    if path.exists() {
+        std::fs::remove_file(&path).unwrap();
+    } else {
+        std::fs::write(&path, format!("# {CHANGE_LINKED}\n\nA shallow ford.\n")).unwrap();
+    }
+    let before = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    for _ in 0..200 {
+        let now = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
+        if now.is_some() && now != before {
+            shell.settle();
+            return;
+        }
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.settle();
+    }
+    panic!("the link index did not load again");
 }
 
 /// Issue 982's own stream of walk steps on a long note of plain words: moves, Up and Down,
@@ -2324,6 +2429,9 @@ struct WalkCounts {
     rule_v: usize,
     typed_after: usize,
     twice: usize,
+    /// Steps after which the document's height was checked against its rows laid out afresh
+    /// (the long walks).
+    heights: usize,
     /// Each kind of step whose result was compared with the plain editor's.
     kinds: StepCounts,
 }
@@ -2335,6 +2443,7 @@ impl std::ops::AddAssign for WalkCounts {
         self.rule_v += other.rule_v;
         self.typed_after += other.typed_after;
         self.twice += other.twice;
+        self.heights += other.heights;
         self.kinds += other.kinds;
     }
 }
@@ -2400,9 +2509,17 @@ fn random_walk(
     // vertical move's selection is the plain editor's for that step (Up and Down are checked
     // by rule V, not against the plain editor).
     let mut landed = Vec::new();
+    // Where each figure step wrote its figure, in the note's pass, for the plain editor's.
+    let mut figure_at: Vec<Option<usize>> = Vec::new();
     let synced: Synced = Rc::default();
     let mut run: Option<VerticalRun> = None;
     for which in [Which::Note, Which::Plain] {
+        // The walk of changes: each pass starts at the same widths and display scale.
+        if let Some((note_width, plain_width, scale)) = CHANGE_WALK.with(Cell::get) {
+            NOTE_WIDTH.with(|width| width.set(note_width));
+            PLAIN_WIDTH.with(|width| width.set(plain_width));
+            shell.update(move |_, window, _| window.set_scale_factor(scale));
+        }
         pair.reset(shell, which, words, start..start, false);
         let mut states = Vec::new();
         let mut composing = false;
@@ -2423,7 +2540,10 @@ fn random_walk(
             // before it, and the letter ends it.
             let twice_vertical =
                 matches!(step, Walk::Twice(key, _) if *key == "down" || *key == "up");
-            if !vertical_key && !twice_vertical {
+            // A width, a display scale or a link index that lands is no key of the DM's: a run
+            // of Up and Down goes on across it, as the note keeps its run's x.
+            let no_key = matches!(step, Walk::Width(_) | Walk::Scale(_) | Walk::LinkIndex);
+            if !vertical_key && !twice_vertical && !no_key {
                 run = None;
             }
             match *step {
@@ -2516,6 +2636,54 @@ fn random_walk(
                         cx.refresh_windows();
                     });
                     shell.settle();
+                }
+                Walk::Width(pick) => {
+                    let width = CHANGE_WIDTHS[(pick % 3) as usize];
+                    let moved = width - NOTE_WIDTH.with(Cell::get);
+                    NOTE_WIDTH.with(|kept| kept.set(width));
+                    PLAIN_WIDTH.with(|kept| kept.set(kept.get() + moved));
+                    shell.update(|_, window, _| window.refresh());
+                    shell.settle();
+                }
+                Walk::Scale(pick) => {
+                    let scale = CHANGE_SCALES[(pick % 3) as usize];
+                    shell.update(move |_, window, _| window.set_scale_factor(scale));
+                    shell.settle();
+                }
+                Walk::LinkIndex if which == Which::Plain => {}
+                Walk::LinkIndex => toggle_linked_note(shell),
+                Walk::Figure(id) => {
+                    let (words, selection, _) = pair.state(shell, which);
+                    let at = match which {
+                        Which::Note => {
+                            let at = if selection.end * 2 > words.len() {
+                                0
+                            } else {
+                                words.len()
+                            };
+                            figure_at.resize(n + 1, None);
+                            figure_at[n] = Some(at);
+                            at
+                        }
+                        Which::Plain => figure_at.get(n).copied().flatten().unwrap_or(0),
+                    };
+                    let figure = change_figure(id);
+                    let now = format!("{}{figure}{}", &words[..at], &words[at..]);
+                    let caret = if at <= selection.end {
+                        selection.end + figure.len()
+                    } else {
+                        selection.end
+                    };
+                    match which {
+                        Which::Note => pair.own(shell, &now, caret),
+                        Which::Plain => {
+                            *pair.plain_words.borrow_mut() = now.clone();
+                            shell.update(move |_, window, cx| {
+                                plain.show_words(now, window, cx);
+                                plain.set_caret(caret, cx);
+                            });
+                        }
+                    }
                 }
                 Walk::Key(keys) | Walk::MarkKey(keys) => shell.press(keys),
                 Walk::Type(letters) => shell.type_text(letters),
@@ -2704,6 +2872,26 @@ fn random_walk(
                 continue;
             }
             let state = pair.state(shell, which);
+            // Issue 982: after the frame settles, every kept height is its row's laid out
+            // afresh (`placed::Heights`): the document is as tall as its rows laid out alone.
+            if which == Which::Note && LONG_WALK.with(Cell::get) {
+                use crate::gui::kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+                CHECK_EVERY_ROW.with(|check| check.set(true));
+                shell.settle();
+                CHECK_EVERY_ROW.with(|check| check.set(false));
+                let placed = LAST_PLACED
+                    .with(|last| last.borrow().clone())
+                    .expect("the note was placed");
+                let fresh = placed.fresh.expect("every row laid out afresh");
+                if (placed.bounds.size.height - fresh).abs() >= px(0.5) {
+                    return Err(format!(
+                        "seed {seed}, step {n} ({step:?}), after {:?}: the document is {:?} tall, its rows laid out afresh {fresh:?}",
+                        &steps[n.saturating_sub(6)..n],
+                        placed.bounds.size.height
+                    ));
+                }
+                counts.heights += 1;
+            }
             if which == Which::Note {
                 let what = format!("seed {seed}, step {n} ({step:?}) of {steps:?}");
                 assert!(
@@ -2764,11 +2952,18 @@ enum WalkOf {
     Markup = 1,
     /// Issue 982's walk on a long note.
     Long = 2,
+    /// Issue 982's walk of changes on a long note with links and figures.
+    Changes = 3,
 }
 
-/// The long walk's floors: keys, letters, presses, presses at a row's end, scrolls, page keys
-/// and rule V checks, about four fifths of what its seeds give.
-const LONG_FLOOR: [usize; 7] = [320, 65, 38, 29, 60, 65, 180];
+/// The long walk's floors: keys, letters, presses, presses at a row's end, scrolls, page keys,
+/// rule V checks and height checks, about four fifths of what its seeds give.
+const LONG_FLOOR: [usize; 8] = [320, 65, 38, 29, 60, 65, 180, 570];
+
+/// The walk of changes' floors: keys, letters, scrolls, page keys, widths, display scales,
+/// figures, link index loads, rule V checks and height checks, about four fifths of what its
+/// seeds give.
+const CHANGE_FLOOR: [usize; 10] = [160, 35, 36, 29, 28, 34, 32, 30, 64, 384];
 
 /// Every seed's walk of the steps `steps` gives it, then one failure naming each seed that
 /// disagreed; the steps counted by kind.
@@ -2802,10 +2997,15 @@ fn walk_seeds_with(
         failed.join("\n")
     );
     let mut short = counts.kinds.short(walk);
-    if counts.rule_v < [0, 0, LONG_FLOOR[6]][walk as usize] {
+    let rule_v = [0, 0, LONG_FLOOR[6], CHANGE_FLOOR[8]][walk as usize];
+    if counts.rule_v < rule_v {
+        short.push(format!("rule V: {} checks, floor {rule_v}", counts.rule_v));
+    }
+    let heights = [0, 0, LONG_FLOOR[7], CHANGE_FLOOR[9]][walk as usize];
+    if counts.heights < heights {
         short.push(format!(
-            "rule V: {} checks, floor {}",
-            counts.rule_v, LONG_FLOOR[6]
+            "heights: {} checks, floor {heights}",
+            counts.heights
         ));
     }
     assert!(
@@ -2868,8 +3068,73 @@ fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
         WalkOf::Long,
         |seed| long_walk_steps(seed, 120),
     );
-    LONG_WALK.with(|long| long.set(false));
     eprintln!("the long walk: {counts:?}");
+    // The walk of changes, on seeds of its own: a long note whose links name a note that its
+    // steps write and remove, and the figures its steps write, each an image never drawn.
+    let linked: String = (0..120)
+        .map(|n| {
+            if n % 10 == 3 {
+                format!("Plain words on row {n} lead to [[{CHANGE_LINKED}]] across the water.\n\n")
+            } else {
+                format!(
+                    "Plain words on row {n} run long enough to wrap once or twice in the column.\n\n"
+                )
+            }
+        })
+        .collect();
+    let seeds = 200..206;
+    let folder = campaign_path(&mut shell);
+    std::fs::create_dir_all(folder.join("Figures")).unwrap();
+    let mut links = serde_json::Map::new();
+    for id in seeds
+        .clone()
+        .flat_map(|seed| change_walk_steps(seed, 80))
+        .filter_map(|step| match step {
+            Walk::Figure(id) => Some(id),
+            _ => None,
+        })
+    {
+        image::DynamicImage::new_rgb8(300, 80 + (id % 7) as u32 * 30)
+            .save(folder.join(format!("Figures/f{id}.png")))
+            .unwrap();
+        links.insert(
+            format!("https://a/f{id}.png"),
+            format!("Figures/f{id}.png").into(),
+        );
+    }
+    std::fs::write(
+        folder.join(splat::content::art::ART_FILE),
+        format!(
+            "```json\n{}\n```\n",
+            serde_json::json!({"splat_art": 1, "links": links})
+        ),
+    )
+    .unwrap();
+    let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([folder.as_path()]));
+    shell.update(move |root, _, _| crate::art::use_index(&root.ctx, art));
+    let scale = shell.update(|_, window, _| window.scale_factor());
+    CHANGE_WALK.with(|walk| {
+        walk.set(Some((
+            NOTE_WIDTH.with(Cell::get),
+            PLAIN_WIDTH.with(Cell::get),
+            scale,
+        )));
+    });
+    let changes = walk_seeds_with(
+        &pair,
+        &mut shell,
+        &[linked.clone(), linked],
+        seeds,
+        WalkOf::Changes,
+        |seed| change_walk_steps(seed, 80),
+    );
+    eprintln!("the walk of changes: {changes:?}");
+    if let Some((note_width, plain_width, scale)) = CHANGE_WALK.with(|walk| walk.take()) {
+        NOTE_WIDTH.with(|width| width.set(note_width));
+        PLAIN_WIDTH.with(|width| width.set(plain_width));
+        shell.update(move |_, window, _| window.set_scale_factor(scale));
+    }
+    LONG_WALK.with(|long| long.set(false));
 }
 
 /// K3: a walk from the note's start to its end and back, with Down and Up, then Right and
