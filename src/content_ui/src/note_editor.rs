@@ -809,6 +809,17 @@ impl NoteModel {
         }
     }
 
+    /// The bytes a press at `at` reads a word or a line in, as a text area reads them in its own
+    /// text: the open seat's when `at` is in it (the text the text area holds), else the segment
+    /// a caret at `at` opens (a drawn block's own source, which the click opens). So a double
+    /// press at a block's end never takes the blank line after it.
+    pub fn press_text(&self, at: NoteByte) -> std::ops::Range<usize> {
+        match self.seat() {
+            Some(seat) if seat.start <= at && at <= seat.end => seat.range(),
+            Some(_) | None => self.segments[owner(&self.segments, at.0)].text.clone(),
+        }
+    }
+
     /// The seat, once open; during a hold, the one it holds (`None`: the note was at rest).
     pub fn seat(&self) -> Option<Seat> {
         match self.mode {

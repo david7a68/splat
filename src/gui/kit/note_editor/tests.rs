@@ -10005,3 +10005,118 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
         "a drag back to its press leaves a caret, not reversed"
     );
 }
+
+/// A double or triple press reads its word or line in the text its press is in: the open
+/// block's (as its text area holds it) or a drawn block's own source, never across a block's
+/// edge. Right of a paragraph's last character, a double press leaves the caret at the
+/// paragraph's end and the blank line stays; a triple press takes the paragraph's line.
+#[test]
+fn a_double_press_reads_its_word_in_its_own_block() {
+    let mut shell = Shell::with_size(
+        "gpui-note-editor-block-end",
+        Seed::Campaign,
+        gpui::size(px(1200.), px(1300.)),
+    );
+    let words = "Open gate.\n\nNext room.";
+    let pair = show(&mut shell, words);
+    // Open: the first paragraph. Drawn: the last one is open, the first is drawn.
+    for (place, open_at) in [("open", 2), ("drawn", 14)] {
+        for (count, wanted) in [(2, 10..10), (3, 0..10)] {
+            pair.reset(&mut shell, Which::Note, words, open_at..open_at, false);
+            let point = if place == "open" {
+                let note = pair.note.clone();
+                shell.update(move |_, _, cx| {
+                    let end = note.bounds_at(10, cx).expect("the open paragraph's end");
+                    gpui::point(end.left() + px(10.), end.center().y)
+                })
+            } else {
+                let note = pair.note.clone();
+                let end = shell
+                    .update(move |_, _, cx| note.drawn_point(10, cx))
+                    .expect("the drawn paragraph's end");
+                let row = drawn(&mut shell, "Open gate.");
+                gpui::point(end.x + px(3.), row.center().y)
+            };
+            for click in 1..=count {
+                shell.click_at_count(point, click);
+            }
+            let selected = pair.state(&mut shell, Which::Note).1;
+            assert_eq!(
+                selected, wanted,
+                "{place}: press {count} right of a paragraph's end stays in the paragraph"
+            );
+            shell.type_text("Q");
+            let typed = pair.state(&mut shell, Which::Note).0;
+            assert!(
+                typed.ends_with("\n\nNext room."),
+                "{place}: press {count}: the blank line after the paragraph stays: {typed:?}"
+            );
+        }
+    }
+}
+
+/// A second press is what the platform's click count says it is: a tremor of the pointer while
+/// the first press is held, or a move between the two presses inside the platform's allowance
+/// (gpui-pre-linux `DOUBLE_CLICK_DISTANCE`, 5 px), still makes a double press, in the note as in
+/// the plain editor.
+#[test]
+fn a_double_press_is_the_platforms_count() {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let mut shell = Shell::with_size(
+        "gpui-note-editor-click-count",
+        Seed::Campaign,
+        gpui::size(px(1200.), px(1300.)),
+    );
+    let words = "The ferryman waits.";
+    let pair = show(&mut shell, words);
+    pair.match_plain_wrap(&mut shell);
+    for (name, held, second) in [
+        ("still", 0., 0.),
+        ("a 1 px tremor while held", 1., 1.),
+        ("3 px between", 0., 3.),
+        ("4 px between", 0., 4.),
+        ("5 px between", 0., 5.),
+    ] {
+        let mut seen = Vec::new();
+        for which in [Which::Note, Which::Plain] {
+            pair.reset(&mut shell, which, words, 0..0, false);
+            let (note, plain) = (pair.note.clone(), pair.plain.clone());
+            let at = shell.update(move |_, _, cx| {
+                let input = match which {
+                    Which::Note => note.input(cx),
+                    Which::Plain => plain.input(),
+                };
+                let caret = input.read(cx).range_to_bounds(&(8..8)).unwrap();
+                gpui::point(caret.left() + px(0.5), caret.center().y)
+            });
+            let moved = |by: f32| gpui::point(at.x + px(by), at.y);
+            shell.mouse(Down, at, Default::default());
+            if held != 0. {
+                shell.mouse(Move, moved(held), Default::default());
+            }
+            shell.mouse(Up, moved(held), Default::default());
+            if second != held {
+                shell.pointer_batch(vec![crate::gui::harness::Batched::Input(
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: moved(second),
+                        pressed_button: None,
+                        modifiers: Default::default(),
+                    }),
+                )]);
+            }
+            shell.click_at_count(moved(second), 2);
+            let selected = pair.state(&mut shell, which);
+            shell.type_text("Q");
+            seen.push((selected, pair.state(&mut shell, which).0));
+        }
+        assert_eq!(
+            seen[0], seen[1],
+            "{name}: the note does what the plain editor does"
+        );
+        assert_eq!(
+            seen[0].0.1,
+            4..12,
+            "{name}: a double press selects the word"
+        );
+    }
+}
