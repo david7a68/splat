@@ -9625,11 +9625,17 @@ fn the_limits_of_the_open_block_hit_test() {
             .chain([words.len()])
             .collect()
     };
-    for (words, a) in [("At 👩\u{200d}🚀 camp.", 3), ("A e\u{301}lan ends.", 2)] {
+    // A conjunct of an Indic script is one grapheme of several glyphs: there the glyph under
+    // the pointer can start inside the grapheme.
+    for (words, a) in [
+        ("At 👩\u{200d}🚀 camp.", 3),
+        ("A e\u{301}lan ends.", 2),
+        ("A नमस्ते end.", 2),
+    ] {
         let kept = boundaries(words);
         // How many boundaries are at or before a byte: one grapheme apart is one step.
         let step = |at: usize| kept.iter().filter(|kept| **kept <= at).count();
-        for dx in 0..36 {
+        for dx in 0..60 {
             let [note, plain] = click_right_of(&pair, &mut shell, words, a, dx as f32);
             assert!(
                 kept.contains(&note.start),
@@ -9999,3 +10005,4 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
         "a drag back to its press leaves a caret, not reversed"
     );
 }
+

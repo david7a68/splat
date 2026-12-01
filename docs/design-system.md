@@ -3105,7 +3105,8 @@ moves the blocks below it.
   Within one step of the window's pixel grid of a glyph's exact edge or of the exact middle between two
   edges, the text area decides by bits that no public function gives, and the note gives one of the two
   sides. In right-to-left letters the note lands on a letter's boundary in the word, not always the text
-  area's. A joined emoji or a combining sequence can land at its other end (within one grapheme). At a
+  area's. A joined emoji, a combining sequence or a conjunct of an Indic script can land at its other end
+  (within one grapheme). At a
   soft wrap the note keeps the byte, not the row the text area draws its caret on (no public setter takes
   the caret's side). The caret shows when the press ends (the text area's `focus` restarts its blink); the
   text area's pause at the press is not public. Dropped on purpose: Alt+press (a second caret),
