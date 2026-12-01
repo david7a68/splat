@@ -940,6 +940,7 @@ fn a_figure_opens_full_size() {
         shell.bounds(full).is_some(),
         "a plain reader's figure opens full size"
     );
+    a_figure_opens_after_escape();
 }
 
 #[test]
@@ -1199,6 +1200,10 @@ fn a_typed_jump_scrolls_to_its_heading() {
         placed.fresh.unwrap(),
         "a later start keeps true heights"
     );
+    a_jump_lands_on_the_heading_in_the_shown_source();
+    an_ended_request_costs_a_quiet_frame_nothing();
+    an_image_above_a_landed_jump_moves_its_heading();
+    a_request_lives_through_incomplete_frames();
 }
 
 /// Issue 982: a long document builds only the rows near its view, and the rows that hold the
@@ -1325,6 +1330,8 @@ fn tab_reaches_links_far_from_the_view() {
     let last = focused().expect("Shift+Tab from the control after reached a link");
     assert_eq!(last, format!("{}Ford 210", kit::markdown::FOCUSED));
     in_view(&mut shell, &last);
+    a_roll_table_warning_is_no_tab_stop();
+    every_control_row_is_a_tab_row();
 }
 
 /// Issue 982: a long document builds only the rows near its view, yet a control keeps the
@@ -1491,6 +1498,8 @@ fn an_open_figure_keeps_its_row_far_from_the_view() {
         shell.bounds(full).is_some(),
         "the figure has the keyboard again, far from the view"
     );
+    a_far_figure_is_measured_before_the_first_visit();
+    a_shared_figure_and_a_table_keep_their_heights();
 }
 
 /// A stated limit (issue 1003): the bound of a quiet frame holds for one Reader. An entry, and a
@@ -1532,5 +1541,596 @@ fn a_quiet_sectioned_entry_lays_out_a_row_for_each_section() {
         samples,
         [60, 180],
         "a quiet frame of a sectioned entry lays out one row for each section (issue 1003)"
+    );
+}
+
+/// A roll table's warning has no control: Tab goes from the link before it to the link after it.
+fn a_roll_table_warning_is_no_tab_stop() {
+    use gpui::{InteractiveElement, StatefulInteractiveElement};
+    let mut shell = Shell::new("markdown-far-tab", Seed::Empty);
+    // A new link index prepares the document again, and its links have no targets for a frame:
+    // wait for it, so a Tab press meets drawn links.
+    with_index(&mut shell);
+    // A link every 60 lines, each more than a view (and a band of views) from the next.
+    let long: String = (0..240)
+        .map(|n| {
+            if n == 60 {
+                "<!-- splat:rolls key=river dice=1d6 -->\n\n| d6 | Result |\n| --- | --- |\n| 1-5 | Rain |\n\n".to_owned()
+            } else if n % 60 == 30 {
+                format!("[Ford {n}](https://example.com/{n}) on a line.\n\n")
+            } else {
+                "Words on a line.\n\n".to_owned()
+            }
+        })
+        .collect();
+    let scroll = gpui::ScrollHandle::new();
+    let column = scroll.clone();
+    let preview: Preview = Rc::new(move |_, _, _| {
+        div()
+            .size_full()
+            .bg(colors().page)
+            .p(L)
+            .flex()
+            .flex_col()
+            .gap(L)
+            .child(kit::Button::secondary("before", "Before"))
+            .child(
+                div()
+                    .id("reader-column")
+                    .w(READER_MEASURE)
+                    .h(px(400.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&column)
+                    .child(
+                        kit::markdown("far", long.clone())
+                            .jump_in(&column)
+                            .into_any_element(),
+                    ),
+            )
+            .child(kit::Button::secondary("after", "After"))
+            .into_any_element()
+    });
+    shell.update(|root, _, cx| {
+        root.pages.reader.preview = Some(preview);
+        cx.notify();
+    });
+    shell.settle();
+    let focused = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(kit::markdown::FOCUSED))
+    };
+    let in_view = |shell: &mut Shell, name: &str| {
+        let column = scroll.bounds();
+        let link = shell.bounds(name).expect("the focused link is drawn");
+        assert!(
+            link.top() >= column.top() && link.bottom() <= column.bottom(),
+            "{name} is in view: {link:?} in {column:?}"
+        );
+    };
+    // At the document's end: the first link is far above the view, a middle one is not built.
+    scroll.set_offset(gpui::point(px(0.0), px(-100_000.0)));
+    shell.settle();
+    shell.click("Before");
+    shell.press("tab");
+    let first = focused().expect("Tab from the control before the document reached a link");
+    assert_eq!(first, format!("{}Ford 30", kit::markdown::FOCUSED));
+    in_view(&mut shell, &first);
+    shell.press("tab");
+    assert_eq!(
+        focused(),
+        Some(format!("{}Ford 90", kit::markdown::FOCUSED)),
+        "the warning has no focusable control"
+    );
+}
+
+/// A figure far from the view counts at its loaded height before the DM scrolls to it.
+fn a_far_figure_is_measured_before_the_first_visit() {
+    let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(300, 160)
+        .save(root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
+    // Tab stops at the top and the bottom, the figure in the middle.
+    let source = format!(
+        "[Ford](https://example.com/ford) at the top.\n\n{}*The keep* ([image](https://a/map.png))\n\n{}[Mill](https://example.com/mill) at the bottom.\n",
+        "Words on a line.\n\n".repeat(100),
+        "Words on a line.\n\n".repeat(100)
+    );
+    let initial = source.replace("*The keep* ([image](https://a/map.png))", "A line.");
+    let current = Rc::new(std::cell::RefCell::new(initial));
+    let read = current.clone();
+    let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        kit::markdown("far-keep", read.borrow().clone())
+            .entry("The keep")
+            .jump_in(column)
+            .into_any_element()
+    });
+
+    *current.borrow_mut() = source;
+    shell.settle();
+    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+    shell.settle();
+    let initial = kit::markdown::LAST_PLACED.with(|report| report.borrow().clone().unwrap());
+    let before = scroll.max_offset().y;
+    eprintln!(
+        "settled image height before visiting: {:?}, fresh {:?}",
+        initial.bounds.size.height, initial.fresh
+    );
+    scroll.set_offset(gpui::point(px(0.0), -before / 2.0));
+    shell.settle();
+    let after = scroll.max_offset().y;
+    eprintln!("image scroll range before and after visiting: {before:?} and {after:?}");
+    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+    shell.settle();
+    let placed = kit::markdown::LAST_PLACED.with(|report| report.borrow().clone().unwrap());
+    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(false));
+    let fresh = placed.fresh.unwrap();
+    assert_eq!(placed.bounds.size.height, fresh, "figure after visiting");
+    assert_eq!(
+        (initial.bounds.size.height, before),
+        (initial.fresh.unwrap(), after),
+        "the document must include the loaded image before the first visit"
+    );
+}
+
+/// Of two headings with one name, a jump lands on the first one from the window's start on.
+fn a_jump_lands_on_the_heading_in_the_shown_source() {
+    let mut shell = Shell::new("markdown-repeated-heading", Seed::Empty);
+    with_index(&mut shell);
+    let source = format!(
+        "## Camp\n\nAbove window.\n\n{}## Camp\n\n{}",
+        "On the trail.\n\n".repeat(90),
+        "Rest.\n\n".repeat(90)
+    );
+    let start = source.find("On the trail").unwrap();
+    let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
+        kit::markdown("camp", source.clone())
+            .document(NOTE_ID)
+            .written()
+            .start(start)
+            .jump_in(handle)
+            .into_any_element()
+    });
+    shell.update(|root, _, cx| {
+        crate::markdown_view::want_heading(&root.ctx, Some((NOTE_ID, "Camp".into())));
+        cx.notify();
+    });
+    assert!(
+        scroll.offset().y < px(-500.0),
+        "must land on Camp in the shown source; offset {:?}",
+        scroll.offset().y
+    );
+}
+
+/// The heights follow a change of the display's scale.
+fn the_heights_follow_the_display_scale() {
+    use crate::gui::kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+    let mut shell = Shell::new("markdown-scale", Seed::Empty);
+    with_index(&mut shell);
+    let source = "## Camp on the road\n\nThe horses stop by the ford.\n\n".repeat(200);
+    show_scrolled(&mut shell, 400.0, move |handle| {
+        kit::markdown("scale", source.clone())
+            .jump_in(handle)
+            .into_any_element()
+    });
+    CHECK_EVERY_ROW.with(|x| x.set(true));
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        shell.update(|_, window, _| window.set_scale_factor(scale));
+        shell.settle();
+        let p = LAST_PLACED.with(|x| x.borrow().clone().unwrap());
+        let fresh = p.fresh.unwrap();
+        eprintln!(
+            "scale {scale}: document {:?}, fresh {fresh:?}",
+            p.bounds.size.height
+        );
+        assert!(
+            (p.bounds.size.height - fresh).abs() < px(2.0),
+            "scale {scale} settled height"
+        );
+    }
+    CHECK_EVERY_ROW.with(|x| x.set(false));
+}
+
+/// Rows carried over a change to one block (a list, a link reference, a quote, a table, a
+/// heading, a task) and over a new window start keep true heights.
+fn kept_heights_carry_over_block_changes() {
+    use crate::gui::kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+    let mut shell = Shell::new("markdown-carry", Seed::Empty);
+    with_index(&mut shell);
+    let chunk = "A line on the trail.\n\n".repeat(60);
+    let body = format!(
+        "{chunk}## Arrival\n\n1. **First**\n2. [The mill][mill]\n\n> Words by the ford.\n\n| Path | Water |\n| --- | --- |\n| Short | Deep |\n\n- [ ] Open\n\n{chunk}[mill]: https://example.com/mill\n"
+    );
+    let state = Rc::new(std::cell::RefCell::new(body.clone()));
+    let start = Rc::new(std::cell::Cell::new(0));
+    let (read, from) = (state.clone(), start.clone());
+    show_scrolled(&mut shell, 405.0, move |handle| {
+        kit::markdown("carry", read.borrow().clone())
+            .start(from.get())
+            .written()
+            .jump_in(handle)
+            .on_task_press(|_, _, _| {})
+            .into_any_element()
+    });
+    CHECK_EVERY_ROW.with(|x| x.set(true));
+    for (old, new) in [
+        ("1. **First**", "1. Inserted\n2. **First**"),
+        (
+            "[mill]: https://example.com/mill",
+            "[elsewhere]: https://example.com/mill",
+        ),
+        ("> Words by", "Words by"),
+        ("| --- | --- |", "no delimiter"),
+        ("## Arrival", "### Arrival"),
+        ("[ ] Open", "[x] Open"),
+    ] {
+        let next = state.borrow().replace(old, new);
+        *state.borrow_mut() = next;
+        shell.settle();
+        let p = LAST_PLACED.with(|x| x.borrow().clone().unwrap());
+        assert_eq!(p.bounds.size.height, p.fresh.unwrap(), "changed {old}");
+    }
+    start.set(state.borrow().find("### Arrival").unwrap());
+    shell.settle();
+    let p = LAST_PLACED.with(|x| x.borrow().clone().unwrap());
+    assert_eq!(
+        p.bounds.size.height,
+        p.fresh.unwrap(),
+        "changed window start"
+    );
+    CHECK_EVERY_ROW.with(|x| x.set(false));
+}
+
+/// A request whose heading the Reader does not draw ends with the note's complete frame, so a
+/// quiet frame then looks at no heading, also with thousands of headings of that name.
+fn an_ended_request_costs_a_quiet_frame_nothing() {
+    let mut shell = Shell::new("markdown-repeated-heading", Seed::Empty);
+    with_index(&mut shell);
+    let mut visits = Vec::new();
+    for repeats in [1000, 3000] {
+        // Every Camp is above the window's start, so the Reader draws none.
+        let body = format!(
+            "{}{}",
+            "### Camp\n\n".repeat(repeats),
+            "A long night.\n\n".repeat(repeats * 6)
+        );
+        let first = body.find("A long night.").unwrap();
+        let body: gpui::SharedString = body.into();
+        let scroll = show_scrolled(&mut shell, 420., move |handle| {
+            kit::markdown("cost-check", body.clone())
+                .document(NOTE_ID)
+                .written()
+                .start(first)
+                .jump_in(handle)
+                .into_any_element()
+        });
+        for heading in ["Camp", "No such heading"] {
+            shell.update(|root, _, cx| {
+                crate::markdown_view::want_heading(&root.ctx, Some((NOTE_ID, heading.into())));
+                cx.notify();
+            });
+            shell.settle();
+            assert_eq!(
+                shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+                None,
+                "{heading}: the request ended with the note's complete frame"
+            );
+            assert_eq!(scroll.offset().y, px(0.), "{heading}: nothing moved");
+            kit::markdown::HEADING_VISITS.with(|n| n.set(0));
+            shell.frame_cost(2);
+            visits.push(kit::markdown::HEADING_VISITS.with(|n| n.get()));
+        }
+    }
+    assert_eq!(
+        visits, [0; 4],
+        "a quiet frame after the request ended looks at no heading"
+    );
+}
+
+/// A figure the viewer closed with Escape keeps the keyboard, and Enter opens it again.
+fn a_figure_opens_after_escape() {
+    let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(300, 160)
+        .save(root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
+
+    show_scrolled(&mut shell, 420., |handle| {
+        kit::markdown("ring-check","[Ford](https://example.com/ford)\n\n*The keep* ([image](https://a/map.png))\n\n[Mill](https://example.com/mill)\n\n")
+        .entry("The keep").jump_in(handle).into_any_element()
+    });
+    shell.click("The keep");
+    shell.press("escape");
+    shell.press("enter");
+    assert!(shell.bounds(kit::markdown::FULL_SIZE).is_some());
+}
+
+/// Two figures of one image and a table keep their laid-out heights at two widths, with the
+/// image loaded and failed, and a failed figure stays a Tab stop.
+fn a_shared_figure_and_a_table_keep_their_heights() {
+    let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(300, 160)
+        .save(root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
+
+    let image_path = root.path().join("Figures/map.png");
+    let map = "*The keep* ([image](https://a/map.png))";
+    let para = "Words on the road.\n\n".repeat(90);
+    let mut source = format!(
+        "[Ford](https://example.com/ford)\n\n{para}{map}\n\n{para}{map}\n\n{para}| A | B |\n|---|---|\n| A long stretch of road by the keep | Rain |\n\n{para}[Mill](https://example.com/mill)"
+    );
+    for file_ok in [true, false] {
+        if !file_ok {
+            std::fs::write(&image_path, b"invalid PNG").unwrap();
+            let resource = gpui::Resource::Path(image_path.as_path().into());
+            shell.update(|_, _, cx| cx.remove_asset::<gpui::ImgResourceLoader>(&resource));
+        }
+        source.push('\n');
+        for width in [570., 205.] {
+            let body: gpui::SharedString = source.clone().into();
+            let scroll = show_scrolled(&mut shell, width, move |handle| {
+                kit::markdown("table-and-two-figures", body.clone())
+                    .entry("The keep")
+                    .jump_in(handle)
+                    .into_any_element()
+            });
+            kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+            for part in [0., 0.25, 0.5, 0.75, 1.] {
+                scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y * part));
+                shell.settle();
+                let r = kit::markdown::LAST_PLACED.with(|r| r.borrow().clone().unwrap());
+                assert_eq!(
+                    r.bounds.size.height,
+                    r.fresh.unwrap(),
+                    "shared image, loaded={file_ok} width={width}, fraction={part}"
+                );
+                assert!(
+                    r.silent.is_empty(),
+                    "a drawn figure stays focusable even after failure"
+                );
+            }
+            kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(false));
+        }
+    }
+}
+
+/// A jump lands while an image above the heading is still loading.
+fn an_image_above_a_landed_jump_moves_its_heading() {
+    let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(300, 160)
+        .save(root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
+
+    let filler = "Trail conditions.\n\n".repeat(70);
+    let body =
+        format!("{filler}*The keep* ([image](https://a/map.png))\n\n{filler}### Ford\n\n{filler}");
+    let current = Rc::new(std::cell::RefCell::new(gpui::SharedString::new_static(
+        "Before",
+    )));
+    let read = current.clone();
+    let scroll = show_scrolled(&mut shell, 420., move |handle| {
+        kit::markdown("delayed-figure", read.borrow().clone())
+            .document(NOTE_ID)
+            .jump_in(handle)
+            .into_any_element()
+    });
+    *current.borrow_mut() = body.into();
+    shell.draw_before_delivery(|root, cx| {
+        crate::markdown_view::want_heading(&root.ctx, Some((NOTE_ID, "Ford".into())));
+        cx.notify();
+    });
+    let early = scroll.offset().y;
+    shell.settle();
+    let heading = shell
+        .texts()
+        .into_iter()
+        .find(|(s, _)| s == "Ford")
+        .map(|(_, b)| b.top() - scroll.bounds().top());
+    // A row that holds a loading figure counts as complete, so the jump lands before the image
+    // arrives; the image then pushes the heading down by its height (160 px), as on `main`. A
+    // limit: a request does not wait for images.
+    assert!(
+        early < px(-500.),
+        "the jump landed before the image: {early:?}"
+    );
+    assert_eq!(scroll.offset().y, early, "the offset stays where it landed");
+    assert!(
+        heading.is_some_and(|y| (y - px(160.)).abs() < px(6.)),
+        "the heading is one image height below the view's top: {heading:?}"
+    );
+}
+
+/// Each placed row that builds a Tab stop is a Tab row, and each Tab row builds one, with and
+/// without tasks and links.
+fn every_control_row_is_a_tab_row() {
+    let mut shell = Shell::new("markdown-stops", Seed::Campaign);
+    with_index(&mut shell);
+    let die = crate::content::dice_text::RollLink::d20(
+        crate::content::dice_text::D20::Check,
+        6,
+        "Strength",
+    );
+    let entry_id = uuid::Uuid::from_u128(8888);
+    let body = format!(
+        "Lost [[Nonexistent ford]].\n\n- [ ] Read the rule\n\n[Entry]({}{entry_id})\n\n{} to lift the gate.\n\n{}",
+        "splat-note:",
+        die.markdown("+6"),
+        "[Ford](https://example.com/ford)\n\n".repeat(40)
+    );
+    for tasks in [true, false] {
+        for linked in [true, false] {
+            let body: gpui::SharedString = body.clone().into();
+            show_scrolled(&mut shell, 420., move |handle| {
+                let mut m = kit::markdown("mixed-control-stops", body.clone()).written();
+                if tasks {
+                    m = m.on_task_press(|_, _, _| {});
+                }
+                if linked {
+                    m = m.jump_in(handle);
+                }
+                m.into_any_element()
+            });
+            let report = kit::markdown::LAST_PLACED.with(|last| last.borrow().clone().unwrap());
+            assert!(!report.rows.is_empty());
+            assert_eq!(
+                (report.silent, report.unlisted),
+                (vec![], vec![]),
+                "both stop sets: linked={linked}, tasks={tasks}"
+            );
+        }
+    }
+}
+
+/// A long note of prose and tables at a fractional scale is as tall as its rows.
+fn a_long_scaled_note_of_tables_keeps_its_height() {
+    use kit::markdown::{CHECK_EVERY_ROW, LAST_PLACED};
+    let mut shell = Shell::new("markdown-scale", Seed::Empty);
+    with_index(&mut shell);
+    let para =
+        "A party of six approaches the gate before the sun sets. Some words more for the wrap.\n\n";
+    let body: gpui::SharedString = (0..3200)
+        .map(|n| {
+            if n % 55 == 0 {
+                "| Night | Guard |\n| --- | --- |\n| First watch | Rain |\n\n"
+            } else {
+                para
+            }
+        })
+        .collect::<String>()
+        .into();
+    let scroll = show_scrolled(&mut shell, 423., move |h| {
+        kit::markdown("big-scale", body.clone())
+            .jump_in(h)
+            .into_any_element()
+    });
+    for scale in [1.25, 1.5] {
+        shell.update(|_, window, _| window.set_scale_factor(scale));
+        for part in [0., 0.5, 1.] {
+            scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y * part));
+            CHECK_EVERY_ROW.with(|v| v.set(true));
+            shell.settle();
+            CHECK_EVERY_ROW.with(|v| v.set(false));
+            let r = LAST_PLACED.with(|r| r.borrow().clone().unwrap());
+            let fresh = r.fresh.unwrap();
+            eprintln!(
+                "large scaled document {scale}/{part}: {:?} vs {fresh:?}",
+                r.bounds.size.height
+            );
+            assert!(
+                (r.bounds.size.height - fresh).abs() < px(0.5),
+                "large note must match the sum after settling"
+            );
+        }
+    }
+}
+
+#[test]
+fn placed_rows_keep_their_laid_out_heights() {
+    the_heights_follow_the_display_scale();
+    kept_heights_carry_over_block_changes();
+    a_long_scaled_note_of_tables_keeps_its_height();
+}
+
+/// A note shown for the first time in a column whose width settles over three frames, with a
+/// table that gets its width only after the first: its first frames are not complete, and the
+/// request for a far heading lives through them and lands.
+fn a_request_lives_through_incomplete_frames() {
+    use gpui::{InteractiveElement, StatefulInteractiveElement};
+    let mut shell = Shell::new("markdown-repeated-heading", Seed::Empty);
+    with_index(&mut shell);
+    let body: gpui::SharedString = format!(
+        "| Watch | Road | Weather |\n| --- | --- | --- |\n| First watch | North | Rain all night |\n\n{}### Ford\n\n{}",
+        "On the road.\n\n".repeat(80),
+        "More words.\n\n".repeat(80)
+    )
+    .into();
+    let scroll = gpui::ScrollHandle::new();
+    let column = scroll.clone();
+    let frames = Rc::new(std::cell::Cell::new(0usize));
+    let counted = frames.clone();
+    let preview: Preview = Rc::new(move |_, _, _| {
+        let frame = counted.get();
+        counted.set(frame + 1);
+        let width = [300., 360., 420.][frame.min(2)];
+        div()
+            .size_full()
+            .bg(colors().page)
+            .p(L)
+            .child(
+                div()
+                    .id("reader-column")
+                    .w(px(width))
+                    .h_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&column)
+                    .child(
+                        kit::markdown("settling", body.clone())
+                            .document(NOTE_ID)
+                            .jump_in(&column)
+                            .into_any_element(),
+                    ),
+            )
+            .into_any_element()
+    });
+    kit::markdown::INCOMPLETE_PAINTS.with(|n| n.set(0));
+    shell.update(|root, _, cx| {
+        crate::markdown_view::want_heading(&root.ctx, Some((NOTE_ID, "Ford".into())));
+        root.pages.reader.preview = Some(preview);
+        cx.notify();
+    });
+    shell.settle();
+    let incomplete = kit::markdown::INCOMPLETE_PAINTS.with(|n| n.get());
+    assert!(
+        incomplete >= 2,
+        "the request waited through incomplete frames: {incomplete}"
+    );
+    assert_eq!(
+        shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+        None
+    );
+    let heading = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == "Ford")
+        .map(|(_, bounds)| bounds.top() - scroll.bounds().top());
+    assert!(
+        heading.is_some_and(|y| y.abs() < px(6.)),
+        "the view reached Ford after {incomplete} incomplete frames: {heading:?}, offset {:?}",
+        scroll.offset().y
     );
 }

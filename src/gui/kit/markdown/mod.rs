@@ -700,6 +700,8 @@ impl RenderOnce for Markdown {
                     .get(&wanted.to_ascii_lowercase())?
                     .iter()
                     .find(|(row, _)| {
+                        #[cfg(test)]
+                        HEADING_VISITS.with(|n| n.set(n.get() + 1));
                         *row >= first
                             && !hole_row
                                 .as_ref()
@@ -1189,6 +1191,17 @@ struct Draw {
 }
 
 impl Draw {
+    /// Row of `at` built a Tab stop in this frame (`PlacedReport::silent`, `unlisted`).
+    #[cfg(test)]
+    fn report_stop_row(&self, at: usize) {
+        placed::STOP_ROWS.with(|rows| {
+            rows.borrow_mut()
+                .entry(format!("{:?}", self.id))
+                .or_default()
+                .insert(rows::row_of(&self.rows, at).0);
+        });
+    }
+
     fn child_id(&self, name: String) -> ElementId {
         ElementId::NamedChild(Arc::new(self.id.clone()), name.into())
     }
@@ -1214,13 +1227,6 @@ impl Draw {
             })
             .read(cx)
             .clone();
-        #[cfg(test)]
-        placed::STOP_ROWS.with(|rows| {
-            rows.borrow_mut()
-                .entry(format!("{:?}", self.id))
-                .or_default()
-                .insert(rows::row_of(&self.rows, at).0);
-        });
         if focus.is_focused(window) {
             let row = rows::row_of(&self.rows, at).0;
             self.kept.update(cx, |kept, _| kept.focused = Some(row));
@@ -1411,6 +1417,8 @@ impl Draw {
         let source = paragraph.task_source?.0;
         let done = paragraph.task?;
         let focus = self.focus_of(format!("task-focus-{at}"), at, window, cx);
+        #[cfg(test)]
+        self.report_stop_row(at);
         let name = if done { "Done" } else { "Open" };
         let keyboard = handler.clone();
         let control = div()
@@ -1707,6 +1715,8 @@ impl Draw {
                     // link into view as it takes the keyboard (`Markdown::jump_in`): a focus the
                     // DM cannot see is worse than none.
                     if self.column.is_some() {
+                        #[cfg(test)]
+                        self.report_stop_row(at);
                         element = element.track_focus(&focus);
                     }
                     element = element.role(gpui::Role::Link).aria_label(name.clone());
@@ -1796,7 +1806,11 @@ impl Draw {
                         .rounded(RADIUS_CONTROL)
                         .relative()
                         .cursor_pointer()
-                        .when(self.column.is_some(), |figure| figure.track_focus(&focus))
+                        .when(self.column.is_some(), |figure| {
+                            #[cfg(test)]
+                            self.report_stop_row(at);
+                            figure.track_focus(&focus)
+                        })
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
                         .on_click(open)
@@ -1947,6 +1961,8 @@ impl Draw {
             .as_ref()
             .and_then(|ctx| crate::roll_table::result_in(ctx, reader, &marker.key));
         // Where the keyboard is among its controls: the row that holds it stays drawn.
+        #[cfg(test)]
+        self.report_stop_row(at);
         let roll_focus = self.focus_of(format!("roll-focus-{at}"), at, window, cx);
         let typed_focused = {
             let (kept, row) = (self.kept.clone(), rows::row_of(&self.rows, at).0);
@@ -2218,4 +2234,13 @@ pub(crate) fn rows_built(shell: &mut crate::gui::harness::Shell) -> RowsBuilt {
         rows: counts.values().map(|(_, rows)| *rows).sum(),
         documents: counts.len(),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many places of the wanted heading the Readers looked at (`Markdown::render`).
+    pub(crate) static HEADING_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many Readers were painted with heights not complete while a request for their note
+    /// was waiting (`PlacedRows::prepaint`).
+    pub(crate) static INCOMPLETE_PAINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

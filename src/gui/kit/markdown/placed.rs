@@ -93,6 +93,8 @@ pub(crate) struct PlacedReport {
     pub fresh: Option<Pixels>,
     /// The placed rows counted as holding a Tab stop (`TabRows`) that built none.
     pub silent: Vec<usize>,
+    /// The placed rows that built a Tab stop but are not counted as Tab rows (`TabRows`).
+    pub unlisted: Vec<usize>,
 }
 
 /// Each row's height at one measure key, kept between frames.
@@ -763,6 +765,10 @@ impl Element for PlacedRows {
             }
         }
         if let Some((ctx, document)) = &self.request {
+            #[cfg(test)]
+            if !complete && crate::markdown_view::wanted_in(ctx, *document).is_some() {
+                super::INCOMPLETE_PAINTS.with(|n| n.set(n.get() + 1));
+            }
             // The frame's end runs once, deferred until the window's draw is over: after the
             // prepaint of every reader of this frame.
             crate::markdown_view::painted(ctx, *document, complete, |frame_end| {
@@ -868,6 +874,18 @@ impl PlacedRows {
         let built = STOP_ROWS
             .with(|rows| rows.borrow_mut().remove(&format!("{:?}", self.draw.id)))
             .unwrap_or_default();
+        let unlisted = placed
+            .slots()
+            .iter()
+            .filter_map(|slot| match slot {
+                Slot::Row(at)
+                    if built.contains(at) && self.tab_rows.0.binary_search(at).is_err() =>
+                {
+                    Some(*at)
+                }
+                _ => None,
+            })
+            .collect();
         let silent = placed
             .slots()
             .iter()
@@ -880,6 +898,7 @@ impl PlacedRows {
         let report = PlacedReport {
             bounds,
             silent,
+            unlisted,
             visible: bounds.top() + visible.start..bounds.top() + visible.end,
             rows: placed
                 .slots()

@@ -4151,6 +4151,7 @@ fn the_rows_heights_are_their_laid_out_heights() {
         );
     }
     CHECK_EVERY_ROW.with(|check| check.set(false));
+    typing_while_a_far_image_loads();
 }
 
 /// Issue 982: scrolling moves no row. Down through a long note and back up in steps: each placed
@@ -4793,5 +4794,49 @@ fn select_all_cost_report() {
     println!(
         "select all, 100 KB ({} bytes): one quiet frame {quiet:?}; Shift+Left to settled frame {moved:?}, then a quiet frame {quiet_after:?}; a typed letter in place of the selection {typed:?}",
         note.len()
+    );
+}
+
+/// A key typed before a far figure's image arrives keeps the document as tall as its rows.
+fn typing_while_a_far_image_loads() {
+    let mut shell = Shell::new("gpui-note-editor-walk-long", Seed::Campaign);
+    let folder = campaign_path(&mut shell);
+    std::fs::create_dir_all(folder.join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(350, 240)
+        .save(folder.join("Figures/f1.png"))
+        .unwrap();
+    std::fs::write(
+        folder.join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/f1.png\":\"Figures/f1.png\"}}\n```\n",
+    )
+    .unwrap();
+    let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([folder.as_path()]));
+    shell.update(move |root, _, _| crate::art::use_index(&root.ctx, art));
+    let body = "Words of the road.\n\n".repeat(160);
+    let pair = show(&mut shell, &body);
+    pair.reset(&mut shell, Which::Note, &body, 0..0, false);
+    let next = format!(
+        "{}{}{}",
+        &body[..body.len() / 2],
+        change_figure(1),
+        &body[body.len() / 2..]
+    );
+    let _ = pair.write(|draft| {
+        let TestDraft { words, versions } = draft;
+        versions.own(words, &next, Some((0..0, false)));
+    });
+    shell.draw_before_delivery(|_, cx| cx.notify());
+    // Input arrives before the app drains the queued image completion.
+    let handle = pair.note.clone();
+    shell.update(|_, window, cx| handle.commit("Q", window, cx));
+    assert_eq!(pair.state(&mut shell, Which::Note).0, format!("Q{next}"));
+    crate::gui::kit::markdown::CHECK_EVERY_ROW.with(|v| v.set(true));
+    shell.settle();
+    crate::gui::kit::markdown::CHECK_EVERY_ROW.with(|v| v.set(false));
+    let r = crate::gui::kit::markdown::LAST_PLACED.with(|r| r.borrow().clone().unwrap());
+    assert_eq!(
+        r.fresh,
+        Some(r.bounds.size.height),
+        "typing during a far image load preserves document height"
     );
 }
