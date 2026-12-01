@@ -3027,7 +3027,9 @@ moves the blocks below it.
   on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - While the left button is held, no block opens or closes: the rows under the pointer stay where they are
-  from the press to the release (the hold). A press changes nothing in the note; its release, as a click,
+  from the press to the release (the hold). The note's frame keeps its words in place when it takes the
+  keyboard (a press on a note at rest gives it): its edge's extra width at focus is room it keeps without
+  it (`field::steady_frame`). A press changes nothing in the note; its release, as a click,
   puts the caret at the character under the pointer and opens its block. A second press at the same place
   selects the word, a third its line, of the first press's character, also when the second press comes
   before the next frame; a word's end (the stop between its last letter and a blank after it) belongs to
