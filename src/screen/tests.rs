@@ -943,11 +943,12 @@ fn pins_keep_their_order_and_the_tab_shown() {
     };
     let module = crate::library::local_module(folder.path()).unwrap();
     let index = crate::lookup::ContentIndex::load(&[module], Some(&campaign)).unwrap();
+    // By the file: the built-in content has an Owl too.
     let at = |name: &str| {
         index
             .items
             .iter()
-            .position(|item| item.entry.name == name)
+            .position(|item| item.entry.path == format!("{name}.md"))
             .unwrap()
     };
     let one = |name: &str| match crate::screen::resolve_at(&index, at(name)) {
