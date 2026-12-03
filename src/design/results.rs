@@ -984,7 +984,12 @@ pub(crate) const STAGED: &[Staged] = &[
     (
         "Refusal::at_limit(",
         "A refusal ends at its cause only at a limit the DM cannot change: a tracker's `min`, every name rolled (M13), or the run rule after the fight's encounter was deleted (M15). A fault in the tracker rules, and every other cause, gets its next step: `Refusal::new`.",
-        &[("src/design/results/refusal.rs", 3), ("src/trackers.rs", 2)],
+        &[
+            ("src/design/results/refusal.rs", 3),
+            ("src/trackers.rs", 2),
+            // The Undo of a DM screen act after an outside change (`Limit::ChangedSince`).
+            ("src/screen/write.rs", 1),
+        ],
     ),
     // One owner of Ctrl+S: the root's `Save` binding, which asks the area shown
     // (`gui::pages::save_key`). A page's own binding would save under a modal or save two drafts.

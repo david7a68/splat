@@ -258,6 +258,10 @@ fn library_browse() {
   the party's sheets, Lookup's content index and its check of the files). A new read whose result changes
   what a page shows goes on that list. `wait(Duration)` moves the clock on (timers, the poll).
   `new_index_in_one_frame()` lands a new content index in exactly one frame, with no settle after it.
+- `outside_change(bytes)` is the one way a test lands an outside change of the DM screen's file: the
+  bytes go in, the page's follower is brought to the wake it asked for on its own clock (a page that
+  forgot to ask fails there), and one pass of the frame logic takes it, with no sleep, no other part's
+  timer and no forced draw before it.
 - `type_then_press_unsettled(words, keys)` sends each letter and then each key as its own event, with
   no settle and no task run between, then settles: a check that the last letters before Ctrl+S reach
   the file. It cannot hold a draw back: GPUI's test mode draws a dirty window when an event ends, so

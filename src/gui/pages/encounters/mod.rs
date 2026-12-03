@@ -64,15 +64,10 @@ pub struct State {
     /// The form a press just opened, to bring into view in the next frame (M0237): owned by the
     /// editor that drew the press, it ends with that frame.
     pub reveal: Option<splat_encounters_ui::encounters::model::ChangesOf>,
-    /// The page's own keyboard focus, so its keys (Ctrl+S) reach it when the control that had
-    /// the keyboard went away (a footer's Undo).
-    pub focus: Option<gpui::FocusHandle>,
 }
 
 /// Once, when the root is built.
-pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.pages.encounters.focus = Some(cx.focus_handle());
-}
+pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
 
 /// Once per frame, before anything draws: the roster pane's scroll place ends when its draft
 /// closes (no encounter or group is open), so the same file opened again starts at the top.
@@ -101,7 +96,7 @@ pub(crate) fn render_group_in_plan(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut editor = div().key_context("Encounters");
-    if let Some(focus) = root.pages.encounters.focus.clone() {
+    if let Some(focus) = root.page_focus.of(crate::Page::Encounters).cloned() {
         if window
             .focused(cx)
             .is_none_or(|focused| focused == root.focus)
@@ -136,7 +131,7 @@ pub(crate) fn render(
         Some(PageShown::Group) => group::render(root, window, cx),
     };
     let mut page = div().key_context("Encounters");
-    if let Some(focus) = root.pages.encounters.focus.clone() {
+    if let Some(focus) = root.page_focus.of(crate::Page::Encounters).cloned() {
         let lost = window
             .focused(cx)
             .is_none_or(|focused| focused == root.focus);

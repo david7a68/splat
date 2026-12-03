@@ -14,7 +14,7 @@ use std::time::Duration;
 #[derive(Default)]
 pub struct Party {
     /// HP from the fights of the session being played, when there are any.
-    pub tonight: Option<Carry>,
+    pub tonight: crate::design::memo::Revised<Option<Carry>>,
     pub reader: Reader,
     pub combat: crate::combat_sync::CombatSync,
     epoch: u64,
@@ -110,6 +110,7 @@ impl Party {
                     self.reader.save_campaign_copy(&id, &record);
                 }
                 self.reader.sheets.insert(id, record);
+                self.reader.glances_changed();
             }
             self.combat.updated = false;
         }
@@ -180,6 +181,15 @@ impl Party {
     /// The party has members to show.
     pub fn has_members(&self) -> bool {
         !self.reader.members.is_empty()
+    }
+
+    /// What the glances are worked out from, by revision: the members and their sheets, and
+    /// tonight's fights. With the run's party and the account's connection, a cache of the
+    /// glances (the DM screen's party tile) is kept while these stand.
+    pub fn glance_revisions(
+        &self,
+    ) -> (crate::design::memo::Revision, crate::design::memo::Revision) {
+        (self.reader.revision.revision(), self.tonight.revision())
     }
 
     /// Each member at a glance. An open fight's values come first, then tonight's fights,

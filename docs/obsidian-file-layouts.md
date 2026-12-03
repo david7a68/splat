@@ -56,6 +56,36 @@ fill `{{date}}` and `{{title}}`.
 Splat saves runs as JSON. In Obsidian Sync, enable **other file types** to sync
 these files.
 
+## DM screen
+
+The DM screen's grids and tiles are `DM screen.json` in the campaign's root, so a sync carries them to
+another computer. In Obsidian Sync, enable **other file types** to sync it. Splat does not need it: without
+it the DM screen is the built-in one (one grid, `Table`, with the party and the fight), and Splat writes the
+file at your first arrange act.
+
+```json
+{
+  "version": 1,
+  "grids": [
+    { "id": "table", "name": "Table", "tiles": [
+      { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+      { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+    ] }
+  ]
+}
+```
+
+- `version` is 1. A file of another version is not read.
+- Each grid has an `id`, a `name` and its `tiles`. The grid shown is kept on this computer, not in the file.
+- Each tile has an `id`, its place in whole cells (`col` from 0 to 11, `row` from 0, `cols` and `rows`), and
+  its `kind` (`party`, `run`) with that kind's settings as more fields. A kind this Splat does not know keeps
+  all its fields and shows `This tile needs a newer Splat.`
+- A place outside the 12 columns is brought inside them, a span below its kind's least grows to it, and a
+  tile on another tile's cell moves down to the first free rows. Splat writes none of this until your next
+  arrange act.
+- A file that does not parse stops only the DM screen, which names the line. A sync conflict's copy under
+  another name is not read.
+
 ## Timeline
 
 Splat stores days and events in the Markdown body. The day ID goes in a

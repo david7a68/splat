@@ -1,0 +1,839 @@
+//! Arrange mode (`docs/design-system.md`, Play and Arrange): what the page draws and takes while
+//! `screen::Mode` is Arrange. Every act holds its target and commits it (`DmScreen::hold`,
+//! `DmScreen::commit`), so each writes only over what it held and leaves its result with `Undo`
+//! in the page's footer.
+//!
+//! - The band: the grids as tabs, `Add grid` and the shown grid's `⋯` (`Rename`, `Remove grid`)
+//!   at the left; `Add tile`, `Row height` and `Done` at the right.
+//! - Each tile: a stand-in in place of its content (`tile::render`), `Settings` (when its kind
+//!   has any) and `Remove` at its title line's end, its body that starts a move, and a 24 px
+//!   handle at its bottom right corner that starts a new span.
+//! - The grid: a faint dot at each crossing of its gaps beside a free cell, for the rows in use
+//!   and two more or the rows that fill the room, painted only for the rows in view; and
+//!   while a drag goes on an outline at whole cells with the tile's title: the accent where the
+//!   tile can go, the warning colour and `Taken by “Party”` where another tile is. The mode holds
+//!   the drag (`screen::Dragging`); a release commits the act it gives.
+//! - The keys: with a tile holding the keyboard, the arrows move it a cell, Shift with an arrow
+//!   changes its span, Delete removes it; Enter is `Done`; Escape drops a drag, else is `Done`.
+use super::{Form, settings};
+use crate::design::memo::Revision;
+use crate::gui::theme::{self, Density, S, Type, XS, colors};
+use crate::gui::{SplatRoot, icons, kit};
+use crate::screen::{
+    self, Cell, Committed, GridId, GridKey, GridRename, Kind, Move, Occupied, OnGrid, OnScreen,
+    OnTile, Place, Reason, Rect, ShownGrid, Span, Tile, TileId, TileKey,
+};
+use gpui::{
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, Point, SharedString, Styled, Window, canvas, div, px,
+};
+use std::cell::Cell as Shared;
+use std::rc::Rc;
+
+/// `Arrange` cannot start in a stacked grid.
+pub(super) const STACKED: &str = "Make the window wider to arrange tiles.";
+
+/// The kinds `Add tile` offers: only the kinds this Splat has built.
+const ADDABLE: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Run];
+
+/// Where the grid lies in the window in the last frame, and its measures: a pointer's cell is
+/// worked out from it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Geometry {
+    origin: Point<Pixels>,
+    column: f32,
+    row_height: f32,
+    gap: f32,
+}
+
+impl Geometry {
+    pub(super) fn new(column: f32, row_height: f32, gap: f32) -> Self {
+        Self {
+            origin: Point::default(),
+            column,
+            row_height,
+            gap,
+        }
+    }
+
+    /// The cell under a window point.
+    fn cell(&self, at: Point<Pixels>) -> Cell {
+        screen::cell_at(
+            f32::from(at.x - self.origin.x),
+            f32::from(at.y - self.origin.y),
+            self.column,
+            self.row_height,
+            self.gap,
+        )
+    }
+
+    fn rect(&self, place: Place) -> Rect {
+        screen::place_rect(place, self.column, self.row_height, self.gap)
+    }
+}
+
+/// The rename dialog while it is open: the grid's hold with the DM's words, and why its last
+/// `Rename` was refused, while that is said.
+pub(crate) struct RenameOpen {
+    pub(crate) pending: GridRename,
+    refused: Option<Reason>,
+}
+
+/// The page's Arrange state that is GPUI's: the grid's geometry as last laid out, the cells its
+/// tiles take (made once for each read and grid), and a tile to bring into view. The rename
+/// dialog is the mode's (`super::Form`).
+#[derive(Default)]
+pub(crate) struct State {
+    pub(crate) geometry: Rc<Shared<Geometry>>,
+    occupied: Option<(Revision, GridId, Rc<Occupied>)>,
+    /// The rename field takes the keyboard with its words selected, in the frame it opens.
+    pub(crate) rename_focus: bool,
+    pub(crate) reveal: Option<TileId>,
+}
+
+/// The cells the shown grid's tiles take: made again only when the file was read again or
+/// another grid shows.
+pub(super) fn occupied(root: &mut SplatRoot, shown: &ShownGrid) -> Rc<Occupied> {
+    let revision = root.app.screen.revision();
+    let state = &mut root.pages.screen.arrange;
+    match &state.occupied {
+        Some((seen, grid, occupied)) if *seen == revision && *grid == shown.grid.id => {
+            occupied.clone()
+        }
+        _ => {
+            let occupied = Rc::new(Occupied::of(&shown.grid));
+            state.occupied = Some((revision, shown.grid.id.clone(), occupied.clone()));
+            occupied
+        }
+    }
+}
+
+/// Whether a control painted for grid `grid` may act at this event: Arrange mode is on and
+/// `grid` is the grid shown now (`super::ground`, then `PageMode::at`). A control carries its
+/// key from the frame that painted it; when a key showed another grid before the next frame,
+/// the act is refused and writes nothing.
+pub(super) fn acts_on(root: &mut SplatRoot, window: &Window, grid: &GridId) -> bool {
+    let ground = super::ground(root, window);
+    let shown = ground.as_ref().is_some_and(|ground| ground.grid == *grid);
+    let mode = root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+    shown && mode.arranging()
+}
+
+/// An act on one tile, held and committed in this one event, while Arrange mode is on and its
+/// grid is the one shown (`acts_on`).
+fn on_tile(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    act: OnTile,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if acts_on(root, window, key.grid())
+        && let Some(held) = root.app.screen.hold(key.clone())
+    {
+        let _ = root.app.screen.commit(held, act);
+    }
+    cx.notify();
+}
+
+/// A move of the mode at this event (`super::mode`); the act a release gives goes to the one
+/// commit.
+pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Context<SplatRoot>) {
+    let ground = super::ground(root, window);
+    // `Arrange` starts only on a grid that is not stacked at this event, whatever the control
+    // painted.
+    let to = match to {
+        Move::Arrange { .. } => Move::Arrange {
+            stacked: ground.as_ref().is_none_or(|ground| ground.stacked),
+        },
+        other => other,
+    };
+    let app = &root.app;
+    let released = root
+        .pages
+        .screen
+        .mode
+        .at(ground.as_ref(), &app.screen)
+        .go(to, &app.screen);
+    if let Some(release) = released {
+        let _ = root.app.screen.commit(release.held, release.act);
+    }
+    cx.notify();
+}
+
+/// The band's right end in Play: `Arrange`, blocked while the grid is stacked.
+pub(super) fn arrange_button(stacked: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+    kit::Button::quiet("screen-arrange", "Arrange")
+        .density(Density::Read)
+        .blocked(stacked.then_some(STACKED))
+        .on_click(cx.listener(move |root, _, window, cx| {
+            go(root, Move::Arrange { stacked }, window, cx);
+        }))
+        .into_any_element()
+}
+
+/// The band in Arrange: its left end (the grids) and its right end (add, row height, done).
+pub(super) fn band(
+    root: &mut SplatRoot,
+    shown: &ShownGrid,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, AnyElement) {
+    let ids: Vec<GridId> = shown.grids.iter().map(|(id, _)| id.clone()).collect();
+    let campaign = shown.campaign;
+    // Each tab by its grid's id: two grids of one name are two tabs.
+    let tabs = kit::Segmented::keyed(
+        "screen-grid-tabs",
+        shown
+            .grids
+            .iter()
+            .map(|(id, name)| (id.0.clone(), name.clone())),
+        shown.at,
+    )
+    .small()
+    .on_select(cx.listener(move |root, at: &usize, _, cx| {
+        if let Some(id) = ids.get(*at) {
+            super::show_grid(root, campaign, id);
+        }
+        cx.notify();
+    }));
+    let whole = shown.screen_key();
+    let add_grid = kit::Button::quiet("screen-add-grid", "Add grid")
+        .icon(icons::ADD)
+        .density(Density::Read)
+        .on_click(cx.listener(move |root, _, window, cx| {
+            let id = GridId(crate::hermetic::new_uuid().to_string());
+            if super::mode(root, window).arranging()
+                && let Some(held) = root.app.screen.hold(whole.clone())
+                && root
+                    .app
+                    .screen
+                    .commit(held, OnScreen::AddGrid(id.clone()))
+                    .is_ok()
+            {
+                super::show_grid(root, campaign, &id);
+            }
+            cx.notify();
+        }));
+    let grid = shown.grid_key();
+    let name = shown.grid.name.clone();
+    let last = shown.grids.len() == 1;
+    let rename_grid = grid.clone();
+    let more = kit::MenuButton::new(
+        "screen-grid-more",
+        kit::Button::quiet("screen-grid-more-button", "")
+            .icon(icons::EXPAND)
+            .density(Density::Read)
+            .name(format!("More for grid “{name}”"))
+            .hint(format!("More for grid “{name}”")),
+    )
+    .item(
+        kit::MenuItem::new("Rename").on_click(cx.listener(move |root, _, window, cx| {
+            open_rename(root, rename_grid.clone(), window);
+            cx.notify();
+        })),
+    )
+    .item({
+        let grid = grid.clone();
+        kit::MenuItem::new("Remove grid")
+            .destructive()
+            .blocked(last.then_some("A DM screen has at least one grid."))
+            .on_click(cx.listener(move |root, _, window, cx| {
+                if acts_on(root, window, grid.grid())
+                    && let Some(held) = root.app.screen.hold(grid.clone())
+                {
+                    let _ = root.app.screen.commit(held, OnGrid::Remove);
+                }
+                cx.notify();
+            }))
+    });
+    let left = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(S)
+        .min_w_0()
+        .child(tabs)
+        .child(add_grid)
+        .child(more)
+        .into_any_element();
+    let mut add_tile = kit::MenuButton::new(
+        "screen-add-tile",
+        kit::Button::secondary("screen-add-tile-button", "Add tile")
+            .icon(icons::ADD)
+            .density(Density::Read),
+    )
+    .match_width();
+    for make in ADDABLE {
+        let title = make().title();
+        let grid = grid.clone();
+        add_tile = add_tile.item(kit::MenuItem::new(title).on_click(cx.listener(
+            move |root, _, window, cx| {
+                add(root, &grid, make(), window, cx);
+            },
+        )));
+    }
+    let height = screen::settings(&root.app.screen_kept).row_height;
+    let row_height = kit::Stepper::new(
+        "screen-row-height",
+        "Row height",
+        i64::from(height.get()),
+        i64::from(screen::RowHeight::LEAST)..=i64::from(screen::RowHeight::MOST),
+    )
+    .well(kit::stepper::well_for(window, 3))
+    // − and + move by the row height's step; a typed height is taken whole, fitted to the step.
+    .step(i64::from(screen::RowHeight::STEP))
+    .on_enter_or_leave()
+    .on_change(cx.listener(move |root, value: &i64, _, cx| {
+        root.app
+            .screen_kept
+            .keep_row_height(screen::RowHeight::new(*value));
+        cx.notify();
+    }));
+    let done = kit::Button::primary("screen-arrange-done", "Done")
+        .key("Enter")
+        .density(Density::Read)
+        .on_click(cx.listener(|root, _, window, cx| go(root, Move::Done, window, cx)));
+    let right = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(S)
+        .flex_none()
+        .child(add_tile)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(XS)
+                .child(kit::text(Type::Small, colors().muted, "Row height"))
+                .child(row_height),
+        )
+        .child(done)
+        .into_any_element();
+    (left, right)
+}
+
+/// `Add tile`: a tile of `kind` at the grid's first free place, held and committed at once; it
+/// comes into view, and its settings open when its kind has any.
+fn add(
+    root: &mut SplatRoot,
+    grid: &GridKey,
+    kind: Kind,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if !acts_on(root, window, grid.grid()) {
+        return;
+    }
+    let Some(held) = root.app.screen.hold(grid.clone()) else {
+        return;
+    };
+    let id = TileId(crate::hermetic::new_uuid().to_string());
+    let tile = Tile::new(id.clone(), held.was().first_free(kind.spec().default), kind);
+    let title = tile.kind.title();
+    let written = root.app.screen.commit(held, OnGrid::AddTile(tile));
+    if matches!(written, Ok(Committed::Written)) {
+        root.pages.screen.arrange.reveal = Some(id.clone());
+        if let Some(crate::screen::View::Grid(shown)) = super::view(root)
+            && let Some(key) = shown.tile_key(&id)
+        {
+            settings::open(root, &key, title, window);
+        }
+    }
+    cx.notify();
+}
+
+/// The grid's layer in Arrange, under the tiles: one dot at each crossing of a column gap and a
+/// row gap, at the gap's centre, where a free cell meets it (so none lies under a tile). Only
+/// the rows in view are painted, each cell asked of the index made once (`occupied`).
+pub(super) fn free_cells(geometry: Geometry, occupied: Rc<Occupied>) -> AnyElement {
+    let color = colors().faint;
+    let dot = f32::from(theme::HAIRLINE_WIDTH) * 2.0;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let pitch = geometry.row_height + geometry.gap;
+            let height = f32::from(bounds.size.height);
+            let clip = window.content_mask().bounds;
+            let top = f32::from(clip.origin.y - bounds.origin.y).max(0.0);
+            let bottom = f32::from(clip.origin.y + clip.size.height - bounds.origin.y).min(height);
+            if bottom <= top || pitch <= 0.0 {
+                return;
+            }
+            let half = geometry.gap / 2.0;
+            // The row gap under row `row`, for each row whose gap is in view.
+            let first = (top / pitch).floor() as u32;
+            let last = (bottom / pitch).ceil() as u32;
+            for row in first..last {
+                let y = (row + 1) as f32 * pitch - half;
+                if y >= height {
+                    break;
+                }
+                // The column gap after column `col`: the 12th column has none.
+                for col in 0..screen::COLUMNS - 1 {
+                    let free = [
+                        (col, row),
+                        (col + 1, row),
+                        (col, row + 1),
+                        (col + 1, row + 1),
+                    ]
+                    .into_iter()
+                    .any(|(col, row)| occupied.is_free(Cell { col, row }));
+                    if !free {
+                        continue;
+                    }
+                    let x = (col + 1) as f32 * (geometry.column + geometry.gap) - half;
+                    window.paint_quad(gpui::fill(
+                        gpui::Bounds::new(
+                            bounds.origin + gpui::point(px(x - dot / 2.0), px(y - dot / 2.0)),
+                            gpui::size(px(dot), px(dot)),
+                        ),
+                        color,
+                    ));
+                }
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
+/// The frame of a box `rect` in Arrange: `XS` outside it, so the text inside keeps the tile's
+/// text edge in both modes (a tile's frame, the drag's outline).
+fn framed(rect: Rect) -> gpui::Div {
+    let out = f32::from(XS);
+    div()
+        .absolute()
+        .left(px(rect.x - out))
+        .top(px(rect.y - out))
+        .w(px(rect.width + out * 2.0))
+        .h(px(rect.height + out * 2.0))
+        .rounded(theme::RADIUS_CONTROL)
+}
+
+/// The outline of the drag in progress, at whole cells, drawn as a tile's frame is and holding
+/// the tile's title in `Label` at its text edge: the accent where the tile can go, the warning
+/// colour where another tile is, with `Taken by “Party”` (`Taken` for more than one tile) in
+/// plain warning-colour `Small` under the title (a move; a resize stops at a tile).
+pub(super) fn outline(
+    root: &SplatRoot,
+    shown: &ShownGrid,
+    geometry: Geometry,
+) -> Option<AnyElement> {
+    let drag = root.pages.screen.mode.last().drag()?;
+    let c = colors();
+    let to = drag.to();
+    let in_the_way: Vec<&Tile> = shown
+        .grid
+        .tiles()
+        .iter()
+        .filter(|tile| tile.id != *drag.key().tile() && tile.place.overlaps(to))
+        .collect();
+    let free = in_the_way.is_empty();
+    let color = if free { c.accent } else { c.result.warning };
+    let title = shown
+        .grid
+        .tile(drag.key().tile())
+        .map(|tile| tile.kind.title())
+        .unwrap_or_default();
+    let taken = match in_the_way.as_slice() {
+        [] => None,
+        [one] => Some(format!("Taken by “{}”", one.kind.title())),
+        _ => Some("Taken".to_owned()),
+    };
+    // The frame's line lies in its `XS`; the words start at the cells' edge, the tile's text edge.
+    let inset = XS - theme::FOCUS_WIDTH;
+    Some(
+        kit::target(
+            framed(geometry.rect(to))
+                // On the page's own ground, so the tile under it does not show through its words.
+                .bg(c.page)
+                .border(theme::FOCUS_WIDTH)
+                .border_color(color)
+                .p(inset)
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(Density::Read.row())
+                        .flex_none()
+                        .child(kit::text::one_line(Type::Label, c.text, title)),
+                )
+                .children(
+                    taken.map(|words| kit::text::one_line(Type::Small, c.result.warning, words)),
+                ),
+            if free {
+                "drag outline"
+            } else {
+                "drag outline taken"
+            },
+        )
+        .into_any_element(),
+    )
+}
+
+/// While Arrange mode is on, the window's pointer: during a drag the outline follows it over any
+/// tile, and a release ends the drag (the tile goes there, or back when the cells are taken). It
+/// listens for as long as the Arrange surface shows, not from a drag's first frame, so every
+/// press that starts a drag has its release, even one that comes before the next frame (a
+/// touchpad tap).
+pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    if !root.pages.screen.mode.last().arranging() {
+        return None;
+    }
+    let geometry = root.pages.screen.arrange.geometry.clone();
+    let entity = cx.entity().downgrade();
+    Some(
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let (moved, released) = (entity.clone(), entity.clone());
+                let geometry = geometry.clone();
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble {
+                        let cell = geometry.get().cell(event.position);
+                        let _ = moved.update(cx, |root, cx| {
+                            // The mode at this event (a press before the next frame has its
+                            // drag): with no drag the pointer's moves change and draw nothing.
+                            if super::mode(root, window).drag().is_some() {
+                                go(root, Move::Over { cell }, window, cx);
+                            }
+                        });
+                    }
+                });
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        let _ = released.update(cx, |root, cx| {
+                            go(root, Move::Release, window, cx);
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+        .into_any_element(),
+    )
+}
+
+/// A canvas that records where the grid lies, for the pointer's cells.
+pub(super) fn measure_grid(geometry: Geometry, root: &SplatRoot) -> AnyElement {
+    let kept = root.pages.screen.arrange.geometry.clone();
+    canvas(
+        move |bounds, _, _| {
+            kept.set(Geometry {
+                origin: bounds.origin,
+                ..geometry
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
+/// A press on tile `key` that starts a drag (`resize`: its corner handle): the tile is held as
+/// it is now, and the mode owns the hold until the release.
+fn grab(
+    key: &TileKey,
+    resize: bool,
+    root: &SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+    let geometry = root.pages.screen.arrange.geometry.clone();
+    let key = key.clone();
+    cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+        let cell = geometry.get().cell(event.position);
+        if let Some(held) = root.app.screen.hold(key.clone()) {
+            go(
+                root,
+                Move::Grab {
+                    held: Box::new(held),
+                    resize,
+                    cell,
+                },
+                window,
+                cx,
+            );
+        }
+        cx.stop_propagation();
+    })
+}
+
+/// A tile's body in Arrange: its stand-in, one muted `Small` line of its settings when they say
+/// more than its title (`Kind::summary`), which a press moves.
+pub(super) fn stand_in(
+    root: &SplatRoot,
+    key: &TileKey,
+    tile: &Tile,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let name = format!("{}-{}", key.grid().0, key.tile().0);
+    let body = div()
+        .id(ElementId::Name(format!("screen-move-{name}").into()))
+        .size_full()
+        .cursor_grab()
+        .children(
+            tile.kind
+                .summary()
+                .map(|line| kit::text(Type::Small, colors().muted, line)),
+        )
+        .on_mouse_down(MouseButton::Left, grab(key, false, root, cx));
+    kit::target(body, format!("move {}", tile.kind.title())).into_any_element()
+}
+
+/// A tile's parts in Arrange, over its box: the frame and the corner handle that starts a new
+/// span.
+pub(super) fn tile_layer(
+    root: &SplatRoot,
+    key: &TileKey,
+    tile: &Tile,
+    (width, height): (Pixels, Pixels),
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let c = colors();
+    let name = format!("{}-{}", key.grid().0, key.tile().0);
+    let title = tile.kind.title();
+    let frame = framed(Rect {
+        x: 0.0,
+        y: 0.0,
+        width: f32::from(width),
+        height: f32::from(height),
+    })
+    .border(theme::HAIRLINE_WIDTH)
+    .border_color(c.rule);
+    let grip = SharedString::from(format!("screen-grip-{name}"));
+    let handle = div()
+        .id(ElementId::Name(format!("screen-resize-{name}").into()))
+        .absolute()
+        .right_0()
+        .bottom_0()
+        .size(theme::MIN_TARGET)
+        .flex()
+        .items_end()
+        .justify_end()
+        .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
+        .occlude()
+        .group(grip.clone())
+        // The grip is drawn 12 px (`Small`), muted, brighter on hover; the target stays 24 px.
+        .child(
+            kit::icon(icons::DRAG, Type::Small, c.muted)
+                .group_hover(grip, |grip| grip.text_color(c.text)),
+        )
+        .on_mouse_down(MouseButton::Left, grab(key, true, root, cx));
+    vec![
+        frame.into_any_element(),
+        kit::target(handle, format!("resize {title}")).into_any_element(),
+    ]
+}
+
+/// A tile's title line actions in Arrange: `Settings` when its kind has any, and `Remove`.
+pub(super) fn tile_actions(
+    key: &TileKey,
+    tile: &Tile,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let name = format!("{}-{}", key.grid().0, key.tile().0);
+    let title = tile.kind.title();
+    let mut actions = Vec::new();
+    if super::tiles::Draft::of(&tile.kind).is_some() {
+        let (key, title) = (key.clone(), title.clone());
+        actions.push(
+            kit::IconButton::new(
+                ElementId::Name(format!("screen-settings-{name}").into()),
+                icons::SETTINGS,
+                format!("Settings of “{title}”"),
+            )
+            .on_click(cx.listener(move |root, _, window, cx| {
+                settings::open(root, &key, title.clone(), window);
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
+    let key = key.clone();
+    actions.push(
+        kit::IconButton::new(
+            ElementId::Name(format!("screen-remove-{name}").into()),
+            icons::CLOSE,
+            format!("Remove “{title}”"),
+        )
+        .on_click(cx.listener(move |root, _, window, cx| {
+            on_tile(root, &key, OnTile::Remove, window, cx);
+        }))
+        .into_any_element(),
+    );
+    actions
+}
+
+/// A key in Arrange. Enter is `Done`; Escape drops a drag, else is `Done`. With a tile holding
+/// the keyboard the arrows move it a cell, Shift with an arrow changes its span, and Delete
+/// removes it: each held and committed at once. A move or a span that is not free does nothing.
+pub(super) fn key(
+    root: &mut SplatRoot,
+    held: Option<(&TileKey, &Tile)>,
+    key: &str,
+    shift: bool,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    match (key, shift) {
+        ("enter", false) => {
+            go(root, Move::Done, window, cx);
+            return true;
+        }
+        ("escape", false) => {
+            go(root, Move::Escape, window, cx);
+            return true;
+        }
+        _ => {}
+    }
+    let Some((tile_key, tile)) = held else {
+        return false;
+    };
+    let place = tile.place;
+    let span = place.span();
+    let (col, row) = (place.col(), place.row());
+    let act = match (key, shift) {
+        ("delete", false) => Some(OnTile::Remove),
+        ("left", false) => col.checked_sub(1).map(|col| OnTile::Move { col, row }),
+        ("right", false) => Some(OnTile::Move { col: col + 1, row }),
+        ("up", false) => row.checked_sub(1).map(|row| OnTile::Move { col, row }),
+        ("down", false) => Some(OnTile::Move { col, row: row + 1 }),
+        ("left", true) => span
+            .cols
+            .checked_sub(1)
+            .map(|cols| OnTile::Resize(Span { cols, ..span })),
+        ("right", true) => Some(OnTile::Resize(Span {
+            cols: span.cols + 1,
+            ..span
+        })),
+        ("up", true) => span
+            .rows
+            .checked_sub(1)
+            .map(|rows| OnTile::Resize(Span { rows, ..span })),
+        ("down", true) => Some(OnTile::Resize(Span {
+            rows: span.rows + 1,
+            ..span
+        })),
+        _ => return false,
+    };
+    // A place that is not free, past the edge or under the least span is refused and changes
+    // nothing.
+    if let Some(act) = act {
+        on_tile(root, tile_key, act, window, cx);
+    }
+    true
+}
+
+/// Open `Rename` for the grid `grid` names, in Arrange mode: its hold, with its name as the
+/// words.
+fn open_rename(root: &mut SplatRoot, grid: GridKey, window: &Window) {
+    if !acts_on(root, window, grid.grid()) {
+        return;
+    }
+    if let Some(pending) = root
+        .app
+        .screen
+        .pending(grid, |grid| Some(grid.name.clone()))
+        && super::mode(root, window).open(Form::Rename(RenameOpen {
+            pending,
+            refused: None,
+        }))
+    {
+        root.pages.screen.arrange.rename_focus = true;
+    }
+}
+
+/// `Rename`: the words go to the one commit; the dialog closes when they were written (or
+/// changed nothing), and stays open with why when they were refused (a blank name, a grid that
+/// changed or went). With Arrange ended there is no dialog and nothing to write.
+fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    let ground = super::ground(root, window);
+    let mode = root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+    let Some(Form::Rename(open)) = mode.form_mut() else {
+        return;
+    };
+    let name = open.pending.draft().clone();
+    match root
+        .app
+        .screen
+        .commit_pending(&mut open.pending, OnGrid::Rename(name))
+    {
+        Ok(_) => {
+            mode.close();
+        }
+        Err(reason) => open.refused = Some(reason),
+    }
+    cx.notify();
+}
+
+/// Close the form open (`Cancel`, Escape, `Discard`), with no write.
+pub(super) fn close(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    super::mode(root, window).close();
+    cx.notify();
+}
+
+/// `Rename` of a grid: a small dialog with its name, while the mode holds it.
+pub(super) fn rename_dialog(
+    root: &mut SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let Some(Form::Rename(open)) = root.pages.screen.mode.last().form() else {
+        return None;
+    };
+    let words = open.pending.draft().clone();
+    let (refused, here) = (open.refused.clone(), open.pending.target_here());
+    let focus = std::mem::take(&mut root.pages.screen.arrange.rename_focus);
+    let entity = cx.entity().downgrade();
+    let on_enter = entity.clone();
+    let enter = move |window: &mut Window, cx: &mut gpui::App| {
+        let _ = on_enter.update(cx, |root, cx| save_rename(root, window, cx));
+    };
+    let mut dialog = kit::Dialog::new("screen-rename-grid", "Rename grid").child(kit::field(
+        "Name",
+        None,
+        None,
+        kit::TextField::new("screen-rename-name", words)
+            .name("Name")
+            .focus_selected(focus)
+            .on_change(cx.listener(|root, words: &str, window, cx| {
+                if let Some(Form::Rename(open)) = super::mode(root, window).form_mut() {
+                    *open.pending.draft_mut() = words.to_owned();
+                    open.refused = None;
+                }
+                cx.notify();
+            }))
+            .on_enter(enter),
+    ));
+    if let Some(reason) = &refused {
+        dialog = dialog.child(settings::refusal(reason, "grid"));
+    }
+    Some(
+        dialog
+            .action(
+                kit::Button::secondary("screen-rename-cancel", "Cancel")
+                    .on_click(cx.listener(|root, _, window, cx| close(root, window, cx))),
+            )
+            .action(
+                kit::Button::primary("screen-rename-save", "Rename")
+                    .blocked((!here).then_some("This grid is no longer in DM screen.json."))
+                    .on_click(cx.listener(|root, _, window, cx| save_rename(root, window, cx))),
+            )
+            .on_escape(move |window, cx| {
+                let _ = entity.update(cx, |root, cx| close(root, window, cx));
+            })
+            .into_any_element(),
+    )
+}

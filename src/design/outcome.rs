@@ -408,6 +408,8 @@ pub enum Verb {
     Remove,
     Rename,
     Replace,
+    /// A tile's new span on the DM screen: `Resized “Party”.`, `Undo resize “Party”`.
+    Resize,
     Restore,
     Roll,
     Separate,
@@ -439,6 +441,7 @@ impl Verb {
             Self::Remove => "remove",
             Self::Rename => "rename",
             Self::Replace => "replace",
+            Self::Resize => "resize",
             Self::Restore => "restore",
             Self::Roll => "roll",
             Self::Separate => "separate",
@@ -469,6 +472,7 @@ impl Verb {
             Self::Remove => "Removed",
             Self::Rename => "Renamed",
             Self::Replace => "Replaced",
+            Self::Resize => "Resized",
             Self::Restore => "Restored",
             Self::Roll => "Rolled",
             Self::Separate => "Separated",
@@ -502,6 +506,7 @@ impl Verb {
             | Self::Remove
             | Self::Rename
             | Self::Replace
+            | Self::Resize
             | Self::Restore
             | Self::Roll
             | Self::Separate

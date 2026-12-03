@@ -43,9 +43,6 @@ actions!(
 /// This area's GPUI-only state, kept in `root.pages.library`.
 #[derive(Default)]
 pub struct State {
-    /// The page's keyboard focus, so its keys (Ctrl+S, Escape on a form) reach it while nothing
-    /// else holds the keyboard.
-    pub(crate) focus: Option<FocusHandle>,
     /// The entry list's scroll, which a link's reveal moves.
     list_scroll: UniformListScrollHandle,
     /// The reader's scroll, which a typed jump to a heading moves.
@@ -72,7 +69,7 @@ pub struct State {
 }
 
 /// Once, when the root is built.
-pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
     cx.bind_keys([
         KeyBinding::new("alt-left", Back, Some("Library")),
         KeyBinding::new("alt-right", Forward, Some("Library")),
@@ -82,7 +79,6 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
         KeyBinding::new("enter", RowOpen, Some("Library")),
         KeyBinding::new("space", RowOpen, Some("Library")),
     ]);
-    root.pages.library.focus = Some(cx.focus_handle());
 }
 
 /// The entry the page shows in its reader, from the Library's state (`pages::end_heading_asks`):
@@ -145,10 +141,9 @@ pub(crate) fn render(
     }
     // The page takes the keyboard while nothing else holds it, so its keys reach it.
     let focus = root
-        .pages
-        .library
-        .focus
-        .get_or_insert_with(|| cx.focus_handle())
+        .page_focus
+        .of(crate::Page::Library)
+        .expect("the Library takes the keyboard")
         .clone();
     let unheld = window.focused(cx).is_none() || root.focus.is_focused(window);
     if unheld && !root.modal_open(cx) {
@@ -222,8 +217,10 @@ pub(crate) fn render(
 /// and nothing modal is open. Else the key goes on to the control that holds it.
 fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
     let library = &root.pages.library;
-    let held = |focus: &Option<FocusHandle>| focus.as_ref().is_some_and(|f| f.is_focused(window));
-    let ours = window.focused(cx).is_none() || held(&library.focus) || held(&library.row_focus);
+    let held = |focus: Option<&FocusHandle>| focus.is_some_and(|f| f.is_focused(window));
+    let ours = window.focused(cx).is_none()
+        || held(root.page_focus.of(crate::Page::Library))
+        || held(library.row_focus.as_ref());
     if ours && !root.modal_open(cx) {
         true
     } else {

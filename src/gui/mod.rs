@@ -29,6 +29,7 @@ pub mod icons;
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod kit;
+pub mod page_focus;
 pub mod pages;
 mod rail;
 #[cfg(test)]
@@ -73,7 +74,7 @@ pub const WINDOW_SIZE: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN_SIZE: (f32, f32) = (960.0, 640.0);
 
 /// How often the background poll looks for reported work between frames.
-const POLL_EVERY: Duration = Duration::from_millis(50);
+pub(crate) const POLL_EVERY: Duration = Duration::from_millis(50);
 
 /// Open the GPUI app's window and run until it closes.
 pub fn run() {
@@ -149,6 +150,9 @@ pub struct SplatRoot {
     pub pages: pages::States,
     /// The root's keyboard focus, so the global keys reach it with nothing else focused.
     pub focus: FocusHandle,
+    /// Where the keyboard is when no control has it: the root's handle and each page's own
+    /// (`page_focus`), in one value.
+    pub page_focus: page_focus::PageFocus,
     /// The rail's and the side panel's widths in this frame (`measure_shell`), for `page_width`.
     shell_widths: (gpui::Pixels, Option<gpui::Pixels>),
     /// What `remember` last wrote, so an unchanged frame writes nothing.
@@ -167,11 +171,13 @@ impl SplatRoot {
     /// this computer remembers, set up each page, and start the background poll.
     pub fn new(mut app: Splat, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = app.restore();
+        let focus = cx.focus_handle();
         let mut root = Self {
             app,
             ctx: StateContext::new(),
             pages: pages::States::default(),
-            focus: cx.focus_handle(),
+            page_focus: page_focus::PageFocus::new(focus.clone(), cx),
+            focus,
             remembered: None,
             shell_widths: (theme::RAIL_WIDTH, None),
             _poll: None,
@@ -594,7 +600,8 @@ impl SplatRoot {
         }
         let needs_campaign = matches!(
             self.app.page,
-            Page::Sessions
+            Page::Screen
+                | Page::Sessions
                 | Page::Timeline
                 | Page::Encounters
                 | Page::World
@@ -878,6 +885,8 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(pages::lookup::back))
             .on_action(cx.listener(pages::lookup::forward))
+            // The DM screen's keys, wherever the keyboard is while it is shown.
+            .on_key_down(cx.listener(pages::screen::key_down))
             .relative()
             .flex()
             .flex_row()

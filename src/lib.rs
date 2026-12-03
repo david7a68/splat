@@ -88,6 +88,7 @@ use splat_sessions_ui::processing;
 #[cfg(test)]
 use splat_sessions_ui::recording;
 use splat_sessions_ui::sessions;
+mod screen;
 mod settings;
 #[cfg(test)]
 use splat_content_ui::sheet_writer;
@@ -173,11 +174,15 @@ struct Splat {
     /// Where Close run goes: the page the run was opened from.
     run_origin: Page,
     /// What the party's carried state was last read for.
-    carry_key: Option<(Option<uuid::Uuid>, timeline::PartyState, bool, Page, bool)>,
+    carry_key: Option<(Option<uuid::Uuid>, design::memo::Revision, bool, Page, bool)>,
     /// New events and runs go to a session dated before today.
     old_session: bool,
     art: art::Loader,
     ui_store: ui_state::Store,
+    /// The active campaign's DM screen, as read from its file.
+    screen: screen::DmScreen,
+    /// What the UI state keeps for the DM screen: the row height and the grid shown.
+    screen_kept: screen::Kept,
 }
 
 impl Default for Splat {
@@ -215,6 +220,8 @@ impl Default for Splat {
             old_session: false,
             art: Default::default(),
             ui_store: ui_state::Store::user(),
+            screen: Default::default(),
+            screen_kept: Default::default(),
         }
     }
 }
@@ -240,6 +247,8 @@ pub(crate) fn no_run_name() -> String {
 /// One flat level. A run is a place, not a mode of a tab.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 enum Page {
+    /// The DM screen: tiles on a grid, for play (`screen`).
+    Screen,
     Run,
     #[default]
     Encounters,
@@ -274,6 +283,7 @@ const CAMPAIGN_DRAFT: &str = "Campaign draft";
 impl Page {
     fn name(self) -> &'static str {
         match self {
+            Self::Screen => "DM screen",
             Self::Run => "Run",
             Self::Encounters => "Encounters",
             Self::Sessions => "Session",
@@ -291,6 +301,7 @@ impl Page {
             return Some(Self::Sessions);
         }
         [
+            Self::Screen,
             Self::Encounters,
             Self::Sessions,
             Self::Timeline,
@@ -331,6 +342,7 @@ impl Splat {
         self.sessions.restored_session = saved.playing;
         self.sessions.party_bar = saved.party_bar;
         self.sessions.list_hidden = saved.session_list_hidden;
+        self.screen_kept = saved.dm_screen.clone();
         let active = self.campaigns.active_campaign();
         self.page =
             saved
@@ -362,6 +374,7 @@ impl Splat {
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
             session_list_hidden: self.sessions.list_hidden,
+            dm_screen: self.screen_kept.clone(),
             // With a run open, the page it began on: Close run goes back there after a restart.
             page: Some(
                 if self.page == Page::Run {
@@ -430,15 +443,15 @@ impl Splat {
     /// fight's file. It is read again when any of those could have changed.
     fn update_carry(&mut self) {
         let session = self.sessions.current();
-        let state = timeline::party_state(&self.timeline.events, session);
         let active = self.campaigns.active_campaign();
         let directory = active
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
-        // The folder comes with a background read, so a restart gets here before it does.
+        // The folder comes with a background read, so a restart gets here before it does. The
+        // key holds the Timeline's revision, so an unchanged frame walks no event.
         let key = (
             session,
-            state.clone(),
+            self.timeline.revision(),
             self.run_fact.is_some(),
             self.page,
             directory.is_some(),
@@ -447,6 +460,7 @@ impl Splat {
             return;
         }
         self.carry_key = Some(key);
+        let state = timeline::party_state(&self.timeline.events, session);
         let carry = active
             .filter(|_| state.rested || !state.fights.is_empty())
             .map(|campaign| {
@@ -474,7 +488,10 @@ impl Splat {
                 }
                 carry
             });
-        self.party.tonight.clone_from(&carry);
+        self.party.tonight.revise(|tonight| {
+            tonight.clone_from(&carry);
+            design::memo::Changed::Yes
+        });
         if let Some(run) = self.encounters.run_mut()
             && let Some(carry) = &carry
         {
@@ -1498,9 +1515,16 @@ impl Splat {
             self.lookup.refresh();
             self.lookup.files_changed = true;
         }
-        if ctx.take(requests::WINDOW_ACTIVATED).is_some() {
+        let activated = ctx.take(requests::WINDOW_ACTIVATED).is_some();
+        if activated {
             self.lookup.check_files();
         }
+        let root = self
+            .campaigns
+            .active_campaign()
+            .map(|campaign| campaign.path);
+        self.screen
+            .follow(root.as_deref(), self.page == Page::Screen, activated, ctx);
         self.lookup.poll(ctx, &self.campaigns);
         if std::mem::take(&mut self.lookup.files_changed) {
             let roots: Vec<_> = self

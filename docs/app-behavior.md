@@ -6,8 +6,11 @@ This reference describes how Splat behaves across pages. The
 
 ## Navigation and narrow windows
 
-- The campaign switcher stays above the sidebar pages. The Run slot shows the
-  open run or the unfinished runs. Each page keeps its state when you leave it.
+- The campaign switcher stays above the sidebar pages. **DM screen** comes
+  first: while a session is played it shows the party and the open fight as
+  tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
+  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid.
+  The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run.
 - **Lookup** (Ctrl+K) opens beside any page. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.

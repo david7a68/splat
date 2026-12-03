@@ -66,6 +66,9 @@ pub struct UiState {
     /// The DM hid the session list on the Session page.
     #[serde(default)]
     pub session_list_hidden: bool,
+    /// The DM screen's row height on this computer and the grid shown in each campaign.
+    #[serde(default)]
+    pub dm_screen: crate::screen::Kept,
 }
 
 #[derive(Default)]
@@ -162,6 +165,14 @@ mod tests {
             touchpad_speed: crate::touchpad::TouchpadSpeed::Twelve,
             party_bar: Some(false),
             session_list_hidden: true,
+            dm_screen: {
+                let mut kept = crate::screen::Kept::showing(
+                    Uuid::from_u128(7),
+                    &crate::screen::GridId("notes".to_owned()),
+                );
+                kept.keep_row_height(crate::screen::RowHeight::new(96));
+                kept
+            },
         };
         store.save(&state);
         assert_eq!(Store::at(path.clone()).load(), state);

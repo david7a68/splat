@@ -443,6 +443,9 @@ pub struct Reader {
     /// The characters that the running read replaces edits for.
     forcing: BTreeSet<String>,
     pub selected: Option<String>,
+    /// Advances at each change of the members or their sheets (`Reader::glances_changed`), so
+    /// what is worked out from them (the DM screen's party tile) is kept until they change.
+    pub revision: crate::design::memo::Revised<u64>,
     pub loaded: bool,
     pub online_ids: std::collections::BTreeSet<String>,
     stream: Option<crate::party_stream::Stream>,
@@ -833,6 +836,7 @@ impl Reader {
         while let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(Event::Cache(result)) => {
+                    self.glances_changed();
                     self.cache_loaded = true;
                     self.refresh_requested = true;
                     self.next = None;
@@ -849,6 +853,7 @@ impl Reader {
                     }
                 }
                 Ok(Event::Roster(Ok(members))) => {
+                    self.glances_changed();
                     self.sheets
                         .retain(|id, _| members.iter().any(|m| &m.id == id));
                     self.errors
@@ -886,6 +891,7 @@ impl Reader {
                 }
                 Ok(Event::Sheet(id, result)) => match *result {
                     Ok(record) => {
+                        self.glances_changed();
                         self.errors.remove(&id);
                         self.online_ids.insert(id.clone());
                         if let Some(m) = self.members.iter_mut().find(|m| m.id == id) {
@@ -906,7 +912,13 @@ impl Reader {
                     }
                 },
                 Ok(Event::CampaignCopy(id, result)) => self.campaign_copy_saved(id, result),
-                Ok(Event::Stored(what, result)) => self.stored(what, result),
+                Ok(Event::Stored(what, result)) => {
+                    // A portrait saved now shows in what is worked out from the sheets.
+                    if matches!(what, Stored::Portrait(_)) && result.is_ok() {
+                        self.glances_changed();
+                    }
+                    self.stored(what, result)
+                }
                 Ok(Event::Writer(turn)) => self.note_turn(turn),
                 Ok(Event::CacheSavesLater) => {
                     self.cache_saves_at =
@@ -923,6 +935,14 @@ impl Reader {
             }
         }
     }
+    /// The members or a sheet changed: what is worked out from them is old.
+    pub fn glances_changed(&mut self) {
+        self.revision.revise(|changes| {
+            *changes += 1;
+            crate::design::memo::Changed::Yes
+        });
+    }
+
     pub fn stored(&mut self, what: Stored, result: Result<(), String>) {
         match result {
             Ok(()) => {
