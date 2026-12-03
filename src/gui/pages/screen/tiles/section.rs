@@ -126,8 +126,16 @@ pub(crate) struct Kept {
     /// another heading reads none, so no caret is carried from one note into another.
     editor: Option<Stamped<(NoteDraft, String), kit::NoteHandle>>,
     /// A note with no draft (a plain note, a package's entry): the section's bytes in the
-    /// index's words, by the note, the index's load and the heading; read once per load.
-    read: Option<Stamped<(Uuid, u64, String), Option<std::ops::Range<usize>>>>,
+    /// index's words (none when it has no such heading); read once per load of the index.
+    read: Option<Stamped<ReadOf, Option<std::ops::Range<usize>>>>,
+}
+
+/// What a read note's window was made from: the note, the index's load and the heading.
+#[derive(PartialEq)]
+struct ReadOf {
+    id: Uuid,
+    generation: u64,
+    heading: String,
 }
 
 /// Tile `key`'s editor of its section's note as it is now, if it has one (tests).
@@ -495,7 +503,11 @@ fn read_only(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let of = (id, generation, section.heading.clone());
+    let of = ReadOf {
+        id,
+        generation,
+        heading: section.heading.clone(),
+    };
     let state = root.pages.screen.tile(&room.key, cx);
     let kept = &mut state.kind.section;
     let found = match kept.read.as_ref().and_then(|read| read.get(&of)) {
