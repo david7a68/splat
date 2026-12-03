@@ -3921,11 +3921,19 @@ Each kind has a least span, below which a resize stops, and a default span for a
 
 - It lists the session plan's fights and groups that are still to come, in the plan's order, as two-line
   rows: the name, then the plan row's second line.
-- A fight's row has `Start fight`, or `Continue fight` for the fight that is last in the order of play.
-  Both open the Run page, as the plan's own actions do. A group's row has `Add to fight` while a run is
+- A fight's row has `Start fight`, `Resume` for its paused run, or `Open the fight` while its run is open;
+  the fight played last that may still go on has a row of its own with `Continue fight`. Each is the plan's
+  own action and opens the Run page. While the plan cannot start a fight, these words are faint and hover
+  gives the plan's reason; `Open the fight` stays. A group's row has `Add to fight` while a run is
   open: it adds the group to the run, stays here, and leaves `Added “Wolf pack” to the fight.` with `Undo`
   in the tile's footer.
 - Up and Down move between rows, and Enter is the row's action. The name is a link to the encounter.
+  The row with the keyboard is its plan line's, not a place in the list: when a change from outside
+  adds or removes lines before it, the keyboard stays on its line; when its line goes, the keyboard goes
+  back to the tile.
+- A plan line that names two files (two encounters or groups of one name, or two files with one id, as a
+  sync conflict leaves them) shows the name without a link and `2 files match:` with their paths, and
+  has no action.
 - With nothing to come: `Nothing left in the plan`.
 
 ### Run tile
