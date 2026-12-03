@@ -3,8 +3,8 @@
 //! the page is shown, so a change from outside (a sync, an editor) is read when it lands. Only
 //! the file of that exact name is read; a sync conflict's copy under another name is not.
 //!
-//! The one write is `DmScreen::put` (`screen::write`): it replaces the file only while it holds
-//! the bytes Splat read (`DmScreen::bytes`).
+//! Every write goes through one commit (`screen::hold`), which replaces the file only while it
+//! holds the bytes Splat read (`DmScreen::bytes`).
 use super::{Grid, file};
 use crate::state_context::StateContext;
 use std::path::{Path, PathBuf};
@@ -303,18 +303,6 @@ impl DmScreen {
         self.bytes = Some(bytes);
         // What Splat took is what the file holds now: the next look is a second away.
         self.follow.read_now();
-        // An answer whose tile is gone shows in the page's footer.
-        if let Some(answer) = &mut self.answer
-            && let super::Footer::Tile { grid, tile } = &answer.footer
-            && !self.read.as_ref().is_ok_and(|screen| {
-                screen
-                    .grids()
-                    .iter()
-                    .any(|g| g.id == *grid && g.tile(tile).is_some())
-            })
-        {
-            answer.footer = super::Footer::Page;
-        }
         self.changed();
     }
 

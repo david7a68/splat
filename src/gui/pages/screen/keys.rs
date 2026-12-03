@@ -65,7 +65,7 @@ pub(crate) fn notes_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if root.app.page != crate::Page::Screen || !root.app.screen_mode.tiles_act() {
+    if root.app.page != crate::Page::Screen || root.app.screen_mode.arranging() {
         return false;
     }
     let Some(View::Grid(shown)) = super::view(root) else {
@@ -150,8 +150,10 @@ fn show_grid(root: &mut SplatRoot, shown: &ShownGrid, at: usize) -> bool {
     true
 }
 
-/// A key in Arrange mode, with the tile that holds the keyboard (`arrange::key`). Enter is
-/// `Done` only while no control of a tile has the keyboard (a focused `Remove` takes its own).
+/// A key in Arrange mode, with the tile that holds the keyboard (`arrange::key`). A tile's
+/// content is not built in Arrange, so the only controls in a tile are its `Settings` and
+/// `Remove`. Enter is `Done` only while the keyboard is on a tile itself or on no control: a
+/// control's Enter is its own (a tile's `Remove`, the band's row height).
 fn arrange_key(
     root: &mut SplatRoot,
     shown: &ShownGrid,
@@ -169,11 +171,14 @@ fn arrange_key(
             .tile_if(&order[at])
             .is_some_and(|state| state.focus.is_focused(window))
     });
-    if key == "enter" && held.is_some() && !own {
+    let on_no_control = window
+        .focused(cx)
+        .is_none_or(|focused| root.page_focus.holds_no_control(&focused));
+    if key == "enter" && !own && !on_no_control {
         return false;
     }
-    let tile = held.map(|at| tiles[at].1);
-    super::arrange::key(root, shown, tile, key, shift, cx)
+    let tile = held.map(|at| (&tiles[at].0, tiles[at].1));
+    super::arrange::key(root, tile, key, shift, cx)
 }
 
 /// A plain key for the tile that holds the keyboard: Up and Down in its rows, else its kind's.

@@ -103,20 +103,16 @@ impl Section {
     }
 
     /// The one muted line that stands for the tile where its view is not built (Arrange mode):
-    /// `Section · this session’s “NPCs”`, or `Section · “Forced trips” in Gate Mechanics`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Arrange mode's stand-in for a tile shows it next")
-    )]
+    /// `This session · NPCs`, or `Gate Mechanics · Forced trips`: the note, then the heading.
     pub fn summary(&self) -> String {
         let heading = self.heading.trim();
         match &self.target {
-            Target::ThisSession => format!("Section · this session’s “{heading}”"),
+            Target::ThisSession => format!("This session · {heading}"),
             Target::Note(path) => {
                 let note = std::path::Path::new(path)
                     .file_stem()
                     .map_or_else(|| path.clone(), |stem| stem.to_string_lossy().into_owned());
-                format!("Section · “{heading}” in {note}")
+                format!("{note} · {heading}")
             }
         }
     }
@@ -185,6 +181,17 @@ impl Kind {
                 .filter(|title| !title.trim().is_empty())
                 .unwrap_or_else(|| self.spec().title.to_owned()),
             _ => self.spec().title.to_owned(),
+        }
+    }
+
+    /// What the tile shows in Arrange mode in place of its content: its kind and its settings,
+    /// in one line (`Party`; a kind with settings adds them after ` · `, as `Entries · 3 pins`).
+    /// Plain words from the tile's data: the kind's own view is not built in Arrange.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Party | Self::Run => self.spec().title.to_owned(),
+            Self::Section(section) => section.summary(),
+            Self::Unknown(_) => format!("{} · needs a newer Splat", self.title()),
         }
     }
 
