@@ -16,7 +16,10 @@
 //! - **Rows.** A tile's list is made only by [`rows`]: its rows are built only while in view,
 //!   and the chosen row is the row with the keyboard (Up and Down move the keyboard and bring
 //!   the row into view; Enter and a press are the row's own), so no index can point at another
-//!   row than the one that acts.
+//!   row than the one that acts. A row a kind builds by hand is a review fault.
+//! - **Arrange.** The contract draws the tile: its title line with `Settings` and `Remove`, and a
+//!   stand-in of one line from the kind's data (`Kind::summary`). The kind's view is not built,
+//!   so nothing of it can act while the tile can move.
 use super::tiles;
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -25,12 +28,6 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px,
 };
-
-/// The height of a tile's header: its title line, its rule and the gap under them. In Arrange
-/// mode the cover that starts a move lies under it.
-pub(super) fn header_height() -> Pixels {
-    Density::Read.row() + theme::UNDERLINE_WIDTH + S
-}
 
 /// What a kind gives its tile.
 pub(super) struct View {
@@ -48,7 +45,7 @@ impl View {
     }
 }
 
-/// The press of a tile footer's line: the DM screen file's own Undo (`DmScreen::edit_tile`), or
+/// The press of a tile footer's line: the DM screen file's own Undo (a tile's own act), or
 /// the Undo or a choice of a line the kind's data owner issued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(
@@ -171,12 +168,24 @@ pub(super) fn render(
         height: px(rect.height),
         actions: (width - title_width - S).max(px(0.0)),
     };
+    // In Arrange the kind's view is not built: the contract draws a stand-in, so nothing of the
+    // kind can take a press, a key or the keyboard.
     let arranging = root.app.screen_mode.arranging();
-    let mut view = tiles::view(root, tile, &room, window, cx);
-    // In Arrange mode no tile acts: its own actions give way to Settings and Remove.
-    if arranging {
-        view.actions = super::arrange::tile_actions(key, tile, cx);
-    }
+    let (actions, arranged) = if arranging {
+        (
+            super::arrange::tile_actions(key, tile, cx),
+            Some(super::arrange::stand_in(root, key, tile, cx)),
+        )
+    } else {
+        (Vec::new(), None)
+    };
+    let view = match arranged {
+        Some(stand_in) => View {
+            actions,
+            body: Body::Content(stand_in),
+        },
+        None => tiles::view(root, tile, &room, window, cx),
+    };
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
     let part = |part: &str| ElementId::Name(format!("{name}-{part}").into());
     let title_line = div()
@@ -233,23 +242,14 @@ pub(super) fn render(
         .child(rule)
         .child(kit::gap(S));
     let mut pane = kit::Pane::new(part("pane")).flush().header(header);
-    // In Arrange mode the content is drawn at the disabled opacity, and takes no press (the
-    // move cover lies over it) and no key (its rows are inert).
-    let dim = |element: AnyElement| {
-        div()
-            .size_full()
-            .when(arranging, |content| {
-                content.opacity(kit::button::DISABLED_OPACITY)
-            })
-            .child(element)
-            .into_any_element()
-    };
     pane = match view.body {
         // Rows scroll by themselves, building only those in view.
-        Body::Rows(rows) => pane.fixed().child(dim(rows.0)),
-        other => pane.scroll(&scroll).child(dim(body(other))),
+        Body::Rows(rows) => pane.fixed().child(rows.0),
+        other => pane.scroll(&scroll).child(body(other)),
     };
-    if let Some(lines) = footer(root, key, tile, &format!("{name}-footer"), cx) {
+    // A tile's footer shows while its content does (in Play); in Arrange its lines show in the
+    // page's footer (`DmScreen::footer`).
+    if !arranging && let Some(lines) = footer(root, key, tile, &format!("{name}-footer"), cx) {
         pane = pane.footer(lines);
     }
     let layer = if arranging {
@@ -264,6 +264,9 @@ pub(super) fn render(
         .track_focus(&focus)
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
+        // In Arrange the frame lies on the tile's edge, inside the grid's clip, and the stand-in
+        // keeps `XS` from it.
+        .when(arranging, |tile| tile.p(XS))
         .child(pane)
         .children(layer);
     kit::target(tile_box, format!("tile {title}")).into_any_element()
@@ -311,8 +314,9 @@ pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Context<SplatRo
 
 /// The tile's `count` rows of one `height`, each made from what `row` gives only while it is in
 /// view. The chosen row is the row with the keyboard ([`step_rows`]); each row is a Tab stop
-/// whose press and Enter run its act. In Arrange mode the rows take no press and no keyboard.
-/// The rows' focus handles stay in the tile's state from frame to frame.
+/// whose press and Enter run its act. The rows' focus handles stay in the tile's state from frame
+/// to frame. This is the only row helper of a tile: a row a kind builds by hand (its own focus,
+/// its own chosen look, its own press) is a review fault.
 pub(super) fn rows(
     root: &mut SplatRoot,
     key: &TileKey,
@@ -335,7 +339,6 @@ pub(super) fn rows(
             &scroll,
             count,
             cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
-                let inert = !root.app.screen_mode.tiles_act();
                 range
                     .filter_map(|at| {
                         let focus = root.pages.screen.tile_if(&key)?.row_focus.get(at)?.clone();
@@ -356,8 +359,7 @@ pub(super) fn rows(
                                 given.name,
                             )
                             .focus_handle(&focus)
-                            .inert(inert)
-                            .selected(!inert && focus.is_focused(window))
+                            .selected(focus.is_focused(window))
                             .height(height)
                             .on_click(cx.listener(move |root, _, _, cx| act(root, cx)))
                             .child(content)
@@ -405,8 +407,7 @@ pub(super) fn step_rows(
 
 use kit::WithTooltip as _;
 
-/// The tile's footer: the DM screen file's own result of this tile's change, with its Undo
-/// (`DmScreen::edit_tile`), and the lines the kind's data owner issued (`tiles::footer`), in the
+/// The tile's footer: the DM screen file's own result of this tile's act, with its Undo, and the lines the kind's data owner issued (`tiles::footer`), in the
 /// one order. Presses come back to their owners: the file's Undo to the DM screen, the others to
 /// the kind (`tiles::press`), each by ticket.
 fn footer(
@@ -425,9 +426,13 @@ fn footer(
         grid: key.grid().clone(),
         tile: key.tile().clone(),
     };
-    root.app
-        .screen
-        .footer(&frame, &mut lines.messages, &own, TileAct::Screen);
+    root.app.screen.footer(
+        &frame,
+        &mut lines.messages,
+        &own,
+        |_, _| true,
+        TileAct::Screen,
+    );
     tiles::footer(root, key, tile, &frame, &mut lines);
     let plain = lines.messages.into_plain();
     if plain.is_empty() {

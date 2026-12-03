@@ -597,6 +597,17 @@ fn a_lenient_load_keeps_tiles_apart_and_inside() {
     );
     assert!(fight.top() >= party.bottom(), "the fight moved down");
     shell.capture("screen-lenient__01-inside__1920x1080");
+    // A tile on the last row a place may start on: Arrange draws the cells under it too.
+    write_screen(
+        &mut shell,
+        r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+          { "id": "deep", "col": 0, "row": 9999, "cols": 2, "rows": 2, "kind": "run" }
+        ] } ] }"#,
+    );
+    shell.click("Arrange");
+    assert!(arranging(&mut shell), "Arrange opens on a tile at row 9999");
+    shell.capture("screen-lenient__02-arrange-deep__1920x1080");
 }
 
 /// The DM screen's model as read now, by the tile's id in the grid shown.
@@ -631,11 +642,21 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         playing(&mut shell);
         shell.click("Arrange");
         assert!(arranging(&mut shell), "Arrange turns Arrange mode on");
+        // Each tile shows its stand-in: the kind's view is not built.
+        assert!(
+            shell.bounds("party row 0 stat 0").is_none(),
+            "no row of the party tile is built in Arrange"
+        );
+        let words = painted(&mut shell);
+        assert!(
+            !words.contains("Round ") && !words.contains("Next: "),
+            "nor the fight's lines: {words}"
+        );
         shell.capture(&format!("screen-arrange__01-idle__{suffix}"));
         let from = place_of(&mut shell, "fight").expect("the fight");
         let fight = shell.bounds("move Fight").expect("the fight's cover");
         let party = shell.bounds("move Party").expect("the party's cover");
-        let column = fight.size.width / 3.0;
+        let column = tile(&mut shell, "Fight").size.width / 3.0;
         // Over free cells: the outline in the accent.
         shell.mouse(Down, fight.center(), none);
         let free = gpui::point(fight.center().x + column * 4.0, fight.center().y);
@@ -699,6 +720,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
                 &frame,
                 &mut messages,
                 &crate::screen::Footer::Page,
+                |_, _| false,
                 crate::screen::FooterAct::Undo,
             );
             let ticket = messages
@@ -783,11 +805,14 @@ fn arrange_mode_by_the_keys() {
     let outside = fs::read_to_string(&path).unwrap().replace("Table", "Night");
     shell.update(|root, _, cx| {
         fs::write(&path, &outside).unwrap();
-        let grid = crate::screen::GridId("table".into());
-        let _ = root.app.screen.arrange(crate::screen::Arrange::RenameGrid {
-            grid,
-            name: "Dawn".into(),
-        });
+        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+            panic!("a grid");
+        };
+        let held = root.app.screen.hold(shown.grid_key()).expect("the grid");
+        let _ = root
+            .app
+            .screen
+            .commit(held, crate::screen::OnGrid::Rename("Dawn".into()));
         cx.notify();
     });
     assert_eq!(
@@ -805,9 +830,18 @@ fn arrange_mode_by_the_keys() {
     // answer to the act is still in the page's result area.
     shell.update(|root, _, cx| {
         fs::write(&path, "{ broken").unwrap();
-        let _ = root.app.screen.arrange(crate::screen::Arrange::AddGrid {
-            id: crate::screen::GridId("later".into()),
-        });
+        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+            panic!("a grid");
+        };
+        let held = root
+            .app
+            .screen
+            .hold(shown.screen_key())
+            .expect("the screen");
+        let _ = root.app.screen.commit(
+            held,
+            crate::screen::OnScreen::AddGrid(crate::screen::GridId("later".into())),
+        );
         cx.notify();
     });
     let words = painted(&mut shell);
@@ -853,19 +887,66 @@ fn arrange_mode_grids_tiles_and_row_height() {
     );
     shell.click("More for grid “Grid 2”");
     shell.click("Rename");
-    shell.type_text("Downtime");
+    shell.type_text(" ");
     shell.press("enter");
-    assert_eq!(grid_shown(&mut shell), "Downtime", "the grid is renamed");
+    assert!(
+        shell.bounds("screen-rename-name").is_some()
+            || painted(&mut shell).contains("Give it a name."),
+        "a blank name is refused, and the dialog stays open"
+    );
+    assert!(
+        painted(&mut shell).contains("Give it a name."),
+        "and says why"
+    );
+    assert_eq!(grid_shown(&mut shell), "Grid 2", "nothing was written");
+    shell.press("backspace");
+    shell.type_text("Table");
+    shell.press("enter");
+    assert_eq!(grid_shown(&mut shell), "Table", "the grid is renamed");
+    // Two grids of one name are two tabs, each by its grid's id.
+    let ids = shell.read(|root| {
+        root.app
+            .screen
+            .screen()
+            .unwrap()
+            .grids()
+            .iter()
+            .map(|grid| grid.id.0.clone())
+            .collect::<Vec<_>>()
+    });
+    let tabs: Vec<_> = ids
+        .iter()
+        .map(|id| shell.bounds(&format!("id:screen-grid-tabs-{id}")))
+        .collect();
+    assert!(
+        tabs.iter().all(Option::is_some) && tabs[0] != tabs[1],
+        "two tabs: {tabs:?}"
+    );
     shell.capture("screen-arrange-band__01-grids__1920x1080");
-    shell.click("More for grid “Downtime”");
+    shell.click("More for grid “Table”");
     shell.click("Remove grid");
-    assert_eq!(grid_shown(&mut shell), "Table", "the grid is removed");
+    assert_eq!(
+        shell.read(|root| root.app.screen.screen().unwrap().grids().len()),
+        1,
+        "the grid is removed"
+    );
+    assert_eq!(grid_shown(&mut shell), "Table");
     let before = tile(&mut shell, "Party").size.height;
     shell.click("Increase Row height");
     assert_eq!(
         shell.read(|root| root.app.screen_kept.row_height),
         Some(76),
         "a step of 4, kept for this computer"
+    );
+    // A typed height is taken whole, fitted to the step.
+    shell.click("id:screen-row-height-well");
+    shell.press("ctrl-a");
+    shell.type_text("118");
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| root.app.screen_kept.row_height),
+        Some(120),
+        "118 typed is 120, not one step"
     );
     assert!(
         tile(&mut shell, "Party").size.height > before,

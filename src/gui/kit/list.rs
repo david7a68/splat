@@ -21,7 +21,6 @@ pub struct Row {
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
     focus: Option<gpui::FocusHandle>,
-    inert: bool,
 }
 
 impl Row {
@@ -35,15 +34,7 @@ impl Row {
             children: Vec::new(),
             on_click: None,
             focus: None,
-            inert: false,
         }
-    }
-
-    /// Drawn as it is, but it takes no press, no hover and no keyboard: the content of a view
-    /// that cannot act now (a DM screen tile in Arrange mode).
-    pub fn inert(mut self, inert: bool) -> Self {
-        self.inert = inert;
-        self
     }
 
     /// Its keyboard focus is this handle, which the caller keeps: a list that moves the
@@ -89,7 +80,7 @@ impl ParentElement for Row {
 impl RenderOnce for Row {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let c = colors();
-        let base = div()
+        let mut row = div()
             .id(self.id.clone())
             .flex()
             .flex_row()
@@ -104,11 +95,7 @@ impl RenderOnce for Row {
             .when(self.selected, |row| row.bg(c.selected))
             .aria_label(self.name.clone())
             .aria_selected(self.selected)
-            .children(self.children);
-        if self.inert {
-            return target(base, self.name.clone());
-        }
-        let mut row = base
+            .children(self.children)
             .when(!self.selected, |row| row.hover(|s| s.bg(c.hover)))
             .when_some(self.focus, |row, focus| {
                 row.track_focus(&focus.tab_stop(true))

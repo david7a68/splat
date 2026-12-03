@@ -55,6 +55,8 @@ pub struct Stepper {
     shown: Shown,
     on_change: Option<OnValue>,
     on_enter_or_leave: bool,
+    /// How far − and + move it; a typed number is taken as typed.
+    step: i64,
 }
 
 impl Stepper {
@@ -75,6 +77,7 @@ impl Stepper {
             shown: Shown::Plain,
             on_change: None,
             on_enter_or_leave: false,
+            step: 1,
         }
     }
 
@@ -82,6 +85,13 @@ impl Stepper {
     /// and every + of the block share an x.
     pub fn well(mut self, well: Pixels) -> Self {
         self.well = well;
+        self
+    }
+
+    /// − and + move it by `step` (a row height in steps of 4); a typed number is still the
+    /// value as typed, kept to the range, for the caller to fit to its own rule.
+    pub fn step(mut self, step: i64) -> Self {
+        self.step = step.max(1);
         self
     }
 
@@ -170,7 +180,7 @@ impl Shown {
         }
     }
 
-    /// One step from `value` by `by` (±1): a change steps over 0.
+    /// One step from `value` by `by` (± the step): a change steps over 0.
     fn step(self, value: i64, by: i64) -> i64 {
         let next = value + by;
         if self == Self::Change && next == 0 {
@@ -250,7 +260,7 @@ impl RenderOnce for Stepper {
                 )
                 .disabled(self.disabled || value <= low)
                 .on_click(send(
-                    shown.step(value, -1).clamp(low, high),
+                    shown.step(value, -self.step).clamp(low, high),
                     self.on_change.clone(),
                 )),
             )
@@ -284,7 +294,10 @@ impl RenderOnce for Stepper {
             .child(
                 IconButton::new(child("more"), icons::ADD, format!("Increase {}", self.name))
                     .disabled(self.disabled || value >= high)
-                    .on_click(send(shown.step(value, 1).clamp(low, high), self.on_change)),
+                    .on_click(send(
+                        shown.step(value, self.step).clamp(low, high),
+                        self.on_change,
+                    )),
             )
     }
 }
@@ -311,5 +324,6 @@ mod tests {
         assert_eq!(Shown::Plain.step(1, -1), 0);
         assert_eq!(Shown::Signed.words(0), "+0");
         assert_eq!(Shown::Signed.step(1, -1), 0);
+        assert_eq!(Shown::Plain.step(72, 4), 76);
     }
 }

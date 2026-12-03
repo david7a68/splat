@@ -84,6 +84,16 @@ impl Kind {
         }
     }
 
+    /// What the tile shows in Arrange mode in place of its content: its kind and its settings,
+    /// in one line (`Party`; a kind with settings adds them after ` · `, as `Entries · 3 pins`).
+    /// Plain words from the tile's data: the kind's own view is not built in Arrange.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Party | Self::Run => self.spec().title.to_owned(),
+            Self::Unknown(_) => format!("{} · needs a newer Splat", self.title()),
+        }
+    }
+
     /// The kind a tile names (`"kind": "party"`), from the whole tile as the file holds it,
     /// with the tile's fields that this Splat does not know (a newer Splat's), which the tile
     /// keeps (`Tile::extra`). A kind it does not know keeps the whole tile ([`Kind::Unknown`]).

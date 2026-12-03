@@ -1,30 +1,33 @@
 //! A tile's settings: the contract's hook for a kind that has some (a section tile's note and
 //! heading, a quick-action tile's actions). `Settings` in Arrange mode, or `Add tile` for a kind
-//! with settings, opens a dialog with the kind's own form (`tiles::settings_form`). The DM
-//! screen issues the draft (`DmScreen::draft_settings`), bound to its tile as it was; `Save`
-//! hands it back (`DmScreen::save_settings`), which writes it only while the tile is as the
-//! draft began, so the result and its Undo are the page's. When the tile changed since (a
-//! sync), the dialog stays open and says so, with `Keep editing` (a second Save replaces those
-//! settings) and `Discard`; when the tile is gone, only `Discard`. `Cancel` and Escape write
-//! nothing. The form is small, so its words stay unsaved until its own `Save` (AGENTS.md, Saved
-//! work stays saved).
+//! with settings, opens a dialog with the kind's own form (`tiles::settings_form`). The draft
+//! holds its tile as it was (`DmScreen::pending`); `Save` commits it (`DmScreen::commit_pending`),
+//! which writes only while the tile is as held, so the result and its Undo are the page's. When
+//! the tile changed since (a sync), the dialog stays open and says so, with `Keep editing` (the
+//! hold now holds the tile as it is, so a second Save replaces those settings) and `Discard`;
+//! when the tile is gone, only `Discard`. `Cancel` and Escape write nothing. The form is small,
+//! so its words stay unsaved until its own `Save` (AGENTS.md, Saved work stays saved).
 use super::tiles;
 use crate::gui::theme::{Type, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::{DraftRefused, SettingsDraft, TileKey};
+use crate::screen::{OnTile, Reason, SettingsDraft, TileKey, Why};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, div};
 
-/// A settings dialog that is open: the draft the DM screen issued, and why its last Save was
-/// refused, while that is said.
+/// A settings dialog that is open: the draft with its hold, and why its last Save was refused,
+/// while that is said.
 pub(crate) struct Open {
     title: String,
     pub(super) draft: SettingsDraft<tiles::Draft>,
-    refused: Option<DraftRefused>,
+    refused: Option<Reason>,
 }
 
 /// Open the settings of the tile `key` names: true when its kind has any.
 pub(super) fn open(root: &mut SplatRoot, key: &TileKey, title: String) -> bool {
-    let Some(draft) = root.app.screen.draft_settings(key, tiles::Draft::of) else {
+    let Some(draft) = root
+        .app
+        .screen
+        .pending(key.clone(), |tile| tiles::Draft::of(&tile.kind))
+    else {
         return false;
     };
     root.pages.screen.settings = Some(Open {
@@ -33,6 +36,34 @@ pub(super) fn open(root: &mut SplatRoot, key: &TileKey, title: String) -> bool {
         refused: None,
     });
     true
+}
+
+/// Why a dialog's commit was refused, in its words; `thing` names its target (`tile`, `grid`).
+pub(super) fn refusal(reason: &Reason, thing: &str) -> kit::Message {
+    let (tone, words) = match reason {
+        Reason::Gone => (
+            kit::Tone::Warning,
+            format!("This {thing} is no longer in DM screen.json."),
+        ),
+        Reason::Changed => (
+            kit::Tone::Warning,
+            format!("This {thing} changed in DM screen.json since you opened it."),
+        ),
+        Reason::Rule(Why::BlankName) => (kit::Tone::Error, "Give it a name.".to_owned()),
+        Reason::Rule(_) => (
+            kit::Tone::Error,
+            "Not saved. This change does not fit the grid.".to_owned(),
+        ),
+        Reason::Unreadable => (
+            kit::Tone::Error,
+            "Not saved. Splat cannot read DM screen.json.".to_owned(),
+        ),
+        Reason::ChangedOutside | Reason::NotSaved(_) => (
+            kit::Tone::Error,
+            "Not saved. The page’s footer says why.".to_owned(),
+        ),
+    };
+    kit::Message::new(tone, words)
 }
 
 /// The settings dialog, while one is open.
@@ -44,7 +75,7 @@ pub(super) fn dialog(
     let open = root.pages.screen.settings.as_ref()?;
     let title = format!("{} settings", open.title);
     let waits = open.draft.draft().kind().err();
-    let refused = open.refused;
+    let refused = open.refused.clone();
     let form = tiles::settings_form(root, window, cx)?;
     let entity = cx.entity().downgrade();
     let c = colors();
@@ -52,13 +83,12 @@ pub(super) fn dialog(
     if let Some(reason) = waits {
         dialog = dialog.child(div().child(kit::text(Type::Small, c.muted, reason)));
     }
+    if let Some(reason) = &refused {
+        dialog = dialog.child(refusal(reason, "tile"));
+    }
     match refused {
-        Some(DraftRefused::Changed) => {
+        Some(Reason::Changed) => {
             dialog = dialog
-                .child(kit::Message::new(
-                    kit::Tone::Warning,
-                    "These settings changed in DM screen.json since you opened them.",
-                ))
                 .action(
                     kit::Button::secondary("screen-settings-keep", "Keep editing").on_click(
                         cx.listener(|root, _, _, cx| {
@@ -74,18 +104,13 @@ pub(super) fn dialog(
                         .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
                 );
         }
-        Some(DraftRefused::Gone) => {
-            dialog = dialog
-                .child(kit::Message::new(
-                    kit::Tone::Warning,
-                    "This tile is no longer in DM screen.json.",
-                ))
-                .destructive(
-                    kit::Button::destructive("screen-settings-discard", "Discard")
-                        .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
-                );
+        Some(Reason::Gone) | Some(Reason::Rule(Why::OtherKind)) => {
+            dialog = dialog.destructive(
+                kit::Button::destructive("screen-settings-discard", "Discard")
+                    .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
+            );
         }
-        Some(DraftRefused::NotWritten) | None => {
+        _ => {
             dialog = dialog
                 .action(
                     kit::Button::secondary("screen-settings-cancel", "Cancel")
@@ -96,12 +121,6 @@ pub(super) fn dialog(
                         .blocked(waits)
                         .on_click(cx.listener(|root, _, _, cx| save(root, cx))),
                 );
-            if refused == Some(DraftRefused::NotWritten) {
-                dialog = dialog.child(kit::Message::new(
-                    kit::Tone::Error,
-                    "Not saved. The page’s footer says why.",
-                ));
-            }
         }
     }
     Some(
@@ -113,23 +132,22 @@ pub(super) fn dialog(
     )
 }
 
-/// Hand the draft back to be written: the dialog closes when it was written (or changed
-/// nothing), and stays open with why when it was refused.
+/// Commit the draft: the dialog closes when it was written (or changed nothing), and stays open
+/// with why when it was refused.
 fn save(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    let Some(open) = root.pages.screen.settings.take() else {
+    let Some(open) = root.pages.screen.settings.as_mut() else {
         return;
     };
     let Ok(kind) = open.draft.draft().kind() else {
-        root.pages.screen.settings = Some(open);
         return;
     };
-    if let Err(refused) = root.app.screen.save_settings(open.draft, kind) {
-        let (draft, refused) = *refused;
-        root.pages.screen.settings = Some(Open {
-            title: open.title,
-            draft,
-            refused: Some(refused),
-        });
+    match root
+        .app
+        .screen
+        .commit_pending(&mut open.draft, OnTile::Settings(kind))
+    {
+        Ok(_) => root.pages.screen.settings = None,
+        Err(reason) => open.refused = Some(reason),
     }
     cx.notify();
 }

@@ -33,12 +33,6 @@ impl RowHeight {
     pub fn get(self) -> u16 {
         self.0
     }
-
-    /// One step (4 px) up or down from it, inside 48 to 120.
-    pub fn stepped(self, up: bool) -> Self {
-        let step = i64::from(Self::STEP);
-        Self::new(i64::from(self.0) + if up { step } else { -step })
-    }
 }
 
 /// What the UI state keeps for the DM screen.
