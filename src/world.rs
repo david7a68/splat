@@ -501,7 +501,20 @@ pub fn with_named_links_recorded(
                     Some(path) => {
                         output.push_str(&format!("[image](<{FILE_LINK}{}>)", path.display()));
                     }
-                    None => output.push_str(&format!("(Image not found: {target})")),
+                    // Plain words: a target's own Markdown makes no link or figure in the
+                    // message, so the one rewrite stays one control at most.
+                    None => {
+                        let target: String = target
+                            .chars()
+                            .flat_map(|c| {
+                                c.is_ascii_punctuation()
+                                    .then_some('\\')
+                                    .into_iter()
+                                    .chain([c])
+                            })
+                            .collect();
+                        output.push_str(&format!("(Image not found: {target})"));
+                    }
                 }
                 replaced.push((source, output.len() - made));
                 continue;
@@ -4183,7 +4196,7 @@ mod tests {
         assert!(text.contains("[Reliability](<splat-note:Gate Mechanics#Reliability>)"));
         assert!(text.contains("[the East](<splat-note:Kaun>)"));
         assert!(text.contains("[image](<splat-file:/c/Map.png>)"));
-        assert!(text.contains("(Image not found: Gone.png)"));
+        assert!(text.contains("(Image not found: Gone\\.png)"));
         assert!(text.contains("`[[code]]`"));
         assert!(text.contains("\n[[fence]]\n"));
         assert_eq!(

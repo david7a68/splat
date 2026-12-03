@@ -958,8 +958,9 @@ fn held_controls(shell: &mut Shell, pair: &Pair) {
             DRAG_NOTE.to_owned(),
             DRAG_NOTE.to_owned(),
         ),
-        // The figures' art changed: the document is prepared again.
-        ("new art", DRAG_NOTE.to_owned(), DRAG_NOTE.to_owned()),
+        // The figures' art changed: the same words are resolved again, and the press held on
+        // them acts.
+        ("new art", DRAG_NOTE.to_owned(), ticked.clone()),
         ("an own write", own.clone(), own.clone()),
         // A click at the same point acts; a press held long is still a click.
         ("a click", DRAG_NOTE.to_owned(), ticked.clone()),

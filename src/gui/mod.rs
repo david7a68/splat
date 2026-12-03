@@ -799,6 +799,9 @@ impl Render for SplatRoot {
         kit::dialog::begin_frame(cx);
         kit::menu::begin_frame(window, cx);
         self.frame_logic(window, cx);
+        // The harness counts the frames drawn with each index (`Shell::new_index_in_one_frame`).
+        #[cfg(test)]
+        harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
         self.app.begin_draw();
         // After the frame logic, which can open or close a panel or change page.
         self.measure_shell(window, cx);
