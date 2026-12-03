@@ -1315,6 +1315,14 @@ fn entry_tile_search() {
     );
     shell.capture("screen-entries-search__03-pinned__1920x1080");
     let undo = undo_named(&mut shell, "Undo pin");
+    let (entries, line) = (
+        tile(&mut shell, "Entries"),
+        shell.bounds(&undo).expect("the Undo"),
+    );
+    assert!(
+        entries.contains(&line.origin) && entries.contains(&line.bottom_right()),
+        "the pin's Undo is in the tile's own footer: {line:?} in {entries:?}"
+    );
     shell.click(&undo);
     assert_eq!(
         fs::read(&path).unwrap(),
