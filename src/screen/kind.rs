@@ -2,7 +2,7 @@
 //! [`Kind`], its row in [`Kind::spec`] and its word in the file ([`Kind::read`]), and one module
 //! for its view (`gui::pages::screen::tiles`). Until a kind is built, a tile of it is
 //! [`Kind::Unknown`]: its JSON is kept as it was, and it shows `This tile needs a newer Splat.`
-use super::Span;
+use super::{Place, Span};
 use serde_json::{Map, Value};
 
 /// A kind of tile.
@@ -17,10 +17,13 @@ pub enum Kind {
 }
 
 /// A tile of a kind this Splat cannot show: its fields as the file holds them (its `kind` and
-/// that kind's settings), kept whole.
+/// that kind's settings), kept whole, and the tile's JSON text as read, written back as it was
+/// while the tile keeps the id and place it was read with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unknown {
     fields: Map<String, Value>,
+    /// The tile's whole JSON text and the place it was read at.
+    text: Option<(String, Place)>,
 }
 
 impl Unknown {
@@ -32,10 +35,23 @@ impl Unknown {
     /// Its fields as the file holds them.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the write keeps them (step 1b)")
+        expect(dead_code, reason = "the tests of the model read them")
     )]
     pub fn fields(&self) -> &Map<String, Value> {
         &self.fields
+    }
+
+    /// Keep the tile's JSON text, read at `place` with its own id.
+    pub(super) fn keep_text(&mut self, text: String, place: Place) {
+        self.text = Some((text, place));
+    }
+
+    /// The tile's JSON text as read, while it is still at `place`.
+    pub(super) fn text_at(&self, place: Place) -> Option<&str> {
+        self.text
+            .as_ref()
+            .filter(|(_, read)| *read == place)
+            .map(|(text, _)| text.as_str())
     }
 }
 
@@ -93,7 +109,17 @@ impl Kind {
         match fields.get("kind").and_then(Value::as_str) {
             Some("party") => Self::Party,
             Some("run") => Self::Run,
-            _ => Self::Unknown(Unknown { fields }),
+            _ => Self::Unknown(Unknown { fields, text: None }),
+        }
+    }
+
+    /// Its `kind` and that kind's settings, as the file holds them.
+    pub fn fields(&self) -> Map<String, Value> {
+        let word = |word: &str| Map::from_iter([("kind".to_owned(), Value::from(word))]);
+        match self {
+            Self::Party => word("party"),
+            Self::Run => word("run"),
+            Self::Unknown(unknown) => unknown.fields.clone(),
         }
     }
 }

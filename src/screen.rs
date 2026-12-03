@@ -18,6 +18,7 @@ mod kind;
 mod mode;
 mod settings;
 mod state;
+mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use kind::Kind;
@@ -29,6 +30,20 @@ pub use mode::Mode;
 pub use mode::Move;
 pub use settings::{Kept, settings};
 pub use state::{DmScreen, Screen, Unreadable};
+#[cfg_attr(
+    not(test),
+    expect(
+        unused_imports,
+        reason = "the own change of a tile kind (`DmScreen::edit_tile`) says what it did with it"
+    )
+)]
+pub use write::Told;
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "Arrange mode (step 1b) calls the acts")
+)]
+pub use write::{Arrange, NotWritten, Why};
+pub use write::{Footer, FooterAct};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;

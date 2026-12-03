@@ -3724,8 +3724,9 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   the DM screen of the campaign. It lasts until Splat's next write of `DM screen.json`, whatever makes that
   write (an arrange act, a change of pins, another tile's Undo), a change of the file from outside, or the
   end of the session; the one write path ends it, not each caller. So a later change is never lost to the
-  Undo of an older act. Undo puts back the file's exact bytes from before the act, and refuses with
-  `DM screen.json changed since. Nothing was put back.` when the file holds other bytes.
+  Undo of an older act. Undo puts back the file's exact bytes from before the act (no file, when the act
+  made it), and refuses with `Nothing was put back. DM screen.json changed since.` (a typed refusal at its
+  limit: the act, then its cause) when the file holds other bytes.
 - Arranging needs the mouse only for a drag; every act also has the keys above or a control that Tab reaches.
 
 ### The file

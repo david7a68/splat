@@ -3,8 +3,8 @@
 //! the page is shown, so a change from outside (a sync, an editor) is read when it lands. Only
 //! the file of that exact name is read; a sync conflict's copy under another name is not.
 //!
-//! The write comes in the next step (1b) as one method here, beside the bytes it must find on
-//! disk (`DmScreen::bytes`): Splat replaces the file only while it holds them.
+//! The one write is `DmScreen::put` (`screen::write`): it replaces the file only while it holds
+//! the bytes Splat read (`DmScreen::bytes`).
 use super::{Grid, file};
 use crate::state_context::StateContext;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,11 @@ impl Screen {
     /// Its grids, in their order (the band's dots, Ctrl+1 to Ctrl+9).
     pub fn grids(&self) -> &[Grid] {
         &self.grids
+    }
+
+    /// Its grids, to change before a write (`screen::write`); never left empty.
+    pub(super) fn grids_mut(&mut self) -> &mut Vec<Grid> {
+        &mut self.grids
     }
 }
 
@@ -135,11 +140,15 @@ pub struct DmScreen {
     root: Option<PathBuf>,
     /// What the file gave: the DM screen, or why it cannot be read. The built-in DM screen
     /// while there is no file.
-    read: Result<Screen, Unreadable>,
+    pub(super) read: Result<Screen, Unreadable>,
     /// The bytes Splat read: `None` while it has not read the file, `Some(None)` when there was
     /// no file.
-    bytes: Option<Option<Vec<u8>>>,
+    pub(super) bytes: Option<Option<Vec<u8>>>,
     checked: Option<Instant>,
+    /// The Undo of the last write, by the file it wrote. A campaign switch keeps it, hidden.
+    pub(super) undos: crate::design::Results<super::write::ScreenFile, super::write::ScreenUndo>,
+    /// A write that did not land, until the next one lands.
+    pub(super) notice: Option<super::write::Notice>,
 }
 
 impl Default for DmScreen {
@@ -149,6 +158,8 @@ impl Default for DmScreen {
             read: Ok(file::built_in()),
             bytes: None,
             checked: None,
+            undos: crate::design::Results::new(),
+            notice: None,
         }
     }
 }
@@ -162,6 +173,7 @@ impl DmScreen {
         if root != self.root.as_deref() {
             *self = Self {
                 root: root.map(Path::to_path_buf),
+                undos: std::mem::take(&mut self.undos),
                 ..Self::default()
             };
             self.read_file();
@@ -180,7 +192,7 @@ impl DmScreen {
     }
 
     /// Read the file now, and take what it holds when its bytes changed.
-    fn read_file(&mut self) {
+    pub(super) fn read_file(&mut self) {
         self.checked = Some(Instant::now());
         let Some(path) = self.path() else { return };
         let bytes = match std::fs::read(&path) {
@@ -197,6 +209,14 @@ impl DmScreen {
         if self.bytes.as_ref() == Some(&bytes) {
             return;
         }
+        // A change from outside ends the Undo of an act whose bytes the file no longer holds.
+        self.undos
+            .source_changed(|undo| undo.holds(&path, bytes.as_deref()));
+        self.take(bytes);
+    }
+
+    /// Take `bytes` as what the file holds: the DM screen they give, or why they cannot be read.
+    pub(super) fn take(&mut self, bytes: Option<Vec<u8>>) {
         self.read = match &bytes {
             None => Ok(file::built_in()),
             Some(bytes) => file::read(bytes),

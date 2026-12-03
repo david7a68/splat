@@ -194,6 +194,54 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
         .into_any_element()
 }
 
+/// A footer of the DM screen (`DmScreen::footer`): the last write's result with its Undo where
+/// it shows, and on the page a write that did not land. `None` while it holds nothing.
+pub(crate) fn footer(
+    root: &SplatRoot,
+    footer: screen::Footer,
+    id: &str,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    use crate::design::outcome::{Messages, PaneFrame};
+    let frame = PaneFrame::new();
+    let mut messages = Messages::new();
+    root.app.screen.footer(&frame, &mut messages, &footer);
+    let lines = messages.into_plain();
+    if lines.is_empty() {
+        return None;
+    }
+    let lines = kit::messages::lines(
+        id.to_owned(),
+        lines,
+        cx.listener(
+            |root, pressed: &kit::messages::Pressed<screen::FooterAct>, _, cx| {
+                if let Some(press) = pressed.take()
+                    && let Some(ticket) = press.ticket
+                {
+                    match press.id {
+                        screen::FooterAct::Undo => {
+                            let _ = root.app.screen.undo(ticket);
+                        }
+                    }
+                    cx.notify();
+                }
+            },
+        ),
+    );
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(S)
+            .py(S)
+            .border_t(theme::HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .children(lines)
+            .into_any_element(),
+    )
+}
+
 /// The grid shown and the band under it.
 fn grid(
     root: &mut SplatRoot,
@@ -230,7 +278,15 @@ fn grid(
                 .top(px(rect.y))
                 .w(px(rect.width))
                 .h(px(rect.height))
-                .child(tile::render(root, tile, *rect, number, window, cx))
+                .child(tile::render(
+                    root,
+                    &shown.grid.id,
+                    tile,
+                    *rect,
+                    number,
+                    window,
+                    cx,
+                ))
                 .into_any_element(),
         );
     }
@@ -268,6 +324,7 @@ fn grid(
                 )),
             "screen-grid",
         ))
+        .children(footer(root, screen::Footer::Page, "screen-footer", cx))
         .child(band::render(root, &shown, width, window, cx))
         .into_any_element()
 }

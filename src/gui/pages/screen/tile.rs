@@ -72,6 +72,7 @@ impl Room {
 /// Draw `tile` in its box `rect`; it is tile `number` in reading order (Alt+number).
 pub(super) fn render(
     root: &mut SplatRoot,
+    grid: &crate::screen::GridId,
     tile: &Tile,
     rect: Rect,
     number: usize,
@@ -154,6 +155,15 @@ pub(super) fn render(
         .child(body(view.body));
     for message in view.footer {
         pane = pane.footer(message);
+    }
+    // The tile's own change and its Undo (`DmScreen::edit_tile`), in this tile's footer only.
+    let own = crate::screen::Footer::Tile {
+        grid: grid.clone(),
+        tile: tile.id.clone(),
+    };
+    if let Some(lines) = super::footer(root, own, &format!("screen-tile-{}-footer", tile.id.0), cx)
+    {
+        pane = pane.footer(lines);
     }
     let tile_box = div()
         .id(key("box"))
