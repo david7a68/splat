@@ -41,6 +41,10 @@ pub trait Target: sealed::Sealed + Sized {
     fn footer(&self, _act: &Self::Act) -> Footer {
         Footer::Page
     }
+    /// What the screen shows again when `act`'s Undo puts the bytes back.
+    fn shows_after_undo(&self, _act: &Self::Act) -> super::write::Shows {
+        super::write::Shows::Nothing
+    }
 }
 
 /// A target as it was when the DM screen issued the hold. Only [`DmScreen::hold`] makes one, and
@@ -244,6 +248,20 @@ impl Target for TileKey {
         }
     }
 
+    fn shows_after_undo(&self, act: &OnTile) -> super::write::Shows {
+        match act {
+            OnTile::Unpin(pin) => super::write::Shows::Tab {
+                tile: self.clone(),
+                pin: pin.clone(),
+            },
+            OnTile::Pin(_)
+            | OnTile::Move { .. }
+            | OnTile::Resize(_)
+            | OnTile::Remove
+            | OnTile::Settings(_) => super::write::Shows::Nothing,
+        }
+    }
+
     fn footer(&self, act: &OnTile) -> Footer {
         match act {
             OnTile::Pin(_) | OnTile::Unpin(_) => Footer::Tile {
@@ -401,6 +419,7 @@ impl DmScreen {
             Some(_) => {}
         }
         let footer = target.footer(&act);
+        let shows = target.shows_after_undo(&act);
         let mut next = screen.clone();
         let told = match target.apply(&mut next, act) {
             Ok(told) => told,
@@ -411,7 +430,7 @@ impl DmScreen {
         let path = target.file().to_path_buf();
         match write_checked(&path, read.clone(), Some(bytes.clone())) {
             Checked::Written => {
-                self.wrote(path, footer, told, read, bytes);
+                self.wrote(path, footer, told, shows, read, bytes);
                 Ok(Committed::Written)
             }
             Checked::ChangedSince => {

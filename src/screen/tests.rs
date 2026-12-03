@@ -3,7 +3,7 @@
 use super::file::{built_in, read};
 use super::grid::Refused;
 use super::state::FILE;
-use super::write::Undone;
+use super::write::{Shows, Undone};
 use super::*;
 use std::fs;
 
@@ -907,6 +907,47 @@ fn pins_keep_their_order_and_the_tab_shown() {
     assert_eq!(kept.tab(uuid::Uuid::from_u128(2), &a, &tile), None);
     let saved: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
     assert_eq!(saved, kept, "it is saved with the UI state");
+    // A pin names its entry by the key only while no other file has that key (a sync
+    // conflict's copy, a mistyped key): else by the entry's own id. A kept pin by a key that two
+    // files share names neither of them.
+    let folder = tempfile::tempdir().unwrap();
+    let note = crate::library::note_text;
+    fs::write(
+        folder.path().join("Package.md"),
+        note("Test", "package", Some("test")),
+    )
+    .unwrap();
+    for (name, key) in [
+        ("First", "test:wolf"),
+        ("Second", "test:wolf"),
+        ("Bear", "test:bear"),
+    ] {
+        let text = splat::content::formats::patch_model(
+            &note(name, "creature", None),
+            &[("splat_key", Some(key.into()))],
+        )
+        .unwrap();
+        fs::write(folder.path().join(format!("{name}.md")), text).unwrap();
+    }
+    let module = crate::library::local_module(folder.path()).unwrap();
+    let index = crate::lookup::ContentIndex::load(&[module], None).unwrap();
+    let at = |name: &str| {
+        index
+            .items
+            .iter()
+            .position(|item| item.entry.name == name)
+            .unwrap()
+    };
+    let first = PinRef::of(&index, at("First"));
+    assert_eq!(
+        first.as_str(),
+        index.items[at("First")].entry.id.to_string(),
+        "a shared key: the entry's own id"
+    );
+    assert_eq!(first.find(&index), Found::At(at("First")));
+    assert_eq!(PinRef::of(&index, at("Bear")).as_str(), "test:bear");
+    let kept: PinRef = serde_json::from_value(serde_json::json!("test:wolf")).unwrap();
+    assert_eq!(kept.find(&index), Found::Shared, "never a guess");
 }
 
 /// A DM screen following a campaign root of its own.
@@ -1075,7 +1116,10 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
         assert_eq!(disk(), held, "an older act's Undo puts nothing back");
     }
     // The newest act's Undo puts back the exact bytes from before it.
-    assert_eq!(screen.undo(tickets.pop().unwrap()), Undone::PutBack);
+    assert_eq!(
+        screen.undo(tickets.pop().unwrap()),
+        Undone::PutBack(Shows::Nothing)
+    );
     assert_eq!(disk(), befores[3], "the exact bytes from before the act");
     assert!(
         footer_of(&screen, &Footer::Page).0.is_empty(),
@@ -1087,7 +1131,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     let file = dir2.path().join(FILE);
     assert!(file.exists());
     let ticket = footer_of(&fresh, &Footer::Page).1.unwrap();
-    assert_eq!(fresh.undo(ticket), Undone::PutBack);
+    assert_eq!(fresh.undo(ticket), Undone::PutBack(Shows::Nothing));
     assert!(!file.exists(), "no file, as before the first act");
     assert_eq!(fresh.screen().unwrap().clone(), built_in());
 }
@@ -1177,7 +1221,7 @@ fn a_write_keeps_a_change_from_outside() {
         let undone = screen.undo(ticket);
         fs::set_permissions(dir.path(), open).unwrap();
         // A user who may write anywhere (root) writes it: then it is put back.
-        if undone != Undone::PutBack {
+        if undone != Undone::PutBack(Shows::Nothing) {
             assert_eq!(undone, Undone::NotSaved);
             assert_eq!(fs::read(&path).unwrap(), written, "nothing changed");
             let (words, again) = footer_of(&screen, &Footer::Page);
@@ -1193,7 +1237,10 @@ fn a_write_keeps_a_change_from_outside() {
                     .any(|words| words.starts_with("Nothing was put back")),
                 "never a refusal beside a live Undo: {words:?}"
             );
-            assert_eq!(screen.undo(again.expect("its Undo stays")), Undone::PutBack);
+            assert_eq!(
+                screen.undo(again.expect("its Undo stays")),
+                Undone::PutBack(Shows::Nothing)
+            );
         }
         // The file cannot be read for a moment (a sync tool between its two steps): an Undo
         // puts nothing back and keeps its ticket, and a commit keeps its hold; neither takes
@@ -1232,7 +1279,7 @@ fn a_write_keeps_a_change_from_outside() {
             );
             assert_eq!(
                 screen.undo(again.expect("an Undo over a file it cannot read stays")),
-                Undone::PutBack
+                Undone::PutBack(Shows::Nothing)
             );
         }
     }
@@ -1264,8 +1311,9 @@ fn a_write_keeps_a_change_from_outside() {
 }
 
 /// Every field this Splat does not know, at every level of generated files (the file's, a
-/// grid's, a known tile's, and every field of a tile of an unknown kind, also one whose id the
-/// load repaired), is still in the file with its value after any one act and its write.
+/// grid's, a known tile's, an entry tile's pin's, and every field of a tile of an unknown kind,
+/// also one whose id the load repaired), is still in the file with its value after any one act
+/// and its write.
 #[test]
 fn a_write_keeps_every_field_this_splat_does_not_know() {
     use serde_json::{Value, json};
@@ -1276,7 +1324,7 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
         for g in 0..grids {
             let mut tiles = Vec::new();
             for t in 0..1 + dice.roll(4) {
-                let kind = ["party", "run", "section"][dice.roll(3) as usize];
+                let kind = ["party", "run", "section", "entries"][dice.roll(4) as usize];
                 // Now and then two tiles of a grid share an id: the load repairs the second.
                 let id = if t == 0 || dice.roll(4) == 0 {
                     "same".to_owned()
@@ -1290,6 +1338,12 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
                 if kind == "section" {
                     tile["heading"] = json!(format!("H{g}{t}"));
                     tile["later_list"] = json!([seed, t]);
+                }
+                if kind == "entries" {
+                    tile["pins"] = json!([{
+                        "entry": format!("srd:creature/c{g}{t}"), "name": "Goblin",
+                        "later_pin": { "seed": seed },
+                    }]);
                 }
                 tiles.push(tile);
             }
@@ -1368,7 +1422,7 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
                     .unwrap_or_else(|| {
                         panic!("seed {seed}: the tile's field {}", tile["later_tile"])
                     });
-                for field in ["kind", "heading", "later_list"] {
+                for field in ["kind", "heading", "later_list", "pins"] {
                     assert_eq!(
                         kept.get(field),
                         tile.get(field),

@@ -104,7 +104,7 @@ impl Kind {
             },
             Self::Lookup => Spec {
                 title: "Lookup",
-                least: span(4, 4),
+                least: span(4, 6),
                 default: span(4, 8),
             },
             // It may have any place: it shows one line.

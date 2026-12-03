@@ -29,11 +29,11 @@ pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, SettingsDraft};
 pub use kind::{CannotShow, Kind};
 pub use mode::{Ground, Mode, Move, PageMode};
-pub use pins::{Pin, PinRef, Pinned, Pins};
+pub use pins::{Found, Pin, PinRef, Pinned, Pins};
 pub use settings::{Kept, RowHeight, settings};
 pub use state::{DmScreen, FILE, Screen, Unreadable};
 pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
-pub use write::{Footer, FooterAct, Why};
+pub use write::{Footer, FooterAct, Shows, Undone, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;
