@@ -2317,16 +2317,15 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
-    // Beside the DM screen, a press on the page's blank room leaves the keyboard on no
-    // control: what the DM types or pastes still goes in the note. No page keeps a keyboard of
-    // its own that the panel does not know (`gui::page_focus`).
+    // Beside the DM screen, a press on the page's blank room (the band's line beside the grid's
+    // tab; the stacked tiles fill the grid) leaves the keyboard on no control: what the DM types
+    // or pastes still goes in the note. No page keeps a keyboard of its own that the panel does
+    // not know (`gui::page_focus`).
     shell.click("DM screen");
     assert!(shell.read(|root| root.app.sessions.notes_open));
     let grid = shell.bounds("screen-grid").expect("the DM screen's grid");
-    shell.click_at(gpui::point(
-        grid.right() - gpui::px(40.0),
-        grid.bottom() - gpui::px(40.0),
-    ));
+    let band = shell.bounds("Arrange").expect("the band's Arrange");
+    shell.click_at(gpui::point(grid.left() + gpui::px(160.0), band.center().y));
     shell.type_text("Screen words");
     shell.update(|_, _, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("Pasted beside".into()));
