@@ -1351,6 +1351,35 @@ fn entry_tile_search() {
         held,
         "the pin's Undo: the bytes before it"
     );
+    // Down then Enter pins the second result (Down, Up and Enter above showed the first again).
+    let second = shell.read(|root| {
+        let index = root.app.lookup.index().unwrap();
+        let mut rows: Vec<usize> = Vec::new();
+        for at in index.search("goblin") {
+            let entry = index.entry_of(at);
+            if !rows.contains(&entry) {
+                rows.push(entry);
+            }
+        }
+        index.items[rows[1]].entry.name.clone()
+    });
+    assert!(
+        !["Goblin Boss", "Setting"].contains(&second.as_str()),
+        "the second result is not pinned yet: {second}"
+    );
+    shell.press("alt-1");
+    shell.press("alt-n");
+    shell.type_text("goblin");
+    shell.press("down");
+    shell.press("enter");
+    assert_eq!(
+        pins_in_file(&path),
+        ["Goblin Boss", "Setting", second.as_str()],
+        "Down then Enter pins the second result"
+    );
+    let undo = undo_named(&mut shell, "Undo pin");
+    shell.click(&undo);
+    assert_eq!(fs::read(&path).unwrap(), held, "its Undo");
     // Ctrl+W closes the shown tab, written at once, and shows the one before it; its Undo puts
     // back the exact bytes.
     shell.press("alt-1");
