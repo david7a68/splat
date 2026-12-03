@@ -2347,7 +2347,7 @@ fn notes_panel_beside_another_page() {
     };
     // Where the panel's window starts: read from the words and the panel's selection.
     let window_start = |shell: &mut Shell| {
-        shell.update(|root, _, cx| super::note::handle(root, true).unwrap().window(cx))
+        shell.update(|root, _, cx| super::note::handle(root, true).unwrap().window(cx).start)
     };
 
     let old_words = note_words(&mut shell);
@@ -3502,7 +3502,7 @@ fn travel_checks_in_the_plan() {
             let at = read.words.find("alder trail").unwrap() + 2;
             // The reference lies above the panel's window: not drawn there.
             let reference = read.words.find("splat-note:Verori").unwrap();
-            assert!(reference < note.window(cx));
+            assert!(reference < note.window(cx).start);
             note.set_caret(at, window, cx);
             note.focus(window, cx);
         });

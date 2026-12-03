@@ -292,6 +292,7 @@ impl RenderOnce for NoteEditor {
             selection,
             words,
             start: window_start,
+            end: window_end,
             rules,
             press,
             scroll,
@@ -373,7 +374,7 @@ impl RenderOnce for NoteEditor {
         } else {
             document(
                 &self.id,
-                (words, window_start),
+                (words, window_start..window_end),
                 (seat, selection),
                 area,
                 &self.links,
@@ -551,14 +552,14 @@ fn page_frame(focused: bool) -> Div {
         })
 }
 
-/// The note drawn as one document from the window's start (`start`): the Reader in written
-/// spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
+/// The note drawn as one document over the window (`window`, `NoteModel::window`): the
+/// Reader in written spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
 /// whole note, so every byte here is a byte of the note. A press on a drawn word opens it there;
 /// a press on a task box toggles it; Up and Down ask it where a row's character lies
 /// (`SourceProbe`).
 fn document(
     id: &ElementId,
-    (words, start): (SharedString, usize),
+    (words, window): (SharedString, Range<usize>),
     (seat, selection): (Option<Range<usize>>, Vec<Range<usize>>),
     area: Option<AnyElement>,
     links: &Links,
@@ -572,7 +573,8 @@ fn document(
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
     let (pressed, ticked) = (state.clone(), state.clone());
     let mut reader = Markdown::new(id, words)
-        .start(start)
+        .start(window.start)
+        .end(window.end)
         .written()
         .full_width()
         .document(from)

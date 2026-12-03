@@ -290,7 +290,12 @@ pub(super) fn editor(
             // words now give it (`notes_part_start`), or from the caret's block while that is
             // higher. Every byte the editor takes and gives stays a byte of the whole note.
             if in_panel {
-                kit::NoteHandle::part("", crate::sessions::notes_part_start, window, cx)
+                kit::NoteHandle::part(
+                    "",
+                    splat_content_ui::note_editor::to_the_end(crate::sessions::notes_part_start),
+                    window,
+                    cx,
+                )
             } else {
                 kit::NoteHandle::new("", window, cx)
             }
