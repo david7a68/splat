@@ -20,7 +20,7 @@ mod settings;
 mod state;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
-pub use kind::Kind;
+pub use kind::{Kind, Section, Target};
 pub use mode::Mode;
 #[cfg_attr(
     not(test),

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 mod band;
 mod keys;
-pub(crate) use keys::key_down;
+pub(crate) use keys::{key_down, notes_key, save_key};
 mod tile;
 mod tiles;
 
@@ -33,6 +33,8 @@ pub(crate) struct TileState {
     pub(crate) scroll: ScrollHandle,
     /// The row the arrows chose (the party tile's player).
     pub(crate) selected: usize,
+    /// A section tile's editor of its note (`tiles::section`).
+    pub(crate) section: Option<tiles::SectionEditor>,
 }
 
 /// This area's GPUI-only state, kept in `root.pages.screen`.
@@ -57,6 +59,7 @@ impl State {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             selected: 0,
+            section: None,
         })
     }
 }

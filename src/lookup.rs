@@ -1702,6 +1702,20 @@ impl ContentIndex {
         self.by_id.get(&id).copied()
     }
 
+    /// The campaign's note at `path` (from the campaign's root, with or without `.md`, in any
+    /// case): one look in the index's map of file names, then the paths of what it names.
+    pub fn at_path(&self, path: &str) -> Option<usize> {
+        let path = path.trim().trim_end_matches(".md");
+        let stem = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+        self.files.get(&stem)?.iter().copied().find(|at| {
+            self.items[*at]
+                .entry
+                .path
+                .trim_end_matches(".md")
+                .eq_ignore_ascii_case(path)
+        })
+    }
+
     /// Best first: exact name, then a prefix, then a word, then anywhere in the name, then
     /// each word of the search in any order. Then the section's name, then a note's words. A
     /// typo comes last: in a name, and then, last of all, in a note's words. A creature's name

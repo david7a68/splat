@@ -1074,7 +1074,7 @@ pub fn delete_recording(path: &Path) -> Result<(), String> {
 }
 
 /// The heading a note's events and summaries belong under, if the note has it.
-const WHAT_HAPPENED: &str = "What happened";
+pub const WHAT_HAPPENED: &str = "What happened";
 
 /// Why lines an act put in a section would not show there: the act writes nothing and says so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

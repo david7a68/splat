@@ -1339,6 +1339,33 @@ impl Sessions {
         true
     }
 
+    /// The note of the session being played, open as the draft, by its session: a view of it
+    /// (a DM screen tile) opens it, as Ctrl+J does for the Notes panel. `None` while no
+    /// session's note is played, or while the open note holds words that could not be saved:
+    /// they stay on Sessions, and nothing else opens.
+    pub fn gv_open_played(&mut self) -> Option<Uuid> {
+        let super::Played::Session(played) = self.played_session() else {
+            return None;
+        };
+        let blocked = self
+            .draft
+            .as_ref()
+            .is_some_and(super::Draft::needs_attention);
+        if self.selected != Some(played) && !blocked {
+            self.select(Some(played));
+        }
+        (self.selected == Some(played) && self.draft.is_some()).then_some(played)
+    }
+
+    /// The headings of the open note's words now (`NoteBody::headings`: read once per change
+    /// of the words), with the snapshot they are of.
+    pub fn gv_note_headings(
+        &self,
+    ) -> Option<(Snapshot, std::sync::Arc<crate::sessions::Headings>)> {
+        let body = &self.draft.as_ref()?.body;
+        Some((body.snapshot(), body.headings()))
+    }
+
     /// The app's own write of the whole note, in bytes of the whole note, the caret after it at
     /// `caret` (the `/` menu's command and link). The words come from a place read now
     /// (`gv_note_place_read`).

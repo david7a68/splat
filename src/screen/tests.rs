@@ -230,8 +230,14 @@ fn the_file_loads_leniently() {
           { "id": "a", "col": 10, "row": 0, "cols": 4, "rows": 2, "kind": "party" },
           { "id": "b", "col": 9, "row": 1, "cols": 3, "rows": 1, "kind": "run" },
           { "id": "a", "col": 0, "row": 0, "cols": 2, "rows": 1, "kind": "run" },
-          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "section",
-            "heading": "NPCs", "note": null }
+          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "entries",
+            "pins": ["Goblin"], "shown": null },
+          { "id": "d", "col": 3, "row": 5, "cols": 4, "rows": 5, "kind": "section",
+            "heading": "Forced trips", "note": "World/Gate Mechanics.md" },
+          { "id": "e", "col": 7, "row": 5, "cols": 4, "rows": 5, "kind": "section",
+            "heading": "NPCs" },
+          { "id": "f", "col": 0, "row": 10, "cols": 4, "rows": 5, "kind": "section",
+            "heading": 3 }
         ] },
         { "id": "table", "name": "Second", "tiles": [] }
       ]
@@ -254,16 +260,39 @@ fn the_file_loads_leniently() {
     let Kind::Unknown(unknown) = &grid.tile(&TileId("c".into())).unwrap().kind else {
         panic!("a kind this Splat does not know");
     };
-    assert_eq!(unknown.word(), Some("section"));
+    assert_eq!(unknown.word(), Some("entries"));
     assert_eq!(
         serde_json::to_string(unknown.fields()).unwrap(),
-        r#"{"kind":"section","heading":"NPCs","note":null}"#,
+        r#"{"kind":"entries","pins":["Goblin"],"shown":null}"#,
         "its fields are kept as the file holds them"
     );
     assert_eq!(
         grid.tile(&TileId("c".into())).unwrap().kind.title(),
-        "Section"
+        "Entries"
     );
+    // A section tile: a note's heading by its path, or this session's heading; its title is
+    // the heading's words, and its settings go back to the file as they came.
+    let kind = |id: &str| grid.tile(&TileId(id.into())).unwrap().kind.clone();
+    let Kind::Section(note) = kind("d") else {
+        panic!("a section tile");
+    };
+    assert_eq!(
+        note.target,
+        Target::Note("World/Gate Mechanics.md".into())
+    );
+    assert_eq!(kind("d").title(), "Forced trips");
+    assert_eq!(
+        serde_json::to_string(&note.fields()).unwrap(),
+        r#"{"kind":"section","note":"World/Gate Mechanics.md","heading":"Forced trips"}"#
+    );
+    assert_eq!(kind("e"), Kind::Section(Section::this_session("NPCs")));
+    assert_eq!(
+        serde_json::to_string(&Section::this_session("NPCs").fields()).unwrap(),
+        r#"{"kind":"section","heading":"NPCs"}"#,
+        "this session's heading has no note"
+    );
+    // A heading that is not words: kept whole, as a kind this Splat cannot show.
+    assert!(matches!(kind("f"), Kind::Unknown(_)));
     assert_eq!(screen.grids()[1].id, GridId("table-2".into()));
     assert!(
         cells(grid).values().all(|count| *count == 1),
@@ -308,7 +337,7 @@ fn the_built_in_screen() {
         .collect();
     assert_eq!(
         tiles,
-        [("party", 0, 0), ("fight", 4, 0)],
+        [("party", 0, 0), ("fight", 4, 0), ("what-happened", 7, 0)],
         "the built-in kinds at their first free places"
     );
     for tile in grid.tiles() {

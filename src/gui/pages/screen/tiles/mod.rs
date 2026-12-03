@@ -8,6 +8,10 @@ use gpui::{Context, Window};
 
 mod party;
 mod run;
+mod section;
+
+pub(super) use section::Editor as SectionEditor;
+pub(super) use section::{save_key, take_keyboard};
 
 /// The words of a tile whose kind this Splat cannot show.
 pub(super) const NEEDS_NEWER: &str = "This tile needs a newer Splat.";
@@ -23,6 +27,7 @@ pub(super) fn view(
     match &tile.kind {
         Kind::Party => party::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
+        Kind::Section(section) => section::view(root, tile, section, room, window, cx),
         Kind::Unknown(_) => View::body(Body::Missing(NEEDS_NEWER.into())),
     }
 }
@@ -34,11 +39,13 @@ pub(super) fn key(
     tile: &Tile,
     key: &str,
     own: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match &tile.kind {
         Kind::Party => party::key(root, tile, key, own, cx),
         Kind::Run => run::key(root, key, own, cx),
+        Kind::Section(section) => section::key(root, tile, section, key, own, window, cx),
         Kind::Unknown(_) => false,
     }
 }
