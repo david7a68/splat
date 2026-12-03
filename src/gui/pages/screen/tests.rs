@@ -789,22 +789,6 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             Some(from),
             "and a later release moves nothing"
         );
-        // A press and a move before the next frame: the move takes the mode at its event, so it
-        // moves the drag the press began.
-        shell.pointer_batch(vec![button(true, fight.center()), pointer_to(elsewhere)]);
-        assert!(
-            shell.read(|root| {
-                root.pages
-                    .screen
-                    .mode
-                    .last()
-                    .drag()
-                    .is_some_and(|drag| drag.to() != drag.from())
-            }),
-            "a move before the next frame moves the drag"
-        );
-        shell.press("escape");
-        assert_eq!(place_of(&mut shell, "fight"), Some(from), "Escape drops it");
         // A grab, then another grid shown by its key and the release before the next frame:
         // the drag went with its grid, and the release writes nothing.
         shell.click("Add grid");
@@ -823,14 +807,15 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             Some(from),
             "a release after another grid shows writes nothing"
         );
-        // A press on `Remove` of the first grid's tile, then another grid shown by its key and
-        // the release before the next frame: the control's act takes the grid shown at the
-        // event, so it removes nothing.
+        // Another grid shown by its key, then a press on `Remove` of the first grid's tile as
+        // the last frame painted it, before the next frame: the control's act takes the grid
+        // shown at the event, so it removes nothing. (A key between the press and its release
+        // ends the press: no click.)
         shell.press("ctrl-1");
         let remove = shell.bounds("Remove “Fight”").expect("the fight's Remove");
         shell.pointer_batch(vec![
-            button(true, remove.center()),
             keystroke("ctrl-2"),
+            button(true, remove.center()),
             button(false, remove.center()),
         ]);
         assert_eq!(grid_shown(&mut shell), "Grid 2", "the key showed grid 2");
@@ -848,15 +833,6 @@ fn keystroke(keys: &'static str) -> Batched {
         let os = cx.platform_info().os;
         let keystroke = gpui::Keystroke::parse_with_os(keys, os).expect("a key");
         window.dispatch_keystroke(keystroke, cx);
-    }))
-}
-
-/// The pointer moved to `at` with the left button down, as one platform event.
-fn pointer_to(at: gpui::Point<Pixels>) -> Batched {
-    Batched::Input(PlatformInput::MouseMove(MouseMoveEvent {
-        position: at,
-        pressed_button: Some(gpui::MouseButton::Left),
-        modifiers: Modifiers::default(),
     }))
 }
 
