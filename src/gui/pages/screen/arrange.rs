@@ -8,13 +8,14 @@
 //! - Each tile: a stand-in in place of its content (`tile::render`), `Settings` (when its kind
 //!   has any) and `Remove` at its title line's end, its body that starts a move, and a 24 px
 //!   handle at its bottom right corner that starts a new span.
-//! - The grid: a faint dot at each free cell's corners, painted only for the rows in view, and
+//! - The grid: a faint dot at each crossing of its gaps beside a free cell, for the rows in use
+//!   and two more or the rows that fill the room, painted only for the rows in view; and
 //!   while a drag goes on an outline at whole cells: the accent where the tile can go, the
 //!   warning colour and `Taken` where another tile is. The mode holds the drag (`screen::Dragging`);
 //!   a release commits the act it gives.
 //! - The keys: with a tile holding the keyboard, the arrows move it a cell, Shift with an arrow
 //!   changes its span, Delete removes it; Enter is `Done`; Escape drops a drag, else is `Done`.
-use super::settings;
+use super::{Form, settings};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -88,13 +89,12 @@ pub(crate) struct RenameOpen {
 }
 
 /// The page's Arrange state that is GPUI's: the grid's geometry as last laid out, the cells its
-/// tiles take (made once for each read and grid), the rename dialog, and a tile to bring into
-/// view.
+/// tiles take (made once for each read and grid), and a tile to bring into view. The rename
+/// dialog is the mode's (`super::Form`).
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) geometry: Rc<Shared<Geometry>>,
     occupied: Option<(Revision, GridId, Rc<Occupied>)>,
-    pub(crate) rename: Option<RenameOpen>,
     /// The rename field takes the keyboard with its words selected, in the frame it opens.
     pub(crate) rename_focus: bool,
     pub(crate) reveal: Option<TileId>,
@@ -117,19 +117,41 @@ pub(super) fn occupied(root: &mut SplatRoot, shown: &ShownGrid) -> Rc<Occupied> 
     }
 }
 
-/// An act on one tile, held and committed in this one event.
-fn on_tile(root: &mut SplatRoot, key: &TileKey, act: OnTile, cx: &mut Context<SplatRoot>) {
-    if let Some(held) = root.app.screen.hold(key.clone()) {
+/// Whether the page is in Arrange mode at this event (`super::mode`): an Arrange act acts only
+/// then, never on a mode the last frame left behind.
+fn arranging(root: &mut SplatRoot, window: &Window) -> bool {
+    super::mode(root, window).arranging()
+}
+
+/// An act on one tile, held and committed in this one event, while Arrange mode is on.
+fn on_tile(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    act: OnTile,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if arranging(root, window)
+        && let Some(held) = root.app.screen.hold(key.clone())
+    {
         let _ = root.app.screen.commit(held, act);
     }
     cx.notify();
 }
 
-/// A move of the mode; the act a release gives goes to the one commit.
-pub(super) fn go(root: &mut SplatRoot, to: Move, cx: &mut Context<SplatRoot>) {
-    let app = &mut root.app;
-    if let Some(release) = app.screen_mode.go(to, &app.screen) {
-        let _ = app.screen.commit(release.held, release.act);
+/// A move of the mode at this event (`super::mode`); the act a release gives goes to the one
+/// commit.
+pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Context<SplatRoot>) {
+    let ground = super::ground(root, window);
+    let app = &root.app;
+    let released = root
+        .pages
+        .screen
+        .mode
+        .at(ground.as_ref(), &app.screen)
+        .go(to, &app.screen);
+    if let Some(release) = released {
+        let _ = root.app.screen.commit(release.held, release.act);
     }
     cx.notify();
 }
@@ -139,7 +161,9 @@ pub(super) fn arrange_button(stacked: bool, cx: &mut Context<SplatRoot>) -> AnyE
     kit::Button::quiet("screen-arrange", "Arrange")
         .density(Density::Read)
         .blocked(stacked.then_some(STACKED))
-        .on_click(cx.listener(move |root, _, _, cx| go(root, Move::Arrange { stacked }, cx)))
+        .on_click(cx.listener(move |root, _, window, cx| {
+            go(root, Move::Arrange { stacked }, window, cx);
+        }))
         .into_any_element()
 }
 
@@ -164,7 +188,7 @@ pub(super) fn band(
     .small()
     .on_select(cx.listener(move |root, at: &usize, _, cx| {
         if let Some(id) = ids.get(*at) {
-            root.app.screen_kept.show(campaign, id);
+            super::show_grid(root, campaign, id);
         }
         cx.notify();
     }));
@@ -172,16 +196,17 @@ pub(super) fn band(
     let add_grid = kit::Button::quiet("screen-add-grid", "Add grid")
         .icon(icons::ADD)
         .density(Density::Read)
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(cx.listener(move |root, _, window, cx| {
             let id = GridId(crate::hermetic::new_uuid().to_string());
-            if let Some(held) = root.app.screen.hold(whole.clone())
+            if arranging(root, window)
+                && let Some(held) = root.app.screen.hold(whole.clone())
                 && root
                     .app
                     .screen
                     .commit(held, OnScreen::AddGrid(id.clone()))
                     .is_ok()
             {
-                root.app.screen_kept.show(campaign, &id);
+                super::show_grid(root, campaign, &id);
             }
             cx.notify();
         }));
@@ -197,8 +222,8 @@ pub(super) fn band(
             .hint(format!("More for grid “{name}”")),
     )
     .item(
-        kit::MenuItem::new("Rename").on_click(cx.listener(move |root, _, _, cx| {
-            open_rename(root, rename_grid.clone());
+        kit::MenuItem::new("Rename").on_click(cx.listener(move |root, _, window, cx| {
+            open_rename(root, rename_grid.clone(), window);
             cx.notify();
         })),
     )
@@ -207,8 +232,10 @@ pub(super) fn band(
         kit::MenuItem::new("Remove grid")
             .destructive()
             .blocked(last.then_some("A DM screen has at least one grid."))
-            .on_click(cx.listener(move |root, _, _, cx| {
-                if let Some(held) = root.app.screen.hold(grid.clone()) {
+            .on_click(cx.listener(move |root, _, window, cx| {
+                if arranging(root, window)
+                    && let Some(held) = root.app.screen.hold(grid.clone())
+                {
                     let _ = root.app.screen.commit(held, OnGrid::Remove);
                 }
                 cx.notify();
@@ -234,8 +261,8 @@ pub(super) fn band(
         let title = make().spec().title;
         let grid = grid.clone();
         add_tile = add_tile.item(kit::MenuItem::new(title).on_click(cx.listener(
-            move |root, _, _, cx| {
-                add(root, &grid, make(), cx);
+            move |root, _, window, cx| {
+                add(root, &grid, make(), window, cx);
             },
         )));
     }
@@ -259,7 +286,7 @@ pub(super) fn band(
     let done = kit::Button::primary("screen-arrange-done", "Done")
         .key("Enter")
         .density(Density::Read)
-        .on_click(cx.listener(|root, _, _, cx| go(root, Move::Done, cx)));
+        .on_click(cx.listener(|root, _, window, cx| go(root, Move::Done, window, cx)));
     let right = div()
         .flex()
         .flex_row()
@@ -283,7 +310,16 @@ pub(super) fn band(
 
 /// `Add tile`: a tile of `kind` at the grid's first free place, held and committed at once; it
 /// comes into view, and its settings open when its kind has any.
-fn add(root: &mut SplatRoot, grid: &GridKey, kind: Kind, cx: &mut Context<SplatRoot>) {
+fn add(
+    root: &mut SplatRoot,
+    grid: &GridKey,
+    kind: Kind,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if !arranging(root, window) {
+        return;
+    }
     let Some(held) = root.app.screen.hold(grid.clone()) else {
         return;
     };
@@ -296,14 +332,15 @@ fn add(root: &mut SplatRoot, grid: &GridKey, kind: Kind, cx: &mut Context<SplatR
         if let Some(crate::screen::View::Grid(shown)) = super::view(root)
             && let Some(key) = shown.tile_key(&id)
         {
-            settings::open(root, &key, title);
+            settings::open(root, &key, title, window);
         }
     }
     cx.notify();
 }
 
-/// The grid's layer in Arrange, under the tiles: a dot at each free cell's corners. Only the
-/// rows in view are painted, each cell asked of the index made once (`occupied`).
+/// The grid's layer in Arrange, under the tiles: one dot at each crossing of a column gap and a
+/// row gap, at the gap's centre, where a free cell meets it (so none lies under a tile). Only
+/// the rows in view are painted, each cell asked of the index made once (`occupied`).
 pub(super) fn free_cells(geometry: Geometry, occupied: Rc<Occupied>) -> AnyElement {
     let color = colors().faint;
     let dot = f32::from(theme::HAIRLINE_WIDTH) * 2.0;
@@ -311,37 +348,43 @@ pub(super) fn free_cells(geometry: Geometry, occupied: Rc<Occupied>) -> AnyEleme
         |_, _, _| {},
         move |bounds, _, window, _| {
             let pitch = geometry.row_height + geometry.gap;
+            let height = f32::from(bounds.size.height);
             let clip = window.content_mask().bounds;
             let top = f32::from(clip.origin.y - bounds.origin.y).max(0.0);
-            let bottom = f32::from(clip.origin.y + clip.size.height - bounds.origin.y)
-                .min(f32::from(bounds.size.height));
+            let bottom = f32::from(clip.origin.y + clip.size.height - bounds.origin.y).min(height);
             if bottom <= top || pitch <= 0.0 {
                 return;
             }
+            let half = geometry.gap / 2.0;
+            // The row gap under row `row`, for each row whose gap is in view.
             let first = (top / pitch).floor() as u32;
             let last = (bottom / pitch).ceil() as u32;
             for row in first..last {
-                for col in 0..screen::COLUMNS {
-                    let cell = Cell { col, row };
-                    if !occupied.is_free(cell) {
+                let y = (row + 1) as f32 * pitch - half;
+                if y >= height {
+                    break;
+                }
+                // The column gap after column `col`: the 12th column has none.
+                for col in 0..screen::COLUMNS - 1 {
+                    let free = [
+                        (col, row),
+                        (col + 1, row),
+                        (col, row + 1),
+                        (col + 1, row + 1),
+                    ]
+                    .into_iter()
+                    .any(|(col, row)| occupied.is_free(Cell { col, row }));
+                    if !free {
                         continue;
                     }
-                    let rect =
-                        screen::cell_rect(cell, geometry.column, geometry.row_height, geometry.gap);
-                    for (x, y) in [
-                        (rect.x, rect.y),
-                        (rect.x + rect.width, rect.y),
-                        (rect.x, rect.y + rect.height),
-                        (rect.x + rect.width, rect.y + rect.height),
-                    ] {
-                        window.paint_quad(gpui::fill(
-                            gpui::Bounds::new(
-                                bounds.origin + gpui::point(px(x - dot / 2.0), px(y - dot / 2.0)),
-                                gpui::size(px(dot), px(dot)),
-                            ),
-                            color,
-                        ));
-                    }
+                    let x = (col + 1) as f32 * (geometry.column + geometry.gap) - half;
+                    window.paint_quad(gpui::fill(
+                        gpui::Bounds::new(
+                            bounds.origin + gpui::point(px(x - dot / 2.0), px(y - dot / 2.0)),
+                            gpui::size(px(dot), px(dot)),
+                        ),
+                        color,
+                    ));
                 }
             }
         },
@@ -360,7 +403,7 @@ pub(super) fn outline(
     shown: &ShownGrid,
     geometry: Geometry,
 ) -> Option<AnyElement> {
-    let drag = root.app.screen_mode.drag()?;
+    let drag = root.pages.screen.mode.last().drag()?;
     let c = colors();
     let free = shown.grid.is_free(drag.to(), Some(drag.key().tile()));
     let rect = geometry.rect(drag.to());
@@ -400,11 +443,15 @@ pub(super) fn outline(
     )
 }
 
-/// While a drag goes on, the window's pointer: the outline follows it over any tile, and its
-/// release ends the drag (the tile goes there, or back when the cells are taken). Nothing listens
-/// while no drag is held.
+/// While Arrange mode is on, the window's pointer: during a drag the outline follows it over any
+/// tile, and a release ends the drag (the tile goes there, or back when the cells are taken). It
+/// listens for as long as the Arrange surface shows, not from a drag's first frame, so every
+/// press that starts a drag has its release, even one that comes before the next frame (a
+/// touchpad tap).
 pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    root.app.screen_mode.drag()?;
+    if !root.pages.screen.mode.last().arranging() {
+        return None;
+    }
     let geometry = root.pages.screen.arrange.geometry.clone();
     let entity = cx.entity().downgrade();
     Some(
@@ -413,15 +460,23 @@ pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opti
             move |_, _, window, _| {
                 let (moved, released) = (entity.clone(), entity.clone());
                 let geometry = geometry.clone();
-                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Bubble {
                         let cell = geometry.get().cell(event.position);
-                        let _ = moved.update(cx, |root, cx| go(root, Move::Over { cell }, cx));
+                        let _ = moved.update(cx, |root, cx| {
+                            // With no drag the pointer's moves change nothing (`at` only ever
+                            // drops a drag), and draw nothing.
+                            if root.pages.screen.mode.last().drag().is_some() {
+                                go(root, Move::Over { cell }, window, cx);
+                            }
+                        });
                     }
                 });
-                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Bubble && event.button == MouseButton::Left {
-                        let _ = released.update(cx, |root, cx| go(root, Move::Release, cx));
+                        let _ = released.update(cx, |root, cx| {
+                            go(root, Move::Release, window, cx);
+                        });
                     }
                 });
             },
@@ -461,7 +516,7 @@ fn grab(
 ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
     let geometry = root.pages.screen.arrange.geometry.clone();
     let key = key.clone();
-    cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+    cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         let cell = geometry.get().cell(event.position);
         if let Some(held) = root.app.screen.hold(key.clone()) {
             go(
@@ -471,6 +526,7 @@ fn grab(
                     resize,
                     cell,
                 },
+                window,
                 cx,
             );
         }
@@ -478,8 +534,8 @@ fn grab(
     })
 }
 
-/// A tile's body in Arrange: its stand-in, one muted `Small` line of its kind and settings,
-/// which a press moves.
+/// A tile's body in Arrange: its stand-in, one muted `Small` line of its settings when they say
+/// more than its title (`Kind::summary`), which a press moves.
 pub(super) fn stand_in(
     root: &SplatRoot,
     key: &TileKey,
@@ -491,7 +547,11 @@ pub(super) fn stand_in(
         .id(ElementId::Name(format!("screen-move-{name}").into()))
         .size_full()
         .cursor_grab()
-        .child(kit::text(Type::Small, colors().muted, tile.kind.summary()))
+        .children(
+            tile.kind
+                .summary()
+                .map(|line| kit::text(Type::Small, colors().muted, line)),
+        )
         .on_mouse_down(MouseButton::Left, grab(key, false, root, cx));
     kit::target(body, format!("move {}", tile.kind.title())).into_any_element()
 }
@@ -552,8 +612,8 @@ pub(super) fn tile_actions(
                 icons::SETTINGS,
                 format!("Settings of “{title}”"),
             )
-            .on_click(cx.listener(move |root, _, _, cx| {
-                settings::open(root, &key, title.clone());
+            .on_click(cx.listener(move |root, _, window, cx| {
+                settings::open(root, &key, title.clone(), window);
                 cx.notify();
             }))
             .into_any_element(),
@@ -566,7 +626,9 @@ pub(super) fn tile_actions(
             icons::CLOSE,
             format!("Remove “{title}”"),
         )
-        .on_click(cx.listener(move |root, _, _, cx| on_tile(root, &key, OnTile::Remove, cx)))
+        .on_click(cx.listener(move |root, _, window, cx| {
+            on_tile(root, &key, OnTile::Remove, window, cx);
+        }))
         .into_any_element(),
     );
     actions
@@ -580,15 +642,16 @@ pub(super) fn key(
     held: Option<(&TileKey, &Tile)>,
     key: &str,
     shift: bool,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match (key, shift) {
         ("enter", false) => {
-            go(root, Move::Done, cx);
+            go(root, Move::Done, window, cx);
             return true;
         }
         ("escape", false) => {
-            go(root, Move::Escape, cx);
+            go(root, Move::Escape, window, cx);
             return true;
         }
         _ => {}
@@ -626,31 +689,34 @@ pub(super) fn key(
     // A place that is not free, past the edge or under the least span is refused and changes
     // nothing.
     if let Some(act) = act {
-        on_tile(root, tile_key, act, cx);
+        on_tile(root, tile_key, act, window, cx);
     }
     true
 }
 
-/// Open `Rename` for the grid `grid` names: its hold, with its name as the words.
-fn open_rename(root: &mut SplatRoot, grid: GridKey) {
+/// Open `Rename` for the grid `grid` names, in Arrange mode: its hold, with its name as the
+/// words.
+fn open_rename(root: &mut SplatRoot, grid: GridKey, window: &Window) {
     if let Some(pending) = root
         .app
         .screen
         .pending(grid, |grid| Some(grid.name.clone()))
-    {
-        root.pages.screen.arrange.rename = Some(RenameOpen {
+        && super::mode(root, window).open(Form::Rename(RenameOpen {
             pending,
             refused: None,
-        });
+        }))
+    {
         root.pages.screen.arrange.rename_focus = true;
     }
 }
 
 /// `Rename`: the words go to the one commit; the dialog closes when they were written (or
 /// changed nothing), and stays open with why when they were refused (a blank name, a grid that
-/// changed or went).
-fn save_rename(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    let Some(open) = root.pages.screen.arrange.rename.as_mut() else {
+/// changed or went). With Arrange ended there is no dialog and nothing to write.
+fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    let ground = super::ground(root, window);
+    let mode = root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+    let Some(Form::Rename(open)) = mode.form_mut() else {
         return;
     };
     let name = open.pending.draft().clone();
@@ -659,25 +725,35 @@ fn save_rename(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         .screen
         .commit_pending(&mut open.pending, OnGrid::Rename(name))
     {
-        Ok(_) => root.pages.screen.arrange.rename = None,
+        Ok(_) => {
+            mode.close();
+        }
         Err(reason) => open.refused = Some(reason),
     }
     cx.notify();
 }
 
-/// `Rename` of a grid: a small dialog with its name.
+/// Close the form open (`Cancel`, Escape, `Discard`), with no write.
+pub(super) fn close(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    super::mode(root, window).close();
+    cx.notify();
+}
+
+/// `Rename` of a grid: a small dialog with its name, while the mode holds it.
 pub(super) fn rename_dialog(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let open = root.pages.screen.arrange.rename.as_ref()?;
+    let Some(Form::Rename(open)) = root.pages.screen.mode.last().form() else {
+        return None;
+    };
     let words = open.pending.draft().clone();
     let (refused, here) = (open.refused.clone(), open.pending.target_here());
     let focus = std::mem::take(&mut root.pages.screen.arrange.rename_focus);
     let entity = cx.entity().downgrade();
     let on_enter = entity.clone();
-    let enter = move |_: &mut Window, cx: &mut gpui::App| {
-        let _ = on_enter.update(cx, save_rename);
+    let enter = move |window: &mut Window, cx: &mut gpui::App| {
+        let _ = on_enter.update(cx, |root, cx| save_rename(root, window, cx));
     };
     let mut dialog = kit::Dialog::new("screen-rename-grid", "Rename grid").child(kit::field(
         "Name",
@@ -686,8 +762,8 @@ pub(super) fn rename_dialog(
         kit::TextField::new("screen-rename-name", words)
             .name("Name")
             .focus_selected(focus)
-            .on_change(cx.listener(|root, words: &str, _, cx| {
-                if let Some(open) = &mut root.pages.screen.arrange.rename {
+            .on_change(cx.listener(|root, words: &str, window, cx| {
+                if let Some(Form::Rename(open)) = super::mode(root, window).form_mut() {
                     *open.pending.draft_mut() = words.to_owned();
                     open.refused = None;
                 }
@@ -701,23 +777,16 @@ pub(super) fn rename_dialog(
     Some(
         dialog
             .action(
-                kit::Button::secondary("screen-rename-cancel", "Cancel").on_click(cx.listener(
-                    |root, _, _, cx| {
-                        root.pages.screen.arrange.rename = None;
-                        cx.notify();
-                    },
-                )),
+                kit::Button::secondary("screen-rename-cancel", "Cancel")
+                    .on_click(cx.listener(|root, _, window, cx| close(root, window, cx))),
             )
             .action(
                 kit::Button::primary("screen-rename-save", "Rename")
                     .blocked((!here).then_some("This grid is no longer in DM screen.json."))
-                    .on_click(cx.listener(|root, _, _, cx| save_rename(root, cx))),
+                    .on_click(cx.listener(|root, _, window, cx| save_rename(root, window, cx))),
             )
-            .on_escape(move |_, cx| {
-                let _ = entity.update(cx, |root, cx| {
-                    root.pages.screen.arrange.rename = None;
-                    cx.notify();
-                });
+            .on_escape(move |window, cx| {
+                let _ = entity.update(cx, |root, cx| close(root, window, cx));
             })
             .into_any_element(),
     )

@@ -184,14 +184,15 @@ impl Kind {
         }
     }
 
-    /// What the tile shows in Arrange mode in place of its content: its kind and its settings,
-    /// in one line (`Party`; a kind with settings adds them after ` · `, as `Entries · 3 pins`).
-    /// Plain words from the tile's data: the kind's own view is not built in Arrange.
-    pub fn summary(&self) -> String {
+    /// The line a tile shows under its title in Arrange mode, in place of its content: what
+    /// its settings say, in one line (a section tile: `This session · NPCs`), from the tile's
+    /// data (the kind's own view is not built in Arrange). `None` when the title says it all
+    /// (`Party`): its stand-in is its title line only. It never repeats the title.
+    pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party | Self::Run => self.spec().title.to_owned(),
-            Self::Section(section) => section.summary(),
-            Self::Unknown(_) => format!("{} · needs a newer Splat", self.title()),
+            Self::Party | Self::Run => None,
+            Self::Section(section) => Some(section.summary()),
+            Self::Unknown(_) => Some("Needs a newer Splat".to_owned()),
         }
     }
 

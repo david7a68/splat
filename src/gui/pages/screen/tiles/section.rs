@@ -858,9 +858,27 @@ pub(crate) struct Settings {
     /// The note's path, kept while `This session` is chosen, so a change of mind keeps it.
     path: String,
     heading: String,
-    /// The headings of the note at a path, with the path and the index load they were read
-    /// from: read once per change of either, never per frame.
-    offered: Option<((String, u64), Vec<String>)>,
+}
+
+/// The note a section settings form's path names, with its headings' words, stamped with the
+/// path and the index load they were read from: read once per change of either, never per
+/// frame. View state of the window (`screen::State`), not of the draft, which holds only the
+/// DM's choices.
+#[derive(Default)]
+pub(crate) struct Offered(Option<Stamped<OfPath, Option<NoteHeadings>>>);
+
+/// What a settings form's offered headings were read from: the path and the index load.
+#[derive(PartialEq)]
+struct OfPath {
+    path: String,
+    generation: u64,
+}
+
+/// A note of the campaign, as the index names it, and its headings' words.
+#[derive(Clone)]
+struct NoteHeadings {
+    name: String,
+    headings: Vec<String>,
 }
 
 impl Settings {
@@ -873,7 +891,6 @@ impl Settings {
             on,
             path,
             heading: section.heading.clone(),
-            offered: None,
         }
     }
 
@@ -895,23 +912,33 @@ impl Settings {
     }
 }
 
-/// The section settings open in the page's dialog, if those are open.
-fn settings_mut(root: &mut SplatRoot) -> Option<&mut Settings> {
-    match root.pages.screen.settings.as_mut()?.draft.draft_mut() {
+/// The section settings open in the page's dialog, for the form to draw.
+fn settings(root: &SplatRoot) -> Option<&Settings> {
+    match super::super::settings::draft(root)? {
+        super::Draft::Section(settings) => Some(settings),
+    }
+}
+
+/// The section settings open in the page's dialog at this event, for a field to change.
+fn settings_mut<'r>(root: &'r mut SplatRoot, window: &Window) -> Option<&'r mut Settings> {
+    match super::super::settings::draft_mut(root, window)? {
         super::Draft::Section(settings) => Some(settings),
     }
 }
 
 /// The note at `path`, as the index names it, and its headings' words.
-fn note_headings(root: &SplatRoot, path: &str) -> Option<(String, Vec<String>)> {
+fn note_headings(root: &SplatRoot, path: &str) -> Option<NoteHeadings> {
     let index = root.app.lookup.index()?;
     let item = &index.items[index.at_path(path)?];
     let body = &item.entry.body;
-    let names = crate::sessions::headings(body)
+    let headings = crate::sessions::headings(body)
         .iter()
         .map(|heading| body[heading.text.clone()].to_owned())
         .collect();
-    Some((item.entry.name.clone(), names))
+    Some(NoteHeadings {
+        name: item.entry.name.clone(),
+        headings,
+    })
 }
 
 /// The section tile's settings form (`tiles::settings_form`): `This session` or `A note`; the
@@ -920,7 +947,7 @@ pub(super) fn settings_form(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    let settings = settings_mut(root)?;
+    let settings = settings(root)?;
     let (on, path, heading) = (settings.on, settings.path.clone(), settings.heading.clone());
     // The headings offered: this session's note's (read once per change of its words), or the
     // note's at the path (read once per path and load of the index).
@@ -941,31 +968,34 @@ pub(super) fn settings_form(
             (None, names)
         }
         On::Note => {
-            let key = (
-                path.trim().to_owned(),
-                root.app
+            let key = OfPath {
+                path: path.trim().to_owned(),
+                generation: root
+                    .app
                     .lookup
                     .index()
                     .map_or(0, |index| index.generation()),
-            );
-            let kept = settings_mut(root)?
+            };
+            let kept = root
+                .pages
+                .screen
                 .offered
+                .0
                 .as_ref()
-                .filter(|(of, _)| *of == key)
-                .map(|(_, names)| names.clone());
-            let found = note_headings(root, &key.0);
-            let names = match kept {
-                Some(names) => names,
+                .and_then(|offered| offered.get(&key))
+                .cloned();
+            let found = match kept {
+                Some(found) => found,
                 None => {
-                    let names = found
-                        .as_ref()
-                        .map(|(_, names)| names.clone())
-                        .unwrap_or_default();
-                    settings_mut(root)?.offered = Some((key, names.clone()));
-                    names
+                    let found = note_headings(root, &key.path);
+                    root.pages.screen.offered = Offered(Some(Stamped::new(key, found.clone())));
+                    found
                 }
             };
-            (Some(found.map(|(name, _)| name)), names)
+            match found {
+                Some(NoteHeadings { name, headings }) => (Some(Some(name)), headings),
+                None => (Some(None), Vec::new()),
+            }
         }
     };
     let mut form = div().flex().flex_col();
@@ -978,8 +1008,8 @@ pub(super) fn settings_form(
             ["This session", "A note"],
             usize::from(on == On::Note),
         )
-        .on_select(cx.listener(|root: &mut SplatRoot, at: &usize, _, cx| {
-            if let Some(settings) = settings_mut(root) {
+        .on_select(cx.listener(|root: &mut SplatRoot, at: &usize, window, cx| {
+            if let Some(settings) = settings_mut(root, window) {
                 settings.on = if *at == 1 { On::Note } else { On::ThisSession };
             }
             cx.notify();
@@ -998,12 +1028,14 @@ pub(super) fn settings_form(
             kit::TextField::new("screen-section-note", path)
                 .name("Note")
                 .placeholder("Folder/Note.md")
-                .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
-                    if let Some(settings) = settings_mut(root) {
-                        words.clone_into(&mut settings.path);
-                    }
-                    cx.notify();
-                })),
+                .on_change(
+                    cx.listener(|root: &mut SplatRoot, words: &str, window, cx| {
+                        if let Some(settings) = settings_mut(root, window) {
+                            words.clone_into(&mut settings.path);
+                        }
+                        cx.notify();
+                    }),
+                ),
         ));
     }
     let chosen = offered
@@ -1021,12 +1053,16 @@ pub(super) fn settings_form(
         "Choose a heading"
     })
     .blocked((offered.is_empty()).then_some("The note has no headings yet."))
-    .on_select(cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
-        if let (Some(name), Some(settings)) = (offered.get(*at).cloned(), settings_mut(root)) {
-            settings.heading = name;
-        }
-        cx.notify();
-    }));
+    .on_select(
+        cx.listener(move |root: &mut SplatRoot, at: &usize, window, cx| {
+            if let (Some(name), Some(settings)) =
+                (offered.get(*at).cloned(), settings_mut(root, window))
+            {
+                settings.heading = name;
+            }
+            cx.notify();
+        }),
+    );
     form = form.child(kit::field(
         "Heading",
         Some("Choose one, or type a heading the note does not have yet.".into()),
@@ -1034,12 +1070,14 @@ pub(super) fn settings_form(
         div().flex().flex_col().gap(theme::XS).child(choose).child(
             kit::TextField::new("screen-section-heading", heading)
                 .name("Heading")
-                .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
-                    if let Some(settings) = settings_mut(root) {
-                        words.clone_into(&mut settings.heading);
-                    }
-                    cx.notify();
-                })),
+                .on_change(
+                    cx.listener(|root: &mut SplatRoot, words: &str, window, cx| {
+                        if let Some(settings) = settings_mut(root, window) {
+                            words.clone_into(&mut settings.heading);
+                        }
+                        cx.notify();
+                    }),
+                ),
         ),
     ));
     Some(form.into_any_element())

@@ -13,7 +13,7 @@ mod section;
 
 #[cfg(test)]
 pub(super) use section::editor_of;
-pub(crate) use section::session_editor;
+pub(crate) use section::{Offered, session_editor};
 pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]
@@ -54,17 +54,18 @@ impl Draft {
     }
 }
 
-/// The form of the draft open in `root.pages.screen.settings`: its fields edit that draft and
-/// nothing else, so `Cancel` leaves the file as it was. Each kind draws its own fields from the
-/// kit.
+/// The form of the settings draft open (`super::settings::draft`): its fields edit that draft
+/// and nothing else (`super::settings::draft_mut`, at the field's event), so `Cancel` leaves the
+/// file as it was. Each kind draws its own fields from the kit.
 pub(super) fn settings_form(
     root: &mut SplatRoot,
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    match root.pages.screen.settings.as_ref()?.draft.draft() {
-        Draft::Section(_) => section::settings_form(root, cx),
-    }
+    let form = match super::settings::draft(root)? {
+        Draft::Section(_) => section::settings_form,
+    };
+    form(root, cx)
 }
 
 /// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result

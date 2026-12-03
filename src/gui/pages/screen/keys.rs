@@ -22,7 +22,16 @@ pub(crate) fn key_down(
     if root.app.page != crate::Page::Screen || root.modal_open(cx) {
         return;
     }
-    let Some(View::Grid(shown)) = super::view(root) else {
+    // The mode as the page is at this key (`PageMode::at`), not as the last frame left it.
+    let view = super::view(root);
+    let ground = super::ground_of(root, view.as_ref(), window);
+    let arranging = root
+        .pages
+        .screen
+        .mode
+        .at(ground.as_ref(), &root.app.screen)
+        .arranging();
+    let Some(View::Grid(shown)) = view else {
         return;
     };
     let keystroke = &event.keystroke;
@@ -43,9 +52,7 @@ pub(crate) fn key_down(
             None => true,
         },
         (_, Some(n)) if only(true, false, false) => show_grid(root, &shown, n - 1),
-        _ if root.app.screen_mode.arranging()
-            && (only(false, false, false) || only(false, false, true)) =>
-        {
+        _ if arranging && (only(false, false, false) || only(false, false, true)) => {
             arrange_key(root, &shown, key, m.shift, window, cx)
         }
         _ if only(false, false, false) => tile_key(root, &shown, key, window, cx),
@@ -65,7 +72,7 @@ pub(crate) fn notes_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if root.app.page != crate::Page::Screen || root.app.screen_mode.arranging() {
+    if root.app.page != crate::Page::Screen || super::mode(root, window).arranging() {
         return false;
     }
     let Some(View::Grid(shown)) = super::view(root) else {
@@ -142,10 +149,11 @@ fn focus_tile(
     true
 }
 
-/// Show grid `at`; past the last grid nothing changes (the keys stop at the ends).
+/// Show grid `at`; past the last grid nothing changes (the keys stop at the ends). A drag on
+/// the grid shown before drops at once (`super::show_grid`).
 fn show_grid(root: &mut SplatRoot, shown: &ShownGrid, at: usize) -> bool {
     if let Some((id, _)) = shown.grids.get(at) {
-        root.app.screen_kept.show(shown.campaign, id);
+        super::show_grid(root, shown.campaign, id);
     }
     true
 }
@@ -178,7 +186,7 @@ fn arrange_key(
         return false;
     }
     let tile = held.map(|at| (&tiles[at].0, tiles[at].1));
-    super::arrange::key(root, tile, key, shift, cx)
+    super::arrange::key(root, tile, key, shift, window, cx)
 }
 
 /// A plain key for the tile that holds the keyboard: Up and Down in its rows, else its kind's.

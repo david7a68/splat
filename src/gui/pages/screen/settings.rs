@@ -6,12 +6,41 @@
 //! the tile changed since (a sync), the dialog stays open and says so, with `Keep editing` (the
 //! hold now holds the tile as it is, so a second Save replaces those settings) and `Discard`;
 //! when the tile is gone, only `Discard`. `Cancel` and Escape write nothing. The form is small,
-//! so its words stay unsaved until its own `Save` (AGENTS.md, Saved work stays saved).
-use super::tiles;
+//! so its words stay unsaved until its own `Save` (AGENTS.md, Saved work stays saved). The
+//! dialog is Arrange mode's (`super::Form`): when Arrange ends, it goes with its words.
+use super::{Form, arrange, tiles};
 use crate::gui::theme::{Type, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{OnTile, Reason, SettingsDraft, TileKey, Why};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, div};
+
+/// The settings dialog open, as the mode holds it now (for drawing).
+fn shown(root: &SplatRoot) -> Option<&Open> {
+    match root.pages.screen.mode.last().form()? {
+        Form::Settings(open) => Some(open),
+        Form::Rename(_) => None,
+    }
+}
+
+/// The draft of the settings dialog open, for its form to draw (`tiles::settings_form`).
+pub(super) fn draft(root: &SplatRoot) -> Option<&tiles::Draft> {
+    shown(root).map(|open| open.draft.draft())
+}
+
+/// The draft of the settings dialog open at this event, for its form's fields to change
+/// (`super::mode`): with Arrange ended there is none.
+pub(super) fn draft_mut<'r>(
+    root: &'r mut SplatRoot,
+    window: &Window,
+) -> Option<&'r mut tiles::Draft> {
+    match super::mode(root, window).form_mut()? {
+        Form::Settings(open) => {
+            open.refused = None;
+            Some(open.draft.draft_mut())
+        }
+        Form::Rename(_) => None,
+    }
+}
 
 /// A settings dialog that is open: the draft with its hold, and why its last Save was refused,
 /// while that is said.
@@ -21,8 +50,8 @@ pub(crate) struct Open {
     refused: Option<Reason>,
 }
 
-/// Open the settings of the tile `key` names: true when its kind has any.
-pub(super) fn open(root: &mut SplatRoot, key: &TileKey, title: String) -> bool {
+/// Open the settings of the tile `key` names, in Arrange mode: true when its kind has any.
+pub(super) fn open(root: &mut SplatRoot, key: &TileKey, title: String, window: &Window) -> bool {
     let Some(draft) = root
         .app
         .screen
@@ -30,12 +59,11 @@ pub(super) fn open(root: &mut SplatRoot, key: &TileKey, title: String) -> bool {
     else {
         return false;
     };
-    root.pages.screen.settings = Some(Open {
+    super::mode(root, window).open(Form::Settings(Open {
         title,
         draft,
         refused: None,
-    });
-    true
+    }))
 }
 
 /// Why a dialog's commit was refused, in its words; `thing` names its target (`tile`, `grid`).
@@ -72,7 +100,7 @@ pub(super) fn dialog(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let open = root.pages.screen.settings.as_ref()?;
+    let open = shown(root)?;
     let title = format!("{} settings", open.title);
     let waits = open.draft.draft().kind().err();
     let refused = open.refused.clone();
@@ -91,8 +119,9 @@ pub(super) fn dialog(
             dialog = dialog
                 .action(
                     kit::Button::secondary("screen-settings-keep", "Keep editing").on_click(
-                        cx.listener(|root, _, _, cx| {
-                            if let Some(open) = &mut root.pages.screen.settings {
+                        cx.listener(|root, _, window, cx| {
+                            if let Some(Form::Settings(open)) = super::mode(root, window).form_mut()
+                            {
                                 open.refused = None;
                             }
                             cx.notify();
@@ -100,42 +129,53 @@ pub(super) fn dialog(
                     ),
                 )
                 .destructive(
-                    kit::Button::destructive("screen-settings-discard", "Discard")
-                        .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
+                    kit::Button::destructive("screen-settings-discard", "Discard").on_click(
+                        cx.listener(|root, _, window, cx| {
+                            arrange::close(root, window, cx);
+                        }),
+                    ),
                 );
         }
         Some(Reason::Gone) | Some(Reason::Rule(Why::OtherKind)) => {
             dialog = dialog.destructive(
-                kit::Button::destructive("screen-settings-discard", "Discard")
-                    .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
+                kit::Button::destructive("screen-settings-discard", "Discard").on_click(
+                    cx.listener(|root, _, window, cx| {
+                        arrange::close(root, window, cx);
+                    }),
+                ),
             );
         }
         _ => {
             dialog = dialog
                 .action(
-                    kit::Button::secondary("screen-settings-cancel", "Cancel")
-                        .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
+                    kit::Button::secondary("screen-settings-cancel", "Cancel").on_click(
+                        cx.listener(|root, _, window, cx| {
+                            arrange::close(root, window, cx);
+                        }),
+                    ),
                 )
                 .action(
                     kit::Button::primary("screen-settings-save", "Save")
                         .blocked(waits)
-                        .on_click(cx.listener(|root, _, _, cx| save(root, cx))),
+                        .on_click(cx.listener(|root, _, window, cx| save(root, window, cx))),
                 );
         }
     }
     Some(
         dialog
-            .on_escape(move |_, cx| {
-                let _ = entity.update(cx, close);
+            .on_escape(move |window, cx| {
+                let _ = entity.update(cx, |root, cx| arrange::close(root, window, cx));
             })
             .into_any_element(),
     )
 }
 
 /// Commit the draft: the dialog closes when it was written (or changed nothing), and stays open
-/// with why when it was refused.
-fn save(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    let Some(open) = root.pages.screen.settings.as_mut() else {
+/// with why when it was refused. With Arrange ended there is no dialog and nothing to write.
+fn save(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    let ground = super::ground(root, window);
+    let mode = root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+    let Some(Form::Settings(open)) = mode.form_mut() else {
         return;
     };
     let Ok(kind) = open.draft.draft().kind() else {
@@ -146,13 +186,10 @@ fn save(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         .screen
         .commit_pending(&mut open.draft, OnTile::Settings(kind))
     {
-        Ok(_) => root.pages.screen.settings = None,
+        Ok(_) => {
+            mode.close();
+        }
         Err(reason) => open.refused = Some(reason),
     }
-    cx.notify();
-}
-
-fn close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    root.pages.screen.settings = None;
     cx.notify();
 }

@@ -4,7 +4,7 @@
 //! captures at 960×1080, 1920×1080 and 1920×2160).
 use crate::Page;
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
+use crate::gui::harness::{Batched, Shell};
 use gpui::{Bounds, Modifiers, MouseMoveEvent, Pixels, PlatformInput, px, size};
 use std::fs;
 
@@ -1518,7 +1518,7 @@ fn place_of(shell: &mut Shell, tile: &str) -> Option<crate::screen::Place> {
 }
 
 fn arranging(shell: &mut Shell) -> bool {
-    shell.read(|root| root.app.screen_mode.arranging())
+    shell.read(|root| root.pages.screen.mode.last().arranging())
 }
 
 /// Arrange mode by the pointer: `Arrange` turns it on; a drag on a tile moves an outline at whole
@@ -1553,6 +1553,8 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         // Three rows down, under the fight: free (the built-in section tile is at its right).
         // A row and its gap: the party's tile is a row taller than the fight's.
         let row = tile(&mut shell, "Party").size.height - tile(&mut shell, "Fight").size.height;
+        // A column and its gap: the fight's tile spans three.
+        let column = tile(&mut shell, "Fight").size.width / 3.0;
         // Over free cells: the outline in the accent.
         shell.mouse(Down, fight.center(), none);
         let free = gpui::point(fight.center().x, fight.center().y + row * 3.0);
@@ -1575,6 +1577,23 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             Some(from),
             "a release over taken cells puts the tile back"
         );
+        // The corner handle: the outline shows the span the tile reaches; Escape drops it.
+        let handle = shell.bounds("resize Fight").expect("the fight's handle");
+        let wider = gpui::point(handle.center().x + column * 2.0, handle.center().y);
+        shell.mouse(Down, handle.center(), none);
+        shell.mouse(Move, wider, none);
+        assert!(
+            shell.bounds("drag outline").is_some(),
+            "the outline of the new span"
+        );
+        shell.capture(&format!("screen-arrange__06-resize__{suffix}"));
+        shell.press("escape");
+        shell.mouse(Up, wider, none);
+        assert!(
+            arranging(&mut shell) && shell.bounds("drag outline").is_none(),
+            "Escape drops the resize, and Arrange stays"
+        );
+        assert_eq!(place_of(&mut shell, "fight"), Some(from), "with no write");
         // Over free cells, a release moves it.
         shell.mouse(Down, fight.center(), none);
         shell.mouse(Move, free, none);
@@ -1638,7 +1657,74 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             "the Undo says why"
         );
         shell.capture(&format!("screen-arrange__05-undo-refused__{suffix}"));
+        // Two events with no frame drawn between them: the mode is the page's at each event.
+        // A press and its release before the next frame (a touchpad tap): the release ends the
+        // drag, so a later move and release elsewhere move nothing.
+        let from = place_of(&mut shell, "fight").expect("the fight");
+        let fight = shell.bounds("move Fight").expect("the fight's cover");
+        let elsewhere = gpui::point(fight.center().x, fight.center().y + column * 3.0);
+        shell.pointer_batch(vec![
+            button(true, fight.center()),
+            button(false, fight.center()),
+        ]);
+        assert!(
+            shell.read(|root| root.pages.screen.mode.last().drag().is_none()),
+            "a tap’s release ends its drag before the next frame"
+        );
+        shell.mouse(Move, elsewhere, none);
+        shell.mouse(Up, elsewhere, none);
+        assert_eq!(
+            place_of(&mut shell, "fight"),
+            Some(from),
+            "and a later release moves nothing"
+        );
+        // A grab, then another grid shown by its key and the release before the next frame:
+        // the drag went with its grid, and the release writes nothing.
+        shell.click("Add grid");
+        shell.press("ctrl-1");
+        shell.mouse(Down, fight.center(), none);
+        shell.mouse(Move, elsewhere, none);
+        assert!(shell.bounds("drag outline").is_some(), "a drag in progress");
+        shell.pointer_batch(vec![
+            Batched::Then(Box::new(|window, cx| {
+                let os = cx.platform_info().os;
+                let keystroke = gpui::Keystroke::parse_with_os("ctrl-2", os).expect("a key");
+                window.dispatch_keystroke(keystroke, cx);
+            })),
+            button(false, elsewhere),
+        ]);
+        assert_eq!(
+            grid_shown(&mut shell),
+            "Grid 2",
+            "the key showed another grid"
+        );
+        assert_eq!(
+            place_of(&mut shell, "fight"),
+            Some(from),
+            "a release after another grid shows writes nothing"
+        );
     }
+}
+
+/// The left button down (`down`) or up at `at`, as one platform event.
+fn button(down: bool, at: gpui::Point<Pixels>) -> Batched {
+    let (button, modifiers) = (gpui::MouseButton::Left, Modifiers::default());
+    Batched::Input(if down {
+        PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position: at,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        })
+    } else {
+        PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button,
+            position: at,
+            modifiers,
+            click_count: 1,
+        })
+    })
 }
 
 /// Arrange mode by the keys: with a tile holding the keyboard the arrows move it a cell, Shift
@@ -1811,6 +1897,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
         painted(&mut shell).contains("Give it a name."),
         "and says why"
     );
+    shell.capture("screen-arrange-band__02-rename-refused__1920x1080");
     assert_eq!(grid_shown(&mut shell), "Grid 2", "nothing was written");
     shell.press("backspace");
     shell.type_text("Table");
@@ -1872,8 +1959,33 @@ fn arrange_mode_grids_tiles_and_row_height() {
     playing(&mut narrow);
     narrow.click("Arrange");
     assert!(arranging(&mut narrow));
+    // The band at the narrowest size, with two grids, and its `Add tile` menu.
+    narrow.click("Add grid");
+    narrow.capture("screen-arrange-band__03-two-grids__960x1080");
+    narrow.click("Add tile");
+    narrow.capture("screen-arrange-band__04-add-tile-menu__960x1080");
+    narrow.press("escape");
+    assert!(
+        arranging(&mut narrow),
+        "Escape closes the menu and Arrange stays"
+    );
+    // The rename dialog open, words typed: a grid that stacks ends Arrange mode, and the form
+    // goes with it, its words not written (not even by its Enter).
+    narrow.click("More for grid “Grid 2”");
+    narrow.click("Rename");
+    narrow.type_text("Lost");
     narrow.update(|root, _, _| root.app.toggle_lookup());
     assert!(!arranging(&mut narrow), "a stacked grid ends Arrange mode");
+    narrow.press("enter");
+    assert!(
+        narrow.bounds("screen-rename-name").is_none(),
+        "the rename dialog went with Arrange"
+    );
+    assert_eq!(
+        grid_shown(&mut narrow),
+        "Grid 2",
+        "and its words were not written"
+    );
     narrow.click("Arrange");
     assert!(
         !arranging(&mut narrow),

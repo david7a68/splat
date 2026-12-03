@@ -3709,11 +3709,15 @@ over a change it did not see.
 - **Arrange.** `Arrange` in the band turns it on, and `Done` (primary, Enter, Escape) ends it; Enter is
   `Done` while the keyboard is on a tile itself or on no control (a focused `Remove` or the row height's
   field takes its own Enter). No tile acts. In Arrange a tile shows a stand-in in place of its content: its
-  title line, and under it one muted `Small` line that says its kind and its settings (`Section · this
-  session’s “NPCs”`, `Entries · 3 pins`, `Party`). The kind's own view is not built, so nothing in it can
-  take a press, a key or the keyboard. Each tile then has a hairline frame with `RADIUS_CONTROL`, the
-  grid's free cells show as a faint dot at each cell corner (painted only for the rows in view), and its
-  title line gains `Settings` (a gear) and `Remove` (`×`) at its end.
+  title line, and under it, when its settings say more than its title, one muted `Small` line of them (a
+  section tile: `This session · NPCs`); a kind with nothing more to say (`Party`) shows its title line
+  only. The kind's own view is not built, so nothing in it can take a press, a key or the keyboard. Each
+  tile then has a hairline frame with `RADIUS_CONTROL`, and its title line gains `Settings` (a gear) and
+  `Remove` (`×`) at its end. The grid shows its free cells as one faint dot at each crossing of a column
+  gap and a row gap (at the gap's centre), none under a tile, for the rows in use and two more or for the
+  rows that fill the room, whichever is more; only the rows in view are painted.
+  A small form opened in Arrange (a tile's settings, `Rename`) is Arrange's: when Arrange ends (`Done`, a
+  room that turns stacked, the session no longer played), it closes and its words go, with no write.
   - **Move.** A drag on a tile moves it. An outline at whole cells follows the pointer, in the accent colour
     where the tile can go and in the warning colour with the word `Taken` where another tile is. A release
     over taken cells puts the tile back. Escape drops a drag with no write; so does a change of the grid
