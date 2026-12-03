@@ -1,6 +1,7 @@
-//! One module for each tile kind. A kind gives the tile contract (`super::tile`) its [`View`] and
-//! takes the keys its tile gets while it holds the keyboard. A kind this Splat has not built shows
-//! `This tile needs a newer Splat.` and keeps its JSON (`screen::Unknown`).
+//! One module for each tile kind. A kind gives the tile contract (`super::tile`) its [`View`],
+//! keeps what it needs from frame to frame in [`Kept`], and takes the keys its tile gets while
+//! it holds the keyboard. A kind this Splat has not built shows `This tile needs a newer
+//! Splat.` and keeps its JSON (`screen::Unknown`).
 use super::tile::{Body, Room, View};
 use crate::gui::SplatRoot;
 use crate::screen::{Kind, Tile};
@@ -10,11 +11,59 @@ mod party;
 mod run;
 mod section;
 
-pub(super) use section::Editor as SectionEditor;
 pub(super) use section::{save_key, take_keyboard};
+
+#[cfg(test)]
+pub(crate) use party::PARTY_WORK;
 
 /// The words of a tile whose kind this Splat cannot show.
 pub(super) const NEEDS_NEWER: &str = "This tile needs a newer Splat.";
+
+/// What each kind keeps from frame to frame, in its tile's window state (`TileState`).
+#[derive(Default)]
+pub(crate) struct Kept {
+    pub(crate) party: party::Kept,
+    /// A section tile's editor of its note.
+    pub(crate) section: Option<section::Editor>,
+}
+
+/// A kind's settings in progress, kept by the page while its settings dialog is open
+/// (`super::settings`): one variant for each kind that has settings, holding its own module's
+/// draft type. A kind with no variant has no settings, and its tile has no `Settings`.
+pub(crate) enum Draft {
+    Section(section::Settings),
+}
+
+impl Draft {
+    /// A draft of `kind`'s settings as they are now, or `None` for a kind with none.
+    pub(super) fn of(kind: &Kind) -> Option<Self> {
+        match kind {
+            Kind::Section(section) => Some(Self::Section(section::Settings::of(section))),
+            Kind::Party | Kind::Run | Kind::Unknown(_) => None,
+        }
+    }
+
+    /// The kind with the draft's settings, to write (`Arrange::Settings`), or why `Save` waits
+    /// (a heading not chosen yet).
+    pub(super) fn kind(&self) -> Result<Kind, &'static str> {
+        match self {
+            Self::Section(settings) => settings.kind(),
+        }
+    }
+}
+
+/// The form of the draft open in `root.pages.screen.settings`: its fields edit that draft and
+/// nothing else, so `Cancel` leaves the file as it was. Each kind draws its own fields from the
+/// kit.
+pub(super) fn settings_form(
+    root: &mut SplatRoot,
+    _window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::AnyElement> {
+    match root.pages.screen.settings.as_ref()?.draft {
+        Draft::Section(_) => section::settings_form(root, cx),
+    }
+}
 
 /// What `tile`'s kind shows in `room`.
 pub(super) fn view(
@@ -32,10 +81,12 @@ pub(super) fn view(
     }
 }
 
-/// A plain key while `tile` holds the keyboard; `own` when the tile itself has it (not a
-/// control in it, which takes Enter itself). True when the kind took it.
+/// A plain key of the kind's own while `tile` holds the keyboard; `own` when the tile itself has
+/// it (not a row or a control in it, whose Enter is its own). Up and Down in rows are the
+/// contract's (`tile::step_rows`). True when the kind took it.
 pub(super) fn key(
     root: &mut SplatRoot,
+    held: &crate::screen::TileKey,
     tile: &Tile,
     key: &str,
     own: bool,
@@ -43,9 +94,8 @@ pub(super) fn key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match &tile.kind {
-        Kind::Party => party::key(root, tile, key, own, cx),
+        Kind::Party | Kind::Unknown(_) => false,
         Kind::Run => run::key(root, key, own, cx),
-        Kind::Section(section) => section::key(root, tile, section, key, own, window, cx),
-        Kind::Unknown(_) => false,
+        Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
     }
 }

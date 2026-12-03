@@ -20,6 +20,7 @@ pub struct Row {
     grows: bool,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
+    focus: Option<gpui::FocusHandle>,
 }
 
 impl Row {
@@ -32,7 +33,15 @@ impl Row {
             grows: false,
             children: Vec::new(),
             on_click: None,
+            focus: None,
         }
+    }
+
+    /// Its keyboard focus is this handle, which the caller keeps: a list that moves the
+    /// keyboard from row to row (a DM screen tile's rows) focuses the row it chose.
+    pub fn focus_handle(mut self, focus: &gpui::FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
     }
 
     /// Its height (default a `Scan` row). Use `Density::row()` or a run scale's row.
@@ -85,6 +94,9 @@ impl RenderOnce for Row {
             .rounded(RADIUS_CONTROL)
             .when(self.selected, |row| row.bg(c.selected))
             .when(!self.selected, |row| row.hover(|s| s.bg(c.hover)))
+            .when_some(self.focus, |row, focus| {
+                row.track_focus(&focus.tab_stop(true))
+            })
             .focusable()
             .tab_stop(true)
             .role(gpui::Role::Button)

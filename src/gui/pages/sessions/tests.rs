@@ -2317,6 +2317,26 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
+    // Beside the DM screen, a press on the page's blank room leaves the keyboard on no
+    // control: what the DM types or pastes still goes in the note. No page keeps a keyboard of
+    // its own that the panel does not know (`gui::page_focus`).
+    shell.click("DM screen");
+    assert!(shell.read(|root| root.app.sessions.notes_open));
+    let grid = shell.bounds("screen-grid").expect("the DM screen's grid");
+    shell.click_at(gpui::point(
+        grid.right() - gpui::px(40.0),
+        grid.bottom() - gpui::px(40.0),
+    ));
+    shell.type_text("Screen words");
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Pasted beside".into()));
+    });
+    shell.press("ctrl-v");
+    let words = note_words(&mut shell);
+    assert!(
+        words.contains("Screen words") && words.contains("Pasted beside"),
+        "words typed and pasted beside the DM screen go in the note: {words:?}"
+    );
     // Issue 984 in the panel: Ctrl+B on a selection puts strong marks around it, and one
     // Ctrl+Z takes them back.
     let unmarked = note_words(&mut shell);

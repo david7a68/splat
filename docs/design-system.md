@@ -258,7 +258,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink).entry(name).roller(Option<row>)` | A number that rolls (a sheet's modifier, save, skill). It asks through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
-| Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap |
+| Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard) |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws the partly-chosen dash. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Menu (`menu`) | `MenuButton::new(id, Button).item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().on_click(f))` | A row's `⋯`, `New ▾`. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
@@ -3724,8 +3724,9 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   the DM screen of the campaign. It lasts until Splat's next write of `DM screen.json`, whatever makes that
   write (an arrange act, a change of pins, another tile's Undo), a change of the file from outside, or the
   end of the session; the one write path ends it, not each caller. So a later change is never lost to the
-  Undo of an older act. Undo puts back the file's exact bytes from before the act, and refuses with
-  `DM screen.json changed since. Nothing was put back.` when the file holds other bytes.
+  Undo of an older act. Undo puts back the file's exact bytes from before the act (no file, when the act
+  made it), and refuses with `Nothing was put back. DM screen.json changed since.` (a typed refusal at its
+  limit: the act, then its cause) when the file holds other bytes.
 - Arranging needs the mouse only for a drag; every act also has the keys above or a control that Tab reaches.
 
 ### The file
@@ -3769,6 +3770,14 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   the keyboard; no key hint is drawn.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
+- **Rows.** A tile's list is the contract's rows (`tile::rows`): only the rows in view are built, and the
+  chosen row is the row with the keyboard. Up and Down move the keyboard to the next or the previous row
+  and bring it into view; Enter and a press are that row's own. No tile keeps a chosen index of its own.
+- **Settings.** A kind that has settings gives a draft of them and its form (`tiles::Draft`,
+  `tiles::settings_form`). `Settings` in Arrange mode, and `Add tile` for such a kind, open the form in a
+  dialog titled `<Title> settings` with `Cancel` and `Save`. `Save` writes the kind with its new settings
+  as an arrange act (`Changed “NPCs”.` with `Undo` in the page's footer); `Cancel` and Escape leave the
+  file as it was. The form is small, so its words stay unsaved until its own `Save`.
 
 Each kind has a least span, below which a resize stops, and a default span for a new tile:
 

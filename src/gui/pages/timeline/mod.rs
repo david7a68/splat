@@ -46,8 +46,6 @@ pub struct State {
     /// The open event's column and its title line, as the last frame laid them out: their
     /// heights, for whether the title line scrolls with the form (`detail::render`).
     pub(crate) detail_room: std::rc::Rc<std::cell::Cell<(Pixels, Pixels)>>,
-    /// The page's keyboard focus, so Ctrl+S reaches it while no field has the keyboard.
-    pub(crate) focus: Option<gpui::FocusHandle>,
     /// The disk conflict's comparison, made again only when the book or the file changes.
     comparison: Option<Comparison>,
 }
@@ -170,10 +168,9 @@ pub(crate) fn render(
         Vec::new(),
     );
     let focus = root
-        .pages
-        .timeline
-        .focus
-        .get_or_insert_with(|| cx.focus_handle())
+        .page_focus
+        .of(Page::Timeline)
+        .expect("the Timeline takes the keyboard")
         .clone();
     // With the keyboard at the root, the page takes it, so its keys reach it.
     if root.focus.is_focused(window) {

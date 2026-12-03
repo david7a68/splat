@@ -2,7 +2,10 @@
 //! lenient load and the built-in DM screen.
 use super::file::{built_in, read};
 use super::grid::Refused;
+use super::state::FILE;
 use super::*;
+use crate::design::outcome::Verb;
+use std::fs;
 
 /// A small repeatable random source, so a sequence repeats from run to run.
 struct Dice(u64);
@@ -401,4 +404,341 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
     );
     assert_eq!(stacked[1].1.y, party.height + 16.0);
     assert_eq!(height, party.height + 16.0 + fight.height);
+}
+
+/// A DM screen following a campaign root of its own.
+fn following() -> (tempfile::TempDir, DmScreen) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let mut screen = DmScreen::default();
+    screen.follow(
+        Some(dir.path()),
+        false,
+        false,
+        &crate::state_context::StateContext::new(),
+    );
+    (dir, screen)
+}
+
+/// The footer lines of `footer`: each line's words, and the press of the first Undo.
+fn footer_of(
+    screen: &DmScreen,
+    footer: &Footer,
+) -> (Vec<String>, Option<crate::design::results::Ticket>) {
+    use crate::design::outcome::{Messages, PaneFrame};
+    let frame = PaneFrame::new();
+    let mut messages = Messages::new();
+    screen.footer(&frame, &mut messages, footer);
+    let lines = messages.into_plain();
+    let ticket = lines
+        .iter()
+        .find_map(|line| line.press_undo())
+        .and_then(|press| press.ticket);
+    (lines.into_iter().map(|line| line.words).collect(), ticket)
+}
+
+fn grid_id(screen: &DmScreen, at: usize) -> GridId {
+    screen.screen().unwrap().grids()[at].id.clone()
+}
+
+/// The one write path over sequences of acts: each act's bytes reach the file; the newest act's
+/// Undo puts back the exact bytes from before it (no file before the first act); an older
+/// act's Undo ended at the next write, so pressing it changes nothing and a later act stays
+/// (A, an unrelated B, Undo of A); a refused act writes nothing and keeps the Undo it found.
+#[test]
+fn every_write_goes_through_one_path_and_ends_the_older_undo() {
+    let (dir, mut screen) = following();
+    let path = dir.path().join(FILE);
+    let disk = || fs::read(&path).ok();
+    assert_eq!(disk(), None, "the built-in DM screen writes no file");
+    let table = grid_id(&screen, 0);
+    let fight = TileId("fight".into());
+    let party = TileId("party".into());
+    let place = |col, row, cols, rows| Place::new(col, row, Span { cols, rows }).unwrap();
+    // A: remove the fight. B: move the party. C: add a grid.
+    let acts = [
+        Arrange::Tiles {
+            grid: table.clone(),
+            change: Change::Remove(fight.clone()),
+        },
+        Arrange::Tiles {
+            grid: table.clone(),
+            change: Change::Place {
+                tile: party.clone(),
+                to: place(2, 1, 4, 3),
+            },
+        },
+        Arrange::AddGrid {
+            id: GridId("second".into()),
+        },
+    ];
+    let mut tickets = Vec::new();
+    let mut befores = Vec::new();
+    for act in acts {
+        befores.push(disk());
+        screen.arrange(act).expect("the act is written");
+        let (words, ticket) = footer_of(&screen, &Footer::Page);
+        assert_eq!(words.len(), 1, "one result line: {words:?}");
+        tickets.push(ticket.expect("its Undo"));
+        assert_eq!(
+            read(&disk().unwrap()).unwrap(),
+            screen.screen().unwrap().clone(),
+            "what shows is what the file holds"
+        );
+    }
+    let (words, _) = footer_of(&screen, &Footer::Page);
+    assert_eq!(words, ["Added “Grid 2”."]);
+    // D: a new span for the party.
+    let held = disk();
+    assert_eq!(
+        screen.arrange(Arrange::Tiles {
+            grid: table.clone(),
+            change: Change::Place {
+                tile: party.clone(),
+                to: place(2, 1, 4, 4),
+            },
+        }),
+        Ok(())
+    );
+    assert_ne!(disk(), held);
+    befores.push(held);
+    tickets.push(footer_of(&screen, &Footer::Page).1.unwrap());
+    // A refused act writes nothing.
+    let held = disk();
+    assert_eq!(
+        screen.arrange(Arrange::RenameGrid {
+            grid: table.clone(),
+            name: "  ".into(),
+        }),
+        Err(NotWritten::Refused(Why::BlankName))
+    );
+    assert_eq!(disk(), held, "a refused act writes nothing");
+    assert!(
+        footer_of(&screen, &Footer::Page).1.is_some(),
+        "and keeps the Undo it found"
+    );
+    // The older acts' Undos ended at the next write: their presses change nothing.
+    for ticket in tickets.drain(..3) {
+        screen.undo(ticket).unwrap();
+        assert_eq!(disk(), held, "an older act's Undo puts nothing back");
+    }
+    // The newest act's Undo puts back the exact bytes from before it.
+    screen.undo(tickets.pop().unwrap()).unwrap();
+    assert_eq!(disk(), befores[3], "the exact bytes from before the act");
+    assert!(
+        footer_of(&screen, &Footer::Page).0.is_empty(),
+        "an Undo is the end of its line"
+    );
+    // The first act's Undo takes the file away again.
+    let (dir2, mut fresh) = following();
+    let table = grid_id(&fresh, 0);
+    fresh
+        .arrange(Arrange::Tiles {
+            grid: table,
+            change: Change::Remove(fight),
+        })
+        .unwrap();
+    let file = dir2.path().join(FILE);
+    assert!(file.exists());
+    let ticket = footer_of(&fresh, &Footer::Page).1.unwrap();
+    fresh.undo(ticket).unwrap();
+    assert!(!file.exists(), "no file, as before the first act");
+    assert_eq!(fresh.screen().unwrap().clone(), built_in());
+}
+
+/// A change from outside: a write over it refuses and keeps it, says so, and shows what the file
+/// holds; an Undo over it puts nothing back and says why.
+#[test]
+fn a_write_keeps_a_change_from_outside() {
+    let (dir, mut screen) = following();
+    let path = dir.path().join(FILE);
+    let table = grid_id(&screen, 0);
+    screen
+        .arrange(Arrange::RenameGrid {
+            grid: table.clone(),
+            name: "Night".into(),
+        })
+        .unwrap();
+    let ticket = footer_of(&screen, &Footer::Page).1.unwrap();
+    let outside = fs::read_to_string(&path).unwrap().replace("Night", "Dawn");
+    fs::write(&path, &outside).unwrap();
+    // The Undo finds other bytes than its act wrote: nothing goes back.
+    screen.undo(ticket).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+    let (words, _) = footer_of(&screen, &Footer::Page);
+    assert!(
+        words[0].starts_with("Nothing was put back. DM screen.json changed since."),
+        "the Undo says why: {words:?}"
+    );
+    // A write over a change Splat has not read yet keeps it and says so.
+    let (dir, mut screen) = following();
+    let path = dir.path().join(FILE);
+    let table = grid_id(&screen, 0);
+    screen
+        .arrange(Arrange::RenameGrid {
+            grid: table.clone(),
+            name: "Night".into(),
+        })
+        .unwrap();
+    let outside = fs::read_to_string(&path).unwrap().replace("Night", "Dawn");
+    fs::write(&path, &outside).unwrap();
+    assert_eq!(
+        screen.arrange(Arrange::AddGrid {
+            id: GridId("second".into())
+        }),
+        Err(NotWritten::ChangedOutside)
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        outside,
+        "the outside bytes stay"
+    );
+    assert_eq!(screen.screen().unwrap().grids()[0].name, "Dawn", "and show");
+    let (words, ticket) = footer_of(&screen, &Footer::Page);
+    assert_eq!(
+        words,
+        ["DM screen.json changed outside Splat. Your last change was not saved."],
+        "the conflict is said, and the older Undo ended with the outside change"
+    );
+    assert!(ticket.is_none());
+}
+
+/// A tile of a kind this Splat does not know keeps its JSON text, byte for byte, through a
+/// write of another tile; once it moves, its fields stay and its place is new.
+#[test]
+fn an_unknown_kind_keeps_its_text_through_a_write() {
+    let (dir, mut screen) = following();
+    let path = dir.path().join(FILE);
+    let tile = r#"{ "kind": "section",  "note": null, "id": "npcs",
+            "heading": "NPCs", "col": 0, "row": 3, "cols": 4, "rows": 2, "later": [1, 2] }"#;
+    fs::write(
+        &path,
+        format!(
+            r#"{{ "version": 1, "grids": [ {{ "id": "t", "name": "Table", "tiles": [
+            {{ "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" }},
+            {tile} ] }} ] }}"#
+        ),
+    )
+    .unwrap();
+    screen.follow(
+        Some(dir.path()),
+        false,
+        true,
+        &crate::state_context::StateContext::new(),
+    );
+    let grid = GridId("t".into());
+    screen
+        .arrange(Arrange::Tiles {
+            grid: grid.clone(),
+            change: Change::Place {
+                tile: TileId("party".into()),
+                to: Place::new(4, 0, Span { cols: 4, rows: 3 }).unwrap(),
+            },
+        })
+        .unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains(tile), "its text, byte for byte: {written}");
+    screen
+        .arrange(Arrange::Tiles {
+            grid,
+            change: Change::Place {
+                tile: TileId("npcs".into()),
+                to: Place::new(0, 5, Span { cols: 4, rows: 2 }).unwrap(),
+            },
+        })
+        .unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(
+        written.contains(r#""row":5"#)
+            && written.contains(r#""heading":"NPCs""#)
+            && written.contains(r#""later":[1,2]"#),
+        "moved, it keeps every field: {written}"
+    );
+}
+
+/// A tile's own change goes through the same write: its result and Undo are in that tile's
+/// footer only, the next write of any kind ends that Undo, and the last grid stays.
+#[test]
+fn a_tile_change_has_its_own_footer_and_the_same_undo_rule() {
+    let (dir, mut screen) = following();
+    let path = dir.path().join(FILE);
+    let table = grid_id(&screen, 0);
+    let party = TileId("party".into());
+    let own = Footer::Tile {
+        grid: table.clone(),
+        tile: party.clone(),
+    };
+    assert_eq!(
+        screen.edit_tile(&table, &party, |_| None),
+        Err(NotWritten::Refused(Why::NoChange)),
+        "an edit that changes nothing writes nothing"
+    );
+    assert!(!path.exists());
+    screen
+        .edit_tile(&table, &party, |kind| {
+            *kind = Kind::Run;
+            Some(Told::of(Verb::Change, "Party"))
+        })
+        .unwrap();
+    let (words, ticket) = footer_of(&screen, &own);
+    assert_eq!(words, ["Changed “Party”."], "in the tile's own footer");
+    assert!(
+        footer_of(&screen, &Footer::Page).0.is_empty(),
+        "not the page's"
+    );
+    let before = fs::read(&path).unwrap();
+    assert_eq!(
+        screen.arrange(Arrange::RemoveGrid {
+            grid: table.clone()
+        }),
+        Err(NotWritten::Refused(Why::LastGrid)),
+        "A DM screen has at least one grid."
+    );
+    screen
+        .arrange(Arrange::AddGrid {
+            id: GridId("second".into()),
+        })
+        .unwrap();
+    assert!(
+        footer_of(&screen, &own).0.is_empty(),
+        "the next write ended its Undo"
+    );
+    let added = fs::read(&path).unwrap();
+    screen.undo(ticket.unwrap()).unwrap();
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        added,
+        "so its press puts nothing back"
+    );
+    assert_ne!(added, before);
+    screen
+        .arrange(Arrange::RemoveGrid {
+            grid: GridId("second".into()),
+        })
+        .unwrap();
+    assert_eq!(screen.screen().unwrap().grids().len(), 1);
+}
+
+/// A change of a tile's settings is an arrange act: the same kind with other settings, its
+/// line in the page's footer; settings of another kind, or the same ones, write nothing.
+#[test]
+fn a_change_of_settings_is_an_arrange_act() {
+    let (dir, mut screen) = following();
+    let table = grid_id(&screen, 0);
+    let fight = TileId("fight".into());
+    let settings = |kind| Arrange::Settings {
+        grid: table.clone(),
+        tile: fight.clone(),
+        kind,
+    };
+    assert_eq!(
+        screen.arrange(settings(Kind::Party)),
+        Err(NotWritten::Refused(Why::OtherKind)),
+        "settings of another kind"
+    );
+    assert_eq!(
+        screen.arrange(settings(Kind::Run)),
+        Err(NotWritten::Refused(Why::NoChange)),
+        "the same settings"
+    );
+    assert!(!dir.path().join(FILE).exists(), "nothing was written");
 }
