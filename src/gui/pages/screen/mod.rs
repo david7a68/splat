@@ -21,7 +21,8 @@ use std::path::PathBuf;
 mod arrange;
 mod band;
 mod keys;
-pub(crate) use keys::key_down;
+pub(crate) use keys::{key_down, notes_key, save_key};
+pub(crate) use tiles::session_editor;
 mod settings;
 mod tile;
 mod tiles;
@@ -67,6 +68,8 @@ pub struct State {
     pub(crate) mode: screen::PageMode<Form>,
     /// Arrange mode's own GPUI state (the grid's geometry, the cells in use).
     pub(crate) arrange: arrange::State,
+    /// The note a section settings form's path names, with its headings (view state).
+    pub(crate) offered: tiles::Offered,
 }
 
 /// The one small form Arrange mode can hold open (`screen::Mode::open`): it goes, with its

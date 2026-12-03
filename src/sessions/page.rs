@@ -461,6 +461,9 @@ thread_local! {
     /// How many times this thread worked out the session being played (a frame with no change
     /// works it out none).
     pub static PLAYED_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times this thread went through the list of session notes to find one (a frame
+    /// with no change goes through it none).
+    pub static NOTE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether a session is being played (W14), and which: the answer of `played_session`.
@@ -659,6 +662,12 @@ pub struct Sessions {
     /// The listed notes. Every change gives a new revision, so what is worked out from them
     /// (the session being played) is kept until they change.
     notes: crate::design::memo::Revised<Vec<Note>>,
+    /// Where each note's id is in `notes`, made once per change of them: a frame finds a note
+    /// by its id without a scan of the list (`gv_note_of`).
+    ids: crate::design::memo::Memo<
+        crate::design::memo::Revision,
+        std::collections::HashMap<Uuid, usize>,
+    >,
     /// The session being played and the dated words, kept for the inputs they were worked out
     /// from (`played_session`, `current_dated`).
     played: Option<(PlayedInputs, Played, Option<String>)>,

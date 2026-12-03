@@ -205,10 +205,13 @@ fn a_place_stays_inside_the_columns() {
     // A resize stops at the tile in its way: the party (4 by 3 at 0, 0) drawn out to the right
     // and down past the fight (3 by 2 at 4, 0) takes the free span short of it with the most
     // cells; it never goes under the least, past the columns, or onto another tile.
-    // The built-in grid without its Lookup tile, so the fight has the columns to its right.
+    // The built-in grid less its section and Lookup tiles, so the fight has the columns to its
+    // right and the party the rows under it.
     let mut grid = built_in().grids()[0].clone();
-    grid.apply(Change::Remove(TileId("lookup".into())))
-        .expect("the built-in grid has the Lookup tile");
+    for id in ["what-happened", "lookup"] {
+        grid.apply(Change::Remove(TileId(id.into())))
+            .expect("a built-in tile");
+    }
     let party = TileId("party".into());
     assert_eq!(
         grid.reach(&party, 8, 5),
@@ -610,10 +613,16 @@ fn the_file_loads_leniently() {
           { "id": "a", "col": 10, "row": 0, "cols": 4, "rows": 2, "kind": "party" },
           { "id": "b", "col": 9, "row": 1, "cols": 3, "rows": 1, "kind": "run" },
           { "id": "a", "col": 0, "row": 0, "cols": 2, "rows": 1, "kind": "run" },
-          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "section",
-            "heading": "NPCs", "note": null },
-          { "id": "look", "col": 0, "row": 8, "cols": 4, "rows": 4, "kind": "lookup" },
-          { "id": "look-2", "col": 4, "row": 8, "cols": 4, "rows": 4, "kind": "lookup",
+          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "dice_tray",
+            "faces": [6, 20], "shown": null },
+          { "id": "d", "col": 3, "row": 5, "cols": 4, "rows": 5, "kind": "section",
+            "heading": "Forced trips", "note": "World/Gate Mechanics.md" },
+          { "id": "e", "col": 7, "row": 5, "cols": 4, "rows": 5, "kind": "section",
+            "heading": "NPCs" },
+          { "id": "f", "col": 0, "row": 10, "cols": 4, "rows": 5, "kind": "section",
+            "heading": 3 },
+          { "id": "look", "col": 4, "row": 10, "cols": 4, "rows": 6, "kind": "lookup" },
+          { "id": "look-2", "col": 8, "row": 10, "cols": 4, "rows": 6, "kind": "lookup",
             "note": 1 }
         ] },
         { "id": "table", "name": "Second", "tiles": [] }
@@ -637,16 +646,53 @@ fn the_file_loads_leniently() {
     let Kind::Unknown(unknown) = &grid.tile(&TileId("c".into())).unwrap().kind else {
         panic!("a kind this Splat does not know");
     };
-    assert_eq!(unknown.word(), Some("section"));
+    assert_eq!(unknown.word(), Some("dice_tray"));
     assert_eq!(
         serde_json::to_string(unknown.raw()).unwrap(),
-        r#"{"id":"c","col":0,"row":5,"cols":3,"rows":2,"kind":"section","heading":"NPCs","note":null}"#,
+        r#"{"id":"c","col":0,"row":5,"cols":3,"rows":2,"kind":"dice_tray","faces":[6,20],"shown":null}"#,
         "its fields are kept as the file holds them"
     );
     assert_eq!(
         grid.tile(&TileId("c".into())).unwrap().kind.title(),
-        "Section"
+        crate::screen::Title::Kind("Dice tray".into())
     );
+    // A section tile: a note's heading by its path, or this session's heading; its title is
+    // the heading's words, and its settings go back to the file as they came.
+    let kind = |id: &str| grid.tile(&TileId(id.into())).unwrap().kind.clone();
+    let Kind::Section(note) = kind("d") else {
+        panic!("a section tile");
+    };
+    assert_eq!(note.target, Target::Note("World/Gate Mechanics.md".into()));
+    assert_eq!(
+        kind("d").title(),
+        crate::screen::Title::Words("Forced trips".into()),
+        "a section's title is the DM's words"
+    );
+    assert_eq!(
+        kind("d").summary().as_deref(),
+        Some("Gate Mechanics · Forced trips")
+    );
+    assert_eq!(
+        Kind::Section(Section::this_session("NPCs"))
+            .summary()
+            .as_deref(),
+        Some("This session · NPCs")
+    );
+    assert_eq!(
+        serde_json::to_string(&note.fields()).unwrap(),
+        r#"{"kind":"section","note":"World/Gate Mechanics.md","heading":"Forced trips"}"#
+    );
+    assert_eq!(kind("e"), Kind::Section(Section::this_session("NPCs")));
+    assert_eq!(
+        serde_json::to_string(&Section::this_session("NPCs").fields()).unwrap(),
+        r#"{"kind":"section","heading":"NPCs"}"#,
+        "this session's heading has no note"
+    );
+    // A heading that is not words: kept whole, as a tile whose settings do not read.
+    assert!(matches!(
+        kind("f"),
+        Kind::Unknown(unknown) if matches!(unknown.why(), CannotShow::Unreadable(_))
+    ));
     assert_eq!(
         grid.tile(&TileId("look".into())).unwrap().kind,
         Kind::Lookup
@@ -704,7 +750,12 @@ fn the_built_in_screen() {
         .collect();
     assert_eq!(
         tiles,
-        [("party", 0, 0), ("fight", 4, 0), ("lookup", 7, 0)],
+        [
+            ("party", 0, 0),
+            ("fight", 4, 0),
+            ("what-happened", 7, 0),
+            ("lookup", 0, 3)
+        ],
         "the built-in kinds at their first free places"
     );
     for tile in grid.tiles() {
@@ -745,12 +796,7 @@ fn settings_come_from_one_place() {
 /// the full width and its own height, in reading order.
 #[test]
 fn tiles_lay_out_on_the_columns_or_stacked() {
-    let screen = read(
-        br#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
-          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" } ] } ] }"#,
-    )
-    .unwrap();
+    let screen = built_in();
     let grid = &screen.grids()[0];
     // 12 columns of 50 and 11 gaps of 16.
     let width = 12.0 * 50.0 + 11.0 * 16.0;
@@ -773,14 +819,24 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
     );
     let fight = laid.iter().find(|(id, _)| id.0 == "fight").unwrap().1;
     assert_eq!(fight.x, 4.0 * 66.0);
-    assert_eq!(height, party.height);
+    // The grid is as tall as its lowest tile: the Lookup tile, 8 rows from row 3.
+    assert_eq!(height, 11.0 * 72.0 + 10.0 * 16.0);
     let (stacked, height) = lay(tiles(), 400.0, 72.0, 16.0, true);
     assert_eq!(
         stacked[0].1.width, 400.0,
         "stacked tiles take the full width"
     );
     assert_eq!(stacked[1].1.y, party.height + 16.0);
-    assert_eq!(height, party.height + 16.0 + fight.height);
+    let section = laid
+        .iter()
+        .find(|(id, _)| id.0 == "what-happened")
+        .unwrap()
+        .1;
+    let lookup = laid.iter().find(|(id, _)| id.0 == "lookup").unwrap().1;
+    assert_eq!(
+        height,
+        party.height + 16.0 + fight.height + 16.0 + section.height + 16.0 + lookup.height
+    );
     // The cells the page draws are not places: a cell under the last row a place may start on
     // is still a cell, and the index of taken cells answers for it.
     let mut deep = Grid::new(GridId("deep".into()), "Deep");
@@ -857,7 +913,7 @@ fn pins_keep_their_order_and_the_tab_shown() {
         (Some(&"entries".into()), Some(&3.into())),
         "pins that do not read: the tile is kept whole"
     );
-    assert_eq!(kind("e").title(), "Entries");
+    assert_eq!(kind("e").title(), Title::Kind("Entries".into()));
     let goblin = pins.get(0).unwrap().clone();
     let mill = pins.get(1).unwrap().clone();
     assert_eq!(pins.shown(None), Some(0), "the first tab with none kept");
@@ -1105,7 +1161,8 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
             1 => act(
                 &mut screen,
                 |s| tile_key(s, "party"),
-                OnTile::Move { col: 2, row: 1 },
+                // Two columns right, where the fight was (the Lookup tile is under the party).
+                OnTile::Move { col: 2, row: 0 },
             ),
             _ => act(
                 &mut screen,
@@ -1125,13 +1182,13 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     }
     let (words, _) = footer_of(&screen, &Footer::Page);
     assert_eq!(words, ["Added “Grid 2”."]);
-    // D: a new span for the party.
+    // D: a new span for the party: a column wider, up to the section tile.
     let held = disk();
     assert_eq!(
         act(
             &mut screen,
             |s| tile_key(s, "party"),
-            OnTile::Resize(Span { cols: 4, rows: 4 }),
+            OnTile::Resize(Span { cols: 5, rows: 3 }),
         ),
         Ok(Committed::Written)
     );

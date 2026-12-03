@@ -198,7 +198,7 @@ impl Target for TileKey {
         let tile = grid
             .tile(self.tile())
             .ok_or(Why::Grid(super::grid::Refused::NoSuchTile))?;
-        let (place, title) = (tile.place, tile.kind.title());
+        let (place, title) = (tile.place, tile.kind.title().to_string());
         let mut to_place = |to: Option<Place>, verb: Verb| {
             let to = to.ok_or(Why::Outside)?;
             if to == place {
@@ -304,7 +304,7 @@ impl Target for GridKey {
     fn apply(&self, screen: &mut Screen, act: OnGrid) -> Result<Told, Why> {
         match act {
             OnGrid::AddTile(tile) => {
-                let told = Told::of(Verb::Add, &tile.kind.title());
+                let told = Told::of(Verb::Add, tile.kind.title().words());
                 grid_mut(screen, self.grid())?
                     .apply(Change::Add(tile))
                     .map_err(Why::Grid)?;

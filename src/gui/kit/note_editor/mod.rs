@@ -130,7 +130,8 @@ impl NoteRead {
 
 /// A note editor's state that the caller keeps (`NoteEditor::handle`): it reads the note and
 /// places the caret and writes words, all in bytes of the whole note. Keep one per note.
-#[derive(Clone)]
+/// Two handles are equal when they are one editor.
+#[derive(Clone, PartialEq)]
 pub struct NoteHandle(Entity<NoteState>);
 
 /// One note as one document: drawn blocks, and the seat as source (see the module).
@@ -146,12 +147,16 @@ pub struct NoteEditor {
     on_step: Option<OnStep>,
     on_move: Option<OnMove>,
     document: Option<uuid::Uuid>,
+    /// The note whose roll tables these are, when links do not resolve from it (`rolls_of`).
+    rolls: Option<uuid::Uuid>,
     /// The column the note is in, when it does not `fill` its own (`scroll_in`).
     scroll: Option<ScrollHandle>,
     /// The entry whose rolls the drawn blocks name (`entry`).
     entry: Option<SharedString>,
     /// The blocks the caller manages (`managed`).
     managed: Option<splat_content_ui::note_editor::Managed>,
+    /// The caller marks the keyboard, not the editor's ring (`marked_by_caller`).
+    marked_by_caller: bool,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -177,9 +182,11 @@ impl NoteEditor {
             on_step: None,
             on_move: None,
             document: None,
+            rolls: None,
             scroll: None,
             entry: None,
             managed: None,
+            marked_by_caller: false,
         }
     }
 
@@ -245,11 +252,26 @@ impl NoteEditor {
         self
     }
 
+    /// The note whose roll tables these are, when it is not the `document` links resolve from
+    /// (`Markdown::rolls_of`).
+    pub fn rolls_of(mut self, id: impl Into<Option<uuid::Uuid>>) -> Self {
+        self.rolls = id.into();
+        self
+    }
+
     /// The note sits in the caller's scroll column (a reader's pane) instead of filling its
     /// own: the caret comes into that column's view, PageUp and PageDown scroll it, and a
     /// typed jump to a heading scrolls it.
     pub fn scroll_in(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// In the caller's column (`scroll_in`), the caller marks that the note has the keyboard (a
+    /// DM screen tile's title rule), and the editor draws no focus ring of its own: one mark,
+    /// and none cut by a column that ends at the words' edge.
+    pub fn marked_by_caller(mut self) -> Self {
+        self.marked_by_caller = true;
         self
     }
 
@@ -292,6 +314,7 @@ impl RenderOnce for NoteEditor {
             selection,
             words,
             start: window_start,
+            end: window_end,
             rules,
             press,
             scroll,
@@ -373,11 +396,15 @@ impl RenderOnce for NoteEditor {
         } else {
             document(
                 &self.id,
-                (words, window_start),
+                (words, window_start..window_end),
                 (seat, selection),
                 area,
                 &self.links,
-                (self.document, self.entry.clone(), self.managed),
+                (
+                    (self.document, self.rolls),
+                    self.entry.clone(),
+                    self.managed,
+                ),
                 (&state, &probe, &scroll),
             )
         };
@@ -493,7 +520,7 @@ impl RenderOnce for NoteEditor {
         // The frame is a Tab stop at rest; once open, Tab goes to the text area and the drawn
         // links in their order, not back through the frame.
         let mut frame = if in_page {
-            page_frame(focused)
+            page_frame(focused && !self.marked_by_caller)
         } else {
             field::steady_frame(focused, Type::Prose.line())
         }
@@ -551,19 +578,23 @@ fn page_frame(focused: bool) -> Div {
         })
 }
 
-/// The note drawn as one document from the window's start (`start`): the Reader in written
-/// spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
+/// The note the words are: the one its links resolve from, and the one whose roll tables they
+/// are when that is another (`NoteEditor::rolls_of`).
+type Documents = (Option<uuid::Uuid>, Option<uuid::Uuid>);
+
+/// The note drawn as one document over the window (`window`, `NoteModel::window`): the
+/// Reader in written spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
 /// whole note, so every byte here is a byte of the note. A press on a drawn word opens it there;
 /// a press on a task box toggles it; Up and Down ask it where a row's character lies
 /// (`SourceProbe`).
 fn document(
     id: &ElementId,
-    (words, start): (SharedString, usize),
+    (words, window): (SharedString, Range<usize>),
     (seat, selection): (Option<Range<usize>>, Vec<Range<usize>>),
     area: Option<AnyElement>,
     links: &Links,
-    (from, entry, managed): (
-        Option<uuid::Uuid>,
+    ((from, rolls), entry, managed): (
+        Documents,
         Option<SharedString>,
         Option<splat_content_ui::note_editor::Managed>,
     ),
@@ -572,10 +603,12 @@ fn document(
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
     let (pressed, ticked) = (state.clone(), state.clone());
     let mut reader = Markdown::new(id, words)
-        .start(start)
+        .start(window.start)
+        .end(window.end)
         .written()
         .full_width()
         .document(from)
+        .rolls_of(rolls)
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .source_probe(probe)

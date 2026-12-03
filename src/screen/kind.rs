@@ -3,6 +3,32 @@
 //! for its view (`gui::pages::screen::tiles`). Until a kind is built, a tile of it is
 //! [`Kind::Unknown`]: its JSON is kept as it was, and it shows `This tile needs a newer Splat.`
 use super::{Pins, Span};
+
+/// A tile's title, by whose words it is: the tile draws a kind's name in the title's capitals
+/// and the DM's words as they wrote them (`NPCs`, never `NPCS`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Title {
+    /// The kind's own name (`Party`), or a newer kind's word in the file.
+    Kind(String),
+    /// The DM's words: a section tile's heading.
+    Words(String),
+}
+
+impl Title {
+    /// Its words, as written.
+    pub fn words(&self) -> &str {
+        match self {
+            Self::Kind(words) | Self::Words(words) => words,
+        }
+    }
+}
+
+impl std::fmt::Display for Title {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.words())
+    }
+}
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// A kind of tile.
@@ -12,6 +38,8 @@ pub enum Kind {
     Party,
     /// The open fight: its round, whose turn it is and its sides.
     Run,
+    /// The words under one heading of a note (`Section`).
+    Section(Section),
     /// The window's one Lookup, drawn in the grid in place of the side panel. A grid holds at
     /// most one ([`super::Grid::apply`]).
     Lookup,
@@ -71,6 +99,95 @@ impl Unknown {
     }
 }
 
+/// The note a section tile reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The note of the session being played: the tile follows to the next session.
+    ThisSession,
+    /// One note of the campaign, by its path from the campaign's root.
+    Note(String),
+}
+
+/// A section tile's settings: the note and the heading whose words it shows. In the file, a
+/// tile's `heading` and, for a note of the campaign, its `note` (a path from the campaign's
+/// root); with no `note`, the tile is on this session's note.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SectionFields", into = "SectionFields")]
+pub struct Section {
+    pub target: Target,
+    /// The heading's words, found without regard to case (`sessions::section`).
+    pub heading: String,
+}
+
+/// A section tile's settings as the file holds them.
+#[derive(Serialize, Deserialize)]
+struct SectionFields {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    heading: String,
+}
+
+impl SectionFields {
+    /// Its fields' names in the file: the tile keeps the others (`Tile::extra`).
+    const NAMES: &[&str] = &["note", "heading"];
+}
+
+impl From<SectionFields> for Section {
+    fn from(fields: SectionFields) -> Self {
+        Self {
+            target: fields.note.map_or(Target::ThisSession, Target::Note),
+            heading: fields.heading,
+        }
+    }
+}
+
+impl From<Section> for SectionFields {
+    fn from(section: Section) -> Self {
+        Self {
+            note: match section.target {
+                Target::ThisSession => None,
+                Target::Note(path) => Some(path),
+            },
+            heading: section.heading,
+        }
+    }
+}
+
+impl Section {
+    /// A tile on this session's heading `heading`.
+    pub fn this_session(heading: impl Into<String>) -> Self {
+        Self {
+            target: Target::ThisSession,
+            heading: heading.into(),
+        }
+    }
+
+    /// The one muted line that stands for the tile where its view is not built (Arrange mode):
+    /// `This session · NPCs`, or `Gate Mechanics · Forced trips`: the note, then the heading.
+    pub fn summary(&self) -> String {
+        let heading = self.heading.trim();
+        match &self.target {
+            Target::ThisSession => format!("This session · {heading}"),
+            Target::Note(path) => {
+                let note = std::path::Path::new(path)
+                    .file_stem()
+                    .map_or_else(|| path.clone(), |stem| stem.to_string_lossy().into_owned());
+                format!("{note} · {heading}")
+            }
+        }
+    }
+
+    /// Its fields in the file, beside its `kind` (the write keeps them).
+    pub fn fields(&self) -> Map<String, Value> {
+        let mut fields = Map::new();
+        fields.insert("kind".to_owned(), Value::from("section"));
+        if let Ok(Value::Object(settings)) = serde_json::to_value(self) {
+            fields.extend(settings);
+        }
+        fields
+    }
+}
+
 /// A kind's title, least span (below which a resize stops) and default span (for a new tile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spec {
@@ -97,6 +214,11 @@ impl Kind {
                 least: span(2, 1),
                 default: span(3, 2),
             },
+            Self::Section(_) => Spec {
+                title: "Section",
+                least: span(3, 2),
+                default: span(4, 5),
+            },
             Self::Entries(_) => Spec {
                 title: "Entries",
                 least: span(3, 3),
@@ -116,16 +238,23 @@ impl Kind {
         }
     }
 
-    /// The tile's title: the kind's, or, for a kind this Splat does not know, its word in the
-    /// file with a capital (`Section`).
-    pub fn title(&self) -> String {
+    /// The tile's title: the DM's words for a section tile (its heading), else the kind's name
+    /// (for a kind this Splat does not know, its word in the file with a capital: `Entries`).
+    pub fn title(&self) -> Title {
         match self {
-            Self::Unknown(unknown) => unknown
-                .word()
-                .map(crate::design::reader::human_label)
-                .filter(|title| !title.trim().is_empty())
-                .unwrap_or_else(|| self.spec().title.to_owned()),
-            _ => self.spec().title.to_owned(),
+            Self::Section(section) if !section.heading.trim().is_empty() => {
+                Title::Words(section.heading.trim().to_owned())
+            }
+            Self::Unknown(unknown) => Title::Kind(
+                unknown
+                    .word()
+                    .map(crate::design::reader::human_label)
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| self.spec().title.to_owned()),
+            ),
+            Self::Section(_) | Self::Party | Self::Run | Self::Lookup | Self::Entries(_) => {
+                Title::Kind(self.spec().title.to_owned())
+            }
         }
     }
 
@@ -136,6 +265,7 @@ impl Kind {
     pub fn summary(&self) -> Option<String> {
         match self {
             Self::Party | Self::Run | Self::Lookup => None,
+            Self::Section(section) => Some(section.summary()),
             Self::Entries(pins) => Some(match pins.len() {
                 0 => "No entries".to_owned(),
                 1 => "1 entry".to_owned(),
@@ -172,6 +302,20 @@ impl Kind {
                     return (Self::kept(tile, why), Map::new());
                 }
             },
+            Some("section") => {
+                match serde_json::from_value::<Section>(Value::Object(tile.clone())) {
+                    Ok(section) => {
+                        for field in SectionFields::NAMES {
+                            tile.remove(*field);
+                        }
+                        Self::Section(section)
+                    }
+                    Err(reason) => {
+                        let why = CannotShow::Unreadable(sentence(&reason.to_string()));
+                        return (Self::kept(tile, why), Map::new());
+                    }
+                }
+            }
             _ => return (Self::kept(tile, CannotShow::Newer), Map::new()),
         };
         for field in ["id", "col", "row", "cols", "rows", "kind"] {
@@ -187,6 +331,7 @@ impl Kind {
         match self {
             Self::Party => word("party"),
             Self::Run => word("run"),
+            Self::Section(section) => section.fields(),
             Self::Lookup => word("lookup"),
             Self::Entries(pins) => {
                 let mut fields = word("entries");

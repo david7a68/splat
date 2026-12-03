@@ -92,6 +92,8 @@ pub struct Markdown {
     measure: Option<Pixels>,
     wide_tables: bool,
     document: Option<uuid::Uuid>,
+    /// The note whose roll tables these are, when links do not resolve from it (`rolls_of`).
+    rolls: Option<uuid::Uuid>,
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_note: Option<OnLink>,
@@ -103,6 +105,8 @@ pub struct Markdown {
     selection: Vec<Range<usize>>,
     /// Blocks whose source starts before this byte are not drawn (`start`).
     start: usize,
+    /// Blocks whose source starts at or after this byte are not drawn (`end`).
+    end: Option<usize>,
     written: bool,
     probe: Option<SourceProbe>,
     jump: Option<ScrollHandle>,
@@ -286,6 +290,7 @@ impl Markdown {
             measure: Some(READER_MEASURE),
             wide_tables: false,
             document: None,
+            rolls: None,
             on_link: None,
             on_target: None,
             on_note: None,
@@ -295,6 +300,7 @@ impl Markdown {
             hole: None,
             selection: Vec::new(),
             start: 0,
+            end: None,
             written: false,
             managed: None,
             probe: None,
@@ -352,6 +358,14 @@ impl Markdown {
     /// relative name) and a followed note link says where it came from.
     pub fn document(mut self, id: impl Into<Option<uuid::Uuid>>) -> Self {
         self.document = id.into();
+        self
+    }
+
+    /// The note whose roll tables these are, when it is not the `document` links resolve from
+    /// (this session's note, whose links resolve from no note): its typed rolls and results
+    /// are its own, so the next note in the same reader starts with none.
+    pub fn rolls_of(mut self, id: impl Into<Option<uuid::Uuid>>) -> Self {
+        self.rolls = id.into();
         self
     }
 
@@ -430,6 +444,14 @@ impl Markdown {
     /// a moved start prepares nothing again (the note editor's window).
     pub fn start(mut self, at: usize) -> Self {
         self.start = at;
+        self
+    }
+
+    /// Draw the document up to source byte `at`: the blocks whose source starts at or after it
+    /// are not drawn, unless `at` is the source's end. As with `start`, the parse and every source byte stay the whole source's (a
+    /// section tile's window, which ends before the next heading).
+    pub fn end(mut self, at: usize) -> Self {
+        self.end = Some(at);
         self
     }
 
@@ -700,8 +722,9 @@ impl RenderOnce for Markdown {
             || self.on_task_press.is_some()
             || self.hole.is_some()
             || self.written
-            // The start is found by source ranges.
-            || self.start > 0;
+            // The start and the end are found by source ranges.
+            || self.start > 0
+            || self.end.is_some();
         let art = ctx.as_ref().and_then(crate::art::generation);
         let parsed_source = match (self.written, track_source) {
             (true, _) => parse::Source::Written,
@@ -839,7 +862,8 @@ impl RenderOnce for Markdown {
             kept: kept.clone(),
             reader: crate::roll_table::Reader::new(
                 Key::new("gpui_reader").with(format!("{:?}", self.id)),
-                self.document
+                self.rolls
+                    .or(self.document)
                     .map_or(crate::roll_table::Document::HostWords, |id| {
                         crate::roll_table::Document::Note(id)
                     }),
@@ -850,18 +874,28 @@ impl RenderOnce for Markdown {
             rows: rows.clone(),
             source: kept.read(cx).source.clone(),
         });
-        // A hole wholly above the start is not drawn: nothing of it is shown.
-        let above = |range: &Range<usize>| {
-            range.end < self.start || (!range.is_empty() && range.end <= self.start)
+        // A hole wholly above the start or below the end is not drawn: nothing of it is shown.
+        // An end at the source's end draws to the end: a row there (the empty last line) is the
+        // last line of the window, which a caret takes.
+        let end_at = self.end.filter(|end| *end < self.source.len());
+        let outside = |range: &Range<usize>| {
+            range.end < self.start
+                || (!range.is_empty() && range.end <= self.start)
+                || end_at.is_some_and(|end| {
+                    range.start > end || (!range.is_empty() && range.start == end)
+                })
         };
-        let hole_shown = self.hole.filter(|hole| !above(&hole.range));
-        // The rows before the start are not drawn. A quote that holds drawn rows still shows its
-        // bar: each row draws its own.
+        let hole_shown = self.hole.filter(|hole| !outside(&hole.range));
+        // The rows before the start and after the end are not drawn. A quote that holds drawn
+        // rows still shows its bar: each row draws its own.
         let first = if self.start == 0 {
             0
         } else {
             rows::first_from(&rows, self.start)
         };
+        let end = end_at
+            .map_or(rows.len(), |end| rows::first_from(&rows, end))
+            .max(first);
         // The rows the hole takes the place of, of those drawn.
         let (hole, hole_row) = match hole_shown {
             Some(hole) => {
@@ -873,7 +907,7 @@ impl RenderOnce for Markdown {
                 (
                     Some(hole.range),
                     Some(placed::HoleRow {
-                        covered: covered.start.max(first)..covered.end.max(first),
+                        covered: covered.start.clamp(first, end)..covered.end.clamp(first, end),
                         element: element.into_any_element(),
                     }),
                 )
@@ -910,6 +944,7 @@ impl RenderOnce for Markdown {
                         #[cfg(test)]
                         HEADING_VISITS.with(|n| n.set(n.get() + 1));
                         *row >= first
+                            && *row < end
                             && !hole_row
                                 .as_ref()
                                 .is_some_and(|hole| hole.covered.contains(row))
@@ -949,6 +984,7 @@ impl RenderOnce for Markdown {
             rows: rows.clone(),
             heights: kept.read(cx).heights.clone(),
             first,
+            end,
             hole: hole_row,
             key: measure,
             presses: presses.clone(),

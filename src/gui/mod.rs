@@ -502,11 +502,15 @@ impl SplatRoot {
         self.app.lookup.set_host(host);
     }
 
-    fn toggle_notes(&mut self, _: &ToggleNotes, _: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_notes(&mut self, _: &ToggleNotes, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_open(cx) {
             return;
         }
-        self.app.toggle_notes();
+        // On a DM screen grid with a section tile on this session's note, that tile is the
+        // notes: it takes the keyboard, and the Notes panel does not open.
+        if !pages::screen::notes_key(self, window, cx) {
+            self.app.toggle_notes();
+        }
         cx.notify();
     }
 
@@ -542,7 +546,8 @@ impl SplatRoot {
 
     /// Ctrl+S, with one owner for the whole window, side panels before the page: nothing
     /// under a modal (the close prompt, the copy dialog, a kit dialog or menu); the Notes panel's
-    /// note when it had the keyboard; a world entry's text when it has the keyboard
+    /// note when it had the keyboard; a DM screen tile's note when it has the keyboard
+    /// (`screen::save_key`); a world entry's text when it has the keyboard
     /// (`world::reader::text_save_key`); Lookup's edit form when its fields have the keyboard
     /// (`world::reader::lookup_save_key`); else the page shown (`pages::save_key`). No page binds
     /// Ctrl+S itself, so the key saves the same thing wherever the keyboard is.
@@ -556,7 +561,8 @@ impl SplatRoot {
             && app.lookup.place() != crate::lookup::Place::Panel;
         if notes_panel && app.sessions.gv_note_had_focus() {
             app.sessions.gv_save_note();
-        } else if !pages::world::reader::text_save_key(self, window, cx)
+        } else if !pages::screen::save_key(self, window, cx)
+            && !pages::world::reader::text_save_key(self, window, cx)
             && !pages::world::reader::lookup_save_key(self, window, cx)
         {
             pages::save_key(self, cx);

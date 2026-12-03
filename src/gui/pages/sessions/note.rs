@@ -1,9 +1,11 @@
 //! The session's note: words to write in an
 //! editor that saves a moment after the DM stops (and at Ctrl+S), or the same words to read;
 //! and, while the file changed on disk, the draft beside the file (`grouped_draft_comparison`).
-//! The editor keeps one GPUI state per session and place (page or panel), so each keeps its own
-//! caret; the words and their one typing history are the draft's (`NoteBody`), whichever place
-//! is drawn: Ctrl+Z in the panel steps the same history as on the page.
+//! Each view of the note (`NoteView`: the page, the Notes panel, a DM screen section tile) has
+//! its own editor, so each keeps its own caret; the words and their one typing history are the
+//! draft's (`NoteBody`), whichever view is drawn: Ctrl+Z in the panel steps the same history as
+//! on the page. Every view's edit goes through [`edited`], so the `/` menu follows each.
+use super::NoteView;
 use super::with_plan;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
@@ -15,12 +17,13 @@ use std::collections::HashMap;
 use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, XS, colors};
 use uuid::Uuid;
 
-/// The note editors' GPUI state, by session and place (`true`: the Notes panel).
+/// The note editors' GPUI state, by session and view: the page's and the Notes panel's (a
+/// section tile keeps its own editor, `screen::tiles`).
 #[derive(Default)]
 pub(crate) struct State {
-    pub(super) editors: HashMap<(Option<Uuid>, bool), kit::NoteHandle>,
+    pub(super) editors: HashMap<(Option<Uuid>, NoteView), kit::NoteHandle>,
     /// The `/` menu, while it is open (`slash`).
-    pub(super) slash: Option<super::slash::Open>,
+    pub(super) slash: super::slash::Menu,
     /// The `/` menu's keys (`slash::init`).
     slash_keys: Option<gpui::Subscription>,
     /// The `/` menu's place in the focus tree: its search field has the keyboard inside it.
@@ -31,15 +34,22 @@ pub(crate) struct State {
     read_scroll: gpui::ScrollHandle,
 }
 
-/// The editor of the open note at this place, if it was drawn.
-pub(super) fn handle(root: &SplatRoot, in_panel: bool) -> Option<kit::NoteHandle> {
-    let session = root.app.sessions.gv_selected();
-    root.pages
-        .sessions
-        .note
-        .editors
-        .get(&(session, in_panel))
-        .cloned()
+/// The editor of the open note in this view, if it was drawn: a tile's is the tile's own, while
+/// it shows this session's note.
+pub(super) fn handle(root: &SplatRoot, view: &NoteView) -> Option<kit::NoteHandle> {
+    let page_editor = || {
+        let session = root.app.sessions.gv_selected();
+        root.pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, view.clone()))
+            .cloned()
+    };
+    match view {
+        NoteView::Tile(key) => crate::gui::pages::screen::session_editor(root, key),
+        NoteView::Page | NoteView::Panel => page_editor(),
+    }
 }
 
 /// The `/` menu's focus handle, made once.
@@ -72,10 +82,10 @@ pub(super) fn menu_has_keyboard(root: &SplatRoot, window: &Window, cx: &App) -> 
         .is_some_and(|focus| focus.contains_focused(window, cx))
 }
 
-/// Whether the note's editor at this place has the keyboard and was drawn in the last frame (a
+/// Whether the note's editor in this view has the keyboard and was drawn in the last frame (a
 /// focus kept by an editor that is no longer drawn is not the note's).
-pub(super) fn has_keyboard(root: &SplatRoot, in_panel: bool, window: &Window, cx: &App) -> bool {
-    handle(root, in_panel).is_some_and(|handle| handle.focused(window, cx))
+pub(super) fn has_keyboard(root: &SplatRoot, view: &NoteView, window: &Window, cx: &App) -> bool {
+    handle(root, view).is_some_and(|handle| handle.focused(window, cx))
         && root.focus.contains_focused(window, cx)
 }
 
@@ -119,11 +129,11 @@ pub(super) fn keys(
 /// coordinates.
 pub(super) fn bounds_at(
     root: &SplatRoot,
-    in_panel: bool,
+    view: &NoteView,
     at: usize,
     cx: &App,
 ) -> Option<gpui::Bounds<gpui::Pixels>> {
-    handle(root, in_panel)?.bounds_at(at, cx)
+    handle(root, view)?.bounds_at(at, cx)
 }
 
 /// What the note's editors follow: the draft's snapshot.
@@ -134,11 +144,11 @@ fn snapshot(root: &SplatRoot) -> Option<Snapshot> {
 /// The draft's note in its editor now (a command's write), and the keyboard to it.
 pub(super) fn show(
     root: &mut SplatRoot,
-    in_panel: bool,
+    view: &NoteView,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root)) {
+    if let (Some(handle), Some(now)) = (handle(root, view), snapshot(root)) {
         handle.follow(&now, window, cx);
         handle.focus(window, cx);
     }
@@ -147,24 +157,25 @@ pub(super) fn show(
 /// Back to the note with the caret at byte `at` of the whole note.
 pub(super) fn place_caret(
     root: &mut SplatRoot,
-    in_panel: bool,
+    view: &NoteView,
     at: usize,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let (Some(handle), Some(now)) = (handle(root, in_panel), snapshot(root)) {
+    if let (Some(handle), Some(now)) = (handle(root, view), snapshot(root)) {
         handle.follow(&now, window, cx);
         handle.set_caret(at, window, cx);
         handle.focus(window, cx);
     }
 }
 
-/// The DM's edit in the editor at this place, in bytes of the whole note, from words of
+/// The DM's edit in the note's editor in `view`, in bytes of the whole note, from words of
 /// revision `base`: the draft takes it (or refuses it, when it moved on) and answers in the same
-/// call; the `/` menu follows it. It never calls the editor's handle (the editor is updating).
-fn edited(
+/// call; the `/` menu follows it. Every view of the note calls it, so none can leave the menu
+/// behind. It never calls the editor's handle (the editor is updating).
+pub(crate) fn edited(
     root: &mut SplatRoot,
-    in_panel: bool,
+    view: &NoteView,
     edit: splat_content_ui::note_editor::history::Edit,
     base: splat_content_ui::note_editor::history::BodyRevision,
     cx: &mut Context<SplatRoot>,
@@ -182,12 +193,26 @@ fn edited(
         });
     match caret {
         Some(caret) => {
-            super::slash::follow(root, in_panel, typed.typed(), caret.head.get(), &now);
+            super::slash::follow(root, view, typed.typed(), caret.head.get(), &now);
         }
-        None => root.pages.sessions.note.slash = None,
+        None => root.pages.sessions.note.slash.close(),
     }
     cx.notify();
     Some(kit::EditAnswer { applied, now })
+}
+
+/// Ctrl+Z (`back`) or Ctrl+Y in the note's editor in any view: a step of the note's one typing
+/// history. The `/` menu's place is of the words before the step, so a step closes it.
+pub(crate) fn stepped(
+    root: &mut SplatRoot,
+    back: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Option<Snapshot> {
+    if root.app.sessions.gv_note_step(back) {
+        root.pages.sessions.note.slash.close();
+    }
+    cx.notify();
+    snapshot(root)
 }
 
 pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
@@ -243,17 +268,34 @@ pub(super) fn render(
     if root.app.sessions.gv_reading_note() {
         read(root, beside, cx)
     } else {
-        editor(root, false, window, cx)
+        editor(root, Frame::Page, window, cx)
     }
 }
 
-/// The note's editor, on the page or in the Notes panel.
+/// The two views of the note that Sessions draws: a tile draws its own (`NoteView::Tile`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Frame {
+    Page,
+    Panel,
+}
+
+impl Frame {
+    fn view(self) -> NoteView {
+        match self {
+            Self::Page => NoteView::Page,
+            Self::Panel => NoteView::Panel,
+        }
+    }
+}
+
+/// The note's editor, on the page or in the Notes panel (`frame`).
 pub(super) fn editor(
     root: &mut SplatRoot,
-    in_panel: bool,
+    frame: Frame,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let view = &frame.view();
     let session = root.app.sessions.gv_selected();
     let Some(now) = snapshot(root) else {
         return kit::Message::new(kit::Tone::Error, "This note could not be opened.")
@@ -267,15 +309,21 @@ pub(super) fn editor(
         .retain(|(id, _), _| id.is_none_or(|id| notes.contains(&id)) || *id == session);
     let handle = state
         .editors
-        .entry((session, in_panel))
+        .entry((session, view.clone()))
         .or_insert_with(|| {
             // The Notes panel shows the note's part: from its `What happened` heading on, as the
             // words now give it (`notes_part_start`), or from the caret's block while that is
             // higher. Every byte the editor takes and gives stays a byte of the whole note.
-            if in_panel {
-                kit::NoteHandle::part("", crate::sessions::notes_part_start, window, cx)
-            } else {
-                kit::NoteHandle::new("", window, cx)
+            match frame {
+                Frame::Panel => kit::NoteHandle::part(
+                    "",
+                    splat_content_ui::note_editor::PartRule::ToTheEnd(
+                        crate::sessions::notes_part_start,
+                    ),
+                    window,
+                    cx,
+                ),
+                Frame::Page => kit::NoteHandle::new("", window, cx),
             }
         })
         .clone();
@@ -302,7 +350,7 @@ pub(super) fn editor(
     }
     // A place the plan wrote to (rewards under `Loot and rewards`) comes into view, focus or
     // not: the editor brings its caret into view. The place is read against the draft.
-    if let Some(caret) = root.app.sessions.gv_take_caret_to_show(in_panel) {
+    if let Some(caret) = root.app.sessions.gv_take_caret_to_show(view) {
         handle.set_caret(caret, window, cx);
     }
     let focused = handle.focused(window, cx);
@@ -317,13 +365,18 @@ pub(super) fn editor(
         .is_some_and(|plan| plan.contains_focused(window, cx));
     root.app
         .sessions
-        .gv_note_has_focus(in_panel, focused, elsewhere);
+        .gv_note_has_focus(view, focused, elsewhere);
     let id = ElementId::Name(SharedString::from(format!(
-        "session-note-{}-{in_panel}",
-        session.map_or_else(String::new, |id| id.to_string())
+        "session-note-{}-{}",
+        session.map_or_else(String::new, |id| id.to_string()),
+        match frame {
+            Frame::Panel => "panel",
+            Frame::Page => "page",
+        }
     )));
     let now = snapshot(root).unwrap_or(now);
     let (on_edit, on_step, on_move) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+    let edits = view.clone();
     let editor = kit::NoteEditor::new(id, now)
         .handle(&handle)
         .name("Note text")
@@ -331,7 +384,7 @@ pub(super) fn editor(
         .on_note_link(follow_link(cx))
         .on_edit(move |edit, base, _, cx| {
             on_edit
-                .update(cx, |root, cx| edited(root, in_panel, edit, base, cx))
+                .update(cx, |root, cx| edited(root, &edits, edit, base, cx))
                 .ok()
                 .flatten()
         })
@@ -340,29 +393,20 @@ pub(super) fn editor(
         })
         .on_step(move |back, _, cx| {
             on_step
-                .update(cx, |root, cx| {
-                    let stepped = root.app.sessions.gv_note_step(back);
-                    // The `/` menu's place is of the words before the step.
-                    if stepped {
-                        root.pages.sessions.note.slash = None;
-                    }
-                    cx.notify();
-                    snapshot(root)
-                })
+                .update(cx, |root, cx| stepped(root, back, cx))
                 .ok()
                 .flatten()
         });
-    let menu = super::slash::render(root, in_panel, cx);
+    let menu = super::slash::render(root, view, cx);
     div()
         .key_context("SessionNote")
         .relative()
         .size_full()
         // The page's note frame has the DM's width; the Notes panel's is its own (the natural
         // measure in the side panel).
-        .max_w(if in_panel {
-            natural_frame_width()
-        } else {
-            frame_width(cx)
+        .max_w(match frame {
+            Frame::Panel => natural_frame_width(),
+            Frame::Page => frame_width(cx),
         })
         .child(editor)
         .children(menu)

@@ -11,6 +11,12 @@ pub(super) mod entries;
 pub(super) mod lookup;
 mod party;
 mod run;
+mod section;
+
+#[cfg(test)]
+pub(super) use section::editor_of;
+pub(crate) use section::{Offered, session_editor};
+pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]
 pub(crate) use party::PARTY_WORK;
@@ -19,14 +25,20 @@ pub(crate) use party::PARTY_WORK;
 #[derive(Default)]
 pub(crate) struct Kept {
     pub(crate) party: party::Kept,
-    /// The entry tile's tabs' scroll and its `+` search.
+    pub(crate) section: section::Kept,
+    /// The entry tile's tabs' scroll, its Reader's scroll place and its `+` search.
     pub(crate) entries: entries::Kept,
 }
 
 impl Kept {
-    /// The Play view ends (Arrange starts): what lives only in a kind's view ends with it.
+    /// The Play view ends (Arrange starts): what lives only in a kind's view ends with it. A
+    /// section tile keeps nothing of Play only: its editor and scroll place stay for the grid.
     pub(crate) fn end_play(&mut self) {
-        let Self { party: _, entries } = self;
+        let Self {
+            party: _,
+            section: _,
+            entries,
+        } = self;
         entries.end_play();
     }
 }
@@ -34,12 +46,15 @@ impl Kept {
 /// A kind's settings in progress, kept by the page while its settings dialog is open
 /// (`super::settings`): one variant for each kind that has settings, holding its own module's
 /// draft type. A kind with no variant has no settings, and its tile has no `Settings`.
-pub(crate) enum Draft {}
+pub(crate) enum Draft {
+    Section(section::Settings),
+}
 
 impl Draft {
     /// A draft of `kind`'s settings as they are now, or `None` for a kind with none.
     pub(super) fn of(kind: &Kind) -> Option<Self> {
         match kind {
+            Kind::Section(section) => Some(Self::Section(section::Settings::of(section))),
             Kind::Party | Kind::Run | Kind::Lookup | Kind::Entries(_) | Kind::Unknown(_) => None,
         }
     }
@@ -47,7 +62,9 @@ impl Draft {
     /// The kind with the draft's settings, to write (`Arrange::Settings`), or why `Save` waits
     /// (a heading not chosen yet).
     pub(super) fn kind(&self) -> Result<Kind, &'static str> {
-        match *self {}
+        match self {
+            Self::Section(settings) => settings.kind(),
+        }
     }
 }
 
@@ -57,14 +74,17 @@ impl Draft {
 pub(super) fn settings_form(
     root: &mut SplatRoot,
     _window: &mut Window,
-    _cx: &mut Context<SplatRoot>,
+    cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    let draft = super::settings::draft(root)?;
-    match *draft {}
+    let form = match super::settings::draft(root)? {
+        Draft::Section(_) => section::settings_form,
+    };
+    form(root, cx)
 }
 
 /// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
-/// of the owner's store, or its typed answer). The kinds built so far have none.
+/// of the owner's store, or its typed answer). The kinds built so far have none: a section
+/// tile's stops are its body, and its note's draft answers in the note.
 pub(super) fn footer<'f>(
     _root: &SplatRoot,
     _key: &crate::screen::TileKey,
@@ -74,7 +94,12 @@ pub(super) fn footer<'f>(
 ) {
     match &tile.kind {
         // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
-        Kind::Party | Kind::Run | Kind::Lookup | Kind::Entries(_) | Kind::Unknown(_) => {}
+        Kind::Party
+        | Kind::Run
+        | Kind::Section(_)
+        | Kind::Lookup
+        | Kind::Entries(_)
+        | Kind::Unknown(_) => {}
     }
 }
 
@@ -88,7 +113,12 @@ pub(super) fn press(
 ) {
     match &tile.kind {
         // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
-        Kind::Party | Kind::Run | Kind::Lookup | Kind::Entries(_) | Kind::Unknown(_) => {}
+        Kind::Party
+        | Kind::Run
+        | Kind::Section(_)
+        | Kind::Lookup
+        | Kind::Entries(_)
+        | Kind::Unknown(_) => {}
     }
 }
 
@@ -103,9 +133,13 @@ pub(super) fn view(
     match &tile.kind {
         Kind::Party => party::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
+        Kind::Section(section) => section::view(root, tile, section, room, window, cx),
         Kind::Lookup => lookup::view(root, room, window, cx),
         Kind::Entries(pins) => entries::view(root, pins, room, window, cx),
-        Kind::Unknown(unknown) => View::body(Body::Missing(unknown.words().into())),
+        Kind::Unknown(unknown) => View::body(Body::Missing {
+            words: unknown.words().into(),
+            next: None,
+        }),
     }
 }
 
@@ -125,7 +159,7 @@ pub(super) fn take_escape(
 ) -> bool {
     match &tile.kind {
         Kind::Entries(_) => entries::take_escape(root, held, window, cx),
-        Kind::Party | Kind::Run | Kind::Lookup | Kind::Unknown(_) => false,
+        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Lookup | Kind::Unknown(_) => false,
     }
 }
 
@@ -139,10 +173,12 @@ pub(super) fn key(
     tile: &Tile,
     key: &str,
     own: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match &tile.kind {
         Kind::Run => run::key(root, key, own, cx),
+        Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
         Kind::Entries(_) => entries::key(root, held, key, cx),
         // Lookup's own controls take their keys.
         Kind::Party | Kind::Lookup | Kind::Unknown(_) => false,
