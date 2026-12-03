@@ -260,37 +260,43 @@ impl Shell {
     }
 
     /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read
-    /// the way the app reads it, with no flag set by the test: the window gets the focus back
-    /// (`focus_window_again`), Lookup's check of the files finds the change, and the content
-    /// loads again in the background. Each step waits only for that background work; the index
-    /// must be a new one after it, or the app did not follow the change.
-    pub(crate) fn outside_change_of(&mut self, name: &str, bytes: &[u8]) {
-        let generation = |root: &SplatRoot| root.app.lookup.index().map(|index| index.generation());
-        let (folder, before) = self.read(|root| {
-            (
-                root.app
-                    .campaigns
-                    .active_campaign()
-                    .expect("a campaign is open")
-                    .path
-                    .clone(),
-                generation(root),
-            )
+    /// the way the app reads it, with no flag set by the test: `bytes` go into the file, the
+    /// window gets the focus back (`focus_window_again`), the app's check of the files finds the
+    /// change, and the content loads again in the background. It waits for that background work
+    /// until `took` says the app holds the NEW bytes of that file (what the app shows of it: a
+    /// line of the note, a hash the index keeps), not only for a new load, which a load already
+    /// in flight could give with the old bytes. It fails when the app did not take them.
+    pub(crate) fn outside_change_of(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        took: impl Fn(&SplatRoot) -> bool,
+    ) {
+        let folder = self.read(|root| {
+            root.app
+                .campaigns
+                .active_campaign()
+                .expect("a campaign is open")
+                .path
+                .clone()
         });
+        assert!(
+            !self.read(&took),
+            "the app does not hold {name}'s new bytes before they are written"
+        );
         std::fs::write(folder.join(name), bytes).expect("the campaign's file");
         self.focus_window_again();
         // The check of the files, then the load it starts: each a background thread.
-        for _ in 0..3 {
-            if self.read(generation) != before {
+        for _ in 0..4 {
+            if self.read(&took) {
                 break;
             }
             self.update(|root, _, _| root.app.lookup.wait_for_load());
             self.settle();
         }
-        assert_ne!(
-            self.read(generation),
-            before,
-            "the app read {name} again through its own check of the files"
+        assert!(
+            self.read(&took),
+            "the app read {name}'s new bytes through its own check of the files"
         );
     }
 

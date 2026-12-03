@@ -171,10 +171,36 @@ impl Room {
         self.footer_room(keep) < Density::Read.row() * SHORT_ROWS
     }
 
+    /// The footer the tile draws beside a body that keeps a row of `keep`: none when one whole
+    /// line has no room, its first line only in a short tile, else all its lines. The tile's
+    /// drawing and the page's footer (which shows the lines of a tile that draws none) both read
+    /// this one answer (`TileState::footer`).
+    fn footer_shape(&self, keep: Pixels) -> FooterShape {
+        if self.footer_room(keep) < footer_line() {
+            FooterShape::None
+        } else if self.short(keep) {
+            FooterShape::FirstLine
+        } else {
+            FooterShape::All
+        }
+    }
+
     /// Too narrow for a row's second act beside its words: it goes under them.
     pub fn narrow(&self) -> bool {
         self.content_width() < NARROW_ROW
     }
+}
+
+/// The footer a tile draws (`Room::footer_shape`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FooterShape {
+    /// No room for one line: its lines show in the page's footer.
+    #[default]
+    None,
+    /// Its first line only, on one line (`kit::messages::one_line`).
+    FirstLine,
+    /// All its lines.
+    All,
 }
 
 /// A tile whose footer has less room than this many `Read` rows is short (`Room::short`).
@@ -193,26 +219,107 @@ fn title_height() -> Pixels {
     Density::Read.row() + theme::UNDERLINE_WIDTH + S
 }
 
-/// A row's identity in its tile: a value its kind gives that names the row's item (a player's
-/// id, a notice's reference), never its place. The keyboard, the chosen row, Enter, a press, the
-/// second act's key, and every element id of the row and of its controls go with it, so GPUI's
-/// state of an element (its hover, its tooltip, a press in progress) stays with its item when the
-/// rows move.
+/// A row's identity in its tile, made only by [`RowList::new`] from the item's key its kind gives
+/// (a player's id, a notice's reference), never from its place. The keyboard, the chosen row,
+/// Enter, a press, the second act's key, and every element id of the row and of its controls go
+/// with it, so GPUI's state of an element (its hover, its tooltip, a press in progress) stays with
+/// its item when the rows move.
 ///
-/// A kind whose items can be equal (two lines with the same words) puts the count of the equal
-/// items in their identities' words: after a change that leaves the item uncertain, its identity
-/// is new, so the keyboard goes back to the tile and Enter acts on nothing.
+/// Equal keys are told apart here, not by the kind: each gets its place among its equals and
+/// their count (`nth` of `of`), so no two rows share an identity, and when the count of equals
+/// changes, every one of them is new: the keyboard goes to the tile and Enter acts on nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RowId(SharedString);
+pub(crate) struct RowId {
+    key: SharedString,
+    nth: u32,
+    of: u32,
+}
 
 impl RowId {
-    pub fn new(id: impl Into<SharedString>) -> Self {
-        Self(id.into())
+    /// Its words, as they name the row's elements (`screen-row-press-<tile>-<words>`): the key,
+    /// and for one of several equal keys, `~<nth>of<count>`.
+    pub fn words(&self) -> String {
+        if self.of == 1 {
+            self.key.to_string()
+        } else {
+            format!("{}~{}of{}", self.key, self.nth, self.of)
+        }
+    }
+}
+
+/// The parts of a row that take the keyboard besides the row itself, declared with the row
+/// before it is drawn ([`RowList`]): its act shown as words (`RowContent::act_words`), its link
+/// ([`RowControls::link`]), its second act ([`Aside`]). The contract decides the keyboard and the
+/// rows' height from these, and draws a part only when its row declared it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RowParts {
+    pub act: bool,
+    pub link: bool,
+    pub aside: bool,
+}
+
+impl RowParts {
+    fn has(self, part: RowPart) -> bool {
+        match part {
+            RowPart::Row => true,
+            RowPart::Act => self.act,
+            RowPart::Link => self.link,
+            RowPart::Aside => self.aside,
+        }
+    }
+}
+
+/// A tile's rows as its kind declares them, the only thing [`rows`] takes: each row's identity,
+/// made distinct here, and its parts. A kind makes it once for each change of what it shows (in
+/// its `Kept`), so an unchanged list is the same list and a frame does no work for it.
+#[derive(Clone)]
+pub(crate) struct RowList {
+    ids: std::sync::Arc<[RowId]>,
+    parts: std::sync::Arc<[RowParts]>,
+    /// Whether any row has a second act (a narrow tile's rows then all keep its line).
+    any_aside: bool,
+}
+
+impl RowList {
+    /// The rows of the items `keys`, in their order, each with its parts. Equal keys get their
+    /// place among their equals and their count (`RowId`).
+    pub fn new<K: Into<SharedString>>(items: impl IntoIterator<Item = (K, RowParts)>) -> Self {
+        let items: Vec<(SharedString, RowParts)> = items
+            .into_iter()
+            .map(|(key, parts)| (key.into(), parts))
+            .collect();
+        let mut count: std::collections::HashMap<&SharedString, u32> =
+            std::collections::HashMap::new();
+        for (key, _) in &items {
+            *count.entry(key).or_default() += 1;
+        }
+        let mut seen: std::collections::HashMap<&SharedString, u32> =
+            std::collections::HashMap::new();
+        let ids: Vec<RowId> = items
+            .iter()
+            .map(|(key, _)| {
+                let nth = seen.entry(key).or_default();
+                *nth += 1;
+                RowId {
+                    key: key.clone(),
+                    nth: *nth,
+                    of: count[key],
+                }
+            })
+            .collect();
+        Self {
+            any_aside: items.iter().any(|(_, parts)| parts.aside),
+            parts: items.iter().map(|(_, parts)| *parts).collect(),
+            ids: ids.into(),
+        }
     }
 
-    /// Its words, as they name the row's elements (`screen-row-press-<tile>-<words>`).
-    pub fn words(&self) -> &str {
-        &self.0
+    #[allow(
+        clippy::len_without_is_empty,
+        reason = "a kind with no rows gives no list"
+    )]
+    pub fn len(&self) -> usize {
+        self.ids.len()
     }
 }
 
@@ -237,11 +344,6 @@ impl RowHandles {
         }
     }
 
-    /// Whether the row or a control in it has the keyboard.
-    fn held(&self, window: &Window) -> bool {
-        self.held_part(window).is_some()
-    }
-
     /// The part of the row that has the keyboard: the row, or which control in it.
     fn held_part(&self, window: &Window) -> Option<RowPart> {
         [
@@ -264,77 +366,70 @@ enum RowPart {
     Aside,
 }
 
-/// The one rule for a part of a row that has the keyboard, as the row is drawn: it keeps the
-/// keyboard only while the row draws it (the row always; its act's button while it shows its
-/// words; its link while the kind made it, `link_drawn`; its second act while it has one). Else
-/// the tile takes the keyboard: a kind cannot keep it on a control it does not draw.
-fn part_drawn(part: RowPart, given: &RowContent, link_drawn: bool) -> bool {
-    match part {
-        RowPart::Row => true,
-        RowPart::Act => given.act_words.is_some(),
-        RowPart::Link => link_drawn,
-        RowPart::Aside => given.aside.is_some(),
-    }
-}
-
 /// What the keyboard does at a change of the rows (`RowFocus::follow`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Follow {
     /// No row had it, or the rows did not change.
     Stays,
-    /// Its item is now row `at`: it stays on its part, and the row comes into view.
+    /// Its item is now row `at` and still has the part that has it: it stays there, and the row
+    /// comes into view.
     Moved(usize),
-    /// Its item is gone: the tile takes it.
+    /// Its item is gone, or no longer has that part: the tile takes it.
     ToTile,
 }
 
-/// What a row's content may hold that takes the keyboard, made by the contract for that row's
-/// item: its id and its focus handle go with the item (`RowId`), so Tab to it and a change above
-/// it never move the keyboard to another item.
+/// The controls a row's content may hold that take the keyboard, made by the contract for that
+/// row's item: their ids and focus handles go with the item (`RowId`), so Tab to one and a change
+/// above it never move the keyboard to another item. A control the row did not declare
+/// ([`RowParts`]) is not given.
 pub(super) struct RowControls {
     /// `<tile>-<row id>`: the part of every element id of the row.
     name: String,
+    parts: RowParts,
     link: gpui::FocusHandle,
-    /// Whether the kind drew the link in this frame (`part_drawn`).
-    link_drawn: std::cell::Cell<bool>,
 }
 
 impl RowControls {
-    /// The row's one link (an item's name that opens it): a Tab stop of its own, inside the
-    /// row's ring.
+    /// The row's one link (an item's name that opens it), when the row declared one: a Tab stop
+    /// of its own inside the row's ring, whose press runs `act` and only `act` (the row's own act
+    /// does not run).
     #[allow(dead_code, reason = "the encounter rows' name link is the first")]
-    pub fn link(&self, words: impl Into<SharedString>) -> kit::Link {
-        self.link_drawn.set(true);
-        kit::Link::new(
-            ElementId::Name(format!("screen-row-link-{}", self.name).into()),
-            words,
-        )
-        .keyboard(self.link.clone(), None, None)
+    pub fn link(
+        &self,
+        words: impl Into<SharedString>,
+        act: RowAct,
+        cx: &mut Context<SplatRoot>,
+    ) -> Option<kit::Link> {
+        debug_assert!(self.parts.link, "a link its row did not declare");
+        self.parts.link.then(|| {
+            kit::Link::new(
+                ElementId::Name(format!("screen-row-link-{}", self.name).into()),
+                words,
+            )
+            .keyboard(self.link.clone(), None, None)
+            .on_click(cx.listener(move |root, _, _, cx| {
+                cx.stop_propagation();
+                act(root, cx);
+                cx.notify();
+            }))
+        })
     }
 }
 
 /// The rows' keyboard focus in a tile's window state: the handles of each row's identity, in
 /// the rows' order, kept while its item is there.
+#[derive(Default)]
 pub(crate) struct RowFocus {
-    ids: std::sync::Arc<[RowId]>,
+    list: Option<RowList>,
     handles: Vec<RowHandles>,
 }
 
-impl Default for RowFocus {
-    fn default() -> Self {
-        Self {
-            ids: std::sync::Arc::from([]),
-            handles: Vec::new(),
-        }
-    }
-}
-
 impl RowFocus {
-    /// No rows now (the kind shows its empty state, or Arrange its stand-in): returns whether a
-    /// row had the keyboard, which then goes back to the tile.
-    /// Once: an idle frame with no rows does no work and makes nothing.
+    /// No rows now (the kind shows its empty state, or Arrange its stand-in): the rows' state goes
+    /// once, and returns whether a row had the keyboard, which then goes back to the tile. A
+    /// later frame with no rows does nothing.
     fn clear(&mut self, window: &Window) -> bool {
-        if self.handles.is_empty() {
+        if self.list.is_none() {
             return false;
         }
         let held = self.held(window).is_some();
@@ -342,48 +437,56 @@ impl RowFocus {
         held
     }
 
-    /// The identities of the rows, in their order.
+    /// The identities' words of the rows, in their order.
     #[cfg(test)]
-    pub(crate) fn ids(&self) -> &[RowId] {
-        &self.ids
+    pub(crate) fn words(&self) -> Vec<String> {
+        self.list
+            .iter()
+            .flat_map(|list| list.ids.iter().map(RowId::words))
+            .collect()
     }
 
     /// The row that has the keyboard (the row, or a control in it), by its place now.
     pub(crate) fn held(&self, window: &Window) -> Option<usize> {
-        self.handles.iter().position(|row| row.held(window))
+        self.handles
+            .iter()
+            .position(|row| row.held_part(window).is_some())
     }
 
-    /// Follow the kind's rows `ids`: a row keeps its handles by its identity, wherever it moved; a
-    /// new row gets new ones. Says where the keyboard goes when the row or a control in it had
-    /// it ([`Follow`]). Only a new list
-    /// does work (the kind keeps its ids in one `Arc` while they do not change).
-    fn follow(
-        &mut self,
-        ids: &std::sync::Arc<[RowId]>,
-        window: &Window,
-        cx: &mut Context<SplatRoot>,
-    ) -> Follow {
-        if std::sync::Arc::ptr_eq(&self.ids, ids) {
+    /// Follow the kind's rows `list`, before they are drawn: a row keeps its handles by its
+    /// identity, wherever it moved; a new row gets new ones. The keyboard ([`Follow`]) stays on
+    /// its part of its item while the item is there with that part, else the tile takes it.
+    /// Only a new list does work (the kind keeps it while it does not change).
+    fn follow(&mut self, list: &RowList, window: &Window, cx: &mut Context<SplatRoot>) -> Follow {
+        if let Some(now) = &self.list
+            && std::sync::Arc::ptr_eq(&now.ids, &list.ids)
+            && std::sync::Arc::ptr_eq(&now.parts, &list.parts)
+        {
             return Follow::Stays;
         }
-        let held = self.held(window).map(|at| self.ids[at].clone());
-        let mut kept: std::collections::HashMap<RowId, RowHandles> = self
-            .ids
+        let old: &[RowId] = self.list.as_ref().map_or(&[], |now| &now.ids);
+        let held = self
+            .handles
+            .iter()
+            .zip(old)
+            .find_map(|(handles, id)| handles.held_part(window).map(|part| (id.clone(), part)));
+        let mut kept: std::collections::HashMap<RowId, RowHandles> = old
             .iter()
             .cloned()
             .zip(std::mem::take(&mut self.handles))
             .collect();
-        self.handles = ids
+        self.handles = list
+            .ids
             .iter()
             .map(|id| kept.remove(id).unwrap_or_else(|| RowHandles::new(cx)))
             .collect();
-        self.ids = ids.clone();
+        self.list = Some(list.clone());
         match held {
             None => Follow::Stays,
-            Some(held) => ids
-                .iter()
-                .position(|id| *id == held)
-                .map_or(Follow::ToTile, Follow::Moved),
+            Some((held, part)) => match list.ids.iter().position(|id| *id == held) {
+                Some(at) if list.parts[at].has(part) => Follow::Moved(at),
+                _ => Follow::ToTile,
+            },
         }
     }
 }
@@ -511,17 +614,22 @@ pub(super) fn render(
         other if arranging => pane.fixed().child(body(other)),
         other => pane.scroll(&scroll).child(body(other)),
     };
-    // A tile's footer shows while its content does (in Play); in Arrange its lines show in the
-    // page's footer (`DmScreen::footer`).
-    // A tile with no room for one whole footer line beside its body's row shows none.
-    if !arranging
-        && room.footer_room(keep) >= footer_line()
+    // A tile's footer shows while its content does (in Play), in the shape its room gives; in
+    // Arrange, or with no room for one line, its lines show in the page's footer
+    // (`DmScreen::footer`, which reads the shape kept here).
+    let shape = if arranging {
+        FooterShape::None
+    } else {
+        room.footer_shape(keep)
+    };
+    root.pages.screen.tile(key, cx).footer = shape;
+    if shape != FooterShape::None
         && let Some(lines) = footer(
             root,
             key,
             tile,
             &format!("{name}-footer"),
-            room.short(keep),
+            shape == FooterShape::FirstLine,
             cx,
         )
     {
@@ -625,13 +733,14 @@ pub(super) struct Aside {
 /// What a row's press and Enter do.
 pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Context<SplatRoot>)>;
 
-/// The tile's rows, one for each identity in `ids`, each `height` tall and made from what `row`
-/// gives (by its place in `ids`) only while it is in view. The chosen row is the row with the
-/// keyboard ([`step_rows`]); each row is a Tab stop whose press and Enter run its act. The rows'
-/// focus handles stay in the tile's state by identity (`RowFocus`): when the item that had the
-/// keyboard is gone, the keyboard goes back to the tile. This is the only row helper of a tile:
-/// a row a kind builds by hand (its own focus, its own chosen look, its own press) is a review
-/// fault.
+/// The tile's rows, one for each row of `list`, each made from what `row` gives (by its place)
+/// only while it is in view. Every row has one height: `height`, and in a narrow tile where any
+/// row has a second act, that act's line under it too, so no row draws over the next. The chosen
+/// row is the row with the keyboard ([`step_rows`]); each row is a Tab stop whose press and
+/// Enter run its act. The rows' focus handles stay in the tile's state by identity
+/// (`RowFocus`), and the keyboard follows `list` before it is drawn (`RowFocus::follow`). This is
+/// the only row helper of a tile: a row a kind builds by hand (its own focus, its own chosen
+/// look, its own press) is a review fault.
 ///
 /// Each row hangs its side padding left of the body's edge, so its words start at the tile's
 /// text edge (the title's); its fill and ring lie outside its content's box, and its ring takes
@@ -640,7 +749,7 @@ pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Context<SplatRo
 pub(super) fn rows(
     root: &mut SplatRoot,
     room: &Room,
-    ids: std::sync::Arc<[RowId]>,
+    list: RowList,
     height: Pixels,
     row: impl Fn(
         &mut SplatRoot,
@@ -654,11 +763,9 @@ pub(super) fn rows(
     cx: &mut Context<SplatRoot>,
 ) -> Body {
     let key = room.key.clone();
-    let narrow = room.narrow();
     let state = root.pages.screen.tile(&key, cx);
-    match state.row_focus.follow(&ids, window, cx) {
+    match state.row_focus.follow(&list, window, cx) {
         Follow::Stays => {}
-        // In view in this frame, so its row is built and `part_drawn` can answer.
         Follow::Moved(at) => state.rows.scroll_to_item(at, gpui::ScrollStrategy::Nearest),
         Follow::ToTile => {
             let tile = state.focus.clone();
@@ -667,10 +774,10 @@ pub(super) fn rows(
     }
     let scroll = state.rows.clone();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
-    // A narrow row's second act takes a line under its words.
-    let under = Density::Read.control() + XS;
-    let whole = if narrow { height + under } else { height };
-    let count = ids.len();
+    // A narrow tile's second acts take a line under the words, in every row when any row has one.
+    let under = (room.narrow() && list.any_aside).then_some(Density::Read.control() + XS);
+    let slot = height + under.unwrap_or_default();
+    let count = list.len();
     Body::Rows(Rows(
         div()
             .relative()
@@ -689,27 +796,28 @@ pub(super) fn rows(
                         cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
                             range
                                 .filter_map(|at| {
-                                    let state = root.pages.screen.tile_if(&key)?;
-                                    let tile = state.focus.clone();
-                                    let handles = state.row_focus.handles.get(at)?.clone();
+                                    let handles = root
+                                        .pages
+                                        .screen
+                                        .tile_if(&key)?
+                                        .row_focus
+                                        .handles
+                                        .get(at)?
+                                        .clone();
                                     // Every element id of the row is named by its item.
                                     let controls = RowControls {
-                                        name: format!("{name}-{}", ids.get(at)?.words()),
+                                        name: format!("{name}-{}", list.ids.get(at)?.words()),
+                                        parts: *list.parts.get(at)?,
                                         link: handles.link.clone(),
-                                        link_drawn: std::cell::Cell::new(false),
                                     };
                                     let given = row(root, at, &controls, window, cx);
-                                    if let Some(part) = handles.held_part(window)
-                                        && !part_drawn(part, &given, controls.link_drawn.get())
-                                    {
-                                        window.focus(&tile, cx);
-                                    }
                                     Some(row_element(
                                         &controls.name,
+                                        controls.parts,
                                         given,
-                                        [&handles.row, &handles.act, &handles.aside],
-                                        height,
-                                        narrow.then_some(under),
+                                        &handles,
+                                        (height, slot),
+                                        under.is_some(),
                                         window,
                                         cx,
                                     ))
@@ -719,21 +827,37 @@ pub(super) fn rows(
                     )),
             )
             .into_any_element(),
-        whole,
+        slot,
     ))
 }
 
-/// One row: the row and its ring around the content and the act's button, then the second act
-/// outside the ring, beside it or (`under`: the line's height) under the words.
+/// One row, `slot` tall: the row and its ring (`height`) around the content and the act's
+/// button, then the second act outside the ring, beside it or (`under`) under the words. Only the
+/// parts the row declared are drawn.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one row's parts, from `rows` alone"
+)]
 fn row_element(
     item: &str,
+    parts: RowParts,
     given: RowContent,
-    [focus, act_focus, aside_focus]: [&gpui::FocusHandle; 3],
-    height: Pixels,
-    under: Option<Pixels>,
+    handles: &RowHandles,
+    (height, slot): (Pixels, Pixels),
+    under: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    debug_assert_eq!(
+        parts.act,
+        given.act_words.is_some(),
+        "act words as declared"
+    );
+    debug_assert_eq!(
+        parts.aside,
+        given.aside.is_some(),
+        "a second act as declared"
+    );
     let act = given.act.clone();
     let content = div()
         .id(ElementId::Name(format!("screen-row-{item}").into()))
@@ -751,12 +875,12 @@ fn row_element(
         given.name,
     )
     .steady()
-    .focus_handle(focus)
-    .selected(focus.is_focused(window))
+    .focus_handle(&handles.row)
+    .selected(handles.row.is_focused(window))
     .height(height)
     .on_click(cx.listener(move |root, _, _, cx| act(root, cx)))
     .child(content);
-    if let Some(words) = given.act_words {
+    if let Some(words) = given.act_words.filter(|_| parts.act) {
         let pressed = given.act.clone();
         // The row's own act, as words: its press goes no further, to the row's press.
         row = row.child(
@@ -764,7 +888,7 @@ fn row_element(
                 ElementId::Name(format!("screen-row-act-{item}").into()),
                 words,
             )
-            .focus_handle(act_focus)
+            .focus_handle(&handles.act)
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, _, cx| {
                 cx.stop_propagation();
@@ -773,10 +897,11 @@ fn row_element(
             })),
         );
     }
-    // Every row stops `XS` before the scroll lane, so its ring never touches the scroll bar.
-    let before_lane = |row: AnyElement| div().w_full().pr(XS).child(row).into_any_element();
-    let Some(aside) = given.aside else {
-        return before_lane(row.into_any_element());
+    // Every row stops `XS` before the scroll lane, so its ring never touches the scroll bar; it
+    // is `slot` tall, as every row of the tile is.
+    let line = div().w_full().h(slot).pr(XS);
+    let Some(aside) = given.aside.filter(|_| parts.aside) else {
+        return line.child(row).into_any_element();
     };
     let (pressed, keyed, key) = (aside.act.clone(), aside.act, aside.key);
     let button = kit::Button::quiet(
@@ -784,7 +909,7 @@ fn row_element(
         aside.label,
     )
     .name(aside.name)
-    .focus_handle(aside_focus)
+    .focus_handle(&handles.aside)
     .density(Density::Read)
     .on_click(cx.listener(move |root, _, _, cx| {
         pressed(root, cx);
@@ -798,37 +923,31 @@ fn row_element(
             cx.notify();
         }
     });
-    let row = match under {
+    if under {
         // Under the words, at their edge: the row's padding, less the button's own.
-        Some(line) => div()
-            .w_full()
-            .h(height + line)
-            .flex()
+        line.flex()
             .flex_col()
             .on_key_down(keys)
             .child(row)
             .child(
                 div()
-                    .h(line)
+                    .flex_1()
                     .pl(kit::list::STEADY_INSET)
                     .flex()
                     .items_start()
                     .child(button.line_start()),
             )
-            .into_any_element(),
-        None => div()
-            .w_full()
-            .h(height)
-            .flex()
+            .into_any_element()
+    } else {
+        line.flex()
             .flex_row()
             .items_center()
             .gap(XS)
             .on_key_down(keys)
             .child(div().flex_1().min_w_0().child(row))
             .child(div().flex_none().child(button))
-            .into_any_element(),
-    };
-    before_lane(row)
+            .into_any_element()
+    }
 }
 
 /// Up (`step` -1) or Down (1) in tile `key`'s rows: the keyboard goes to the row before or
@@ -940,64 +1059,69 @@ mod tests {
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
 
-    fn ids(words: &[&str]) -> std::sync::Arc<[RowId]> {
-        words
-            .iter()
-            .map(|words| RowId::new(words.to_string()))
-            .collect()
+    const ROW: RowParts = RowParts {
+        act: false,
+        link: false,
+        aside: false,
+    };
+    const LINKED: RowParts = RowParts {
+        act: false,
+        link: true,
+        aside: false,
+    };
+
+    fn list(rows: &[(&str, RowParts)]) -> RowList {
+        RowList::new(rows.iter().map(|(key, parts)| (key.to_string(), *parts)))
     }
 
-    /// The rows' keyboard at a change of the rows: it stays on its part of its item wherever
-    /// the item moved, goes to the tile when the item is gone, and an unchanged list does no
-    /// work. A control keeps it only while its row draws it.
+    /// The rows' keyboard at a change of the rows, decided before they are drawn: it stays on its
+    /// part of its item wherever the item moved, and goes to the tile when the item is gone or no
+    /// longer has that part. Equal keys get distinct identities, all new when their count
+    /// changes. An unchanged list does no work, and no rows let the state go once.
     #[test]
     fn the_keyboard_follows_the_rows_item() {
         let mut shell = Shell::new("tile-row-focus", Seed::Campaign);
         shell.update(|_, window, cx| {
             let mut rows = RowFocus::default();
-            let first = ids(&["a", "b", "c"]);
+            let first = list(&[("a", ROW), ("b", LINKED), ("c", ROW)]);
             assert_eq!(rows.follow(&first, window, cx), Follow::Stays);
             let b = rows.handles[1].clone();
-            window.focus(&b.aside, cx);
+            window.focus(&b.link, cx);
             assert_eq!(rows.held(window), Some(1));
             // The same list: nothing is made again.
             assert_eq!(rows.follow(&first, window, cx), Follow::Stays);
-            assert_eq!(rows.handles[1].aside, b.aside);
-            // `a` goes: `b`'s control keeps the keyboard, now in row 0.
-            assert_eq!(rows.follow(&ids(&["b", "c"]), window, cx), Follow::Moved(0));
-            assert_eq!(rows.handles[0].aside, b.aside, "the item keeps its handles");
+            assert_eq!(rows.handles[1].link, b.link);
+            // `a` goes: `b`'s link keeps the keyboard, now in row 0.
+            let moved = list(&[("b", LINKED), ("c", ROW)]);
+            assert_eq!(rows.follow(&moved, window, cx), Follow::Moved(0));
+            assert_eq!(rows.handles[0].link, b.link, "the item keeps its handles");
             assert_eq!(rows.held(window), Some(0));
-            // `b` goes: the tile takes the keyboard.
-            assert_eq!(rows.follow(&ids(&["c"]), window, cx), Follow::ToTile);
-            // No rows: the state goes once.
-            assert!(!rows.clear(window));
-            assert!(rows.handles.is_empty());
-            let cleared = rows.ids.clone();
-            assert!(!rows.clear(window));
+            // `b` is there, but its name is no longer a link: the tile takes the keyboard.
+            let plain = list(&[("b", ROW), ("c", ROW)]);
+            assert_eq!(rows.follow(&plain, window, cx), Follow::ToTile);
+            // `b` goes while its row has the keyboard: the tile takes it.
+            window.focus(&rows.handles[0].row, cx);
+            assert_eq!(
+                rows.follow(&list(&[("c", ROW)]), window, cx),
+                Follow::ToTile
+            );
+            // Two equal keys are two identities; when the first goes, the second is new too.
+            let twins = list(&[("x", ROW), ("x", ROW)]);
+            assert_ne!(twins.ids[0], twins.ids[1]);
+            assert_eq!(rows.follow(&twins, window, cx), Follow::Stays);
+            window.focus(&rows.handles[1].row, cx);
+            assert_eq!(
+                rows.follow(&list(&[("x", ROW)]), window, cx),
+                Follow::ToTile
+            );
+            // No rows, with a row holding the keyboard: the state goes once.
+            window.focus(&rows.handles[0].row, cx);
+            assert!(rows.clear(window), "a row had the keyboard");
+            assert!(rows.handles.is_empty() && rows.list.is_none());
             assert!(
-                std::sync::Arc::ptr_eq(&cleared, &rows.ids),
-                "a second frame with no rows makes nothing"
+                !rows.clear(window),
+                "a second frame with no rows does nothing"
             );
         });
-        let given = |act: bool, aside: bool| RowContent {
-            name: String::new(),
-            hover: None,
-            content: div().into_any_element(),
-            act: std::rc::Rc::new(|_, _| {}),
-            act_words: act.then(|| "Done".into()),
-            aside: aside.then(|| Aside {
-                label: "Dismiss",
-                name: String::new(),
-                key: "delete",
-                act: std::rc::Rc::new(|_, _| {}),
-            }),
-        };
-        assert!(part_drawn(RowPart::Row, &given(false, false), false));
-        assert!(part_drawn(RowPart::Act, &given(true, false), false));
-        assert!(!part_drawn(RowPart::Act, &given(false, true), true));
-        assert!(part_drawn(RowPart::Aside, &given(false, true), false));
-        assert!(!part_drawn(RowPart::Aside, &given(true, false), true));
-        assert!(part_drawn(RowPart::Link, &given(false, false), true));
-        assert!(!part_drawn(RowPart::Link, &given(true, true), false));
     }
 }

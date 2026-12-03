@@ -10,6 +10,8 @@ use gpui::{Context, Window};
 mod party;
 mod run;
 mod section;
+#[cfg(test)]
+pub(crate) mod test_rows;
 
 #[cfg(test)]
 pub(super) use section::editor_of;
@@ -108,6 +110,10 @@ pub(super) fn view(
         Kind::Party => party::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
         Kind::Section(section) => section::view(root, tile, section, room, window, cx),
+        #[cfg(test)]
+        Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
+            test_rows::view(root, room, window, cx)
+        }
         Kind::Unknown(_) => View::body(Body::Missing {
             words: NEEDS_NEWER.into(),
             next: None,
