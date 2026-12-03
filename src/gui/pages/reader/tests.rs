@@ -232,6 +232,34 @@ fn a_note_link_opens_its_note_in_lookup() {
         "a link press reports no source byte"
     );
     shell.press("escape");
+    // A new index (a saved note, a sync) makes the document again: the link keeps its target in
+    // the very frame the index lands in, and a press held across the landing opens its note at
+    // the release.
+    let generation = |shell: &mut Shell| {
+        shell.read(|root| root.app.lookup.index().map(|index| index.generation()))
+    };
+    let old = generation(&mut shell);
+    shell.new_index_in_one_frame();
+    assert_ne!(generation(&mut shell), old, "a new index landed");
+    assert_eq!(
+        shell.bounds("The home country"),
+        Some(link),
+        "the link has its target in the frame a new index lands in"
+    );
+    shell.settle();
+    use crate::gui::harness::MouseInput::{Down, Up};
+    let none = gpui::Modifiers::default();
+    shell.mouse(Down, link.center(), none);
+    let old = generation(&mut shell);
+    shell.new_index_in_one_frame();
+    assert_ne!(generation(&mut shell), old, "a new index landed");
+    shell.settle();
+    shell.mouse(Up, link.center(), none);
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "a press held across a new index opens its note at the release"
+    );
+    shell.press("escape");
     let drawn = |shell: &mut Shell, words| {
         shell
             .texts()

@@ -857,6 +857,32 @@ impl Shell {
         panic!("the content index never loaded");
     }
 
+    /// Read the campaign's content index again, as a saved note or a sync does, and let the new
+    /// index land in exactly one frame, with no settle after it: a test then reads that frame.
+    /// The read starts in one frame, the test blocks on its result, and the next frame takes it.
+    pub(crate) fn new_index_in_one_frame(&mut self) {
+        let root = self.root.clone();
+        let draw = |cx: &mut HeadlessAppContext, window: AnyWindowHandle| {
+            cx.update_window(window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .expect("the window");
+        };
+        self.cx
+            .update_window(self.window, |_, _, cx| {
+                root.update(cx, |root, _| root.app.lookup.refresh());
+            })
+            .expect("the window");
+        draw(&mut self.cx, self.window);
+        self.cx
+            .update_window(self.window, |_, _, cx| {
+                root.update(cx, |root, _| root.app.lookup.wait_for_load());
+            })
+            .expect("the window");
+        draw(&mut self.cx, self.window);
+    }
+
     /// The window's size now.
     pub(crate) fn size(&mut self) -> Size<Pixels> {
         self.cx
