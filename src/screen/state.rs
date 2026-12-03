@@ -23,14 +23,27 @@ const CHECK_EVERY: Duration = Duration::from_secs(1);
 #[derive(Default)]
 pub struct Follow {
     checked: Option<Instant>,
+    /// When it asked to be woken last (its own record of its wake, beside the shared one).
+    wake: Option<Instant>,
+    /// Tests only: how far this follower's own clock is ahead of the machine's.
+    #[cfg(test)]
+    ahead: Duration,
 }
 
 impl Follow {
+    /// This follower's clock.
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        return Instant::now() + self.ahead;
+        #[cfg(not(test))]
+        Instant::now()
+    }
+
     /// Whether to read the file now: `look` (the window came back from another program), or a
     /// second passed while it is `shown`. While shown, it asks for the frame that reads next,
     /// so a change lands while nothing else moves.
     pub fn due(&mut self, shown: bool, look: bool, ctx: &StateContext) -> bool {
-        self.due_at(Instant::now(), shown, look, ctx)
+        self.due_at(self.now(), shown, look, ctx)
     }
 
     /// `due`, at `now`.
@@ -50,6 +63,7 @@ impl Follow {
             self.checked = Some(now);
         }
         if shown {
+            self.wake = Some(now + CHECK_EVERY);
             ctx.request_repaint_after(CHECK_EVERY);
         }
         due
@@ -57,7 +71,21 @@ impl Follow {
 
     /// The file was read now, by another way (a campaign opened, a write's check).
     fn read_now(&mut self) {
-        self.checked = Some(Instant::now());
+        self.checked = Some(self.now());
+    }
+
+    /// Tests only: move this follower's clock to the wake it asked for, and say whether it had
+    /// asked for one (`Shell::outside_change`): no other part's timer and no sleep.
+    #[cfg(test)]
+    pub(super) fn go_to_its_wake(&mut self) -> bool {
+        let Some(wake) = self.wake else {
+            return false;
+        };
+        let now = self.now();
+        if wake > now {
+            self.ahead += wake - now;
+        }
+        true
     }
 }
 
@@ -311,6 +339,12 @@ impl DmScreen {
     /// The file's path, while a campaign is open.
     pub fn path(&self) -> Option<PathBuf> {
         self.root.as_ref().map(|root| root.join(FILE))
+    }
+
+    /// Tests only: bring the follower to the wake it asked for (see `Follow::go_to_its_wake`).
+    #[cfg(test)]
+    pub(crate) fn follower_to_its_wake(&mut self) -> bool {
+        self.follow.go_to_its_wake()
     }
 
     /// The campaign root it follows.

@@ -250,7 +250,9 @@ pub(crate) fn footer(
     use crate::design::outcome::{Messages, PaneFrame};
     let frame = PaneFrame::new();
     let mut messages = Messages::new();
-    root.app.screen.footer(&frame, &mut messages, &footer);
+    root.app
+        .screen
+        .footer(&frame, &mut messages, &footer, screen::FooterAct::Undo);
     let lines = messages.into_plain();
     if lines.is_empty() {
         return None;

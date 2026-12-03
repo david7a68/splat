@@ -45,12 +45,10 @@ fn playing(shell: &mut Shell) {
     assert_eq!(shell.read(|root| root.app.page), Page::Screen);
 }
 
-/// Write `DM screen.json` in the campaign's root, as a sync or an editor would, and come back to
-/// the window, which reads it.
+/// Write `DM screen.json` in the campaign's root, as a sync or an editor would: the page takes
+/// it through its follower (`Shell::outside_change`).
 fn write_screen(shell: &mut Shell, text: &str) {
-    let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
-    fs::write(path, text).expect("the file");
-    shell.focus_window_again();
+    shell.outside_change(text.as_bytes());
 }
 
 /// The words the page painted, joined.
@@ -553,26 +551,21 @@ fn an_unreadable_file_stops_only_the_page() {
     }
 }
 
-/// A change of the file from outside is read when it lands: within a second while the page is
-/// shown, and at once when the window comes back from another program.
+/// A change of the file from outside is read when it lands: at the page's own wake while it is
+/// shown, with no frame drawn first, and at once when the window comes back from another
+/// program.
 #[test]
 fn an_outside_change_is_read_when_it_lands() {
     let mut shell = at("screen-outside", SIZES[1]);
     playing(&mut shell);
     assert_eq!(grid_shown(&mut shell), "Table", "the built-in DM screen");
+    shell.outside_change(TWO_GRIDS.replace("\"Table\"", "\"Night\"").as_bytes());
+    assert_eq!(
+        grid_shown(&mut shell),
+        "Night",
+        "read at the page's own wake"
+    );
     let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
-    fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Night\"")).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    // No forced draw: only the frame the page asked for reads the file.
-    shell.idle_until_closed(std::time::Duration::from_millis(200));
-    let read = shell.read(|root| {
-        root.app
-            .screen
-            .screen()
-            .map(|screen| screen.grids()[0].name.clone())
-            .unwrap_or_default()
-    });
-    assert_eq!(read, "Night", "read within a second, with no other frame");
     fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Dawn\"")).unwrap();
     shell.focus_window_again();
     assert_eq!(
@@ -702,9 +695,12 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             use crate::design::outcome::{Messages, PaneFrame};
             let frame = PaneFrame::new();
             let mut messages = Messages::new();
-            root.app
-                .screen
-                .footer(&frame, &mut messages, &crate::screen::Footer::Page);
+            root.app.screen.footer(
+                &frame,
+                &mut messages,
+                &crate::screen::Footer::Page,
+                crate::screen::FooterAct::Undo,
+            );
             let ticket = messages
                 .into_plain()
                 .iter()
@@ -822,8 +818,7 @@ fn arrange_mode_by_the_keys() {
         "the answer shows beside the file's fault: {words}"
     );
     shell.capture("screen-arrange-keys__02-unreadable-answer__1920x1080");
-    fs::write(&path, &outside).unwrap();
-    shell.focus_window_again();
+    shell.outside_change(outside.as_bytes());
     shell.press("escape");
     assert!(!arranging(&mut shell), "Escape ends Arrange mode");
     shell.click("Arrange");
@@ -891,4 +886,68 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "Arrange waits while the grid is stacked"
     );
     narrow.capture("screen-arrange-stacked__01-blocked__960x1080");
+}
+
+/// A stamped view value reads only while what it names is as it was made from.
+#[test]
+fn a_stamped_value_reads_only_while_its_stamp_holds() {
+    let mut shown = super::tile::Stamped::new("pin-1".to_owned(), 2_usize);
+    assert_eq!(shown.get(&"pin-1".to_owned()), Some(&2));
+    assert_eq!(shown.get(&"pin-2".to_owned()), None, "another pin: empty");
+    assert!(shown.get_mut(&"pin-2".to_owned()).is_none());
+}
+
+/// The rule of the tile kinds' kept state, as a source check: a kind keeps only view state in
+/// its tile's state (`tiles::Kept` and each kind's `Kept`): handles that live while the tile
+/// lives, caches keyed by revisions, and `Stamped` values. An index, a reference into the
+/// tile's data, a result, an Undo, a draft or a message of its own does not pass.
+#[test]
+fn a_tile_kind_keeps_only_view_state() {
+    const ALLOWED: &[&str] = &[
+        "Stamped<",
+        "Memo<",
+        "Option<Revised<",
+        "ScrollHandle",
+        "UniformListScrollHandle",
+        "FocusHandle",
+        "Vec<FocusHandle>",
+        "Option<FocusHandle>",
+        "NoteHandle",
+        "EditorHandle",
+        "Option<NoteHandle>",
+        "Option<EditorHandle>",
+    ];
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/pages/screen/tiles");
+    let mut faults = Vec::new();
+    let mut seen = 0;
+    for item in std::fs::read_dir(&folder).expect("the kinds' folder") {
+        let path = item.expect("a file").path();
+        let text = std::fs::read_to_string(&path).expect("a kind's source");
+        let Some(start) = text.find("pub(crate) struct Kept {") else {
+            continue;
+        };
+        seen += 1;
+        let body = &text[start..start + text[start..].find("\n}").expect("its end")];
+        for line in body.lines().skip(1) {
+            let line = line.trim();
+            if line.starts_with("//") || line.is_empty() {
+                continue;
+            }
+            let Some((_, ty)) = line.split_once(": ") else {
+                continue;
+            };
+            let ty = ty.trim_end_matches(',');
+            let kind_kept = ty.ends_with("::Kept");
+            if !kind_kept && !ALLOWED.iter().any(|allowed| ty.starts_with(allowed)) {
+                faults.push(format!("{}: `{line}`", path.display()));
+            }
+        }
+    }
+    assert!(seen >= 2, "the check reads the kinds' kept state");
+    assert!(
+        faults.is_empty(),
+        "a tile kind keeps only view state (see `tile::Stamped`):\n{}",
+        faults.join("\n")
+    );
 }

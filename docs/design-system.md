@@ -3786,6 +3786,13 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   built, and the chosen row is the row with the keyboard. Up and Down move the keyboard to the next or the
   previous row and bring it into view; Enter and a press run that row's act. No tile keeps a chosen index of
   its own.
+- **Kept state.** A tile kind keeps no act state: a result, an Undo, a refusal or a draft belongs to its
+  data's owner (the DM screen's file, a note's draft, the run, the trackers), and the tile's footer takes
+  only lines that owner issued (a kept result of its store, or its typed answer; `tile::TileMessages`). The
+  only state a kind keeps in its tile is view state: what lives while the tile lives (a scroll place, a
+  caret, the keyboard), caches keyed by revisions, and values that name something in the tile's data (the
+  shown tab's pin, a chosen item), which are stamped with what they were made from and read as empty once
+  that changed (`tile::Stamped`). A source check (`a_tile_kind_keeps_only_view_state`) holds the kinds to it.
 - **Settings.** A kind that has settings gives a draft of them and its form (`tiles::Draft`,
   `tiles::settings_form`). `Settings` in Arrange mode, and `Add tile` for such a kind, open the form in a
   dialog titled `<Title> settings` with `Cancel` and `Save`. The DM screen issues the draft, bound to the

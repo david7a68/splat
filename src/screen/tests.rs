@@ -468,7 +468,7 @@ fn footer_of(
     use crate::design::outcome::{Messages, PaneFrame};
     let frame = PaneFrame::new();
     let mut messages = Messages::new();
-    screen.footer(&frame, &mut messages, footer);
+    screen.footer(&frame, &mut messages, footer, FooterAct::Undo);
     let lines = messages.into_plain();
     let ticket = lines
         .iter()

@@ -4,8 +4,13 @@
 //!   the text colour while the tile holds the keyboard), cut with `…` and whole in hover and its
 //!   accessible name; then the kind's actions at its end. Under it a hairline, or the accent rule
 //!   while the tile holds the keyboard, in one slot, so nothing changes size.
-//! - **Body and footer.** A `Pane`: the body scrolls inside the tile beside its lane, and the
-//!   kind's results and notices are in the tile's own footer.
+//! - **Body and footer.** A `Pane`: the body scrolls inside the tile beside its lane. Its
+//!   footer holds only lines that its data's owner issued (`TileMessages`): a kept result of the
+//!   owner's store, or the owner's typed answer. A kind keeps no act state and builds no message.
+//! - **View state.** A kind keeps only view state in its tile's state (`tiles::Kept`): what lives
+//!   while the tile lives (a scroll place, a caret), caches keyed by revisions, and values that
+//!   name something in the tile's data, which are [`Stamped`] with what they were made from and
+//!   read as empty once that changed. A source check holds the kinds to it.
 //! - **Nothing to show, or a wrong reference.** [`Body::Empty`] and [`Body::Missing`] stand at
 //!   the empty state's place; every other tile works.
 //! - **Rows.** A tile's list is made only by [`rows`]: its rows are built only while in view,
@@ -32,8 +37,6 @@ pub(super) struct View {
     /// Its own actions at the title line's end: 24 px icon buttons or a short status.
     pub actions: Vec<AnyElement>,
     pub body: Body,
-    /// Its results, reasons and notices (`kit::messages`): no tile shows another's.
-    pub footer: Vec<AnyElement>,
 }
 
 impl View {
@@ -41,8 +44,74 @@ impl View {
         Self {
             actions: Vec::new(),
             body,
-            footer: Vec::new(),
         }
+    }
+}
+
+/// The press of a tile footer's line: the DM screen file's own Undo (`DmScreen::edit_tile`), or
+/// the Undo or a choice of a line the kind's data owner issued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "the first kind whose owner keeps results presses Undo and choices"
+)]
+pub(crate) enum TileAct {
+    Screen,
+    Undo,
+    Choice(usize),
+}
+
+/// What a tile's footer takes from its kind: only lines its data's owner issued. A kept result
+/// comes from the owner's `Results` store (`Shown::outcome`, which alone makes a `KeptLine`), so
+/// its presses come back by ticket to that store; an answer is the owner's typed fault. A kind
+/// cannot put words of its own here.
+pub(super) struct TileMessages<'f> {
+    messages: crate::design::outcome::Messages<'f, TileAct>,
+}
+
+impl<'f> TileMessages<'f> {
+    /// A kept result its owner's store issued.
+    #[allow(
+        dead_code,
+        reason = "the first kind whose owner keeps results adds them"
+    )]
+    pub fn kept(&mut self, line: crate::design::outcome::KeptLine<'f, TileAct>) {
+        self.messages.kept(line);
+    }
+
+    /// A typed answer of its owner (a fault the owner keeps).
+    #[allow(
+        dead_code,
+        reason = "the first kind whose owner keeps faults adds them"
+    )]
+    pub fn answer(&mut self, answer: crate::design::outcome::FaultMessage<TileAct>) {
+        self.messages.outcome(answer);
+    }
+}
+
+/// A view value that names something in its tile's data (the shown tab's pin, the chosen item,
+/// the words of a search over pins): kept with what it was made from, and read only while that
+/// is still so. A kind keeps such a value only this way.
+#[allow(dead_code, reason = "the shown tab of the entry tile is the first")]
+pub(crate) struct Stamped<S: PartialEq, T> {
+    stamp: S,
+    value: T,
+}
+
+#[allow(dead_code, reason = "the shown tab of the entry tile is the first")]
+impl<S: PartialEq, T> Stamped<S, T> {
+    pub fn new(stamp: S, value: T) -> Self {
+        Self { stamp, value }
+    }
+
+    /// The value, while `now` is what it was made from.
+    pub fn get(&self, now: &S) -> Option<&T> {
+        (self.stamp == *now).then_some(&self.value)
+    }
+
+    /// The value to change, while `now` is what it was made from.
+    pub fn get_mut(&mut self, now: &S) -> Option<&mut T> {
+        (self.stamp == *now).then_some(&mut self.value)
     }
 }
 
@@ -180,15 +249,7 @@ pub(super) fn render(
         Body::Rows(rows) => pane.fixed().child(dim(rows.0)),
         other => pane.scroll(&scroll).child(dim(body(other))),
     };
-    for message in view.footer {
-        pane = pane.footer(message);
-    }
-    // The tile's own change and its Undo (`DmScreen::edit_tile`), in this tile's footer only.
-    let own = crate::screen::Footer::Tile {
-        grid: key.grid().clone(),
-        tile: key.tile().clone(),
-    };
-    if let Some(lines) = super::footer(root, own, &format!("{name}-footer"), cx) {
+    if let Some(lines) = footer(root, key, tile, &format!("{name}-footer"), cx) {
         pane = pane.footer(lines);
     }
     let layer = if arranging {
@@ -343,3 +404,60 @@ pub(super) fn step_rows(
 }
 
 use kit::WithTooltip as _;
+
+/// The tile's footer: the DM screen file's own result of this tile's change, with its Undo
+/// (`DmScreen::edit_tile`), and the lines the kind's data owner issued (`tiles::footer`), in the
+/// one order. Presses come back to their owners: the file's Undo to the DM screen, the others to
+/// the kind (`tiles::press`), each by ticket.
+fn footer(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    tile: &Tile,
+    id: &str,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    use crate::design::outcome::{Messages, PaneFrame};
+    let frame = PaneFrame::new();
+    let mut lines = TileMessages {
+        messages: Messages::new(),
+    };
+    let own = crate::screen::Footer::Tile {
+        grid: key.grid().clone(),
+        tile: key.tile().clone(),
+    };
+    root.app
+        .screen
+        .footer(&frame, &mut lines.messages, &own, TileAct::Screen);
+    tiles::footer(root, key, tile, &frame, &mut lines);
+    let plain = lines.messages.into_plain();
+    if plain.is_empty() {
+        return None;
+    }
+    let (key, tile) = (key.clone(), tile.clone());
+    let lines = kit::messages::lines(
+        id.to_owned(),
+        plain,
+        cx.listener(
+            move |root, pressed: &kit::messages::Pressed<TileAct>, _, cx| {
+                if let Some(press) = pressed.take() {
+                    if press.id == TileAct::Screen {
+                        if let Some(ticket) = press.ticket {
+                            let _ = root.app.screen.undo(ticket);
+                        }
+                    } else {
+                        tiles::press(root, &key, &tile, press, cx);
+                    }
+                    cx.notify();
+                }
+            },
+        ),
+    );
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(S)
+            .children(lines)
+            .into_any_element(),
+    )
+}
