@@ -648,6 +648,9 @@ pub struct Sessions {
     plan_model: plan::PlanModelCache,
     /// What the plan's closed rows read from their data, kept by its inputs' revisions.
     plan_projection: plan::ProjectionCache,
+    /// The plan's fights and groups still to come, for what they were worked out from
+    /// (`gv_coming`).
+    coming: Option<(gpui_facade::ComingKey, std::sync::Arc<gpui_facade::Coming>)>,
     /// The fight behind the open event, read once.
     /// The open played fight's summary, kept with the run's file as last found (or why not):
     /// a different answer from the folder reads it again (R41, round 30 review F2).
@@ -806,6 +809,8 @@ pub struct Sessions {
     pub wants_back_to_run: bool,
     /// A saved run to open, to read in full.
     pub wants_saved_run: Option<PathBuf>,
+    /// An ended run to go on with (`Continue fight`), by its file.
+    pub wants_continue: Option<PathBuf>,
     /// A name in a note's link to read in Lookup.
     pub wants_lookup: Option<String>,
     /// A scene's NPC or creature, by its ID, to start a fight that nobody planned with.

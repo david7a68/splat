@@ -1339,6 +1339,24 @@ impl Sessions {
         true
     }
 
+    /// The note of the session being played, open as the draft, by its session: a view of it
+    /// (a DM screen tile) opens it, as Ctrl+J does for the Notes panel. `None` while no
+    /// session's note is played, or while the open note holds words that could not be saved:
+    /// they stay on Sessions, and nothing else opens.
+    pub fn gv_open_played(&mut self) -> Option<Uuid> {
+        let super::Played::Session(played) = self.played_session() else {
+            return None;
+        };
+        let blocked = self
+            .draft
+            .as_ref()
+            .is_some_and(super::Draft::needs_attention);
+        if self.selected != Some(played) && !blocked {
+            self.select(Some(played));
+        }
+        (self.selected == Some(played) && self.draft.is_some()).then_some(played)
+    }
+
     /// The app's own write of the whole note, in bytes of the whole note, the caret after it at
     /// `caret` (the `/` menu's command and link). The words come from a place read now
     /// (`gv_note_place_read`).
@@ -1754,6 +1772,127 @@ pub struct SceneRow {
     pub log: bool,
 }
 
+impl FightRow {
+    /// The row's second line (the plan's and the encounter tile's): a paused run's state, or
+    /// the roster (with the party's size first when `with_party` and the fight has a party),
+    /// the difficulty and the day it is played on, with the ranges of the difficulty's word.
+    pub fn second(&self, with_party: bool) -> SecondLine {
+        if let Some(saved) = self.saved.as_ref().filter(|_| !self.running) {
+            return SecondLine::State(crate::encounters::run_state_word(saved, true));
+        }
+        let mut words = match (&self.roster_with_party, with_party) {
+            (Some(with_party), true) => with_party.clone(),
+            _ => self.roster.clone(),
+        };
+        let mut strong = Vec::new();
+        for (at, (part, is_word)) in self.difficulty.iter().enumerate() {
+            let part = if words.is_empty() {
+                part.trim_start_matches(" · ").to_owned()
+            } else if at == 0 && !part.starts_with(" · ") {
+                format!(" · {part}")
+            } else {
+                part.clone()
+            };
+            if *is_word {
+                strong.push(words.len()..words.len() + part.len());
+            }
+            words.push_str(&part);
+        }
+        if let Some(day) = &self.day {
+            if !words.is_empty() {
+                words.push_str(" · ");
+            }
+            words.push_str(day);
+        }
+        SecondLine::Words { words, strong }
+    }
+}
+
+/// A planned fight's second line (`FightRow::second`).
+pub enum SecondLine {
+    /// A paused run of the fight: its state, in place of the roster.
+    State(String),
+    /// The roster, the difficulty and the day, with the difficulty's word's ranges.
+    Words {
+        words: String,
+        strong: Vec<std::ops::Range<usize>>,
+    },
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times this thread worked out the plan's fights and groups still to come
+    /// (`gv_coming`; a frame with no change works them out none).
+    pub static COMING_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The fights and groups of the plan still to come (`Sessions::gv_coming`).
+pub struct Coming {
+    pub rows: Vec<ComingItem>,
+}
+
+/// One row of [`Coming`]: what it is, by the plan line's identity, and what that line names.
+pub struct ComingItem {
+    /// The row's identity: it stays while the line stays, though lines before it come or go.
+    pub id: ComingId,
+    /// The name the plan line gives.
+    pub name: String,
+    pub row: ComingRow,
+}
+
+/// A row of [`Coming`] by its plan line, never by its place in the list: the run that may
+/// continue, or the name a plan line links (in any case) and which of the lines with that
+/// name it is, counted from the top.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ComingId {
+    Continue(Uuid),
+    Fight(String, usize),
+    Group(String, usize),
+}
+
+/// Everything a plan line's name matches now: one thing, several (two files with one name or
+/// one id, as a sync conflict leaves them) or none. It gives no first match: the reader
+/// resolves the list as a whole.
+pub struct Matches<T>(Vec<T>);
+
+impl<T> Matches<T> {
+    /// Each thing matched, for a resolution of the list as a whole.
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.0.iter()
+    }
+}
+
+/// One row of [`Coming`], with everything its plan line matches.
+pub enum ComingRow {
+    /// The fight played last, ended, that may continue: the saved runs of its run's id.
+    Continue(Matches<ContinueRow>),
+    /// A planned fight still to come, as the plan has its row: the encounters of its name,
+    /// and the others with their ids.
+    Fight(Matches<FightRow>),
+    /// A planned group, as the plan has its row, with the group itself (what joins a fight):
+    /// the groups of its name.
+    Group(Matches<(GroupRow, std::sync::Arc<crate::encounter_run::RunGroup>)>),
+}
+
+/// The ended fight that may continue: its name, the plan's second line for it, and its run's
+/// file.
+pub struct ContinueRow {
+    pub name: String,
+    pub second: String,
+    pub run: PathBuf,
+}
+
+/// What `Coming` is worked out from.
+#[derive(Clone, PartialEq)]
+pub(super) struct ComingKey {
+    projection: Option<crate::design::memo::Revision>,
+    saved_runs: crate::design::memo::Revision,
+    open_run: Option<Uuid>,
+    arrivals_open: bool,
+    open_planned: Option<String>,
+    refused: Option<(Option<Uuid>, Uuid)>,
+}
+
 /// The plan as the view draws it.
 pub struct PlanView {
     /// `Tonight` or `This session`, and its count.
@@ -1821,6 +1960,8 @@ pub enum PlanAct {
     AddToNotes(String),
     StartFight(String),
     Resume(PathBuf),
+    /// `Continue fight` on the fight played last: its ended run, by its file, goes on.
+    ContinueFight(PathBuf),
     DeleteRun(Uuid),
     RemoveFight(usize, String),
     EditEncounter(Uuid),
@@ -1971,67 +2112,20 @@ impl Sessions {
             .unwrap_or_default();
         for (position, &at) in projection.planned.iter().enumerate() {
             scene_rows(&mut rows, position);
-            let fight = &plan.fights[at];
-            let running =
-                plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
-            let saved =
-                super::plan::planned_saved_run(fight, plan.fights, plan.saved_runs).cloned();
-            rows.push(PlanRow::Fight(FightRow {
+            rows.push(PlanRow::Fight(self.fight_row(
                 position,
-                name: fight.name.clone(),
-                path: fight.path.clone(),
-                id: fight.id,
-                roster: crate::difficulty::Summary {
-                    party: 0,
-                    members: fight.summary.members.clone(),
-                    facts: fight.summary.facts.clone(),
-                }
-                .text(),
-                roster_with_party: (fight.summary.party > 0).then(|| fight.summary.text()),
-                difficulty: fight.difficulty.parts().unwrap_or_default(),
-                running,
-                saved,
-                open: self.open_planned.as_ref() == Some(&fight.path),
-                day: road
-                    .iter()
-                    .find(|(name, _)| *name == fight.name.to_lowercase())
-                    .and_then(|(_, day)| day.clone()),
-            }));
+                &plan.fights[at],
+                plan,
+                &road,
+            )));
         }
         scene_rows(&mut rows, projection.planned.len());
         for (position, &at) in projection.planned_groups.iter().enumerate() {
-            let group = &plan.groups[at];
-            let refused = plan
-                .group_blocked
-                .filter(|_| self.plan_group_refused == Some((session, group.id)))
-                .map(str::to_owned);
-            rows.push(PlanRow::Group(GroupRow {
+            rows.push(PlanRow::Group(self.group_row(
                 position,
-                name: group.name.clone(),
-                path: group.path.clone(),
-                summary: group.summary(),
-                edit_word: if group.warnings.is_empty() {
-                    "Edit"
-                } else {
-                    "Edit group"
-                },
-                joins_fight: plan.arrivals_open && !group.members.is_empty(),
-                warnings: group
-                    .warnings
-                    .iter()
-                    .map(|warning| {
-                        crate::design::outcome::fault_words(warning)
-                            .as_str()
-                            .to_owned()
-                    })
-                    .collect(),
-                problems: group
-                    .own_problems()
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
-                refused,
-            }));
+                &plan.groups[at],
+                plan,
+            )));
         }
         PlanView {
             heading: if session == self.current() {
@@ -2060,6 +2154,204 @@ impl Sessions {
             reveal,
             reveal_open,
         }
+    }
+
+    /// A planned fight's row, `position` among the fights still to come: the one rule for its
+    /// words, its run and its state, which the plan and the DM screen's encounter tile both
+    /// read (`gv_plan`, `gv_coming`).
+    fn fight_row(
+        &self,
+        position: usize,
+        fight: &crate::encounters::PlanFight,
+        plan: &Plan<'_>,
+        road: &[(String, Option<String>)],
+    ) -> FightRow {
+        let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
+        let saved = super::plan::planned_saved_run(fight, plan.fights, plan.saved_runs).cloned();
+        FightRow {
+            position,
+            name: fight.name.clone(),
+            path: fight.path.clone(),
+            id: fight.id,
+            roster: crate::difficulty::Summary {
+                party: 0,
+                members: fight.summary.members.clone(),
+                facts: fight.summary.facts.clone(),
+            }
+            .text(),
+            roster_with_party: (fight.summary.party > 0).then(|| fight.summary.text()),
+            difficulty: fight.difficulty.parts().unwrap_or_default(),
+            running,
+            saved,
+            open: self.open_planned.as_ref() == Some(&fight.path),
+            day: road
+                .iter()
+                .find(|(name, _)| *name == fight.name.to_lowercase())
+                .and_then(|(_, day)| day.clone()),
+        }
+    }
+
+    /// A planned group's row, `position` among the groups the plan links (`gv_plan`,
+    /// `gv_coming`).
+    fn group_row(
+        &self,
+        position: usize,
+        group: &crate::encounter_run::RunGroup,
+        plan: &Plan<'_>,
+    ) -> GroupRow {
+        let refused = plan
+            .group_blocked
+            .filter(|_| self.plan_group_refused == Some((self.selected, group.id)))
+            .map(str::to_owned);
+        GroupRow {
+            position,
+            name: group.name.clone(),
+            path: group.path.clone(),
+            summary: group.summary(),
+            edit_word: if group.warnings.is_empty() {
+                "Edit"
+            } else {
+                "Edit group"
+            },
+            joins_fight: plan.arrivals_open && !group.members.is_empty(),
+            warnings: group
+                .warnings
+                .iter()
+                .map(|warning| {
+                    crate::design::outcome::fault_words(warning)
+                        .as_str()
+                        .to_owned()
+                })
+                .collect(),
+            problems: group
+                .own_problems()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            refused,
+        }
+    }
+
+    /// The fights and groups of the selected session's plan that are still to come, in the
+    /// plan's order (the DM screen's encounter tile): first the fight played last while it may
+    /// continue (`PlanProjection::continues`), then the planned fights still to come
+    /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
+    /// by the plan's own builder. Worked out once for each change of what it reads (the plan's
+    /// projection, the saved runs, the open run, Arrivals, the plan's open row and its group
+    /// refusal), so a frame with no change copies nothing.
+    pub fn gv_coming(
+        &mut self,
+        book: &mut Book,
+        plan: &Plan<'_>,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> std::sync::Arc<Coming> {
+        let session = self.selected;
+        let projection = self.plan_projection(book, session, plan, index);
+        let key = ComingKey {
+            projection: self.plan_projection.revision(),
+            saved_runs: plan.saved_runs_revision,
+            open_run: plan.open_run,
+            arrivals_open: plan.arrivals_open,
+            open_planned: self.open_planned.clone(),
+            refused: self.plan_group_refused,
+        };
+        if let Some((kept, coming)) = &self.coming
+            && *kept == key
+        {
+            return coming.clone();
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        COMING_WORK.with(|work| work.set(work.get() + 1));
+        let mut rows = Vec::new();
+        // The run's id may name several files (a sync conflict's copy): each is a match. One
+        // run may continue only while it has ended.
+        if let Some(event) = projection.continues.and_then(|at| book.events.get(at))
+            && let Some(run) = event.run
+            && event.run != plan.open_run
+        {
+            let saved: Vec<_> = plan
+                .saved_runs
+                .iter()
+                .filter(|saved| saved.id == Some(run))
+                .collect();
+            let continues = match saved.as_slice() {
+                [] => false,
+                [one] => one.standing == crate::encounter_run::Standing::Ended,
+                _ => true,
+            };
+            if continues {
+                rows.push(ComingItem {
+                    id: ComingId::Continue(run),
+                    name: event.title.clone(),
+                    row: ComingRow::Continue(Matches(
+                        saved
+                            .into_iter()
+                            .map(|saved| ContinueRow {
+                                name: event.title.clone(),
+                                second: crate::timeline::played_fight_summary(event, false),
+                                run: saved.path.clone(),
+                            })
+                            .collect(),
+                    )),
+                });
+            }
+        }
+        // Which of the lines of one name a line is, counted from the top.
+        let mut seen: std::collections::HashMap<(bool, String), usize> = Default::default();
+        let mut nth = |group: bool, name: &str| {
+            let count = seen.entry((group, name.to_lowercase())).or_default();
+            *count += 1;
+            (name.to_lowercase(), *count - 1)
+        };
+        let road = self
+            .draft
+            .as_ref()
+            .map(|draft| {
+                super::plan::road_days(draft.body.as_str(), &book.events, session, plan.fights)
+            })
+            .unwrap_or_default();
+        // A line's name matches each encounter of that name, and each encounter that shares
+        // an id with one of them; a group's, each group of that name in any case (as the
+        // projection links them).
+        for (position, &at) in projection.planned.iter().enumerate() {
+            let named = &plan.fights[at];
+            let ids: Vec<Uuid> = plan
+                .fights
+                .iter()
+                .filter(|fight| fight.name == named.name)
+                .map(|fight| fight.id)
+                .collect();
+            let (name, count) = nth(false, &named.name);
+            rows.push(ComingItem {
+                id: ComingId::Fight(name, count),
+                name: named.name.clone(),
+                row: ComingRow::Fight(Matches(
+                    plan.fights
+                        .iter()
+                        .filter(|fight| fight.name == named.name || ids.contains(&fight.id))
+                        .map(|fight| self.fight_row(position, fight, plan, &road))
+                        .collect(),
+                )),
+            });
+        }
+        for (position, &at) in projection.planned_groups.iter().enumerate() {
+            let named = &plan.groups[at];
+            let (name, count) = nth(true, &named.name);
+            rows.push(ComingItem {
+                id: ComingId::Group(name, count),
+                name: named.name.clone(),
+                row: ComingRow::Group(Matches(
+                    plan.groups
+                        .iter()
+                        .filter(|group| group.name.eq_ignore_ascii_case(&named.name))
+                        .map(|group| (self.group_row(position, group, plan), group.clone()))
+                        .collect(),
+                )),
+            });
+        }
+        let coming = std::sync::Arc::new(Coming { rows });
+        self.coming = Some((key, coming.clone()));
+        coming
     }
 
     /// A played fight's Log is open.
@@ -2310,6 +2602,7 @@ impl Sessions {
             }
             PlanAct::StartFight(path) => self.wants_fight = Some(path),
             PlanAct::Resume(path) => self.wants_saved_run = Some(path),
+            PlanAct::ContinueFight(path) => self.wants_continue = Some(path),
             PlanAct::DeleteRun(id) => {
                 if let Some(saved) = plan.saved_runs.iter().find(|saved| saved.id == Some(id)) {
                     self.delete_plan_run(&saved.clone(), book);

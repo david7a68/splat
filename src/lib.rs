@@ -1322,14 +1322,18 @@ impl Splat {
             if std::mem::take(&mut self.sessions.wants_runs_refresh) {
                 self.encounters.read_runs_again(campaign);
             }
-            let asked =
-                self.sessions.wants_fight.is_some() || self.sessions.wants_saved_run.is_some();
+            let asked = self.sessions.wants_fight.is_some()
+                || self.sessions.wants_saved_run.is_some()
+                || self.sessions.wants_continue.is_some();
             if let Some(path) = self.sessions.wants_fight.take() {
                 self.encounters
                     .run_path(&path, campaign, self.campaigns.modules());
             }
             if let Some(path) = self.sessions.wants_saved_run.take() {
                 self.encounters.open_saved_run(&path, campaign);
+            }
+            if let Some(path) = self.sessions.wants_continue.take() {
+                self.encounters.continue_saved_run(&path, campaign);
             }
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);

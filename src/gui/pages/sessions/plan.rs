@@ -11,7 +11,7 @@
 use super::{footer, with_plan};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{
-    EventRow, FightRow, GroupRow, PlanAct, PlanRow, PlanView, SceneRow,
+    EventRow, FightRow, GroupRow, PlanAct, PlanRow, PlanView, SceneRow, SecondLine,
 };
 use crate::timeline::Kind;
 use gpui::{
@@ -163,8 +163,9 @@ fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
 }
 
-/// Do a plan act through the page's state.
-pub(super) fn act(root: &mut SplatRoot, act: PlanAct) {
+/// Do a plan act through the page's state (the plan's controls, and the DM screen's encounter
+/// tile, whose acts are the plan's).
+pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
     let ctx = root.ctx.clone();
     let index = root.app.lookup.index();
     with_plan(root, |sessions, _, book, plan| {
@@ -1261,97 +1262,73 @@ fn fight_row(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let FightRow {
-        position,
-        name,
-        path,
-        id: encounter,
-        roster,
-        roster_with_party,
-        difficulty,
-        running,
-        saved,
-        open,
-        day,
-    } = row;
+    let (position, path) = (row.position, row.path.clone());
     let lead = kit::IconButton::new(
         id(format!("plan-fight-open-{path}-{position}")),
-        if open { icons::DOWN } else { icons::NEXT },
-        if open { "Close" } else { "Open" },
+        if row.open { icons::DOWN } else { icons::NEXT },
+        if row.open { "Close" } else { "Open" },
     )
     .on_click(on(cx, PlanAct::TogglePlanned(path.clone())))
     .into_any_element();
     let title = title_link(
         format!("plan-fight-{path}-{position}"),
-        name.clone(),
+        row.name.clone(),
         on(cx, PlanAct::TogglePlanned(path.clone())),
     );
-    // The roster and the difficulty as one line that wraps between words, its word strong.
-    // The form never adds a line to the roster's own: where it would,
-    // the party's size gives way first (`5 party`, the same on every row).
-    let roster = match (roster_with_party, width) {
+    // The roster and the difficulty as one line that wraps between words, its word strong
+    // (`FightRow::second`, the encounter tile's too). The form never adds a line to the
+    // roster's own: where it would, the party's size gives way first (`5 party`, the same on
+    // every row).
+    let with_party = match (&row.roster_with_party, width) {
         (Some(with_party), Some(width)) => {
             let room = width - theme::ICON_SLOT - S;
-            let form: String = difficulty.iter().map(|(part, _)| part.as_str()).collect();
+            let form: String = row
+                .difficulty
+                .iter()
+                .map(|(part, _)| part.as_str())
+                .collect();
             let lines = |words: &str| {
                 crate::gui::pages::trackers::measure::lines(window, Type::Small, words, room)
             };
             let whole = format!("{with_party} · {}", form.trim_start_matches(" · "));
-            if lines(&whole) <= lines(&with_party) {
-                with_party
-            } else {
-                roster
-            }
+            lines(&whole) <= lines(with_party)
         }
-        _ => roster,
+        _ => false,
     };
-    let mut words = roster;
-    let mut strong = Vec::new();
-    for (at, (part, is_word)) in difficulty.into_iter().enumerate() {
-        let part = if words.is_empty() {
-            part.trim_start_matches(" · ").to_owned()
-        } else if at == 0 && !part.starts_with(" · ") {
-            format!(" · {part}")
-        } else {
-            part
-        };
-        if is_word {
-            strong.push(words.len()..words.len() + part.len());
-        }
-        words.push_str(&part);
-    }
-    // The day it is played on, after the summary.
-    if let Some(day) = day {
-        if !words.is_empty() {
-            words.push_str(" · ");
-        }
-        words.push_str(&day);
-    }
-    let highlights = strong.into_iter().map(|range| {
-        (
-            range,
-            gpui::HighlightStyle {
-                color: Some(c.text),
-                font_weight: Some(gpui::FontWeight::SEMIBOLD),
-                ..Default::default()
-            },
-        )
-    });
     // A paused run of the fight says its state in place of the roster; the whole saved-run record
     // stays in Encounters.
-    let second: AnyElement = match saved.as_ref().filter(|_| !running) {
-        Some(saved) => kit::status(&kit::Status::new(
-            icons::RUN,
-            crate::encounters::run_state_word(saved, true),
-            c.muted,
-        ))
-        .into_any_element(),
-        None => div()
-            .ty_small()
-            .text_color(c.muted)
-            .child(gpui::StyledText::new(words).with_highlights(highlights))
-            .into_any_element(),
+    let second: AnyElement = match row.second(with_party) {
+        SecondLine::State(state) => {
+            kit::status(&kit::Status::new(icons::RUN, state, c.muted)).into_any_element()
+        }
+        SecondLine::Words { words, strong } => {
+            let highlights = strong.into_iter().map(|range| {
+                (
+                    range,
+                    gpui::HighlightStyle {
+                        color: Some(c.text),
+                        font_weight: Some(gpui::FontWeight::SEMIBOLD),
+                        ..Default::default()
+                    },
+                )
+            });
+            div()
+                .ty_small()
+                .text_color(c.muted)
+                .child(gpui::StyledText::new(words).with_highlights(highlights))
+                .into_any_element()
+        }
     };
+    let FightRow {
+        position,
+        name,
+        path,
+        id: encounter,
+        running,
+        saved,
+        open,
+        ..
+    } = row;
     let mut items = vec![
         kit::MenuItem::new("Remove from tonight")
             .on_click(on(cx, PlanAct::RemoveFight(position, name.clone()))),

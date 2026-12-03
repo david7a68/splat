@@ -539,7 +539,13 @@ pub(super) struct ProjectionCache {
     pub(super) builds: usize,
 }
 
-impl ProjectionCache {}
+impl ProjectionCache {
+    /// The revision of the inputs the kept projection was worked out from: what a view that
+    /// keeps its own rows from the projection keys them by.
+    pub(super) fn revision(&self) -> Option<design::memo::Revision> {
+        self.inputs.as_ref().map(design::memo::Revised::revision)
+    }
+}
 
 /// What the plan's closed rows read from their data (layout 11c A2a, the v2 review's item 5),
 /// worked out once per change of the note, the Timeline, the fights and groups, the saved runs,
@@ -563,6 +569,10 @@ pub(super) struct PlanProjection {
     pub(super) days: Vec<u32>,
     /// Each planned fight's name, and whether its saved run ended.
     pub(super) planned_results: Vec<(String, bool)>,
+    /// The played fight of this session that may continue, by its place in `Book::events`:
+    /// the one the rule of Continue fight lets go on (`timeline::can_continue`, which
+    /// `encounter_run::continue_blocked` words: the fight played last).
+    pub(super) continues: Option<usize>,
 }
 
 impl PlanProjection {
@@ -632,7 +642,16 @@ impl PlanProjection {
                 )
             })
             .collect();
+        // The rule of Continue fight, once per change: only fights of this session ask it.
+        let readable = book.unreadable.is_none();
+        let continues = book.events.iter().position(|event| {
+            event.is_in(session)
+                && event.run.is_some_and(|run| {
+                    timeline::can_continue(readable.then_some(&book.events[..]), run).is_ok()
+                })
+        });
         Self {
+            continues,
             scene_count: scenes.iter().map(Vec::len).sum(),
             events_here: book
                 .events
