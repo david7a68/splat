@@ -52,7 +52,7 @@ fn stat_words(label: &str, value: Option<i64>) -> String {
 }
 
 /// One member's parts, measured in the bar's type (`party_bar::Item::measure`).
-fn measure(window: &Window, glance: &Glance) -> Measured {
+pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
     let small = |words: &str| f32::from(kit::measure::width(window, Type::Small, words));
     let first = glance.name.split_whitespace().next().unwrap_or_default();
     let state = kit::hp::word(glance.hp, glance.max_hp);
@@ -256,8 +256,134 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// One member: its portrait, first name, HP over its bar, temporary HP, its state's word and
-/// its numbers. A press opens the sheet.
+/// One member's parts, each drawn as the bar measured it (`measure`): its portrait, first name
+/// (or initial), HP over its bar, temporary HP, its HP state's icon and word, and its numbers,
+/// as `step` says; with its accessible name and its hover. The bar draws them on one line
+/// (`line`); the DM screen's party tile draws them on one line or wraps them.
+pub(crate) struct Parts {
+    pub portrait: Option<AnyElement>,
+    pub name: Option<AnyElement>,
+    pub hp: AnyElement,
+    pub temp: Option<AnyElement>,
+    pub state: Option<AnyElement>,
+    pub stats: Vec<AnyElement>,
+    /// The name and every fact, with the source: the accessible name.
+    pub label: String,
+    /// The full name, then a fact to a line: the hover.
+    pub hover: String,
+}
+
+/// One member's parts as `step` draws them.
+pub(crate) fn parts(glance: &Glance, step: Step, source: &str, window: &Window) -> Parts {
+    let c = colors();
+    let name = name_words(glance, step.names == Names::Initial);
+    let mut facts = glance.facts();
+    facts.push(source.to_owned());
+    let label = format!("{} · {}", glance.name, facts.join(" · "));
+    let hover = format!("{}\n{}", glance.name, facts.join("\n"));
+    let portrait = step.portrait.then(|| {
+        kit::portrait(glance.portrait.as_deref(), &glance.name, PORTRAIT).into_any_element()
+    });
+    let name = (!name.is_empty()).then(|| {
+        div()
+            .flex_none()
+            .child(kit::text(Type::Small, c.text, name))
+            .into_any_element()
+    });
+    let width = hp_width(window, glance);
+    let hp = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(width)
+        .gap(px(2.0))
+        .child(kit::hp::readout_in_slot(
+            glance.hp,
+            glance.max_hp,
+            Type::Numeral,
+            Type::Small,
+            max_slot(window, glance),
+        ))
+        .child(kit::hp::bar(glance.hp, glance.max_hp, glance.temp, width))
+        .into_any_element();
+    let temp =
+        (glance.temp > 0).then(|| kit::hp::temp(glance.temp, Type::Small).into_any_element());
+    let state = kit::hp::word(glance.hp, glance.max_hp).map(|(icon, word, color)| {
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(XS)
+            .child(
+                div()
+                    .icon_font(Type::Small)
+                    .text_color(color)
+                    .child(SharedString::new_static(icon)),
+            )
+            .when(step.state_word, |row| {
+                row.child(kit::text(Type::Small, color, word))
+            })
+            .into_any_element()
+    });
+    let stats = glance
+        .stats()
+        .into_iter()
+        .take(step.shown)
+        .map(|(label, value)| {
+            // One run of words, as it was measured: its muted label, a space, its value.
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .ty(Type::Small)
+                .text_color(c.text)
+                .child(
+                    gpui::StyledText::new(stat_words(label, value)).with_highlights([(
+                        0..label.len(),
+                        gpui::HighlightStyle {
+                            color: Some(c.muted),
+                            ..Default::default()
+                        },
+                    )]),
+                )
+                .into_any_element()
+        })
+        .collect();
+    Parts {
+        portrait,
+        name,
+        hp,
+        temp,
+        state,
+        stats,
+        label,
+        hover,
+    }
+}
+
+/// The parts on one line, with the spaces the bar's measure counts (`party_bar::Measured`).
+pub(crate) fn line(parts: Parts) -> Vec<AnyElement> {
+    let mut line = Vec::new();
+    if let Some(portrait) = parts.portrait {
+        line.push(div().mr(XS).child(portrait).into_any_element());
+    }
+    if let Some(name) = parts.name {
+        line.push(div().flex_none().mr(S).child(name).into_any_element());
+    }
+    line.push(parts.hp);
+    if let Some(temp) = parts.temp {
+        line.push(div().ml(XS).child(temp).into_any_element());
+    }
+    if let Some(state) = parts.state {
+        line.push(div().ml(S).flex_none().child(state).into_any_element());
+    }
+    for stat in parts.stats {
+        line.push(div().ml(S).flex_none().child(stat).into_any_element());
+    }
+    line
+}
+
+/// One member: its parts on one line. A press opens the sheet.
 fn item(
     glance: &Glance,
     step: Step,
@@ -268,11 +394,9 @@ fn item(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let name = name_words(glance, step.names == Names::Initial);
-    let mut facts = glance.facts();
-    facts.push(source.to_owned());
-    let label = format!("{} · {}", glance.name, facts.join(" · "));
-    let mut row = div()
+    let parts = parts(glance, step, source, window);
+    let (label, hover) = (parts.label.clone(), parts.hover.clone());
+    let row = div()
         .id(ElementId::Name(SharedString::from(format!(
             "party-bar-{at}"
         ))))
@@ -287,89 +411,11 @@ fn item(
         .rounded(crate::gui::theme::RADIUS_CONTROL)
         .cursor_pointer()
         .hover(|row| row.bg(c.hover))
-        .aria_label(label.clone());
-    if step.portrait {
-        row = row.child(div().mr(XS).child(kit::portrait(
-            glance.portrait.as_deref(),
-            &glance.name,
-            PORTRAIT,
-        )));
-    }
-    if !name.is_empty() {
-        row = row.child(
-            div()
-                .flex_none()
-                .mr(S)
-                .child(kit::text(Type::Small, c.text, name)),
-        );
-    }
-    let hp = hp_width(window, glance);
-    row = row.child(
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(hp)
-            .gap(px(2.0))
-            .child(kit::hp::readout_in_slot(
-                glance.hp,
-                glance.max_hp,
-                Type::Numeral,
-                Type::Small,
-                max_slot(window, glance),
-            ))
-            .child(kit::hp::bar(glance.hp, glance.max_hp, glance.temp, hp)),
-    );
-    if glance.temp > 0 {
-        row = row.child(div().ml(XS).child(kit::hp::temp(glance.temp, Type::Small)));
-    }
-    if let Some((icon, word, color)) = kit::hp::word(glance.hp, glance.max_hp) {
-        row = row.child(
-            div()
-                .ml(S)
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(XS)
-                .child(
-                    div()
-                        .icon_font(Type::Small)
-                        .text_color(color)
-                        .child(SharedString::new_static(icon)),
-                )
-                .when(step.state_word, |row| {
-                    row.child(kit::text(Type::Small, color, word))
-                }),
-        );
-    }
-    for (label, value) in glance.stats().into_iter().take(step.shown) {
-        // One run of words, as it was measured: its muted label, a space, its value.
-        row = row.child(
-            div()
-                .ml(S)
-                .flex_none()
-                .whitespace_nowrap()
-                .ty(Type::Small)
-                .text_color(c.text)
-                .child(
-                    gpui::StyledText::new(stat_words(label, value)).with_highlights([(
-                        0..label.len(),
-                        gpui::HighlightStyle {
-                            color: Some(c.muted),
-                            ..Default::default()
-                        },
-                    )]),
-                ),
-        );
-    }
+        .aria_label(label.clone())
+        .children(line(parts));
     let id = glance.id.clone();
     let row = row
-        .tooltip(kit::tooltip::tip(SharedString::from(format!(
-            "{}\n{}",
-            glance.name,
-            facts.join("\n")
-        ))))
+        .tooltip(kit::tooltip::tip(SharedString::from(hover)))
         .on_click(cx.listener(move |root, _, _, cx| {
             root.app.party.choose(id.clone());
             root.show_page(crate::Page::Party, cx);
