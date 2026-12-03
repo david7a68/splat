@@ -1262,7 +1262,11 @@ impl NoteModel {
                     let own = own.map(|own| change.kept(own));
                     match states {
                         Some(states) => (Some(*states), true, own),
-                        None => (selection.map(|selection| change.kept(selection)), stated, own),
+                        None => (
+                            selection.map(|selection| change.kept(selection)),
+                            stated,
+                            own,
+                        ),
                     }
                 },
             ),

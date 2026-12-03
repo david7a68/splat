@@ -349,10 +349,7 @@ fn the_file_loads_leniently() {
     let Kind::Section(note) = kind("d") else {
         panic!("a section tile");
     };
-    assert_eq!(
-        note.target,
-        Target::Note("World/Gate Mechanics.md".into())
-    );
+    assert_eq!(note.target, Target::Note("World/Gate Mechanics.md".into()));
     assert_eq!(kind("d").title(), "Forced trips");
     assert_eq!(note.summary(), "Section · “Forced trips” in Gate Mechanics");
     assert_eq!(
@@ -479,7 +476,11 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
         "stacked tiles take the full width"
     );
     assert_eq!(stacked[1].1.y, party.height + 16.0);
-    let section = laid.iter().find(|(id, _)| id.0 == "what-happened").unwrap().1;
+    let section = laid
+        .iter()
+        .find(|(id, _)| id.0 == "what-happened")
+        .unwrap()
+        .1;
     assert_eq!(
         height,
         party.height + 16.0 + fight.height + 16.0 + section.height

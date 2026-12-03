@@ -33,7 +33,11 @@ const ADDABLE: &[fn() -> Kind] = &[
     || Kind::Party,
     || Kind::Run,
     // On this session's `What happened`, until its settings (which open at once) say otherwise.
-    || Kind::Section(screen::Section::this_session(crate::sessions::WHAT_HAPPENED)),
+    || {
+        Kind::Section(screen::Section::this_session(
+            crate::sessions::WHAT_HAPPENED,
+        ))
+    },
 ];
 
 /// Where the grid lies in the window in the last frame, and its measures: a pointer's cell is

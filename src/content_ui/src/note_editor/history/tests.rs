@@ -220,7 +220,8 @@ fn heading(words: &str) -> usize {
 
 /// A view of the note's part: the model of `doc`'s words, with the rule.
 fn part_view(doc: &mut Doc) {
-    doc.model = NoteModel::new(doc.words.clone()).with_part(crate::note_editor::to_the_end(heading));
+    doc.model =
+        NoteModel::new(doc.words.clone()).with_part(crate::note_editor::to_the_end(heading));
 }
 
 /// The Notes panel's window on the note is read from the words and the selection, never kept:
@@ -248,7 +249,11 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     let mut doc = Doc::new(&format!("{plan}{rest}"));
     part_view(&mut doc);
     let at_heading = |doc: &Doc| doc.words.find("## What").unwrap();
-    assert_eq!(doc.model.window().start().get(), plan.len(), "at rest: the part");
+    assert_eq!(
+        doc.model.window().start().get(),
+        plan.len(),
+        "at rest: the part"
+    );
     doc.model
         .set_selection(doc.model.caret(doc.words.find("Wolves").unwrap()));
     // The plan grows above the part: the caret stays on its words, the window on the heading.
@@ -310,7 +315,11 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     assert_eq!(caret, heading_at + 7, "the caret stays after its letters");
     doc.undo();
     assert!(doc.words.contains("## What happened"));
-    assert_eq!(doc.model.window().start().get(), heading_at, "the part again");
+    assert_eq!(
+        doc.model.window().start().get(),
+        heading_at,
+        "the part again"
+    );
     // Two headings: the caret in the first, the window keeps it while the rule finds the second.
     let two = format!("{plan}## What happened\n\nA.\n\n## What happened\n\nB.\n");
     let mut doc = Doc::new(&two);
@@ -403,13 +412,19 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     assert!(doc.words.contains("Then Ask"));
     let rule: crate::note_editor::PartRule = std::rc::Rc::new(|words: &str| {
         let start = words.find("## What happened\n").map_or(0, |at| at + 17);
-        start..words[start..].find("\n## ").map_or(words.len(), |at| start + at + 1)
+        start
+            ..words[start..]
+                .find("\n## ")
+                .map_or(words.len(), |at| start + at + 1)
     });
     doc.model = NoteModel::new(doc.words.clone()).with_part(rule);
     let wolves = doc.words.find("Wolves").unwrap();
     doc.model.set_selection(doc.model.caret(wolves));
     let window = doc.model.window();
-    assert!(!window.holds(threads), "the other section is outside the window");
+    assert!(
+        !window.holds(threads),
+        "the other section is outside the window"
+    );
     doc.undo();
     assert!(!doc.words.contains("Then "), "Ctrl+Z took the step back");
     assert_eq!(

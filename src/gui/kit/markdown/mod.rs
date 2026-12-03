@@ -841,8 +841,9 @@ impl RenderOnce for Markdown {
         let outside = |range: &Range<usize>| {
             range.end < self.start
                 || (!range.is_empty() && range.end <= self.start)
-                || end_at
-                    .is_some_and(|end| range.start > end || (!range.is_empty() && range.start == end))
+                || end_at.is_some_and(|end| {
+                    range.start > end || (!range.is_empty() && range.start == end)
+                })
         };
         let hole_shown = self.hole.filter(|hole| !outside(&hole.range));
         // The rows before the start and after the end are not drawn. A quote that holds drawn

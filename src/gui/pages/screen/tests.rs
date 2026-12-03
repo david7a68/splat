@@ -705,24 +705,29 @@ fn tile_state<R>(shell: &mut Shell, id: &str, read: impl FnOnce(&super::TileStat
     })
 }
 
-/// Tile `id`'s editor of its note.
+/// Tile `id`'s editor of its note, as it is now.
 fn section_note(shell: &mut Shell, id: &str) -> crate::gui::kit::NoteHandle {
-    tile_state(shell, id, |state| {
-        state
-            .kind
-            .section
-            .as_ref()
-            .expect("the tile has an editor")
-            .handle()
-            .clone()
+    let id = id.to_owned();
+    shell.update(move |root, _, _| {
+        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+            panic!("a grid is shown");
+        };
+        let (key, section) = shown
+            .tiles()
+            .into_iter()
+            .find_map(|(key, tile)| match &tile.kind {
+                crate::screen::Kind::Section(section) if tile.id.0 == id => {
+                    Some((key, section.clone()))
+                }
+                _ => None,
+            })
+            .expect("the section tile");
+        super::tiles::editor_of(root, &key, &section).expect("the tile has an editor")
     })
 }
 
 /// Tile `id`'s editor's selection and window, bytes of the whole note.
-fn section_read(
-    shell: &mut Shell,
-    id: &str,
-) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+fn section_read(shell: &mut Shell, id: &str) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
     let note = section_note(shell, id);
     shell.update(move |_, _, cx| (note.read(cx).selection, note.window(cx)))
 }
@@ -830,7 +835,11 @@ fn a_section_tile_is_a_window_with_two_edges() {
         "Up stops on the window's first row: {top:?} {window:?}"
     );
     shell.press("up");
-    assert_eq!(section_read(&mut shell, "happened").0, top, "Up stays there");
+    assert_eq!(
+        section_read(&mut shell, "happened").0,
+        top,
+        "Up stays there"
+    );
     shell.press("ctrl-home");
     assert_eq!(
         section_read(&mut shell, "happened").0,
@@ -916,7 +925,11 @@ fn a_section_tile_is_a_window_with_two_edges() {
     assert_eq!(grid_shown(&mut shell), "Party");
     shell.press("ctrl-pageup");
     assert_eq!(grid_shown(&mut shell), "Notes");
-    assert_eq!(section_read(&mut shell, "happened"), kept, "the selection stays");
+    assert_eq!(
+        section_read(&mut shell, "happened"),
+        kept,
+        "the selection stays"
+    );
     assert_eq!(
         tile_state(&mut shell, "happened", |state| state.body.offset()),
         scroll,
@@ -1124,14 +1137,21 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
                 .unwrap()
         })
     };
-    assert!(ferry(&mut shell).contains("dawn.\nFast."), "B's words: {:?}", ferry(&mut shell));
+    assert!(
+        ferry(&mut shell).contains("dawn.\nFast."),
+        "B's words: {:?}",
+        ferry(&mut shell)
+    );
     shell.press("ctrl-j");
     shell.press("ctrl-z");
     assert!(
         !session_words(&mut shell).contains("Rain."),
         "Undo of A takes back A's words"
     );
-    assert!(ferry(&mut shell).contains("dawn.\nFast."), "B's change stays");
+    assert!(
+        ferry(&mut shell).contains("dawn.\nFast."),
+        "B's change stays"
+    );
     assert!(
         !painted_in(&mut shell, "What happened").contains("Rain.")
             && !open_in(&mut shell, "happened").contains("Rain."),
@@ -1275,7 +1295,11 @@ fn a_missing_heading_and_the_next_session() {
         !words.contains("Wolves at the ford."),
         "an old session's words are never shown: {words}"
     );
-    assert_ne!(session_file(&mut shell), old, "the new session's note is open");
+    assert_ne!(
+        session_file(&mut shell),
+        old,
+        "the new session's note is open"
+    );
     shell.capture("screen-section-missing__03-next-session__1920x1080");
 }
 
@@ -1363,7 +1387,10 @@ fn section_tile_states() {
         shell.click("id:screen-section-note");
         shell.press("ctrl-a");
         shell.type_text("Gate Mechanics.md");
-        assert!(painted(&mut shell).contains("“Gate Mechanics”"), "the path names the note");
+        assert!(
+            painted(&mut shell).contains("“Gate Mechanics”"),
+            "the path names the note"
+        );
         shell.click("id:screen-section-heading");
         shell.press("ctrl-a");
         shell.press("backspace");
@@ -1395,7 +1422,9 @@ fn section_tile_states() {
             "Save writes the note and the heading the form shows"
         );
         assert_eq!(
-            painted(&mut shell).matches("Every forced trip rolls here.").count(),
+            painted(&mut shell)
+                .matches("Every forced trip rolls here.")
+                .count(),
             2,
             "the tile shows the section chosen"
         );
@@ -1665,7 +1694,11 @@ fn arrange_mode_grids_tiles_and_row_height() {
     );
     shell.click("Cancel");
     assert_eq!(
-        shell.read(|root| root.app.screen.screen().unwrap().grids()[1].tiles()[1].kind.clone()),
+        shell.read(
+            |root| root.app.screen.screen().unwrap().grids()[1].tiles()[1]
+                .kind
+                .clone()
+        ),
         crate::screen::Kind::Section(crate::screen::Section::this_session("What happened")),
         "Cancel keeps the tile as it was added"
     );
@@ -1723,6 +1756,7 @@ fn a_stamped_value_reads_only_while_its_stamp_holds() {
 fn a_tile_kind_keeps_only_view_state() {
     const ALLOWED: &[&str] = &[
         "Stamped<",
+        "Option<Stamped<",
         "Memo<",
         "Option<Revised<",
         "ScrollHandle",

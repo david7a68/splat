@@ -947,22 +947,39 @@ fn every_move_from_a_hold() {
     );
     for from in [held, at_rest] {
         // Open and Place: that selection, its derived seat.
-        assert_eq!(from.next(ModeMove::Open(other), &segments, (0, segments.len() - 1)), open(other));
-        assert_eq!(from.next(ModeMove::Place(other), &segments, (0, segments.len() - 1)), open(other));
+        assert_eq!(
+            from.next(ModeMove::Open(other), &segments, (0, segments.len() - 1)),
+            open(other)
+        );
+        assert_eq!(
+            from.next(ModeMove::Place(other), &segments, (0, segments.len() - 1)),
+            open(other)
+        );
         // Settle: the hold's selection, its derived seat.
-        assert_eq!(from.next(ModeMove::Settle, &segments, (0, segments.len() - 1)), open(selection));
+        assert_eq!(
+            from.next(ModeMove::Settle, &segments, (0, segments.len() - 1)),
+            open(selection)
+        );
     }
     // Track: the held seat, to its new end; Widen: the held seat, one segment wider.
     let end = NoteByte::new(one.end().get() + 1);
     assert_eq!(
-        held.next(ModeMove::Track(other, end), &segments, (0, segments.len() - 1)),
+        held.next(
+            ModeMove::Track(other, end),
+            &segments,
+            (0, segments.len() - 1)
+        ),
         Mode::Open {
             selection: other,
             seat: Seat { end, ..one }
         }
     );
     assert_eq!(
-        held.next(ModeMove::Widen(Toward::End), &segments, (0, segments.len() - 1)),
+        held.next(
+            ModeMove::Widen(Toward::End),
+            &segments,
+            (0, segments.len() - 1)
+        ),
         Mode::Open {
             selection,
             seat: widened(&segments, one, Toward::End, (0, segments.len() - 1)).unwrap()

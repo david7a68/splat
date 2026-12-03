@@ -11,6 +11,8 @@ mod party;
 mod run;
 mod section;
 
+#[cfg(test)]
+pub(super) use section::editor_of;
 pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]
@@ -23,8 +25,7 @@ pub(super) const NEEDS_NEWER: &str = "This tile needs a newer Splat.";
 #[derive(Default)]
 pub(crate) struct Kept {
     pub(crate) party: party::Kept,
-    /// A section tile's editor of its note.
-    pub(crate) section: Option<section::Editor>,
+    pub(crate) section: section::Kept,
 }
 
 /// A kind's settings in progress, kept by the page while its settings dialog is open
@@ -66,7 +67,8 @@ pub(super) fn settings_form(
 }
 
 /// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
-/// of the owner's store, or its typed answer). The kinds built so far have none.
+/// of the owner's store, or its typed answer). The kinds built so far have none: a section
+/// tile's stops are its body, and its note's draft answers in the note.
 pub(super) fn footer<'f>(
     _root: &SplatRoot,
     _key: &crate::screen::TileKey,
@@ -75,7 +77,7 @@ pub(super) fn footer<'f>(
     _lines: &mut super::tile::TileMessages<'f>,
 ) {
     match &tile.kind {
-        Kind::Party | Kind::Run | Kind::Unknown(_) => {}
+        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
     }
 }
 
@@ -88,7 +90,7 @@ pub(super) fn press(
     _cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
-        Kind::Party | Kind::Run | Kind::Unknown(_) => {}
+        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
     }
 }
 

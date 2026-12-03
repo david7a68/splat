@@ -9636,8 +9636,13 @@ pub(crate) fn a_press_in_the_hosts_padding_keeps_the_caret(
         .filter(|name| !own.contains(name))
     {
         let h = note.clone();
-        let (kept, offset, first) = shell
-            .update(move |_, _, cx| (h.read(cx).selection, h.scroll(cx).offset(), h.window(cx).start));
+        let (kept, offset, first) = shell.update(move |_, _, cx| {
+            (
+                h.read(cx).selection,
+                h.scroll(cx).offset(),
+                h.window(cx).start,
+            )
+        });
         let h = note.clone();
         shell.update(move |_, window, cx| {
             h.set_caret(first, window, cx);
