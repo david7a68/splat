@@ -37,16 +37,19 @@ pub(crate) struct State {
 /// The editor of the open note in this view, if it was drawn: a tile's is the tile's own, while
 /// it shows this session's note.
 pub(super) fn handle(root: &SplatRoot, view: &NoteView) -> Option<kit::NoteHandle> {
-    if let NoteView::Tile(key) = view {
-        return crate::gui::pages::screen::session_editor(root, key);
+    let page_editor = || {
+        let session = root.app.sessions.gv_selected();
+        root.pages
+            .sessions
+            .note
+            .editors
+            .get(&(session, view.clone()))
+            .cloned()
+    };
+    match view {
+        NoteView::Tile(key) => crate::gui::pages::screen::session_editor(root, key),
+        NoteView::Page | NoteView::Panel => page_editor(),
     }
-    let session = root.app.sessions.gv_selected();
-    root.pages
-        .sessions
-        .note
-        .editors
-        .get(&(session, view.clone()))
-        .cloned()
 }
 
 /// The `/` menu's focus handle, made once.

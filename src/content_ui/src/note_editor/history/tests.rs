@@ -449,6 +449,80 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         !doc.model.window().holds(long.find("Rain").unwrap()),
         "the window stays the section"
     );
+    // A section whose only line goes by an outside change (`## NPCs\nRook\n## Loot`, a sync
+    // removes `Rook`): the part has no line, so its window is the one place before the next
+    // heading, and the caret stands there with a seat of no bytes, never on the next heading.
+    // The letter typed there is a new line of the section, before the next heading.
+    let npcs = || {
+        crate::note_editor::PartRule::Bounded(std::rc::Rc::new(|words: &str| {
+            let start = words.find("## NPCs\n").map_or(words.len(), |at| at + 8);
+            start
+                ..words[start..]
+                    .find("## ")
+                    .map_or(words.len(), |at| start + at)
+        }))
+    };
+    let mut doc = Doc::new("## NPCs\nRook\n## Loot\nGold\n");
+    doc.model = NoteModel::new(doc.words.clone()).with_part(npcs());
+    doc.model.set_selection(doc.model.caret(10));
+    doc.reset("## NPCs\n## Loot\nGold\n");
+    let window = doc.model.window();
+    assert_eq!(
+        (window.start().get(), window.end().get()),
+        (8, 8),
+        "its window is one place, with no block"
+    );
+    assert_eq!(
+        doc.model.selection(),
+        Some(doc.model.caret(8)),
+        "the caret stands at that place"
+    );
+    assert_eq!(
+        doc.model.view().map(|view| view.text),
+        Some(""),
+        "its seat holds no bytes: not the next heading"
+    );
+    let caret = SeatByte::new(1);
+    doc.take(
+        "x",
+        ViewSelection {
+            anchor: caret,
+            head: caret,
+        },
+    );
+    assert_eq!(
+        doc.words, "## NPCs\nx\n## Loot\nGold\n",
+        "the letter is a new line of the section"
+    );
+    let window = doc.model.window();
+    assert_eq!(
+        &doc.words[window.start().get()..window.end().get()],
+        "x",
+        "the window is the new line"
+    );
+    // A view at rest on a part with no line opens at its place, and so does a note that ends
+    // on the heading's line: the letter comes after a line ending.
+    let mut resting = NoteModel::new("## NPCs\n## Loot\n").with_part(npcs());
+    resting.open();
+    assert_eq!(
+        resting.view().map(|view| view.text),
+        Some(""),
+        "a view opened on a part with no line takes no block"
+    );
+    let mut doc = Doc::new("## NPCs");
+    doc.model = NoteModel::new(doc.words.clone()).with_part(npcs());
+    doc.model.open();
+    doc.take(
+        "x",
+        ViewSelection {
+            anchor: caret,
+            head: caret,
+        },
+    );
+    assert_eq!(
+        doc.words, "## NPCs\nx",
+        "the letter is on a line of its own"
+    );
     // The Notes panel: Undo of a step made on the page above the part puts back the selection
     // it states, and the panel shows from its block.
     let mut doc = Doc::new(&format!("{plan}{rest}"));
@@ -618,9 +692,9 @@ proptest! {
     })]
 
     /// For any words and any selection a view comes to (stated by a change, set, typed), the
-    /// selection lies inside the window, the window starts a segment and ends one: a part that
-    /// runs to the note's end (the Notes panel) and one that ends at the next heading (a section
-    /// tile) alike.
+    /// selection lies inside the window, the window starts a segment and ends one (or, for a
+    /// section with no line, is one place at a segment's edge): a part that runs to the note's
+    /// end (the Notes panel) and one that ends at the next heading (a section tile) alike.
     #[test]
     fn a_window_holds_its_selection(
         words in "[a#\n ü]{0,30}",
@@ -640,8 +714,13 @@ proptest! {
         }
         let holds = |model: &NoteModel| -> Result<(), TestCaseError> {
             let (window, end) = (model.window().start().get(), model.window().end().get());
-            prop_assert!(model.segments().iter().any(|segment| segment.text.start == window));
-            prop_assert!(model.segments().iter().any(|segment| segment.text.end == end));
+            let place = window == end
+                && model
+                    .segments()
+                    .iter()
+                    .any(|segment| segment.text.start == window || segment.text.end == window);
+            prop_assert!(place || model.segments().iter().any(|segment| segment.text.start == window));
+            prop_assert!(place || model.segments().iter().any(|segment| segment.text.end == end));
             prop_assert!(window <= end, "{window} after {end}");
             if let Some(selection) = model.selection() {
                 prop_assert!(selection.range().start >= window, "{selection:?} above {window}");

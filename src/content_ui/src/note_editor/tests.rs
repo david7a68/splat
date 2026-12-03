@@ -916,21 +916,36 @@ fn every_move_from_a_hold() {
     let other = Selection::of(two..two + 3, true);
     // Hold: the seat stays, with a seat or without one.
     assert_eq!(
-        held.next(ModeMove::Hold(other), &segments, (0, segments.len() - 1)),
+        held.next(
+            ModeMove::Hold(other),
+            &segments,
+            (0, segments.len() - 1),
+            None
+        ),
         Mode::Holding {
             selection: other,
             seat: Some(one)
         }
     );
     assert_eq!(
-        at_rest.next(ModeMove::Hold(other), &segments, (0, segments.len() - 1)),
+        at_rest.next(
+            ModeMove::Hold(other),
+            &segments,
+            (0, segments.len() - 1),
+            None
+        ),
         Mode::Holding {
             selection: other,
             seat: None
         }
     );
     assert_eq!(
-        Mode::AtRest.next(ModeMove::Hold(other), &segments, (0, segments.len() - 1)),
+        Mode::AtRest.next(
+            ModeMove::Hold(other),
+            &segments,
+            (0, segments.len() - 1),
+            None
+        ),
         Mode::Holding {
             selection: other,
             seat: None
@@ -938,7 +953,12 @@ fn every_move_from_a_hold() {
         "a hold in a note at rest holds no seat"
     );
     assert_eq!(
-        open(Selection::caret(1)).next(ModeMove::Hold(other), &segments, (0, segments.len() - 1)),
+        open(Selection::caret(1)).next(
+            ModeMove::Hold(other),
+            &segments,
+            (0, segments.len() - 1),
+            None
+        ),
         Mode::Holding {
             selection: other,
             seat: Some(one)
@@ -948,16 +968,26 @@ fn every_move_from_a_hold() {
     for from in [held, at_rest] {
         // Open and Place: that selection, its derived seat.
         assert_eq!(
-            from.next(ModeMove::Open(other), &segments, (0, segments.len() - 1)),
+            from.next(
+                ModeMove::Open(other),
+                &segments,
+                (0, segments.len() - 1),
+                None
+            ),
             open(other)
         );
         assert_eq!(
-            from.next(ModeMove::Place(other), &segments, (0, segments.len() - 1)),
+            from.next(
+                ModeMove::Place(other),
+                &segments,
+                (0, segments.len() - 1),
+                None
+            ),
             open(other)
         );
         // Settle: the hold's selection, its derived seat.
         assert_eq!(
-            from.next(ModeMove::Settle, &segments, (0, segments.len() - 1)),
+            from.next(ModeMove::Settle, &segments, (0, segments.len() - 1), None),
             open(selection)
         );
     }
@@ -967,7 +997,8 @@ fn every_move_from_a_hold() {
         held.next(
             ModeMove::Track(other, end),
             &segments,
-            (0, segments.len() - 1)
+            (0, segments.len() - 1),
+            None,
         ),
         Mode::Open {
             selection: other,
@@ -978,7 +1009,8 @@ fn every_move_from_a_hold() {
         held.next(
             ModeMove::Widen(Toward::End),
             &segments,
-            (0, segments.len() - 1)
+            (0, segments.len() - 1),
+            None,
         ),
         Mode::Open {
             selection,

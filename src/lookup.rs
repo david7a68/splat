@@ -1704,29 +1704,38 @@ impl ContentIndex {
 
     /// The campaign's note at `path` (from the campaign's root, with or without `.md`): one look
     /// in the index's map of file names, then the paths of what it names. The note whose path is
-    /// `path` exactly; else, in another case, only when one note's path matches (`NPCs/Rook.md`
-    /// and `NPCs/rook.md` are two notes: a third spelling names neither).
+    /// `path` as written (or with `.md` added) exactly; else, in another case and with at most
+    /// one `.md` taken off each, only when that names one note (`NPCs/Rook.md` and
+    /// `NPCs/rook.md` are two notes: a third spelling names neither; `Gate.md` and
+    /// `Gate.md.md` are two notes too).
     pub fn at_path(&self, path: &str) -> Option<usize> {
-        let path = path.trim().trim_end_matches(".md");
-        let stem = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-        let found: Vec<usize> = self
-            .files
-            .get(&stem)?
+        let written = path.trim();
+        // The map's key for the file (`file_keys`).
+        let key = {
+            let bare = written.trim_end_matches(".md");
+            bare.rsplit('/').next().unwrap_or(bare).to_lowercase()
+        };
+        let named = self.files.get(&key)?;
+        let path_at = |at: &usize| self.items[*at].entry.path.as_str();
+        let with_md = format!("{written}.md");
+        if let Some(exact) = named
             .iter()
             .copied()
-            .filter(|at| {
-                self.items[*at]
-                    .entry
-                    .path
-                    .trim_end_matches(".md")
-                    .eq_ignore_ascii_case(path)
-            })
+            .find(|at| path_at(at) == written || path_at(at) == with_md)
+        {
+            return Some(exact);
+        }
+        let one_md_off = |path: &str| path.strip_suffix(".md").unwrap_or(path).to_owned();
+        let wanted = one_md_off(written);
+        let found: Vec<usize> = named
+            .iter()
+            .copied()
+            .filter(|at| one_md_off(path_at(at)).eq_ignore_ascii_case(&wanted))
             .collect();
-        let exact = |at: &usize| self.items[*at].entry.path.trim_end_matches(".md") == path;
-        found.iter().copied().find(exact).or(match found[..] {
+        match found[..] {
             [one] => Some(one),
             _ => None,
-        })
+        }
     }
 
     /// Best first: exact name, then a prefix, then a word, then anywhere in the name, then
@@ -3183,6 +3192,8 @@ mod tests {
             ("B/Twin.md", "Two\n"),
             ("NPCs/Rook.md", "Upper\n"),
             ("NPCs/rook.md", "Lower\n"),
+            ("Lore/Gate.md", "Gate\n"),
+            ("Lore/Gate.md.md", "Gate twice\n"),
         ]);
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         // A path names its note exactly; another case only when it names one note.
@@ -3194,6 +3205,21 @@ mod tests {
         assert_eq!(path_of("NPCs/Rook.md").as_deref(), Some("NPCs/Rook.md"));
         assert_eq!(path_of("NPCs/rook").as_deref(), Some("NPCs/rook.md"));
         assert_eq!(path_of("npcs/ROOK.md"), None, "two notes match: neither");
+        // `Gate.md` and `Gate.md.md`: each path names its own note; another case takes at most
+        // one `.md` off.
+        assert_eq!(path_of("Lore/Gate.md").as_deref(), Some("Lore/Gate.md"));
+        assert_eq!(path_of("Lore/Gate").as_deref(), Some("Lore/Gate.md"));
+        assert_eq!(
+            path_of("Lore/Gate.md.md").as_deref(),
+            Some("Lore/Gate.md.md"),
+            "the exact path names the note"
+        );
+        assert_eq!(
+            path_of("lore/gate.md.md").as_deref(),
+            Some("Lore/Gate.md.md"),
+            "another case takes one .md off, and names one note"
+        );
+        assert_eq!(path_of("lore/gate").as_deref(), Some("Lore/Gate.md"));
         assert_eq!(
             path_of("powers/verori.md").as_deref(),
             Some("Powers/Verori.md")

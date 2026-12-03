@@ -718,6 +718,11 @@ fn tile_state<R>(shell: &mut Shell, id: &str, read: impl FnOnce(&super::TileStat
 
 /// Tile `id`'s editor of its note, as it is now.
 fn section_note(shell: &mut Shell, id: &str) -> crate::gui::kit::NoteHandle {
+    section_editor(shell, id).expect("the tile has an editor")
+}
+
+/// Tile `id`'s editor of its note's one draft, if it has one now.
+fn section_editor(shell: &mut Shell, id: &str) -> Option<crate::gui::kit::NoteHandle> {
     let id = id.to_owned();
     shell.update(move |root, _, _| {
         let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
@@ -733,7 +738,7 @@ fn section_note(shell: &mut Shell, id: &str) -> crate::gui::kit::NoteHandle {
                 _ => None,
             })
             .expect("the section tile");
-        super::tiles::editor_of(root, &key, &section).expect("the tile has an editor")
+        super::tiles::editor_of(root, &key, &section)
     })
 }
 
@@ -1036,14 +1041,38 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     // The caret is at the window's end, as at the note's end in the Notes panel: the line after
     // the section's last words.
     shell.type_text("Rain.");
-    let rain = shell
-        .texts()
-        .into_iter()
-        .filter(|(words, _)| words.contains("Rain."))
-        .count();
+    // Each view on its own: tile A's editor, tile A2 (beside A on the top row: tile C is
+    // under A) and the Notes panel (right of the grid).
+    let mut happened = crate::gui::kit::probe::find_all("tile What happened");
+    assert_eq!(happened.len(), 3, "tiles A, A2 and C");
+    happened.sort_by(|x, y| {
+        (x.top(), x.left())
+            .partial_cmp(&(y.top(), y.left()))
+            .expect("a place")
+    });
+    let a2 = happened[1];
+    let grid_right = tile(&mut shell, "Open threads").right();
+    let texts = shell.texts();
+    let rain_where = |inside: &dyn Fn(Bounds<Pixels>) -> bool| {
+        texts
+            .iter()
+            .any(|(words, bounds)| words.contains("Rain.") && inside(*bounds))
+    };
     assert!(
-        open_in(&mut shell, "a").contains("Rain.") && rain >= 2,
-        "the edit shows in tile A, in the other tile on the section and in the Notes panel ({rain})"
+        open_in(&mut shell, "a").contains("Rain."),
+        "the edit shows in tile A"
+    );
+    assert!(
+        rain_where(&|bounds| a2.contains(&bounds.center())),
+        "the edit shows in tile A2, the other tile on the section"
+    );
+    assert!(
+        rain_where(&|bounds| bounds.center().x > grid_right),
+        "the edit shows in the Notes panel"
+    );
+    assert!(
+        section_editor(&mut shell, "c").is_some(),
+        "the tile on the note's file by its path is a view of the one draft"
     );
     let (_, c) = section_read(&mut shell, "c");
     assert!(
@@ -1339,6 +1368,31 @@ fn a_missing_heading_and_the_next_session() {
         "Ctrl+Z takes back the words, then the heading"
     );
     assert!(painted_in(&mut shell, "NPCs").contains("No “NPCs” heading"));
+    // A heading the note's own reading would not find at its end (the note ends in an open
+    // code block): the tile says why, offers no way to add it, and the note stays as it is.
+    load_session(&mut shell, "## What happened\n\n```\nlet x = 1;\n");
+    let npcs = painted_in(&mut shell, "NPCs");
+    assert!(
+        npcs.contains("Splat cannot add it") && !npcs.contains("Add the heading"),
+        "a heading that would not read as one is not added: {npcs}"
+    );
+    // The section's only line goes by an outside change while the DM writes in it: the caret
+    // stands at the one place before the next heading, and the next letter is a new line of
+    // the section there, never a change of the next heading.
+    load_session(&mut shell, "## NPCs\nRook\n## Loot\nGold\n");
+    shell.press("alt-1");
+    shell.press("enter");
+    assert!(
+        section_editor(&mut shell, "npcs").is_some(),
+        "the DM writes in the section"
+    );
+    load_session(&mut shell, "## NPCs\n## Loot\nGold\n");
+    shell.type_text("x");
+    assert_eq!(
+        session_words(&mut shell),
+        "## NPCs\nx\n## Loot\nGold\n",
+        "the next letter is a new line of the section, before the next heading"
+    );
     // A heading with nothing under it, before the next heading: `Write here`.
     load_session(
         &mut shell,
@@ -1394,12 +1448,44 @@ fn section_tile_states() {
         playing(&mut shell);
         new_session(&mut shell);
         shell.wait_for_index();
-        write_screen(
-            &mut shell,
-            &sections_file(&[
-                ("happened", 0, 0, 6, 4, r#""heading": "What happened""#),
+        // The note with the missing heading is long: a frame that read its headings again
+        // would cost with its length.
+        let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+        let gate = campaign.join("Gate Mechanics.md");
+        let lore: String = (1..=400)
+            .map(|line| format!("Lore line {line}: the gate hums at dusk.\n"))
+            .collect();
+        let words = fs::read_to_string(&gate).unwrap();
+        fs::write(&gate, format!("{words}\n## Lore\n\n{lore}")).unwrap();
+        shell.update(|root, _, _| root.app.lookup.refresh());
+        let read_again = |shell: &mut Shell| {
+            shell.read(|root| {
+                root.app.lookup.index().is_some_and(|index| {
+                    index
+                        .at_path("Gate Mechanics.md")
+                        .is_some_and(|at| index.items[at].entry.body.contains("Lore line 400"))
+                })
+            })
+        };
+        for _ in 0..600 {
+            shell.update(|root, _, _| root.app.lookup.wait_for_load());
+            shell.settle();
+            if read_again(&mut shell) {
+                break;
+            }
+            shell.wait(std::time::Duration::from_millis(50));
+        }
+        assert!(read_again(&mut shell), "the index reads the long note");
+        // The grid, with the headings of the tiles `happened` and `plan`.
+        let screen = |happened: &str, plan: &str| {
+            let (happened, plan) = (
+                format!(r#""heading": "{happened}""#),
+                format!(r#""heading": "{plan}""#),
+            );
+            sections_file(&[
+                ("happened", 0, 0, 6, 4, &happened),
                 ("threads", 6, 0, 3, 8, r#""heading": "Open threads""#),
-                ("plan", 9, 0, 3, 2, r#""heading": "Recap""#),
+                ("plan", 9, 0, 3, 2, &plan),
                 ("npcs", 9, 2, 3, 3, r#""heading": "NPCs""#),
                 (
                     "gone",
@@ -1436,16 +1522,18 @@ fn section_tile_states() {
                     3,
                     r#""note": "Gate Mechanics.md", "heading": "Ships that crossed the strait in the great autumn storm""#,
                 ),
-            ]),
-        );
+            ])
+        };
+        write_screen(&mut shell, &screen("What happened", "Recap"));
         // What happened runs past its tile: the body scrolls.
         let long: String = (1..=12)
             .map(|day| format!("Day {day}: the road north, rain and mud.\n\n"))
             .collect();
         load_session(
             &mut shell,
+            // Recap has blank lines only under it: nothing under it yet.
             &format!(
-                "## Recap\n{}",
+                "## Recap\n\n\n{}",
                 SESSION_WORDS
                     .replace(
                         "- Who cut the ropes?\n",
@@ -1477,12 +1565,18 @@ fn section_tile_states() {
         // The capture saved the note, and the index reads the saved file again: a change.
         shell.wait_for_index();
         let read = splat_content_ui::note_draft::headings::headings_read();
+        crate::sessions::page::NOTE_SCANS.with(|scans| scans.set(0));
         shell.update(|_, _, cx| cx.notify());
         shell.settle();
         assert_eq!(
             splat_content_ui::note_draft::headings::headings_read(),
             read,
             "a frame where nothing changed reads no headings"
+        );
+        assert_eq!(
+            crate::sessions::page::NOTE_SCANS.with(std::cell::Cell::get),
+            0,
+            "a frame where nothing changed goes through no list of session notes"
         );
         // The note's `/` menu in a tile on this session's note (`Recap`, a narrow span at the
         // grid's right edge): `/` opens it at the `/`, inside the window; a command acts on the
@@ -1546,6 +1640,26 @@ fn section_tile_states() {
             words[recap.words].trim_end().ends_with("]] x"),
             "no link, and the words go on at the caret: {words:?}"
         );
+        // The menu belongs to the editor it opened in: once the tile shows another heading, it
+        // reads as closed. The body's scroll place belongs to its note and heading too: another
+        // heading starts at the top.
+        shell.type_text(" /");
+        assert!(shell.bounds("Generate NPC").is_some(), "the menu opens");
+        let scrolled = tile_state(&mut shell, "happened", |state| state.body.offset().y);
+        assert!(
+            scrolled < px(0.0),
+            "What happened is scrolled: {scrolled:?}"
+        );
+        write_screen(&mut shell, &screen("what happened", "Open threads"));
+        assert!(
+            shell.bounds("Generate NPC").is_none(),
+            "the menu of an editor no longer shown reads as closed"
+        );
+        assert_eq!(
+            tile_state(&mut shell, "happened", |state| state.body.offset().y),
+            px(0.0),
+            "another heading starts at the top"
+        );
         // The settings of the tile on a note that is not there (Arrange mode, its `Settings`):
         // the path names no note; the heading is chosen from the note's headings once the
         // path names one; `Save` waits for a heading, and writes the note and the heading the
@@ -1572,7 +1686,17 @@ fn section_tile_states() {
         );
         shell.click("id:screen-section-headings");
         shell.capture(&format!("screen-section-states__04-headings__{suffix}"));
-        // The note's headings in its order: `Forced trips`, then `Reliability`.
+        // The note's headings in its order: `Forced trips`, `Reliability`, then `Lore`.
+        let rows = ["Forced trips", "Reliability", "Lore"].map(|heading| {
+            shell
+                .bounds(&format!("id:screen-section-headings-menu-{heading}"))
+                .unwrap_or_else(|| panic!("the row {heading}"))
+                .top()
+        });
+        assert!(
+            rows[0] < rows[1] && rows[1] < rows[2],
+            "the rows are the note's headings in its order: {rows:?}"
+        );
         shell.click("id:screen-section-headings-menu-Forced trips");
         shell.click("id:screen-settings-save");
         shell.click("Done");

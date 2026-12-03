@@ -90,9 +90,33 @@ impl Sessions {
         self.selected
     }
 
+    /// The selected session's note, by a scan of the list. A view that reads it on each frame
+    /// uses `gv_note_of`.
     pub fn gv_selected_note(&self) -> Option<&Note> {
+        #[cfg(any(test, feature = "test-support"))]
+        super::NOTE_SCANS.with(|scans| scans.set(scans.get() + 1));
         self.selected
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
+    }
+
+    /// The note of session `id`, by the map of ids made once per change of the notes: O(1) on a
+    /// frame with no change. The first note with the id wins, as in `gv_selected_note`.
+    pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {
+        let notes = &self.notes;
+        let at = *self
+            .ids
+            .get_or(notes.revision(), || {
+                #[cfg(any(test, feature = "test-support"))]
+                super::NOTE_SCANS.with(|scans| scans.set(scans.get() + 1));
+                notes
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(at, note)| (note.id, at))
+                    .collect()
+            })
+            .get(&id)?;
+        notes.get(at)
     }
 
     pub fn gv_form_open(&self) -> bool {

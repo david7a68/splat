@@ -601,11 +601,23 @@ enum ModeMove {
 
 impl Mode {
     /// The one function for the mode's moves. `window` is the indices of the window's first
-    /// and last segments: the seat never widens past them.
-    fn next(self, to: ModeMove, segments: &[Segment], window: (usize, usize)) -> Mode {
+    /// and last segments: the seat never widens past them. `gap` is the place of a part with no
+    /// line (`PartAt::Empty`): a caret there has a seat of no bytes at that place, never the
+    /// next block's.
+    fn next(
+        self,
+        to: ModeMove,
+        segments: &[Segment],
+        window: (usize, usize),
+        gap: Option<NoteByte>,
+    ) -> Mode {
+        let seat_of = |selection: Selection| match gap {
+            Some(at) if selection.range() == (at.0..at.0) => Seat { start: at, end: at },
+            _ => derived(segments, selection),
+        };
         let open = |selection: Selection| Mode::Open {
             selection,
-            seat: derived(segments, selection),
+            seat: seat_of(selection),
         };
         match (self, to) {
             (Mode::AtRest | Mode::Holding { seat: None, .. }, ModeMove::Hold(selection)) => {
@@ -628,9 +640,9 @@ impl Mode {
             // the seat it held (the derived one when it held none).
             (Mode::Holding { selection, seat }, to) => Mode::Open {
                 selection,
-                seat: seat.unwrap_or_else(|| derived(segments, selection)),
+                seat: seat.unwrap_or_else(|| seat_of(selection)),
             }
-            .next(to, segments, window),
+            .next(to, segments, window, gap),
             (_, ModeMove::Open(selection)) => open(selection),
             (Mode::AtRest, _) => Mode::AtRest,
             (Mode::Open { .. }, ModeMove::Place(selection)) => open(selection),
@@ -773,21 +785,41 @@ impl PartRule {
 }
 
 /// A view that shows a part of the note: its rule, and where the rule puts the part in the words
-/// now (the start of its first segment and the end of its last). Found again from the words
-/// whenever they change (`resplit`), as the segments are: never moved through a change, so it
-/// cannot go stale.
+/// now (`PartAt`). Found again from the words whenever they change (`resplit`), as the segments
+/// are: never moved through a change, so it cannot go stale.
 #[derive(Clone)]
 struct Part {
     rule: PartRule,
-    start: usize,
-    end: usize,
+    at: PartAt,
+}
+
+/// Where a part is in the words now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PartAt {
+    /// From the start of its first segment to the end of its last.
+    Blocks { start: usize, end: usize },
+    /// A bounded part with no line: its heading is followed at once by the next heading (or the
+    /// note ends on its heading's line). `at` is the place between the two, the next block's
+    /// start. It has no block, so its window is that one place: a caret there has a seat of no
+    /// bytes (`Mode::next`), and the words typed in it are a new line of the part before the
+    /// next heading (`take_view`). Only this view's own edit keeps a block outside the part.
+    Empty { at: usize },
+}
+
+impl PartAt {
+    /// Its first and last byte (one place for an empty part).
+    fn bounds(self) -> (usize, usize) {
+        match self {
+            Self::Blocks { start, end } => (start, end),
+            Self::Empty { at } => (at, at),
+        }
+    }
 }
 
 impl std::fmt::Debug for Part {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Part")
-            .field("start", &self.start)
-            .field("end", &self.end)
+            .field("at", &self.at)
             .finish_non_exhaustive()
     }
 }
@@ -854,8 +886,7 @@ impl NoteModel {
     pub fn with_part(mut self, rule: PartRule) -> Self {
         self.part = Some(Part {
             rule,
-            start: 0,
-            end: 0,
+            at: PartAt::Blocks { start: 0, end: 0 },
         });
         self.find_part();
         self
@@ -864,13 +895,24 @@ impl NoteModel {
     /// The part in the words now, by the view's rule: from the start of the segment that holds
     /// the rule's first byte to the end of the segment that holds its last caret byte (the line
     /// ending before a heading that ends the part is in no segment). Never shorter than its
-    /// first segment.
+    /// first segment, except a bounded part with no line (`PartAt::Empty`): an empty range
+    /// before the next block, or on the line of a heading that ends the note.
     fn find_part(&mut self) {
         let Some(part) = &mut self.part else {
             return;
         };
         let range = part.rule.find(&self.source);
         let len = self.source.len();
+        let own_line = range.start >= len && self.source.ends_with('\n');
+        if let PartRule::Bounded(_) = part.rule
+            && range.is_empty()
+            && !own_line
+        {
+            part.at = PartAt::Empty {
+                at: floor_boundary(&self.source, range.start.min(len)),
+            };
+            return;
+        }
         let start = floor_boundary(&self.source, range.start);
         let last = if range.end >= len {
             len
@@ -879,8 +921,25 @@ impl NoteModel {
         };
         let first = owner(&self.segments, start);
         let last = owner(&self.segments, last).max(first);
-        part.start = self.segments[first].text.start;
-        part.end = self.segments[last].text.end;
+        part.at = PartAt::Blocks {
+            start: self.segments[first].text.start,
+            end: self.segments[last].text.end,
+        };
+    }
+
+    /// The place of the view's part when it has no line (`PartAt::Empty`).
+    fn gap(&self) -> Option<NoteByte> {
+        match self.part {
+            Some(Part {
+                at: PartAt::Empty { at },
+                ..
+            }) => Some(NoteByte(at)),
+            Some(Part {
+                at: PartAt::Blocks { .. },
+                ..
+            })
+            | None => None,
+        }
     }
 
     /// The note's bytes.
@@ -1096,7 +1155,7 @@ impl NoteModel {
             owner(&self.segments, window.start.0),
             owner(&self.segments, window.end.0),
         );
-        self.mode = self.mode.next(to, &self.segments, window);
+        self.mode = self.mode.next(to, &self.segments, window, self.gap());
     }
 
     /// The view's window on the note (`Window`): the view shows the note from its start to its
@@ -1137,38 +1196,45 @@ impl NoteModel {
         };
         // The segment that holds byte `at`.
         let block = |at: usize| &self.segments[owner(&self.segments, at)].text;
+        let (part_start, part_end) = part.at.bounds();
+        // The bytes of the blocks `range` touches: none at the place of a part with no line.
+        let gap = self.gap();
+        let blocks = |range: Range<usize>| match gap {
+            Some(at) if range == (at.0..at.0) => (at.0, at.0),
+            _ => (block(range.start).start, block(range.end).end),
+        };
         match part.rule {
             // From the part or the caret's block, whichever is higher, to the note's end.
             PartRule::ToTheEnd(_) => {
-                let held = held.map_or(part.start, |(selection, seat)| {
+                let held = held.map_or(part_start, |(selection, seat)| {
                     let start = block(selection.range().start).start;
                     seat.map_or(start, |seat| start.min(block(seat.start.0).start))
                 });
                 Window {
-                    start: NoteByte(part.start.min(held)),
+                    start: NoteByte(part_start.min(held)),
                     end: NoteByte(self.source.len()),
                 }
             }
             // The part, widened to the blocks the selection and the seat hold: only this view's
             // own edit leaves them outside the part (`follow` clips every other move into it).
+            // A part with no line is one place, and so is a caret on it.
             PartRule::Bounded(_) => {
                 let (start, end) = match held {
-                    None => (part.start, part.end),
+                    None => (part_start, part_end),
                     Some((selection, seat)) => {
-                        let range = selection.range();
-                        let (start, end) = (block(range.start).start, block(range.end).end);
+                        let (start, end) = blocks(selection.range());
                         match seat {
-                            Some(seat) => (
-                                start.min(block(seat.start.0).start),
-                                end.max(block(seat.end.0).end),
-                            ),
+                            Some(seat) => {
+                                let (seat_start, seat_end) = blocks(seat.range());
+                                (start.min(seat_start), end.max(seat_end))
+                            }
                             None => (start, end),
                         }
                     }
                 };
                 Window {
-                    start: NoteByte(part.start.min(start)),
-                    end: NoteByte(part.end.max(end)),
+                    start: NoteByte(part_start.min(start)),
+                    end: NoteByte(part_end.max(end)),
                 }
             }
         }
@@ -1219,7 +1285,23 @@ impl NoteModel {
         let (prefix, suffix) = common(old, text, start);
         let at = seat.start.0 + prefix;
         let old_part = old[prefix..old.len() - suffix].to_owned();
-        let new_part = text[prefix..text.len() - suffix].to_owned();
+        // A seat of no bytes at the place of a part with no line (`PartAt::Empty`): the words
+        // typed there are a new line of the part, so the next heading keeps its own line (and a
+        // note that ends on the heading's line gets a line ending before them).
+        let gap = seat.range().is_empty() && self.gap() == Some(seat.start);
+        let (lead, trail) = match gap {
+            true if at == self.source.len() => (
+                if self.source.ends_with('\n') {
+                    ""
+                } else {
+                    "\n"
+                },
+                "",
+            ),
+            true => ("", "\n"),
+            false => ("", ""),
+        };
+        let new_part = format!("{lead}{}{trail}", &text[prefix..text.len() - suffix]);
         self.source
             .replace_range(at..at + old_part.len(), &new_part);
         self.resplit();
@@ -1231,9 +1313,10 @@ impl NoteModel {
                 new: new_part.len(),
             },
         ));
-        let end = NoteByte(seat.start.0 + text.len());
+        let start = NoteByte(seat.start.0 + lead.len());
+        let end = NoteByte(start.0 + text.len());
         // The view's selection is in its own text, the seat as the edit left it.
-        let after = Seat { end, ..seat }.selection(selection);
+        let after = Seat { start, end }.selection(selection);
         let after = match self.part.as_ref().map(|part| &part.rule) {
             // A bounded part's window is read from that seat after the move (`window`): this
             // view's own edit, so it is clipped to the words only, never to the window from
@@ -1245,7 +1328,12 @@ impl NoteModel {
             },
             None | Some(PartRule::ToTheEnd(_)) => self.clip(after),
         };
-        self.go(ModeMove::Track(after, end));
+        // The new line has a block now: the seat becomes it.
+        self.go(if gap {
+            ModeMove::Open(after)
+        } else {
+            ModeMove::Track(after, end)
+        });
         let joining = match std::mem::take(&mut self.since) {
             Since::Edit => Joining::Continues,
             Since::Move => Joining::AfterMove,
@@ -1329,11 +1417,13 @@ impl NoteModel {
         let bounded = match self.part.as_ref() {
             Some(Part {
                 rule: PartRule::Bounded(_),
-                start,
-                end,
-            }) if !same => Some(*start..*end),
+                at,
+            }) if !same => Some(at.bounds()),
             Some(_) | None => None,
         };
+        // Clipped into a part with no line, a caret stands at its one place, with a seat of no
+        // bytes (`Mode::next`): never on the next heading.
+        let bounded = bounded.map(|(start, end)| start..end);
         let (after, stated) = match bounded {
             None => (after, stated),
             Some(part) => {

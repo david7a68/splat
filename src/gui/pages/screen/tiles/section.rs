@@ -335,7 +335,7 @@ enum Choice {
 /// there is one (Sessions' note, World's draft), else the index's words, else why there is none.
 /// The tile and its settings both read it, so the words shown and the headings offered are of
 /// one file. Each step reads a cache made once per change: the played session, the index's map
-/// of paths, the draft's headings.
+/// of paths, the session notes' map of ids, the draft's headings.
 fn source(root: &mut SplatRoot, target: &Target) -> Source {
     match target {
         Target::ThisSession => match root.app.sessions.gv_open_played() {
@@ -368,7 +368,7 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
                 && root
                     .app
                     .sessions
-                    .gv_selected_note()
+                    .gv_note_of(session)
                     .is_some_and(|note| note.path == file)
                 && root.app.sessions.gv_note_snapshot().is_some()
             {
@@ -411,13 +411,13 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
 }
 
 /// The Sessions draft of `session`'s note, open now.
-fn session_source(root: &SplatRoot, session: Uuid, name: Option<String>) -> Source {
+fn session_source(root: &mut SplatRoot, session: Uuid, name: Option<String>) -> Source {
     if root.app.sessions.gv_conflict() {
         // The session's one label, whichever way the tile names the note.
         let name = root
             .app
             .sessions
-            .gv_selected_note()
+            .gv_note_of(session)
             .map_or_else(String::new, crate::sessions::Note::label);
         return Source::Stop(Stop::Conflict {
             name,

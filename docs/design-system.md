@@ -3851,8 +3851,11 @@ Each kind has a least span, below which a resize stops, and a default span for a
   for a path when `A note` is chosen.
 - One function finds the tile's note by its file: the note's one open draft when there is one (the note
   open on Sessions, also when a tile names its file by path; World's draft of a world note of the DM's),
-  else the index's words, else why there is none. The tile and its settings read it. A path finds its
-  note's exact spelling first; in another case only when one note has that spelling.
+  else the index's words, else why there is none. The tile and its settings read it. A path finds the
+  note whose path is written so first (with or without its `.md`); else, in another case and with at
+  most one `.md` taken off, only when exactly one note has that spelling: `Gate.md` and `Gate.md.md` are
+  two notes. A frame reads only caches made once per change (the index's paths, the session notes by
+  their ids): nothing on a frame goes through every note.
 - Its title is the heading's words, as the DM wrote them (`NPCs`, never in capitals). A fixed note's name follows in muted `Small` while the line holds it.
 - The body is the note editor as a window on the whole note, by the Notes panel's rules ([Notes
   panel](#notes-panel)), with an end as well as a start. One function (`sessions::section`) gives the
@@ -3864,7 +3867,10 @@ Each kind has a least span, below which a resize stops, and a default span for a
     level or higher, the section ends there, and the window keeps the caret's block until the caret leaves
     it: the words being typed never leave view. Only the DM's own edit in the tile does that: a caret that
     other words moved (a reload, a step made in another view) goes into the section as the words now give
-    it, so the next letter never lands outside it. The Notes panel keeps its own rule (Notes panel).
+    it, so the next letter never lands outside it. When the section has no line left (a sync took its
+    last line), the window is the one place before the next heading: the caret stands there, and the next
+    letter is a new line of the section, never a change of the next heading. The Notes panel keeps its
+    own rule (Notes panel).
   - It is one more view of the note's one draft. The draft owns the words, their autosave and their one
     typing history: Ctrl+Z in the tile takes back the note's last text step, wherever it is, and a tile
     whose window does not hold that step shows no change. Ctrl+S saves the note.
