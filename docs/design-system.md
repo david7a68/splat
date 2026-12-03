@@ -3823,26 +3823,34 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - It is the window's one Lookup, drawn in the grid in place of the side panel. A grid holds at most one
   (`Add tile` blocks it with `This grid has the Lookup tile.`).
 - While the shown grid has it, Ctrl+K gives it the keyboard with its search selected, Ctrl+T shows Trackers
-  in it and goes back, and a link pressed in any tile opens there. The side panel does not open on that
-  grid. On a grid without it, Lookup is the side panel, as on every page.
+  in it and goes back, Alt+Left is its Back, the rail's `Lookup` is Ctrl+K, and a link pressed in any tile
+  opens there. The side panel does not open on that grid. On a grid without it, Lookup is the side panel, as
+  on every page.
+- A tile has no Close, and Escape does not close it, so its help says only what Lookup finds (the panel's
+  help adds `Press Escape to close.`).
 - Lookup keeps its search, its history and its entry across a change of grid and of page.
+- A second Lookup tile that the file holds on one grid is kept whole and says in its place `This grid has
+  another Lookup tile. A grid shows one.`; the first works.
 
 ### Entry tile
 
 - It holds **pins**: entries kept as tabs, one shown. A pin is the entry's reference, kept in the file in
   the tabs' order.
-- The tabs are one line of `Small` names under the title line. Each is as wide as its name, up to 160 px,
-  then `…`; the shown tab has the `Segmented` underline and a `×` named `Close <name>`. Tabs that do not fit
+- The tabs are one line of `Small` names under the title line. Each is as wide as its name, up to 160 px
+  and never wider than the line leaves between both arrows and the shown tab's `×`, then `…`; the shown tab has the `Segmented` underline and a `×` named `Close <name>`. Tabs that do not fit
   scroll sideways in their line, with the wheel and with 24 px `‹` `›` buttons at its ends that show only
   while there is more that way. The shown tab is always scrolled whole into view.
 - `+` at the title line's end (Alt+N) opens a search field in the tabs' place, with the results under it as
-  a list over the body. It reads Lookup's index and has its own words. Enter pins the chosen result as the
-  last tab and shows it; Escape closes the field. An entry already pinned is shown, not pinned twice.
-- Ctrl+Tab and Ctrl+Shift+Tab show the next and the previous tab. Ctrl+W closes the shown tab, with the
-  result line `Closed “Goblin”.` and `Undo` in the tile's footer.
-- The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain press on a link
-  opens it in Lookup. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line
-  opens the shown entry in Lookup.
+  a list over the body. It reads Lookup's index and has its own words. Enter, or a press on a result, pins
+  it as the last tab and shows it, written at once with the result line `Pinned “Goblin”.` and `Undo` in
+  the tile's footer. Escape closes the field. When the field closes, the tile has the keyboard again. An
+  entry already pinned is shown, not pinned twice, and nothing is written.
+- Ctrl+Tab and Ctrl+Shift+Tab show the next and the previous tab, round: after the last comes the first.
+  Ctrl+W closes the shown tab, with the result line `Closed “Goblin”.` and `Undo` in the tile's footer; the
+  tab that takes its place is shown, else the one before it.
+- The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
+  World reads it, every section with its roll tables. A plain press on a link opens it in Lookup. Ctrl with
+  the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
 - With no pin the body is the empty state `No entries pinned` and `Pin an entry`.
 
 ### Party tile
