@@ -211,6 +211,7 @@ impl RowId {
 /// The focus handles of one row: the row's own, and those of the controls in it, which the
 /// contract makes (its act's button, its link, `RowControls::link`, and its second act,
 /// [`Aside`]). A kind never makes a focus handle for something in a row.
+#[derive(Clone)]
 struct RowHandles {
     row: gpui::FocusHandle,
     act: gpui::FocusHandle,
@@ -230,10 +231,53 @@ impl RowHandles {
 
     /// Whether the row or a control in it has the keyboard.
     fn held(&self, window: &Window) -> bool {
-        [&self.row, &self.act, &self.link, &self.aside]
-            .into_iter()
-            .any(|focus| focus.is_focused(window))
+        self.held_part(window).is_some()
     }
+
+    /// The part of the row that has the keyboard: the row, or which control in it.
+    fn held_part(&self, window: &Window) -> Option<RowPart> {
+        [
+            (RowPart::Row, &self.row),
+            (RowPart::Act, &self.act),
+            (RowPart::Link, &self.link),
+            (RowPart::Aside, &self.aside),
+        ]
+        .into_iter()
+        .find_map(|(part, focus)| focus.is_focused(window).then_some(part))
+    }
+}
+
+/// A part of a row that can have the keyboard: the row, or a control the contract made in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowPart {
+    Row,
+    Act,
+    Link,
+    Aside,
+}
+
+/// The one rule for a part of a row that has the keyboard, as the row is drawn: it keeps the
+/// keyboard only while the row draws it (the row always; its act's button while it shows its
+/// words; its link while the kind made it, `link_drawn`; its second act while it has one). Else
+/// the tile takes the keyboard: a kind cannot keep it on a control it does not draw.
+fn part_drawn(part: RowPart, given: &RowContent, link_drawn: bool) -> bool {
+    match part {
+        RowPart::Row => true,
+        RowPart::Act => given.act_words.is_some(),
+        RowPart::Link => link_drawn,
+        RowPart::Aside => given.aside.is_some(),
+    }
+}
+
+/// What the keyboard does at a change of the rows (`RowFocus::follow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Follow {
+    /// No row had it, or the rows did not change.
+    Stays,
+    /// Its item is now row `at`: it stays on its part, and the row comes into view.
+    Moved(usize),
+    /// Its item is gone: the tile takes it.
+    ToTile,
 }
 
 /// What a row's content may hold that takes the keyboard, made by the contract for that row's
@@ -243,6 +287,8 @@ pub(super) struct RowControls {
     /// `<tile>-<row id>`: the part of every element id of the row.
     name: String,
     link: gpui::FocusHandle,
+    /// Whether the kind drew the link in this frame (`part_drawn`).
+    link_drawn: std::cell::Cell<bool>,
 }
 
 impl RowControls {
@@ -250,6 +296,7 @@ impl RowControls {
     /// row's ring.
     #[allow(dead_code, reason = "the encounter rows' name link is the first")]
     pub fn link(&self, words: impl Into<SharedString>) -> kit::Link {
+        self.link_drawn.set(true);
         kit::Link::new(
             ElementId::Name(format!("screen-row-link-{}", self.name).into()),
             words,
@@ -277,7 +324,11 @@ impl Default for RowFocus {
 impl RowFocus {
     /// No rows now (the kind shows its empty state, or Arrange its stand-in): returns whether a
     /// row had the keyboard, which then goes back to the tile.
+    /// Once: an idle frame with no rows does no work and makes nothing.
     fn clear(&mut self, window: &Window) -> bool {
+        if self.handles.is_empty() {
+            return false;
+        }
         let held = self.held(window).is_some();
         *self = Self::default();
         held
@@ -295,17 +346,17 @@ impl RowFocus {
     }
 
     /// Follow the kind's rows `ids`: a row keeps its handles by its identity, wherever it moved; a
-    /// new row gets new ones. Returns whether the row with the keyboard (on the row or on a
-    /// control in it) is gone. Only a new list
+    /// new row gets new ones. Says where the keyboard goes when the row or a control in it had
+    /// it ([`Follow`]). Only a new list
     /// does work (the kind keeps its ids in one `Arc` while they do not change).
     fn follow(
         &mut self,
         ids: &std::sync::Arc<[RowId]>,
         window: &Window,
         cx: &mut Context<SplatRoot>,
-    ) -> bool {
+    ) -> Follow {
         if std::sync::Arc::ptr_eq(&self.ids, ids) {
-            return false;
+            return Follow::Stays;
         }
         let held = self.held(window).map(|at| self.ids[at].clone());
         let mut kept: std::collections::HashMap<RowId, RowHandles> = self
@@ -319,7 +370,13 @@ impl RowFocus {
             .map(|id| kept.remove(id).unwrap_or_else(|| RowHandles::new(cx)))
             .collect();
         self.ids = ids.clone();
-        held.is_some_and(|held| !ids.contains(&held))
+        match held {
+            None => Follow::Stays,
+            Some(held) => ids
+                .iter()
+                .position(|id| *id == held)
+                .map_or(Follow::ToTile, Follow::Moved),
+        }
     }
 }
 
@@ -590,9 +647,14 @@ pub(super) fn rows(
     let key = room.key.clone();
     let narrow = room.narrow();
     let state = root.pages.screen.tile(&key, cx);
-    if state.row_focus.follow(&ids, window, cx) {
-        let tile = state.focus.clone();
-        window.focus(&tile, cx);
+    match state.row_focus.follow(&ids, window, cx) {
+        Follow::Stays => {}
+        // In view in this frame, so its row is built and `part_drawn` can answer.
+        Follow::Moved(at) => state.rows.scroll_to_item(at, gpui::ScrollStrategy::Nearest),
+        Follow::ToTile => {
+            let tile = state.focus.clone();
+            window.focus(&tile, cx);
+        }
     }
     let scroll = state.rows.clone();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
@@ -618,29 +680,25 @@ pub(super) fn rows(
                         cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
                             range
                                 .filter_map(|at| {
-                                    let handles = &root
-                                        .pages
-                                        .screen
-                                        .tile_if(&key)?
-                                        .row_focus
-                                        .handles
-                                        .get(at)?;
-                                    let (focus, act, link, aside) = (
-                                        handles.row.clone(),
-                                        handles.act.clone(),
-                                        handles.link.clone(),
-                                        handles.aside.clone(),
-                                    );
+                                    let state = root.pages.screen.tile_if(&key)?;
+                                    let tile = state.focus.clone();
+                                    let handles = state.row_focus.handles.get(at)?.clone();
                                     // Every element id of the row is named by its item.
                                     let controls = RowControls {
                                         name: format!("{name}-{}", ids.get(at)?.words()),
-                                        link,
+                                        link: handles.link.clone(),
+                                        link_drawn: std::cell::Cell::new(false),
                                     };
                                     let given = row(root, at, &controls, window, cx);
+                                    if let Some(part) = handles.held_part(window)
+                                        && !part_drawn(part, &given, controls.link_drawn.get())
+                                    {
+                                        window.focus(&tile, cx);
+                                    }
                                     Some(row_element(
                                         &controls.name,
                                         given,
-                                        [&focus, &act, &aside],
+                                        [&handles.row, &handles.act, &handles.aside],
                                         height,
                                         narrow.then_some(under),
                                         window,
@@ -865,4 +923,67 @@ fn footer(
             .children(lines)
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::Seed;
+    use crate::gui::harness::Shell;
+
+    fn ids(words: &[&str]) -> std::sync::Arc<[RowId]> {
+        words
+            .iter()
+            .map(|words| RowId::new(words.to_string()))
+            .collect()
+    }
+
+    /// The rows' keyboard at a change of the rows: it stays on its part of its item wherever
+    /// the item moved, goes to the tile when the item is gone, and an unchanged list does no
+    /// work. A control keeps it only while its row draws it.
+    #[test]
+    fn the_keyboard_follows_the_rows_item() {
+        let mut shell = Shell::new("tile-row-focus", Seed::Campaign);
+        shell.update(|_, window, cx| {
+            let mut rows = RowFocus::default();
+            let first = ids(&["a", "b", "c"]);
+            assert_eq!(rows.follow(&first, window, cx), Follow::Stays);
+            let b = rows.handles[1].clone();
+            window.focus(&b.aside, cx);
+            assert_eq!(rows.held(window), Some(1));
+            // The same list: nothing is made again.
+            assert_eq!(rows.follow(&first, window, cx), Follow::Stays);
+            assert_eq!(rows.handles[1].aside, b.aside);
+            // `a` goes: `b`'s control keeps the keyboard, now in row 0.
+            assert_eq!(rows.follow(&ids(&["b", "c"]), window, cx), Follow::Moved(0));
+            assert_eq!(rows.handles[0].aside, b.aside, "the item keeps its handles");
+            assert_eq!(rows.held(window), Some(0));
+            // `b` goes: the tile takes the keyboard.
+            assert_eq!(rows.follow(&ids(&["c"]), window, cx), Follow::ToTile);
+            // No rows: the state goes once.
+            assert!(!rows.clear(window));
+            assert!(rows.handles.is_empty());
+            assert!(!rows.clear(window));
+        });
+        let given = |act: bool, aside: bool| RowContent {
+            name: String::new(),
+            hover: None,
+            content: div().into_any_element(),
+            act: std::rc::Rc::new(|_, _| {}),
+            act_words: act.then(|| "Done".into()),
+            aside: aside.then(|| Aside {
+                label: "Dismiss",
+                name: String::new(),
+                key: "delete",
+                act: std::rc::Rc::new(|_, _| {}),
+            }),
+        };
+        assert!(part_drawn(RowPart::Row, &given(false, false), false));
+        assert!(part_drawn(RowPart::Act, &given(true, false), false));
+        assert!(!part_drawn(RowPart::Act, &given(false, true), true));
+        assert!(part_drawn(RowPart::Aside, &given(false, true), false));
+        assert!(!part_drawn(RowPart::Aside, &given(true, false), true));
+        assert!(part_drawn(RowPart::Link, &given(false, false), true));
+        assert!(!part_drawn(RowPart::Link, &given(true, true), false));
+    }
 }

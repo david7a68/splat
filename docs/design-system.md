@@ -1036,8 +1036,14 @@ button does: on a click (down and up on it), or on Enter or Space with the keybo
 A Markdown view's links and figures are Tab stops only where the view knows its scroll column (`jump_in`):
 there each comes into the column's view as it takes the keyboard. Without one they are pressed with the
 mouse only (a focus the DM cannot see is worse than none).
-Each link has its own target over its words, placed where the last frame laid them out
-(`kit::markdown::words`).
+Each link has its own target over its words. The paragraph's words element places it from its own layout,
+in the same frame (`kit::markdown::words`), so no frame draws a link without its target. A press held on a
+link acts at its release while the words stay the same: a new link index or new art between the press and
+the release (a saved note, a sync) does not end it, and the link goes where the index at the release says.
+A held press names its link, figure, task box or Roll button by the source byte it starts at (`parse::Control`;
+two controls never share one), not by its count among the others. The release is a mouse up on the control
+under the pointer, which keeps nothing from the press under an element id: it acts when that control and the
+words are the held ones, even when a new index or new art adds or takes away other controls; else nothing acts.
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note
@@ -3833,7 +3839,11 @@ over a change it did not see.
   name and act, and the contract makes the row (its focus, its chosen look, its press). A row a kind builds
   by hand is a review fault. Only the rows in view are built, and the chosen row is the row with the
   keyboard. The keyboard goes with the row's identity, not its place: when rows before it come or go it
-  stays on its item, and when its item is gone the tile takes it, also from a control in the row. The
+  stays on its item, wherever it moved (its row comes into view), and when its item is gone the tile takes
+  it, also from a control in the row. A control in a row keeps the keyboard only while its row draws it (a
+  link that became plain words gives it to the tile): the contract decides this (`tile::part_drawn`), not
+  the kind. A frame where nothing changed does no work that grows with the rows, and a tile that gives no
+  rows lets their state go once. The
   contract makes the focus of every control in a row (its act's button, its one link,
   `RowControls::link`, and its second act) and names each element of the row by the row's identity, never
   its place, so a hover, a tooltip or a press in progress stays with its item. A kind never makes a focus

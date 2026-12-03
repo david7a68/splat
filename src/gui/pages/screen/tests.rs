@@ -1494,10 +1494,11 @@ fn section_tile_states() {
             .map(|line| format!("Lore line {line}: the gate hums at dusk.\n"))
             .collect();
         let words = fs::read_to_string(&gate).unwrap();
-        fs::write(&gate, format!("{words}\n## Lore\n\n{lore}")).unwrap();
-        shell.update(|root, _, _| root.app.lookup.refresh());
-        // The next frame starts the read again (`Lookup::refresh`); `wait_for_index` waits for it.
-        shell.settle();
+        // Read through the app's own check of the files (`Shell::outside_change_of`).
+        shell.outside_change_of(
+            "Gate Mechanics.md",
+            format!("{words}\n## Lore\n\n{lore}").as_bytes(),
+        );
         shell.wait_for_index();
         assert!(
             shell.read(|root| {
