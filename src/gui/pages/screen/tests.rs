@@ -1220,6 +1220,10 @@ fn entry_tile_links_open_in_lookup() {
         Some("Setting"),
         "the tile stays"
     );
+    // The file, not the grid: a load reads a second pin of one entry as one tab, so only the
+    // bytes show a second pin written.
+    let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
+    let held = fs::read(&path).unwrap();
     let link = link_at(&mut shell);
     shell.click_at_with(
         link,
@@ -1233,21 +1237,11 @@ fn entry_tile_links_open_in_lookup() {
         Some("Verori"),
         "Ctrl with the press shows the entry's tab, pinned already, not twice"
     );
-    let count = shell.update(|root, _, _| {
-        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
-            return 0;
-        };
-        match &shown
-            .grid
-            .tile(&crate::screen::TileId("pins".into()))
-            .unwrap()
-            .kind
-        {
-            crate::screen::Kind::Entries(pins) => pins.len(),
-            _ => 0,
-        }
-    });
-    assert_eq!(count, 2, "nothing is pinned twice");
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        held,
+        "nothing is pinned twice: the file is not written"
+    );
     // A bold name is a link like a note link: Ctrl with the press pins the entry it names.
     let campaign = shell.read(|root| {
         let campaign = root.app.campaigns.active_campaign();
@@ -1555,6 +1549,9 @@ fn entry_tile_search() {
     write_screen(&mut shell, &entries_screen(&pins, 4, 6));
     shell.wait_for_index();
     shell.press("alt-1");
+    // Another tab is shown, so the pinned entry's tab must be shown by the search.
+    shell.press("ctrl-tab");
+    assert_eq!(tab_shown(&mut shell).as_deref(), Some("Setting"));
     shell.press("alt-n");
     assert!(
         shell.bounds("Search entries to pin").is_some(),
