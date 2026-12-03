@@ -53,6 +53,9 @@ pub struct Message {
     dismiss: Option<AnyElement>,
     actions_under: bool,
     whole: Option<(gpui::ElementId, SharedString)>,
+    /// How far the first action hangs left of its place (`Button::hang`).
+    hang: gpui::Pixels,
+    one_line: bool,
 }
 
 impl Message {
@@ -68,7 +71,25 @@ impl Message {
             dismiss: None,
             actions_under: false,
             whole: None,
+            hang: gpui::px(0.0),
+            one_line: false,
         }
+    }
+
+    /// The first action hangs `hang` left of its place (a `line_start` Undo, `Button::hang`):
+    /// beside the words the gap before it grows by as much, so it stands `L` after them, and on
+    /// a line of its own its words start at the text edge.
+    pub fn hang(mut self, hang: gpui::Pixels) -> Self {
+        self.hang = hang;
+        self
+    }
+
+    /// One line, for a place that has room for no more (a short DM screen tile's footer): the
+    /// words cut with `…`, whole in their hover and accessible name (`whole`, which the caller
+    /// sets), and the actions after them on that line. Details and lines after are left out.
+    pub fn one_line(mut self) -> Self {
+        self.one_line = true;
+        self
     }
 
     /// The words are a shorter form of `whole` (a fitted notice): `whole` is their name and
@@ -150,7 +171,17 @@ impl RenderOnce for Message {
         };
         let band = actions_band(self.actions, self.destructive);
         let words: Div = div().flex().flex_col().flex_1().min_w_0();
-        let words = if self.details.is_empty() && !self.actions_under {
+        let words = if self.one_line {
+            words.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(L)
+                    .child(div().flex_1().min_w_0().truncate().child(text))
+                    .when_some(band, |line, band| line.child(band.flex_none())),
+            )
+        } else if self.details.is_empty() && !self.actions_under {
             // FK3: the actions start `L` after the words' last letter when they fit on the words'
             // line, else on a line under the words, at their edge. A column gap lies only between
             // parts on one line, so a wrapped band starts at the edge. The band reaches as far
@@ -162,7 +193,7 @@ impl RenderOnce for Message {
                     .flex_row()
                     .flex_wrap()
                     .items_start()
-                    .gap_x(L)
+                    .gap_x(L + self.hang)
                     .gap_y(XS + overhang)
                     .child(text)
                     .when_some(band, |head, band| head.child(band.min_w_0().mt(-overhang))),
@@ -174,7 +205,7 @@ impl RenderOnce for Message {
                 .children(self.details)
                 .when_some(band, |words, band| words.child(band))
         };
-        let words = if self.after.is_empty() {
+        let words = if self.after.is_empty() || self.one_line {
             words
         } else {
             words.gap(XS).children(self.after)

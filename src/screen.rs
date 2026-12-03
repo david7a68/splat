@@ -17,6 +17,11 @@ mod grid;
 mod hold;
 mod kind;
 mod mode;
+#[allow(
+    dead_code,
+    reason = "the quick-action tile resolves its references first"
+)]
+pub mod resolved;
 mod settings;
 mod state;
 mod view;

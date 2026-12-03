@@ -75,6 +75,39 @@ fn focused_tile(shell: &mut Shell) -> Option<String> {
     })
 }
 
+/// The identities of tile `tile`'s rows on grid `grid`, in their order.
+fn row_ids(shell: &mut Shell, grid: &str, tile: &str) -> Vec<String> {
+    let (grid, tile) = (grid.to_owned(), tile.to_owned());
+    shell.update(move |root, _, _| {
+        root.pages
+            .screen
+            .loaded
+            .as_ref()
+            .and_then(|loaded| {
+                loaded
+                    .tiles
+                    .iter()
+                    .find(|(key, _)| key.grid().0 == grid && key.tile().0 == tile)
+            })
+            .map(|(_, state)| {
+                state
+                    .row_focus
+                    .ids()
+                    .iter()
+                    .map(|id| id.words().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// The harness name of row `at` of tile `tile` on grid `grid`: named by its item, not its place.
+fn row_press(shell: &mut Shell, grid: &str, tile: &str, at: usize) -> String {
+    let ids = row_ids(shell, grid, tile);
+    let id = ids.get(at).unwrap_or_else(|| panic!("row {at} of {tile}"));
+    format!("id:screen-row-press-{grid}-{tile}-{id}")
+}
+
 /// The party tile's row that has the keyboard, in the grid shown.
 fn row_with_keyboard(shell: &mut Shell) -> Option<usize> {
     shell.update(|root, window, _| {
@@ -84,12 +117,7 @@ fn row_with_keyboard(shell: &mut Shell) -> Option<usize> {
             .as_ref()?
             .tiles
             .values()
-            .find_map(|state| {
-                state
-                    .row_focus
-                    .iter()
-                    .position(|focus| focus.is_focused(window))
-            })
+            .find_map(|state| state.row_focus.held(window))
     })
 }
 
@@ -323,8 +351,9 @@ fn two_grids_show_dots_and_a_preview() {
                 "the third player's row has the keyboard"
             );
             let party = tile(&mut shell, "Party");
+            let third = row_press(&mut shell, "notes", "party", 2);
             let row = shell
-                .bounds("id:screen-row-press-notes-party-2")
+                .bounds(&third)
                 .expect("the third player's row is drawn");
             assert!(
                 row.top() >= party.top() && row.bottom() <= party.bottom(),
@@ -1465,10 +1494,11 @@ fn section_tile_states() {
             .map(|line| format!("Lore line {line}: the gate hums at dusk.\n"))
             .collect();
         let words = fs::read_to_string(&gate).unwrap();
-        fs::write(&gate, format!("{words}\n## Lore\n\n{lore}")).unwrap();
-        shell.update(|root, _, _| root.app.lookup.refresh());
-        // The next frame starts the read again (`Lookup::refresh`); `wait_for_index` waits for it.
-        shell.settle();
+        // Read through the app's own check of the files (`Shell::outside_change_of`).
+        shell.outside_change_of(
+            "Gate Mechanics.md",
+            format!("{words}\n## Lore\n\n{lore}").as_bytes(),
+        );
         shell.wait_for_index();
         assert!(
             shell.read(|root| {

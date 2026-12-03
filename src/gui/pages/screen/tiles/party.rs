@@ -13,7 +13,7 @@
 //! and the run's players, the connection, the minute and the room (`Inputs`, compared as a
 //! value: the run's players are the creatures of one fight). A frame with no change measures
 //! nothing, and only the rows in view are built.
-use super::super::tile::{self, Body, Room, RowContent, View};
+use super::super::tile::{self, Body, Room, RowContent, RowId, View};
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::pages::party::bar;
 use crate::gui::theme::{Density, S, Type, XS};
@@ -50,6 +50,8 @@ struct Inputs {
 /// The tile's items, measured and fitted.
 struct Projection {
     glances: Vec<Glance>,
+    /// Each row's identity: its player's id.
+    ids: Arc<[RowId]>,
     source: party_bar::Source,
     step: Step,
     /// The table's columns, for rows.
@@ -136,19 +138,20 @@ pub(super) fn view(
         };
     }
     let wide = room.width >= room.height;
-    let count = projection.glances.len();
     let name = room.key.tile().0.clone();
     let height = if wide {
         Density::Scan.row()
     } else {
         Density::Scan.row() * 3.0
     };
+    let ids = projection.ids.clone();
     let body = tile::rows(
         root,
-        &room.key,
-        count,
+        room,
+        ids,
         height,
-        move |_, at, window, _| item(&projection, &name, wide, at, window),
+        move |_, at, _, window, _| item(&projection, &name, wide, at, window),
+        window,
         cx,
     );
     View { actions, body }
@@ -216,6 +219,7 @@ fn project(
                 .expect("at least one step");
             Arc::new(Projection {
                 columns: Columns::of(&measured, step),
+                ids: glances.iter().map(|g| RowId::new(g.id.clone())).collect(),
                 glances,
                 source,
                 step,
@@ -246,6 +250,8 @@ fn item(
             hover: None,
             content: div().into_any_element(),
             act: std::rc::Rc::new(|_, _| {}),
+            act_words: None,
+            aside: None,
         };
     };
     let parts = bar::parts(glance, projection.step, &projection.source.word, window);
@@ -269,6 +275,8 @@ fn item(
             root.app.party.choose(member.clone());
             root.show_page(crate::Page::Party, cx);
         }),
+        act_words: None,
+        aside: None,
     }
 }
 

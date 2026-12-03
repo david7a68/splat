@@ -259,6 +259,41 @@ impl Shell {
         self.closed_after_a_frame();
     }
 
+    /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read
+    /// the way the app reads it, with no flag set by the test: the window gets the focus back
+    /// (`focus_window_again`), Lookup's check of the files finds the change, and the content
+    /// loads again in the background. Each step waits only for that background work; the index
+    /// must be a new one after it, or the app did not follow the change.
+    pub(crate) fn outside_change_of(&mut self, name: &str, bytes: &[u8]) {
+        let generation = |root: &SplatRoot| root.app.lookup.index().map(|index| index.generation());
+        let (folder, before) = self.read(|root| {
+            (
+                root.app
+                    .campaigns
+                    .active_campaign()
+                    .expect("a campaign is open")
+                    .path
+                    .clone(),
+                generation(root),
+            )
+        });
+        std::fs::write(folder.join(name), bytes).expect("the campaign's file");
+        self.focus_window_again();
+        // The check of the files, then the load it starts: each a background thread.
+        for _ in 0..3 {
+            if self.read(generation) != before {
+                break;
+            }
+            self.update(|root, _, _| root.app.lookup.wait_for_load());
+            self.settle();
+        }
+        assert_ne!(
+            self.read(generation),
+            before,
+            "the app read {name} again through its own check of the files"
+        );
+    }
+
     /// Let `time` pass (timers, the background poll), then settle.
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);

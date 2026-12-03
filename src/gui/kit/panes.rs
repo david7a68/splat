@@ -30,6 +30,8 @@ pub struct Pane {
     scrolls: bool,
     padded: bool,
     handle: Option<ScrollHandle>,
+    /// The most room the footer takes (`footer_room`).
+    footer_room: Option<Pixels>,
 }
 
 impl Pane {
@@ -42,6 +44,7 @@ impl Pane {
             scrolls: true,
             padded: true,
             handle: None,
+            footer_room: None,
         }
     }
 
@@ -67,6 +70,13 @@ impl Pane {
     /// A body that does not scroll (it fills the pane and scrolls inside itself).
     pub fn fixed(mut self) -> Self {
         self.scrolls = false;
+        self
+    }
+
+    /// The footer takes at most `room` (a DM screen tile's room less one `Read` row for its
+    /// body): a footer taller than that is cut at its end, so it never takes the body's room.
+    pub fn footer_room(mut self, room: Pixels) -> Self {
+        self.footer_room = Some(room);
         self
     }
 
@@ -133,6 +143,9 @@ impl RenderOnce for Pane {
                         .pb(S)
                         .border_t(HAIRLINE_WIDTH)
                         .border_color(colors().hairline)
+                        .when_some(self.footer_room, |footer, room| {
+                            footer.flex_none().max_h(room).overflow_hidden()
+                        })
                         .children(self.footer),
                 )
             })
