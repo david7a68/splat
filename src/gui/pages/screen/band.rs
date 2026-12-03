@@ -160,7 +160,10 @@ fn preview(grid: &Grid, grid_width: Pixels, row_height: f32, window: &mut Window
     let c = colors();
     let scale = PREVIEW_WIDTH / f32::from(grid_width).max(PREVIEW_WIDTH);
     let (laid, height) = screen::lay(
-        grid,
+        grid.reading_order()
+            .into_iter()
+            .map(|tile| (tile, tile.place))
+            .collect(),
         PREVIEW_WIDTH,
         row_height * scale,
         f32::from(L) * scale,
@@ -171,8 +174,7 @@ fn preview(grid: &Grid, grid_width: Pixels, row_height: f32, window: &mut Window
         .relative()
         .w(px(PREVIEW_WIDTH))
         .h(px(height.max(line)));
-    for (id, rect) in &laid {
-        let Some(tile) = grid.tile(id) else { continue };
+    for (tile, rect) in &laid {
         let title = tile.kind.title();
         let room = rect.width - f32::from(XS) * 2.0;
         let holds = f32::from(kit::measure::width(window, Type::Small, &title)) <= room

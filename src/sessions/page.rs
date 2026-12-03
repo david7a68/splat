@@ -1544,17 +1544,7 @@ impl Sessions {
         if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
             self.open_campaign(active);
         }
-        // The links are made again only when the notes changed (or the book holds others).
-        if self.links_of != Some(self.notes.revision())
-            || book.session_links.len() != self.notes.len()
-        {
-            self.links_of = Some(self.notes.revision());
-            book.session_links = self
-                .notes
-                .iter()
-                .map(|note| (note.id, note.link()))
-                .collect();
-        }
+        self.link_book(book);
         book.open(self.folder.as_deref());
         self.end_removal_on_note_edit(book);
         self.end_dropped();
@@ -1652,11 +1642,7 @@ impl Sessions {
             self.last_scan = Some(now);
             self.scan_folder();
         }
-        book.session_links = self
-            .notes
-            .iter()
-            .map(|note| (note.id, note.link()))
-            .collect();
+        self.link_book(book);
         // Row 123: the note's own events end a plan line's result, and its journey's removal
         // ends a refused Undo's answer, on every page.
         self.follow_plan_line();
@@ -2037,6 +2023,22 @@ impl Sessions {
         self.folder_scan = None;
     }
 
+    /// The book's session links, the one owner of them: made again only when the notes changed
+    /// (a new book takes the old one's links, `Book::open`; a book made afresh has none).
+    fn link_book(&mut self, book: &mut Book) {
+        if self.links_of == Some(self.notes.revision())
+            && (book.session_links.is_empty() == self.notes.is_empty())
+        {
+            return;
+        }
+        self.links_of = Some(self.notes.revision());
+        book.session_links = self
+            .notes
+            .iter()
+            .map(|note| (note.id, note.link()))
+            .collect();
+    }
+
     pub fn refresh(&mut self) {
         // The disk event of the folder's listing and of a move's result: the next draw lists
         // the folder again, and a result whose folder is gone ends.
@@ -2045,11 +2047,11 @@ impl Sessions {
         let Some(folder) = &self.folder else {
             if !self.notes.is_empty() {
                 self.notes_revision += 1;
+                self.notes.revise(|notes| {
+                    notes.clear();
+                    crate::design::memo::Changed::Yes
+                });
             }
-            self.notes.revise(|notes| {
-                notes.clear();
-                crate::design::memo::Changed::Yes
-            });
             self.mentions.clear();
             self.templates.clear();
             return;

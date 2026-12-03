@@ -100,7 +100,6 @@ impl Pins {
         self.0.iter()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "tests count the pins"))]
     pub fn len(&self) -> usize {
         self.0.len()
     }

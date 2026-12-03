@@ -14,18 +14,20 @@
 //!   Lookup. A pin whose entry no package gives says so by name; the other tabs work.
 //! - **`+` (Alt+N)** opens a search field in the tabs' place, with the results under it as a list
 //!   over the body. It reads Lookup's index with its own words, worked out once for each change
-//!   of the words or the index. Up and Down choose a result, Enter pins it as the last tab and
-//!   shows it, Escape closes the field. An entry pinned already is shown, not pinned twice.
+//!   of the words or the index. Up and Down choose a result (by its entry), Enter pins it as the
+//!   last tab and shows it, Escape closes the field. An entry pinned already is shown, not pinned
+//!   twice. The search is stamped with the pins it was opened on: a change of them closes it.
+//! - **Pin and close** are the one write [`write`]: a hold of the tile and one commit
+//!   (`OnTile::Pin`, `OnTile::Unpin`), with the result and its Undo in the tile's footer.
 //! - **Keys** while the tile has the keyboard: Ctrl+Tab and Ctrl+Shift+Tab show the next and
 //!   the previous tab, round; Alt+N opens the search; Ctrl+W closes the shown tab.
-use super::super::tile::{self, Body, Room, View};
-use crate::design::outcome::Verb;
+use super::super::tile::{self, Body, Room, Stamped, View};
 use crate::gui::pages::reader::entry::{EntryLink, EntryView, Source, index_links};
 use crate::gui::pages::settings::act;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
-use crate::screen::{Kind, Pin, PinRef, Pinned, Pins, TileKey, Told};
+use crate::screen::{Committed, Kind, OnTile, Pin, PinRef, Pins, TileKey};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -42,20 +44,33 @@ const SEARCH_HINT: &str = "Search entries to pin…";
 /// The empty state.
 pub(crate) const NO_PINS: &str = "No entries pinned";
 
-/// The tile's own window state, kept in its `TileState` (`tiles::Kept::entries`, by its
-/// `TileKey`): the tabs' sideways scroll, the tab that scroll last brought into view, and the `+`
-/// search while it is open.
-#[derive(Default)]
-pub(crate) struct State {
+/// The tile's view state, kept in its `TileState` (`tiles::Kept::entries`, by its `TileKey`):
+/// the tabs' sideways scroll, the tab that scroll last brought into view, and the `+` search
+/// while it is open. What names the tile's pins is stamped with the pins it was made from, so it
+/// reads as empty once they changed (`tile::Stamped`): a search open over other pins is closed.
+pub(crate) struct Kept {
     tabs: ScrollHandle,
-    revealed: Option<(PinRef, i32)>,
-    search: Option<Search>,
+    /// The tab the strip last brought into view, at the strip's width then.
+    revealed: Stamped<Pins, Option<(PinRef, i32)>>,
+    /// The `+` search while it is open.
+    search: Stamped<Pins, Option<Search>>,
 }
 
-/// The `+` search: its own words, the chosen result, and the results for the words.
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            tabs: ScrollHandle::default(),
+            revealed: Stamped::new(Pins::default(), None),
+            search: Stamped::new(Pins::default(), None),
+        }
+    }
+}
+
+/// The `+` search: its own words, the chosen result by its entry, and the results for the words.
 struct Search {
     words: String,
-    chosen: usize,
+    /// The chosen result's entry: the first result while it is none or not among them.
+    chosen: Option<uuid::Uuid>,
     found: Option<Found>,
     /// The field takes the keyboard at its next draw.
     focus: bool,
@@ -78,7 +93,7 @@ impl Search {
     fn new() -> Self {
         Self {
             words: String::new(),
-            chosen: 0,
+            chosen: None,
             found: None,
             focus: true,
         }
@@ -108,7 +123,6 @@ impl Search {
                     }
                 }
             }
-            self.chosen = self.chosen.min(rows.len().saturating_sub(1));
             self.found = Some(Found {
                 words: self.words.clone(),
                 generation,
@@ -116,6 +130,23 @@ impl Search {
             });
         }
         &self.found.as_ref().expect("worked out above").rows
+    }
+
+    /// The chosen result's row among the results for the words now: the row of its entry, else
+    /// the first.
+    fn chosen_row(&mut self, index: &ContentIndex) -> Option<usize> {
+        let chosen = self.chosen;
+        let rows = self.rows(index);
+        let row = chosen.and_then(|id| rows.iter().position(|at| index.items[*at].entry.id == id));
+        row.or((!rows.is_empty()).then_some(0))
+    }
+
+    /// Choose the result at `row` of the results now, by its entry.
+    fn choose(&mut self, index: &ContentIndex, row: usize) {
+        self.chosen = self
+            .rows(index)
+            .get(row)
+            .map(|at| index.items[*at].entry.id);
     }
 }
 
@@ -205,7 +236,7 @@ pub(super) fn view(
             }))
             .into_any_element(),
     );
-    let searching = state(root, &room.key, cx).search.is_some();
+    let searching = search_of(root, &room.key, cx).is_some();
     if pins.is_empty() && !searching {
         let tile_id = room.key.clone();
         return View {
@@ -221,7 +252,6 @@ pub(super) fn view(
                         .into_any_element(),
                 ),
             },
-            footer: Vec::new(),
         };
     }
     let top = if searching {
@@ -260,34 +290,33 @@ pub(super) fn view(
     View {
         actions,
         body: Body::Fills(body.into_any_element()),
-        footer: Vec::new(),
     }
 }
 
-/// The tile's one muted line in Arrange mode, where its view is not built: `Entries · 3 pins`.
-#[expect(
-    dead_code,
-    reason = "the Arrange stand-in draws it once the contract has the hook (step 1b structures)"
-)]
-pub(super) fn summary(pins: &Pins) -> String {
-    match pins.len() {
-        0 => "Entries · no pins".to_owned(),
-        1 => "Entries · 1 pin".to_owned(),
-        count => format!("Entries · {count} pins"),
-    }
-}
-
-/// The tile's own GUI state.
-fn state<'a>(root: &'a mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) -> &'a mut State {
+/// The tile's view state.
+fn state<'a>(root: &'a mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) -> &'a mut Kept {
     &mut root.pages.screen.tile(tile, cx).kind.entries
+}
+
+/// The `+` search, while it is open over the tile's pins as they are now.
+fn search_of<'a>(
+    root: &'a mut SplatRoot,
+    tile: &TileKey,
+    cx: &mut gpui::App,
+) -> Option<&'a mut Search> {
+    let pins = pins_of(root, tile)?;
+    state(root, tile, cx).search.get_mut(&pins)?.as_mut()
 }
 
 /// `+` and Alt+N: the search field in the tabs' place, with the keyboard.
 fn open_search(root: &mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) {
-    let state = state(root, tile, cx);
-    match &mut state.search {
-        Some(search) => search.focus = true,
-        None => state.search = Some(Search::new()),
+    let Some(pins) = pins_of(root, tile) else {
+        return;
+    };
+    let kept = &mut state(root, tile, cx).search;
+    match kept.get_mut(&pins) {
+        Some(Some(search)) => search.focus = true,
+        _ => *kept = Stamped::new(pins, Some(Search::new())),
     }
 }
 
@@ -307,10 +336,10 @@ fn tabs_line(
     let strip = f32::from(handle.bounds().size.width) as i32;
     if let Some(at) = shown {
         let wanted = (pins.get(at).expect("shown").entry.clone(), strip);
-        let state = state(root, &room.key, cx);
-        if state.revealed.as_ref() != Some(&wanted) {
+        let revealed = &mut state(root, &room.key, cx).revealed;
+        if revealed.get(pins).and_then(Option::as_ref) != Some(&wanted) {
             handle.scroll_to_item(at);
-            state.revealed = Some(wanted);
+            *revealed = Stamped::new(pins.clone(), Some(wanted));
         }
     }
     let mut tabs = div()
@@ -370,7 +399,7 @@ fn tabs_line(
                     )
                     .hint(format!("Close {name} (Ctrl+W)"))
                     .on_click(cx.listener(move |root, _, _, cx| {
-                        write(root, &tile_id, PinAct::Close(entry.clone()));
+                        write(root, &tile_id, OnTile::Unpin(entry.clone()));
                         cx.notify();
                     })),
                 )
@@ -479,7 +508,7 @@ fn more_tabs(offset: Pixels, most: Pixels) -> (bool, bool) {
 
 /// The `+` search's field, in the tabs' place.
 fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let search = state(root, tile, cx).search.as_mut().expect("open");
+    let search = search_of(root, tile, cx).expect("open");
     let focus = std::mem::take(&mut search.focus);
     let words = search.words.clone();
     let (change, enter, escape, keys) = (tile.clone(), tile.clone(), tile.clone(), tile.clone());
@@ -489,9 +518,9 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
         .name("Search entries to pin")
         .focus_selected(focus)
         .on_change(cx.listener(move |root, words: &str, _, cx| {
-            if let Some(search) = &mut state(root, &change, cx).search {
+            if let Some(search) = search_of(root, &change, cx) {
                 search.words = words.to_owned();
-                search.chosen = 0;
+                search.chosen = None;
             }
             cx.notify();
         }))
@@ -509,20 +538,19 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
             if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") {
                 return;
             }
-            let count = root.app.lookup.index().map_or(0, |index| {
-                state(root, &keys, cx)
-                    .search
-                    .as_mut()
-                    .map_or(0, |search| search.rows(&index).len())
-            });
-            if let Some(search) = &mut state(root, &keys, cx).search
-                && count > 0
+            let Some(index) = root.app.lookup.index() else {
+                return;
+            };
+            if let Some(search) = search_of(root, &keys, cx)
+                && let Some(row) = search.chosen_row(&index)
             {
-                search.chosen = if key == "down" {
-                    (search.chosen + 1).min(count - 1)
+                let count = search.rows(&index).len();
+                let next = if key == "down" {
+                    (row + 1).min(count - 1)
                 } else {
-                    search.chosen.saturating_sub(1)
+                    row.saturating_sub(1)
                 };
+                search.choose(&index, next);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -542,8 +570,8 @@ fn results(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let search = state(root, tile, cx).search.as_mut().expect("open");
-    let chosen = search.chosen;
+    let search = search_of(root, tile, cx).expect("open");
+    let chosen = search.chosen_row(index);
     let empty = search.words.trim().is_empty();
     let rows = search.rows(index).to_vec();
     let mut list = div()
@@ -577,10 +605,12 @@ fn results(
                 format!("{name} · {detail}"),
             )
             .height(Density::Scan.row())
-            .selected(row == chosen)
+            .selected(Some(row) == chosen)
             .on_click(cx.listener(move |root, _, window, cx| {
-                if let Some(search) = &mut state(root, &tile, cx).search {
-                    search.chosen = row;
+                if let Some(index) = root.app.lookup.index()
+                    && let Some(search) = search_of(root, &tile, cx)
+                {
+                    search.choose(&index, row);
                 }
                 pin_chosen(root, &tile, window, cx);
                 cx.notify();
@@ -608,9 +638,9 @@ fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mu
     let Some(index) = root.app.lookup.index() else {
         return;
     };
-    let chosen = state(root, tile, cx).search.as_mut().and_then(|search| {
-        let chosen = search.chosen;
-        search.rows(&index).get(chosen).copied()
+    let chosen = search_of(root, tile, cx).and_then(|search| {
+        let row = search.chosen_row(&index)?;
+        search.rows(&index).get(row).copied()
     });
     if let Some(at) = chosen {
         close_search(root, tile, window, cx);
@@ -622,60 +652,44 @@ fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mu
 /// keys (Alt+N, Ctrl+Tab, Ctrl+W) work on.
 fn close_search(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mut gpui::App) {
     let state = root.pages.screen.tile(tile, cx);
-    state.kind.entries.search = None;
+    state.kind.entries.search = Stamped::new(Pins::default(), None);
     let focus = state.focus.clone();
     window.focus(&focus, cx);
-}
-
-/// A change of a tile's pins. Every write of them goes through [`write`].
-enum PinAct {
-    /// Pin an entry as the last tab, or show its tab when it is pinned already.
-    Pin(Pin),
-    /// Close the tab for an entry.
-    Close(PinRef),
 }
 
 /// Pin the entry at `at` in `index` as the last tab of `tile` and show it; an entry pinned
 /// already is shown, not pinned twice.
 fn pin(root: &mut SplatRoot, tile: &TileKey, index: &ContentIndex, at: usize) {
     let pin = Pin::of(&index.items[index.entry_of(at)].entry);
-    write(root, tile, PinAct::Pin(pin));
+    write(root, tile, OnTile::Pin(pin));
 }
 
-/// The one write of a tile's pins, at once through `DmScreen::edit_tile`, with its result line
-/// (`Pinned “Goblin”.`, `Closed “Goblin”.`) and Undo in the tile's footer. The tab shown after it
-/// is the new pin, the one pinned already (nothing is written), or the tab that takes a closed
-/// one's place; a write that does not land shows nothing new.
-fn write(root: &mut SplatRoot, tile: &TileKey, act: PinAct) {
+/// The one write of a tile's pins (`OnTile::Pin`, `OnTile::Unpin`): it holds the tile as it is
+/// and commits in this one event (`DmScreen::hold`, `DmScreen::commit`), with its result line
+/// (`Pinned “Goblin”.`, `Closed “Goblin”.`) and Undo in the tile's footer. The tab shown after
+/// it is the new pin, the one pinned already (nothing is written), or the tab that takes a closed
+/// one's place; an act that does not land shows nothing new.
+fn write(root: &mut SplatRoot, tile: &TileKey, act: OnTile) {
     let Some(place) = Place::of(root, tile) else {
         return;
     };
+    let Some(held) = root.app.screen.hold(tile.clone()) else {
+        return;
+    };
     // The tab to show after it, and whether that needs the write to land.
-    let mut after: Option<(PinRef, bool)> = None;
-    let written = root
-        .app
-        .screen
-        .edit_tile(tile.grid(), tile.tile(), |kind| {
-            let Kind::Entries(pins) = kind else {
-                return None;
-            };
-            match act {
-                PinAct::Pin(pin) => {
-                    let (entry, told) = (pin.entry.clone(), Told::of(Verb::Pin, &pin.name));
-                    let added = matches!(pins.pin(pin), Pinned::Added(_));
-                    after = Some((entry, added));
-                    added.then_some(told)
-                }
-                PinAct::Close(entry) => {
-                    let (at, closed) = pins.close(&entry)?;
-                    after = pins.after_close(at).map(|pin| (pin.entry.clone(), true));
-                    Some(Told::of(Verb::Close, &closed.name))
-                }
-            }
-        })
-        .is_ok();
+    let after = match (&act, &held.was().kind) {
+        (OnTile::Pin(pin), _) => Some((pin.entry.clone(), false)),
+        (OnTile::Unpin(entry), Kind::Entries(pins)) => {
+            let mut pins = pins.clone();
+            pins.close(entry)
+                .and_then(|(at, _)| pins.after_close(at).map(|pin| (pin.entry.clone(), true)))
+        }
+        _ => None,
+    };
+    let committed = root.app.screen.commit(held, act);
     if let Some((entry, needs_write)) = after
-        && (written || !needs_write)
+        && let Ok(committed) = committed
+        && (committed == Committed::Written || !needs_write)
     {
         place.show(root, entry);
     }
@@ -792,7 +806,7 @@ pub(super) fn key(
         }
         "ctrl-w" => {
             if let Some(pin) = shown.and_then(|at| pins.get(at)) {
-                write(root, tile, PinAct::Close(pin.entry.clone()));
+                write(root, tile, OnTile::Unpin(pin.entry.clone()));
             }
         }
         _ => return false,

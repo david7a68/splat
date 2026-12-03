@@ -133,7 +133,6 @@ pub(super) fn view(
                 words: "No players in this campaign’s party yet.".into(),
                 action: Some(open.into_any_element()),
             },
-            footer: Vec::new(),
         };
     }
     let wide = room.width >= room.height;
@@ -152,11 +151,7 @@ pub(super) fn view(
         move |_, at, window, _| item(&projection, &name, wide, at, window),
         cx,
     );
-    View {
-        actions,
-        body,
-        footer: Vec::new(),
-    }
+    View { actions, body }
 }
 
 /// The tile's items, from the kept projection while nothing it reads changed.

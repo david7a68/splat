@@ -20,7 +20,7 @@ pub(crate) use party::PARTY_WORK;
 pub(crate) struct Kept {
     pub(crate) party: party::Kept,
     /// The entry tile's tabs' scroll and its `+` search.
-    pub(crate) entries: entries::State,
+    pub(crate) entries: entries::Kept,
 }
 
 /// A kind's settings in progress, kept by the page while its settings dialog is open
@@ -53,6 +53,35 @@ pub(super) fn settings_form(
 ) -> Option<gpui::AnyElement> {
     let draft = root.pages.screen.settings.as_ref()?.draft.draft();
     match *draft {}
+}
+
+/// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
+/// of the owner's store, or its typed answer). The kinds built so far have none.
+pub(super) fn footer<'f>(
+    _root: &SplatRoot,
+    _key: &crate::screen::TileKey,
+    tile: &Tile,
+    _frame: &'f crate::design::outcome::PaneFrame,
+    _lines: &mut super::tile::TileMessages<'f>,
+) {
+    match &tile.kind {
+        // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
+        Kind::Party | Kind::Run | Kind::Lookup | Kind::Entries(_) | Kind::Unknown(_) => {}
+    }
+}
+
+/// A press of a footer line the kind's owner issued: back to that owner, by its ticket.
+pub(super) fn press(
+    _root: &mut SplatRoot,
+    _key: &crate::screen::TileKey,
+    tile: &Tile,
+    _press: crate::design::outcome::Press<super::tile::TileAct>,
+    _cx: &mut Context<SplatRoot>,
+) {
+    match &tile.kind {
+        // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
+        Kind::Party | Kind::Run | Kind::Lookup | Kind::Entries(_) | Kind::Unknown(_) => {}
+    }
 }
 
 /// What `tile`'s kind shows in `room`.

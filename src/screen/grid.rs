@@ -187,7 +187,7 @@ impl Grid {
         self.tiles.iter().any(|tile| tile.kind.is_lookup())
     }
 
-    /// The kind of tile `id`, to change its settings before a write (`DmScreen::edit_tile`).
+    /// The kind of tile `id`, to change its settings before a write (`OnTile::Settings`).
     /// Its place changes only through `apply`.
     pub(super) fn kind_mut(&mut self, id: &TileId) -> Option<&mut Kind> {
         self.tiles
@@ -232,6 +232,41 @@ impl Grid {
             i64::from(span.rows),
             span,
         )
+    }
+
+    /// The place tile `id` reaches when the DM wants it `cols` by `rows` from its first cell (a
+    /// resize): kept to the kind's least span and to the columns, and where another tile is in
+    /// the way, it stops at that tile: the free span short of it with the most cells (then the
+    /// most columns). `None` when the grid has no such tile. The resize's outline and its write
+    /// both take this one answer.
+    pub fn reach(&self, id: &TileId, cols: i64, rows: i64) -> Option<Place> {
+        let tile = self.tile(id)?;
+        let (col, row) = (tile.place.col(), tile.place.row());
+        let least = tile.kind.spec().least;
+        let least = Span {
+            cols: least.cols.clamp(1, COLUMNS - col),
+            rows: least.rows.max(1),
+        };
+        let cols = cols.clamp(i64::from(least.cols), i64::from(COLUMNS - col)) as u16;
+        let rows = rows.clamp(i64::from(least.rows), i64::from(MOST_ROWS)) as u32;
+        let free =
+            |span: Span| Place::new(col, row, span).filter(|place| self.is_free(*place, Some(id)));
+        // A free span holds only free spans, so for each width the tallest free one is found
+        // by going down from the most rows wanted.
+        let mut best: Option<Place> = None;
+        for cols in (least.cols..=cols).rev() {
+            let tallest = (least.rows..=rows)
+                .rev()
+                .find_map(|rows| free(Span { cols, rows }));
+            if let Some(place) = tallest {
+                let cells =
+                    |place: Place| u64::from(place.span().cols) * u64::from(place.span().rows);
+                if best.is_none_or(|best| cells(place) > cells(best)) {
+                    best = Some(place);
+                }
+            }
+        }
+        Some(best.unwrap_or(tile.place))
     }
 
     /// The first free rows at `place`'s columns and span, from its own row down: where a tile

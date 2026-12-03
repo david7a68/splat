@@ -16,6 +16,7 @@
 pub mod fight;
 mod file;
 mod grid;
+mod hold;
 mod kind;
 mod mode;
 mod pins;
@@ -25,23 +26,14 @@ mod view;
 mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
+pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, SettingsDraft};
 pub use kind::{CannotShow, Kind};
 pub use mode::{Mode, Move};
 pub use pins::{Pin, PinRef, Pinned, Pins};
 pub use settings::{Kept, RowHeight, settings};
 pub use state::{DmScreen, Screen, Unreadable};
-pub use view::{ShownGrid, TileKey, View};
-pub use write::Told;
-pub use write::{Arrange, DraftRefused, SettingsDraft};
-pub use write::{Footer, FooterAct};
-#[cfg_attr(
-    not(test),
-    expect(
-        unused_imports,
-        reason = "the own change of a tile kind answers with them"
-    )
-)]
-pub use write::{NotWritten, Why};
+pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
+pub use write::{Footer, FooterAct, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;
@@ -55,25 +47,27 @@ pub struct Rect {
     pub height: f32,
 }
 
-/// Where each tile of `grid` stands in a room `width` wide, with rows `row_height` tall and `gap`
-/// between tiles: by its place on the 12 columns, or, `stacked`, one under another at the full
-/// width and at its own height, in reading order. With the grid's whole height.
-pub fn lay(
-    grid: &Grid,
+/// Where each tile stands in a room `width` wide, with rows `row_height` tall and `gap` between
+/// tiles: by its place on the 12 columns, or, `stacked`, one under another at the full width and
+/// at its own height. `tiles` come in reading order (`ShownGrid::tiles`), each with what the
+/// caller names it by; each goes out with its box, in the same order. With the grid's whole
+/// height.
+pub fn lay<T>(
+    tiles: Vec<(T, Place)>,
     width: f32,
     row_height: f32,
     gap: f32,
     stacked: bool,
-) -> (Vec<(TileId, Rect)>, f32) {
+) -> (Vec<(T, Rect)>, f32) {
     let height_of = |rows: u32| rows as f32 * row_height + rows.saturating_sub(1) as f32 * gap;
-    let mut laid = Vec::with_capacity(grid.tiles().len());
+    let mut laid = Vec::with_capacity(tiles.len());
     let mut bottom = 0.0_f32;
     if stacked {
         let mut y = 0.0;
-        for tile in grid.reading_order() {
-            let height = height_of(tile.place.span().rows);
+        for (name, place) in tiles {
+            let height = height_of(place.span().rows);
             laid.push((
-                tile.id.clone(),
+                name,
                 Rect {
                     x: 0.0,
                     y,
@@ -87,10 +81,10 @@ pub fn lay(
         return (laid, bottom);
     }
     let column = column_width(width, gap);
-    for tile in grid.reading_order() {
-        let rect = place_rect(tile.place, column, row_height, gap);
+    for (name, place) in tiles {
+        let rect = place_rect(place, column, row_height, gap);
         bottom = bottom.max(rect.y + rect.height);
-        laid.push((tile.id.clone(), rect));
+        laid.push((name, rect));
     }
     (laid, bottom)
 }
@@ -111,14 +105,69 @@ pub fn place_rect(place: Place, column: f32, row_height: f32, gap: f32) -> Rect 
     }
 }
 
+/// A cell of the page's grid, as the pointer and the dots name it: any row, as far down as the
+/// page draws. It is not a [`Place`] (a tile's cells, which stop at the last row).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Cell {
+    pub col: u16,
+    pub row: u32,
+}
+
 /// The cell under a point `(x, y)` of the grid (from its top left corner), inside the 12
 /// columns.
-pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> (u16, u32) {
+pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> Cell {
     let col = (x / (column + gap))
         .floor()
         .clamp(0.0, (COLUMNS - 1) as f32) as u16;
     let row = (y / (row_height + gap)).floor().max(0.0) as u32;
-    (col, row)
+    Cell { col, row }
+}
+
+/// The box of one cell.
+pub fn cell_rect(cell: Cell, column: f32, row_height: f32, gap: f32) -> Rect {
+    Rect {
+        x: f32::from(cell.col) * (column + gap),
+        y: cell.row as f32 * (row_height + gap),
+        width: column,
+        height: row_height,
+    }
+}
+
+/// Which cells of one grid a tile has: made once when the grid changes, and asked for each cell
+/// the page draws (the dots of free cells in Arrange).
+#[derive(Debug, Default)]
+pub struct Occupied {
+    /// For each row with a tile, the columns taken, one bit each.
+    rows: std::collections::HashMap<u32, u16>,
+    /// The row after the last taken.
+    end: u32,
+}
+
+impl Occupied {
+    pub fn of(grid: &Grid) -> Self {
+        let mut rows = std::collections::HashMap::<u32, u16>::new();
+        let mut end = 0;
+        for tile in grid.tiles() {
+            end = end.max(tile.place.end_row());
+            let place = tile.place;
+            let bits = (((1u32 << place.span().cols) - 1) << place.col()) as u16;
+            for row in place.row()..place.end_row() {
+                *rows.entry(row).or_default() |= bits;
+            }
+        }
+        Self { rows, end }
+    }
+
+    /// The row after the last a tile has (0 for an empty grid).
+    pub fn end(&self) -> u32 {
+        self.end
+    }
+
+    pub fn is_free(&self, cell: Cell) -> bool {
+        self.rows
+            .get(&cell.row)
+            .is_none_or(|bits| bits & (1 << cell.col) == 0)
+    }
 }
 
 #[cfg(test)]

@@ -15,13 +15,6 @@ use crate::gui::theme::{Density, L, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{Context, IntoElement, Window};
 
-/// The tile's one muted line in Arrange mode, where its view is not built.
-#[expect(
-    dead_code,
-    reason = "the Arrange stand-in draws it once the contract has the hook (step 1b structures)"
-)]
-pub(super) const SUMMARY: &str = "Lookup";
-
 /// The tile.
 pub(super) fn view(
     root: &mut SplatRoot,
@@ -70,7 +63,6 @@ pub(super) fn view(
     View {
         actions,
         body: Body::Fills(body),
-        footer: Vec::new(),
     }
 }
 

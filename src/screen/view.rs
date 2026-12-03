@@ -30,6 +30,37 @@ impl TileKey {
     }
 }
 
+/// One grid of one campaign's DM screen, for an act on it (`DmScreen::hold`). Only a
+/// [`ShownGrid`] makes one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct GridKey {
+    file: PathBuf,
+    grid: GridId,
+}
+
+impl GridKey {
+    pub fn grid(&self) -> &GridId {
+        &self.grid
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+}
+
+/// One campaign's whole DM screen, for an act on it (`DmScreen::hold`). Only a [`ShownGrid`]
+/// makes one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ScreenKey {
+    file: PathBuf,
+}
+
+impl ScreenKey {
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+}
+
 /// What the page shows.
 pub enum View {
     /// No session is being played: the empty state.
@@ -57,6 +88,26 @@ impl ShownGrid {
             grid: self.grid.id.clone(),
             tile: tile.id.clone(),
         }
+    }
+
+    /// The key of the grid shown.
+    pub fn grid_key(&self) -> GridKey {
+        GridKey {
+            file: self.file.clone(),
+            grid: self.grid.id.clone(),
+        }
+    }
+
+    /// The key of the whole DM screen.
+    pub fn screen_key(&self) -> ScreenKey {
+        ScreenKey {
+            file: self.file.clone(),
+        }
+    }
+
+    /// The key of the tile of the grid shown with id `id`, while it has one.
+    pub fn tile_key(&self, id: &TileId) -> Option<TileKey> {
+        self.grid.tile(id).map(|tile| self.key(tile))
     }
 
     /// The grid's tiles in reading order, each with its key.

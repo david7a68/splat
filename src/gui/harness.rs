@@ -212,6 +212,37 @@ impl Shell {
         self.closed_after_a_frame();
     }
 
+    /// An outside change of the active campaign's `DM screen.json` (a sync, an editor), the one
+    /// way a test lands one: `bytes` go into the file; the DM screen's follower is brought to the
+    /// wake it asked for, on its own clock (it must have asked: a page that forgets its wake
+    /// fails here); and one pass of the frame logic runs, as the poll timer runs it at that wake.
+    /// No sleep, no other part's timer, and no forced draw before the page took the change; one
+    /// frame after it shows what it took.
+    pub(crate) fn outside_change(&mut self, bytes: &[u8]) {
+        let path = self
+            .read(|root| root.app.screen.path())
+            .expect("a campaign is open");
+        std::fs::write(&path, bytes).expect("the DM screen file");
+        let root = self.root.clone();
+        let asked = self
+            .cx
+            .update_window(self.window, |_, window, cx| {
+                root.update(cx, |root, cx| {
+                    let asked = root.app.screen.follower_to_its_wake();
+                    if asked {
+                        root.frame_logic(window, cx);
+                    }
+                    asked
+                })
+            })
+            .expect("the window");
+        assert!(
+            asked,
+            "the DM screen asked for the frame that reads its file"
+        );
+        self.closed_after_a_frame();
+    }
+
     /// Let `time` pass (timers, the background poll), then settle.
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);

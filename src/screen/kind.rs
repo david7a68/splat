@@ -55,10 +55,7 @@ impl Unknown {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "tests read why a tile cannot show")
-    )]
+    /// Why it cannot show.
     pub fn why(&self) -> &CannotShow {
         &self.why
     }
@@ -129,6 +126,25 @@ impl Kind {
                 .filter(|title| !title.trim().is_empty())
                 .unwrap_or_else(|| self.spec().title.to_owned()),
             _ => self.spec().title.to_owned(),
+        }
+    }
+
+    /// What the tile shows in Arrange mode in place of its content: its kind and its settings,
+    /// in one line (`Party`; a kind with settings adds them after ` · `, as `Entries · 3 pins`).
+    /// Plain words from the tile's data: the kind's own view is not built in Arrange.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Party | Self::Run | Self::Lookup => self.spec().title.to_owned(),
+            Self::Entries(pins) => match pins.len() {
+                0 => "Entries · no pins".to_owned(),
+                1 => "Entries · 1 pin".to_owned(),
+                count => format!("Entries · {count} pins"),
+            },
+            Self::Unknown(unknown) => match unknown.why() {
+                CannotShow::Newer => format!("{} · needs a newer Splat", self.title()),
+                CannotShow::SecondLookup => "Lookup · this grid has another".to_owned(),
+                CannotShow::Unreadable(_) => format!("{} · cannot be read", self.title()),
+            },
         }
     }
 

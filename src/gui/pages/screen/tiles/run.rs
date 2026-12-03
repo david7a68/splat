@@ -67,7 +67,6 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
     View {
         actions: vec![open.into_any_element()],
         body: Body::Content(column.into_any_element()),
-        footer: Vec::new(),
     }
 }
 

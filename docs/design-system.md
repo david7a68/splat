@@ -3700,18 +3700,26 @@ separate tiles.
 ### Play and Arrange
 
 One enum holds the page's mode (`screen::Mode`), and one function makes each move between its states.
+Every act on `DM screen.json` holds its target first (a tile, a grid, or the whole screen, as it is in the
+file) and is written by one commit, which checks that the target is still as held; so an act never writes
+over a change it did not see.
 
 - **Play.** Tiles act. Nothing can move, resize or remove a tile.
 - **Arrange.** `Arrange` in the band turns it on, and `Done` (primary, Enter, Escape) ends it; Enter is
-  `Done` while no control of a tile has the keyboard (a focused `Remove` takes its own Enter). No tile acts:
-  a tile's content is drawn at the disabled opacity and takes no press and no key. Each tile then has a
-  hairline frame with `RADIUS_CONTROL`, its free cells show as a faint dot at each cell corner, and its
+  `Done` while the keyboard is on a tile itself or on no control (a focused `Remove` or the row height's
+  field takes its own Enter). No tile acts. In Arrange a tile shows a stand-in in place of its content: its
+  title line, and under it one muted `Small` line that says its kind and its settings (`Section · this
+  session’s “NPCs”`, `Entries · 3 pins`, `Party`). The kind's own view is not built, so nothing in it can
+  take a press, a key or the keyboard. Each tile then has a hairline frame with `RADIUS_CONTROL`, the
+  grid's free cells show as a faint dot at each cell corner (painted only for the rows in view), and its
   title line gains `Settings` (a gear) and `Remove` (`×`) at its end.
   - **Move.** A drag on a tile moves it. An outline at whole cells follows the pointer, in the accent colour
     where the tile can go and in the warning colour with the word `Taken` where another tile is. A release
-    over taken cells puts the tile back.
+    over taken cells puts the tile back. Escape drops a drag with no write; so does a change of the grid
+    shown, a change of the tile from outside, a room that turns stacked, and the session no longer played.
   - **Resize.** A 24 px handle at the tile's bottom right corner changes its spans. It stops at the tile
-    kind's least span, at column 12, and at another tile.
+    kind's least span, at column 12, and at another tile: the outline shows the span the tile reaches, and a
+    release writes that span.
   - **Keys.** With a tile focused, the arrows move it by one cell, Shift with an arrow changes its span, and
     Delete removes it. A move or a span that is not free does nothing.
   - **Add.** `Add tile` in the band is a menu of the tile kinds. The new tile takes the first free place of
@@ -3719,8 +3727,10 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
     kind has any.
   - **Grids.** In Arrange mode the band shows the grids' names as tabs in place of the dots, then `Add grid`,
     and a `⋯` for the shown grid with `Rename` (a small dialog) and `Remove grid`. A new grid is named
-    `Grid N`, is empty, and is shown. At the band's right end are `Add tile`, `Row height` (its name in muted
-    `Small` before the stepper, which moves by 4) and `Done`.
+    `Grid N`, is empty, and is shown. Two grids may have one name; each tab is its grid's. A blank name is
+    refused, and the dialog stays open with `Give it a name.` At the band's right end are `Add tile`, `Row
+    height` (its name in muted `Small` before the stepper: − and + move by 4, and a typed height is taken
+    whole, to the nearest step, on Enter or when the field loses the keyboard) and `Done`.
     The last grid cannot be removed (`A DM screen has at least one grid.`).
 - **Undo.** Each arrange act (a move, a resize, an add, a remove, a change of settings, a grid added, renamed
   or removed) leaves one result line with `Undo` in the footer of the place the DM acted in (the page's, or a
@@ -3730,11 +3740,16 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   belongs to goes, and with it every Undo); or the end of the session, which for every kept result in Splat
   means that Splat closes: no Undo is saved. The one write path ends it, not each caller, so a later change is
   never lost to the Undo of an older act. Undo puts back the file's exact bytes from before the act (no file,
-  when the act made it). When the file holds other bytes, nothing is put back: the Undo is used up, and its
-  line says `Nothing was put back. DM screen.json changed since.` with nothing to press.
+  when the act made it), by the same checked write. When the file holds other bytes, nothing is put back:
+  the Undo is used up, and its line says `Nothing was put back. DM screen.json changed since.` with nothing to
+  press. When the system refuses the write, the Undo stays to press again, and the footer says `Splat could
+  not put DM screen.json back:` with the system's reason.
 - **Answers.** An act that did not land (the file changed outside Splat, a write the system refused) answers in
   the footer where its result would have shown, until a write lands. The page's result area is the page's own,
-  drawn in every view (the grid, the file's fault, the empty state); an answer whose tile is gone moves there.
+  drawn in every view (the grid, the file's fault, the empty state). Where a line shows is worked out when it
+  is drawn: a tile's line shows in that tile's footer while the tile draws one (in Play, on the grid shown),
+  and in the page's result area while it does not. A dialog's refusal (a blank name, a target that changed
+  or went) shows in the dialog, which stays open.
 - Arranging needs the mouse only for a drag; every act also has the keys above or a control that Tab reaches.
 
 ### The file
@@ -3754,7 +3769,8 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   reason and its line, with `Open the folder`. The rest of the campaign works. Splat never replaces a file
   it could not read.
 - Every level keeps the fields this Splat does not know (a newer Splat on another computer wrote them): the
-  file's, a grid's and a tile's, each with its value, through every write. A tile whose kind this Splat does
+  file's, a grid's and a tile's, each with its value, through every write. Splat keeps a field it does not
+  know with its value; a number beyond 64 bits is not kept exactly. A tile whose kind this Splat does
   not know is kept whole; only its id and place are written anew (a repair, a move), and it shows `This tile
   needs a newer Splat.` in its place. Key order and whitespace of what Splat writes are not words: nobody edits
   this file by hand, and Splat writes it whole, two spaces deep, one line for each tile. A place outside the 12 columns is brought inside them, and a
@@ -3781,19 +3797,26 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   the keyboard; no key hint is drawn.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
-- **Rows.** A tile's list is the contract's rows (`tile::rows`): a kind gives each row's content, name and
-  act, and the contract makes the row (its focus, its chosen look, its press). Only the rows in view are
+- **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper: a kind gives each row's
+  content, name and act, and the contract makes the row (its focus, its chosen look, its press). A row a kind
+  builds by hand is a review fault. Only the rows in view are
   built, and the chosen row is the row with the keyboard. Up and Down move the keyboard to the next or the
   previous row and bring it into view; Enter and a press run that row's act. No tile keeps a chosen index of
   its own.
+- **Kept state.** A tile kind keeps no act state: a result, an Undo, a refusal or a draft belongs to its
+  data's owner (the DM screen's file, a note's draft, the run, the trackers), and the tile's footer takes
+  only lines that owner issued (a kept result of its store, or its typed answer; `tile::TileMessages`). The
+  only state a kind keeps in its tile is view state: what lives while the tile lives (a scroll place, a
+  caret, the keyboard), caches keyed by revisions, and values that name something in the tile's data (the
+  shown tab's pin, a chosen item), which are stamped with what they were made from and read as empty once
+  that changed (`tile::Stamped`). A source check (`a_tile_kind_keeps_only_view_state`) holds the kinds to it.
 - **Settings.** A kind that has settings gives a draft of them and its form (`tiles::Draft`,
   `tiles::settings_form`). `Settings` in Arrange mode, and `Add tile` for such a kind, open the form in a
-  dialog titled `<Title> settings` with `Cancel` and `Save`. The DM screen issues the draft, bound to the
-  tile as it was; `Save` hands it back and writes the kind with its new settings as an arrange act
-  (`Changed “NPCs”.` with `Undo` in the page's footer) only while the tile is as the draft began. When a
-  sync changed the tile's settings meanwhile, the dialog stays open with `These settings changed in DM
-  screen.json since you opened them.`, `Keep editing` (a second `Save` replaces them) and `Discard`; when the
-  tile is gone, `This tile is no longer in DM screen.json.` and `Discard`. `Cancel` and Escape leave the
+  dialog titled `<Title> settings` with `Cancel` and `Save`. The draft holds its tile as it was; `Save`
+  commits the kind with its new settings as an arrange act (`Changed “NPCs”.` with `Undo` in the page's
+  footer) only while the tile is as held. When a sync changed the tile meanwhile, the dialog stays open with
+  `This tile changed in DM screen.json since you opened it.`, `Keep editing` (a second `Save` replaces that
+  change) and `Discard`; when the tile is gone, `This tile is no longer in DM screen.json.` and `Discard`. `Cancel` and Escape leave the
   file as it was. The form is small, so its words stay unsaved until its own `Save`.
 
 Each kind has a least span, below which a resize stops, and a default span for a new tile:

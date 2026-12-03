@@ -50,12 +50,10 @@ fn playing(shell: &mut Shell) {
     assert_eq!(shell.read(|root| root.app.page), Page::Screen);
 }
 
-/// Write `DM screen.json` in the campaign's root, as a sync or an editor would, and come back to
-/// the window, which reads it.
+/// Write `DM screen.json` in the campaign's root, as a sync or an editor would: the page takes
+/// it through its follower (`Shell::outside_change`).
 fn write_screen(shell: &mut Shell, text: &str) {
-    let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
-    fs::write(path, text).expect("the file");
-    shell.focus_window_again();
+    shell.outside_change(text.as_bytes());
 }
 
 /// The words the page painted, joined.
@@ -595,26 +593,21 @@ fn an_unreadable_file_stops_only_the_page() {
     }
 }
 
-/// A change of the file from outside is read when it lands: within a second while the page is
-/// shown, and at once when the window comes back from another program.
+/// A change of the file from outside is read when it lands: at the page's own wake while it is
+/// shown, with no frame drawn first, and at once when the window comes back from another
+/// program.
 #[test]
 fn an_outside_change_is_read_when_it_lands() {
     let mut shell = at("screen-outside", SIZES[1]);
     playing(&mut shell);
     assert_eq!(grid_shown(&mut shell), "Table", "the built-in DM screen");
+    shell.outside_change(TWO_GRIDS.replace("\"Table\"", "\"Night\"").as_bytes());
+    assert_eq!(
+        grid_shown(&mut shell),
+        "Night",
+        "read at the page's own wake"
+    );
     let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
-    fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Night\"")).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    // No forced draw: only the frame the page asked for reads the file.
-    shell.idle_until_closed(std::time::Duration::from_millis(200));
-    let read = shell.read(|root| {
-        root.app
-            .screen
-            .screen()
-            .map(|screen| screen.grids()[0].name.clone())
-            .unwrap_or_default()
-    });
-    assert_eq!(read, "Night", "read within a second, with no other frame");
     fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Dawn\"")).unwrap();
     shell.focus_window_again();
     assert_eq!(
@@ -646,6 +639,17 @@ fn a_lenient_load_keeps_tiles_apart_and_inside() {
     );
     assert!(fight.top() >= party.bottom(), "the fight moved down");
     shell.capture("screen-lenient__01-inside__1920x1080");
+    // A tile on the last row a place may start on: Arrange draws the cells under it too.
+    write_screen(
+        &mut shell,
+        r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+          { "id": "deep", "col": 0, "row": 9999, "cols": 2, "rows": 2, "kind": "run" }
+        ] } ] }"#,
+    );
+    shell.click("Arrange");
+    assert!(arranging(&mut shell), "Arrange opens on a tile at row 9999");
+    shell.capture("screen-lenient__02-arrange-deep__1920x1080");
 }
 
 /// The Lookup tile is the window's one Lookup, in the grid in place of the side panel, at each
@@ -1354,13 +1358,15 @@ fn entry_tile_search() {
     shell.press("ctrl-w");
     assert!(painted(&mut shell).contains("Closed “"));
     shell.update(|root, _, cx| {
-        root.app
+        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+            panic!("a grid");
+        };
+        let held = root.app.screen.hold(shown.grid_key()).expect("the grid");
+        let renamed = root
+            .app
             .screen
-            .arrange(crate::screen::Arrange::RenameGrid {
-                grid: crate::screen::GridId("table".into()),
-                name: "Night".into(),
-            })
-            .unwrap();
+            .commit(held, crate::screen::OnGrid::Rename("Night".into()));
+        assert!(renamed.is_ok(), "the grid's rename is written");
         cx.notify();
     });
     shell.settle();
@@ -1379,8 +1385,8 @@ fn entry_tile_search() {
             .contains("Night"),
         "and the unrelated write"
     );
-    // A change from outside while the search is open: the search keeps its words, and the pin
-    // lands on what the file holds now.
+    // A change from outside of the tile's pins while the search is open: the search was over
+    // the pins as they were, so it closes; a new search pins onto what the file holds now.
     shell.press("alt-1");
     shell.press("alt-n");
     shell.type_text("goblin b");
@@ -1388,9 +1394,12 @@ fn entry_tile_search() {
     write_screen(&mut shell, &entries_screen(&outside, 4, 6));
     shell.wait_for_index();
     assert!(
-        shell.bounds("Search entries to pin").is_some(),
-        "the search stays open"
+        shell.bounds("Search entries to pin").is_none(),
+        "a search over pins that changed closes"
     );
+    shell.press("alt-1");
+    shell.press("alt-n");
+    shell.type_text("goblin b");
     shell.press("enter");
     assert_eq!(
         pins_in_file(&path),
@@ -1469,13 +1478,23 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         playing(&mut shell);
         shell.click("Arrange");
         assert!(arranging(&mut shell), "Arrange turns Arrange mode on");
+        // Each tile shows its stand-in: the kind's view is not built.
+        assert!(
+            shell.bounds("party row 0 stat 0").is_none(),
+            "no row of the party tile is built in Arrange"
+        );
+        let words = painted(&mut shell);
+        assert!(
+            !words.contains("Round ") && !words.contains("Next: "),
+            "nor the fight's lines: {words}"
+        );
         shell.capture(&format!("screen-arrange__01-idle__{suffix}"));
         let from = place_of(&mut shell, "fight").expect("the fight");
         let fight = shell.bounds("move Fight").expect("the fight's cover");
         let party = shell.bounds("move Party").expect("the party's cover");
-        // The fight spans two rows and the gap between them, so a step of three half-heights
-        // lands two rows down.
-        let row = fight.size.height / 2.0;
+        // Half the fight's height is a row less half a gap, so a step of three of them lands
+        // three rows down.
+        let row = tile(&mut shell, "Fight").size.height / 2.0;
         // Over free cells (below the fight: the Lookup tile is beside it): the outline in the
         // accent.
         shell.mouse(Down, fight.center(), none);
@@ -1506,7 +1525,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         let moved = place_of(&mut shell, "fight").expect("the fight");
         assert_eq!(
             (moved.col(), moved.row()),
-            (from.col(), from.row() + 2),
+            (from.col(), from.row() + 3),
             "a release over free cells moves the tile"
         );
         assert!(
@@ -1536,9 +1555,13 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             use crate::design::outcome::{Messages, PaneFrame};
             let frame = PaneFrame::new();
             let mut messages = Messages::new();
-            root.app
-                .screen
-                .footer(&frame, &mut messages, &crate::screen::Footer::Page);
+            root.app.screen.footer(
+                &frame,
+                &mut messages,
+                &crate::screen::Footer::Page,
+                |_, _| false,
+                crate::screen::FooterAct::Undo,
+            );
             let ticket = messages
                 .into_plain()
                 .iter()
@@ -1621,11 +1644,14 @@ fn arrange_mode_by_the_keys() {
     let outside = fs::read_to_string(&path).unwrap().replace("Table", "Night");
     shell.update(|root, _, cx| {
         fs::write(&path, &outside).unwrap();
-        let grid = crate::screen::GridId("table".into());
-        let _ = root.app.screen.arrange(crate::screen::Arrange::RenameGrid {
-            grid,
-            name: "Dawn".into(),
-        });
+        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+            panic!("a grid");
+        };
+        let held = root.app.screen.hold(shown.grid_key()).expect("the grid");
+        let _ = root
+            .app
+            .screen
+            .commit(held, crate::screen::OnGrid::Rename("Dawn".into()));
         cx.notify();
     });
     assert_eq!(
@@ -1643,9 +1669,18 @@ fn arrange_mode_by_the_keys() {
     // answer to the act is still in the page's result area.
     shell.update(|root, _, cx| {
         fs::write(&path, "{ broken").unwrap();
-        let _ = root.app.screen.arrange(crate::screen::Arrange::AddGrid {
-            id: crate::screen::GridId("later".into()),
-        });
+        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+            panic!("a grid");
+        };
+        let held = root
+            .app
+            .screen
+            .hold(shown.screen_key())
+            .expect("the screen");
+        let _ = root.app.screen.commit(
+            held,
+            crate::screen::OnScreen::AddGrid(crate::screen::GridId("later".into())),
+        );
         cx.notify();
     });
     let words = painted(&mut shell);
@@ -1656,8 +1691,7 @@ fn arrange_mode_by_the_keys() {
         "the answer shows beside the file's fault: {words}"
     );
     shell.capture("screen-arrange-keys__02-unreadable-answer__1920x1080");
-    fs::write(&path, &outside).unwrap();
-    shell.focus_window_again();
+    shell.outside_change(outside.as_bytes());
     shell.press("escape");
     assert!(!arranging(&mut shell), "Escape ends Arrange mode");
     shell.click("Arrange");
@@ -1692,19 +1726,66 @@ fn arrange_mode_grids_tiles_and_row_height() {
     );
     shell.click("More for grid “Grid 2”");
     shell.click("Rename");
-    shell.type_text("Downtime");
+    shell.type_text(" ");
     shell.press("enter");
-    assert_eq!(grid_shown(&mut shell), "Downtime", "the grid is renamed");
+    assert!(
+        shell.bounds("screen-rename-name").is_some()
+            || painted(&mut shell).contains("Give it a name."),
+        "a blank name is refused, and the dialog stays open"
+    );
+    assert!(
+        painted(&mut shell).contains("Give it a name."),
+        "and says why"
+    );
+    assert_eq!(grid_shown(&mut shell), "Grid 2", "nothing was written");
+    shell.press("backspace");
+    shell.type_text("Table");
+    shell.press("enter");
+    assert_eq!(grid_shown(&mut shell), "Table", "the grid is renamed");
+    // Two grids of one name are two tabs, each by its grid's id.
+    let ids = shell.read(|root| {
+        root.app
+            .screen
+            .screen()
+            .unwrap()
+            .grids()
+            .iter()
+            .map(|grid| grid.id.0.clone())
+            .collect::<Vec<_>>()
+    });
+    let tabs: Vec<_> = ids
+        .iter()
+        .map(|id| shell.bounds(&format!("id:screen-grid-tabs-{id}")))
+        .collect();
+    assert!(
+        tabs.iter().all(Option::is_some) && tabs[0] != tabs[1],
+        "two tabs: {tabs:?}"
+    );
     shell.capture("screen-arrange-band__01-grids__1920x1080");
-    shell.click("More for grid “Downtime”");
+    shell.click("More for grid “Table”");
     shell.click("Remove grid");
-    assert_eq!(grid_shown(&mut shell), "Table", "the grid is removed");
+    assert_eq!(
+        shell.read(|root| root.app.screen.screen().unwrap().grids().len()),
+        1,
+        "the grid is removed"
+    );
+    assert_eq!(grid_shown(&mut shell), "Table");
     let before = tile(&mut shell, "Party").size.height;
     shell.click("Increase Row height");
     assert_eq!(
         shell.read(|root| root.app.screen_kept.row_height),
         Some(76),
         "a step of 4, kept for this computer"
+    );
+    // A typed height is taken whole, fitted to the step.
+    shell.click("id:screen-row-height-well");
+    shell.press("ctrl-a");
+    shell.type_text("118");
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| root.app.screen_kept.row_height),
+        Some(120),
+        "118 typed is 120, not one step"
     );
     assert!(
         tile(&mut shell, "Party").size.height > before,
@@ -1733,4 +1814,68 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "Arrange waits while the grid is stacked"
     );
     narrow.capture("screen-arrange-stacked__01-blocked__960x1080");
+}
+
+/// A stamped view value reads only while what it names is as it was made from.
+#[test]
+fn a_stamped_value_reads_only_while_its_stamp_holds() {
+    let mut shown = super::tile::Stamped::new("pin-1".to_owned(), 2_usize);
+    assert_eq!(shown.get(&"pin-1".to_owned()), Some(&2));
+    assert_eq!(shown.get(&"pin-2".to_owned()), None, "another pin: empty");
+    assert!(shown.get_mut(&"pin-2".to_owned()).is_none());
+}
+
+/// The rule of the tile kinds' kept state, as a source check: a kind keeps only view state in
+/// its tile's state (`tiles::Kept` and each kind's `Kept`): handles that live while the tile
+/// lives, caches keyed by revisions, and `Stamped` values. An index, a reference into the
+/// tile's data, a result, an Undo, a draft or a message of its own does not pass.
+#[test]
+fn a_tile_kind_keeps_only_view_state() {
+    const ALLOWED: &[&str] = &[
+        "Stamped<",
+        "Memo<",
+        "Option<Revised<",
+        "ScrollHandle",
+        "UniformListScrollHandle",
+        "FocusHandle",
+        "Vec<FocusHandle>",
+        "Option<FocusHandle>",
+        "NoteHandle",
+        "EditorHandle",
+        "Option<NoteHandle>",
+        "Option<EditorHandle>",
+    ];
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/pages/screen/tiles");
+    let mut faults = Vec::new();
+    let mut seen = 0;
+    for item in std::fs::read_dir(&folder).expect("the kinds' folder") {
+        let path = item.expect("a file").path();
+        let text = std::fs::read_to_string(&path).expect("a kind's source");
+        let Some(start) = text.find("pub(crate) struct Kept {") else {
+            continue;
+        };
+        seen += 1;
+        let body = &text[start..start + text[start..].find("\n}").expect("its end")];
+        for line in body.lines().skip(1) {
+            let line = line.trim();
+            if line.starts_with("//") || line.is_empty() {
+                continue;
+            }
+            let Some((_, ty)) = line.split_once(": ") else {
+                continue;
+            };
+            let ty = ty.trim_end_matches(',');
+            let kind_kept = ty.ends_with("::Kept");
+            if !kind_kept && !ALLOWED.iter().any(|allowed| ty.starts_with(allowed)) {
+                faults.push(format!("{}: `{line}`", path.display()));
+            }
+        }
+    }
+    assert!(seen >= 2, "the check reads the kinds' kept state");
+    assert!(
+        faults.is_empty(),
+        "a tile kind keeps only view state (see `tile::Stamped`):\n{}",
+        faults.join("\n")
+    );
 }
