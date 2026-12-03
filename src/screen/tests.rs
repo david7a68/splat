@@ -594,8 +594,14 @@ fn the_file_loads_leniently() {
           { "id": "a", "col": 10, "row": 0, "cols": 4, "rows": 2, "kind": "party" },
           { "id": "b", "col": 9, "row": 1, "cols": 3, "rows": 1, "kind": "run" },
           { "id": "a", "col": 0, "row": 0, "cols": 2, "rows": 1, "kind": "run" },
-          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "section",
-            "heading": "NPCs", "note": null }
+          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "entries",
+            "pins": ["Goblin"], "shown": null },
+          { "id": "d", "col": 3, "row": 5, "cols": 4, "rows": 5, "kind": "section",
+            "heading": "Forced trips", "note": "World/Gate Mechanics.md" },
+          { "id": "e", "col": 7, "row": 5, "cols": 4, "rows": 5, "kind": "section",
+            "heading": "NPCs" },
+          { "id": "f", "col": 0, "row": 10, "cols": 4, "rows": 5, "kind": "section",
+            "heading": 3 }
         ] },
         { "id": "table", "name": "Second", "tiles": [] }
       ]
@@ -618,16 +624,50 @@ fn the_file_loads_leniently() {
     let Kind::Unknown(unknown) = &grid.tile(&TileId("c".into())).unwrap().kind else {
         panic!("a kind this Splat does not know");
     };
-    assert_eq!(unknown.word(), Some("section"));
+    assert_eq!(unknown.word(), Some("entries"));
     assert_eq!(
         serde_json::to_string(unknown.raw()).unwrap(),
-        r#"{"id":"c","col":0,"row":5,"cols":3,"rows":2,"kind":"section","heading":"NPCs","note":null}"#,
+        r#"{"id":"c","col":0,"row":5,"cols":3,"rows":2,"kind":"entries","pins":["Goblin"],"shown":null}"#,
         "its fields are kept as the file holds them"
     );
     assert_eq!(
         grid.tile(&TileId("c".into())).unwrap().kind.title(),
-        "Section"
+        crate::screen::Title::Kind("Entries".into())
     );
+    // A section tile: a note's heading by its path, or this session's heading; its title is
+    // the heading's words, and its settings go back to the file as they came.
+    let kind = |id: &str| grid.tile(&TileId(id.into())).unwrap().kind.clone();
+    let Kind::Section(note) = kind("d") else {
+        panic!("a section tile");
+    };
+    assert_eq!(note.target, Target::Note("World/Gate Mechanics.md".into()));
+    assert_eq!(
+        kind("d").title(),
+        crate::screen::Title::Words("Forced trips".into()),
+        "a section's title is the DM's words"
+    );
+    assert_eq!(
+        kind("d").summary().as_deref(),
+        Some("Gate Mechanics · Forced trips")
+    );
+    assert_eq!(
+        Kind::Section(Section::this_session("NPCs"))
+            .summary()
+            .as_deref(),
+        Some("This session · NPCs")
+    );
+    assert_eq!(
+        serde_json::to_string(&note.fields()).unwrap(),
+        r#"{"kind":"section","note":"World/Gate Mechanics.md","heading":"Forced trips"}"#
+    );
+    assert_eq!(kind("e"), Kind::Section(Section::this_session("NPCs")));
+    assert_eq!(
+        serde_json::to_string(&Section::this_session("NPCs").fields()).unwrap(),
+        r#"{"kind":"section","heading":"NPCs"}"#,
+        "this session's heading has no note"
+    );
+    // A heading that is not words: kept whole, as a kind this Splat cannot show.
+    assert!(matches!(kind("f"), Kind::Unknown(_)));
     assert_eq!(screen.grids()[1].id, GridId("table-2".into()));
     assert!(
         cells(grid).values().all(|count| *count == 1),
@@ -675,7 +715,8 @@ fn the_built_in_screen() {
         [
             ("party", 0, 0),
             ("fights-and-groups", 4, 0),
-            ("fight", 8, 0)
+            ("fight", 8, 0),
+            ("what-happened", 8, 2)
         ],
         "the built-in kinds at their first free places"
     );
@@ -717,7 +758,7 @@ fn settings_come_from_one_place() {
 /// the full width and its own height, in reading order.
 #[test]
 fn tiles_lay_out_on_the_columns_or_stacked() {
-    let screen = two_tiles();
+    let screen = three_tiles();
     let grid = &screen.grids()[0];
     // 12 columns of 50 and 11 gaps of 16.
     let width = 12.0 * 50.0 + 11.0 * 16.0;
@@ -740,14 +781,23 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
     );
     let fight = laid.iter().find(|(id, _)| id.0 == "fight").unwrap().1;
     assert_eq!(fight.x, 4.0 * 66.0);
-    assert_eq!(height, party.height);
+    // The grid is as tall as its tallest tile: the section tile, 5 rows.
+    assert_eq!(height, 5.0 * 72.0 + 4.0 * 16.0);
     let (stacked, height) = lay(tiles(), 400.0, 72.0, 16.0, true);
     assert_eq!(
         stacked[0].1.width, 400.0,
         "stacked tiles take the full width"
     );
     assert_eq!(stacked[1].1.y, party.height + 16.0);
-    assert_eq!(height, party.height + 16.0 + fight.height);
+    let section = laid
+        .iter()
+        .find(|(id, _)| id.0 == "what-happened")
+        .unwrap()
+        .1;
+    assert_eq!(
+        height,
+        party.height + 16.0 + fight.height + 16.0 + section.height
+    );
     // The cells the page draws are not places: a cell under the last row a place may start on
     // is still a cell, and the index of taken cells answers for it.
     let mut deep = Grid::new(GridId("deep".into()), "Deep");
@@ -791,6 +841,20 @@ fn two_tiles() -> Screen {
 ] } ] }"#,
     )
     .expect("the two tiles")
+}
+
+/// The party, the fight beside it and a section tile at the fight's right, 5 rows tall: a
+/// fixed grid, so a new built-in kind does not move these tests' tiles.
+fn three_tiles() -> Screen {
+    read(
+        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" },
+  { "id": "what-happened", "col": 7, "row": 0, "cols": 4, "rows": 5, "kind": "section",
+    "heading": "What happened" }
+] } ] }"#,
+    )
+    .expect("the three tiles")
 }
 
 fn following() -> (tempfile::TempDir, DmScreen) {

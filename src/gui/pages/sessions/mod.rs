@@ -15,6 +15,13 @@ mod recordings;
 mod session;
 mod slash;
 mod templates;
+/// A view of the open session's note, in the GUI: the page, the Notes panel, or a DM screen
+/// tile by its key.
+pub(crate) type NoteView = crate::sessions::NoteView<crate::screen::TileKey>;
+// A DM screen section tile on this session's note is one more view of it (`NoteView::Tile`):
+// its edits and steps go through the note's own, and it draws the note's `/` menu.
+pub(crate) use note::{edited as note_edited, stepped as note_stepped};
+pub(crate) use slash::render as slash_menu;
 #[cfg(test)]
 pub(crate) mod tests;
 

@@ -34,7 +34,17 @@ use std::rc::Rc;
 pub(super) const STACKED: &str = "Make the window wider to arrange tiles.";
 
 /// The kinds `Add tile` offers: only the kinds this Splat has built.
-const ADDABLE: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Encounters, || Kind::Run];
+const ADDABLE: &[fn() -> Kind] = &[
+    || Kind::Party,
+    || Kind::Encounters,
+    || Kind::Run,
+    // On this session's `What happened`, until its settings (which open at once) say otherwise.
+    || {
+        Kind::Section(screen::Section::this_session(
+            crate::sessions::WHAT_HAPPENED,
+        ))
+    },
+];
 
 /// Where the grid lies in the window in the last frame, and its measures: a pointer's cell is
 /// worked out from it.
@@ -265,7 +275,7 @@ pub(super) fn band(
     )
     .match_width();
     for make in ADDABLE {
-        let title = make().title();
+        let title = make().spec().title;
         let grid = grid.clone();
         add_tile = add_tile.item(kit::MenuItem::new(title).on_click(cx.listener(
             move |root, _, window, cx| {
@@ -332,7 +342,7 @@ fn add(
     };
     let id = TileId(crate::hermetic::new_uuid().to_string());
     let tile = Tile::new(id.clone(), held.was().first_free(kind.spec().default), kind);
-    let title = tile.kind.title();
+    let title = tile.kind.title().to_string();
     let written = root.app.screen.commit(held, OnGrid::AddTile(tile));
     if matches!(written, Ok(Committed::Written)) {
         root.pages.screen.arrange.reveal = Some(id.clone());
@@ -439,8 +449,7 @@ pub(super) fn outline(
     let title = shown
         .grid
         .tile(drag.key().tile())
-        .map(|tile| tile.kind.title())
-        .unwrap_or_default();
+        .map(|tile| tile.kind.title());
     let taken = match in_the_way.as_slice() {
         [] => None,
         [one] => Some(format!("Taken by “{}”", one.kind.title())),
@@ -465,7 +474,7 @@ pub(super) fn outline(
                         .items_center()
                         .h(Density::Read.row())
                         .flex_none()
-                        .child(kit::text::one_line(Type::Label, c.text, title)),
+                        .children(title.map(|title| super::tile::title_words(&title, c.text))),
                 )
                 .children(
                     taken.map(|words| kit::text::one_line(Type::Small, c.result.warning, words)),
@@ -604,7 +613,7 @@ pub(super) fn tile_layer(
 ) -> Vec<AnyElement> {
     let c = colors();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
-    let title = tile.kind.title();
+    let title = tile.kind.title().to_string();
     let frame = framed(Rect {
         x: 0.0,
         y: 0.0,
@@ -645,7 +654,7 @@ pub(super) fn tile_actions(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
-    let title = tile.kind.title();
+    let title = tile.kind.title().to_string();
     let mut actions = Vec::new();
     if super::tiles::Draft::of(&tile.kind).is_some() {
         let (key, title) = (key.clone(), title.clone());

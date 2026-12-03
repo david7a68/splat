@@ -5887,8 +5887,10 @@ mod tests {
             &format!("## Loot and rewards\n\n{block_a}\n"),
         );
         assert_eq!(read(), with_a);
-        let shown = page.gv_take_caret_to_show(false);
-        let body = page.gv_note_words(false).unwrap_or_default();
+        let shown = page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page);
+        let body = page
+            .gv_note_words(&crate::sessions::NoteView::<()>::Page)
+            .unwrap_or_default();
         assert!(
             shown.is_some_and(|at| body[..at].ends_with("30 gp")),
             "the note beside the plan is asked to show the block's last line: {shown:?}"
@@ -5943,7 +5945,7 @@ mod tests {
         assert_eq!(read(), with_both.replace(&block_a, ""));
         // A later write of the note (here A's Undo) ends B's waiting jump: its place is gone.
         assert_eq!(
-            page.gv_take_caret_to_show(false),
+            page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page),
             None,
             "a later write of the note ends the jump"
         );
@@ -5966,7 +5968,7 @@ mod tests {
             "the second request changed no words"
         );
         assert_eq!(
-            page.gv_take_caret_to_show(false),
+            page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page),
             None,
             "the DM's request for the keyboard ends the jump"
         );
@@ -5981,12 +5983,13 @@ mod tests {
         };
         pending(&mut page);
         assert_eq!(
-            page.gv_take_caret_to_show(true),
+            page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Panel),
             None,
             "the panel never takes it"
         );
         assert!(
-            page.gv_take_caret_to_show(false).is_some(),
+            page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page)
+                .is_some(),
             "the page's editor does"
         );
         for (end, why) in [
@@ -6003,7 +6006,7 @@ mod tests {
             pending(&mut page);
             end(&mut page);
             assert_eq!(
-                page.gv_take_caret_to_show(false),
+                page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page),
                 None,
                 "{why} ends the jump"
             );

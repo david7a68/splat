@@ -52,9 +52,23 @@ pub struct Headings {
     len: usize,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a note's headings were read on this thread (`headings`): a test reads it,
+/// and a frame where nothing changed reads none.
+#[cfg(any(test, feature = "test-support"))]
+pub fn headings_read() -> usize {
+    READS.with(std::cell::Cell::get)
+}
+
 /// The headings of `body` (`Heading`). The one reading of a note's headings: every section,
 /// plan line, insert and summary finds its heading here.
 pub fn headings(body: &str) -> Headings {
+    #[cfg(any(test, feature = "test-support"))]
+    READS.with(|reads| reads.set(reads.get() + 1));
     use pulldown_cmark::{Event, Parser, Tag};
     let mut list = Vec::new();
     let mut code = Vec::new();

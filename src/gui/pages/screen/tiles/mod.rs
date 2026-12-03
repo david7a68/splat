@@ -10,6 +10,12 @@ use gpui::{Context, Window};
 mod encounters;
 mod party;
 mod run;
+mod section;
+
+#[cfg(test)]
+pub(super) use section::editor_of;
+pub(crate) use section::{Offered, session_editor};
+pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]
 pub(crate) use encounters::{NAME_LEAST, NOTHING_LEFT};
@@ -24,17 +30,21 @@ pub(super) const NEEDS_NEWER: &str = "This tile needs a newer Splat.";
 pub(crate) struct Kept {
     pub(crate) party: party::Kept,
     pub(crate) encounters: encounters::Kept,
+    pub(crate) section: section::Kept,
 }
 
 /// A kind's settings in progress, kept by the page while its settings dialog is open
 /// (`super::settings`): one variant for each kind that has settings, holding its own module's
 /// draft type. A kind with no variant has no settings, and its tile has no `Settings`.
-pub(crate) enum Draft {}
+pub(crate) enum Draft {
+    Section(section::Settings),
+}
 
 impl Draft {
     /// A draft of `kind`'s settings as they are now, or `None` for a kind with none.
     pub(super) fn of(kind: &Kind) -> Option<Self> {
         match kind {
+            Kind::Section(section) => Some(Self::Section(section::Settings::of(section))),
             Kind::Party | Kind::Encounters | Kind::Run | Kind::Unknown(_) => None,
         }
     }
@@ -42,7 +52,9 @@ impl Draft {
     /// The kind with the draft's settings, to write (`Arrange::Settings`), or why `Save` waits
     /// (a heading not chosen yet).
     pub(super) fn kind(&self) -> Result<Kind, &'static str> {
-        match *self {}
+        match self {
+            Self::Section(settings) => settings.kind(),
+        }
     }
 }
 
@@ -52,14 +64,17 @@ impl Draft {
 pub(super) fn settings_form(
     root: &mut SplatRoot,
     _window: &mut Window,
-    _cx: &mut Context<SplatRoot>,
+    cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    let draft = super::settings::draft(root)?;
-    match *draft {}
+    let form = match super::settings::draft(root)? {
+        Draft::Section(_) => section::settings_form,
+    };
+    form(root, cx)
 }
 
 /// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
-/// of the owner's store, or its typed answer).
+/// of the owner's store, or its typed answer). A section tile has none: its stops are its body,
+/// and its note's draft answers in the note.
 pub(super) fn footer<'f>(
     root: &SplatRoot,
     _key: &crate::screen::TileKey,
@@ -69,7 +84,7 @@ pub(super) fn footer<'f>(
 ) {
     match &tile.kind {
         Kind::Encounters => encounters::footer(root, frame, lines),
-        Kind::Party | Kind::Run | Kind::Unknown(_) => {}
+        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
     }
 }
 
@@ -83,7 +98,7 @@ pub(super) fn press(
 ) {
     match &tile.kind {
         Kind::Encounters => encounters::press(root, key, press),
-        Kind::Party | Kind::Run | Kind::Unknown(_) => {}
+        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
     }
 }
 
@@ -99,7 +114,11 @@ pub(super) fn view(
         Kind::Party => party::view(root, room, window, cx),
         Kind::Encounters => encounters::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
-        Kind::Unknown(_) => View::body(Body::Missing(NEEDS_NEWER.into())),
+        Kind::Section(section) => section::view(root, tile, section, room, window, cx),
+        Kind::Unknown(_) => View::body(Body::Missing {
+            words: NEEDS_NEWER.into(),
+            next: None,
+        }),
     }
 }
 
@@ -108,13 +127,16 @@ pub(super) fn view(
 /// contract's (`tile::step_rows`). True when the kind took it.
 pub(super) fn key(
     root: &mut SplatRoot,
+    held: &crate::screen::TileKey,
     tile: &Tile,
     key: &str,
     own: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match &tile.kind {
         Kind::Party | Kind::Encounters | Kind::Unknown(_) => false,
         Kind::Run => run::key(root, key, own, cx),
+        Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
     }
 }
