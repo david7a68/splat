@@ -75,7 +75,7 @@ struct RawGrid {
 
 /// The kinds the built-in DM screen holds, in reading order: each takes the first free place of
 /// its default span. A built kind joins it with one line here.
-const BUILT_IN: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Run];
+const BUILT_IN: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Encounters, || Kind::Run];
 
 /// The DM screen of a campaign that has no `DM screen.json`: one grid, `Table`, with the
 /// built-in tiles ([`BUILT_IN`]). It is first written by the DM's first arrange act.

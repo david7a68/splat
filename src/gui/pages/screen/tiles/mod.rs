@@ -7,9 +7,12 @@ use crate::gui::SplatRoot;
 use crate::screen::{Kind, Tile};
 use gpui::{Context, Window};
 
+mod encounters;
 mod party;
 mod run;
 
+#[cfg(test)]
+pub(crate) use encounters::NOTHING_LEFT;
 #[cfg(test)]
 pub(crate) use party::PARTY_WORK;
 
@@ -20,6 +23,7 @@ pub(super) const NEEDS_NEWER: &str = "This tile needs a newer Splat.";
 #[derive(Default)]
 pub(crate) struct Kept {
     pub(crate) party: party::Kept,
+    pub(crate) encounters: encounters::Kept,
 }
 
 /// A kind's settings in progress, kept by the page while its settings dialog is open
@@ -31,7 +35,7 @@ impl Draft {
     /// A draft of `kind`'s settings as they are now, or `None` for a kind with none.
     pub(super) fn of(kind: &Kind) -> Option<Self> {
         match kind {
-            Kind::Party | Kind::Run | Kind::Unknown(_) => None,
+            Kind::Party | Kind::Encounters | Kind::Run | Kind::Unknown(_) => None,
         }
     }
 
@@ -55,28 +59,30 @@ pub(super) fn settings_form(
 }
 
 /// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
-/// of the owner's store, or its typed answer). The kinds built so far have none.
+/// of the owner's store, or its typed answer).
 pub(super) fn footer<'f>(
-    _root: &SplatRoot,
+    root: &SplatRoot,
     _key: &crate::screen::TileKey,
     tile: &Tile,
-    _frame: &'f crate::design::outcome::PaneFrame,
-    _lines: &mut super::tile::TileMessages<'f>,
+    frame: &'f crate::design::outcome::PaneFrame,
+    lines: &mut super::tile::TileMessages<'f>,
 ) {
     match &tile.kind {
+        Kind::Encounters => encounters::footer(root, frame, lines),
         Kind::Party | Kind::Run | Kind::Unknown(_) => {}
     }
 }
 
 /// A press of a footer line the kind's owner issued: back to that owner, by its ticket.
 pub(super) fn press(
-    _root: &mut SplatRoot,
+    root: &mut SplatRoot,
     _key: &crate::screen::TileKey,
     tile: &Tile,
-    _press: crate::design::outcome::Press<super::tile::TileAct>,
+    press: crate::design::outcome::Press<super::tile::TileAct>,
     _cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
+        Kind::Encounters => encounters::press(root, press),
         Kind::Party | Kind::Run | Kind::Unknown(_) => {}
     }
 }
@@ -91,6 +97,7 @@ pub(super) fn view(
 ) -> View {
     match &tile.kind {
         Kind::Party => party::view(root, room, window, cx),
+        Kind::Encounters => encounters::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
         Kind::Unknown(_) => View::body(Body::Missing(NEEDS_NEWER.into())),
     }
@@ -107,7 +114,7 @@ pub(super) fn key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match &tile.kind {
-        Kind::Party | Kind::Unknown(_) => false,
+        Kind::Party | Kind::Encounters | Kind::Unknown(_) => false,
         Kind::Run => run::key(root, key, own, cx),
     }
 }

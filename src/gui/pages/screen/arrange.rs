@@ -34,7 +34,7 @@ use std::rc::Rc;
 pub(super) const STACKED: &str = "Make the window wider to arrange tiles.";
 
 /// The kinds `Add tile` offers: only the kinds this Splat has built.
-const ADDABLE: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Run];
+const ADDABLE: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Encounters, || Kind::Run];
 
 /// Where the grid lies in the window in the last frame, and its measures: a pointer's cell is
 /// worked out from it.

@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 pub enum Kind {
     /// The party, one item for each player.
     Party,
+    /// The fights and groups of the plan that are still to come.
+    Encounters,
     /// The open fight: its round, whose turn it is and its sides.
     Run,
     /// A kind this Splat does not know or has not built yet.
@@ -57,6 +59,11 @@ impl Kind {
                 least: span(2, 2),
                 default: span(4, 3),
             },
+            Self::Encounters => Spec {
+                title: "Fights and groups",
+                least: span(3, 2),
+                default: span(4, 4),
+            },
             Self::Run => Spec {
                 title: "Fight",
                 least: span(2, 1),
@@ -90,7 +97,7 @@ impl Kind {
     /// (`Party`): its stand-in is its title line only. It never repeats the title.
     pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party | Self::Run => None,
+            Self::Party | Self::Encounters | Self::Run => None,
             Self::Unknown(_) => Some("Needs a newer Splat".to_owned()),
         }
     }
@@ -102,6 +109,7 @@ impl Kind {
     pub fn read(mut tile: Map<String, Value>) -> (Self, Map<String, Value>) {
         let known = match tile.get("kind").and_then(Value::as_str) {
             Some("party") => Self::Party,
+            Some("encounters") => Self::Encounters,
             Some("run") => Self::Run,
             _ => return (Self::Unknown(Unknown { raw: tile }), Map::new()),
         };
@@ -117,6 +125,7 @@ impl Kind {
         let word = |word: &str| Map::from_iter([("kind".to_owned(), Value::from(word))]);
         match self {
             Self::Party => word("party"),
+            Self::Encounters => word("encounters"),
             Self::Run => word("run"),
             Self::Unknown(unknown) => unknown.raw.clone(),
         }
