@@ -306,9 +306,12 @@ pub(crate) fn render_view(
                 ),
             )
         });
-    // Empty, with its placeholder, so it does not read as a filter of the trackers.
+    // Empty, with its placeholder, so it does not read as a filter of the trackers. Ctrl+K gives
+    // it the keyboard as it gives Lookup's own field (`Lookup::focus_in_tile`).
+    let focus = root.app.lookup.take_focus_search();
     let search = kit::TextField::new("trackers-search", "")
         .search()
+        .focus_selected(focus != crate::lookup::SearchFocus::Keep)
         .placeholder("Search entries and notes…")
         .name(crate::lookup::SEARCH_NAME)
         .on_change(cx.listener(|root, words: &str, _, cx| {

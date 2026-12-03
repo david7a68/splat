@@ -223,10 +223,17 @@ impl SplatRoot {
                 return;
             }
             // Every interceptor runs, even after one stopped the key: the note's `/` menu takes
-            // its Escape itself (it runs after this one), so the root leaves it alone then.
+            // its Escape itself (it runs after this one), so the root leaves it alone then. A DM
+            // screen tile that holds the keyboard takes it next (its open search closes).
             let took = root
                 .update(cx, |root, cx| {
-                    !pages::sessions::takes_escape(root, window, cx) && root.take_escape(window, cx)
+                    if pages::sessions::takes_escape(root, window, cx) {
+                        return false;
+                    }
+                    let took = pages::screen::take_escape(root, window, cx)
+                        || root.take_escape(window, cx);
+                    cx.notify();
+                    took
                 })
                 .unwrap_or(false);
             if took {
@@ -474,21 +481,25 @@ impl SplatRoot {
     }
 
     /// Ctrl+K and the rail's `Lookup`: while the grid shown has the Lookup tile, the tile takes
-    /// the keyboard with its search selected; else the side panel opens or closes.
+    /// the keyboard with its search selected (in Play; in Arrange nothing happens); else the
+    /// side panel opens or closes.
     pub(crate) fn lookup_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.place_lookup(window);
         match self.app.lookup.place() {
             crate::lookup::Place::Tile => pages::screen::lookup_take_keyboard(self, window, cx),
             crate::lookup::Place::Panel | crate::lookup::Place::Closed => self.app.toggle_lookup(),
+            crate::lookup::Place::Arranged => {}
         }
         cx.notify();
     }
 
-    /// Where Lookup is drawn this frame: in the Lookup tile of the grid drawn, else as the side
-    /// panel while it is open. Once a frame, after the frame's logic and before the shell is
-    /// measured, so the draw and the keys that follow it read one decision.
-    fn place_lookup(&mut self) {
-        let in_tile = pages::screen::lookup_tile(self);
-        self.app.lookup.set_in_tile(in_tile);
+    /// Where Lookup is drawn now: in the Lookup tile of the grid drawn, else as the side panel
+    /// while it is open. Once a frame, after the frame's logic and before the shell is measured,
+    /// and again at each key that opens Lookup, so the draw and the keys read one decision
+    /// (`pages::screen::lookup_host`) at the moment they act.
+    fn place_lookup(&mut self, window: &Window) {
+        let host = pages::screen::lookup_host(self, window);
+        self.app.lookup.set_host(host);
     }
 
     fn toggle_notes(&mut self, _: &ToggleNotes, _: &mut Window, cx: &mut Context<Self>) {
@@ -499,12 +510,15 @@ impl SplatRoot {
         cx.notify();
     }
 
-    fn toggle_trackers(&mut self, _: &ToggleTrackers, _: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_trackers(&mut self, _: &ToggleTrackers, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_open(cx) {
             return;
         }
+        self.place_lookup(window);
         // In its tile Lookup is always shown, so the Notes panel need not give way.
-        if self.app.lookup.place() != crate::lookup::Place::Tile {
+        if self.app.lookup.place() == crate::lookup::Place::Closed
+            || self.app.lookup.place() == crate::lookup::Place::Panel
+        {
             self.app.notes_give_way();
         }
         self.app.lookup.toggle_trackers();
@@ -816,7 +830,7 @@ impl Render for SplatRoot {
         kit::dialog::begin_frame(cx);
         kit::menu::begin_frame(window, cx);
         self.frame_logic(window, cx);
-        self.place_lookup();
+        self.place_lookup(window);
         self.app.begin_draw();
         // After the frame logic, which can open or close a panel or change page.
         self.measure_shell(window, cx);

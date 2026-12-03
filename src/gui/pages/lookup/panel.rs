@@ -89,7 +89,8 @@ pub(crate) fn view(
         .search()
         .placeholder(search_hint(f32::from(width)))
         .name(crate::lookup::SEARCH_NAME)
-        .focus_selected(focus)
+        .focus_selected(focus == crate::lookup::SearchFocus::Selected)
+        .focus(focus == crate::lookup::SearchFocus::End)
         .on_change(cx.listener(|root, words: &str, _, cx| {
             root.app.lookup.set_query(words);
             cx.notify();

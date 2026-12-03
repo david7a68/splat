@@ -214,6 +214,9 @@ pub struct ContentIndex {
     package_owners: HashMap<Uuid, Uuid>,
     by_id: HashMap<Uuid, usize>,
     by_key: HashMap<String, usize>,
+    /// Keys that more than one entry has (a sync conflict's copy, a mistyped key): `by_key`
+    /// holds only the last of them, so a key here names no entry for sure.
+    shared_keys: HashSet<String>,
     spells: Vec<usize>,
     creatures: Vec<usize>,
     /// Lower-case file stems and paths in the campaign, as Obsidian finds a link's target.
@@ -703,6 +706,11 @@ impl ContentIndex {
         for (position, item) in items.iter().enumerate() {
             index.by_id.insert(item.entry.id, position);
             if let Some(key) = &item.entry.key {
+                if let Some(&before) = index.by_key.get(key)
+                    && items[before].entry.id != item.entry.id
+                {
+                    index.shared_keys.insert(key.clone());
+                }
                 index.by_key.insert(key.clone(), position);
             }
             if item.entry.kind == "spell" {
@@ -1184,6 +1192,11 @@ impl ContentIndex {
             })
             .collect();
         (in_loop, warnings)
+    }
+
+    /// Whether more than one entry has `key`, so that the key names none of them for sure.
+    pub fn key_is_shared(&self, key: &str) -> bool {
+        self.shared_keys.contains(key)
     }
 
     pub fn position_of(&self, reference: &Reference) -> Option<usize> {
@@ -1842,6 +1855,34 @@ pub enum Place {
     Panel,
     /// The DM screen's Lookup tile on the grid shown. The side panel does not open there.
     Tile,
+    /// The grid shown has the Lookup tile, in Arrange mode: the tile is a stand-in, so Lookup
+    /// is drawn nowhere, and Ctrl+K and Ctrl+T do nothing. The side panel does not open there.
+    Arranged,
+}
+
+/// How Lookup's search field takes the keyboard at its next draw ([`Lookup::take_focus_search`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchFocus {
+    /// It does not take it.
+    #[default]
+    Keep,
+    /// With its words selected, so typing replaces them (Ctrl+K).
+    Selected,
+    /// With the caret after its words, so typing goes on (words typed above Trackers).
+    End,
+}
+
+/// What the page leaves Lookup this frame: the one answer of `pages::screen::lookup_host`,
+/// which the shell gives Lookup once a frame (`SplatRoot::place_lookup`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Host {
+    /// No Lookup tile on the page: the side panel, open or closed.
+    #[default]
+    Free,
+    /// The Lookup tile of the grid shown, in Play.
+    Tile,
+    /// The Lookup tile of the grid shown, in Arrange.
+    Arranged,
 }
 
 #[derive(Default)]
@@ -1850,9 +1891,8 @@ pub struct Lookup {
     /// tile ([`Place::Tile`]) it stays as the DM left it, so a page without the tile shows the
     /// panel as before. Read where Lookup is drawn from [`Lookup::place`], never from this.
     pub open: bool,
-    /// The DM screen's shown grid has the Lookup tile, and Lookup is drawn there. The shell sets
-    /// it once a frame (`SplatRoot::place_lookup`).
-    in_tile: bool,
+    /// What the page leaves Lookup. The shell sets it once a frame (`SplatRoot::place_lookup`).
+    host: Host,
     pub run_open: bool,
     query: String,
     index: Option<Arc<ContentIndex>>,
@@ -1874,7 +1914,7 @@ pub struct Lookup {
     /// What is on screen is the best match of the words being typed (`show_typed`).
     typed_shown: bool,
     waiting_for: Option<Uuid>,
-    focus_search: bool,
+    focus_search: SearchFocus,
     results_open: bool,
     /// `Show all` lists every match in place. New words return to five.
     show_all: bool,
@@ -2062,12 +2102,19 @@ impl Lookup {
         self.drawn() && self.written_stale
     }
 
+    /// The found notes, read again: a note being read stays open by where it lives, never by
+    /// its place in the list (a change of where Lookup is drawn reads them again).
     pub fn set_written(&mut self, written: Vec<Written>) {
+        let reading = self
+            .reading_written
+            .and_then(|at| self.written.get(at))
+            .map(|note| note.place.clone());
         self.written_search = written.iter().map(WrittenSearch::new).collect();
         self.written = written;
         self.written_stale = false;
         self.matches = None;
-        self.reading_written = None;
+        self.reading_written =
+            reading.and_then(|place| self.written.iter().position(|note| note.place == place));
     }
 
     /// An entry named in a note's link, if there is one by that name.
@@ -2107,38 +2154,42 @@ impl Lookup {
     /// Where Lookup is drawn now: the one answer that the shell's side panel, the DM screen's
     /// tile and every key that opens Lookup take.
     pub fn place(&self) -> Place {
-        match (self.in_tile, self.open) {
-            (true, _) => Place::Tile,
-            (false, true) => Place::Panel,
-            (false, false) => Place::Closed,
+        match (self.host, self.open) {
+            (Host::Tile, _) => Place::Tile,
+            (Host::Arranged, _) => Place::Arranged,
+            (Host::Free, true) => Place::Panel,
+            (Host::Free, false) => Place::Closed,
         }
     }
 
     /// Whether Lookup is drawn now, in its tile or as the side panel.
     pub fn drawn(&self) -> bool {
-        self.place() != Place::Closed
+        matches!(self.place(), Place::Panel | Place::Tile)
     }
 
-    /// Draw Lookup in a tile (`true`) or as the side panel. A tile that comes into view reads
-    /// the found notes again, as the panel does when it opens.
-    pub fn set_in_tile(&mut self, in_tile: bool) {
-        if in_tile && !self.in_tile && !self.open {
+    /// What the page leaves Lookup now. A tile that comes into view reads the found notes again,
+    /// as the panel does when it opens.
+    pub fn set_host(&mut self, host: Host) {
+        if host != Host::Free && self.host == Host::Free && !self.open {
             self.written_stale = true;
         }
-        self.in_tile = in_tile;
+        self.host = host;
     }
 
-    /// Show Lookup: in its tile, which is always shown, or by opening the side panel.
+    /// Show Lookup: in its tile, which is always shown (also after Arrange), or by opening the
+    /// side panel.
     fn show(&mut self) {
-        if self.place() != Place::Tile {
-            self.open = true;
+        match self.host {
+            Host::Free => self.open = true,
+            Host::Tile | Host::Arranged => {}
         }
     }
 
     /// Ctrl+K while Lookup is in its tile: the tile takes the keyboard, with the search
     /// selected unless Trackers is the view (its keys are its own). Nothing opens or closes.
     pub fn focus_in_tile(&mut self) {
-        self.focus_search = !self.trackers_shown;
+        // The field is drawn above Trackers too: Ctrl+K always reaches a search field.
+        self.focus_search = SearchFocus::Selected;
         self.trackers_closes = false;
         self.results_open = self.current.is_none() || !self.query.is_empty();
     }
@@ -2147,7 +2198,11 @@ impl Lookup {
         self.written_stale = true;
         self.open = !self.open;
         // Lookup opens on what it showed last, also on Trackers, whose keys are its own.
-        self.focus_search = self.open && !self.trackers_shown;
+        self.focus_search = if self.open && !self.trackers_shown {
+            SearchFocus::Selected
+        } else {
+            SearchFocus::Keep
+        };
         self.trackers_closes = false;
         self.results_open = self.current.is_none() || !self.query.is_empty();
     }
@@ -2155,6 +2210,9 @@ impl Lookup {
     /// Ctrl+T: show Trackers, and again go back to what Lookup showed. When Lookup was closed,
     /// the second press closes it.
     pub fn toggle_trackers(&mut self) {
+        if self.place() == Place::Arranged {
+            return;
+        }
         if self.place() == Place::Tile {
             // The tile is always shown: Ctrl+T shows Trackers in it and goes back.
             if self.trackers_shown {
@@ -2222,6 +2280,9 @@ impl Lookup {
         typed.clone_into(&mut self.query);
         self.leave_trackers();
         self.results_open = true;
+        // Lookup's own field takes the place of Trackers' as the DM types: it takes the keyboard
+        // with the caret after the words, so the next key goes on in it.
+        self.focus_search = SearchFocus::End;
     }
 
     /// Trackers just came into view: it shows from its top, once.
@@ -2294,7 +2355,7 @@ impl Lookup {
         self.show();
         self.leave_trackers();
         self.query = words.to_owned();
-        self.focus_search = true;
+        self.focus_search = SearchFocus::Selected;
         self.results_open = true;
     }
 
@@ -2711,6 +2772,14 @@ mod tests {
             lookup.on_screen(),
             OnScreen::Written(1),
             "the same note, by identity"
+        );
+        // Lookup moves between its tile and the side panel and reads the notes again: the note
+        // on screen stays on screen, by where it lives (C4 of the step-3 review).
+        lookup.set_written(notes());
+        assert_eq!(
+            lookup.on_screen(),
+            OnScreen::Written(0),
+            "the note read stays open when the notes are read again"
         );
 
         // Row 17 of the session-cycle design: the held NPC's card is a place on the trail too.
