@@ -342,6 +342,10 @@ fn tabs_line(
             *revealed = Stamped::new(pins.clone(), Some(wanted));
         }
     }
+    // A tab that the strip's last layout cut at an end is not drawn, so no part of a name shows
+    // beside an arrow.
+    let count = pins.len();
+    let whole = whole_tabs(&handle, count);
     let mut tabs = div()
         .id(id(&room.key, "tabs"))
         .flex()
@@ -386,7 +390,8 @@ fn tabs_line(
             .aria_label(name.clone())
             .aria_selected(chosen)
             .child(words)
-            .with_tooltip(name.clone());
+            .with_tooltip(name.clone())
+            .when(!whole[at], |tab| tab.invisible());
         if chosen {
             let entry = pin.entry.clone();
             let tile_id = room.key.clone();
@@ -430,18 +435,17 @@ fn tabs_line(
     }
     let offset = handle.offset().x;
     let most = handle.max_offset().x;
-    let step = |by: f32| {
+    // An arrow brings the next tab cut at its end whole into view.
+    let step = |after: bool| {
         let handle = handle.clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
-            let at = handle.offset();
-            let most = handle.max_offset().x;
-            let x = (at.x + px(by)).clamp(-most, px(0.0));
-            handle.set_offset(gpui::point(x, at.y));
+            if let Some(at) = cut_tab(&handle, count, after) {
+                handle.scroll_to_item(at);
+            }
             cx.stop_propagation();
             window.refresh();
         }
     };
-    let width = f32::from(room.width) / 2.0;
     // The arrows and the reveal above follow the strip's last layout. When this frame's layout
     // changes them, one more frame draws again (a frame where nothing changed asks for none).
     let edges = more_tabs(offset, most);
@@ -450,7 +454,10 @@ fn tabs_line(
         move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut gpui::App| {
             let (offset, most) = (handle.offset().x, handle.max_offset().x);
             let width = f32::from(handle.bounds().size.width) as i32;
-            if more_tabs(offset, most) != edges || width != strip {
+            if more_tabs(offset, most) != edges
+                || width != strip
+                || whole_tabs(&handle, count) != whole
+            {
                 window.request_animation_frame();
             }
         }
@@ -469,7 +476,7 @@ fn tabs_line(
                     icons::PREVIOUS,
                     "More tabs before",
                 )
-                .on_click(step(width)),
+                .on_click(step(false)),
             )
         })
         // The line's own place, which does not scroll (a test reads the tabs against it).
@@ -487,7 +494,7 @@ fn tabs_line(
         // fit again (which would hide it, and so on).
         .child(if edges.1 {
             kit::IconButton::new(id(&room.key, "tabs-right"), icons::NEXT, "More tabs after")
-                .on_click(step(-width))
+                .on_click(step(true))
                 .into_any_element()
         } else {
             div()
@@ -497,6 +504,33 @@ fn tabs_line(
         })
         .child(gpui::canvas(|_, _, _| (), check).absolute().size_0())
         .into_any_element()
+}
+
+/// For each of `count` tabs, whether the strip's last layout shows it whole (true before the
+/// first layout). With half a pixel to spare.
+fn whole_tabs(handle: &ScrollHandle, count: usize) -> Vec<bool> {
+    let (view, offset) = (handle.bounds(), handle.offset().x);
+    (0..count)
+        .map(|at| {
+            handle.bounds_for_item(at).is_none_or(|tab| {
+                tab.left() + offset >= view.left() - px(0.5)
+                    && tab.right() + offset <= view.right() + px(0.5)
+            })
+        })
+        .collect()
+}
+
+/// The tab nearest the strip's end (`after`) or its start that the strip's last layout cuts or
+/// hides past that end.
+fn cut_tab(handle: &ScrollHandle, count: usize, after: bool) -> Option<usize> {
+    let (view, offset) = (handle.bounds(), handle.offset().x);
+    let mut tabs = (0..count).filter_map(|at| handle.bounds_for_item(at).map(|tab| (at, tab)));
+    let found = if after {
+        tabs.find(|(_, tab)| tab.right() + offset > view.right() + px(0.5))
+    } else {
+        tabs.rfind(|(_, tab)| tab.left() + offset < view.left() - px(0.5))
+    };
+    found.map(|(at, _)| at)
 }
 
 /// Whether the strip at `offset` (0 or less) of `most` has more tabs before and after it. In

@@ -1158,7 +1158,8 @@ fn entry_tile_links_open_in_lookup() {
 
 /// Tabs that do not fit at a narrow span scroll sideways: `›` while there is more after, `‹`
 /// while there is more before, and the shown tab is scrolled whole into view each time it
-/// changes, at both ends.
+/// changes, at both ends. A tab that the strip cuts at an end is not drawn, so no part of a name
+/// shows beside an arrow.
 #[test]
 fn entry_tile_tabs_scroll_sideways() {
     let mut shell = world_at("screen-entries-narrow", SIZES[0]);
@@ -1182,6 +1183,24 @@ fn entry_tile_tabs_scroll_sideways() {
         let tab = shell.bounds(&format!("tab {name}")).expect("the tab");
         tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5)
     };
+    // Each tab name that is drawn is on a tab that the strip shows whole.
+    let none_cut = |shell: &mut Shell, when: &str| {
+        let strip = shell.bounds("tabs pins").expect("the tabs' line");
+        let drawn: Vec<String> = shell
+            .texts()
+            .into_iter()
+            .filter(|(words, _)| names.contains(words))
+            .map(|(words, _)| words)
+            .collect();
+        assert!(!drawn.is_empty(), "a tab is drawn {when}");
+        for name in drawn {
+            let tab = shell.bounds(&format!("tab {name}")).expect("the tab");
+            assert!(
+                tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5),
+                "no part of {name:?} shows {when}: {tab:?} {strip:?}"
+            );
+        }
+    };
     assert!(
         shell.bounds("More tabs after").is_some(),
         "› while more is after"
@@ -1191,6 +1210,7 @@ fn entry_tile_tabs_scroll_sideways() {
         "no ‹ at the start"
     );
     assert!(whole(&mut shell, &names[0]), "the first tab is whole");
+    none_cut(&mut shell, "at the start");
     shell.capture("screen-entries-narrow__01-start__960x1080");
     shell.press("alt-1");
     shell.press("ctrl-shift-tab");
@@ -1208,9 +1228,11 @@ fn entry_tile_tabs_scroll_sideways() {
         "‹ while more is before"
     );
     assert!(shell.bounds("More tabs after").is_none(), "no › at the end");
+    none_cut(&mut shell, "at the end");
     shell.capture("screen-entries-narrow__02-end__960x1080");
     shell.click("More tabs before");
     assert!(shell.bounds("More tabs after").is_some(), "‹ scrolled back");
+    none_cut(&mut shell, "after ‹");
     shell.press("ctrl-tab");
     assert_eq!(
         tab_shown(&mut shell).as_deref(),

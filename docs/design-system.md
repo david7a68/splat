@@ -3883,7 +3883,9 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - The tabs are one line of `Small` names under the title line. Each is as wide as its name, up to 160 px
   and never wider than the line leaves between both arrows and the shown tab's `×`, then `…`; the shown tab has the `Segmented` underline and a `×` named `Close <name>`. Tabs that do not fit
   scroll sideways in their line, with the wheel and with 24 px `‹` `›` buttons at its ends that show only
-  while there is more that way. The shown tab is always scrolled whole into view.
+  while there is more that way. A press on an arrow brings the next tab that way whole into view. A tab
+  that the line cuts at an end is not drawn, so no part of a name shows beside an arrow. The shown tab is
+  always scrolled whole into view.
 - `+` at the title line's end (Alt+N) opens a search field in the tabs' place, with the results under it as
   a list over the body. It reads Lookup's index and has its own words. Enter, or a press on a result, pins
   it as the last tab and shows it, written at once with the result line `Pinned “Goblin”.` and `Undo` in
