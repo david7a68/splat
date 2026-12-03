@@ -1085,6 +1085,7 @@ still loading counts as complete: when the image comes, the heading moves down b
 | `.written()` | Keep source line breaks and blank lines for the note editor |
 | `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
 | `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window). It works alone; a hole wholly above the start draws nothing |
+| `.end(at)` | Draws only the blocks whose source starts before byte `at` (a section tile's window); an end at the source's end draws to the end. A hole wholly below the end draws nothing |
 | `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point and the drawn rows (`DrawnRow`) can be asked outside a mouse event (the note editor's Up and Down) |
 | `.selection(Some(range))` | Shows the source range selected on the drawn rows, in `selection` behind the words: each drawn character whose source is in it (hidden markup has none, so an end inside it starts or stops the tint at the next drawn character); a one-space cell at the end of a drawn line whose line break is in it, and on a blank line, as the text area shows a selected line break; a list item's mark when it holds the line's start; a figure, a managed block, a rule and a table row whole when it holds any of their bytes (a table by whole rows, not cells). A quote's bar is never tinted. The hole shows its own selection. Only the rows built for the view are tinted (`source::tint`): a frame with no range does nothing more, one with a range costs the rows built. A limit: a table is one row of the document and is built whole, so a paint whose range touches a table of 2,000 rows visits 2,000 of them |
 
@@ -3796,12 +3797,13 @@ Each kind has a least span, below which a resize stops, and a default span for a
 
 - It shows the words under one heading: **this session's** heading (by its words, in the note of the session
   being played, so the tile follows to the next session) or **a note's** heading (one note of the campaign,
-  by its path). Its settings are the choice of the two, the note, and the heading, chosen from the note's
-  headings or typed.
+  by its path). Its settings are the choice of the two (`This session`, `A note`), the note's path (its help
+  names the note it finds), and the heading, chosen from the note's headings in a drop-down or typed.
+  `Save` waits for a heading, and for a path when `A note` is chosen.
 - Its title is the heading's words. A fixed note's name follows in muted `Small` while the line holds it.
 - The body is the note editor as a window on the whole note, by the Notes panel's rules ([Notes
   panel](#notes-panel)), with an end as well as a start. One function (`sessions::section`) gives the
-  section. The heading's own line is not in the window.
+  section. The heading's own line is not in the window, nor are the blank lines under it.
   - No key takes the caret out of the window: Up on its first row and Down on its last row stay, and
     Ctrl+Home, Ctrl+End and Ctrl+A act on the window.
   - The window is read again from the words at each change. When the DM types a heading of the section's
@@ -3811,7 +3813,14 @@ Each kind has a least span, below which a resize stops, and a default span for a
     typing history: Ctrl+Z in the tile takes back the note's last text step, wherever it is, and a tile
     whose window does not hold that step shows no change. Ctrl+S saves the note.
 - With no such heading, the tile says `No “NPCs” heading in this session’s note` (or the note's name), with
-  `Add the heading`, which appends it to the note as a text step. An old session's words are never shown.
+  `Add the heading`, which appends it to the note as a text step. A heading with no line under it before
+  the next heading says `Nothing under “NPCs” yet.`, with `Write here`, which puts a line break under it as a
+  text step. Enter on the tile acts as the link. An old session's words are never shown.
+- A note Splat does not write (a plain note, a package's entry) is read in the tile: the words under the
+  heading by the Reader, with no caret. Splat writes only the DM's own world notes.
+- A wrong path, unsaved words on Sessions that keep the played note from opening, and a change on disk under
+  unsaved words stop only the tile, each with its words; the last names where the choice is (`Choose on
+  Sessions`, `Choose in Lookup`).
 - While the shown grid has a section tile on this session's note, Ctrl+J gives the keyboard to the first of
   them in reading order, with the caret where it was (at the window's end the first time), and the Notes
   panel does not open on that grid. On a grid without one, Notes is the side panel, as on every page.
