@@ -695,11 +695,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             arranging(&mut shell) && shell.bounds("drag outline").is_none(),
             "Escape drops the resize, and Arrange stays"
         );
-        assert_eq!(
-            place_of(&mut shell, "fight"),
-            Some(from),
-            "with no write"
-        );
+        assert_eq!(place_of(&mut shell, "fight"), Some(from), "with no write");
         // Over free cells, a release moves it.
         shell.mouse(Down, fight.center(), none);
         shell.mouse(Move, free, none);
