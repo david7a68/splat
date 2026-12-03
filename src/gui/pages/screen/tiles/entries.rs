@@ -27,6 +27,7 @@ use crate::gui::pages::settings::act;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
+use crate::screen::resolved::Resolved;
 use crate::screen::{Committed, Found, Kind, OnTile, Pin, PinRef, Pins, Reason, TileKey};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -116,7 +117,7 @@ impl Search {
             if !words.is_empty() {
                 for at in index.search(&words) {
                     let entry = index.entry_of(at);
-                    if seen.insert(entry) {
+                    if seen.insert(index.items[entry].entry.id) {
                         rows.push(entry);
                     }
                     if rows.len() == RESULTS {
@@ -215,8 +216,10 @@ pub(super) fn view(
     let shown = pins.shown(place.kept(root).as_ref());
     // `Edit in Lookup` names the entry by its id: the index can change before the press.
     let shown_entry = shown.and_then(|at| pins.get(at)).and_then(|pin| {
-        let index = index.as_deref()?;
-        Some(index.items[pin.entry.at(index)?].entry.id)
+        pin.entry
+            .resolve(index.as_deref()?)
+            .one()
+            .map(|one| one.id())
     });
     let mut actions = Vec::new();
     if let Some(entry) = shown_entry {
@@ -283,18 +286,19 @@ pub(super) fn view(
             .into_any_element()
     };
     let reader: AnyElement = match (shown.and_then(|at| pins.get(at)), index.as_ref()) {
-        (Some(pin), Some(index)) => match pin.entry.find(index) {
-            Found::At(at) => reader(index, at, &room.key, &scroll, cx),
-            Found::Shared => missing(
+        (Some(pin), Some(index)) => match pin.entry.resolve(index) {
+            Resolved::One(one) => reader(index, one.at(), &room.key, &scroll, cx),
+            Resolved::Many(files) => missing(
                 format!(
-                    "More than one file has the key of “{}”, so Splat shows none of them. \
-                     Choose a new identity in Library.",
-                    pin.name
+                    "More than one file has “{}”: {}. Splat shows none of them. Keep one in \
+                     Library.",
+                    pin.name,
+                    files_named(index, &files)
                 ),
                 pin,
                 cx,
             ),
-            Found::Missing => missing(format!("No package gives “{}”.", pin.name), pin, cx),
+            Resolved::None => missing(format!("No package gives “{}”.", pin.name), pin, cx),
         },
         (Some(_), None) => {
             kit::text(Type::Body, colors().muted, "Reading content…").into_any_element()
@@ -691,9 +695,14 @@ fn results(
             ))
             .into_any_element();
     }
-    let pinned: Vec<bool> = rows
+    // What a press on each row does: pin it, show its tab, or nothing (the reason at its end).
+    let states: Vec<Row> = rows
         .iter()
-        .map(|at| pins.position(&PinRef::of(index, *at)).is_some())
+        .map(|at| match crate::screen::resolve_at(index, *at) {
+            Resolved::One(one) if pins.tab_of(index, one).is_some() => Row::Pinned,
+            Resolved::One(_) => Row::Free,
+            Resolved::Many(_) | Resolved::None => Row::NotOne,
+        })
         .collect();
     let height = Density::Scan.row();
     let count = rows.len();
@@ -727,8 +736,12 @@ fn results(
                         c.muted,
                         detail,
                     )))
-                    .when(pinned[row], |line| {
-                        line.child(kit::text(Type::Small, c.muted, "Pinned").flex_none())
+                    .children(match states[row] {
+                        Row::Free => None,
+                        Row::Pinned => Some(kit::text(Type::Small, c.muted, "Pinned").flex_none()),
+                        Row::NotOne => {
+                            Some(kit::text(Type::Small, c.muted, MORE_THAN_ONE).flex_none())
+                        }
                     })
                     .into_any_element(),
                 act: Rc::new(move |root, window, cx| {
@@ -742,6 +755,36 @@ fn results(
     layer
         .child(div().h(height * count as f32).child(list))
         .into_any_element()
+}
+
+/// A result row's state: what a press on it does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Row {
+    /// It pins the entry.
+    Free,
+    /// It shows the entry's tab.
+    Pinned,
+    /// It pins nothing: more than one file has the entry (or none now). The row says so.
+    NotOne,
+}
+
+/// The reason at the end of a result that more than one file has.
+const MORE_THAN_ONE: &str = "In more than one file";
+
+/// The files' names, for a message: `A.md and B.md`, `A.md, B.md and C.md`.
+fn files_named(index: &ContentIndex, files: &[Found]) -> String {
+    let names: Vec<&str> = files
+        .iter()
+        .map(|file| {
+            let path = file.path(index);
+            path.rsplit('/').next().unwrap_or(path)
+        })
+        .collect();
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }
 
 /// Enter in the search: pin the chosen result (by its entry), as a press on it does.
@@ -774,9 +817,8 @@ fn pin_entry(
         return;
     };
     close_search(root, tile, window, cx);
-    if let Some(at) = index.position(entry) {
-        pin(root, tile, &index, at);
-    }
+    let resolved = crate::screen::resolve(&index, &splat_content::content::Reference::Id(entry));
+    pin(root, tile, &index, resolved);
 }
 
 /// Escape while `tile` holds the keyboard with its `+` search open: the search closes, before
@@ -816,11 +858,21 @@ pub(super) fn show_tab(root: &mut SplatRoot, tile: &TileKey, pin: PinRef) {
     }
 }
 
-/// Pin the entry at `at` in `index` as the last tab of `tile` and show it; an entry pinned
-/// already is shown, not pinned twice.
-fn pin(root: &mut SplatRoot, tile: &TileKey, index: &ContentIndex, at: usize) {
-    let pin = Pin::of(index, at);
-    write(root, tile, OnTile::Pin(pin));
+/// Pin the entry `resolved` names as the last tab of `tile` and show it. An entry that has a
+/// tab already (by whatever spelling its pin was saved) shows that tab; an entry that no single
+/// file gives is not pinned.
+fn pin(root: &mut SplatRoot, tile: &TileKey, index: &ContentIndex, resolved: Resolved<Found>) {
+    let (Resolved::One(one), Some(pins)) = (resolved, pins_of(root, tile)) else {
+        return;
+    };
+    match pins.fresh(index, one) {
+        Ok(fresh) => write(root, tile, OnTile::Pin(fresh)),
+        Err(at) => {
+            if let Some(pin) = pins.get(at) {
+                show_tab(root, tile, pin.entry.clone());
+            }
+        }
+    }
 }
 
 /// The one write of a tile's pins (`OnTile::Pin`, `OnTile::Unpin`): it holds the tile as it is
@@ -837,7 +889,7 @@ fn write(root: &mut SplatRoot, tile: &TileKey, act: OnTile) {
     };
     // The tab to show after it, and whether that needs the write to land.
     let after = match (&act, &held.was().kind) {
-        (OnTile::Pin(pin), _) => Some((pin.entry.clone(), false)),
+        (OnTile::Pin(fresh), _) => Some((fresh.entry().clone(), true)),
         (OnTile::Unpin(entry), Kind::Entries(pins)) => {
             let mut pins = pins.clone();
             pins.close(entry)
@@ -892,29 +944,44 @@ fn follow_named(
     let Some(index) = root.app.lookup.index() else {
         return;
     };
-    // A note link and a bold name name an entry the one way the reader made them links.
-    let found = match &named {
-        Named::Entry(link) => link.place_in(&index),
-        Named::Note(words) | Named::Bold(words) => match index.resolve_link(words, Some(from)) {
-            crate::world::Go::Item(at, _) => Some(at),
-            crate::world::Go::Many(_)
-            | crate::world::Go::Missing(_)
-            | crate::world::Go::Timeline(_)
-            | crate::world::Go::Reload(_)
-            | crate::world::Go::Join(_) => None,
-        },
-    };
-    match (found, pin_it) {
-        (Some(at), true) => pin(root, tile, &index, at),
-        (Some(at), false) => root.app.lookup.open_id(index.items[at].entry.id),
-        (None, _) => match named {
-            Named::Entry(_) => {}
-            Named::Note(note) => {
-                let SplatRoot { app, ctx, .. } = root;
-                app.lookup.open_note_link(&note, Some(from), ctx);
+    // With Ctrl: the entry the link names, the one way the reader made it a link, resolved; a
+    // pin only of an entry that one file gives.
+    if pin_it {
+        let found = match &named {
+            Named::Entry(link) => link.place_in(&index),
+            Named::Note(words) | Named::Bold(words) => {
+                match index.resolve_link(words, Some(from)) {
+                    crate::world::Go::Item(at, _) => Some(at),
+                    crate::world::Go::Many(_)
+                    | crate::world::Go::Missing(_)
+                    | crate::world::Go::Timeline(_)
+                    | crate::world::Go::Reload(_)
+                    | crate::world::Go::Join(_) => None,
+                }
             }
-            Named::Bold(words) => root.app.lookup.open_words(&words),
-        },
+        };
+        if let Some(at) = found
+            && let resolved @ Resolved::One(_) = crate::screen::resolve_at(&index, at)
+        {
+            pin(root, tile, &index, resolved);
+            return;
+        }
+    }
+    // Else Lookup's own route for each kind, as a press in any reader: a note link with its
+    // heading, a bold name by its words.
+    match named {
+        Named::Entry(link) => {
+            if let Some(at) = link.place_in(&index) {
+                root.app
+                    .lookup
+                    .open_id(index.items[index.entry_of(at)].entry.id);
+            }
+        }
+        Named::Note(note) => {
+            let SplatRoot { app, ctx, .. } = root;
+            app.lookup.open_note_link(&note, Some(from), ctx);
+        }
+        Named::Bold(words) => root.app.lookup.open_words(&words),
     }
 }
 

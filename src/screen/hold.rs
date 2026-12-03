@@ -14,8 +14,8 @@
 //!   A refusal gives the hold back with its reason, so a dialog stays open.
 use super::write::{Answer, Checked, Footer, Said, Told, Why, write_checked};
 use super::{
-    Change, DmScreen, Grid, GridId, GridKey, Kind, Pin, PinRef, Pinned, Place, Screen, ScreenKey,
-    Span, Tile, TileKey, file,
+    Change, DmScreen, Grid, GridId, GridKey, Kind, PinRef, Place, Screen, ScreenKey, Span, Tile,
+    TileKey, file,
 };
 use crate::design::outcome::Verb;
 use std::path::Path;
@@ -79,7 +79,7 @@ pub enum OnTile {
     /// The same kind with other settings.
     Settings(Kind),
     /// An entry tile's new last tab; an entry pinned already changes nothing.
-    Pin(Pin),
+    Pin(super::Fresh),
     /// Close an entry tile's tab for an entry.
     Unpin(PinRef),
 }
@@ -234,12 +234,11 @@ impl Target for TileKey {
                 *held = kind;
                 Ok(Told::of(Verb::Change, &title))
             }
-            OnTile::Pin(pin) => {
-                let told = Told::of(Verb::Pin, &pin.name);
-                match pins_mut(grid, self)?.pin(pin) {
-                    Pinned::Added(_) => Ok(told),
-                    Pinned::Already(_) => Err(Why::NoChange),
-                }
+            OnTile::Pin(fresh) => {
+                // A Fresh was made against these pins as held: the entry has no tab.
+                let told = Told::of(Verb::Pin, fresh.name());
+                pins_mut(grid, self)?.pin(fresh);
+                Ok(told)
             }
             OnTile::Unpin(entry) => {
                 let (_, closed) = pins_mut(grid, self)?.close(&entry).ok_or(Why::NoChange)?;

@@ -214,9 +214,11 @@ pub struct ContentIndex {
     package_owners: HashMap<Uuid, Uuid>,
     by_id: HashMap<Uuid, usize>,
     by_key: HashMap<String, usize>,
-    /// Keys that more than one entry has (a sync conflict's copy, a mistyped key): `by_key`
-    /// holds only the last of them, so a key here names no entry for sure.
-    shared_keys: HashSet<String>,
+    /// The files that have each key and each id, one item for each file, in item order
+    /// (headings are no files). A sync conflict's copy is a second file with one key and one
+    /// id; `by_key` and `by_id` hold only the last, so only these say whether one file has it.
+    key_files: HashMap<String, Vec<usize>>,
+    id_files: HashMap<Uuid, Vec<usize>>,
     spells: Vec<usize>,
     creatures: Vec<usize>,
     /// Lower-case file stems and paths in the campaign, as Obsidian finds a link's target.
@@ -706,12 +708,22 @@ impl ContentIndex {
         for (position, item) in items.iter().enumerate() {
             index.by_id.insert(item.entry.id, position);
             if let Some(key) = &item.entry.key {
-                if let Some(&before) = index.by_key.get(key)
-                    && items[before].entry.id != item.entry.id
-                {
-                    index.shared_keys.insert(key.clone());
-                }
                 index.by_key.insert(key.clone(), position);
+            }
+            if !matches!(item.source, Source::Heading(..)) {
+                // One item for each file: a file read twice is one file.
+                let add = |files: &mut Vec<usize>| {
+                    if !files
+                        .iter()
+                        .any(|&other| items[other].entry.path == item.entry.path)
+                    {
+                        files.push(position);
+                    }
+                };
+                add(index.id_files.entry(item.entry.id).or_default());
+                if let Some(key) = &item.entry.key {
+                    add(index.key_files.entry(key.clone()).or_default());
+                }
             }
             if item.entry.kind == "spell" {
                 index.spells.push(position);
@@ -1194,9 +1206,14 @@ impl ContentIndex {
         (in_loop, warnings)
     }
 
-    /// Whether more than one entry has `key`, so that the key names none of them for sure.
-    pub fn key_is_shared(&self, key: &str) -> bool {
-        self.shared_keys.contains(key)
+    /// The items of the files that have `key`, one for each file.
+    pub fn files_with_key(&self, key: &str) -> &[usize] {
+        self.key_files.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// The items of the files that have `id`, one for each file.
+    pub fn files_with_id(&self, id: Uuid) -> &[usize] {
+        self.id_files.get(&id).map_or(&[], Vec::as_slice)
     }
 
     pub fn position_of(&self, reference: &Reference) -> Option<usize> {

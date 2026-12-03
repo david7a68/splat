@@ -1,15 +1,19 @@
 //! The entry tile's pins: entries kept as tabs, in the tabs' order, in the tile's JSON
 //! (`"pins": [ { "entry": "srd:creature/goblin", "name": "Goblin" } ]`).
 //!
-//! - A pin is the entry's reference ([`PinRef`]): its key when that key names this one entry,
-//!   else its id. Only [`PinRef::of`] (a place in Lookup's index) and the file make one, so a
-//!   new reference never names a key that two files share; [`PinRef::find`] says when a kept one
-//!   does ([`Found::Shared`]), and never guesses between them.
+//! - A pin is the entry's reference ([`PinRef`]): its key when one file has that key, else its
+//!   id. Only [`Pin::of`] makes one, from an entry that [`resolve`] found in one file ([`Found`]).
+//! - [`resolve`] is the one way from a reference to an entry: it counts the FILES that have the
+//!   key or the id (a sync conflict's copy is a second file with both), and only
+//!   [`Resolved::One`] shows an entry or pins one; [`Resolved::Many`] names the files.
 //! - A pin keeps every field this Splat does not know (a newer Splat's) through a write.
-//! - [`Pins`] changes only through [`Pins::pin`] and [`Pins::close`]: an entry is pinned once.
+//! - [`Pins`] changes only through [`Pins::pin`] and [`Pins::close`]. A new pin is a [`Fresh`],
+//!   which only [`Pins::fresh`] makes, after it found no tab whose pin resolves to the same
+//!   entry: membership compares the resolved entry, never the saved spelling.
 //! - The tab shown is a pin's reference kept in the UI state (`screen::Kept::tab`), never an
 //!   index, so a close cannot leave it pointing past the tabs; [`Pins::shown`] finds it, and a
 //!   reference that is no longer pinned shows the first tab.
+use super::resolved::Resolved;
 use crate::lookup::ContentIndex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -23,46 +27,76 @@ use uuid::Uuid;
 #[serde(transparent)]
 pub struct PinRef(String);
 
-/// What a pin's reference names in Lookup's index now.
+/// An entry in one file of Lookup's index: only [`resolve`] makes one, so a [`Resolved::One`]
+/// of it is an entry that one file gives now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Found {
-    /// The entry at this place.
-    At(usize),
-    /// A key that more than one file has: none of them is shown.
-    Shared,
-    /// No package and no note of the campaign gives it.
-    Missing,
+pub struct Found {
+    at: usize,
+    id: Uuid,
+}
+
+impl Found {
+    /// Its place in the index.
+    pub fn at(self) -> usize {
+        self.at
+    }
+
+    /// Its id.
+    pub fn id(self) -> Uuid {
+        self.id
+    }
+
+    /// The file that gives it.
+    pub fn path(self, index: &ContentIndex) -> &str {
+        &index.items[self.at].entry.path
+    }
+}
+
+/// The one way from a reference to an entry: the files that have it, counted; for one file, the
+/// files that have its id too, so a copy with the same key and id is seen.
+pub fn resolve(index: &ContentIndex, reference: &Reference) -> Resolved<Found> {
+    let files = match reference {
+        Reference::Id(id) => index.files_with_id(*id),
+        Reference::Key(key) => index.files_with_key(key),
+    };
+    let found = |files: &[usize]| {
+        Resolved::from_matches(files.iter().map(|&at| Found {
+            at,
+            id: index.items[at].entry.id,
+        }))
+    };
+    match files {
+        [at] => found(index.files_with_id(index.items[*at].entry.id)),
+        files => found(files),
+    }
+}
+
+/// What the entry at `at` in `index` (a result, a link's target) resolves to.
+pub fn resolve_at(index: &ContentIndex, at: usize) -> Resolved<Found> {
+    resolve(
+        index,
+        &Reference::Id(index.items[index.entry_of(at)].entry.id),
+    )
 }
 
 impl PinRef {
-    /// The reference of the entry at `at` in `index`: its key while no other entry has it (a
-    /// package's entry keeps its key across a new version), else its id.
-    pub fn of(index: &ContentIndex, at: usize) -> Self {
-        let entry = &index.items[index.entry_of(at)].entry;
+    /// The reference of `one`: its key while one file has it (a package's entry keeps its key
+    /// across a new version), else its id.
+    fn of(index: &ContentIndex, one: Found) -> Self {
+        let entry = &index.items[one.at].entry;
         match &entry.key {
-            Some(key) if !index.key_is_shared(key) => Self(key.clone()),
+            Some(key) if index.files_with_key(key).len() == 1 => Self(key.clone()),
             _ => Self(entry.id.to_string()),
         }
     }
 
-    /// What it names in `index` now.
-    pub fn find(&self, index: &ContentIndex) -> Found {
+    /// What it names in `index` now ([`resolve`]).
+    pub fn resolve(&self, index: &ContentIndex) -> Resolved<Found> {
         let reference = match Uuid::parse_str(&self.0) {
             Ok(id) => Reference::Id(id),
-            Err(_) if index.key_is_shared(&self.0) => return Found::Shared,
             Err(_) => Reference::Key(self.0.clone()),
         };
-        index
-            .position_of(&reference)
-            .map_or(Found::Missing, Found::At)
-    }
-
-    /// The place `find` gives, when it names one entry.
-    pub fn at(&self, index: &ContentIndex) -> Option<usize> {
-        match self.find(index) {
-            Found::At(at) => Some(at),
-            Found::Shared | Found::Missing => None,
-        }
+        resolve(index, &reference)
     }
 
     #[cfg_attr(
@@ -86,13 +120,27 @@ pub struct Pin {
 }
 
 impl Pin {
-    /// A pin of the entry at `at` in `index`.
-    pub fn of(index: &ContentIndex, at: usize) -> Self {
+    /// A pin of `one`.
+    fn of(index: &ContentIndex, one: Found) -> Self {
         Self {
-            entry: PinRef::of(index, at),
-            name: index.items[index.entry_of(at)].entry.name.clone(),
+            entry: PinRef::of(index, one),
+            name: index.items[one.at].entry.name.clone(),
             later: Map::new(),
         }
+    }
+}
+
+/// A pin of an entry that no tab has yet: only [`Pins::fresh`] makes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fresh(Pin);
+
+impl Fresh {
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    pub fn entry(&self) -> &PinRef {
+        &self.0.entry
     }
 }
 
@@ -109,15 +157,6 @@ impl PartialEq for Pins {
 }
 
 impl Eq for Pins {}
-
-/// What [`Pins::pin`] did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pinned {
-    /// A new last tab, at this place.
-    Added(usize),
-    /// The entry was pinned already, at this place: it is shown, not pinned twice.
-    Already(usize),
-}
 
 impl Pins {
     /// The tile's `pins` field: none when it is missing; why it cannot be read when it is not a
@@ -154,19 +193,33 @@ impl Pins {
         self.0.get(at)
     }
 
-    /// The place of the tab for `entry`.
+    /// The place of the tab whose pin is `entry`, as it was saved (the tab shown, a close).
     pub fn position(&self, entry: &PinRef) -> Option<usize> {
         self.0.iter().position(|pin| pin.entry == *entry)
     }
 
-    /// Pin `pin` as the last tab, unless its entry is pinned already.
-    pub fn pin(&mut self, pin: Pin) -> Pinned {
-        if let Some(at) = self.position(&pin.entry) {
-            return Pinned::Already(at);
+    /// The place of the tab whose pin resolves to `one` now, whatever its saved spelling (a pin
+    /// saved by id and the same entry found later by its key are one tab). A tile's pins are
+    /// few, so this walks them.
+    pub fn tab_of(&self, index: &ContentIndex, one: Found) -> Option<usize> {
+        self.0.iter().position(
+            |pin| matches!(pin.entry.resolve(index), Resolved::One(other) if other.id == one.id),
+        )
+    }
+
+    /// A new pin of `one`, or the place of the tab that has it already.
+    pub fn fresh(&self, index: &ContentIndex, one: Found) -> Result<Fresh, usize> {
+        match self.tab_of(index, one) {
+            Some(at) => Err(at),
+            None => Ok(Fresh(Pin::of(index, one))),
         }
+    }
+
+    /// Pin `fresh` as the last tab: its place.
+    pub fn pin(&mut self, fresh: Fresh) -> usize {
         let pins = Arc::make_mut(&mut self.0);
-        pins.push(pin);
-        Pinned::Added(pins.len() - 1)
+        pins.push(fresh.0);
+        pins.len() - 1
     }
 
     /// Close the tab for `entry`: the pin taken, at its place.

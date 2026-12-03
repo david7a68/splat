@@ -3896,7 +3896,13 @@ Each kind has a least span, below which a resize stops, and a default span for a
 ### Entry tile
 
 - It holds **pins**: entries kept as tabs, one shown. A pin is the entry's reference, kept in the file in
-  the tabs' order.
+  the tabs' order: the entry's key while one file has it, else its id. A tile's pins are few (the DM keeps
+  a handful at hand), so the tile walks them.
+- A pin shows its entry only while one file gives it. When more than one file has the pin's key or id (a
+  sync conflict's copy, a second package with the key), the body says `More than one file has “Wolf”:
+  a.md and b.md. Splat shows none of them. Keep one in Library.` with a quiet `Close tab`; when none
+  does, `No package gives “Wolf”.` with the same action. Two pins that name one entry are one tab,
+  however each is written.
 - The tabs are one line of `Small` names under the title line. Each is as wide as its name, up to 160 px
   and never wider than the line leaves between both arrows and the shown tab's `×`, then `…`; the shown tab has the `Segmented` underline and a `×` named `Close <name>`. Tabs that do not fit
   scroll sideways in their line, with the wheel and with 24 px `‹` `›` buttons at its ends that show only
@@ -3907,13 +3913,15 @@ Each kind has a least span, below which a resize stops, and a default span for a
   a list over the body. It reads Lookup's index and has its own words. Enter, or a press on a result, pins
   it as the last tab and shows it, written at once with the result line `Pinned “Goblin”.` and `Undo` in
   the tile's footer. Escape closes the field. When the field closes, the tile has the keyboard again. An
-  entry already pinned is shown, not pinned twice, and nothing is written.
+  entry already pinned is shown, not pinned twice, and nothing is written. A result that more than one file
+  gives ends with muted `In more than one file` and pins nothing. The search is part of the Play view: Arrange
+  closes it.
 - Ctrl+Tab and Ctrl+Shift+Tab show the next and the previous tab, round: after the last comes the first.
   Ctrl+W closes the shown tab, with the result line `Closed “Goblin”.` and `Undo` in the tile's footer; the
   tab that takes its place is shown, else the one before it.
 - The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
-  World reads it, every section with its roll tables. A plain press on a link opens it in Lookup. Ctrl with
-  the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
+  World reads it, every section with its roll tables. A plain press on a link opens it in Lookup, at
+  the link's heading when it names one. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
 - With no pin the body is the empty state `No entries pinned` and `Pin an entry`.
 
 ### Party tile

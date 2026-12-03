@@ -811,10 +811,14 @@ impl RenderOnce for Markdown {
                 let entry = self.entry.clone();
                 Some(Rc::new(
                     move |target: &LinkTarget, window: &mut Window, cx: &mut App| {
-                        let taken = match (target, &on_note, &on_named) {
-                            (LinkTarget::Note(words), Some(take), _)
-                            | (LinkTarget::Lookup(words), _, Some(take)) => Some((take, words)),
-                            _ => None,
+                        // Each target that names an entry goes to its caller's handler when it
+                        // gave one; the others keep the reader's own acts.
+                        let taken = match target {
+                            LinkTarget::Note(words) => on_note.as_ref().map(|take| (take, words)),
+                            LinkTarget::Lookup(words) => {
+                                on_named.as_ref().map(|take| (take, words))
+                            }
+                            LinkTarget::Missing | LinkTarget::Url(_) | LinkTarget::Roll(_) => None,
                         };
                         if let Some((take, words)) = taken {
                             take(words, window, cx);

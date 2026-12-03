@@ -2,6 +2,7 @@
 //! lenient load and the built-in DM screen.
 use super::file::{built_in, read};
 use super::grid::Refused;
+use super::resolved::Resolved;
 use super::state::FILE;
 use super::write::{Shows, Undone};
 use super::*;
@@ -861,12 +862,12 @@ fn pins_keep_their_order_and_the_tab_shown() {
     let mill = pins.get(1).unwrap().clone();
     assert_eq!(pins.shown(None), Some(0), "the first tab with none kept");
     assert_eq!(pins.shown(Some(&mill.entry)), Some(1), "the kept tab");
-    assert_eq!(
-        pins.pin(goblin.clone()),
-        Pinned::Already(0),
-        "shown, not pinned twice"
-    );
     assert_eq!(pins.len(), 2);
+    assert_eq!(
+        pins.to_value(),
+        serde_json::json!([ { "entry": "srd:creature/goblin", "name": "Goblin" },
+                            { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" } ])
+    );
     assert_eq!(
         pins.step(1, 1).unwrap().name,
         "Goblin",
@@ -888,11 +889,6 @@ fn pins_keep_their_order_and_the_tab_shown() {
     assert_eq!(pins.close(&goblin.entry).map(|(at, _)| at), Some(0));
     assert_eq!(pins.shown(Some(&goblin.entry)), None, "no tab");
     assert_eq!(pins.step(0, 1), None);
-    assert_eq!(pins.pin(mill.clone()), Pinned::Added(0));
-    assert_eq!(
-        pins.to_value(),
-        serde_json::json!([ { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" } ])
-    );
     // The tab shown is kept by campaign, grid and tile: a tile id is its own only in its grid.
     let campaign = uuid::Uuid::from_u128(1);
     let mut kept = Kept::default();
@@ -907,10 +903,12 @@ fn pins_keep_their_order_and_the_tab_shown() {
     assert_eq!(kept.tab(uuid::Uuid::from_u128(2), &a, &tile), None);
     let saved: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
     assert_eq!(saved, kept, "it is saved with the UI state");
-    // A pin names its entry by the key only while no other file has that key (a sync
-    // conflict's copy, a mistyped key): else by the entry's own id. A kept pin by a key that two
-    // files share names neither of them.
+    // One function resolves a reference: it counts the FILES that have the key or the id. A
+    // key that two files have, or an id that two files have (a sync conflict's copy with other
+    // numbers), names none of them; a pin of the entry is then by its own id while that is one
+    // file's, and an entry whose id two files have cannot be pinned.
     let folder = tempfile::tempdir().unwrap();
+    let campaign_folder = tempfile::tempdir().unwrap();
     let note = crate::library::note_text;
     fs::write(
         folder.path().join("Package.md"),
@@ -929,8 +927,22 @@ fn pins_keep_their_order_and_the_tab_shown() {
         .unwrap();
         fs::write(folder.path().join(format!("{name}.md")), text).unwrap();
     }
+    let owl = note("Owl", "creature", None);
+    fs::write(campaign_folder.path().join("Owl.md"), &owl).unwrap();
+    fs::write(
+        campaign_folder.path().join("Owl (conflict).md"),
+        format!("{owl}\nOther numbers.\n"),
+    )
+    .unwrap();
+    let campaign = crate::persistence::Campaign {
+        id: uuid::Uuid::new_v4(),
+        name: "Test".into(),
+        path: campaign_folder.path().into(),
+        dndbeyond_campaign_id: None,
+        dndbeyond_campaign_name: None,
+    };
     let module = crate::library::local_module(folder.path()).unwrap();
-    let index = crate::lookup::ContentIndex::load(&[module], None).unwrap();
+    let index = crate::lookup::ContentIndex::load(&[module], Some(&campaign)).unwrap();
     let at = |name: &str| {
         index
             .items
@@ -938,16 +950,55 @@ fn pins_keep_their_order_and_the_tab_shown() {
             .position(|item| item.entry.name == name)
             .unwrap()
     };
-    let first = PinRef::of(&index, at("First"));
+    let one = |name: &str| match crate::screen::resolve_at(&index, at(name)) {
+        Resolved::One(one) => one,
+        other => panic!("{name}: {other:?}"),
+    };
+    let reference =
+        |words: &str| -> PinRef { serde_json::from_value(serde_json::json!(words)).unwrap() };
+    let mut pins = Pins::default();
+    let first = pins.fresh(&index, one("First")).expect("not pinned yet");
+    pins.pin(first);
+    let first = pins.get(0).unwrap().entry.clone();
     assert_eq!(
         first.as_str(),
         index.items[at("First")].entry.id.to_string(),
-        "a shared key: the entry's own id"
+        "a key that two files have: the entry's own id"
     );
-    assert_eq!(first.find(&index), Found::At(at("First")));
-    assert_eq!(PinRef::of(&index, at("Bear")).as_str(), "test:bear");
-    let kept: PinRef = serde_json::from_value(serde_json::json!("test:wolf")).unwrap();
-    assert_eq!(kept.find(&index), Found::Shared, "never a guess");
+    assert!(matches!(first.resolve(&index), Resolved::One(found) if found.at() == at("First")));
+    assert!(
+        matches!(reference("test:wolf").resolve(&index), Resolved::Many(files) if files.len() == 2),
+        "a kept key that two files have names neither: never a guess"
+    );
+    let bear = one("Bear");
+    pins.pin(pins.fresh(&index, bear).expect("not pinned yet"));
+    assert_eq!(
+        pins.get(1).unwrap().entry.as_str(),
+        "test:bear",
+        "one file: its key"
+    );
+    // Membership is by the resolved entry: a pin saved by id and the entry found by its key are
+    // one tab.
+    let by_id = Pins::read(Some(&serde_json::json!([
+        { "entry": index.items[at("Bear")].entry.id.to_string(), "name": "Bear" }
+    ])))
+    .unwrap();
+    assert_eq!(by_id.fresh(&index, bear), Err(0), "shown, not pinned twice");
+    assert_eq!(by_id.tab_of(&index, bear), Some(0));
+    // Two files with one id and one key: none is shown, none can be pinned.
+    let owl_id = index.items[at("Owl")].entry.id;
+    assert!(
+        matches!(
+            reference(&owl_id.to_string()).resolve(&index),
+            Resolved::Many(files) if files.len() == 2
+        ),
+        "a copy with the same id: {:?}",
+        reference(&owl_id.to_string()).resolve(&index)
+    );
+    assert!(matches!(
+        crate::screen::resolve_at(&index, at("Owl")),
+        Resolved::Many(_)
+    ));
 }
 
 /// A DM screen following a campaign root of its own.

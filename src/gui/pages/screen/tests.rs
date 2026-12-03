@@ -946,8 +946,13 @@ fn pin_of(shell: &mut Shell, name: &str) -> serde_json::Value {
             .iter()
             .position(|item| item.entry.name == name)
             .unwrap_or_else(|| panic!("the entry {name}"));
-        let pin = crate::screen::Pin::of(&index, at);
-        serde_json::json!({ "entry": pin.entry.as_str(), "name": pin.name })
+        let one = *crate::screen::resolve_at(&index, at)
+            .one()
+            .unwrap_or_else(|| panic!("one file gives {name}"));
+        let pin = crate::screen::Pins::default()
+            .fresh(&index, one)
+            .expect("no tab yet");
+        serde_json::json!({ "entry": pin.entry().as_str(), "name": pin.name() })
     })
 }
 
