@@ -46,7 +46,7 @@ fn free_in(cells: &std::collections::HashMap<(u16, u32), usize>, place: Place) -
 /// no two tiles ever share a cell, and no place leaves the 12 columns.
 #[test]
 fn a_grid_never_holds_two_tiles_on_one_cell() {
-    let kinds = [Kind::Party, Kind::Run];
+    let kinds = [Kind::Party, Kind::Encounters, Kind::Run];
     for seed in 1..=40_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut grid = Grid::new(GridId("g".into()), "Grid");
@@ -192,7 +192,7 @@ fn a_place_stays_inside_the_columns() {
     // A resize stops at the tile in its way: the party (4 by 3 at 0, 0) drawn out to the right
     // and down past the fight (3 by 2 at 4, 0) takes the free span short of it with the most
     // cells; it never goes under the least, past the columns, or onto another tile.
-    let grid = built_in().grids()[0].clone();
+    let grid = two_tiles().grids()[0].clone();
     let party = TileId("party".into());
     assert_eq!(
         grid.reach(&party, 8, 5),
@@ -672,7 +672,11 @@ fn the_built_in_screen() {
         .collect();
     assert_eq!(
         tiles,
-        [("party", 0, 0), ("fight", 4, 0)],
+        [
+            ("party", 0, 0),
+            ("fights-and-groups", 4, 0),
+            ("fight", 8, 0)
+        ],
         "the built-in kinds at their first free places"
     );
     for tile in grid.tiles() {
@@ -713,7 +717,7 @@ fn settings_come_from_one_place() {
 /// the full width and its own height, in reading order.
 #[test]
 fn tiles_lay_out_on_the_columns_or_stacked() {
-    let screen = built_in();
+    let screen = two_tiles();
     let grid = &screen.grids()[0];
     // 12 columns of 50 and 11 gaps of 16.
     let width = 12.0 * 50.0 + 11.0 * 16.0;
@@ -777,6 +781,18 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
 }
 
 /// A DM screen following a campaign root of its own.
+/// The party (4 by 3 at 0, 0) and the fight (3 by 2 at 4, 0): a fixed grid for the layout's
+/// rules, apart from what the built-in DM screen holds.
+fn two_tiles() -> Screen {
+    read(
+        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+] } ] }"#,
+    )
+    .expect("the two tiles")
+}
+
 fn following() -> (tempfile::TempDir, DmScreen) {
     let dir = tempfile::tempdir().expect("a folder");
     let mut screen = DmScreen::default();
@@ -879,7 +895,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
             1 => act(
                 &mut screen,
                 |s| tile_key(s, "party"),
-                OnTile::Move { col: 2, row: 1 },
+                OnTile::Move { col: 0, row: 4 },
             ),
             _ => act(
                 &mut screen,

@@ -619,6 +619,496 @@ fn a_lenient_load_keeps_tiles_apart_and_inside() {
     shell.capture("screen-lenient__02-arrange-deep__1920x1080");
 }
 
+/// The second fight of tonight's plan (the first is the fixture's `Bridge Ambush`).
+const SHRINE: &str = "Shrine of Cinders";
+
+/// Tonight's session, made through the form, with a plan of two fights (each planned twice) and
+/// two groups; then each fight played once to its end and closed, `Bridge Ambush` first, by the
+/// app's own acts. So the plan has the fight played last (which may continue), a fight played
+/// before it (which may not), one of each still to come, and the groups.
+fn tonight(shell: &mut Shell) {
+    use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
+    shell.click("Session");
+    shell.update(|root, _, _| root.app.encounters.wait_for_load());
+    shell.settle();
+    shell.click("New session");
+    shell.type_text("Ash on the Road");
+    shell.click("Create session");
+    shell.update(|root, _, cx| {
+        for name in [RUN, RUN, SHRINE, SHRINE, GROUP_GOBLINS, GROUP_RIVALS] {
+            root.app.sessions.add_to_plan(name);
+        }
+        cx.notify();
+    });
+    shell.settle();
+    for name in [RUN, SHRINE] {
+        play_to_the_end(shell, name);
+    }
+}
+
+/// Fight `name` of the plan started, every row given an initiative, begun (the Timeline takes it
+/// in tonight's session), ended and closed.
+fn play_to_the_end(shell: &mut Shell, name: &str) {
+    use crate::encounter_run::Command;
+    shell.update(|root, _, cx| {
+        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+        let modules = root.app.campaigns.modules().to_vec();
+        let path = crate::gui::pages::sessions::with_plan(root, |_, _, _, plan| {
+            plan.fights
+                .iter()
+                .find(|fight| fight.name == name)
+                .map(|fight| fight.path.clone())
+        })
+        .flatten()
+        .expect("the planned fight");
+        root.app.encounters.run_path(&path, &campaign, &modules);
+        let run = root.app.encounters.run_mut().expect("the fight started");
+        for index in 0..run.state.participants.len() {
+            run.apply(Command::Initiative(index, Some(20 - index as i64)))
+                .expect("an initiative");
+        }
+        run.apply(Command::Begin).expect("the fight begins");
+        cx.notify();
+    });
+    // The Timeline takes the fight as it begins, then its end.
+    shell.settle();
+    shell.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().expect("the fight");
+        run.apply(Command::End("Party won".into()))
+            .expect("the fight ends");
+        cx.notify();
+    });
+    shell.settle();
+    shell.update(|root, _, cx| {
+        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+        root.app.encounters.close_shown_run(&campaign);
+        cx.notify();
+    });
+    shell.settle();
+}
+
+/// The encounter tile's rows as their accessible names (`Start fight: Shrine of Cinders`), from
+/// the plan's projection the tile reads.
+fn encounter_rows(shell: &mut Shell) -> Vec<String> {
+    use crate::sessions::page::gpui_facade::ComingRow;
+    shell.update(|root, _, _| {
+        let index = root.app.lookup.index();
+        let coming = crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
+            sessions.gv_coming(book, plan, index.as_deref())
+        })
+        .expect("a plan");
+        coming
+            .rows
+            .iter()
+            .map(|item| {
+                let matched = match &item.row {
+                    ComingRow::Continue(matches) => matches.iter().count(),
+                    ComingRow::Fight(matches) => matches.iter().count(),
+                    ComingRow::Group(matches) => matches.iter().count(),
+                };
+                if matched != 1 {
+                    return format!("{matched} files match: {}", item.name);
+                }
+                match &item.row {
+                    ComingRow::Continue(_) => format!("Continue fight: {}", item.name),
+                    ComingRow::Fight(matches) => {
+                        let row = matches.iter().next().expect("its one encounter");
+                        match (row.running, row.saved.is_some()) {
+                            (true, _) => format!("Open the fight: {}", item.name),
+                            (false, true) => format!("Resume: {}", item.name),
+                            (false, false) => format!("Start fight: {}", item.name),
+                        }
+                    }
+                    ComingRow::Group(matches) => {
+                        let (row, _) = matches.iter().next().expect("its one group");
+                        if row.joins_fight {
+                            format!("Add to fight: {}", item.name)
+                        } else {
+                            item.name.clone()
+                        }
+                    }
+                }
+            })
+            .collect()
+    })
+}
+
+/// The plan's own fights and groups still to come, by name, as the Sessions plan draws them.
+fn plan_rows(shell: &mut Shell) -> Vec<String> {
+    use crate::sessions::page::gpui_facade::PlanRow;
+    shell.update(|root, _, _| {
+        let index = root.app.lookup.index();
+        crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
+            sessions
+                .gv_plan(book, plan, index.as_deref())
+                .rows
+                .into_iter()
+                .filter_map(|row| match row {
+                    PlanRow::Fight(row) => Some(row.name),
+                    PlanRow::Group(row) => Some(row.name),
+                    _ => None,
+                })
+                .collect()
+        })
+        .expect("a plan")
+    })
+}
+
+/// The rows' names without their act's word.
+fn bare(rows: &[String]) -> Vec<String> {
+    rows.iter()
+        .filter(|row| !row.starts_with("Continue fight: "))
+        .map(|row| {
+            row.split_once(": ")
+                .map_or(row.as_str(), |(_, name)| name)
+                .to_owned()
+        })
+        .collect()
+}
+
+/// Tonight's note, saved, then changed outside Splat by `change`, and read by the disk check.
+fn change_note_outside(shell: &mut Shell, change: impl Fn(&str) -> String) {
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let path = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .map(|note| note.path.clone())
+        })
+        .expect("the open note");
+    let file = fs::read_to_string(&path).expect("the note's file");
+    fs::write(&path, change(&file)).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+}
+
+/// The encounter tile (`Fights and groups`): the plan's fights and groups still to come, in the
+/// plan's order, by the plan's own rules; `Continue fight` only on the fight played last; a
+/// fight's row opens the Run page by the plan's act; a group joins the open run and stays here,
+/// with the run's result and Undo in the tile's footer; the empty state; the least and a tall
+/// span (`screen-encounters__*` captures at each size).
+#[test]
+fn the_encounter_tile_lists_what_the_plan_has_left() {
+    use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
+    for window in SIZES {
+        let suffix = dims(window);
+        let mut shell = Shell::with_size(
+            &sized("screen-encounters", window),
+            Seed::Groups,
+            size(px(window.0), px(window.1)),
+        );
+        tonight(&mut shell);
+        shell.click("DM screen");
+        assert_eq!(shell.read(|root| root.app.page), Page::Screen);
+        // The fight played last may continue; the one before it may not; one of each fight is
+        // still to come (the fixture's paused run of the first resumes, as in the plan), then
+        // the groups, in the plan's order. With no run open a group's row has no act.
+        let rows = encounter_rows(&mut shell);
+        assert_eq!(
+            rows,
+            [
+                format!("Continue fight: {SHRINE}"),
+                format!("Resume: {RUN}"),
+                format!("Start fight: {SHRINE}"),
+                GROUP_GOBLINS.to_owned(),
+                GROUP_RIVALS.to_owned(),
+            ],
+            "the rows still to come"
+        );
+        assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        let words = painted(&mut shell);
+        for name in [SHRINE, RUN, GROUP_GOBLINS, GROUP_RIVALS] {
+            assert!(words.contains(name), "{name} shows in the tile: {words}");
+        }
+        assert!(
+            words.contains("Continue fight") && words.contains("Start fight"),
+            "each fight's row says its act: {words}"
+        );
+        shell.capture(&format!("screen-encounters__01-rows__{suffix}"));
+        if window == SIZES[1] {
+            // A frame with no change works the rows out none.
+            shell.display_frame(std::time::Duration::from_millis(16));
+            crate::sessions::page::gpui_facade::COMING_WORK.with(|work| work.set(0));
+            shell.display_frame(std::time::Duration::from_millis(16));
+            shell.display_frame(std::time::Duration::from_millis(16));
+            assert_eq!(
+                crate::sessions::page::gpui_facade::COMING_WORK.with(std::cell::Cell::get),
+                0,
+                "an unchanged frame does not work out the encounter tile's rows"
+            );
+        }
+        // The keyboard: Alt+2 is the tile, Down its rows; the chosen row is the row with it.
+        shell.press("alt-2");
+        assert_eq!(
+            focused_tile(&mut shell).as_deref(),
+            Some("fights-and-groups")
+        );
+        shell.press("down down down");
+        assert_eq!(row_with_keyboard(&mut shell), Some(2), "Down moves by rows");
+        shell.capture(&format!("screen-encounters__02-chosen-row__{suffix}"));
+        // Enter on a fight's row starts it by the plan's act: the Run page with that fight.
+        shell.press("enter");
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Run,
+            "Start fight opens the Run page"
+        );
+        assert_eq!(
+            shell.read(|root| root.app.encounters.run().map(|run| run.strip().name)),
+            Some(SHRINE.to_owned()),
+            "with that fight"
+        );
+        shell.click("DM screen");
+        // While the run is open (in its setup, so not yet played): the fight played last and
+        // the paused one are the plan's blocked acts, with the plan's words in hover, and do
+        // nothing; the open fight's row opens it; a group's row adds it to the fight.
+        let rows = encounter_rows(&mut shell);
+        assert_eq!(
+            rows,
+            [
+                format!("Continue fight: {SHRINE}"),
+                format!("Resume: {RUN}"),
+                format!("Open the fight: {SHRINE}"),
+                format!("Add to fight: {GROUP_GOBLINS}"),
+                format!("Add to fight: {GROUP_RIVALS}"),
+            ],
+            "with a run open"
+        );
+        assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        assert!(
+            shell
+                .update(|root, _, _| {
+                    crate::gui::pages::sessions::with_plan(root, |_, _, _, plan| {
+                        plan.blocked.is_some()
+                    })
+                })
+                .unwrap_or(false),
+            "the plan says why no fight can start"
+        );
+        shell.press("alt-2");
+        shell.press("down");
+        shell.press("enter");
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Screen,
+            "a blocked Continue fight does nothing"
+        );
+        shell.press("down down down");
+        assert_eq!(row_with_keyboard(&mut shell), Some(3));
+        let before = shell.read(|root| {
+            root.app
+                .encounters
+                .run()
+                .map_or(0, |run| run.state.participants.len())
+        });
+        shell.press("enter");
+        let after = shell.read(|root| {
+            root.app
+                .encounters
+                .run()
+                .map_or(0, |run| run.state.participants.len())
+        });
+        assert!(after > before, "the group joined the fight");
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Screen,
+            "and the page stays"
+        );
+        let added = format!("Added “{GROUP_GOBLINS}” to the fight.");
+        assert!(
+            painted(&mut shell).contains(&added),
+            "the run's result in the tile's footer"
+        );
+        let undo = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Undo") && name.contains(GROUP_GOBLINS))
+            .unwrap_or_else(|| panic!("the add's Undo: {:?}", crate::gui::kit::probe::names()));
+        shell.capture(&format!("screen-encounters__03-added__{suffix}"));
+        // An unrelated act in the run is its newest step: the add's line goes. The run's own
+        // Undo takes back its newest step first, and the add's line is back with its step.
+        shell.update(|root, _, cx| {
+            let run = root.app.encounters.run_mut().expect("the run");
+            run.apply(crate::encounter_run::Command::Initiative(0, Some(3)))
+                .expect("an initiative");
+            cx.notify();
+        });
+        shell.settle();
+        assert!(
+            !painted(&mut shell).contains(&added),
+            "a later step in the run ends the add's line"
+        );
+        shell.update(|root, _, cx| {
+            root.app.encounters.run_mut().expect("the run").undo();
+            cx.notify();
+        });
+        shell.settle();
+        assert!(
+            painted(&mut shell).contains(&added),
+            "the run's Undo of the later step brings the add's line back"
+        );
+        shell.click(&undo);
+        assert_eq!(
+            shell.read(|root| root
+                .app
+                .encounters
+                .run()
+                .map_or(0, |run| run.state.participants.len())),
+            before,
+            "the tile's Undo takes the group out of the fight"
+        );
+        assert!(!painted(&mut shell).contains(&added), "and its line goes");
+        // The keyboard is on a row by its plan line, not by its place: a change from outside
+        // takes a line before it away, and Enter still acts on its own line.
+        let in_fight = |shell: &mut Shell| {
+            shell.read(|root| {
+                root.app
+                    .encounters
+                    .run()
+                    .map_or(0, |run| run.state.participants.len())
+            })
+        };
+        shell.press("alt-2");
+        shell.press("down down down down down");
+        assert_eq!(
+            row_with_keyboard(&mut shell),
+            Some(4),
+            "on the last group's row"
+        );
+        change_note_outside(&mut shell, |file| {
+            file.replacen(&format!("[[{GROUP_GOBLINS}]]"), GROUP_GOBLINS, 1)
+        });
+        let rows = encounter_rows(&mut shell);
+        assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        assert_eq!(
+            rows.last(),
+            Some(&format!("Add to fight: {GROUP_RIVALS}")),
+            "the line before it left: {rows:?}"
+        );
+        assert_eq!(
+            row_with_keyboard(&mut shell),
+            Some(3),
+            "the keyboard follows its line"
+        );
+        shell.press("enter");
+        let joined = format!("Added “{GROUP_RIVALS}” to the fight.");
+        assert!(
+            painted(&mut shell).contains(&joined),
+            "Enter acts on the row's own line"
+        );
+        shell.update(|root, _, cx| {
+            root.app.encounters.run_mut().expect("the run").undo();
+            cx.notify();
+        });
+        shell.settle();
+        assert_eq!(in_fight(&mut shell), before, "the run's Undo takes it out");
+        // Its own line goes: the keyboard goes back to the tile, and Enter acts on nothing.
+        change_note_outside(&mut shell, |file| {
+            file.replacen(&format!("[[{GROUP_RIVALS}]]"), GROUP_RIVALS, 1)
+        });
+        let rows = encounter_rows(&mut shell);
+        assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        assert!(
+            !rows.iter().any(|row| row.contains(GROUP_RIVALS)),
+            "the unlinked group left: {rows:?}"
+        );
+        assert_eq!(
+            row_with_keyboard(&mut shell),
+            None,
+            "no row has the keyboard"
+        );
+        assert_eq!(
+            focused_tile(&mut shell).as_deref(),
+            Some("fights-and-groups"),
+            "the keyboard is back on the tile"
+        );
+        shell.press("enter");
+        assert_eq!(in_fight(&mut shell), before, "Enter acts on nothing");
+        assert_eq!(shell.read(|root| root.app.page), Page::Screen);
+        // The least span and a tall one, side by side.
+        write_screen(
+            &mut shell,
+            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "least", "col": 0, "row": 0, "cols": 3, "rows": 2, "kind": "encounters" },
+  { "id": "tall", "col": 4, "row": 0, "cols": 4, "rows": 12, "kind": "encounters" }
+] } ] }"#,
+        );
+        assert!(
+            shell.bounds("tile Fights and groups").is_some(),
+            "the tiles at their spans"
+        );
+        shell.capture(&format!("screen-encounters__04-spans__{suffix}"));
+        // A second encounter of the same name, in another folder: its plan line names two
+        // files, which its row names, and it acts on neither.
+        shell.update(|root, _, cx| {
+            let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+            let modules = root.app.campaigns.modules().to_vec();
+            let path = crate::gui::pages::sessions::with_plan(root, |_, _, _, plan| {
+                plan.fights
+                    .iter()
+                    .find(|fight| fight.name == RUN)
+                    .map(|fight| fight.path.clone())
+            })
+            .flatten()
+            .expect("the planned fight");
+            let file = campaign.path.join(&path);
+            let folder = file.parent().expect("its folder").join("Old");
+            fs::create_dir_all(&folder).expect("another folder");
+            let text = fs::read_to_string(&file).expect("the encounter");
+            let id = text
+                .lines()
+                .find_map(|line| line.strip_prefix("splat_id: "))
+                .expect("its id")
+                .to_owned();
+            let other = uuid::Uuid::from_u128(0x5eed_0004).to_string();
+            fs::write(folder.join(format!("{RUN}.md")), text.replace(&id, &other))
+                .expect("the second encounter");
+            root.app.encounters.refresh_now(&campaign, &modules);
+            cx.notify();
+        });
+        shell.settle();
+        let rows = encounter_rows(&mut shell);
+        assert!(
+            rows.contains(&format!("2 files match: {RUN}")),
+            "the line names two files: {rows:?}"
+        );
+        let words = painted(&mut shell);
+        assert!(
+            words.contains("2 files match:") && !words.contains("Resume"),
+            "the row names the files and has no act: {words}"
+        );
+        shell.capture(&format!("screen-encounters__05-two-files__{suffix}"));
+        // With nothing left, the empty state.
+        // The open fight begins: it is played now, the fight played last, and open, so no
+        // other fight continues. With no plan line left, nothing is still to come.
+        shell.update(|root, _, cx| {
+            let run = root.app.encounters.run_mut().expect("the run");
+            for index in 0..run.state.participants.len() {
+                run.apply(crate::encounter_run::Command::Initiative(
+                    index,
+                    Some(20 - index as i64),
+                ))
+                .expect("an initiative");
+            }
+            run.apply(crate::encounter_run::Command::Begin)
+                .expect("the fight begins");
+            cx.notify();
+        });
+        shell.settle();
+        change_note_outside(&mut shell, |file| file.replace("[[", "").replace("]]", ""));
+        assert_eq!(encounter_rows(&mut shell), Vec::<String>::new());
+        assert!(plan_rows(&mut shell).is_empty(), "nor in the plan");
+        assert!(
+            painted(&mut shell).contains(super::tiles::NOTHING_LEFT),
+            "the empty state"
+        );
+        shell.capture(&format!("screen-encounters__06-empty__{suffix}"));
+    }
+}
+
 /// The DM screen's model as read now, by the tile's id in the grid shown.
 fn place_of(shell: &mut Shell, tile: &str) -> Option<crate::screen::Place> {
     shell.read(|root| {
@@ -665,10 +1155,12 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         let from = place_of(&mut shell, "fight").expect("the fight");
         let fight = shell.bounds("move Fight").expect("the fight's cover");
         let party = shell.bounds("move Party").expect("the party's cover");
-        let column = tile(&mut shell, "Fight").size.width / 3.0;
-        // Over free cells: the outline in the accent.
+        // Three half-heights of the fight: free rows under it.
+        let row = tile(&mut shell, "Fight").size.height / 2.0;
+        // Over free cells (below the fight: the Lookup tile is beside it): the outline in the
+        // accent.
         shell.mouse(Down, fight.center(), none);
-        let free = gpui::point(fight.center().x + column * 4.0, fight.center().y);
+        let free = gpui::point(fight.center().x, fight.center().y + row * 3.0);
         shell.mouse(Move, free, none);
         assert!(
             shell.bounds("drag outline").is_some(),
@@ -688,18 +1180,19 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             Some(from),
             "a release over taken cells puts the tile back"
         );
-        // The corner handle: the outline shows the span the tile reaches; Escape drops it.
+        // The corner handle: the outline shows the span the tile reaches (down: the Lookup tile
+        // is beside it); Escape drops it.
         let handle = shell.bounds("resize Fight").expect("the fight's handle");
-        let wider = gpui::point(handle.center().x + column * 2.0, handle.center().y);
+        let taller = gpui::point(handle.center().x, handle.center().y + row * 2.0);
         shell.mouse(Down, handle.center(), none);
-        shell.mouse(Move, wider, none);
+        shell.mouse(Move, taller, none);
         assert!(
             shell.bounds("drag outline").is_some(),
             "the outline of the new span"
         );
         shell.capture(&format!("screen-arrange__06-resize__{suffix}"));
         shell.press("escape");
-        shell.mouse(Up, wider, none);
+        shell.mouse(Up, taller, none);
         assert!(
             arranging(&mut shell) && shell.bounds("drag outline").is_none(),
             "Escape drops the resize, and Arrange stays"
@@ -710,10 +1203,9 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         shell.mouse(Move, free, none);
         shell.mouse(Up, free, none);
         let moved = place_of(&mut shell, "fight").expect("the fight");
-        assert_eq!(
-            moved.col(),
-            from.col() + 4,
-            "a release over free cells moves the tile"
+        assert!(
+            moved.col() == from.col() && moved.row() > from.row(),
+            "a release over free cells moves the tile: {from:?} to {moved:?}"
         );
         assert!(
             painted(&mut shell).contains("Moved “Fight”."),
@@ -773,7 +1265,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         // drag, so a later move and release elsewhere move nothing.
         let from = place_of(&mut shell, "fight").expect("the fight");
         let fight = shell.bounds("move Fight").expect("the fight's cover");
-        let elsewhere = gpui::point(fight.center().x, fight.center().y + column * 3.0);
+        let elsewhere = gpui::point(fight.center().x, fight.center().y + row * 3.0);
         shell.pointer_batch(vec![
             button(true, fight.center()),
             button(false, fight.center()),

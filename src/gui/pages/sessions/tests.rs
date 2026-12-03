@@ -2322,10 +2322,13 @@ fn notes_panel_beside_another_page() {
     // its own that the panel does not know (`gui::page_focus`).
     shell.click("DM screen");
     assert!(shell.read(|root| root.app.sessions.notes_open));
-    let grid = shell.bounds("screen-grid").expect("the DM screen's grid");
+    // The gap under the party tile is blank room in the grid and in its stacked column alike.
+    let party = shell
+        .bounds("tile Party")
+        .expect("the DM screen's party tile");
     shell.click_at(gpui::point(
-        grid.right() - gpui::px(40.0),
-        grid.bottom() - gpui::px(40.0),
+        party.left() + gpui::px(40.0),
+        party.bottom() + gpui::px(6.0),
     ));
     shell.type_text("Screen words");
     shell.update(|_, _, cx| {
