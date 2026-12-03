@@ -420,14 +420,25 @@ impl DmScreen {
                     said: Said::ChangedOutside,
                 });
                 self.read_file();
-                let now = self.screen().ok().and_then(|screen| target.find(screen));
-                match now {
+                // `Gone` only when the file parses and has no such target: a file that does
+                // not parse for a moment (a sync between its steps) keeps the hold.
+                let Ok(screen) = self.screen() else {
+                    return refuse(Some(Held { target, was }), Reason::Unreadable);
+                };
+                match target.find(screen) {
                     None => refuse(None, Reason::Gone),
                     Some(now) if now != was => {
                         refuse(Some(Held { target, was: now }), Reason::Changed)
                     }
                     Some(_) => refuse(Some(Held { target, was }), Reason::ChangedOutside),
                 }
+            }
+            Checked::Unread(cause) => {
+                self.answer = Some(Answer {
+                    footer,
+                    said: Said::NotRead(cause),
+                });
+                refuse(Some(Held { target, was }), Reason::Unreadable)
             }
             Checked::NotSaved(error) => {
                 self.answer = Some(Answer {

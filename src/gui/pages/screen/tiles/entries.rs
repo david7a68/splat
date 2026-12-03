@@ -27,7 +27,7 @@ use crate::gui::pages::settings::act;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
-use crate::screen::{Committed, Kind, OnTile, Pin, PinRef, Pins, TileKey};
+use crate::screen::{Committed, Kind, OnTile, Pin, PinRef, Pins, Reason, TileKey};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -686,10 +686,24 @@ fn write(root: &mut SplatRoot, tile: &TileKey, act: OnTile) {
         }
         _ => None,
     };
-    let committed = root.app.screen.commit(held, act);
+    let landed = match root.app.screen.commit(held, act) {
+        Ok(Committed::Written) => true,
+        Ok(Committed::Unchanged) => false,
+        // A refusal shows nothing new. Its answer is the DM screen's, in this tile's footer
+        // (`Target::footer`): the file changed outside and was kept, it could not be read
+        // (the hold is kept), or the system refused the write. The others cannot follow a hold
+        // of this event, or have nothing to say (the tile is gone).
+        Err(refused) => match refused.reason {
+            Reason::Gone
+            | Reason::Changed
+            | Reason::Unreadable
+            | Reason::Rule(_)
+            | Reason::ChangedOutside
+            | Reason::NotSaved(_) => return,
+        },
+    };
     if let Some((entry, needs_write)) = after
-        && let Ok(committed) = committed
-        && (committed == Committed::Written || !needs_write)
+        && (landed || !needs_write)
     {
         place.show(root, entry);
     }

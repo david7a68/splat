@@ -78,9 +78,18 @@ impl Kept {
         self.row_height = Some(height.get());
     }
 
-    /// Show `grid` in `campaign`'s DM screen.
-    pub fn show(&mut self, campaign: Uuid, grid: &GridId) {
+    /// Show `grid` in `campaign`'s DM screen: the one way the grid shown changes. It takes the
+    /// page's mode, so the grid shown and the mode never disagree, not even before the next
+    /// frame (a drag on another grid drops at once).
+    pub fn show<F>(
+        &mut self,
+        campaign: Uuid,
+        grid: &GridId,
+        mode: &mut super::PageMode<F>,
+        screen: &super::DmScreen,
+    ) {
         self.shown.insert(campaign, grid.0.clone());
+        mode.shows(grid, screen);
     }
 
     /// The pin shown in the entry tile `tile` of `grid`, by its reference: the tile shows it

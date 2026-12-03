@@ -129,22 +129,26 @@ impl Kind {
         }
     }
 
-    /// What the tile shows in Arrange mode in place of its content: its kind and its settings,
-    /// in one line (`Party`; a kind with settings adds them after ` · `, as `Entries · 3 pins`).
-    /// Plain words from the tile's data: the kind's own view is not built in Arrange.
-    pub fn summary(&self) -> String {
+    /// The line a tile shows under its title in Arrange mode, in place of its content: what
+    /// its settings say, in one line (a section tile: `This session · NPCs`), from the tile's
+    /// data (the kind's own view is not built in Arrange). `None` when the title says it all
+    /// (`Party`): its stand-in is its title line only. It never repeats the title.
+    pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party | Self::Run | Self::Lookup => self.spec().title.to_owned(),
-            Self::Entries(pins) => match pins.len() {
-                0 => "Entries · no pins".to_owned(),
-                1 => "Entries · 1 pin".to_owned(),
-                count => format!("Entries · {count} pins"),
-            },
-            Self::Unknown(unknown) => match unknown.why() {
-                CannotShow::Newer => format!("{} · needs a newer Splat", self.title()),
-                CannotShow::SecondLookup => "Lookup · this grid has another".to_owned(),
-                CannotShow::Unreadable(_) => format!("{} · cannot be read", self.title()),
-            },
+            Self::Party | Self::Run | Self::Lookup => None,
+            Self::Entries(pins) => Some(match pins.len() {
+                0 => "No entries".to_owned(),
+                1 => "1 entry".to_owned(),
+                count => format!("{count} entries"),
+            }),
+            Self::Unknown(unknown) => Some(
+                match unknown.why() {
+                    CannotShow::Newer => "Needs a newer Splat",
+                    CannotShow::SecondLookup => "This grid has another Lookup tile",
+                    CannotShow::Unreadable(_) => "Its settings cannot be read",
+                }
+                .to_owned(),
+            ),
         }
     }
 

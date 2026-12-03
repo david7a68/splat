@@ -62,10 +62,20 @@ pub struct State {
     pub(crate) dots: Vec<FocusHandle>,
     /// The dot under the pointer: its grid's preview shows.
     pub(crate) hovered_dot: Option<usize>,
-    /// A tile's settings dialog, while it is open.
-    pub(crate) settings: Option<settings::Open>,
-    /// Arrange mode's own GPUI state (the grid's geometry, the rename dialog).
+    /// The page's mode in this window, with what only Arrange holds (a drag, the form open).
+    /// It is read through `PageMode::at` ([`ground`]).
+    pub(crate) mode: screen::PageMode<Form>,
+    /// Arrange mode's own GPUI state (the grid's geometry, the cells in use).
     pub(crate) arrange: arrange::State,
+}
+
+/// The one small form Arrange mode can hold open (`screen::Mode::open`): it goes, with its
+/// words and no write, when Arrange ends.
+pub(crate) enum Form {
+    /// A tile's settings.
+    Settings(settings::Open),
+    /// `Rename` of a grid.
+    Rename(arrange::RenameOpen),
 }
 
 impl State {
@@ -134,10 +144,15 @@ pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Contex
 
 /// Once per frame, before anything draws: the window's state follows what was read, and a drag
 /// whose tile changed or went drops (`Move::Read`).
-pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, _cx: &mut Context<SplatRoot>) {
     if root.pages.screen.follow(&root.app.screen) {
-        let app = &mut root.app;
-        app.screen_mode.go(screen::Move::Read, &app.screen);
+        let ground = ground(root, window);
+        let _ = root
+            .pages
+            .screen
+            .mode
+            .at(ground.as_ref(), &root.app.screen)
+            .go(screen::Move::Read, &root.app.screen);
     }
 }
 
@@ -149,6 +164,46 @@ pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
         played,
         &root.app.screen_kept,
     )
+}
+
+/// What the page stands on now (`screen::Ground`): the grid it shows and whether its room
+/// stacks it, or `None` while it shows no grid. A handler passes it to `PageMode::at` before it
+/// reads the mode for an act, so the mode is the page's as it is at the event.
+pub(crate) fn ground(root: &mut SplatRoot, window: &Window) -> Option<screen::Ground> {
+    let view = view(root);
+    ground_of(root, view.as_ref(), window)
+}
+
+pub(super) fn ground_of(
+    root: &SplatRoot,
+    view: Option<&View>,
+    window: &Window,
+) -> Option<screen::Ground> {
+    match view {
+        Some(View::Grid(shown)) => Some(screen::Ground {
+            grid: shown.grid.id.clone(),
+            stacked: stacked(room_width(root, window)),
+        }),
+        _ => None,
+    }
+}
+
+/// The page's mode at this event, brought up to date with its ground (`PageMode::at`).
+pub(crate) fn mode<'r>(root: &'r mut SplatRoot, window: &Window) -> &'r mut screen::Mode<Form> {
+    let ground = ground(root, window);
+    root.pages.screen.mode.at(ground.as_ref(), &root.app.screen)
+}
+
+/// Show grid `grid` of `campaign`'s DM screen, with the page's mode (`Kept::show`).
+pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &screen::GridId) {
+    let app = &mut root.app;
+    app.screen_kept
+        .show(campaign, grid, &mut root.pages.screen.mode, &app.screen);
+}
+
+/// The width the grid lays out in.
+fn room_width(root: &SplatRoot, window: &Window) -> Pixels {
+    root.page_width(window) - theme::SCROLL_BAR_WIDTH
 }
 
 /// The height of `rows` grid rows.
@@ -176,14 +231,18 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let view = view(root);
-    // With no grid to arrange (no session played, a file that cannot be read), Arrange ends.
-    if !matches!(view, Some(View::Grid(_))) && root.app.screen_mode.arranging() {
-        let app = &mut root.app;
-        app.screen_mode.go(screen::Move::NotPlayed, &app.screen);
-    }
+    // The mode first takes the page's ground: with no grid to arrange (no session played, a
+    // file that cannot be read) or a stacked grid, Arrange ends; a drag on another grid drops.
+    let ground = ground_of(root, view.as_ref(), window);
+    let arranging = root
+        .pages
+        .screen
+        .mode
+        .at(ground.as_ref(), &root.app.screen)
+        .arranging();
     // The tiles that draw their own footers: those of the grid shown in Play.
     let drawn: Vec<(screen::GridId, screen::TileId)> = match &view {
-        Some(View::Grid(shown)) if !root.app.screen_mode.arranging() => shown
+        Some(View::Grid(shown)) if !arranging => shown
             .grid
             .tiles()
             .iter()
@@ -333,19 +392,10 @@ fn grid(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, AnyElement) {
-    let width = root.page_width(window) - theme::SCROLL_BAR_WIDTH;
+    let width = room_width(root, window);
     let stacked = stacked(width);
-    // A grid that became stacked ends Arrange mode; a drag on another grid drops.
-    if root.app.screen_mode.arranging() {
-        let app = &mut root.app;
-        let to = if stacked {
-            screen::Move::Stacked
-        } else {
-            screen::Move::Shown(shown.grid.id.clone())
-        };
-        app.screen_mode.go(to, &app.screen);
-    }
-    let arranging = root.app.screen_mode.arranging();
+    // `render` brought the mode up to date with this grid and room.
+    let arranging = root.pages.screen.mode.last().arranging();
     let row_height = screen::settings(&root.app.screen_kept).row_height.px();
     let gap = f32::from(L);
     let order = shown.tiles();
@@ -386,9 +436,12 @@ fn grid(
         );
     }
     let content: AnyElement = if arranging {
-        // The rows a tile can go to: those in use and two more.
+        // The rows shown: those in use and two more, or those that fill the room (as the last
+        // frame measured it), whichever is more.
         let occupied = arrange::occupied(root, &shown);
-        let rows = occupied.end() + 2;
+        let room = f32::from(root.pages.screen.grid_scroll.bounds().size.height);
+        let fill = ((room + gap) / (row_height + gap)).floor().max(0.0) as u32;
+        let rows = (occupied.end() + 2).max(fill);
         let height = rows as f32 * (row_height + gap) - gap;
         let outline = arrange::outline(root, &shown, geometry);
         let follow = arrange::follow_drag(root, cx);

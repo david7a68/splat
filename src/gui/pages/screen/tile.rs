@@ -172,7 +172,7 @@ pub(super) fn render(
     };
     // In Arrange the kind's view is not built: the contract draws a stand-in, so nothing of the
     // kind can take a press, a key or the keyboard.
-    let arranging = root.app.screen_mode.arranging();
+    let arranging = root.pages.screen.mode.last().arranging();
     let (actions, arranged) = if arranging {
         (
             super::arrange::tile_actions(key, tile, cx),
@@ -248,6 +248,9 @@ pub(super) fn render(
         // Rows scroll by themselves, building only those in view.
         Body::Rows(rows) => pane.fixed().child(rows.0),
         Body::Fills(content) => pane.fixed().child(content),
+        // The stand-in does not scroll: the body's scroll place is the kind's view's, and it
+        // stays where Play left it.
+        other if arranging => pane.fixed().child(body(other)),
         other => pane.scroll(&scroll).child(body(other)),
     };
     // A tile's footer shows while its content does (in Play); in Arrange its lines show in the

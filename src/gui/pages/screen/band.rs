@@ -33,7 +33,7 @@ pub(super) fn render(
         .h(Density::Read.row())
         .border_t(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline);
-    if root.app.screen_mode.arranging() {
+    if root.pages.screen.mode.last().arranging() {
         let (left, right) = super::arrange::band(root, shown, window, cx);
         return band
             .child(div().flex_1().min_w_0().child(left))
@@ -118,7 +118,7 @@ fn dot(
             cx.notify();
         }))
         .on_click(cx.listener(move |root, _, _, cx| {
-            root.app.screen_kept.show(campaign, &grid_id);
+            super::show_grid(root, campaign, &grid_id);
             cx.notify();
         }));
     // The 24 px target is the dot's whole box, its focus ring inside it.

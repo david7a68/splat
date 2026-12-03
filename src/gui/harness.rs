@@ -214,31 +214,39 @@ impl Shell {
 
     /// An outside change of the active campaign's `DM screen.json` (a sync, an editor), the one
     /// way a test lands one: `bytes` go into the file; the DM screen's follower is brought to the
-    /// wake it asked for, on its own clock (it must have asked: a page that forgets its wake
-    /// fails here); and one pass of the frame logic runs, as the poll timer runs it at that wake.
-    /// No sleep, no other part's timer, and no forced draw before the page took the change; one
-    /// frame after it shows what it took.
+    /// wake it asked for, on its own clock, and the frame it asked the context's waker for comes
+    /// due (it must have asked for both: a page that forgets its wake fails here); then the
+    /// production poll's own timer fires, which takes that frame and runs the frame logic. The
+    /// page must have read the file then, before any frame is drawn: no sleep, no other part's
+    /// timer, no frame logic run by the test. One frame after it shows what it took.
     pub(crate) fn outside_change(&mut self, bytes: &[u8]) {
-        let path = self
-            .read(|root| root.app.screen.path())
-            .expect("a campaign is open");
+        let (path, before) = self.read(|root| {
+            let screen = &root.app.screen;
+            (
+                screen.path().expect("a campaign is open"),
+                screen.revision(),
+            )
+        });
         std::fs::write(&path, bytes).expect("the DM screen file");
+        // No settle here: a frame drawn now would read the file before the poll does.
         let root = self.root.clone();
-        let asked = self
+        let (asked, waker) = self
             .cx
-            .update_window(self.window, |_, window, cx| {
-                root.update(cx, |root, cx| {
-                    let asked = root.app.screen.follower_to_its_wake();
-                    if asked {
-                        root.frame_logic(window, cx);
-                    }
-                    asked
+            .update_window(self.window, |_, _, cx| {
+                root.update(cx, |root, _| {
+                    (root.app.screen.follower_to_its_wake(), root.ctx.waker())
                 })
             })
             .expect("the window");
         assert!(
-            asked,
+            asked && waker.come_due(),
             "the DM screen asked for the frame that reads its file"
+        );
+        self.cx.advance_clock(super::POLL_EVERY);
+        self.cx.run_until_parked();
+        assert!(
+            self.read(|root| root.app.screen.revision()) != before,
+            "the page read its file at the wake it asked for, before any frame"
         );
         self.closed_after_a_frame();
     }
