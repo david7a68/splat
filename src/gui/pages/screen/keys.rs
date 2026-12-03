@@ -73,6 +73,35 @@ fn typed(key: &str) -> bool {
     key.chars().count() == 1
 }
 
+/// Ctrl+J while the DM screen is shown: the first section tile on this session's note in the
+/// grid shown takes the keyboard (`tiles::take_keyboard`), and the Notes panel does not open.
+/// False on a grid without one: Notes is the side panel, as on every page.
+pub(crate) fn notes_key(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    if root.app.page != crate::Page::Screen || super::mode(root, window).arranging() {
+        return false;
+    }
+    let Some(View::Grid(shown)) = super::view(root) else {
+        return false;
+    };
+    tiles::take_keyboard(root, &shown.tiles(), window, cx)
+}
+
+/// Ctrl+S while the DM screen is shown and a tile's note has the keyboard: that note saves
+/// (`tiles::save_key`). False when no tile's note has it.
+pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
+    if root.app.page != crate::Page::Screen {
+        return false;
+    }
+    let Some(View::Grid(shown)) = super::view(root) else {
+        return false;
+    };
+    tiles::save_key(root, &shown.tiles(), window, cx)
+}
+
 /// The tile of the shown grid that holds the keyboard, by its place in reading order.
 fn holding(
     root: &SplatRoot,
@@ -193,5 +222,5 @@ fn tile_key(
         .screen
         .tile_if(held)
         .is_some_and(|state| state.focus.is_focused(window));
-    tiles::key(root, held, tile, key, own, cx)
+    tiles::key(root, held, tile, key, own, window, cx)
 }

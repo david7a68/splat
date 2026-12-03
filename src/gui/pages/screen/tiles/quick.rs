@@ -189,7 +189,10 @@ pub(super) fn view(
         });
     }
     if let Some(fault) = super::trackers_fault(&root.app.trackers) {
-        return View::body(Body::Missing(fault));
+        return View::body(Body::Missing {
+            words: fault,
+            next: None,
+        });
     }
     let chosen = chosen(root, quick, &room.key, cx);
     let from = asked_in(&room.key);

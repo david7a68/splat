@@ -150,7 +150,7 @@ pub(super) fn view(
         room,
         ids,
         height,
-        move |_, at, window, _| item(&projection, &name, wide, at, window),
+        move |_, at, _, window, _| item(&projection, &name, wide, at, window),
         window,
         cx,
     );

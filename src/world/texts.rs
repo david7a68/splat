@@ -406,6 +406,42 @@ impl Texts {
             .map(|text| text.draft.body.snapshot())
     }
 
+    /// The draft's words of the note now, with their headings (`NoteBody::headings`: read
+    /// once per change of the words).
+    pub fn headings(
+        &self,
+        campaign: Uuid,
+        id: Uuid,
+    ) -> Option<(
+        crate::note_editor::history::Snapshot,
+        std::sync::Arc<crate::note_draft::headings::Headings>,
+    )> {
+        self.store
+            .borrow_mut()
+            .find(campaign, id)
+            .map(|text| (text.draft.body.snapshot(), text.draft.body.headings()))
+    }
+
+    /// The app's own write of the whole words at `place`, the caret after it at `caret` (a
+    /// section tile's `Add the heading`): one closed step of the note's one history, which
+    /// Ctrl+Z takes back (`NoteBody::own_words`).
+    pub fn own(&self, campaign: Uuid, id: Uuid, place: Place, words: String, caret: usize) {
+        let mut store = self.store.borrow_mut();
+        let Some(text) = store.find(campaign, id) else {
+            return;
+        };
+        if text
+            .draft
+            .body
+            .own_words(words, Some((caret..caret, false)))
+            .is_some()
+        {
+            text.draft.edited();
+            text.dropped = None;
+            text.place = place;
+        }
+    }
+
     /// The app's own write of the whole words at `place` (a test's typing): one step of the
     /// note's one history (`NoteBody::own_words`).
     pub fn edited(&self, campaign: Uuid, id: Uuid, place: Place, words: &str) {

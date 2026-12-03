@@ -220,7 +220,8 @@ fn heading(words: &str) -> usize {
 
 /// A view of the note's part: the model of `doc`'s words, with the rule.
 fn part_view(doc: &mut Doc) {
-    doc.model = NoteModel::new(doc.words.clone()).with_part(heading);
+    doc.model = NoteModel::new(doc.words.clone())
+        .with_part(crate::note_editor::PartRule::ToTheEnd(heading));
 }
 
 /// The Notes panel's window on the note is read from the words and the selection, never kept:
@@ -248,7 +249,11 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     let mut doc = Doc::new(&format!("{plan}{rest}"));
     part_view(&mut doc);
     let at_heading = |doc: &Doc| doc.words.find("## What").unwrap();
-    assert_eq!(doc.model.window().get(), plan.len(), "at rest: the part");
+    assert_eq!(
+        doc.model.window().start().get(),
+        plan.len(),
+        "at rest: the part"
+    );
     doc.model
         .set_selection(doc.model.caret(doc.words.find("Wolves").unwrap()));
     // The plan grows above the part: the caret stays on its words, the window on the heading.
@@ -256,9 +261,9 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     doc.own(&words, None);
     let caret = doc.model.selection().unwrap().head.get();
     assert_eq!(&doc.words[caret..caret + 6], "Wolves");
-    assert_eq!(doc.model.window().get(), at_heading(&doc));
+    assert_eq!(doc.model.window().start().get(), at_heading(&doc));
     // No move of the DM's reaches above the window.
-    assert_eq!(doc.model.caret(0).head, doc.model.window());
+    assert_eq!(doc.model.caret(0).head, doc.model.window().start());
     let all = doc.model.select(0..usize::MAX, false);
     assert_eq!(all.range(), at_heading(&doc)..doc.words.len());
     // One replacement across the heading (a rename above and below it): the window is where
@@ -273,7 +278,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         changes[0].0.at < at_heading(&doc) && changes[0].0.at + changes[0].0.new > at_heading(&doc)
     );
     assert_eq!(
-        doc.model.window().get(),
+        doc.model.window().start().get(),
         at_heading(&doc),
         "the window is the heading after one change across it"
     );
@@ -282,11 +287,11 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     part_view(&mut doc);
     let whole = doc.words.clone();
     doc.own("", None);
-    assert_eq!(doc.model.window().get(), 0);
+    assert_eq!(doc.model.window().start().get(), 0);
     doc.undo();
     assert_eq!(doc.words, whole);
     assert_eq!(
-        doc.model.window().get(),
+        doc.model.window().start().get(),
         at_heading(&doc),
         "the window is the heading again"
     );
@@ -302,7 +307,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     }
     assert!(doc.words.contains("## Whxyat happened"), "{}", doc.words);
     assert_eq!(
-        doc.model.window().get(),
+        doc.model.window().start().get(),
         0,
         "no heading matches: the whole note"
     );
@@ -310,7 +315,11 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     assert_eq!(caret, heading_at + 7, "the caret stays after its letters");
     doc.undo();
     assert!(doc.words.contains("## What happened"));
-    assert_eq!(doc.model.window().get(), heading_at, "the part again");
+    assert_eq!(
+        doc.model.window().start().get(),
+        heading_at,
+        "the part again"
+    );
     // Two headings: the caret in the first, the window keeps it while the rule finds the second.
     let two = format!("{plan}## What happened\n\nA.\n\n## What happened\n\nB.\n");
     let mut doc = Doc::new(&two);
@@ -319,7 +328,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     edit_view(&mut doc, 4, "q", false);
     assert!(doc.words.starts_with(&format!("{plan}## Wqhat")));
     assert_eq!(
-        doc.model.window().get(),
+        doc.model.window().start().get(),
         plan.len(),
         "the window keeps the caret's heading"
     );
@@ -332,7 +341,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     // No heading: the whole note.
     let mut none = Doc::new("Plan\n\nWords.\n");
     part_view(&mut none);
-    assert_eq!(none.model.window().get(), 0);
+    assert_eq!(none.model.window().start().get(), 0);
     // A view behind the log takes the words whole: a selection it held has no meaning in them.
     // It becomes a caret at its old byte, clipped, and nothing more: a caret above the part
     // widens the window, one on the heading's line stays there. Select all is the part.
@@ -355,7 +364,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         "a caret above the part stays at its old byte"
     );
     assert!(
-        behind.window().get() <= plan.len(),
+        behind.window().start().get() <= plan.len(),
         "the window widens to it"
     );
     let mut on_heading = behind.clone();
@@ -368,7 +377,7 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         "a caret on the heading's line stays at its old byte"
     );
     behind.set_selection(behind.caret(doc.words.len()));
-    assert_eq!(behind.window().get(), at_heading(&doc));
+    assert_eq!(behind.window().start().get(), at_heading(&doc));
     behind.set_selection(behind.select(0..usize::MAX, false));
     assert_eq!(
         behind.selection().unwrap().range(),
@@ -392,6 +401,146 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         behind.selection().unwrap().range(),
         caret..caret,
         "words taken whole leave a caret at the old caret's byte"
+    );
+    // A section's view (a window with an end), and a step typed in another section of the note
+    // (another view of it): Ctrl+Z from the section's view takes the step back, and the view
+    // shows no change: its caret stays on its words, and its window stays the section.
+    let mut doc = Doc::new(&format!("{plan}{rest}"));
+    let threads = doc.words.find("Ask").unwrap();
+    doc.model.set_selection(doc.model.caret(threads));
+    edit_view(&mut doc, 0, "Then ", false);
+    assert!(doc.words.contains("Then Ask"));
+    let rule = crate::note_editor::PartRule::Bounded(std::rc::Rc::new(|words: &str| {
+        let start = words.find("## What happened\n").map_or(0, |at| at + 17);
+        start
+            ..words[start..]
+                .find("\n## ")
+                .map_or(words.len(), |at| start + at + 1)
+    }));
+    doc.model = NoteModel::new(doc.words.clone()).with_part(rule);
+    let wolves = doc.words.find("Wolves").unwrap();
+    doc.model.set_selection(doc.model.caret(wolves));
+    let window = doc.model.window();
+    assert!(
+        !window.holds(threads),
+        "the other section is outside the window"
+    );
+    doc.undo();
+    assert!(!doc.words.contains("Then "), "Ctrl+Z took the step back");
+    assert_eq!(
+        doc.model.selection().unwrap().range(),
+        wolves..wolves,
+        "the caret stays on the section's words"
+    );
+    assert_eq!(doc.model.window(), window, "the window shows no change");
+    // Other words loaded under the section's caret (a reload with a long paragraph above the
+    // section): the caret is clipped into the section as the words now give it, and the window
+    // stays the section, so the next letter cannot land in that paragraph.
+    let long = format!("{plan}{}\n\n{rest}", "Rain on the ford. ".repeat(20));
+    doc.model.follow(&long, Follow::Whole);
+    let section =
+        long.find("## What happened\n").unwrap() + 17..long.find("\n## Open").unwrap() + 1;
+    let caret = doc.model.selection().unwrap().range();
+    assert!(
+        section.start <= caret.start && caret.end <= section.end,
+        "a reload's caret is clipped into the section: {caret:?} {section:?}"
+    );
+    assert!(
+        !doc.model.window().holds(long.find("Rain").unwrap()),
+        "the window stays the section"
+    );
+    // A section whose only line goes by an outside change (`## NPCs\nRook\n## Loot`, a sync
+    // removes `Rook`): the part has no line, so its window is the one place before the next
+    // heading, and the caret stands there with a seat of no bytes, never on the next heading.
+    // The letter typed there is a new line of the section, before the next heading.
+    let npcs = || {
+        crate::note_editor::PartRule::Bounded(std::rc::Rc::new(|words: &str| {
+            let start = words.find("## NPCs\n").map_or(words.len(), |at| at + 8);
+            start
+                ..words[start..]
+                    .find("## ")
+                    .map_or(words.len(), |at| start + at)
+        }))
+    };
+    let mut doc = Doc::new("## NPCs\nRook\n## Loot\nGold\n");
+    doc.model = NoteModel::new(doc.words.clone()).with_part(npcs());
+    doc.model.set_selection(doc.model.caret(10));
+    doc.reset("## NPCs\n## Loot\nGold\n");
+    let window = doc.model.window();
+    assert_eq!(
+        (window.start().get(), window.end().get()),
+        (8, 8),
+        "its window is one place, with no block"
+    );
+    assert_eq!(
+        doc.model.selection(),
+        Some(doc.model.caret(8)),
+        "the caret stands at that place"
+    );
+    assert_eq!(
+        doc.model.view().map(|view| view.text),
+        Some(""),
+        "its seat holds no bytes: not the next heading"
+    );
+    let caret = SeatByte::new(1);
+    doc.take(
+        "x",
+        ViewSelection {
+            anchor: caret,
+            head: caret,
+        },
+    );
+    assert_eq!(
+        doc.words, "## NPCs\nx\n## Loot\nGold\n",
+        "the letter is a new line of the section"
+    );
+    let window = doc.model.window();
+    assert_eq!(
+        &doc.words[window.start().get()..window.end().get()],
+        "x",
+        "the window is the new line"
+    );
+    // A view at rest on a part with no line opens at its place, and so does a note that ends
+    // on the heading's line: the letter comes after a line ending.
+    let mut resting = NoteModel::new("## NPCs\n## Loot\n").with_part(npcs());
+    resting.open();
+    assert_eq!(
+        resting.view().map(|view| view.text),
+        Some(""),
+        "a view opened on a part with no line takes no block"
+    );
+    let mut doc = Doc::new("## NPCs");
+    doc.model = NoteModel::new(doc.words.clone()).with_part(npcs());
+    doc.model.open();
+    doc.take(
+        "x",
+        ViewSelection {
+            anchor: caret,
+            head: caret,
+        },
+    );
+    assert_eq!(
+        doc.words, "## NPCs\nx",
+        "the letter is on a line of its own"
+    );
+    // The Notes panel: Undo of a step made on the page above the part puts back the selection
+    // it states, and the panel shows from its block.
+    let mut doc = Doc::new(&format!("{plan}{rest}"));
+    doc.model.set_selection(doc.model.caret(0));
+    edit_view(&mut doc, 0, "Then ", false);
+    part_view(&mut doc);
+    let wolves = doc.words.find("Wolves").unwrap();
+    doc.model.set_selection(doc.model.caret(wolves));
+    doc.undo();
+    let caret = doc.model.selection().unwrap().range();
+    assert!(
+        caret.end < plan.len(),
+        "the panel takes the selection Undo states: {caret:?}"
+    );
+    assert_eq!(
+        doc.model.window().start().get(),
+        0,
+        "and shows from its block"
     );
 }
 
@@ -543,28 +692,51 @@ proptest! {
     })]
 
     /// For any words and any selection a view comes to (stated by a change, set, typed), the
-    /// selection lies inside the window, and the window starts a segment.
+    /// selection lies inside the window, the window starts a segment and ends one (or, for a
+    /// section with no line, is one place at a segment's edge): a part that runs to the note's
+    /// end (the Notes panel) and one that ends at the next heading (a section tile) alike.
     #[test]
     fn a_window_holds_its_selection(
         words in "[a#\n ü]{0,30}",
         stated in (any::<usize>(), any::<usize>()),
         typed in "[a#\n]{0,3}",
         set in (any::<usize>(), any::<usize>()),
+        ends in any::<bool>(),
     ) {
         fn rule(words: &str) -> usize {
             words.find("\n#").map_or(0, |at| at + 1)
         }
+        // A section: after the first heading line, to the line of the next one.
+        fn section(words: &str) -> std::ops::Range<usize> {
+            let start = words.find('\n').map_or(words.len(), |at| at + 1);
+            let end = words[start..].find("\n#").map_or(words.len(), |at| start + at + 1);
+            start..end
+        }
         let holds = |model: &NoteModel| -> Result<(), TestCaseError> {
-            let window = model.window().get();
-            prop_assert!(model.segments().iter().any(|segment| segment.text.start == window));
+            let (window, end) = (model.window().start().get(), model.window().end().get());
+            let place = window == end
+                && model
+                    .segments()
+                    .iter()
+                    .any(|segment| segment.text.start == window || segment.text.end == window);
+            prop_assert!(place || model.segments().iter().any(|segment| segment.text.start == window));
+            prop_assert!(place || model.segments().iter().any(|segment| segment.text.end == end));
+            prop_assert!(window <= end, "{window} after {end}");
             if let Some(selection) = model.selection() {
                 prop_assert!(selection.range().start >= window, "{selection:?} above {window}");
+                prop_assert!(selection.range().end <= end, "{selection:?} below {end}");
                 prop_assert!(model.seat().unwrap().start().get() >= window);
+                prop_assert!(model.seat().unwrap().end().get() <= end);
             }
             Ok(())
         };
         let mut doc = Doc::new(&words);
-        doc.model = NoteModel::new(doc.words.clone()).with_part(rule);
+        let part: crate::note_editor::PartRule = if ends {
+            crate::note_editor::PartRule::Bounded(std::rc::Rc::new(section))
+        } else {
+            crate::note_editor::PartRule::ToTheEnd(rule)
+        };
+        doc.model = NoteModel::new(doc.words.clone()).with_part(part);
         holds(&doc.model)?;
         let len = doc.words.len();
         let selection = Selection::of(stated.0 % (len + 1)..stated.1 % (len + 1), false);

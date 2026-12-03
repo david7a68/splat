@@ -191,7 +191,7 @@ fn preview(grid: &Grid, grid_width: Pixels, row_height: f32) -> AnyElement {
         .w(px(PREVIEW_WIDTH))
         .h(px(height.max(line)));
     for (tile, rect) in &laid {
-        let title = tile.kind.title();
+        let title = tile.kind.title().to_string();
         outline = outline.child(
             div()
                 .absolute()

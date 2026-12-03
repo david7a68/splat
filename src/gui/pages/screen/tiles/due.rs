@@ -96,7 +96,10 @@ pub(super) fn view(
     cx: &mut Context<SplatRoot>,
 ) -> View {
     if let Some(fault) = super::trackers_fault(&root.app.trackers) {
-        return View::body(Body::Missing(fault));
+        return View::body(Body::Missing {
+            words: fault,
+            next: None,
+        });
     }
     let list = list(root, &room.key, cx);
     if list.rows.is_empty() {
@@ -111,7 +114,7 @@ pub(super) fn view(
         room,
         ids,
         row_height(),
-        move |_, at, _, _| row(&list.rows, at),
+        move |_, at, _, _, _| row(&list.rows, at),
         window,
         cx,
     ))

@@ -1,7 +1,8 @@
 //! The tile contract: one owner draws every tile, and each kind gives it only its [`View`].
 //!
 //! - **Title line.** One `Read` row: the title in `Label` at the tile's text edge (muted, or in
-//!   the text colour while the tile holds the keyboard), cut with `…` and whole in hover and its
+//!   the text colour while the tile holds the keyboard): a kind's name in capitals, the DM's
+//!   words as written (`screen::Title`), cut with `…` and whole in hover and its
 //!   accessible name; then the kind's actions at its end. Under it a hairline, or the accent rule
 //!   while the tile holds the keyboard, in one slot, so nothing changes size.
 //! - **Body and footer.** A `Pane`: the body scrolls inside the tile beside its lane. Its
@@ -122,8 +123,11 @@ pub(super) enum Body {
         action: Option<AnyElement>,
     },
     /// What the tile refers to is not there (a note, a heading, an entry), or its kind needs a
-    /// newer Splat: what is missing, by name. Only this tile stops.
-    Missing(SharedString),
+    /// newer Splat: what is missing, by name, and where the DM can mend it. Only this tile stops.
+    Missing {
+        words: SharedString,
+        next: Option<SharedString>,
+    },
 }
 
 /// What a kind's view knows of its tile.
@@ -182,8 +186,14 @@ fn title_height() -> Pixels {
 }
 
 /// A row's identity in its tile: a value its kind gives that names the row's item (a player's
-/// id, a notice's reference), never its place. The keyboard, the chosen row, Enter, a press and
-/// the second act's key go with it.
+/// id, a notice's reference), never its place. The keyboard, the chosen row, Enter, a press, the
+/// second act's key, and every element id of the row and of its controls go with it, so GPUI's
+/// state of an element (its hover, its tooltip, a press in progress) stays with its item when the
+/// rows move.
+///
+/// A kind whose items can be equal (two lines with the same words) puts the count of the equal
+/// items in their identities' words: after a change that leaves the item uncertain, its identity
+/// is new, so the keyboard goes back to the tile and Enter acts on nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RowId(SharedString);
 
@@ -191,13 +201,68 @@ impl RowId {
     pub fn new(id: impl Into<SharedString>) -> Self {
         Self(id.into())
     }
+
+    /// Its words, as they name the row's elements (`screen-row-press-<tile>-<words>`).
+    pub fn words(&self) -> &str {
+        &self.0
+    }
 }
 
-/// The rows' keyboard focus in a tile's window state: one handle for each row's identity, in the
-/// rows' order, kept while its item is there.
+/// The focus handles of one row: the row's own, and those of the controls in it, which the
+/// contract makes (its act's button, its link, `RowControls::link`, and its second act,
+/// [`Aside`]). A kind never makes a focus handle for something in a row.
+struct RowHandles {
+    row: gpui::FocusHandle,
+    act: gpui::FocusHandle,
+    link: gpui::FocusHandle,
+    aside: gpui::FocusHandle,
+}
+
+impl RowHandles {
+    fn new(cx: &mut Context<SplatRoot>) -> Self {
+        Self {
+            row: cx.focus_handle().tab_stop(true),
+            act: cx.focus_handle().tab_stop(true),
+            link: cx.focus_handle().tab_stop(true),
+            aside: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    /// Whether the row or a control in it has the keyboard.
+    fn held(&self, window: &Window) -> bool {
+        [&self.row, &self.act, &self.link, &self.aside]
+            .into_iter()
+            .any(|focus| focus.is_focused(window))
+    }
+}
+
+/// What a row's content may hold that takes the keyboard, made by the contract for that row's
+/// item: its id and its focus handle go with the item (`RowId`), so Tab to it and a change above
+/// it never move the keyboard to another item.
+pub(super) struct RowControls {
+    /// `<tile>-<row id>`: the part of every element id of the row.
+    name: String,
+    link: gpui::FocusHandle,
+}
+
+impl RowControls {
+    /// The row's one link (an item's name that opens it): a Tab stop of its own, inside the
+    /// row's ring.
+    #[allow(dead_code, reason = "the encounter rows' name link is the first")]
+    pub fn link(&self, words: impl Into<SharedString>) -> kit::Link {
+        kit::Link::new(
+            ElementId::Name(format!("screen-row-link-{}", self.name).into()),
+            words,
+        )
+        .keyboard(self.link.clone(), None, None)
+    }
+}
+
+/// The rows' keyboard focus in a tile's window state: the handles of each row's identity, in
+/// the rows' order, kept while its item is there.
 pub(crate) struct RowFocus {
     ids: std::sync::Arc<[RowId]>,
-    handles: Vec<gpui::FocusHandle>,
+    handles: Vec<RowHandles>,
 }
 
 impl Default for RowFocus {
@@ -218,15 +283,20 @@ impl RowFocus {
         held
     }
 
-    /// The row that has the keyboard, by its place now.
-    pub(crate) fn held(&self, window: &Window) -> Option<usize> {
-        self.handles
-            .iter()
-            .position(|focus| focus.is_focused(window))
+    /// The identities of the rows, in their order.
+    #[cfg(test)]
+    pub(crate) fn ids(&self) -> &[RowId] {
+        &self.ids
     }
 
-    /// Follow the kind's rows `ids`: a row keeps its handle by its identity, wherever it moved; a
-    /// new row gets a new one. Returns whether the row with the keyboard is gone. Only a new list
+    /// The row that has the keyboard (the row, or a control in it), by its place now.
+    pub(crate) fn held(&self, window: &Window) -> Option<usize> {
+        self.handles.iter().position(|row| row.held(window))
+    }
+
+    /// Follow the kind's rows `ids`: a row keeps its handles by its identity, wherever it moved; a
+    /// new row gets new ones. Returns whether the row with the keyboard (on the row or on a
+    /// control in it) is gone. Only a new list
     /// does work (the kind keeps its ids in one `Arc` while they do not change).
     fn follow(
         &mut self,
@@ -238,7 +308,7 @@ impl RowFocus {
             return false;
         }
         let held = self.held(window).map(|at| self.ids[at].clone());
-        let mut kept: std::collections::HashMap<RowId, gpui::FocusHandle> = self
+        let mut kept: std::collections::HashMap<RowId, RowHandles> = self
             .ids
             .iter()
             .cloned()
@@ -246,10 +316,7 @@ impl RowFocus {
             .collect();
         self.handles = ids
             .iter()
-            .map(|id| {
-                kept.remove(id)
-                    .unwrap_or_else(|| cx.focus_handle().tab_stop(true))
-            })
+            .map(|id| kept.remove(id).unwrap_or_else(|| RowHandles::new(cx)))
             .collect();
         self.ids = ids.clone();
         held.is_some_and(|held| !ids.contains(&held))
@@ -272,7 +339,13 @@ pub(super) fn render(
     let focused = focus.contains_focused(window, cx);
     let title = tile.kind.title();
     let width = px(rect.width);
-    let title_width = kit::measure::width(window, Type::Label, &title.to_uppercase());
+    // A kind's name in the title's capitals; the DM's words as they wrote them.
+    let title_width = match &title {
+        crate::screen::Title::Kind(words) => {
+            kit::measure::width(window, Type::Label, &words.to_uppercase())
+        }
+        crate::screen::Title::Words(words) => kit::measure::width(window, Type::Label, words),
+    };
     let room = Room {
         key: key.clone(),
         width,
@@ -319,12 +392,8 @@ pub(super) fn render(
                 .id(part("title-words"))
                 .flex_1()
                 .min_w_0()
-                .child(kit::text::one_line(
-                    Type::Label,
-                    if focused { c.text } else { c.muted },
-                    title.clone(),
-                ))
-                .with_tooltip(title.clone()),
+                .child(title_words(&title, if focused { c.text } else { c.muted }))
+                .with_tooltip(title.to_string()),
         )
         .child(
             div()
@@ -438,13 +507,20 @@ fn body(body: Body) -> AnyElement {
             .child(kit::text(Type::Body, c.muted, words))
             .children(action)
             .into_any_element(),
-        Body::Missing(words) => div()
+        Body::Missing { words, next } => div()
             .flex()
             .flex_row()
             .items_start()
             .gap(XS)
             .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
-            .child(div().min_w_0().child(kit::text(Type::Body, c.text, words)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(kit::text(Type::Body, c.text, words))
+                    .children(next.map(|next| kit::text(Type::Body, c.muted, next))),
+            )
             .into_any_element(),
     }
 }
@@ -500,7 +576,14 @@ pub(super) fn rows(
     room: &Room,
     ids: std::sync::Arc<[RowId]>,
     height: Pixels,
-    row: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) -> RowContent + 'static,
+    row: impl Fn(
+        &mut SplatRoot,
+        usize,
+        &RowControls,
+        &mut Window,
+        &mut Context<SplatRoot>,
+    ) -> RowContent
+    + 'static,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Body {
@@ -516,6 +599,7 @@ pub(super) fn rows(
     // A narrow row's second act takes a line under its words.
     let under = Density::Read.control() + XS;
     let whole = if narrow { height + under } else { height };
+    let count = ids.len();
     Body::Rows(Rows(
         div()
             .relative()
@@ -530,24 +614,33 @@ pub(super) fn rows(
                     .child(kit::uniform_column(
                         ElementId::Name(format!("screen-rows-{name}").into()),
                         &scroll,
-                        ids.len(),
+                        count,
                         cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
                             range
                                 .filter_map(|at| {
-                                    let focus = root
+                                    let handles = &root
                                         .pages
                                         .screen
                                         .tile_if(&key)?
                                         .row_focus
                                         .handles
-                                        .get(at)?
-                                        .clone();
-                                    let given = row(root, at, window, cx);
+                                        .get(at)?;
+                                    let (focus, act, link, aside) = (
+                                        handles.row.clone(),
+                                        handles.act.clone(),
+                                        handles.link.clone(),
+                                        handles.aside.clone(),
+                                    );
+                                    // Every element id of the row is named by its item.
+                                    let controls = RowControls {
+                                        name: format!("{name}-{}", ids.get(at)?.words()),
+                                        link,
+                                    };
+                                    let given = row(root, at, &controls, window, cx);
                                     Some(row_element(
-                                        &name,
-                                        at,
+                                        &controls.name,
                                         given,
-                                        &focus,
+                                        [&focus, &act, &aside],
                                         height,
                                         narrow.then_some(under),
                                         window,
@@ -565,15 +658,10 @@ pub(super) fn rows(
 
 /// One row: the row and its ring around the content and the act's button, then the second act
 /// outside the ring, beside it or (`under`: the line's height) under the words.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one row's parts, from `rows` alone"
-)]
 fn row_element(
-    name: &str,
-    at: usize,
+    item: &str,
     given: RowContent,
-    focus: &gpui::FocusHandle,
+    [focus, act_focus, aside_focus]: [&gpui::FocusHandle; 3],
     height: Pixels,
     under: Option<Pixels>,
     window: &Window,
@@ -581,7 +669,7 @@ fn row_element(
 ) -> AnyElement {
     let act = given.act.clone();
     let content = div()
-        .id(ElementId::Name(format!("screen-row-{name}-{at}").into()))
+        .id(ElementId::Name(format!("screen-row-{item}").into()))
         .flex_1()
         .min_w_0()
         .h_full()
@@ -592,7 +680,7 @@ fn row_element(
             content.tooltip(kit::tooltip::tip(hover.into()))
         });
     let mut row = kit::Row::new(
-        ElementId::Name(format!("screen-row-press-{name}-{at}").into()),
+        ElementId::Name(format!("screen-row-press-{item}").into()),
         given.name,
     )
     .steady()
@@ -606,9 +694,10 @@ fn row_element(
         // The row's own act, as words: its press goes no further, to the row's press.
         row = row.child(
             kit::Button::quiet(
-                ElementId::Name(format!("screen-row-act-{name}-{at}").into()),
+                ElementId::Name(format!("screen-row-act-{item}").into()),
                 words,
             )
+            .focus_handle(act_focus)
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, _, cx| {
                 cx.stop_propagation();
@@ -624,10 +713,11 @@ fn row_element(
     };
     let (pressed, keyed, key) = (aside.act.clone(), aside.act, aside.key);
     let button = kit::Button::quiet(
-        ElementId::Name(format!("screen-row-aside-{name}-{at}").into()),
+        ElementId::Name(format!("screen-row-aside-{item}").into()),
         aside.label,
     )
     .name(aside.name)
+    .focus_handle(aside_focus)
     .density(Density::Read)
     .on_click(cx.listener(move |root, _, _, cx| {
         pressed(root, cx);
@@ -697,12 +787,23 @@ pub(super) fn step_rows(
     state
         .rows
         .scroll_to_item(next, gpui::ScrollStrategy::Nearest);
-    let focus = state.row_focus.handles[next].clone();
+    let focus = state.row_focus.handles[next].row.clone();
     window.focus(&focus, cx);
     true
 }
 
 use kit::WithTooltip as _;
+
+/// A tile's title on one line: a kind's name in the title's capitals, the DM's words as they
+/// wrote them (`NPCs`). Every place that draws a tile's title draws it here.
+pub(super) fn title_words(title: &crate::screen::Title, color: gpui::Hsla) -> gpui::Div {
+    match title {
+        crate::screen::Title::Kind(words) => kit::text::one_line(Type::Label, color, words.clone()),
+        crate::screen::Title::Words(words) => {
+            kit::text::as_written(Type::Label, color, words.clone()).truncate()
+        }
+    }
+}
 
 /// The tile's footer: the DM screen file's own result of this tile's act, with its Undo, and the
 /// lines the kind's data owner issued (`tiles::footer`), in the one order; in a `short` tile, its

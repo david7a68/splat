@@ -173,11 +173,16 @@ impl Heights {
             .clone()
     }
 
-    /// The flow of a frame at `key`: the drawn rows from `first` on, the hole in the place of the
-    /// rows it `covers`; each row not known on its own, the known ones between in runs. A change
-    /// of the key forgets every height. A frame where nothing changed is a run, the hole and a
-    /// run.
-    pub fn plan(&mut self, key: MeasureKey, first: usize, covers: Option<Range<usize>>) -> Flow {
+    /// The flow of a frame at `key`: the drawn rows (`drawn`: from the first up to the row after
+    /// the last), the hole in the place of the rows it `covers`; each row not known on its own,
+    /// the known ones between in runs. A change of the key forgets every height. A frame where
+    /// nothing changed is a run, the hole and a run.
+    pub fn plan(
+        &mut self,
+        key: MeasureKey,
+        drawn: Range<usize>,
+        covers: Option<Range<usize>>,
+    ) -> Flow {
         if self.key != Some(key) {
             self.key = Some(key);
             self.rows.fill(None);
@@ -186,7 +191,7 @@ impl Heights {
         }
         self.loading.clear();
         let sums = self.sums();
-        let len = self.rows.len();
+        let (first, len) = (drawn.start, drawn.end.min(self.rows.len()));
         let mut parts = Vec::new();
         let mut from = first;
         let run = |parts: &mut Vec<Part>, rows: Range<usize>| {
@@ -195,7 +200,11 @@ impl Heights {
             }
         };
         let skip = self.unknown.partition_point(|at| *at < first);
-        let mut unknown = self.unknown[skip..].iter().copied().peekable();
+        let mut unknown = self.unknown[skip..]
+            .iter()
+            .copied()
+            .take_while(|at| *at < len)
+            .peekable();
         let mut hole = covers;
         loop {
             let next = unknown.peek().copied();
@@ -290,26 +299,34 @@ pub(super) enum Slot {
     Hole,
 }
 
-/// Where the drawn rows lie in the document, from the sums: the rows from `first` on, and the
-/// hole's row in the place of the rows it covers.
+/// Where the drawn rows lie in the document, from the sums: the rows from `first` up to `end`,
+/// and the hole's row in the place of the rows it covers.
 pub(super) struct Layout {
     sums: Rc<Vec<Pixels>>,
     first: usize,
+    /// The row after the last drawn (`Markdown::end`).
+    end: usize,
     /// The rows the hole covers (from `first` on), and its height.
     hole: Option<(Range<usize>, Pixels)>,
 }
 
 impl Layout {
-    pub fn new(measured: &Measured, first: usize, hole: Option<(Range<usize>, Pixels)>) -> Self {
+    pub fn new(
+        measured: &Measured,
+        drawn: Range<usize>,
+        hole: Option<(Range<usize>, Pixels)>,
+    ) -> Self {
         Self {
+            end: drawn.end.min(measured.sums.len() - 1),
             sums: measured.sums.clone(),
-            first,
+            first: drawn.start,
             hole,
         }
     }
 
+    /// The row after the last drawn.
     fn len(&self) -> usize {
-        self.sums.len() - 1
+        self.end
     }
 
     /// How far the rows after the hole move: the hole's height less the rows it covers.
@@ -511,17 +528,18 @@ impl Placement {
 pub(super) struct TabRows(pub Rc<Vec<usize>>);
 
 impl TabRows {
-    /// The Tab-stop rows from `first` on that Tab or Shift+Tab can reach next: the first and the
+    /// The Tab-stop rows drawn (`drawn`) that Tab or Shift+Tab can reach next: the first and the
     /// last; the row whose stop has the keyboard (`focused`) and the ones before and after it;
     /// the ones before and after the hole. GPUI's Tab goes to a stop drawn in the frame, so these
     /// keep every Tab path whole.
     pub fn reach(
         &self,
-        first: usize,
+        drawn: Range<usize>,
         focused: Option<usize>,
         hole: Option<&Range<usize>>,
     ) -> Vec<usize> {
-        let rows = &self.0[self.0.partition_point(|at| *at < first)..];
+        let rows = &self.0[self.0.partition_point(|at| *at < drawn.start)
+            ..self.0.partition_point(|at| *at < drawn.end)];
         let mut reach = Vec::new();
         reach.extend(rows.first());
         reach.extend(rows.last());
@@ -574,6 +592,8 @@ pub(super) struct PlacedRows {
     pub heights: Rc<RefCell<Heights>>,
     /// The first row drawn (`Markdown::start`).
     pub first: usize,
+    /// The row after the last drawn (`Markdown::end`).
+    pub end: usize,
     pub hole: Option<HoleRow>,
     /// The measure key, with the width of the last layout (none before the first).
     pub key: MeasureKey,
@@ -674,7 +694,7 @@ impl Element for PlacedRows {
         let flow = self
             .heights
             .borrow_mut()
-            .plan(self.key, self.first, covers.clone());
+            .plan(self.key, self.first..self.end, covers.clone());
         let mut laid = Vec::with_capacity(flow.parts.len());
         for part in &flow.parts {
             let (id, element) = match part {
@@ -772,7 +792,11 @@ impl Element for PlacedRows {
             .heights
             .borrow_mut()
             .measure(&requested.flow, &readings);
-        let layout = Layout::new(&measured, self.first, requested.covers.clone().zip(hole));
+        let layout = Layout::new(
+            &measured,
+            self.first..self.end,
+            requested.covers.clone().zip(hole),
+        );
         // The visible part: what clips the document, inside it.
         let mask = window.content_mask().bounds;
         let view = mask.size.height;
@@ -802,7 +826,7 @@ impl Element for PlacedRows {
             });
         }
         let mut stops = self.tab_rows.reach(
-            self.first,
+            self.first..self.end,
             self.focused,
             layout.hole.as_ref().map(|(covered, _)| covered),
         );
@@ -905,7 +929,7 @@ impl PlacedRows {
                 .hole
                 .as_ref()
                 .map_or(0..0, |(covered, _)| covered.clone());
-            for at in (self.first..self.rows.len()).filter(|at| !covered.contains(at)) {
+            for at in (self.first..self.end).filter(|at| !covered.contains(at)) {
                 let mut element = row_element(&self.draw, &self.rows[at], Some(width), window, cx);
                 sum += element.layout_as_root(available(width), window, cx).height;
             }

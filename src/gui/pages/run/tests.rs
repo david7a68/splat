@@ -1253,7 +1253,11 @@ fn run_keys_after_lookup_and_notes() {
         current_name(&mut shell),
         "a letter beside Notes is the note's"
     );
-    let words = shell.update(|root, _, _| root.app.sessions.gv_note_words(true));
+    let words = shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&crate::gui::pages::sessions::NoteView::Panel)
+    });
     assert!(
         words
             .as_ref()

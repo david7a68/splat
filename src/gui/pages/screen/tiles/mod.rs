@@ -11,6 +11,12 @@ mod due;
 mod party;
 mod quick;
 mod run;
+mod section;
+
+#[cfg(test)]
+pub(super) use section::editor_of;
+pub(crate) use section::{Offered, session_editor};
+pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]
 pub(crate) use due::NOTHING_DUE;
@@ -28,6 +34,7 @@ pub(crate) struct Kept {
     pub(crate) party: party::Kept,
     pub(crate) quick: quick::Kept,
     pub(crate) due: due::Kept,
+    pub(crate) section: section::Kept,
 }
 
 /// A kind's settings in progress, kept by the page while its settings dialog is open
@@ -35,6 +42,7 @@ pub(crate) struct Kept {
 /// draft type. A kind with no variant has no settings, and its tile has no `Settings`.
 pub(crate) enum Draft {
     QuickActions(quick::Draft),
+    Section(section::Settings),
 }
 
 impl Draft {
@@ -42,6 +50,7 @@ impl Draft {
     pub(super) fn of(kind: &Kind) -> Option<Self> {
         match kind {
             Kind::QuickActions(quick) => Some(Self::QuickActions(quick::Draft::of(quick))),
+            Kind::Section(section) => Some(Self::Section(section::Settings::of(section))),
             Kind::Party | Kind::Run | Kind::Due | Kind::Unknown(_) => None,
         }
     }
@@ -51,6 +60,7 @@ impl Draft {
     pub(super) fn kind(&self) -> Result<Kind, &'static str> {
         match self {
             Self::QuickActions(draft) => Ok(draft.kind()),
+            Self::Section(settings) => settings.kind(),
         }
     }
 }
@@ -63,9 +73,9 @@ pub(super) fn settings_form(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    let draft = super::settings::draft(root)?;
-    match draft {
+    match super::settings::draft(root)? {
         Draft::QuickActions(draft) => Some(quick::form(root, draft, cx)),
+        Draft::Section(_) => section::settings_form(root, cx),
     }
 }
 
@@ -88,7 +98,7 @@ pub(super) fn footer<'f>(
             let owns = due::owns_newest(root, key, cx);
             trackers_footer(root, frame, lines, owns);
         }
-        Kind::QuickActions(_) | Kind::Party | Kind::Run | Kind::Unknown(_) => {}
+        Kind::QuickActions(_) | Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
     }
 }
 
@@ -148,7 +158,7 @@ pub(super) fn press(
                 root.app.trackers.press_footer(pressed, ticket);
             }
         }
-        Kind::Party | Kind::Run | Kind::Unknown(_) => {}
+        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
     }
 }
 
@@ -165,7 +175,11 @@ pub(super) fn view(
         Kind::Run => run::view(root, room, cx),
         Kind::QuickActions(quick) => quick::view(root, quick, room, window, cx),
         Kind::Due => due::view(root, room, window, cx),
-        Kind::Unknown(_) => View::body(Body::Missing(NEEDS_NEWER.into())),
+        Kind::Section(section) => section::view(root, tile, section, room, window, cx),
+        Kind::Unknown(_) => View::body(Body::Missing {
+            words: NEEDS_NEWER.into(),
+            next: None,
+        }),
     }
 }
 
@@ -178,11 +192,13 @@ pub(super) fn key(
     tile: &Tile,
     key: &str,
     own: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match &tile.kind {
         Kind::Party | Kind::Due | Kind::Unknown(_) => false,
         Kind::Run => run::key(root, key, own, cx),
         Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
+        Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
     }
 }

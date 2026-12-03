@@ -25,7 +25,7 @@ mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, SettingsDraft};
-pub use kind::{Kind, QuickActions};
+pub use kind::{Kind, QuickActions, Section, Target, Title};
 pub use mode::{Ground, Mode, Move, PageMode};
 pub use settings::{Kept, RowHeight, settings};
 pub use state::{DmScreen, FILE, Screen, Unreadable};
