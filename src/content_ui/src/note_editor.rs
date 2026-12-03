@@ -756,8 +756,11 @@ pub enum PartRule {
     /// moved (a reload, another view's step) is clipped into the part as the words now give it;
     /// only an edit made in this view takes the window past the part, to the caret's block, which
     /// it keeps until the caret leaves it.
-    Bounded(std::rc::Rc<dyn Fn(&str) -> Range<usize>>),
+    Bounded(Bounds),
 }
+
+/// A section tile's rule ([`PartRule::Bounded`]): the part's bytes in the words given.
+pub type Bounds = std::rc::Rc<dyn Fn(&str) -> Range<usize>>;
 
 impl PartRule {
     /// The part's bytes in `words`.

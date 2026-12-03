@@ -175,7 +175,7 @@ fn preview(grid: &Grid, grid_width: Pixels, row_height: f32, window: &mut Window
         .w(px(PREVIEW_WIDTH))
         .h(px(height.max(line)));
     for (tile, rect) in &laid {
-        let title = tile.kind.title();
+        let title = tile.kind.title().to_string();
         let room = rect.width - f32::from(XS) * 2.0;
         let holds = f32::from(kit::measure::width(window, Type::Small, &title)) <= room
             && rect.height >= line + f32::from(XS);

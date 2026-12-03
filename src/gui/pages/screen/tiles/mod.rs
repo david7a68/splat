@@ -108,7 +108,10 @@ pub(super) fn view(
         Kind::Party => party::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
         Kind::Section(section) => section::view(root, tile, section, room, window, cx),
-        Kind::Unknown(_) => View::body(Body::Missing(NEEDS_NEWER.into())),
+        Kind::Unknown(_) => View::body(Body::Missing {
+            words: NEEDS_NEWER.into(),
+            next: None,
+        }),
     }
 }
 

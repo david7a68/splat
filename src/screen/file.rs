@@ -89,6 +89,7 @@ pub fn built_in() -> Screen {
         let place = grid.first_free(kind.spec().default);
         let id = TileId(
             kind.title()
+                .words()
                 .to_lowercase()
                 .replace(char::is_whitespace, "-"),
         );

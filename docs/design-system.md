@@ -241,7 +241,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 
 | Part | Call | Use |
 | --- | --- | --- |
-| Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
+| Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.on_click(f)` | One primary in a view. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).disabled(bool).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. `disabled` draws it at the disabled opacity and ignores its press |
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there |
@@ -265,6 +265,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
+| Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a page draws itself (the note's `/` menu) starts from it |
 | Creature filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
@@ -3785,7 +3786,8 @@ over a change it did not see.
 
 ### The tile
 
-- **Title line.** One `Read` row: the title in `Label` at the tile's text edge, then the tile's own actions
+- **Title line.** One `Read` row: the title in `Label` at the tile's text edge (a kind's name in capitals, the
+  DM's words as they wrote them: `screen::Title`), then the tile's own actions
   as icon buttons at its end, each 24 px and clear of the tile's edge. A hairline lies under it. The title
   shortens with `…` and keeps its whole words in hover and its accessible name.
 - **Focus.** The tile that holds the keyboard has its title in the text colour and an accent rule under the
@@ -3795,7 +3797,8 @@ over a change it did not see.
   footers](#panes-and-footers). A tile's Undo is the tile's, and no tile shows another tile's message.
 - **A wrong reference stops only its tile.** A note that is gone, a heading that is gone, an entry that no
   package gives, a quick action that is no longer in play: that tile says what is missing by name, at the
-  empty state's place, and every other tile works.
+  empty state's place, with where the DM can mend it on a second muted line when there is such a place
+  (`Choose another note in Arrange.`), and every other tile works.
 - **Keys.** F6 and Shift+F6 move the keyboard to the next and the previous tile in reading order, and wrap.
   Alt+1 to Alt+9 go to tile N. The page's keys work wherever the keyboard is while the page is shown (a rail
   item just pressed, Lookup beside it). In a tile, Tab reaches each control. The keys below act while their tile has
@@ -3842,9 +3845,15 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - It shows the words under one heading: **this session's** heading (by its words, in the note of the session
   being played, so the tile follows to the next session) or **a note's** heading (one note of the campaign,
   by its path). Its settings are the choice of the two (`This session`, `A note`), the note's path (its help
-  names the note it finds), and the heading, chosen from the note's headings in a drop-down or typed.
-  `Save` waits for a heading, and for a path when `A note` is chosen.
-- Its title is the heading's words. A fixed note's name follows in muted `Small` while the line holds it.
+  says `Finds “Gate Mechanics”.` or `No note at this path.`), and the heading: one text field, typed or
+  chosen from the note's headings in its menu, which opens over the form, so the buttons stay where they
+  are. The headings offered are those of the note the tile would show. `Save` waits for a heading, and
+  for a path when `A note` is chosen.
+- One function finds the tile's note by its file: the note's one open draft when there is one (the note
+  open on Sessions, also when a tile names its file by path; World's draft of a world note of the DM's),
+  else the index's words, else why there is none. The tile and its settings read it. A path finds its
+  note's exact spelling first; in another case only when one note has that spelling.
+- Its title is the heading's words, as the DM wrote them (`NPCs`, never in capitals). A fixed note's name follows in muted `Small` while the line holds it.
 - The body is the note editor as a window on the whole note, by the Notes panel's rules ([Notes
   panel](#notes-panel)), with an end as well as a start. One function (`sessions::section`) gives the
   section. The heading's own line is not in the window, nor are the blank lines under it. The title rule
@@ -3861,17 +3870,30 @@ Each kind has a least span, below which a resize stops, and a default span for a
     whose window does not hold that step shows no change. Ctrl+S saves the note.
   - On this session's note, the note's `/` menu works in the tile as on Sessions: it opens at the `/` in
     the tile, stays inside the window, and its link goes into the note's one draft. Escape after a command
-    puts the caret back in the window. A tile on a note of the campaign has no `/` menu: World's editor
-    has none.
+    puts the caret back in the window. The menu belongs to the editor it opened in: once that editor is
+    not shown, or shows another session or heading, the menu reads as closed, and its link goes in only
+    at a place inside that editor's window. A tile on a note of the campaign has no `/` menu: World's
+    editor has none.
+- The body has one state at a time, moved by one function: no note (a stop), no such heading, nothing
+  under it, the editor, or a read note. What the heading finds in the words is read once per change of
+  the words or the heading. While the DM writes in the tile (the keyboard in its editor or in the editor's
+  `/` menu), the editor stays, whatever the words now give the heading, until the keyboard leaves the tile
+  or the heading is gone.
 - With no such heading, the tile says `No “NPCs” heading in this session’s note` (or the note's name), with
-  `Add the heading`, which appends it to the note as a text step. A heading with no line under it before
-  the next heading says `Nothing under “NPCs” yet.`, with `Write here`, which puts a line break under it as a
-  text step. Enter on the tile acts as the link. An old session's words are never shown.
+  `Add the heading`, which appends it to the note as a text step, only when the note's own reading then
+  finds it there; else the tile says `Splat cannot add it at the note’s end. Add it in the note by hand.`
+  and changes nothing. A heading with no words under it (no line, or blank lines only) says
+  `Nothing under “NPCs” yet.`, with `Write here`, which puts the caret under it (after a line break, a text
+  step, when there is no line). Enter on the tile acts as the link. An old session's words are never shown.
+- The body's scroll place belongs to the note and heading it shows: another session or heading starts at
+  the top.
 - A note Splat does not write (a plain note, a package's entry) is read in the tile: the words under the
   heading by the Reader, with no caret. Splat writes only the DM's own world notes.
 - A wrong path, unsaved words on Sessions that keep the played note from opening, and a change on disk under
-  unsaved words stop only the tile, each with its words; the last names where the choice is (`Choose on
-  Sessions`, `Choose in Lookup`).
+  unsaved words stop only the tile, each with its words. A wrong path says `No note at “World/Gone.md”.`
+  with `Choose another note in Arrange.` under it. A change on disk says `“Session 3” changed on disk.` in
+  one line, and its link names where the choice is: `Choose in Notes` while the Notes panel is beside the
+  page, else `Choose on Sessions`; `Choose in Lookup` for a world note.
 - While the shown grid has a section tile on this session's note, Ctrl+J gives the keyboard to the first of
   them in reading order, with the caret where it was (at the window's end the first time), and the Notes
   panel does not open on that grid. On a grid without one, Notes is the side panel, as on every page.

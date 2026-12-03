@@ -875,6 +875,33 @@ fn a_section_tile_is_a_window_with_two_edges() {
         window.clone(),
         "Ctrl+A selects the window"
     );
+    // A heading typed at the start of the section's first line ends the section before it: the
+    // editor keeps the keyboard while the DM writes in it, its window on the caret's block, and
+    // the next letter lands at the caret.
+    shell.press("ctrl-home");
+    shell.type_text("## ");
+    let note = section_note(&mut shell, "happened");
+    assert!(
+        shell.update(move |_, window, cx| note.focused(window, cx)),
+        "the tile's editor keeps the keyboard"
+    );
+    let (caret, shown) = section_read(&mut shell, "happened");
+    assert!(
+        shown.start <= caret.start && caret.end <= shown.end,
+        "the window keeps the caret's block: {caret:?} {shown:?}"
+    );
+    shell.type_text("x");
+    let now = session_words(&mut shell);
+    assert!(
+        now.contains("## What happened\n\n## xWolves at the ford."),
+        "the letter lands at the caret: {now:?}"
+    );
+    for _ in 0..4 {
+        if session_words(&mut shell) != words {
+            shell.press("ctrl-z");
+        }
+    }
+    assert_eq!(session_words(&mut shell), words, "Ctrl+Z takes it back");
     // A heading of the section's level typed at its end ends the section there; the words
     // being typed stay in view while the caret is in their block.
     shell.press("ctrl-end");
@@ -977,6 +1004,31 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     );
     load_session(&mut shell, SESSION_WORDS);
     let path = session_file(&mut shell);
+    // Tile C names the same file by its path: it shows the note's one draft, never the index's
+    // copy of the file.
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let relative = path
+        .strip_prefix(&campaign)
+        .expect("the note is in the campaign")
+        .to_string_lossy()
+        .into_owned();
+    write_screen(
+        &mut shell,
+        &sections_file(&[
+            ("a", 0, 0, 4, 5, r#""heading": "What happened""#),
+            ("a2", 4, 0, 4, 5, r#""heading": "What happened""#),
+            ("b", 8, 0, 4, 5, r#""heading": "Open threads""#),
+            (
+                "c",
+                0,
+                5,
+                4,
+                4,
+                &format!(r#""note": "{relative}", "heading": "What happened""#),
+            ),
+        ]),
+    );
+    shell.wait_for_index();
     shell.update(|root, _, _| root.app.sessions.notes_open = true);
     shell.settle();
     shell.press("ctrl-j");
@@ -992,6 +1044,11 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     assert!(
         open_in(&mut shell, "a").contains("Rain.") && rain >= 2,
         "the edit shows in tile A, in the other tile on the section and in the Notes panel ({rain})"
+    );
+    let (_, c) = section_read(&mut shell, "c");
+    assert!(
+        session_words(&mut shell)[c].contains("Rain."),
+        "the tile on the note's file by its path shows the one draft"
     );
     shell.capture("screen-section-draft__01-one-edit-three-views__1920x1080");
     // The capture saved the note, as the autosave would.
@@ -1054,11 +1111,23 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     shell.settle();
     let words = painted_in(&mut shell, "What happened");
     assert!(
-        words.contains("changed on disk under your words"),
-        "the tile shows the choice's place: {words}"
+        words.contains("changed on disk."),
+        "the tile says what happened, in one line: {words}"
     );
-    assert!(shell.bounds("Choose on Sessions").is_some());
+    assert!(
+        shell.bounds("Choose in Notes").is_some(),
+        "the choice is in the Notes panel beside the page"
+    );
     shell.capture("screen-section-draft__02-changed-on-disk__1920x1080");
+    shell.update(|root, _, cx| {
+        root.app.sessions.notes_open = false;
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        shell.bounds("Choose on Sessions").is_some(),
+        "with no Notes panel, the choice is on Sessions"
+    );
 }
 
 /// A, an unrelated B, and Undo of A across two tiles on two notes (this session's, and a world
@@ -1348,17 +1417,45 @@ fn section_tile_states() {
                     4,
                     r#""note": "Gate Mechanics.md", "heading": "Forced trips""#,
                 ),
+                // One tile per heading of a note Splat reads, and a heading it does not have,
+                // in words too long for the title line: the title is cut, and the note's name
+                // has no room.
+                (
+                    "reliability",
+                    6,
+                    8,
+                    6,
+                    2,
+                    r#""note": "Gate Mechanics.md", "heading": "Reliability""#,
+                ),
+                (
+                    "ships",
+                    9,
+                    5,
+                    3,
+                    3,
+                    r#""note": "Gate Mechanics.md", "heading": "Ships that crossed the strait in the great autumn storm""#,
+                ),
             ]),
         );
+        // What happened runs past its tile: the body scrolls.
+        let long: String = (1..=12)
+            .map(|day| format!("Day {day}: the road north, rain and mud.\n\n"))
+            .collect();
         load_session(
             &mut shell,
             &format!(
                 "## Recap\n{}",
-                SESSION_WORDS.replace(
-                    "- Who cut the ropes?\n",
-                    "- Who cut the ropes?\n- Where did the cart go?\n- Who paid the toll?\n\
-                     - Who lit the fires?\n"
-                )
+                SESSION_WORDS
+                    .replace(
+                        "- Who cut the ropes?\n",
+                        "- Who cut the ropes?\n- Where did the cart go?\n- Who paid the toll?\n\
+                         - Who lit the fires?\n"
+                    )
+                    .replace(
+                        "The ferry ropes were cut.\n\n",
+                        &format!("The ferry ropes were cut.\n\n{long}")
+                    )
             ),
         );
         let words = painted(&mut shell);
@@ -1367,7 +1464,9 @@ fn section_tile_states() {
             "Nothing under “Recap” yet.",
             "No “NPCs” heading in this session’s note.",
             "No note at “World/Gone.md”.",
+            "Choose another note in Arrange.",
             "Every forced trip rolls here.",
+            "No “Ships that crossed the strait in the great autumn storm” heading in “Gate Mechanics”.",
         ] {
             assert!(words.contains(state), "{state}: {words}");
         }
@@ -1455,13 +1554,13 @@ fn section_tile_states() {
         shell.click("Settings of “Ships”");
         let words = painted(&mut shell);
         assert!(words.contains("Ships settings"), "{words}");
-        assert!(words.contains("No note at “World/Gone.md” yet."), "{words}");
+        assert!(words.contains("No note at this path."), "{words}");
         shell.capture(&format!("screen-section-states__03-settings__{suffix}"));
         shell.click("id:screen-section-note");
         shell.press("ctrl-a");
         shell.type_text("Gate Mechanics.md");
         assert!(
-            painted(&mut shell).contains("“Gate Mechanics”"),
+            painted(&mut shell).contains("Finds “Gate Mechanics”."),
             "the path names the note"
         );
         shell.click("id:screen-section-heading");
@@ -1474,7 +1573,7 @@ fn section_tile_states() {
         shell.click("id:screen-section-headings");
         shell.capture(&format!("screen-section-states__04-headings__{suffix}"));
         // The note's headings in its order: `Forced trips`, then `Reliability`.
-        shell.click("id:screen-section-headings-choice-0");
+        shell.click("id:screen-section-headings-menu-Forced trips");
         shell.click("id:screen-settings-save");
         shell.click("Done");
         let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
@@ -1550,14 +1649,15 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         let from = place_of(&mut shell, "fight").expect("the fight");
         let fight = shell.bounds("move Fight").expect("the fight's cover");
         let party = shell.bounds("move Party").expect("the party's cover");
-        // Three rows down, under the fight: free (the built-in section tile is at its right).
         // A row and its gap: the party's tile is a row taller than the fight's.
         let row = tile(&mut shell, "Party").size.height - tile(&mut shell, "Fight").size.height;
         // A column and its gap: the fight's tile spans three.
         let column = tile(&mut shell, "Fight").size.width / 3.0;
-        // Over free cells: the outline in the accent.
+        // One column left and three rows down, under the party's last row and the fight: free
+        // (the built-in section tile is at the fight's right). Both of the tile's coordinates
+        // change, so a drag that kept either one is seen.
         shell.mouse(Down, fight.center(), none);
-        let free = gpui::point(fight.center().x, fight.center().y + row * 3.0);
+        let free = gpui::point(fight.center().x - column, fight.center().y + row * 3.0);
         shell.mouse(Move, free, none);
         assert!(
             shell.bounds("drag outline").is_some(),
@@ -1601,8 +1701,8 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         let moved = place_of(&mut shell, "fight").expect("the fight");
         assert_eq!(
             (moved.col(), moved.row()),
-            (from.col(), from.row() + 3),
-            "a release over free cells moves the tile"
+            (from.col() - 1, from.row() + 3),
+            "a release over free cells moves the tile to the cells under the pointer"
         );
         assert!(
             painted(&mut shell).contains("Moved “Fight”."),
@@ -1859,7 +1959,13 @@ fn arrange_mode_grids_tiles_and_row_height() {
         root.app.screen.screen().unwrap().grids()[1]
             .tiles()
             .iter()
-            .map(|tile| (tile.kind.title(), tile.place.col(), tile.place.row()))
+            .map(|tile| {
+                (
+                    tile.kind.title().to_string(),
+                    tile.place.col(),
+                    tile.place.row(),
+                )
+            })
             .collect::<Vec<_>>()
     });
     assert_eq!(

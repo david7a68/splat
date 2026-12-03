@@ -173,12 +173,24 @@ impl DownPosition for ClickEvent {
     }
 }
 
+/// The raised surface of a layer over the page (a menu, a popover, the note's `/` menu): the
+/// raised colour, the rule's hairline, the layer's corners and its shadow. Every layer over the
+/// page starts from it, so none can draw another.
+pub fn raised() -> Div {
+    let c = colors();
+    div()
+        .bg(c.raised)
+        .border(HAIRLINE_WIDTH)
+        .border_color(c.rule)
+        .rounded(RADIUS_LAYER)
+        .shadow_lg()
+}
+
 /// The raised layer's frame around `content`: at most as wide and tall as its room allows, and
 /// it scrolls past that. A press outside it closes it.
 fn frame(id: ElementId, content: AnyElement, widest: Pixels, tallest: Pixels) -> AnyElement {
-    let c = colors();
     let layer = id.clone();
-    div()
+    raised()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id),
             SharedString::new_static("layer"),
@@ -187,11 +199,6 @@ fn frame(id: ElementId, content: AnyElement, widest: Pixels, tallest: Pixels) ->
         .max_h(tallest)
         .overflow_y_scroll()
         .p(XS)
-        .bg(c.raised)
-        .border(HAIRLINE_WIDTH)
-        .border_color(c.rule)
-        .rounded(RADIUS_LAYER)
-        .shadow_lg()
         .occlude()
         .role(gpui::Role::Menu)
         .on_mouse_down_out(move |event, window, cx| {

@@ -5798,7 +5798,9 @@ mod tests {
         );
         assert_eq!(read(), with_a);
         let shown = page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page);
-        let body = page.gv_note_words(false).unwrap_or_default();
+        let body = page
+            .gv_note_words(&crate::sessions::NoteView::<()>::Page)
+            .unwrap_or_default();
         assert!(
             shown.is_some_and(|at| body[..at].ends_with("30 gp")),
             "the note beside the plan is asked to show the block's last line: {shown:?}"

@@ -130,7 +130,8 @@ impl NoteRead {
 
 /// A note editor's state that the caller keeps (`NoteEditor::handle`): it reads the note and
 /// places the caret and writes words, all in bytes of the whole note. Keep one per note.
-#[derive(Clone)]
+/// Two handles are equal when they are one editor.
+#[derive(Clone, PartialEq)]
 pub struct NoteHandle(Entity<NoteState>);
 
 /// One note as one document: drawn blocks, and the seat as source (see the module).

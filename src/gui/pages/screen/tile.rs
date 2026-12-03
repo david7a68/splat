@@ -1,7 +1,8 @@
 //! The tile contract: one owner draws every tile, and each kind gives it only its [`View`].
 //!
 //! - **Title line.** One `Read` row: the title in `Label` at the tile's text edge (muted, or in
-//!   the text colour while the tile holds the keyboard), cut with `…` and whole in hover and its
+//!   the text colour while the tile holds the keyboard): a kind's name in capitals, the DM's
+//!   words as written (`screen::Title`), cut with `…` and whole in hover and its
 //!   accessible name; then the kind's actions at its end. Under it a hairline, or the accent rule
 //!   while the tile holds the keyboard, in one slot, so nothing changes size.
 //! - **Body and footer.** A `Pane`: the body scrolls inside the tile beside its lane. Its
@@ -124,8 +125,11 @@ pub(super) enum Body {
         action: Option<AnyElement>,
     },
     /// What the tile refers to is not there (a note, a heading, an entry), or its kind needs a
-    /// newer Splat: what is missing, by name. Only this tile stops.
-    Missing(SharedString),
+    /// newer Splat: what is missing, by name, and where the DM can mend it. Only this tile stops.
+    Missing {
+        words: SharedString,
+        next: Option<SharedString>,
+    },
 }
 
 /// What a kind's view knows of its tile.
@@ -161,7 +165,13 @@ pub(super) fn render(
     let focused = focus.contains_focused(window, cx);
     let title = tile.kind.title();
     let width = px(rect.width);
-    let title_width = kit::measure::width(window, Type::Label, &title.to_uppercase());
+    // A kind's name in the title's capitals; the DM's words as they wrote them.
+    let title_width = match &title {
+        crate::screen::Title::Kind(words) => {
+            kit::measure::width(window, Type::Label, &words.to_uppercase())
+        }
+        crate::screen::Title::Words(words) => kit::measure::width(window, Type::Label, words),
+    };
     let room = Room {
         key: key.clone(),
         width,
@@ -200,12 +210,18 @@ pub(super) fn render(
                 .id(part("title-words"))
                 .flex_1()
                 .min_w_0()
-                .child(kit::text::one_line(
-                    Type::Label,
-                    if focused { c.text } else { c.muted },
-                    title.clone(),
-                ))
-                .with_tooltip(title.clone()),
+                .child({
+                    let color = if focused { c.text } else { c.muted };
+                    match &title {
+                        crate::screen::Title::Kind(words) => {
+                            kit::text::one_line(Type::Label, color, words.clone())
+                        }
+                        crate::screen::Title::Words(words) => {
+                            kit::text::as_written(Type::Label, color, words.clone()).truncate()
+                        }
+                    }
+                })
+                .with_tooltip(title.to_string()),
         )
         .child(
             div()
@@ -289,13 +305,20 @@ fn body(body: Body) -> AnyElement {
             .child(kit::text(Type::Body, c.muted, words))
             .children(action)
             .into_any_element(),
-        Body::Missing(words) => div()
+        Body::Missing { words, next } => div()
             .flex()
             .flex_row()
             .items_start()
             .gap(XS)
             .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
-            .child(div().min_w_0().child(kit::text(Type::Body, c.text, words)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(kit::text(Type::Body, c.text, words))
+                    .children(next.map(|next| kit::text(Type::Body, c.muted, next))),
+            )
             .into_any_element(),
     }
 }

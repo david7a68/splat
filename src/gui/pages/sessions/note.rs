@@ -23,7 +23,7 @@ use uuid::Uuid;
 pub(crate) struct State {
     pub(super) editors: HashMap<(Option<Uuid>, NoteView), kit::NoteHandle>,
     /// The `/` menu, while it is open (`slash`).
-    pub(super) slash: Option<super::slash::Open>,
+    pub(super) slash: super::slash::Menu,
     /// The `/` menu's keys (`slash::init`).
     slash_keys: Option<gpui::Subscription>,
     /// The `/` menu's place in the focus tree: its search field has the keyboard inside it.
@@ -192,7 +192,7 @@ pub(crate) fn edited(
         Some(caret) => {
             super::slash::follow(root, view, typed.typed(), caret.head.get(), &now);
         }
-        None => root.pages.sessions.note.slash = None,
+        None => root.pages.sessions.note.slash.close(),
     }
     cx.notify();
     Some(kit::EditAnswer { applied, now })
@@ -206,7 +206,7 @@ pub(crate) fn stepped(
     cx: &mut Context<SplatRoot>,
 ) -> Option<Snapshot> {
     if root.app.sessions.gv_note_step(back) {
-        root.pages.sessions.note.slash = None;
+        root.pages.sessions.note.slash.close();
     }
     cx.notify();
     snapshot(root)
@@ -265,17 +265,34 @@ pub(super) fn render(
     if root.app.sessions.gv_reading_note() {
         read(root, beside, cx)
     } else {
-        editor(root, &NoteView::Page, window, cx)
+        editor(root, Frame::Page, window, cx)
     }
 }
 
-/// The note's editor, on the page or in the Notes panel (`view`; a tile draws its own).
+/// The two views of the note that Sessions draws: a tile draws its own (`NoteView::Tile`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Frame {
+    Page,
+    Panel,
+}
+
+impl Frame {
+    fn view(self) -> NoteView {
+        match self {
+            Self::Page => NoteView::Page,
+            Self::Panel => NoteView::Panel,
+        }
+    }
+}
+
+/// The note's editor, on the page or in the Notes panel (`frame`).
 pub(super) fn editor(
     root: &mut SplatRoot,
-    view: &NoteView,
+    frame: Frame,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let view = &frame.view();
     let session = root.app.sessions.gv_selected();
     let Some(now) = snapshot(root) else {
         return kit::Message::new(kit::Tone::Error, "This note could not be opened.")
@@ -294,17 +311,16 @@ pub(super) fn editor(
             // The Notes panel shows the note's part: from its `What happened` heading on, as the
             // words now give it (`notes_part_start`), or from the caret's block while that is
             // higher. Every byte the editor takes and gives stays a byte of the whole note.
-            if *view == NoteView::Panel {
-                kit::NoteHandle::part(
+            match frame {
+                Frame::Panel => kit::NoteHandle::part(
                     "",
                     splat_content_ui::note_editor::PartRule::ToTheEnd(
                         crate::sessions::notes_part_start,
                     ),
                     window,
                     cx,
-                )
-            } else {
-                kit::NoteHandle::new("", window, cx)
+                ),
+                Frame::Page => kit::NoteHandle::new("", window, cx),
             }
         })
         .clone();
@@ -350,10 +366,9 @@ pub(super) fn editor(
     let id = ElementId::Name(SharedString::from(format!(
         "session-note-{}-{}",
         session.map_or_else(String::new, |id| id.to_string()),
-        if *view == NoteView::Panel {
-            "panel"
-        } else {
-            "page"
+        match frame {
+            Frame::Panel => "panel",
+            Frame::Page => "page",
         }
     )));
     let now = snapshot(root).unwrap_or(now);
@@ -386,10 +401,9 @@ pub(super) fn editor(
         .size_full()
         // The page's note frame has the DM's width; the Notes panel's is its own (the natural
         // measure in the side panel).
-        .max_w(if *view == NoteView::Panel {
-            natural_frame_width()
-        } else {
-            frame_width(cx)
+        .max_w(match frame {
+            Frame::Panel => natural_frame_width(),
+            Frame::Page => frame_width(cx),
         })
         .child(editor)
         .children(menu)

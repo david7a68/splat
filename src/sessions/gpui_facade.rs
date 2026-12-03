@@ -1276,14 +1276,15 @@ impl Sessions {
         Some(self.draft.as_ref()?.body.snapshot())
     }
 
-    /// The note's words, for tests: the whole note; with `part`, from where the part starts in
-    /// them (`notes_part_start`: what the Notes panel shows while its caret is in the part).
-    pub fn gv_note_words(&mut self, part: bool) -> Option<String> {
+    /// The note's words, for tests, from where `view` starts in them: the page's and a tile's
+    /// from the note's start (a tile's window is its section's, read in the tile); the Notes
+    /// panel's from where its part starts (`notes_part_start`: what it shows while its caret is
+    /// in the part).
+    pub fn gv_note_words<K>(&mut self, view: &crate::sessions::NoteView<K>) -> Option<String> {
         let words = self.gv_note_snapshot()?.words;
-        let start = if part {
-            crate::sessions::notes_part_start(&words)
-        } else {
-            0
+        let start = match view {
+            crate::sessions::NoteView::Page | crate::sessions::NoteView::Tile(_) => 0,
+            crate::sessions::NoteView::Panel => crate::sessions::notes_part_start(&words),
         };
         Some(words[start..].to_owned())
     }

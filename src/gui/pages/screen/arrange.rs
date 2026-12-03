@@ -325,7 +325,7 @@ fn add(
     };
     let id = TileId(crate::hermetic::new_uuid().to_string());
     let tile = Tile::new(id.clone(), held.was().first_free(kind.spec().default), kind);
-    let title = tile.kind.title();
+    let title = tile.kind.title().to_string();
     let written = root.app.screen.commit(held, OnGrid::AddTile(tile));
     if matches!(written, Ok(Committed::Written)) {
         root.pages.screen.arrange.reveal = Some(id.clone());
@@ -566,7 +566,7 @@ pub(super) fn tile_layer(
 ) -> Vec<AnyElement> {
     let c = colors();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
-    let title = tile.kind.title();
+    let title = tile.kind.title().to_string();
     let frame = div()
         .absolute()
         .top_0()
@@ -602,7 +602,7 @@ pub(super) fn tile_actions(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
-    let title = tile.kind.title();
+    let title = tile.kind.title().to_string();
     let mut actions = Vec::new();
     if super::tiles::Draft::of(&tile.kind).is_some() {
         let (key, title) = (key.clone(), title.clone());

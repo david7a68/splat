@@ -1702,17 +1702,30 @@ impl ContentIndex {
         self.by_id.get(&id).copied()
     }
 
-    /// The campaign's note at `path` (from the campaign's root, with or without `.md`, in any
-    /// case): one look in the index's map of file names, then the paths of what it names.
+    /// The campaign's note at `path` (from the campaign's root, with or without `.md`): one look
+    /// in the index's map of file names, then the paths of what it names. The note whose path is
+    /// `path` exactly; else, in another case, only when one note's path matches (`NPCs/Rook.md`
+    /// and `NPCs/rook.md` are two notes: a third spelling names neither).
     pub fn at_path(&self, path: &str) -> Option<usize> {
         let path = path.trim().trim_end_matches(".md");
         let stem = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-        self.files.get(&stem)?.iter().copied().find(|at| {
-            self.items[*at]
-                .entry
-                .path
-                .trim_end_matches(".md")
-                .eq_ignore_ascii_case(path)
+        let found: Vec<usize> = self
+            .files
+            .get(&stem)?
+            .iter()
+            .copied()
+            .filter(|at| {
+                self.items[*at]
+                    .entry
+                    .path
+                    .trim_end_matches(".md")
+                    .eq_ignore_ascii_case(path)
+            })
+            .collect();
+        let exact = |at: &usize| self.items[*at].entry.path.trim_end_matches(".md") == path;
+        found.iter().copied().find(exact).or(match found[..] {
+            [one] => Some(one),
+            _ => None,
         })
     }
 
@@ -3168,8 +3181,23 @@ mod tests {
             ("Powers/Verori.md", "# Verori\n\n## Culture\n"),
             ("A/Twin.md", "One\n"),
             ("B/Twin.md", "Two\n"),
+            ("NPCs/Rook.md", "Upper\n"),
+            ("NPCs/rook.md", "Lower\n"),
         ]);
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        // A path names its note exactly; another case only when it names one note.
+        let path_of = |path: &str| {
+            index
+                .at_path(path)
+                .map(|at| index.items[at].entry.path.clone())
+        };
+        assert_eq!(path_of("NPCs/Rook.md").as_deref(), Some("NPCs/Rook.md"));
+        assert_eq!(path_of("NPCs/rook").as_deref(), Some("NPCs/rook.md"));
+        assert_eq!(path_of("npcs/ROOK.md"), None, "two notes match: neither");
+        assert_eq!(
+            path_of("powers/verori.md").as_deref(),
+            Some("Powers/Verori.md")
+        );
         let at = index.position(world::note_id("Setting.md")).unwrap();
         let from = &index.items[at];
         match index.follow("Verori#Culture", from) {

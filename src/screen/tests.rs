@@ -631,7 +631,7 @@ fn the_file_loads_leniently() {
     );
     assert_eq!(
         grid.tile(&TileId("c".into())).unwrap().kind.title(),
-        "Entries"
+        crate::screen::Title::Kind("Entries".into())
     );
     // A section tile: a note's heading by its path, or this session's heading; its title is
     // the heading's words, and its settings go back to the file as they came.
@@ -640,7 +640,11 @@ fn the_file_loads_leniently() {
         panic!("a section tile");
     };
     assert_eq!(note.target, Target::Note("World/Gate Mechanics.md".into()));
-    assert_eq!(kind("d").title(), "Forced trips");
+    assert_eq!(
+        kind("d").title(),
+        crate::screen::Title::Words("Forced trips".into()),
+        "a section's title is the DM's words"
+    );
     assert_eq!(
         kind("d").summary().as_deref(),
         Some("Gate Mechanics · Forced trips")

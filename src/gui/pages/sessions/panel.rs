@@ -64,7 +64,7 @@ pub(super) fn render(
         PanelState::Note { .. } if root.app.sessions.gv_conflict() => {
             super::note::conflict(root, window, cx)
         }
-        PanelState::Note { .. } => super::note::editor(root, &super::NoteView::Panel, window, cx),
+        PanelState::Note { .. } => super::note::editor(root, super::note::Frame::Panel, window, cx),
     };
     let lines = root.app.sessions.gv_panel_footer();
     let footer = footer::lines(

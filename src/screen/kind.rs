@@ -3,6 +3,31 @@
 //! for its view (`gui::pages::screen::tiles`). Until a kind is built, a tile of it is
 //! [`Kind::Unknown`]: its JSON is kept as it was, and it shows `This tile needs a newer Splat.`
 use super::Span;
+
+/// A tile's title, by whose words it is: the tile draws a kind's name in the title's capitals
+/// and the DM's words as they wrote them (`NPCs`, never `NPCS`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Title {
+    /// The kind's own name (`Party`), or a newer kind's word in the file.
+    Kind(String),
+    /// The DM's words: a section tile's heading.
+    Words(String),
+}
+
+impl Title {
+    /// Its words, as written.
+    pub fn words(&self) -> &str {
+        match self {
+            Self::Kind(words) | Self::Words(words) => words,
+        }
+    }
+}
+
+impl std::fmt::Display for Title {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.words())
+    }
+}
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -168,19 +193,21 @@ impl Kind {
         }
     }
 
-    /// The tile's title: the kind's; a section tile's heading words; or, for a kind this Splat
-    /// does not know, its word in the file with a capital (`Entries`).
-    pub fn title(&self) -> String {
+    /// The tile's title: the DM's words for a section tile (its heading), else the kind's name
+    /// (for a kind this Splat does not know, its word in the file with a capital: `Entries`).
+    pub fn title(&self) -> Title {
         match self {
             Self::Section(section) if !section.heading.trim().is_empty() => {
-                section.heading.trim().to_owned()
+                Title::Words(section.heading.trim().to_owned())
             }
-            Self::Unknown(unknown) => unknown
-                .word()
-                .map(crate::design::reader::human_label)
-                .filter(|title| !title.trim().is_empty())
-                .unwrap_or_else(|| self.spec().title.to_owned()),
-            _ => self.spec().title.to_owned(),
+            Self::Unknown(unknown) => Title::Kind(
+                unknown
+                    .word()
+                    .map(crate::design::reader::human_label)
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| self.spec().title.to_owned()),
+            ),
+            Self::Section(_) | Self::Party | Self::Run => Title::Kind(self.spec().title.to_owned()),
         }
     }
 

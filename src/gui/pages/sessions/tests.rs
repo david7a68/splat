@@ -33,7 +33,12 @@ fn new_session(shell: &mut Shell, title: &str) {
 
 /// The open note's words, as its draft holds them.
 fn note_words(shell: &mut Shell) -> String {
-    shell.update(|root, _, _| root.app.sessions.gv_note_words(false).unwrap_or_default())
+    shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&super::NoteView::Page)
+            .unwrap_or_default()
+    })
 }
 
 /// `words` with two short paragraphs and forty lines more under `What happened`: taller than
@@ -2194,8 +2199,12 @@ fn notes_panel_beside_another_page() {
         "Ctrl+Z in the panel steps the history the page's typing made: {:?}",
         note_words(&mut shell)
     );
-    let slice =
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    let slice = shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&super::NoteView::Panel)
+            .unwrap_or_default()
+    });
     assert!(
         slice.starts_with("## What happened"),
         "the panel holds the note from What happened: {slice:?}"
@@ -2303,8 +2312,12 @@ fn notes_panel_beside_another_page() {
     // A stray click leaves the keyboard on nothing: what the DM types still goes in the note.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.type_text("Stray words");
-    let slice =
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    let slice = shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&super::NoteView::Panel)
+            .unwrap_or_default()
+    });
     assert!(
         slice.contains("Stray words"),
         "words typed on nothing go in the note: {slice:?}"
@@ -2623,12 +2636,20 @@ fn notes_panel_beside_another_page() {
     // still takes something back.
     let words = note_words(&mut shell);
     set_note(&mut shell, &format!("{words}Page words.\n"));
-    let before =
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    let before = shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&super::NoteView::Panel)
+            .unwrap_or_default()
+    });
     assert!(before.contains("Page words."));
     shell.press("ctrl-z");
-    let after =
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    let after = shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&super::NoteView::Panel)
+            .unwrap_or_default()
+    });
     assert_ne!(
         after, before,
         "the panel's Undo history stays under the own write"
@@ -2636,16 +2657,24 @@ fn notes_panel_beside_another_page() {
     // The recording summary is the note's own write too: the panel's history stays under it.
     assert!(shell.update(|root, _, _| root.app.sessions.simulate_add_to_note("A first summary.")));
     shell.settle();
-    let before =
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    let before = shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&super::NoteView::Panel)
+            .unwrap_or_default()
+    });
     assert!(
         before.contains("A first summary."),
         "the panel shows the summary: {before:?} of {:?}",
         note_words(&mut shell)
     );
     shell.press("ctrl-z");
-    let after =
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default());
+    let after = shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&super::NoteView::Panel)
+            .unwrap_or_default()
+    });
     assert_ne!(
         after, before,
         "the panel's Undo history stays under the summary"
@@ -2654,7 +2683,12 @@ fn notes_panel_beside_another_page() {
     // reloads; the app's summary before Notes draws again. The reload ends the panel's Undo: Ctrl+Z
     // there takes out neither the outside words nor the app's.
     let panel = |shell: &mut Shell| {
-        shell.update(|root, _, _| root.app.sessions.gv_note_words(true).unwrap_or_default())
+        shell.update(|root, _, _| {
+            root.app
+                .sessions
+                .gv_note_words(&super::NoteView::Panel)
+                .unwrap_or_default()
+        })
     };
     shell.type_text(" Before the reload.");
     shell.update(|root, _, _| root.app.sessions.flush());
@@ -2728,7 +2762,11 @@ fn notes_panel_beside_another_page() {
     );
     let bell = |root: &mut crate::gui::SplatRoot| {
         // A byte of the whole note: the panel's editor takes and gives no other.
-        let words = root.app.sessions.gv_note_words(false).unwrap_or_default();
+        let words = root
+            .app
+            .sessions
+            .gv_note_words(&super::NoteView::Page)
+            .unwrap_or_default();
         let at = words.find("bell rang.").expect("the sentence");
         at..at + "bell".len()
     };
@@ -2858,7 +2896,11 @@ fn slash_menu_in_the_note() {
     // The menu opens at the `/`: under it, from its left edge.
     let slash = shell
         .update(|root, _, cx| {
-            let words = root.app.sessions.gv_note_words(false).unwrap_or_default();
+            let words = root
+                .app
+                .sessions
+                .gv_note_words(&super::NoteView::Page)
+                .unwrap_or_default();
             super::note::bounds_at(root, &super::NoteView::Page, words.rfind('/').unwrap(), cx)
         })
         .expect("the / was drawn");
@@ -2886,7 +2928,7 @@ fn slash_menu_in_the_note() {
     );
     shell.click("Note text");
     assert!(
-        shell.read(|root| root.pages.sessions.note.slash.is_none()),
+        shell.read(|root| root.pages.sessions.note.slash.is_closed()),
         "a press outside the menu closes it"
     );
     shell.press("ctrl-end backspace");
@@ -2895,7 +2937,7 @@ fn slash_menu_in_the_note() {
     // With only the `/`, Enter ends the line, and the menu goes.
     shell.press("enter");
     assert!(
-        shell.read(|root| root.pages.sessions.note.slash.is_none()),
+        shell.read(|root| root.pages.sessions.note.slash.is_closed()),
         "Enter after a bare / closes the menu"
     );
     let words = note_words(&mut shell);
@@ -3030,7 +3072,7 @@ fn slash_menu_in_the_note() {
     shell.type_text(" /se");
     shell.press("shift-enter");
     assert!(
-        shell.read(|root| root.pages.sessions.note.slash.is_none()),
+        shell.read(|root| root.pages.sessions.note.slash.is_closed()),
         "Shift+Enter closes the menu"
     );
     let words = note_words(&mut shell);
@@ -3128,7 +3170,13 @@ fn slash_menu_in_the_note() {
         shell.update(|root, window, cx| {
             root.app.sessions.check_disk_now();
             root.frame_logic(window, cx);
-            assert_eq!(root.app.sessions.gv_note_words(false).unwrap(), "Beacon Q");
+            assert_eq!(
+                root.app
+                    .sessions
+                    .gv_note_words(&super::NoteView::Page)
+                    .unwrap(),
+                "Beacon Q"
+            );
             // The click from the frame still on screen, before the next render.
             super::slash::choose_command(root, &super::NoteView::Page, 0, window, cx);
             cx.notify();
@@ -3166,7 +3214,11 @@ fn slash_menu_in_the_note() {
         );
         shell.update(|root, window, cx| {
             assert!(root.app.sessions.simulate_add_to_note("New reading."));
-            let written = root.app.sessions.gv_note_words(false).unwrap();
+            let written = root
+                .app
+                .sessions
+                .gv_note_words(&super::NoteView::Page)
+                .unwrap();
             assert_eq!(
                 super::slash::menu_words(root, cx),
                 None,
@@ -3174,7 +3226,10 @@ fn slash_menu_in_the_note() {
             );
             super::slash::choose_command(root, &super::NoteView::Page, 0, window, cx);
             assert_eq!(
-                root.app.sessions.gv_note_words(false).unwrap(),
+                root.app
+                    .sessions
+                    .gv_note_words(&super::NoteView::Page)
+                    .unwrap(),
                 written,
                 "a stale place changes no word"
             );
@@ -3197,7 +3252,11 @@ fn slash_menu_in_the_note() {
         assert!(note_words(&mut shell).ends_with("Ferns.\n\n/"));
         let slash = shell
             .update(|root, _, cx| {
-                let words = root.app.sessions.gv_note_words(false).unwrap_or_default();
+                let words = root
+                    .app
+                    .sessions
+                    .gv_note_words(&super::NoteView::Page)
+                    .unwrap_or_default();
                 super::note::bounds_at(root, &super::NoteView::Page, words.rfind('/').unwrap(), cx)
             })
             .expect("the / was drawn");

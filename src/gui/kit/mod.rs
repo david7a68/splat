@@ -58,7 +58,7 @@ pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use link::{Link, link};
 pub use list::{Row, two_line_row};
 pub use markdown::{Markdown, markdown};
-pub use menu::{Dropdown, MenuButton, MenuItem, Popover, StatusMenu};
+pub use menu::{Dropdown, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
 pub use note_editor::{EditAnswer, NoteEditor, NoteHandle, NoteRead};
 pub use outcome::{Message, Tone};
