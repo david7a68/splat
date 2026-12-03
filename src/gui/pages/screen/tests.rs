@@ -760,6 +760,17 @@ fn plan_many(shell: &mut Shell, name: &str) -> Option<Vec<String>> {
     })
 }
 
+/// The name link of the encounter tile's row whose line's key starts with `key`
+/// (`fight-<name>-`, `group-<name>-`), by its harness name.
+fn link_of(shell: &mut Shell, key: &str) -> String {
+    shell.settle();
+    let start = format!("id:screen-encounter-{key}");
+    crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with(&start))
+        .unwrap_or_else(|| panic!("the link {start}: {:?}", crate::gui::kit::probe::names()))
+}
+
 /// The rows' names without their act's word.
 fn bare(rows: &[String]) -> Vec<String> {
     rows.iter()
@@ -861,6 +872,31 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("up");
         assert_eq!(row_with_keyboard(&mut shell), Some(2), "Up moves back");
         shell.capture(&format!("screen-encounters__02-chosen-row__{suffix}"));
+        // One click on a fight's name reads it in Lookup, here: it starts nothing.
+        let link = link_of(&mut shell, &format!("fight-{}-", SHRINE.to_lowercase()));
+        shell.click(&link);
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Screen,
+            "the page stays"
+        );
+        assert!(
+            shell.read(|root| root.app.encounters.run().is_none()),
+            "a click on the name starts no fight"
+        );
+        assert!(shell.read(|root| root.app.lookup.open), "Lookup reads it");
+        shell.update(|root, _, cx| {
+            root.app.lookup.close();
+            cx.notify();
+        });
+        shell.settle();
+        shell.press("alt-2");
+        shell.press("down down down");
+        assert_eq!(
+            row_with_keyboard(&mut shell),
+            Some(2),
+            "back on the fight's row"
+        );
         // Enter on a fight's row starts it by the plan's act: the Run page with that fight.
         shell.press("enter");
         assert_eq!(
@@ -1354,6 +1390,51 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the encounter and the group: {paths:?}"
         );
         shell.capture(&format!("screen-encounters__09-fight-and-group__{suffix}"));
+        // A group's name shows its target where the DM looks: the Sessions page with that
+        // group's editor open, as the plan's own link does; while another draft is unsaved,
+        // the DM screen stays and this tile's footer says why.
+        shell.update(|root, _, cx| {
+            root.app.sessions.add_to_plan(GROUP_RIVALS);
+            cx.notify();
+        });
+        shell.settle();
+        let group = format!("group-{}-", GROUP_RIVALS.to_lowercase());
+        let link = link_of(&mut shell, &group);
+        shell.click(&link);
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Sessions,
+            "the Sessions page shows the group"
+        );
+        assert!(
+            shell.read(|root| root.app.encounters.group_open_in_plan()),
+            "with the group's editor open"
+        );
+        shell.update(|root, _, cx| {
+            let _ = root.app.encounters.new_group_in_plan();
+            cx.notify();
+        });
+        shell.settle();
+        let reason = shell
+            .read(|root| root.app.encounters.plan_group_blocked())
+            .expect("an unsaved group blocks another");
+        shell.click("DM screen");
+        let link = link_of(&mut shell, &group);
+        shell.click(&link);
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Screen,
+            "a refused name keeps the DM screen"
+        );
+        let tile = shell.bounds("tile Fights and groups").expect("the tile");
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, at)| words.contains(reason) && tile.contains(&at.center())),
+            "the reason is in this tile's footer"
+        );
+        shell.capture(&format!("screen-encounters__10-group-refused__{suffix}"));
     }
 }
 

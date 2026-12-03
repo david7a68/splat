@@ -1579,18 +1579,27 @@ impl Run {
         let Some((path, before)) = file else {
             return Ok(());
         };
+        // The add's own save first, so no other change reaches the file in its place; the join
+        // then holds what that save wrote, or nothing when it failed (the run says why, as for
+        // any save, and only the run page's own Undo takes the step back).
+        let saved = match self.save() {
+            Ok(()) => self
+                .storage
+                .as_ref()
+                .filter(|storage| storage.path == path)
+                .and_then(|storage| storage.baseline().cloned()),
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
+        };
         self.plan_join = Some(PlanJoin {
             step,
             name,
             path,
             before,
-            saved: None,
+            saved,
         });
-        // The add's own save, so no other change reaches the file in its place; a refused save
-        // leaves `saved` empty, and the run says why as for any save.
-        if let Err(error) = self.save() {
-            self.error = Some(error);
-        }
         Ok(())
     }
     /// The run file's baseline moves (`Storage::set_baseline`), with this run's join and
@@ -1628,10 +1637,13 @@ impl Run {
             }
         }
         let join = self.plan_join.take().expect("the join was read above");
-        self.baseline_moved(Some(join.before));
+        let before = join.before;
+        self.baseline_moved(Some(before.clone()));
         let _ = self.step_results.undo_by(ticket, |_| Ok::<(), ()>(()));
         self.take_back();
-        self.dirty = false;
+        // Saved only when the run in memory is what the file holds now: a change with no
+        // step of its own (a sync setting, a carried note, a revised Prep) stays to be saved.
+        self.dirty = !self.is_held_in(&before);
         Ok(())
     }
     /// The newest step's footer result while that step joined a planned group from the
@@ -3647,29 +3659,23 @@ mod storage {
             self.baseline.as_ref()
         }
 
-        /// The one way the baseline moves (each write and read of the file). While a planned
-        /// group's `join` is open, its step is the `newest` and its add is not saved yet, a
-        /// write of its file is the add's own save; any other write of other bytes, or of
-        /// another file, ends the join and its result line (a change of its files).
+        /// The one way the baseline moves (each write and read of the file). A planned group's
+        /// `join` stays only while each write is of its file, with the bytes of the add's own
+        /// save, and its step is the `newest`; any other write ends the join and its result line
+        /// (a change of its files). No write can be taken for the add's save.
         pub(super) fn set_baseline(
             &mut self,
             bytes: Option<Vec<u8>>,
             join: &mut Option<PlanJoin>,
             newest: Option<u64>,
         ) {
-            if let Some(open) = join.as_mut() {
-                let ours = self.path == open.path && newest == Some(open.step);
-                let keeps = match (&open.saved, &bytes) {
-                    (None, Some(bytes)) if ours => {
-                        open.saved = Some(bytes.clone());
-                        true
-                    }
-                    (Some(saved), Some(bytes)) => ours && saved == bytes,
-                    _ => false,
-                };
-                if !keeps {
-                    *join = None;
-                }
+            if join.as_ref().is_some_and(|open| {
+                self.path != open.path
+                    || newest != Some(open.step)
+                    || open.saved.is_none()
+                    || open.saved != bytes
+            }) {
+                *join = None;
             }
             self.baseline = bytes;
         }
@@ -3912,19 +3918,13 @@ impl Run {
     pub fn roster_blocked(&self) -> Option<&'static str> {
         (!self.roster_faults.is_empty()).then_some("Fix the unread row first.")
     }
-    pub fn save(&mut self) -> Result<(), String> {
-        let stopped_players = self.stopped_players();
-        let Some(storage) = &mut self.storage else {
-            return Err("This run has no save location.".into());
-        };
-        if !self.dirty {
-            return Ok(());
-        }
-        let saved = SavedRun {
+    /// The run in memory as its file holds it.
+    fn saved_form(&self, campaign: Uuid) -> Result<SavedRun, String> {
+        Ok(SavedRun {
             rest_order: self.rest_order,
             version: 1,
             recovery: self.recovery.clone(),
-            campaign: storage.campaign,
+            campaign,
             id: self.id,
             name: self.name.clone(),
             source: self.source,
@@ -3933,7 +3933,7 @@ impl Run {
             state: self.state.clone(),
             setup_details: self.setup_details.clone(),
             keep_party_synced: self.keep_party_synced,
-            stopped_players,
+            stopped_players: self.stopped_players(),
             spent_inspiration: self.spent_inspiration.clone(),
             undo: Some(undo::save(
                 &self.history,
@@ -3942,6 +3942,31 @@ impl Run {
                 &self.state,
                 UNDO_FILE_BYTES,
             )?),
+        })
+    }
+    /// Whether the run in memory is what `bytes` (a file of it) hold.
+    fn is_held_in(&self, bytes: &[u8]) -> bool {
+        let Some(campaign) = self.storage.as_ref().map(|storage| storage.campaign) else {
+            return false;
+        };
+        let held = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+        let now = self
+            .saved_form(campaign)
+            .ok()
+            .and_then(|saved| serde_json::to_value(saved).ok());
+        held.is_some() && held == now
+    }
+    pub fn save(&mut self) -> Result<(), String> {
+        if self.storage.is_none() {
+            return Err("This run has no save location.".into());
+        }
+        if !self.dirty {
+            return Ok(());
+        }
+        let campaign = self.storage.as_ref().map(|storage| storage.campaign);
+        let saved = self.saved_form(campaign.expect("checked above"))?;
+        let Some(storage) = &mut self.storage else {
+            return Err("This run has no save location.".into());
         };
         let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
         let parent = storage.path.parent().ok_or("Invalid run location")?;
@@ -6274,6 +6299,24 @@ mod tests {
         );
         assert_eq!(run.state.participants.len(), in_fight);
         assert!(!run.needs_save());
+
+        // (c) A change with no step of its own, not saved yet: Undo puts the file back and
+        // takes the group out, and that change stays, still to be saved.
+        run.join_from_plan(guard_group("Reserve", 1)).unwrap();
+        let joined = ticket(&run);
+        assert!(run.follow_prep(encounter, "The ford is low now."));
+        run.undo_plan_join(joined).unwrap();
+        assert_eq!(run.state.participants.len(), in_fight, "the group went");
+        assert_eq!(
+            fs::read(&new_path).unwrap(),
+            revised,
+            "the file from before the add"
+        );
+        assert!(run.needs_save(), "the Prep change is not marked saved");
+        run.autosave();
+        assert!(
+            String::from_utf8_lossy(&fs::read(&new_path).unwrap()).contains("The ford is low now.")
+        );
     }
     #[test]
     fn a_changed_file_stops_saving_and_autosave_does_not_retry() {
