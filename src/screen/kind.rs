@@ -2,7 +2,7 @@
 //! [`Kind`], its row in [`Kind::spec`] and its word in the file ([`Kind::read`]), and one module
 //! for its view (`gui::pages::screen::tiles`). Until a kind is built, a tile of it is
 //! [`Kind::Unknown`]: its JSON is kept as it was, and it shows `This tile needs a newer Splat.`
-use super::{Place, Span};
+use super::Span;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -19,42 +19,23 @@ pub enum Kind {
     Unknown(Unknown),
 }
 
-/// A tile of a kind this Splat cannot show: its fields as the file holds them (its `kind` and
-/// that kind's settings), kept whole, and the tile's JSON text as read, written back as it was
-/// while the tile keeps the id and place it was read with.
+/// A tile of a kind this Splat cannot show: the whole tile as the file holds it, every field
+/// with its value. Only a repair of its id or its place, or a move, may change it
+/// (`file::write`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unknown {
-    fields: Map<String, Value>,
-    /// The tile's whole JSON text and the place it was read at.
-    text: Option<(String, Place)>,
+    raw: Map<String, Value>,
 }
 
 impl Unknown {
     /// Its `kind`, as the file names it.
     pub fn word(&self) -> Option<&str> {
-        self.fields.get("kind").and_then(Value::as_str)
+        self.raw.get("kind").and_then(Value::as_str)
     }
 
-    /// Its fields as the file holds them.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the tests of the model read them")
-    )]
-    pub fn fields(&self) -> &Map<String, Value> {
-        &self.fields
-    }
-
-    /// Keep the tile's JSON text, read at `place` with its own id.
-    pub(super) fn keep_text(&mut self, text: String, place: Place) {
-        self.text = Some((text, place));
-    }
-
-    /// The tile's JSON text as read, while it is still at `place`.
-    pub(super) fn text_at(&self, place: Place) -> Option<&str> {
-        self.text
-            .as_ref()
-            .filter(|(_, read)| *read == place)
-            .map(|(text, _)| text.as_str())
+    /// The whole tile as the file holds it.
+    pub fn raw(&self) -> &Map<String, Value> {
+        &self.raw
     }
 }
 
@@ -86,6 +67,11 @@ struct SectionFields {
     heading: String,
 }
 
+impl SectionFields {
+    /// Its fields' names in the file: the tile keeps the others (`Tile::extra`).
+    const NAMES: &[&str] = &["note", "heading"];
+}
+
 impl From<SectionFields> for Section {
     fn from(fields: SectionFields) -> Self {
         Self {
@@ -113,6 +99,25 @@ impl Section {
         Self {
             target: Target::ThisSession,
             heading: heading.into(),
+        }
+    }
+
+    /// The one muted line that stands for the tile where its view is not built (Arrange mode):
+    /// `Section · this session’s “NPCs”`, or `Section · “Forced trips” in Gate Mechanics`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Arrange mode's stand-in for a tile shows it next")
+    )]
+    pub fn summary(&self) -> String {
+        let heading = self.heading.trim();
+        match &self.target {
+            Target::ThisSession => format!("Section · this session’s “{heading}”"),
+            Target::Note(path) => {
+                let note = std::path::Path::new(path)
+                    .file_stem()
+                    .map_or_else(|| path.clone(), |stem| stem.to_string_lossy().into_owned());
+                format!("Section · “{heading}” in {note}")
+            }
         }
     }
 
@@ -183,31 +188,43 @@ impl Kind {
         }
     }
 
-    /// The kind a tile's fields name (`"kind": "party"`), with its settings; any other, and a
-    /// known kind whose settings do not read (a heading that is not words), is kept whole as
-    /// [`Kind::Unknown`].
-    pub fn read(fields: Map<String, Value>) -> Self {
-        match fields.get("kind").and_then(Value::as_str) {
+    /// The kind a tile names (`"kind": "party"`), from the whole tile as the file holds it,
+    /// with the tile's fields that this Splat does not know (a newer Splat's), which the tile
+    /// keeps (`Tile::extra`). A kind it does not know keeps the whole tile ([`Kind::Unknown`]).
+    /// A kind with settings takes its own fields out of what it leaves; a known kind whose
+    /// settings do not read (a heading that is not words) keeps the whole tile too.
+    pub fn read(mut tile: Map<String, Value>) -> (Self, Map<String, Value>) {
+        let known = match tile.get("kind").and_then(Value::as_str) {
             Some("party") => Self::Party,
             Some("run") => Self::Run,
             Some("section") => {
-                match serde_json::from_value::<Section>(Value::Object(fields.clone())) {
-                    Ok(section) => Self::Section(section),
-                    Err(_) => Self::Unknown(Unknown { fields, text: None }),
+                match serde_json::from_value::<Section>(Value::Object(tile.clone())) {
+                    Ok(section) => {
+                        for field in SectionFields::NAMES {
+                            tile.remove(*field);
+                        }
+                        Self::Section(section)
+                    }
+                    Err(_) => return (Self::Unknown(Unknown { raw: tile }), Map::new()),
                 }
             }
-            _ => Self::Unknown(Unknown { fields, text: None }),
+            _ => return (Self::Unknown(Unknown { raw: tile }), Map::new()),
+        };
+        for field in ["id", "col", "row", "cols", "rows", "kind"] {
+            tile.remove(field);
         }
+        (known, tile)
     }
 
-    /// Its `kind` and that kind's settings, as the file holds them.
+    /// Its `kind` and that kind's settings, as the file holds them (a kind this Splat does not
+    /// know: the whole tile).
     pub fn fields(&self) -> Map<String, Value> {
         let word = |word: &str| Map::from_iter([("kind".to_owned(), Value::from(word))]);
         match self {
             Self::Party => word("party"),
             Self::Run => word("run"),
             Self::Section(section) => section.fields(),
-            Self::Unknown(unknown) => unknown.fields.clone(),
+            Self::Unknown(unknown) => unknown.raw.clone(),
         }
     }
 }

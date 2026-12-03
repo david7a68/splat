@@ -23,13 +23,8 @@ mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use kind::{Kind, Section, Target};
-pub use mode::Mode;
-#[cfg_attr(
-    not(test),
-    expect(unused_imports, reason = "Arrange mode is the next step (1b)")
-)]
-pub use mode::Move;
-pub use settings::{Kept, settings};
+pub use mode::{Mode, Move};
+pub use settings::{Kept, RowHeight, settings};
 pub use state::{DmScreen, Screen, Unreadable};
 pub use view::{ShownGrid, TileKey, View};
 #[cfg_attr(
@@ -40,8 +35,16 @@ pub use view::{ShownGrid, TileKey, View};
     )
 )]
 pub use write::Told;
-pub use write::{Arrange, NotWritten, Why};
+pub use write::{Arrange, DraftRefused, SettingsDraft};
 pub use write::{Footer, FooterAct};
+#[cfg_attr(
+    not(test),
+    expect(
+        unused_imports,
+        reason = "the own change of a tile kind answers with them"
+    )
+)]
+pub use write::{NotWritten, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;
@@ -86,20 +89,39 @@ pub fn lay(
         }
         return (laid, bottom);
     }
-    let column = ((width - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).max(0.0);
+    let column = column_width(width, gap);
     for tile in grid.reading_order() {
-        let place = tile.place;
-        let span = place.span();
-        let rect = Rect {
-            x: place.col() as f32 * (column + gap),
-            y: place.row() as f32 * (row_height + gap),
-            width: span.cols as f32 * column + (span.cols - 1) as f32 * gap,
-            height: height_of(span.rows),
-        };
+        let rect = place_rect(tile.place, column, row_height, gap);
         bottom = bottom.max(rect.y + rect.height);
         laid.push((tile.id.clone(), rect));
     }
     (laid, bottom)
+}
+
+/// One column's width in a room `width` wide, with `gap` between columns.
+pub fn column_width(width: f32, gap: f32) -> f32 {
+    ((width - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).max(0.0)
+}
+
+/// The box of `place` on the 12 columns: the one rule for tiles, their outlines and the cells.
+pub fn place_rect(place: Place, column: f32, row_height: f32, gap: f32) -> Rect {
+    let span = place.span();
+    Rect {
+        x: place.col() as f32 * (column + gap),
+        y: place.row() as f32 * (row_height + gap),
+        width: span.cols as f32 * column + (span.cols - 1) as f32 * gap,
+        height: span.rows as f32 * row_height + span.rows.saturating_sub(1) as f32 * gap,
+    }
+}
+
+/// The cell under a point `(x, y)` of the grid (from its top left corner), inside the 12
+/// columns.
+pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> (u16, u32) {
+    let col = (x / (column + gap))
+        .floor()
+        .clamp(0.0, (COLUMNS - 1) as f32) as u16;
+    let row = (y / (row_height + gap)).floor().max(0.0) as u32;
+    (col, row)
 }
 
 #[cfg(test)]

@@ -912,7 +912,13 @@ impl Reader {
                     }
                 },
                 Ok(Event::CampaignCopy(id, result)) => self.campaign_copy_saved(id, result),
-                Ok(Event::Stored(what, result)) => self.stored(what, result),
+                Ok(Event::Stored(what, result)) => {
+                    // A portrait saved now shows in what is worked out from the sheets.
+                    if matches!(what, Stored::Portrait(_)) && result.is_ok() {
+                        self.glances_changed();
+                    }
+                    self.stored(what, result)
+                }
                 Ok(Event::Writer(turn)) => self.note_turn(turn),
                 Ok(Event::CacheSavesLater) => {
                     self.cache_saves_at =

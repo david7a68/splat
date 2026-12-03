@@ -174,7 +174,7 @@ struct Splat {
     /// Where Close run goes: the page the run was opened from.
     run_origin: Page,
     /// What the party's carried state was last read for.
-    carry_key: Option<(Option<uuid::Uuid>, timeline::PartyState, bool, Page, bool)>,
+    carry_key: Option<(Option<uuid::Uuid>, design::memo::Revision, bool, Page, bool)>,
     /// New events and runs go to a session dated before today.
     old_session: bool,
     art: art::Loader,
@@ -446,15 +446,15 @@ impl Splat {
     /// fight's file. It is read again when any of those could have changed.
     fn update_carry(&mut self) {
         let session = self.sessions.current();
-        let state = timeline::party_state(&self.timeline.events, session);
         let active = self.campaigns.active_campaign();
         let directory = active
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
-        // The folder comes with a background read, so a restart gets here before it does.
+        // The folder comes with a background read, so a restart gets here before it does. The
+        // key holds the Timeline's revision, so an unchanged frame walks no event.
         let key = (
             session,
-            state.clone(),
+            self.timeline.revision(),
             self.run_fact.is_some(),
             self.page,
             directory.is_some(),
@@ -463,6 +463,7 @@ impl Splat {
             return;
         }
         self.carry_key = Some(key);
+        let state = timeline::party_state(&self.timeline.events, session);
         let carry = active
             .filter(|_| state.rested || !state.fights.is_empty())
             .map(|campaign| {

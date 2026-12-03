@@ -60,7 +60,7 @@ pub(super) fn settings_form(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    match root.pages.screen.settings.as_ref()?.draft {
+    match root.pages.screen.settings.as_ref()?.draft.draft() {
         Draft::Section(_) => section::settings_form(root, cx),
     }
 }

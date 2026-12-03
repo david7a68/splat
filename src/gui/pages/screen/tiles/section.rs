@@ -821,7 +821,7 @@ impl Settings {
 
 /// The section settings open in the page's dialog, if those are open.
 fn settings_mut(root: &mut SplatRoot) -> Option<&mut Settings> {
-    match &mut root.pages.screen.settings.as_mut()?.draft {
+    match root.pages.screen.settings.as_mut()?.draft.draft_mut() {
         super::Draft::Section(settings) => Some(settings),
     }
 }

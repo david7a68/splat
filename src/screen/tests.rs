@@ -85,11 +85,7 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
                 _ => {
                     next += 1;
                     let kind = kinds[dice.roll(2) as usize].clone();
-                    let tile = Tile {
-                        id: TileId(format!("t{next}")),
-                        place,
-                        kind: kind.clone(),
-                    };
+                    let tile = Tile::new(TileId(format!("t{next}")), place, kind.clone());
                     (Change::Add(tile), kind, None)
                 }
             };
@@ -135,11 +131,11 @@ fn first_free_place_is_in_reading_order() {
     let mut grid = Grid::new(GridId("g".into()), "Grid");
     let span = |cols, rows| Span { cols, rows };
     let add = |grid: &mut Grid, id: &str, place: Place| {
-        grid.apply(Change::Add(Tile {
-            id: TileId(id.into()),
+        grid.apply(Change::Add(Tile::new(
+            TileId(id.into()),
             place,
-            kind: Kind::Party,
-        }))
+            Kind::Party,
+        )))
     };
     assert_eq!(
         grid.first_free(span(4, 3)),
@@ -195,25 +191,99 @@ fn a_place_stays_inside_the_columns() {
     );
 }
 
-/// The mode's moves over every sequence of three: Arrange starts only from Play and never while
-/// the grid is stacked; Done and a stacked grid end it; tiles act exactly in Play.
+/// The mode's one function over long random sequences of moves, against a model: Arrange starts
+/// only from Play and never while the grid is stacked; Done and a stacked grid end it (and any
+/// drag with it); a drag exists only in Arrange; a move keeps the grabbed cell under the
+/// pointer, a new span never goes under the kind's least or past column 12; a release gives the
+/// one change its drag made, and nothing when the tile is where it was. Tiles act exactly in
+/// Play.
 #[test]
 fn the_mode_moves_by_its_one_function() {
-    let moves = [Move::Arrange, Move::Done, Move::Stacked];
-    for a in moves {
-        for b in moves {
-            for c in moves {
-                for stacked in [false, true] {
-                    let mut mode = Mode::default();
-                    let mut model_arranging = false;
-                    for to in [a, b, c] {
-                        mode = mode.go(to, stacked);
-                        model_arranging = match to {
-                            Move::Arrange => model_arranging || !stacked,
-                            Move::Done | Move::Stacked => false,
-                        };
-                        assert_eq!(mode == Mode::Arrange, model_arranging, "{a:?} {b:?} {c:?}");
-                        assert_eq!(mode.tiles_act(), !model_arranging);
+    let grid = built_in().grids()[0].clone();
+    let party = grid.tile(&TileId("party".into())).unwrap().clone();
+    let least = party.kind.spec().least;
+    for seed in 1..=60_u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut mode = Mode::default();
+        let mut arranging = false;
+        let mut drag: Option<(bool, (u16, u32))> = None;
+        for _ in 0..80 {
+            let cell = (dice.roll(12) as u16, dice.roll(8) as u32);
+            let stacked = dice.roll(5) == 0;
+            let to = match dice.roll(6) {
+                0 => Move::Arrange,
+                1 => Move::Done,
+                2 if stacked => Move::Stacked,
+                2 | 3 => Move::Grab {
+                    tile: party.id.clone(),
+                    from: party.place,
+                    resize: dice.roll(2) == 0,
+                    cell: (
+                        party.place.col() + dice.roll(u64::from(party.place.span().cols)) as u16,
+                        party.place.row() + dice.roll(u64::from(party.place.span().rows)) as u32,
+                    ),
+                },
+                4 => Move::Over { cell },
+                _ => Move::Release,
+            };
+            let made = mode.go(to.clone(), stacked, &grid);
+            match &to {
+                Move::Arrange => arranging |= !stacked,
+                Move::Done | Move::Stacked => {
+                    arranging = false;
+                    drag = None;
+                }
+                Move::Grab { resize, cell, .. } if arranging => drag = Some((*resize, *cell)),
+                Move::Release => {
+                    let held = drag.take().is_some();
+                    match &made {
+                        Some(Change::Place { tile, to }) => {
+                            assert!(
+                                held,
+                                "seed {seed}: a release without a drag changes nothing"
+                            );
+                            assert_eq!(*tile, party.id);
+                            assert_ne!(*to, party.place, "seed {seed}: only a move or a new span");
+                        }
+                        Some(other) => panic!("seed {seed}: a release gave {other:?}"),
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+            if !matches!(to, Move::Release) {
+                assert_eq!(made, None, "seed {seed}: only a release changes the grid");
+            }
+            assert_eq!(mode.arranging(), arranging, "seed {seed}: {to:?}");
+            assert_eq!(mode.tiles_act(), !arranging);
+            assert_eq!(mode.drag().is_some(), drag.is_some(), "seed {seed}: {to:?}");
+            if let (Some(held), Some((resize, grabbed))) = (mode.drag(), drag) {
+                let place = held.to;
+                assert!(
+                    place.col() + place.span().cols <= COLUMNS,
+                    "inside the columns"
+                );
+                if resize {
+                    assert_eq!(
+                        (place.col(), place.row()),
+                        (party.place.col(), party.place.row())
+                    );
+                    assert!(place.span().cols >= least.cols && place.span().rows >= least.rows);
+                } else {
+                    assert_eq!(place.span(), party.place.span(), "a move keeps the span");
+                    // Where no edge stops it, the grabbed cell stays under the pointer.
+                    if let Move::Over { cell } = &to {
+                        let off = (grabbed.0 - party.place.col(), grabbed.1 - party.place.row());
+                        let fits = cell.0 >= off.0
+                            && cell.0 - off.0 + place.span().cols <= COLUMNS
+                            && cell.1 >= off.1;
+                        if fits {
+                            assert_eq!(
+                                (place.col() + off.0, place.row() + off.1),
+                                *cell,
+                                "seed {seed}: the grabbed cell stays under the pointer"
+                            );
+                        }
                     }
                 }
             }
@@ -265,8 +335,8 @@ fn the_file_loads_leniently() {
     };
     assert_eq!(unknown.word(), Some("entries"));
     assert_eq!(
-        serde_json::to_string(unknown.fields()).unwrap(),
-        r#"{"kind":"entries","pins":["Goblin"],"shown":null}"#,
+        serde_json::to_string(unknown.raw()).unwrap(),
+        r#"{"id":"c","col":0,"row":5,"cols":3,"rows":2,"kind":"entries","pins":["Goblin"],"shown":null}"#,
         "its fields are kept as the file holds them"
     );
     assert_eq!(
@@ -284,6 +354,11 @@ fn the_file_loads_leniently() {
         Target::Note("World/Gate Mechanics.md".into())
     );
     assert_eq!(kind("d").title(), "Forced trips");
+    assert_eq!(note.summary(), "Section · “Forced trips” in Gate Mechanics");
+    assert_eq!(
+        Section::this_session("NPCs").summary(),
+        "Section · this session’s “NPCs”"
+    );
     assert_eq!(
         serde_json::to_string(&note.fields()).unwrap(),
         r#"{"kind":"section","note":"World/Gate Mechanics.md","heading":"Forced trips"}"#
@@ -396,14 +471,19 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
     );
     let fight = laid.iter().find(|(id, _)| id.0 == "fight").unwrap().1;
     assert_eq!(fight.x, 4.0 * 66.0);
-    assert_eq!(height, party.height);
+    // The grid is as tall as its tallest tile: the section tile, 5 rows.
+    assert_eq!(height, 5.0 * 72.0 + 4.0 * 16.0);
     let (stacked, height) = lay(grid, 400.0, 72.0, 16.0, true);
     assert_eq!(
         stacked[0].1.width, 400.0,
         "stacked tiles take the full width"
     );
     assert_eq!(stacked[1].1.y, party.height + 16.0);
-    assert_eq!(height, party.height + 16.0 + fight.height);
+    let section = laid.iter().find(|(id, _)| id.0 == "what-happened").unwrap().1;
+    assert_eq!(
+        height,
+        party.height + 16.0 + fight.height + 16.0 + section.height
+    );
 }
 
 /// A DM screen following a campaign root of its own.
@@ -564,11 +644,24 @@ fn a_write_keeps_a_change_from_outside() {
     // The Undo finds other bytes than its act wrote: nothing goes back.
     screen.undo(ticket).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), outside);
-    let (words, _) = footer_of(&screen, &Footer::Page);
+    let (words, ticket) = footer_of(&screen, &Footer::Page);
     assert!(
-        words[0].starts_with("Nothing was put back. DM screen.json changed since."),
+        words.first().is_some_and(
+            |words| words.starts_with("Nothing was put back. DM screen.json changed since.")
+        ),
         "the Undo says why: {words:?}"
     );
+    assert!(ticket.is_none(), "a refused Undo uses up its ticket");
+    // The old bytes back from outside: nothing can run that Undo again.
+    let before = fs::read_to_string(&path).unwrap().replace("Dawn", "Night");
+    fs::write(&path, &before).unwrap();
+    screen.follow(
+        Some(dir.path()),
+        false,
+        true,
+        &crate::state_context::StateContext::new(),
+    );
+    assert!(footer_of(&screen, &Footer::Page).1.is_none());
     // A write over a change Splat has not read yet keeps it and says so.
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
@@ -602,21 +695,150 @@ fn a_write_keeps_a_change_from_outside() {
     assert!(ticket.is_none());
 }
 
-/// A tile of a kind this Splat does not know keeps its JSON text, byte for byte, through a
-/// write of another tile; once it moves, its fields stay and its place is new.
+/// Every field this Splat does not know, at every level of generated files (the file's, a
+/// grid's, a known tile's, and every field of a tile of an unknown kind, also one whose id the
+/// load repaired), is still in the file with its value after any one act and its write.
 #[test]
-fn an_unknown_kind_keeps_its_text_through_a_write() {
+fn a_write_keeps_every_field_this_splat_does_not_know() {
+    use serde_json::{Value, json};
+    for seed in 1..=40_u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let grids = 1 + dice.roll(3) as usize;
+        let mut file = json!({ "version": 1, "later_top": { "seed": seed }, "grids": [] });
+        for g in 0..grids {
+            let mut tiles = Vec::new();
+            for t in 0..1 + dice.roll(4) {
+                let kind = ["party", "run", "section"][dice.roll(3) as usize];
+                // Now and then two tiles of a grid share an id: the load repairs the second.
+                let id = if t == 0 || dice.roll(4) == 0 {
+                    "same".to_owned()
+                } else {
+                    format!("t{t}")
+                };
+                let mut tile = json!({
+                    "id": id, "col": (t % 3) * 4, "row": (t / 3) * 3, "cols": 4, "rows": 3,
+                    "kind": kind, "later_tile": format!("g{g}t{t}"),
+                });
+                if kind == "section" {
+                    tile["heading"] = json!(format!("H{g}{t}"));
+                    tile["later_list"] = json!([seed, t]);
+                }
+                tiles.push(tile);
+            }
+            file["grids"].as_array_mut().unwrap().push(json!({
+                "id": format!("g{g}"), "name": format!("Grid {g}"),
+                "later_grid": [seed, g], "tiles": tiles,
+            }));
+        }
+        let (dir, mut screen) = following();
+        let path = dir.path().join(FILE);
+        fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        screen.follow(
+            Some(dir.path()),
+            false,
+            true,
+            &crate::state_context::StateContext::new(),
+        );
+        let first = grid_id(&screen, 0);
+        let act = match dice.roll(3) {
+            0 => Arrange::AddGrid {
+                id: GridId("added".into()),
+            },
+            1 => Arrange::RenameGrid {
+                grid: first,
+                name: "Renamed".into(),
+            },
+            _ => {
+                let grid = &screen.screen().unwrap().grids()[0];
+                let tile = grid.reading_order()[0].clone();
+                Arrange::Tiles {
+                    grid: first,
+                    change: Change::Place {
+                        tile: tile.id.clone(),
+                        to: grid.free_below(Place::new(0, 20, tile.place.span()).expect("inside")),
+                    },
+                }
+            }
+        };
+        screen.arrange(act).expect("the act is written");
+        let written: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            written["later_top"], file["later_top"],
+            "seed {seed}: the file's field"
+        );
+        let tiles: Vec<&Value> = written["grids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|grid| grid["tiles"].as_array().unwrap())
+            .collect();
+        for (g, grid) in file["grids"].as_array().unwrap().iter().enumerate() {
+            let kept = written["grids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|kept| kept["id"] == json!(format!("g{g}")))
+                .unwrap_or_else(|| panic!("seed {seed}: grid {g} is written"));
+            assert_eq!(
+                kept["later_grid"], grid["later_grid"],
+                "seed {seed}: grid {g}'s field"
+            );
+            for tile in grid["tiles"].as_array().unwrap() {
+                let kept = tiles
+                    .iter()
+                    .find(|kept| kept["later_tile"] == tile["later_tile"])
+                    .unwrap_or_else(|| {
+                        panic!("seed {seed}: the tile's field {}", tile["later_tile"])
+                    });
+                for field in ["kind", "heading", "later_list"] {
+                    assert_eq!(
+                        kept.get(field),
+                        tile.get(field),
+                        "seed {seed}: the field {field} of {}",
+                        tile["later_tile"]
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A settings draft is bound to its tile as it began: saved over a change it did not see, it
+/// comes back (and then begins from that change); over a tile gone, or of another kind, it
+/// comes back as gone; a draft of another campaign's tile is never issued here.
+#[test]
+fn a_settings_draft_writes_only_over_what_it_saw() {
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
-    let tile = r#"{ "kind": "section",  "note": null, "id": "npcs",
-            "heading": "NPCs", "col": 0, "row": 3, "cols": 4, "rows": 2, "later": [1, 2] }"#;
+    let campaign = uuid::Uuid::from_u128(1);
+    let key = |screen: &DmScreen, id: &str| {
+        let Some(View::Grid(shown)) = screen.view(Some(campaign), true, &Kept::default()) else {
+            panic!("a grid");
+        };
+        shown
+            .tiles()
+            .into_iter()
+            .find(|(_, tile)| tile.id.0 == id)
+            .map(|(key, _)| key)
+            .expect("the tile")
+    };
+    let fight = key(&screen, "fight");
+    let draft = screen
+        .draft_settings(&fight, |_| Some(()))
+        .expect("a draft");
+    // Unchanged: the same settings write nothing and the draft is done.
+    assert!(screen.save_settings(draft, Kind::Run).is_ok());
+    assert!(!path.exists(), "the same settings write nothing");
+    // A sync changes the tile's fields after the draft began.
+    let draft = screen
+        .draft_settings(&fight, |_| Some(()))
+        .expect("a draft");
     fs::write(
         &path,
-        format!(
-            r#"{{ "version": 1, "grids": [ {{ "id": "t", "name": "Table", "tiles": [
-            {{ "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" }},
-            {tile} ] }} ] }}"#
-        ),
+        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+          { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run", "later": 1 }
+        ] } ] }"#,
     )
     .unwrap();
     screen.follow(
@@ -625,33 +847,79 @@ fn an_unknown_kind_keeps_its_text_through_a_write() {
         true,
         &crate::state_context::StateContext::new(),
     );
-    let grid = GridId("t".into());
+    let held = fs::read(&path).unwrap();
+    let Err(refused) = screen.save_settings(draft, Kind::Run) else {
+        panic!("a draft over a change it did not see is refused");
+    };
+    let (draft, why) = *refused;
+    assert_eq!(why, DraftRefused::Changed, "the change is said");
+    assert_eq!(fs::read(&path).unwrap(), held, "and nothing was written");
+    // Kept on, it begins from the change: a second Save is the DM's knowing choice.
+    assert!(screen.save_settings(draft, Kind::Run).is_ok());
+    // Settings of another kind, or for a tile that is gone, come back as gone.
+    let draft = screen
+        .draft_settings(&fight, |_| Some(()))
+        .expect("a draft");
+    let Err(refused) = screen.save_settings(draft, Kind::Party) else {
+        panic!("settings of another kind are refused");
+    };
+    let (draft, why) = *refused;
+    assert_eq!(why, DraftRefused::Gone);
+    fs::write(
+        &path,
+        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [] } ] }"#,
+    )
+    .unwrap();
+    screen.follow(
+        Some(dir.path()),
+        false,
+        true,
+        &crate::state_context::StateContext::new(),
+    );
+    assert!(matches!(
+        screen
+            .save_settings(draft, Kind::Run)
+            .map_err(|refused| refused.1),
+        Err(DraftRefused::Gone)
+    ));
+    // Another campaign's DM screen issues no draft for this tile.
+    let (_other, mut elsewhere) = following();
+    elsewhere.follow(
+        Some(_other.path()),
+        false,
+        true,
+        &crate::state_context::StateContext::new(),
+    );
+    assert!(elsewhere.draft_settings(&fight, |_| Some(())).is_none());
+}
+
+/// An Undo belongs to its campaign's DM screen: after a switch to another campaign whose file
+/// holds the same bytes, the old ticket reaches nothing there (and never deletes its file).
+#[test]
+fn an_undo_never_reaches_another_campaigns_file() {
+    let (a, mut screen) = following();
+    let table = grid_id(&screen, 0);
     screen
-        .arrange(Arrange::Tiles {
-            grid: grid.clone(),
-            change: Change::Place {
-                tile: TileId("party".into()),
-                to: Place::new(4, 0, Span { cols: 4, rows: 3 }).unwrap(),
-            },
+        .arrange(Arrange::RenameGrid {
+            grid: table,
+            name: "Night".into(),
         })
         .unwrap();
-    let written = fs::read_to_string(&path).unwrap();
-    assert!(written.contains(tile), "its text, byte for byte: {written}");
-    screen
-        .arrange(Arrange::Tiles {
-            grid,
-            change: Change::Place {
-                tile: TileId("npcs".into()),
-                to: Place::new(0, 5, Span { cols: 4, rows: 2 }).unwrap(),
-            },
-        })
-        .unwrap();
-    let written = fs::read_to_string(&path).unwrap();
-    assert!(
-        written.contains(r#""row":5"#)
-            && written.contains(r#""heading":"NPCs""#)
-            && written.contains(r#""later":[1,2]"#),
-        "moved, it keeps every field: {written}"
+    let ticket = footer_of(&screen, &Footer::Page).1.expect("its Undo");
+    let b = tempfile::tempdir().unwrap();
+    let bytes = fs::read(a.path().join(FILE)).unwrap();
+    fs::write(b.path().join(FILE), &bytes).unwrap();
+    screen.follow(
+        Some(b.path()),
+        false,
+        false,
+        &crate::state_context::StateContext::new(),
+    );
+    screen.undo(ticket).unwrap();
+    assert_eq!(
+        fs::read(b.path().join(FILE)).ok(),
+        Some(bytes),
+        "the other campaign's file is as it was"
     );
 }
 
@@ -718,27 +986,75 @@ fn a_tile_change_has_its_own_footer_and_the_same_undo_rule() {
     assert_eq!(screen.screen().unwrap().grids().len(), 1);
 }
 
-/// A change of a tile's settings is an arrange act: the same kind with other settings, its
-/// line in the page's footer; settings of another kind, or the same ones, write nothing.
+/// The file's follow owns its wake: while the page is shown it asks its own context for the
+/// frame that reads next, a second on; it reads at once when the window comes back, and not
+/// again within the second.
 #[test]
-fn a_change_of_settings_is_an_arrange_act() {
+fn the_follow_asks_for_the_frame_that_reads() {
+    use crate::state_context::StateContext;
+    use std::time::{Duration, Instant};
+    let mut follow = super::state::Follow::default();
+    let start = Instant::now();
+    let ctx = StateContext::new();
+    assert!(
+        follow.due_at(start, true, false, &ctx),
+        "the first look reads"
+    );
+    assert!(
+        ctx.waker().pending(),
+        "and asks for the frame that reads next"
+    );
+    let quiet = StateContext::new();
+    assert!(
+        !follow.due_at(start + Duration::from_millis(500), false, false, &quiet),
+        "a page not shown reads nothing"
+    );
+    assert!(!quiet.waker().pending(), "and asks for no frame");
+    let ctx = StateContext::new();
+    assert!(!follow.due_at(start + Duration::from_millis(900), true, false, &ctx));
+    assert!(ctx.waker().pending(), "a shown page asks again");
+    assert!(
+        follow.due_at(start + Duration::from_millis(1000), true, false, &ctx),
+        "a second on"
+    );
+    assert!(
+        follow.due_at(
+            start + Duration::from_millis(1100),
+            false,
+            true,
+            &StateContext::new()
+        ),
+        "the window coming back reads at once"
+    );
+}
+
+/// An answer goes where the DM acted, and to the page once that tile is gone: a tile's own
+/// change over an outside version that removed the tile is answered in the page's footer.
+#[test]
+fn an_answer_whose_tile_is_gone_shows_on_the_page() {
     let (dir, mut screen) = following();
+    let path = dir.path().join(FILE);
     let table = grid_id(&screen, 0);
-    let fight = TileId("fight".into());
-    let settings = |kind| Arrange::Settings {
-        grid: table.clone(),
-        tile: fight.clone(),
-        kind,
+    fs::write(
+        &path,
+        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+          { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" } ] } ] }"#,
+    )
+    .unwrap();
+    let party = TileId("party".into());
+    let changed = screen.edit_tile(&table, &party, |kind| {
+        *kind = Kind::Run;
+        Some(Told::of(Verb::Change, "Party"))
+    });
+    assert_eq!(changed, Err(NotWritten::ChangedOutside));
+    let own = Footer::Tile {
+        grid: table,
+        tile: party,
     };
+    assert!(footer_of(&screen, &own).0.is_empty(), "the tile is gone");
     assert_eq!(
-        screen.arrange(settings(Kind::Party)),
-        Err(NotWritten::Refused(Why::OtherKind)),
-        "settings of another kind"
+        footer_of(&screen, &Footer::Page).0,
+        ["DM screen.json changed outside Splat. Your last change was not saved."],
+        "its answer is on the page"
     );
-    assert_eq!(
-        screen.arrange(settings(Kind::Run)),
-        Err(NotWritten::Refused(Why::NoChange)),
-        "the same settings"
-    );
-    assert!(!dir.path().join(FILE).exists(), "nothing was written");
 }

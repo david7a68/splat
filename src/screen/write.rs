@@ -13,22 +13,20 @@
 //! - **Exact bytes.** An Undo puts back the file's bytes from before its act (no file, when the
 //!   act made it), and refuses with `Nothing was put back. DM screen.json changed since.` when
 //!   the file holds other bytes than the act wrote.
-// Until Arrange mode (step 1b, item 3) and the tile kinds' own changes call them, the acts are
-// called by the model's tests only.
+// A tile's own change (`DmScreen::edit_tile`) and a draft's form edit are called by the model's
+// tests only, until the entry tile's pins and the first kind with settings call them.
 #![cfg_attr(
     not(test),
-    allow(
-        dead_code,
-        reason = "Arrange mode and the tile kinds call the acts next"
-    )
+    allow(dead_code, reason = "the entry tile pins call `edit_tile` next")
 )]
-use super::{Change, DmScreen, Grid, GridId, Kind, Screen, TileId, file};
+use super::{Change, DmScreen, Grid, GridId, Kind, Screen, TileId, TileKey, file};
 use crate::design::outcome::{
     Done, FaultMessage, KeptOutcome, Messages, PaneFrame, Sentence, Severity, Verb,
 };
 use crate::design::results::{
     DiskChanged, Ends, FailedAct, File, Kept, Limit, Owner, OwnerChanged, Press, Refusal, Ticket,
 };
+use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// An arrange act of the page.
@@ -50,13 +48,6 @@ pub enum Arrange {
     /// The last grid cannot be removed.
     RemoveGrid {
         grid: GridId,
-    },
-    /// A tile's new settings, from its kind's settings form: the same kind with other
-    /// settings. Its result line is the page's (`Changed “NPCs”.`).
-    Settings {
-        grid: GridId,
-        tile: TileId,
-        kind: Kind,
     },
 }
 
@@ -120,11 +111,26 @@ pub enum FooterAct {
     Undo,
 }
 
-/// A write that did not land, said in the page's footer until the next write lands.
+/// The answer to an act that did not land, said in the footer of the place the DM acted in
+/// until the next write lands. It holds no ticket: nothing in it can be pressed again.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Notice {
+pub struct Answer {
+    /// The footer it shows in: where the act's result would have shown, or the page's once that
+    /// tile is gone (`DmScreen::take`).
+    pub(super) footer: Footer,
+    pub(super) said: Said,
+}
+
+/// What an answer says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Said {
+    /// `DM screen.json changed outside Splat. Your last change was not saved.`
     ChangedOutside,
+    /// The system refused the write.
     NotSaved(String),
+    /// An Undo found other bytes than its act wrote: `Nothing was put back. DM screen.json
+    /// changed since.` Its ticket is used up.
+    NothingPutBack,
 }
 
 /// The file of one campaign's DM screen: the owner of its Undo.
@@ -211,20 +217,6 @@ impl Screen {
                 grid.name = name;
                 Ok(Told::of(Verb::Rename, &grid.name))
             }
-            Arrange::Settings { grid, tile, kind } => {
-                let at = grid_at(self, &grid)?;
-                let held = self.grids_mut()[at]
-                    .kind_mut(&tile)
-                    .ok_or(Why::NoSuchTile)?;
-                if std::mem::discriminant(held) != std::mem::discriminant(&kind) {
-                    return Err(Why::OtherKind);
-                }
-                if *held == kind {
-                    return Err(Why::NoChange);
-                }
-                *held = kind;
-                Ok(Told::of(Verb::Change, &held.title()))
-            }
             Arrange::RemoveGrid { grid } => {
                 let at = grid_at(self, &grid)?;
                 if self.grids().len() == 1 {
@@ -235,6 +227,67 @@ impl Screen {
             }
         }
     }
+}
+
+impl Screen {
+    /// Tile `tile` of grid `grid` with the settings of `kind`: the same kind with other settings.
+    fn set_kind(&mut self, grid: &GridId, tile: &TileId, kind: Kind) -> Result<Told, Why> {
+        let held = self
+            .grids_mut()
+            .iter_mut()
+            .find(|g| g.id == *grid)
+            .ok_or(Why::NoSuchGrid)?
+            .kind_mut(tile)
+            .ok_or(Why::NoSuchTile)?;
+        if std::mem::discriminant(held) != std::mem::discriminant(&kind) {
+            return Err(Why::OtherKind);
+        }
+        if *held == kind {
+            return Err(Why::NoChange);
+        }
+        *held = kind;
+        Ok(Told::of(Verb::Change, &held.title()))
+    }
+
+    /// The tile `tile` of grid `grid`: its kind and the fields this Splat does not know.
+    fn tile_as_is(&self, grid: &GridId, tile: &TileId) -> Option<(Kind, Map<String, Value>)> {
+        let tile = self.grids().iter().find(|g| g.id == *grid)?.tile(tile)?;
+        Some((tile.kind.clone(), tile.extra.clone()))
+    }
+}
+
+/// A tile's settings in progress: issued by the DM screen for one tile of its file, with that
+/// tile as it was when the draft began. Only [`DmScreen::draft_settings`] makes one, and only
+/// [`DmScreen::save_settings`] writes it, which takes it and checks that the tile is still as
+/// the draft began; so a draft can never write over a change it did not see.
+pub struct SettingsDraft<D> {
+    key: TileKey,
+    began: (Kind, Map<String, Value>),
+    draft: D,
+}
+
+impl<D> SettingsDraft<D> {
+    pub fn draft(&self) -> &D {
+        &self.draft
+    }
+
+    /// The draft, for the kind's form to edit.
+    pub fn draft_mut(&mut self) -> &mut D {
+        &mut self.draft
+    }
+}
+
+/// Why a settings draft was not written; the draft comes back with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftRefused {
+    /// The tile's settings changed since the draft began (a sync, another window): keep editing
+    /// (the draft now begins from them, so a second Save replaces them knowingly) or discard.
+    Changed,
+    /// The tile is gone, or is of another kind now: only discard.
+    Gone,
+    /// The DM screen's file cannot be written now (a change from outside, a failed write): the
+    /// page's footer says why.
+    NotWritten,
 }
 
 /// What a change of `grid`'s tiles says: added, moved, resized or removed, by the tile's title.
@@ -260,21 +313,30 @@ fn told_of(grid: &Grid, change: &Change) -> Result<Told, Why> {
     }
 }
 
-/// The page's notice of a write that did not land, as a fault of the save.
-struct WriteFault<'a>(&'a Notice);
+/// An answer's words, as a fault of the act: a write that did not land is an error; an Undo
+/// that found other bytes is a warning (R41: a changed file).
+struct WriteFault<'a>(&'a Said);
 
 impl crate::design::outcome::Fault for WriteFault<'_> {
     fn severity(&self) -> Severity {
-        Severity::NotSaved
+        match self.0 {
+            Said::ChangedOutside | Said::NotSaved(_) => Severity::NotSaved,
+            Said::NothingPutBack => Severity::NeedsFixing,
+        }
     }
     fn cause(&self) -> Sentence {
         match self.0 {
-            Notice::ChangedOutside => crate::sentence!(
+            Said::ChangedOutside => crate::sentence!(
                 "DM screen.json changed outside Splat. Your last change was not saved."
             ),
-            Notice::NotSaved(error) => crate::timeline::page::as_sentence(&format!(
+            Said::NotSaved(error) => crate::timeline::page::as_sentence(&format!(
                 "Splat could not save DM screen.json: {error}"
             )),
+            Said::NothingPutBack => Refusal::at_limit(
+                FailedAct::NothingPutBack,
+                Limit::ChangedSince(File::DmScreen),
+            )
+            .words(),
         }
     }
 }
@@ -285,12 +347,12 @@ impl DmScreen {
     pub fn arrange(&mut self, act: Arrange) -> Result<(), NotWritten> {
         let mut next = self.writable()?.clone();
         let told = next.arrange(act).map_err(NotWritten::Refused)?;
-        self.put(Some(file::write(&next)), Some((Footer::Page, told)))
+        self.put(Some(file::write(&next)), Footer::Page, Some(told))
     }
 
-    /// A tile's own change (a pin added or closed, a change of its settings), written at once:
-    /// `edit` changes the tile's typed kind and says what it did, or `None` when it changed
-    /// nothing. The result line, with Undo, is in that tile's footer.
+    /// A tile's own change (a pin added or closed), written at once: `edit` changes the tile's
+    /// typed kind and says what it did, or `None` when it changed nothing. The result line, with
+    /// Undo, is in that tile's footer.
     pub fn edit_tile(
         &mut self,
         grid: &GridId,
@@ -310,28 +372,88 @@ impl DmScreen {
             grid: grid.clone(),
             tile: tile.clone(),
         };
-        self.put(Some(file::write(&next)), Some((footer, told)))
+        self.put(Some(file::write(&next)), footer, Some(told))
     }
 
-    /// The Undo its line's press names: the file's bytes from before the act go back, or, when
-    /// the file holds other bytes than the act wrote, nothing does and the line says why.
+    /// A draft of the settings of the tile `key` names, as `make` starts it from the tile's
+    /// kind (`None`: a kind with no settings, or a tile that is not here).
+    pub fn draft_settings<D>(
+        &self,
+        key: &TileKey,
+        make: impl FnOnce(&Kind) -> Option<D>,
+    ) -> Option<SettingsDraft<D>> {
+        if self.path().as_deref() != Some(key.file()) {
+            return None;
+        }
+        let began = self.screen().ok()?.tile_as_is(key.grid(), key.tile())?;
+        let draft = make(&began.0)?;
+        Some(SettingsDraft {
+            key: key.clone(),
+            began,
+            draft,
+        })
+    }
+
+    /// Write a settings draft as `kind` (the same kind with the draft's settings): an arrange
+    /// act, its result with Undo in the page's footer. It takes the draft, and writes only while
+    /// the tile is as the draft began; else the draft comes back with why (`Changed`: it now
+    /// begins from the tile as it is), in a box, as a draft may be large.
+    pub fn save_settings<D>(
+        &mut self,
+        mut draft: SettingsDraft<D>,
+        kind: Kind,
+    ) -> Result<(), Box<(SettingsDraft<D>, DraftRefused)>> {
+        let key = draft.key.clone();
+        let now = (self.path().as_deref() == Some(key.file()))
+            .then(|| self.screen().ok()?.tile_as_is(key.grid(), key.tile()))
+            .flatten();
+        let Some(now) = now else {
+            return Err(Box::new((draft, DraftRefused::Gone)));
+        };
+        if std::mem::discriminant(&now.0) != std::mem::discriminant(&kind) {
+            return Err(Box::new((draft, DraftRefused::Gone)));
+        }
+        if now != draft.began {
+            draft.began = now;
+            return Err(Box::new((draft, DraftRefused::Changed)));
+        }
+        let Ok(mut next) = self.writable().cloned() else {
+            return Err(Box::new((draft, DraftRefused::NotWritten)));
+        };
+        match next.set_kind(key.grid(), key.tile(), kind) {
+            Ok(told) => self
+                .put(Some(file::write(&next)), Footer::Page, Some(told))
+                .map_err(|_| Box::new((draft, DraftRefused::NotWritten))),
+            Err(Why::NoChange) => Ok(()),
+            Err(_) => Err(Box::new((draft, DraftRefused::Gone))),
+        }
+    }
+
+    /// The Undo its line's press names, in this DM screen's file only (a campaign switch drops
+    /// the store with the DM screen it belonged to): the file's bytes from before the act go
+    /// back. When the file holds other bytes than the act wrote, nothing goes back, the ticket
+    /// is used up, and the line's place says why with nothing to press.
     pub fn undo(&mut self, ticket: Ticket) -> Result<(), NotWritten> {
         let Some(shown) = self.undos.get_by(&ticket) else {
             return Ok(());
         };
-        let (before, after) = (shown.value().before.clone(), shown.value().after.clone());
-        let disk = self.path().and_then(|path| std::fs::read(path).ok());
-        if disk.as_deref() != Some(after.as_slice()) {
-            let _ = self.undos.undo_or_refuse(ticket, |_| {
-                Err::<(), _>(Refusal::at_limit(
-                    FailedAct::NothingPutBack,
-                    Limit::ChangedSince(File::DmScreen),
-                ))
+        let undo = shown.value();
+        let (file, footer) = (undo.file.0.clone(), undo.footer.clone());
+        let (before, after) = (undo.before.clone(), undo.after.clone());
+        // The write goes to the file that issued the ticket, and only while it is followed.
+        if self.path().as_deref() != Some(file.as_path()) {
+            return Ok(());
+        }
+        if std::fs::read(&file).ok().as_deref() != Some(after.as_slice()) {
+            let _ = self.undos.undo_by(ticket, |_| Ok::<(), ()>(()));
+            self.answer = Some(Answer {
+                footer,
+                said: Said::NothingPutBack,
             });
             self.read_file();
             return Ok(());
         }
-        self.put(before, None)
+        self.put(before, footer, None)
     }
 
     /// The screen a write starts from: the one read, while the file can be read.
@@ -341,11 +463,13 @@ impl DmScreen {
 
     /// The one write of `DM screen.json`: `bytes` (or no file) in place of the bytes Splat
     /// read, only while the file still holds them; then the Undo over the file ends, and
-    /// `result` (where it shows and what it says) is kept with its Undo.
+    /// `result` is kept with its Undo in `footer`, where an answer goes when the write does not
+    /// land.
     fn put(
         &mut self,
         bytes: Option<Vec<u8>>,
-        result: Option<(Footer, Told)>,
+        footer: Footer,
+        result: Option<Told>,
     ) -> Result<(), NotWritten> {
         let path = self.path().ok_or(NotWritten::Unreadable)?;
         let Some(read) = self.bytes.clone() else {
@@ -360,15 +484,18 @@ impl DmScreen {
         }]);
         if let Err(error) = written {
             if disk(&path) != read {
-                return Err(self.changed_outside());
+                return Err(self.changed_outside(footer));
             }
-            self.notice = Some(Notice::NotSaved(error.clone()));
+            self.answer = Some(Answer {
+                footer,
+                said: Said::NotSaved(error.clone()),
+            });
             return Err(NotWritten::NotSaved(error));
         }
         // The Undo rule: this write ends the Undo over the file, whatever made it.
         let file = ScreenFile(path);
         self.undos.owner_changed(&file);
-        if let (Some((footer, told)), Some(after)) = (result, bytes.clone()) {
+        if let (Some(told), Some(after)) = (result, bytes.clone()) {
             self.undos.record(ScreenUndo {
                 file,
                 footer,
@@ -377,20 +504,24 @@ impl DmScreen {
                 after,
             });
         }
-        self.notice = None;
+        self.answer = None;
         self.take(bytes);
         Ok(())
     }
 
-    /// The file holds other bytes than Splat read: read them, and say the change was not saved.
-    fn changed_outside(&mut self) -> NotWritten {
+    /// The file holds other bytes than Splat read: say the change was not saved, and read them
+    /// (the read moves the answer to the page when its tile is gone).
+    fn changed_outside(&mut self, footer: Footer) -> NotWritten {
+        self.answer = Some(Answer {
+            footer,
+            said: Said::ChangedOutside,
+        });
         self.read_file();
-        self.notice = Some(Notice::ChangedOutside);
         NotWritten::ChangedOutside
     }
 
-    /// Each footer line of `footer`: the result of the last write with its Undo, when it shows
-    /// there; on the page, a write that did not land.
+    /// Each line of `footer`: the result of the last write with its Undo when it shows there,
+    /// and the answer to an act that did not land when it is that footer's.
     pub fn footer<'f>(
         &self,
         frame: &'f PaneFrame,
@@ -407,10 +538,10 @@ impl DmScreen {
                 )
             }));
         }
-        if *footer == Footer::Page
-            && let Some(notice) = &self.notice
+        if let Some(answer) = &self.answer
+            && answer.footer == *footer
         {
-            messages.outcome(FaultMessage::new(&WriteFault(notice)));
+            messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
         }
     }
 }
