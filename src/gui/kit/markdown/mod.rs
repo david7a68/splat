@@ -528,21 +528,21 @@ mod generation {
     }
 
     impl KeptWords {
-        pub fn key(&self) -> Option<&WordsKey> {
-            self.key.as_ref()
-        }
-
         pub fn generation(&self) -> WordsGeneration {
             self.generation
         }
 
-        /// Keep `key` (the same words in another string keep their generation); other words
-        /// start a new generation.
-        pub fn keep(&mut self, key: WordsKey) {
-            if self.key.as_ref() != Some(&key) {
+        /// Keep `key`, comparing it with the kept one once (by address, else byte by byte),
+        /// and say whether the words changed: other words start a new generation. The string
+        /// given is kept, so the next frame that gives the same string compares its address
+        /// only.
+        pub fn keep(&mut self, key: WordsKey) -> bool {
+            let changed = self.key.as_ref() != Some(&key);
+            if changed {
                 self.generation.0 += 1;
             }
             self.key = Some(key);
+            changed
         }
     }
 }
@@ -752,15 +752,9 @@ impl RenderOnce for Markdown {
             index: index.as_ref().map(|index| index.generation()),
             art,
         };
-        let (same, identical) = {
-            let kept = kept.read(cx);
-            let words = kept.words_from.key();
-            (
-                words == Some(&key) && kept.context == Some(context),
-                words.is_some_and(|words| words.words.identical(&key.words)),
-            )
-        };
-        if !same {
+        // The words are compared once, by `KeptWords::keep`, which keeps the string given.
+        let words_changed = kept.update(cx, |kept, _| kept.words_from.keep(key));
+        if words_changed || kept.read(cx).context != Some(context) {
             let art = |url: &str| ctx.as_ref().and_then(|ctx| crate::art::link_art(ctx, url));
             let mut prepared = parse::prepare(
                 &self.source,
@@ -791,7 +785,6 @@ impl RenderOnce for Markdown {
                     .carry(prepared.rows.len(), |a, b| rows::same(old, a, new, b));
                 kept.headings = Rc::new(headings);
                 kept.tab_rows = None;
-                kept.words_from.keep(key);
                 kept.context = Some(context);
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.source = prepared.source.map(Rc::new);
@@ -801,10 +794,6 @@ impl RenderOnce for Markdown {
                 kept.words.clear();
                 kept.targets.clear();
             });
-        } else if !identical {
-            // The same words in another string: keep that one, so the next frame with it
-            // compares their addresses only.
-            kept.update(cx, |kept, _| kept.words_from.keep(key));
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
