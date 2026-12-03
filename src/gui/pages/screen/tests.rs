@@ -679,6 +679,27 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             Some(from),
             "a release over taken cells puts the tile back"
         );
+        // The corner handle: the outline shows the span the tile reaches; Escape drops it.
+        let handle = shell.bounds("resize Fight").expect("the fight's handle");
+        let wider = gpui::point(handle.center().x + column * 2.0, handle.center().y);
+        shell.mouse(Down, handle.center(), none);
+        shell.mouse(Move, wider, none);
+        assert!(
+            shell.bounds("drag outline").is_some(),
+            "the outline of the new span"
+        );
+        shell.capture(&format!("screen-arrange__06-resize__{suffix}"));
+        shell.press("escape");
+        shell.mouse(Up, wider, none);
+        assert!(
+            arranging(&mut shell) && shell.bounds("drag outline").is_none(),
+            "Escape drops the resize, and Arrange stays"
+        );
+        assert_eq!(
+            place_of(&mut shell, "fight"),
+            Some(from),
+            "with no write"
+        );
         // Over free cells, a release moves it.
         shell.mouse(Down, fight.center(), none);
         shell.mouse(Move, free, none);
@@ -898,6 +919,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
         painted(&mut shell).contains("Give it a name."),
         "and says why"
     );
+    shell.capture("screen-arrange-band__02-rename-refused__1920x1080");
     assert_eq!(grid_shown(&mut shell), "Grid 2", "nothing was written");
     shell.press("backspace");
     shell.type_text("Table");
@@ -959,6 +981,16 @@ fn arrange_mode_grids_tiles_and_row_height() {
     playing(&mut narrow);
     narrow.click("Arrange");
     assert!(arranging(&mut narrow));
+    // The band at the narrowest size, with two grids, and its `Add tile` menu.
+    narrow.click("Add grid");
+    narrow.capture("screen-arrange-band__03-two-grids__960x1080");
+    narrow.click("Add tile");
+    narrow.capture("screen-arrange-band__04-add-tile-menu__960x1080");
+    narrow.press("escape");
+    assert!(
+        arranging(&mut narrow),
+        "Escape closes the menu and Arrange stays"
+    );
     narrow.update(|root, _, _| root.app.toggle_lookup());
     assert!(!arranging(&mut narrow), "a stacked grid ends Arrange mode");
     narrow.click("Arrange");
