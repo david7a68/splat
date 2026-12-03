@@ -45,14 +45,17 @@ impl Stops {
     fn of(block: &Block) -> Self {
         match block {
             Block::Paragraph(paragraph) => Self {
-                links: paragraph.links.iter().any(|(_, target)| {
-                    !matches!(target, crate::markdown_view::LinkTarget::Missing)
-                }),
+                links: paragraph
+                    .links
+                    .iter()
+                    .any(|super::parse::Link { target, .. }| {
+                        !matches!(target, crate::markdown_view::LinkTarget::Missing)
+                    }),
                 tasks: paragraph.task.is_some() && paragraph.task_source.is_some(),
                 ..Self::default()
             },
-            Block::Figures(paths, _) => Self {
-                figures: !paths.is_empty(),
+            Block::Figures(figures, _) => Self {
+                figures: !figures.is_empty(),
                 ..Self::default()
             },
             Block::Table(table) => Self {

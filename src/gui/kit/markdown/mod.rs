@@ -50,7 +50,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText,
     TextRun, UnderlineStyle, Window, canvas, div, img, point, prelude::*, px,
 };
-use parse::{Block, Look, Mode, Paragraph, Words};
+use parse::{Block, Control, Look, Mode, Paragraph, Words};
 use rows::Row;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -510,11 +510,12 @@ impl Markdown {
     }
 }
 
-/// What a document's blocks were prepared from. A quiet frame compares it in O(1) while the
-/// caller keeps its words in one string (the note editor does), else with one pass over the
-/// bytes: nothing is hashed.
+/// The words a document's blocks were made from, and how they were read: a change starts a new
+/// generation of the words (`KeptWords`). A quiet frame compares it in O(1) while the caller keeps
+/// its words in one string (the note editor does), else with one pass over the bytes: nothing is
+/// hashed.
 #[derive(PartialEq)]
-struct PrepareKey {
+struct WordsKey {
     words: PreparedWords,
     mode: Mode,
     /// What the blocks keep of their source.
@@ -522,11 +523,62 @@ struct PrepareKey {
     managed: Option<usize>,
     entries: bool,
     document: Option<uuid::Uuid>,
+}
+
+/// What a document's words are resolved against. A change makes the blocks again from the same
+/// words, in the same generation (`WordsGeneration`): a press held on a link stays held.
+#[derive(Clone, Copy, PartialEq)]
+struct ContextKey {
     /// The link index's generation.
     index: Option<u64>,
     /// The art index's generation.
     art: Option<u64>,
 }
+
+mod generation {
+    use super::WordsKey;
+
+    /// Which preparation of a document's words its blocks are. Only `KeptWords::keep` makes
+    /// one, and it makes a new one exactly when the words change: a new link index or art keeps
+    /// it, so a press held across a reload still belongs to its release (`Held`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct WordsGeneration(u64);
+
+    /// The words a document was prepared from, and their generation: one owner for both.
+    pub(super) struct KeptWords {
+        key: Option<WordsKey>,
+        generation: WordsGeneration,
+    }
+
+    impl Default for KeptWords {
+        fn default() -> Self {
+            Self {
+                key: None,
+                generation: WordsGeneration(0),
+            }
+        }
+    }
+
+    impl KeptWords {
+        pub fn generation(&self) -> WordsGeneration {
+            self.generation
+        }
+
+        /// Keep `key`, comparing it with the kept one once (by address, else byte by byte),
+        /// and say whether the words changed: other words start a new generation. The string
+        /// given is kept, so the next frame that gives the same string compares its address
+        /// only.
+        pub fn keep(&mut self, key: WordsKey) -> bool {
+            let changed = self.key.as_ref() != Some(&key);
+            if changed {
+                self.generation.0 += 1;
+            }
+            self.key = Some(key);
+            changed
+        }
+    }
+}
+use generation::{KeptWords, WordsGeneration};
 
 /// The words a document was prepared from, kept with its blocks. While they are kept no other
 /// string can take their address, and a `SharedString` never changes: words at the same address
@@ -547,72 +599,58 @@ impl PartialEq for PreparedWords {
     }
 }
 
-/// A control of the document that acts at the release of a press on it, as a click: the one
-/// list of them, so each goes through `hold` and `release`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Control {
-    /// A task box, by its `[` byte.
-    Task(usize),
-    /// A link, by its paragraph and its place in it.
-    Link(usize, usize),
-    /// A figure, by its block and its place in it.
-    Figure(usize, usize),
-    /// A roll table's Roll button, by its block.
-    Roll(usize),
-}
-
-/// The one held press on a control: the control, the preparation of the document it was
-/// pressed in, and where. Made only by `hold`, taken only by `release`.
+/// The one held press on a control: the control (by its source byte, `parse::Control`), the
+/// generation of the words it was pressed in, and where. Made only by `hold`, taken only by
+/// `release`. The release is a mouse up on the control under the pointer, which keeps no state
+/// of its own from the press: it acts when that control is the held one, so when a new index or
+/// new art adds or takes away other controls (and their element ids move), the held one still
+/// acts and no other does; when the held one is gone, nothing acts.
 #[derive(Clone, Copy, Debug)]
 struct Held {
     control: Control,
-    generation: u64,
+    generation: WordsGeneration,
     origin: gpui::Point<Pixels>,
 }
 
 /// How far a press may move and still be a click on a control (a drag past it selects).
 const CLICK_SLOP: Pixels = px(3.0);
 
-/// A left press on `control`: the document holds it, with the preparation it was pressed in.
+/// A left press on `control`: the document holds it, with the words it was pressed in.
 fn hold(kept: &Entity<Prepared>, control: Control, event: &gpui::MouseDownEvent, cx: &mut App) {
     kept.update(cx, |kept, _| {
         kept.held = Some(Held {
             control,
-            generation: kept.generation,
+            generation: kept.words_from.generation(),
             origin: event.position,
         });
     });
 }
 
-/// Whether a click on `control` acts: Enter or Space always; a release only when it ends the
-/// press held on this control in this same preparation of the words, within `CLICK_SLOP` of the
-/// press. The held press is gone after any release.
+/// Whether a left release over `control` acts: only when it ends the press held on this control
+/// in this same generation of the words (a new link index between them does not count), within
+/// `CLICK_SLOP` of the press. The held press is gone after any release over a control.
 fn release(
     kept: &Entity<Prepared>,
     control: Control,
-    event: &gpui::ClickEvent,
+    event: &gpui::MouseUpEvent,
     cx: &mut App,
 ) -> bool {
-    let gpui::ClickEvent::Mouse(click) = event else {
-        return true;
-    };
     kept.update(cx, |kept, _| {
         let held = kept.held.take();
         held.is_some_and(|held| {
-            let (at, now) = (held.origin, click.up.position);
-            // Only the left button's release ends the left button's press.
-            click.down.button == gpui::MouseButton::Left
-                && click.up.button == gpui::MouseButton::Left
-                && held.control == control
-                && held.generation == kept.generation
+            let (at, now) = (held.origin, event.position);
+            held.control == control
+                && held.generation == kept.words_from.generation()
                 && (now.x - at.x).abs().max((now.y - at.y).abs()) <= CLICK_SLOP
         })
     })
 }
 
-/// `element` acts by `act` at a click: a release that ends its own held press (`release`), or
-/// Enter or Space.
-fn acts_at_release<E: gpui::StatefulInteractiveElement>(
+/// `element` holds a left press on `control` and acts by `act` at the left release that ends it
+/// (`release`). The release is the element's mouse up, not its click: a click needs the press
+/// kept under the element's id, and a new index or new art can give the control another id
+/// between the press and the release.
+fn holds_press<E: gpui::InteractiveElement>(
     element: E,
     kept: &Entity<Prepared>,
     control: Control,
@@ -623,11 +661,36 @@ fn acts_at_release<E: gpui::StatefulInteractiveElement>(
         .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
             hold(&down, control, event, cx);
         })
-        .on_click(move |event, window, cx| {
+        .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
             if release(&up, control, event, cx) {
                 act(window, cx);
             }
         })
+}
+
+/// Whether a click is not the mouse's (Enter or Space on a control that has the keyboard, or a
+/// touch): a mouse click acts only through `holds_press`.
+fn not_by_mouse(event: &gpui::ClickEvent) -> bool {
+    !matches!(event, gpui::ClickEvent::Mouse(_))
+}
+
+/// `element` acts by `act` at the left release that ends its own held press (`holds_press`), or
+/// at Enter or Space (`not_by_mouse`).
+fn acts_at_release<E: gpui::StatefulInteractiveElement>(
+    element: E,
+    kept: &Entity<Prepared>,
+    control: Control,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> E {
+    let act = Rc::new(act);
+    let key = act.clone();
+    holds_press(element, kept, control, move |window, cx| act(window, cx)).on_click(
+        move |event, window, cx| {
+            if not_by_mouse(event) {
+                key(window, cx);
+            }
+        },
+    )
 }
 
 /// The drawn rows that hold a Tab stop, kept with the stops they were found for: links and
@@ -637,7 +700,10 @@ type KeptTabRows = ((bool, bool), Rc<Vec<usize>>);
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
-    key: Option<PrepareKey>,
+    /// The words the blocks were made from, and their generation.
+    words_from: KeptWords,
+    /// What the words were resolved against.
+    context: Option<ContextKey>,
     blocks: Rc<Vec<Block>>,
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
     /// The blocks by segment (`rows::Row`): the document places them (`placed`).
@@ -664,9 +730,6 @@ struct Prepared {
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
-    /// Which preparation of the words this is: it goes up at every prepare, so a press held
-    /// across a reload belongs to another document than its release (`Held`).
-    generation: u64,
     /// The control a held left press is on (`hold`, `release`).
     held: Option<Held>,
     /// Each link's hover words and accessible name, by its paragraph and its place: a note
@@ -731,24 +794,21 @@ impl RenderOnce for Markdown {
             (false, true) => parse::Source::Tracked,
             (false, false) => parse::Source::Untracked,
         };
-        let key = PrepareKey {
+        let key = WordsKey {
             words: PreparedWords(self.source.clone()),
             mode,
             source: parsed_source,
             managed: self.managed.map(|managed| managed as *const () as usize),
             entries: self.entries,
             document: self.document,
+        };
+        let context = ContextKey {
             index: index.as_ref().map(|index| index.generation()),
             art,
         };
-        let (same, identical) = {
-            let kept = kept.read(cx).key.as_ref();
-            (
-                kept == Some(&key),
-                kept.is_some_and(|kept| kept.words.identical(&key.words)),
-            )
-        };
-        if !same {
+        // The words are compared once, by `KeptWords::keep`, which keeps the string given.
+        let words_changed = kept.update(cx, |kept, _| kept.words_from.keep(key));
+        if words_changed || kept.read(cx).context != Some(context) {
             let art = |url: &str| ctx.as_ref().and_then(|ctx| crate::art::link_art(ctx, url));
             let mut prepared = parse::prepare(
                 &self.source,
@@ -779,8 +839,7 @@ impl RenderOnce for Markdown {
                     .carry(prepared.rows.len(), |a, b| rows::same(old, a, new, b));
                 kept.headings = Rc::new(headings);
                 kept.tab_rows = None;
-                kept.key = Some(key);
-                kept.generation += 1;
+                kept.context = Some(context);
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.source = prepared.source.map(Rc::new);
                 kept.rows = Rc::new(prepared.rows);
@@ -789,10 +848,6 @@ impl RenderOnce for Markdown {
                 kept.words.clear();
                 kept.targets.clear();
             });
-        } else if !identical {
-            // The same words in another string: keep that one, so the next frame with it
-            // compares their addresses only.
-            kept.update(cx, |kept, _| kept.key = Some(key));
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
@@ -1012,8 +1067,8 @@ impl RenderOnce for Markdown {
             }),
         };
         // A key while a control's press is held lets go of it (Escape, or any other): its release
-        // does nothing.
-        let keyed = kept.clone();
+        // does nothing. So does a new press, before a control under it holds it again.
+        let (keyed, pressed) = (kept.clone(), kept.clone());
         let mut document = div()
             .relative()
             .flex()
@@ -1022,6 +1077,11 @@ impl RenderOnce for Markdown {
             .capture_key_down(move |_, _, cx| {
                 if keyed.read(cx).held.is_some() {
                     keyed.update(cx, |kept, _| kept.held = None);
+                }
+            })
+            .capture_any_mouse_down(move |_, _, cx| {
+                if pressed.read(cx).held.is_some() {
+                    pressed.update(cx, |kept, _| kept.held = None);
                 }
             })
             .child(placed);
@@ -1035,7 +1095,7 @@ impl RenderOnce for Markdown {
         // keyboard goes back to the reader (the window root's fallback when it was in it).
         let gone = kept.read(cx).viewing.as_ref().is_some_and(|viewing| {
             let (at, n) = viewing.at;
-            !matches!(blocks.get(at), Some(Block::Figures(paths, _)) if paths.get(n) == Some(&viewing.path))
+            !matches!(blocks.get(at), Some(Block::Figures(figures, _)) if figures.get(n).map(|figure| &figure.path) == Some(&viewing.path))
                 || hole.as_ref().zip(draw.source_of(at))
                     .is_some_and(|(hole, block)| in_hole(hole, block.range.start.0))
         });
@@ -1243,13 +1303,13 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
         };
         if entries {
             for index in 0..paragraph.links.len() {
-                let range = paragraph.links[index].0.clone();
+                let range = paragraph.links[index].range.clone();
                 if width(&paragraph.words, range.clone()) >= XL {
                     continue;
                 }
                 let floor = index
                     .checked_sub(1)
-                    .map_or(0, |before| paragraph.links[before].0.end);
+                    .map_or(0, |before| paragraph.links[before].range.end);
                 let text = &paragraph.words.text[floor..range.start];
                 // The entry starts after the last breaking blank before the link.
                 let start = text
@@ -1257,7 +1317,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                     .rev()
                     .find(|(_, c)| c.is_whitespace() && *c != '\u{a0}')
                     .map_or(floor, |(at, c)| floor + at + c.len_utf8());
-                paragraph.links[index].0.start = start;
+                paragraph.links[index].range.start = start;
             }
             continue;
         }
@@ -1288,8 +1348,8 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                 .max(px(1.0))
         };
         for index in (0..paragraph.links.len()).rev() {
-            let range = paragraph.links[index].0.clone();
-            if matches!(paragraph.links[index].1, LinkTarget::Missing) {
+            let range = paragraph.links[index].range.clone();
+            if matches!(paragraph.links[index].target, LinkTarget::Missing) {
                 continue;
             }
             let spare = XL - width(&paragraph.words, range.clone());
@@ -1303,7 +1363,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
             let limit = paragraph
                 .links
                 .get(index + 1)
-                .map_or(text.len(), |(next, _)| next.start.max(range.end));
+                .map_or(text.len(), |next| next.range.start.max(range.end));
             let punctuation = text[range.end..limit]
                 .char_indices()
                 .take_while(|(_, c)| closes_phrase(*c))
@@ -1317,7 +1377,8 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
             let end = range.end + punctuation;
             insert_space(paragraph, end, after);
             insert_space(paragraph, range.start, before);
-            paragraph.links[index].0 = range.start..end + (before + after) * '\u{a0}'.len_utf8();
+            paragraph.links[index].range =
+                range.start..end + (before + after) * '\u{a0}'.len_utf8();
         }
     }
 }
@@ -1371,7 +1432,7 @@ fn insert_space(paragraph: &mut Paragraph, at: usize, count: usize) {
     }
     looks.sort_by_key(|(stretch, _)| stretch.start);
     words.looks = looks;
-    for (range, _) in &mut paragraph.links {
+    for parse::Link { range, .. } in &mut paragraph.links {
         if range.start >= at {
             range.start += added;
             range.end += added;
@@ -1452,16 +1513,34 @@ struct Draw {
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
 }
 
+/// A document's row that built a Tab stop in this frame (`PlacedReport::silent`, `unlisted`).
+#[cfg(test)]
+struct StopRow(String, usize);
+
+#[cfg(test)]
+impl StopRow {
+    fn report(&self) {
+        placed::STOP_ROWS.with(|rows| {
+            rows.borrow_mut()
+                .entry(self.0.clone())
+                .or_default()
+                .insert(self.1);
+        });
+    }
+}
+
 impl Draw {
     /// Row of `at` built a Tab stop in this frame (`PlacedReport::silent`, `unlisted`).
     #[cfg(test)]
     fn report_stop_row(&self, at: usize) {
-        placed::STOP_ROWS.with(|rows| {
-            rows.borrow_mut()
-                .entry(format!("{:?}", self.id))
-                .or_default()
-                .insert(rows::row_of(&self.rows, at).0);
-        });
+        self.stop_row(at).report();
+    }
+
+    /// The report that row of `at` built a Tab stop, for a part that builds its stop later in
+    /// the frame (a link's target, built by its words).
+    #[cfg(test)]
+    fn stop_row(&self, at: usize) -> StopRow {
+        StopRow(format!("{:?}", self.id), rows::row_of(&self.rows, at).0)
     }
 
     fn child_id(&self, name: String) -> ElementId {
@@ -1596,8 +1675,9 @@ impl Draw {
                             block.relative().child(section_rule())
                         });
                     Some(if hidden {
-                        // Link boxes depend on width even when the hole hides their words.
-                        // Prepaint at the same width, with no height, paint or press targets.
+                        // Link boxes depend on width even when the hole hides their words:
+                        // measured at the same width, with no height, paint or press targets, so
+                        // a paragraph the hole leaves is not measured again.
                         div()
                             .relative()
                             .w_full()
@@ -1608,9 +1688,11 @@ impl Draw {
                         body.into_any_element()
                     })
                 }
-                Block::Figures(paths, caption) if !hidden => {
-                    Some(self.source_block(at, block, self.figures(at, paths, caption, window, cx)))
-                }
+                Block::Figures(figures, caption) if !hidden => Some(self.source_block(
+                    at,
+                    block,
+                    self.figures(at, figures, caption, window, cx),
+                )),
                 Block::Table(table) => match self.table_width {
                     Some(width) => {
                         let laid = self.laid_table(at, table, width, window, cx);
@@ -1681,7 +1763,8 @@ impl Draw {
         cx: &mut App,
     ) -> Option<impl IntoElement> {
         let handler = self.on_task_press.as_ref()?.clone();
-        let source = paragraph.task_source?.0;
+        let task = paragraph.task_source?;
+        let source = task.source().0;
         let done = paragraph.task?;
         let focus = self.focus_of(format!("task-focus-{at}"), at, window, cx);
         #[cfg(test)]
@@ -1703,14 +1786,11 @@ impl Draw {
             .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
             .map(|control| source::control(control, self.presses.as_ref()));
         // At the release, as a link acts: a press that becomes a drag over the note selects, and
-        // the box does not change. It acts only in the preparation it was pressed in, so `done`
-        // is the state the DM pressed.
-        let control = acts_at_release(
-            control,
-            &self.kept,
-            Control::Task(source),
-            move |window, cx| handler(source, done, window, cx),
-        );
+        // the box does not change. It acts only in the generation of the words it was pressed
+        // in, so `done` is the state the DM pressed.
+        let control = acts_at_release(control, &self.kept, task, move |window, cx| {
+            handler(source, done, window, cx)
+        });
         Some(super::target(control, name))
     }
 
@@ -1774,10 +1854,10 @@ impl Draw {
             .into_any_element()
     }
 
-    /// A paragraph's styled words (`words`), and a target
-    /// over each link: at least `MIN_TARGET` high, pressed by the mouse, or reached with Tab
-    /// (with the focus ring) and pressed with Enter or Space. The targets are placed where the
-    /// last frame laid the links out, so they come one frame after the words.
+    /// A paragraph's styled words (`words`), and a target over each link: at least `MIN_TARGET`
+    /// high, pressed by the mouse, or reached with Tab (with the focus ring) and pressed with
+    /// Enter or Space. The words place the targets where they lay the links out, in the same
+    /// frame (`words::Words`).
     fn words(
         &self,
         at: usize,
@@ -1818,8 +1898,8 @@ impl Draw {
                     .links
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, target))| !matches!(target, LinkTarget::Missing))
-                    .map(|(index, (range, _))| (index, range.clone()))
+                    .filter(|(_, link)| !matches!(link.target, LinkTarget::Missing))
+                    .map(|(index, link)| (index, link.range.clone()))
                     .unzip();
                 let words = ranges
                     .iter()
@@ -1845,41 +1925,45 @@ impl Draw {
         let boxes = self
             .kept
             .update(cx, |kept, _| kept.links.entry(at).or_default().clone());
-        let laid = boxes.borrow().boxes.clone();
-        let words_part = words_part.links(targets.ranges.clone(), boxes);
-        let mut block = block.child(words_part);
         if hidden {
-            return block.into_any_element();
+            // Measured, with no target.
+            let words_part = words_part.links(targets.ranges.clone(), boxes, None);
+            return block.child(words_part).into_any_element();
         }
-        for (n, index) in targets.places.iter().enumerate() {
-            if let (Some(lines), Some(words)) = (laid.get(n), targets.words.get(n)) {
-                let (_, target) = &paragraph.links[*index];
-                block = block.children(self.link_target(
-                    (at, *index),
-                    target,
-                    words,
-                    lines,
-                    window,
-                    cx,
-                ));
-            }
-        }
+        let links = targets
+            .places
+            .iter()
+            .zip(&targets.words)
+            .map(|(index, words)| {
+                self.link_target((at, *index), &paragraph.links[*index], words, window, cx)
+            })
+            .collect::<Vec<_>>();
+        // The words place each link's target from their own layout, in this frame.
+        let place: words::PlaceLinks = Box::new(move |boxes| {
+            links
+                .into_iter()
+                .zip(boxes.iter())
+                .flat_map(|(link, lines)| link(lines))
+                .collect()
+        });
+        let words_part = words_part.links(targets.ranges.clone(), boxes, Some(place));
         // The harness finds a linked paragraph by its words.
-        super::target(block, text).into_any_element()
+        super::target(block.child(words_part), text).into_any_element()
     }
 
-    /// The target of the link `index` of paragraph `at`: one box over each line its words take.
-    /// The first box takes the keyboard; the ring shows on every box while it has it.
+    /// The target of the link `index` of paragraph `at`, built from the boxes its words take in
+    /// this frame (`words::Words`): one box over each line. The first box takes the keyboard; the
+    /// ring shows on every box while it has it.
     fn link_target(
         &self,
         (at, index): (usize, usize),
-        target: &LinkTarget,
+        link: &parse::Link,
         words: &SharedString,
-        lines: &[Bounds<Pixels>],
         window: &mut Window,
         cx: &mut App,
-    ) -> Vec<AnyElement> {
+    ) -> words::PlaceLink {
         let c = colors();
+        let (target, control) = (&link.target, link.control);
         let focus = self.focus_of(format!("link-focus-{at}-{index}"), at, window, cx);
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         // A link that takes the keyboard (Tab) comes into its column's view, in the frame it
@@ -1935,73 +2019,83 @@ impl Draw {
                 );
             })
         };
-        lines
-            .iter()
-            .enumerate()
-            .map(|(line, bounds)| {
-                let height = bounds.size.height.max(MIN_TARGET);
-                let press = press.clone();
-                // The ring sits `XS / 2` outside the words, so it never covers a letter.
-                // The target is the words' own box (at least `MIN_TARGET` high): two links side
-                // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
-                // the words, and takes no press.
-                let element = div()
-                    .id(self.child_id(format!("link-{at}-{index}-{line}")))
-                    .absolute()
-                    .left(bounds.left())
-                    .top(bounds.top() - (height - bounds.size.height) / 2.0)
-                    .w(bounds.size.width)
-                    .h(height)
-                    .cursor_pointer()
-                    .when(ring, |element| {
-                        element.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(-XS / 2.0)
-                                .right(-XS / 2.0)
-                                .rounded(RADIUS_CONTROL)
-                                .border(FOCUS_WIDTH)
-                                .border_color(c.focus),
-                        )
-                    })
-                    .map(|element| source::control(element, self.presses.as_ref()));
-                let mut element = acts_at_release(
-                    element,
-                    &self.kept,
-                    Control::Link(at, index),
-                    move |window, cx| press(window, cx),
-                );
-                if let Some(tip) = &tip {
-                    element = element.tooltip(super::tooltip::tip(tip.clone()));
-                }
-                if line == 0 {
-                    if let Some(column) = &reveal {
-                        element = element
-                            .child(super::reveal::reveal(column, super::reveal::Align::Least));
+        // A Tab stop only where the Markdown knows its scroll column, which brings the link into
+        // view as it takes the keyboard (`Markdown::jump_in`): a focus the DM cannot see is worse
+        // than none.
+        let stop = self.column.is_some();
+        #[cfg(test)]
+        let stop_row = self.stop_row(at);
+        let (presses, prepared) = (self.presses.clone(), self.kept.clone());
+        let id = Arc::new(self.id.clone());
+        let words = words.clone();
+        Box::new(move |lines: &[Bounds<Pixels>]| {
+            lines
+                .iter()
+                .enumerate()
+                .map(|(line, bounds)| {
+                    let height = bounds.size.height.max(MIN_TARGET);
+                    let press = press.clone();
+                    // The ring sits `XS / 2` outside the words, so it never covers a letter.
+                    // The target is the words' own box (at least `MIN_TARGET` high): two links side
+                    // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
+                    // the words, and takes no press.
+                    let element = div()
+                        .id(ElementId::NamedChild(
+                            id.clone(),
+                            format!("link-{at}-{index}-{line}").into(),
+                        ))
+                        .absolute()
+                        .left(bounds.left())
+                        .top(bounds.top() - (height - bounds.size.height) / 2.0)
+                        .w(bounds.size.width)
+                        .h(height)
+                        .cursor_pointer()
+                        .when(ring, |element| {
+                            element.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(-XS / 2.0)
+                                    .right(-XS / 2.0)
+                                    .rounded(RADIUS_CONTROL)
+                                    .border(FOCUS_WIDTH)
+                                    .border_color(c.focus),
+                            )
+                        })
+                        .map(|element| source::control(element, presses.as_ref()));
+                    let mut element =
+                        acts_at_release(element, &prepared, control, move |window, cx| {
+                            press(window, cx)
+                        });
+                    if let Some(tip) = &tip {
+                        element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
-                    // A Tab stop only where the Markdown knows its scroll column, which brings the
-                    // link into view as it takes the keyboard (`Markdown::jump_in`): a focus the
-                    // DM cannot see is worse than none.
-                    if self.column.is_some() {
-                        #[cfg(test)]
-                        self.report_stop_row(at);
-                        element = element.track_focus(&focus);
-                    }
-                    element = element.role(gpui::Role::Link).aria_label(name.clone());
-                    let element = super::target(element, words.clone());
-                    // The harness sees which link shows the ring (`Focus: <words>`).
-                    if ring {
-                        super::target(element, format!("{FOCUSED}{words}")).into_any_element()
+                    if line == 0 {
+                        if let Some(column) = &reveal {
+                            element = element
+                                .child(super::reveal::reveal(column, super::reveal::Align::Least));
+                        }
+                        if stop {
+                            // The row holds a Tab stop where the stop is made.
+                            #[cfg(test)]
+                            stop_row.report();
+                            element = element.track_focus(&focus);
+                        }
+                        element = element.role(gpui::Role::Link).aria_label(name.clone());
+                        let element = super::target(element, words.clone());
+                        // The harness sees which link shows the ring (`Focus: <words>`).
+                        if ring {
+                            super::target(element, format!("{FOCUSED}{words}")).into_any_element()
+                        } else {
+                            element.into_any_element()
+                        }
                     } else {
                         element.into_any_element()
                     }
-                } else {
-                    element.into_any_element()
-                }
-            })
-            .collect()
+                })
+                .collect()
+        })
     }
 
     /// Images in the flow of a note, as wide as the text and at most 520 px tall. A press, or
@@ -2009,7 +2103,7 @@ impl Draw {
     fn figures(
         &self,
         at: usize,
-        paths: &[std::path::PathBuf],
+        figures: &[parse::Figure],
         caption: &str,
         window: &mut Window,
         cx: &mut App,
@@ -2021,8 +2115,8 @@ impl Draw {
         };
         // An image whose size is not known yet (the cache the image asks has no answer): its
         // row's height is not final, and it stays in the flow until it is (`placed::Heights`).
-        let loading = paths.iter().any(|path| {
-            let resource = gpui::Resource::Path(path.as_path().into());
+        let loading = figures.iter().any(|figure| {
+            let resource = gpui::Resource::Path(figure.path.as_path().into());
             window
                 .use_asset::<gpui::ImgResourceLoader>(&resource, cx)
                 .is_none()
@@ -2036,7 +2130,8 @@ impl Draw {
             .flex_col()
             .gap(XS)
             .pb(XS)
-            .children(paths.iter().enumerate().map(|(n, path)| {
+            .children(figures.iter().enumerate().map(|(n, figure)| {
+                let (path, control) = (&figure.path, figure.control);
                 let focus = self.focus_of(format!("figure-focus-{at}-{n}"), at, window, cx);
                 // On Tab it comes into its column's view, in the frame it takes the keyboard.
                 let ring = focus.is_focused(window) && window.last_input_was_keyboard();
@@ -2083,9 +2178,7 @@ impl Draw {
                         })
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
-                        .map(|figure| {
-                            acts_at_release(figure, &self.kept, Control::Figure(at, n), open)
-                        })
+                        .map(|figure| acts_at_release(figure, &self.kept, control, open))
                         .map(|figure| source::control(figure, self.presses.as_ref()))
                         .child(
                             img(path.clone())
@@ -2157,11 +2250,14 @@ impl Draw {
             matched,
             recorder.as_ref().zip(self.source_of(at)),
         ));
-        if let Some(roll) = table.roll() {
-            block = block.child(match roll {
-                Ok(marker) => self.roll_control(at, table, marker, window, cx),
-                Err(error) => warning(&error),
-            });
+        // A marked table has its Roll unless the preparation refused its control
+        // (`parse::Controls::at`).
+        match (table.roll(), table.control) {
+            (Some(Ok(marker)), Some(control)) => {
+                block = block.child(self.roll_control(at, table, (marker, control), window, cx));
+            }
+            (Some(Err(error)), _) => block = block.child(warning(&error)),
+            _ => {}
         }
         block.child(super::gap(S)).into_any_element()
     }
@@ -2177,7 +2273,7 @@ impl Draw {
         &self,
         at: usize,
         table: &parse::Table,
-        marker: &crate::roll_table::Marker,
+        (marker, control): (&crate::roll_table::Marker, Control),
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -2266,28 +2362,25 @@ impl Draw {
                         })
                     })
                     .child({
-                        let (down, up) = (self.kept.clone(), self.kept.clone());
-                        div()
-                            .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
-                                hold(&down, Control::Roll(at), event, cx);
-                            })
-                            .child(
-                                super::Button::secondary(
-                                    self.child_id(format!("roll-{at}")),
-                                    format!("Roll {}", marker.dice),
-                                )
-                                .track(&roll_focus)
-                                .icon(icons::DICE)
-                                .density(crate::gui::theme::Density::Read)
-                                .on_click(
-                                    move |event, window, cx| {
-                                        if release(&up, Control::Roll(at), event, cx) {
-                                            ask(None, window);
-                                        }
-                                    },
-                                ),
+                        let pressed = ask.clone();
+                        holds_press(div(), &self.kept, control, move |window, _| {
+                            pressed(None, window);
+                        })
+                        .child(
+                            super::Button::secondary(
+                                self.child_id(format!("roll-{at}")),
+                                format!("Roll {}", marker.dice),
                             )
-                            .map(|button| source::control(button, self.presses.as_ref()))
+                            .track(&roll_focus)
+                            .icon(icons::DICE)
+                            .density(crate::gui::theme::Density::Read)
+                            .on_click(move |event, window, _| {
+                                if not_by_mouse(event) {
+                                    ask(None, window);
+                                }
+                            }),
+                        )
+                        .map(|button| source::control(button, self.presses.as_ref()))
                     })
                     .child(
                         super::TextField::new(
