@@ -3811,6 +3811,24 @@ impl Encounters {
                     revision: template.summary.as_ref().map(|roster| roster.revision),
                     difficulty: template.difficulty.clone(),
                 })
+                // Each file of an encounter whose id two files claim: the plan resolves a line
+                // that names them to both, and names the files (no row vanishes).
+                .chain(
+                    snapshot
+                        .catalogue
+                        .duplicate_encounters
+                        .iter()
+                        .filter(|duplicate| duplicate.entry.kind == "encounter")
+                        .map(|duplicate| PlanFight {
+                            saved: None,
+                            id: duplicate.entry.id,
+                            name: duplicate.entry.name.clone(),
+                            path: duplicate.entry.path.clone(),
+                            summary: Default::default(),
+                            revision: None,
+                            difficulty: Default::default(),
+                        }),
+                )
                 .collect()
         })
     }
@@ -3824,6 +3842,11 @@ impl Encounters {
             .pending
             .is_some()
             .then_some("Still reading this campaign."))
+    }
+    /// The words of the last act that did not start or open a fight, taken: a DM screen tile
+    /// that asked says them in its own footer, in place of this page.
+    pub fn take_refusal(&mut self) -> Option<String> {
+        self.error.take()
     }
     /// Reopen a saved run, to read it or go on with it.
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {

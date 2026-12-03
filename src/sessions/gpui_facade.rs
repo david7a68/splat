@@ -7,6 +7,7 @@ use super::{
 };
 use crate::design::CreateReasons as _;
 use crate::design::outcome::{PaneFrame, Press, plain};
+use crate::resolved::Resolved;
 use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
@@ -1665,6 +1666,8 @@ pub enum PlanRow {
     Fight(FightRow),
     Group(GroupRow),
     Scene(SceneRow),
+    /// A planned fight's or group's line that names several files.
+    Many(ManyRow),
 }
 
 pub struct EventRow {
@@ -1759,6 +1762,14 @@ pub struct GroupRow {
     pub refused: Option<String>,
 }
 
+impl GroupRow {
+    /// Its second line, the plan's and the encounter tile's: `Group ·` and its members, so a
+    /// group with no act does not read as a fight whose act is missing.
+    pub fn second(&self) -> String {
+        format!("Group · {}", self.summary)
+    }
+}
+
 pub struct SceneRow {
     pub slot: (usize, usize),
     pub line: usize,
@@ -1831,47 +1842,158 @@ pub struct Coming {
     pub rows: Vec<ComingItem>,
 }
 
-/// One row of [`Coming`]: what it is, by the plan line's identity, and what that line names.
+/// One row of [`Coming`], with its identity.
 pub struct ComingItem {
-    /// The row's identity: it stays while the line stays, though lines before it come or go.
+    /// The row's plan line (`ComingId`): the row, its link and its press all carry it.
     pub id: ComingId,
-    /// The name the plan line gives.
-    pub name: String,
     pub row: ComingRow,
 }
 
 /// A row of [`Coming`] by its plan line, never by its place in the list: the run that may
 /// continue, or the name a plan line links (in any case) and which of the lines with that
-/// name it is, counted from the top.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// name it is, counted from the top. Only `ComingIds` makes one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ComingId {
     Continue(Uuid),
     Fight(String, usize),
     Group(String, usize),
 }
 
-/// Everything a plan line's name matches now: one thing, several (two files with one name or
-/// one id, as a sync conflict leaves them) or none. It gives no first match: the reader
-/// resolves the list as a whole.
-pub struct Matches<T>(Vec<T>);
+impl ComingId {
+    /// Its words, for a GPUI element id.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Continue(run) => format!("continue-{run}"),
+            Self::Fight(name, at) => format!("fight-{name}-{at}"),
+            Self::Group(name, at) => format!("group-{name}-{at}"),
+        }
+    }
 
-impl<T> Matches<T> {
-    /// Each thing matched, for a resolution of the list as a whole.
-    pub fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.0.iter()
+    /// The line's name and kind, for a count of the lines that share it.
+    fn line(&self) -> Option<(bool, &str)> {
+        match self {
+            Self::Continue(_) => None,
+            Self::Fight(name, _) => Some((false, name)),
+            Self::Group(name, _) => Some((true, name)),
+        }
     }
 }
 
-/// One row of [`Coming`], with everything its plan line matches.
+/// The one maker of [`ComingId`]s, in the plan's order.
+#[derive(Default)]
+struct ComingIds(std::collections::HashMap<(bool, String), usize>);
+
+impl ComingIds {
+    fn next(&mut self, group: bool, name: &str) -> ComingId {
+        let name = name.to_lowercase();
+        let count = self.0.entry((group, name.clone())).or_default();
+        *count += 1;
+        if group {
+            ComingId::Group(name, *count - 1)
+        } else {
+            ComingId::Fight(name, *count - 1)
+        }
+    }
+}
+
+/// Where a row of an older [`Coming`] is now (`Coming::follow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Followed {
+    /// At this row.
+    At(usize),
+    /// Gone, or no longer told apart from a line of the same name (one of two equal lines
+    /// went, and which one cannot be known).
+    Lost,
+}
+
+impl Coming {
+    /// Where the row `id` of `older` is in this list: the same line by its identity, while the
+    /// lines of its name are as many as before; otherwise it cannot be told, and it is lost.
+    pub fn follow(&self, id: &ComingId, older: &Coming) -> Followed {
+        let count = |coming: &Coming, line: (bool, &str)| {
+            coming
+                .rows
+                .iter()
+                .filter(|item| item.id.line() == Some(line))
+                .count()
+        };
+        if let Some(line) = id.line()
+            && count(self, line) != count(older, line)
+        {
+            return Followed::Lost;
+        }
+        self.rows
+            .iter()
+            .position(|item| item.id == *id)
+            .map_or(Followed::Lost, Followed::At)
+    }
+}
+
+/// One row of [`Coming`]: the plan's own row for its line.
 pub enum ComingRow {
-    /// The fight played last, ended, that may continue: the saved runs of its run's id.
-    Continue(Matches<ContinueRow>),
-    /// A planned fight still to come, as the plan has its row: the encounters of its name,
-    /// and the others with their ids.
-    Fight(Matches<FightRow>),
-    /// A planned group, as the plan has its row, with the group itself (what joins a fight):
-    /// the groups of its name.
-    Group(Matches<(GroupRow, std::sync::Arc<crate::encounter_run::RunGroup>)>),
+    /// The fight played last, ended, that may continue.
+    Continue(ContinueRow),
+    /// A planned fight still to come, as the plan has its row.
+    Fight(FightRow),
+    /// A planned group, as the plan has its row, with the group itself (what joins a fight).
+    Group(GroupRow, std::sync::Arc<crate::encounter_run::RunGroup>),
+    /// A line that names several files, as the plan has its row: no act.
+    Many(ManyRow),
+}
+
+impl ComingRow {
+    /// The name the row shows.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Continue(row) => &row.name,
+            Self::Fight(row) => &row.name,
+            Self::Group(row, _) => &row.name,
+            Self::Many(row) => &row.name,
+        }
+    }
+}
+
+/// A plan line whose link names several files (two encounters or groups of one name, or two
+/// files that claim one id, as a sync conflict leaves them): its name and the files. The plan
+/// and the DM screen name them and act on none.
+pub struct ManyRow {
+    pub position: usize,
+    pub name: String,
+    pub paths: Vec<String>,
+    pub group: bool,
+}
+
+impl ManyRow {
+    /// What the row says over its files: the plan's and the encounter tile's one form.
+    pub fn words(&self) -> String {
+        format!("{} files match:", self.paths.len())
+    }
+}
+
+/// The row of a line that names several files (`ManyRow`).
+fn many_row(
+    position: usize,
+    planned: &super::plan::Planned,
+    plan: &Plan<'_>,
+    group: bool,
+) -> ManyRow {
+    let paths = match &planned.found {
+        Resolved::Many(found) if group => found
+            .iter()
+            .map(|&at| plan.groups[at].path.clone())
+            .collect(),
+        Resolved::Many(found) => found
+            .iter()
+            .map(|&at| plan.fights[at].path.clone())
+            .collect(),
+        Resolved::One(_) | Resolved::None => Vec::new(),
+    };
+    ManyRow {
+        position,
+        name: planned.name.clone(),
+        paths,
+        group,
+    }
 }
 
 /// The ended fight that may continue: its name, the plan's second line for it, and its run's
@@ -1880,6 +2002,8 @@ pub struct ContinueRow {
     pub name: String,
     pub second: String,
     pub run: PathBuf,
+    /// The run's id.
+    pub id: Uuid,
 }
 
 /// What `Coming` is worked out from.
@@ -1976,6 +2100,8 @@ pub enum PlanAct {
     AddRewards(String, Uuid),
     BackToRun,
     ReadEncounter(String),
+    /// A planned fight's encounter, by its id, in Lookup.
+    ReadEntry(Uuid),
     OpenEventOnTimeline(String),
     EventTitle(String, String),
     EventNotes(String, String),
@@ -2038,7 +2164,7 @@ impl Sessions {
             } else if let Some(saved) = &saved {
                 crate::encounters::run_state_word(saved, true)
             } else if event.run.is_some() {
-                crate::timeline::played_fight_summary(event, running)
+                crate::timeline::played_fight_line(event, running, projection.continues == Some(at))
             } else {
                 event.summary(None)
             };
@@ -2110,22 +2236,21 @@ impl Sessions {
                 super::plan::road_days(draft.body.as_str(), &book.events, session, plan.fights)
             })
             .unwrap_or_default();
-        for (position, &at) in projection.planned.iter().enumerate() {
+        for (position, planned) in projection.planned.iter().enumerate() {
             scene_rows(&mut rows, position);
-            rows.push(PlanRow::Fight(self.fight_row(
-                position,
-                &plan.fights[at],
-                plan,
-                &road,
-            )));
+            rows.extend(self.planned_line(position, planned, plan, &road));
         }
         scene_rows(&mut rows, projection.planned.len());
-        for (position, &at) in projection.planned_groups.iter().enumerate() {
-            rows.push(PlanRow::Group(self.group_row(
-                position,
-                &plan.groups[at],
-                plan,
-            )));
+        for (position, planned) in projection.planned_groups.iter().enumerate() {
+            rows.extend(match &planned.found {
+                Resolved::One(at) => Some(PlanRow::Group(self.group_row(
+                    position,
+                    &plan.groups[*at],
+                    plan,
+                ))),
+                Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, true))),
+                Resolved::None => None,
+            });
         }
         PlanView {
             heading: if session == self.current() {
@@ -2153,6 +2278,28 @@ impl Sessions {
             folded,
             reveal,
             reveal_open,
+        }
+    }
+
+    /// A planned fight's line as its row: the fight's own row while the line names one
+    /// encounter, or the files it names when it names several. The plan and the DM screen's
+    /// encounter tile both take their rows from here.
+    fn planned_line(
+        &self,
+        position: usize,
+        planned: &super::plan::Planned,
+        plan: &Plan<'_>,
+        road: &[(String, Option<String>)],
+    ) -> Option<PlanRow> {
+        match &planned.found {
+            Resolved::One(at) => Some(PlanRow::Fight(self.fight_row(
+                position,
+                &plan.fights[*at],
+                plan,
+                road,
+            ))),
+            Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, false))),
+            Resolved::None => None,
         }
     }
 
@@ -2263,46 +2410,45 @@ impl Sessions {
         #[cfg(any(test, feature = "test-support"))]
         COMING_WORK.with(|work| work.set(work.get() + 1));
         let mut rows = Vec::new();
-        // The run's id may name several files (a sync conflict's copy): each is a match. One
-        // run may continue only while it has ended.
+        let mut ids = ComingIds::default();
+        // The fight played last: its saved run, by the run's id, resolved as a whole (a sync
+        // conflict's copy is a second file with that id). One run may continue only while it
+        // has ended.
         if let Some(event) = projection.continues.and_then(|at| book.events.get(at))
             && let Some(run) = event.run
             && event.run != plan.open_run
         {
-            let saved: Vec<_> = plan
-                .saved_runs
-                .iter()
-                .filter(|saved| saved.id == Some(run))
-                .collect();
-            let continues = match saved.as_slice() {
-                [] => false,
-                [one] => one.standing == crate::encounter_run::Standing::Ended,
-                _ => true,
+            let saved = Resolved::from_matches(
+                plan.saved_runs.iter().filter(|saved| saved.id == Some(run)),
+            );
+            let row = match saved {
+                Resolved::One(saved) => (saved.standing == crate::encounter_run::Standing::Ended)
+                    .then(|| {
+                        ComingRow::Continue(ContinueRow {
+                            name: event.title.clone(),
+                            second: crate::timeline::played_fight_line(event, false, true),
+                            run: saved.path.clone(),
+                            id: run,
+                        })
+                    }),
+                Resolved::Many(saved) => Some(ComingRow::Many(ManyRow {
+                    position: 0,
+                    name: event.title.clone(),
+                    paths: saved
+                        .into_iter()
+                        .map(|saved| saved.path.display().to_string())
+                        .collect(),
+                    group: false,
+                })),
+                Resolved::None => None,
             };
-            if continues {
+            if let Some(row) = row {
                 rows.push(ComingItem {
                     id: ComingId::Continue(run),
-                    name: event.title.clone(),
-                    row: ComingRow::Continue(Matches(
-                        saved
-                            .into_iter()
-                            .map(|saved| ContinueRow {
-                                name: event.title.clone(),
-                                second: crate::timeline::played_fight_summary(event, false),
-                                run: saved.path.clone(),
-                            })
-                            .collect(),
-                    )),
+                    row,
                 });
             }
         }
-        // Which of the lines of one name a line is, counted from the top.
-        let mut seen: std::collections::HashMap<(bool, String), usize> = Default::default();
-        let mut nth = |group: bool, name: &str| {
-            let count = seen.entry((group, name.to_lowercase())).or_default();
-            *count += 1;
-            (name.to_lowercase(), *count - 1)
-        };
         let road = self
             .draft
             .as_ref()
@@ -2310,43 +2456,32 @@ impl Sessions {
                 super::plan::road_days(draft.body.as_str(), &book.events, session, plan.fights)
             })
             .unwrap_or_default();
-        // A line's name matches each encounter of that name, and each encounter that shares
-        // an id with one of them; a group's, each group of that name in any case (as the
-        // projection links them).
-        for (position, &at) in projection.planned.iter().enumerate() {
-            let named = &plan.fights[at];
-            let ids: Vec<Uuid> = plan
-                .fights
-                .iter()
-                .filter(|fight| fight.name == named.name)
-                .map(|fight| fight.id)
-                .collect();
-            let (name, count) = nth(false, &named.name);
+        // Each plan line as the projection resolved it, by the plan's own row builders.
+        for (position, planned) in projection.planned.iter().enumerate() {
+            let Some(row) = self.planned_line(position, planned, plan, &road) else {
+                continue;
+            };
             rows.push(ComingItem {
-                id: ComingId::Fight(name, count),
-                name: named.name.clone(),
-                row: ComingRow::Fight(Matches(
-                    plan.fights
-                        .iter()
-                        .filter(|fight| fight.name == named.name || ids.contains(&fight.id))
-                        .map(|fight| self.fight_row(position, fight, plan, &road))
-                        .collect(),
-                )),
+                id: ids.next(false, &planned.name),
+                row: match row {
+                    PlanRow::Fight(row) => ComingRow::Fight(row),
+                    PlanRow::Many(row) => ComingRow::Many(row),
+                    _ => continue,
+                },
             });
         }
-        for (position, &at) in projection.planned_groups.iter().enumerate() {
-            let named = &plan.groups[at];
-            let (name, count) = nth(true, &named.name);
+        for (position, planned) in projection.planned_groups.iter().enumerate() {
+            let row = match &planned.found {
+                Resolved::One(at) => {
+                    let group = &plan.groups[*at];
+                    ComingRow::Group(self.group_row(position, group, plan), group.clone())
+                }
+                Resolved::Many(_) => ComingRow::Many(many_row(position, planned, plan, true)),
+                Resolved::None => continue,
+            };
             rows.push(ComingItem {
-                id: ComingId::Group(name, count),
-                name: named.name.clone(),
-                row: ComingRow::Group(Matches(
-                    plan.groups
-                        .iter()
-                        .filter(|group| group.name.eq_ignore_ascii_case(&named.name))
-                        .map(|group| (self.group_row(position, group, plan), group.clone()))
-                        .collect(),
-                )),
+                id: ids.next(true, &planned.name),
+                row,
             });
         }
         let coming = std::sync::Arc::new(Coming { rows });
@@ -2483,13 +2618,8 @@ impl Sessions {
         let coming = projection
             .planned
             .iter()
-            .map(|&at| plan.fights[at].name.clone())
-            .chain(
-                projection
-                    .planned_groups
-                    .iter()
-                    .map(|&at| plan.groups[at].name.clone()),
-            )
+            .chain(&projection.planned_groups)
+            .map(|planned| planned.name.clone())
             .collect();
         Some(TravelView {
             id: open,
@@ -2610,7 +2740,7 @@ impl Sessions {
             }
             PlanAct::RemoveFight(position, name) => {
                 let projection = self.plan_projection(book, session, plan, index);
-                self.remove_planned_fight((position, name), book, plan, &projection.planned);
+                self.remove_planned_fight((position, name), book, &projection.planned);
             }
             PlanAct::EditEncounter(id) => self.wants_edit_encounter = Some(id),
             PlanAct::RemoveGroup(position, name) => {
@@ -2660,6 +2790,7 @@ impl Sessions {
             }
             PlanAct::BackToRun => self.wants_back_to_run = true,
             PlanAct::ReadEncounter(name) => self.wants_lookup = Some(name),
+            PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
             PlanAct::EventTitle(id, words) => {
                 if let Some(event) = book.events.iter_mut().find(|event| event.id == id) {

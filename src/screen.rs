@@ -17,7 +17,12 @@ mod grid;
 mod hold;
 mod kind;
 mod mode;
-pub mod resolved;
+/// The one type of a resolved reference, which the Sessions plan resolves its lines to too.
+#[allow(
+    unused_imports,
+    reason = "the tiles that resolve a saved reference read it here; the plan's lines in Sessions"
+)]
+pub use splat_sessions_ui::resolved;
 mod settings;
 mod state;
 mod view;

@@ -877,6 +877,9 @@ pub struct Catalogue {
     pub manifest_problems: BTreeMap<Uuid, String>,
     pub unreadable: BTreeMap<Uuid, UnreadableNote>,
     pub duplicate_world: Vec<IndexedEntry>,
+    /// The campaign's encounters whose id two files claim (a sync conflict's copy): each file,
+    /// so the Session plan names them in place of a row that would vanish.
+    pub duplicate_encounters: Vec<IndexedEntry>,
     duplicate_ids: BTreeSet<Uuid>,
     files: BTreeMap<Uuid, (PathBuf, String)>,
     namespaces: BTreeSet<String>,
@@ -1126,6 +1129,16 @@ impl Catalogue {
                     self.duplicate_world.push(original);
                 }
                 self.duplicate_world.push(IndexedEntry {
+                    entry: entry.clone(),
+                    owner,
+                    private,
+                });
+            }
+            if private && entry.kind == "encounter" {
+                if let Some(original) = self.entries.get(&entry.id) {
+                    self.duplicate_encounters.push(original.clone());
+                }
+                self.duplicate_encounters.push(IndexedEntry {
                     entry: entry.clone(),
                     owner,
                     private,

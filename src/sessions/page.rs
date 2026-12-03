@@ -813,6 +813,8 @@ pub struct Sessions {
     pub wants_continue: Option<PathBuf>,
     /// A name in a note's link to read in Lookup.
     pub wants_lookup: Option<String>,
+    /// An entry to open in Lookup by its id: a planned fight's encounter.
+    pub wants_lookup_id: Option<Uuid>,
     /// A scene's NPC or creature, by its ID, to start a fight that nobody planned with.
     pub wants_start_fight: Option<crate::world::StartFight>,
     /// A done scene's entry, by its ID, to open in Lookup with its Log field and these words.

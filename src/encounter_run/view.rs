@@ -679,8 +679,25 @@ impl Run {
         };
         match press.id {
             RunPress::UndoStep => {
-                if let Some(ticket) = press.ticket {
-                    self.undo_step(ticket);
+                let Some(ticket) = press.ticket else {
+                    return;
+                };
+                // Review of PR 338: the stack's Undo takes back the newest step only, so the
+                // press of an older step's line (the body added a step in the same frame) is
+                // refused, and its line stays. Only the newest step's line is undone.
+                let newest = self.history_steps.last().copied();
+                if self
+                    .step_results
+                    .undo_by(ticket, |result| {
+                        if Some(result.owner.step) == newest {
+                            Ok(())
+                        } else {
+                            Err(())
+                        }
+                    })
+                    .is_ok()
+                {
+                    self.undo();
                 }
             }
             other => {
@@ -688,27 +705,6 @@ impl Run {
                     *command = Some(back);
                 }
             }
-        }
-    }
-
-    /// The Undo of a step's footer result, by its ticket, wherever the line shows (the run's
-    /// footer, a DM screen tile's): the stack's Undo takes back the newest step only, so the
-    /// press of an older step's line (another step came in the same frame) is refused, and its
-    /// line stays (review of PR 338).
-    pub fn undo_step(&mut self, ticket: design::results::Ticket) {
-        let newest = self.history_steps.last().copied();
-        if self
-            .step_results
-            .undo_by(ticket, |result| {
-                if Some(result.owner.step) == newest {
-                    Ok(())
-                } else {
-                    Err(())
-                }
-            })
-            .is_ok()
-        {
-            self.undo();
         }
     }
 

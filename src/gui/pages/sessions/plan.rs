@@ -11,7 +11,7 @@
 use super::{footer, with_plan};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{
-    EventRow, FightRow, GroupRow, PlanAct, PlanRow, PlanView, SceneRow, SecondLine,
+    EventRow, FightRow, GroupRow, ManyRow, PlanAct, PlanRow, PlanView, SceneRow, SecondLine,
 };
 use crate::timeline::Kind;
 use gpui::{
@@ -384,6 +384,7 @@ fn body(
                 cx,
             ),
             PlanRow::Group(row) => group_row(row, &view.group_blocked, cx),
+            PlanRow::Many(row) => many_row(row, &view.fight_blocked, cx),
             PlanRow::Scene(row) => scene_row(row, &view.fight_blocked, measures.width, window, cx),
         };
         let element = probed(element, probes, move |probe, bounds| {
@@ -1262,7 +1263,7 @@ fn fight_row(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let (position, path) = (row.position, row.path.clone());
+    let (position, path, row_id) = (row.position, row.path.clone(), row.id);
     let lead = kit::IconButton::new(
         id(format!("plan-fight-open-{path}-{position}")),
         if row.open { icons::DOWN } else { icons::NEXT },
@@ -1374,7 +1375,7 @@ fn fight_row(
                 .flex()
                 .child(
                     kit::Link::new(id(format!("plan-read-encounter-{path}")), "Read encounter")
-                        .on_click(on(cx, PlanAct::ReadEncounter(name.clone()))),
+                        .on_click(on(cx, PlanAct::ReadEntry(row_id))),
                 )
                 .into_any_element(),
             (probes, at),
@@ -1395,11 +1396,12 @@ impl SmallText for Div {
 }
 
 fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let second_words = row.second();
     let GroupRow {
         position,
         name,
         path,
-        summary,
+        summary: _,
         edit_word,
         joins_fight,
         warnings,
@@ -1412,7 +1414,7 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
         name.clone(),
         on(cx, PlanAct::ReadGroup(path.clone())),
     );
-    let mut second = div().flex().flex_col().gap(XS).child(small(summary));
+    let mut second = div().flex().flex_col().gap(XS).child(small(second_words));
     for words in warnings.into_iter().chain(problems) {
         second = second.child(kit::Message::new(kit::Tone::Warning, words).small());
     }
@@ -1449,6 +1451,39 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
         title,
         Some(second.into_any_element()),
         vec![action.into_any_element(), row_menu(&name, items)],
+        None,
+    )
+}
+
+/// A line whose link names several files: its name with no link (no file is the one), and
+/// the files under a warning (`ManyRow::words`). It acts on neither; the line can still go.
+fn many_row(row: ManyRow, blocked: &Option<String>, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let c = colors();
+    let lead = kit::icon(icons::WARN, Type::Body, c.result.warning).into_any_element();
+    let title = kit::text(Type::Body, c.text, row.name.clone()).into_any_element();
+    let mut second = div()
+        .flex()
+        .flex_col()
+        .gap(XS)
+        .child(kit::Message::new(kit::Tone::Warning, row.words()).small());
+    for path in &row.paths {
+        second = second.child(small(path.clone()));
+    }
+    let remove = if row.group {
+        PlanAct::RemoveGroup(row.position, row.name.clone())
+    } else {
+        PlanAct::RemoveFight(row.position, row.name.clone())
+    };
+    let items = vec![
+        kit::MenuItem::new("Remove from tonight")
+            .blocked(blocked.clone())
+            .on_click(on(cx, remove)),
+    ];
+    row_frame(
+        Some(lead),
+        title,
+        Some(second.into_any_element()),
+        vec![row_menu(&row.name, items)],
         None,
     )
 }

@@ -242,7 +242,14 @@ pub fn removed_event_words(
 
 /// A played fight names its result and last round once, on the row's second line.
 pub fn played_fight_summary(event: &Event, open: bool) -> String {
-    let state = |round: &str, paused, ended| {
+    played_fight_line(event, open, false)
+}
+
+/// A played fight's line, as `played_fight_summary`; the fight played last that may continue
+/// (`continues`) says its outcome and round, not `Ended`, since it can go on.
+pub fn played_fight_line(event: &Event, open: bool, continues: bool) -> String {
+    let state = |round: &str, paused, ended: bool| {
+        let ended = ended && !continues;
         round
             .parse()
             .ok()
