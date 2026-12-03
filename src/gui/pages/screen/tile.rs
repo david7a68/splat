@@ -40,6 +40,9 @@ impl View {
 pub(super) enum Body {
     /// The kind's content.
     Content(AnyElement),
+    /// The kind's content, which fills the tile's body and scrolls inside itself (Lookup, with
+    /// its own search, reader and footer): the tile's body does not scroll around it.
+    Fills(AnyElement),
     /// Nothing to show now (`No fight open`), with at most one next step.
     Empty {
         words: SharedString,
@@ -147,10 +150,12 @@ pub(super) fn render(
         .child(title_line)
         .child(rule)
         .child(kit::gap(S));
+    let fills = matches!(view.body, Body::Fills(_));
     let mut pane = kit::Pane::new(key("pane"))
         .flush()
         .scroll(&scroll)
         .header(header)
+        .when(fills, kit::Pane::fixed)
         .child(body(view.body));
     for message in view.footer {
         pane = pane.footer(message);
@@ -169,7 +174,7 @@ pub(super) fn render(
 fn body(body: Body) -> AnyElement {
     let c = colors();
     match body {
-        Body::Content(content) => content,
+        Body::Content(content) | Body::Fills(content) => content,
         Body::Empty { words, action } => div()
             .flex()
             .flex_col()
@@ -178,15 +183,26 @@ fn body(body: Body) -> AnyElement {
             .child(kit::text(Type::Body, c.muted, words))
             .children(action)
             .into_any_element(),
-        Body::Missing(words) => div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(XS)
-            .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
-            .child(div().min_w_0().child(kit::text(Type::Body, c.text, words)))
-            .into_any_element(),
+        Body::Missing(words) => missing(words),
     }
+}
+
+/// What is missing, by name, at the empty state's place: the wrong-reference look, also for a
+/// part of a tile (an entry tile's tab whose entry no package gives).
+pub(super) fn missing(words: impl Into<SharedString>) -> AnyElement {
+    let c = colors();
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(XS)
+        .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
+        .child(
+            div()
+                .min_w_0()
+                .child(kit::text(Type::Body, c.text, words.into())),
+        )
+        .into_any_element()
 }
 
 use kit::WithTooltip as _;

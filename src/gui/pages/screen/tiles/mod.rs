@@ -6,11 +6,10 @@ use crate::gui::SplatRoot;
 use crate::screen::{Kind, Tile};
 use gpui::{Context, Window};
 
+pub(super) mod entries;
+pub(super) mod lookup;
 mod party;
 mod run;
-
-/// The words of a tile whose kind this Splat cannot show.
-pub(super) const NEEDS_NEWER: &str = "This tile needs a newer Splat.";
 
 /// What `tile`'s kind shows in `room`.
 pub(super) fn view(
@@ -23,12 +22,15 @@ pub(super) fn view(
     match &tile.kind {
         Kind::Party => party::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
-        Kind::Unknown(_) => View::body(Body::Missing(NEEDS_NEWER.into())),
+        Kind::Lookup => lookup::view(root, room, window, cx),
+        Kind::Entries(pins) => entries::view(root, pins, room, window, cx),
+        Kind::Unknown(unknown) => View::body(Body::Missing(unknown.words().into())),
     }
 }
 
-/// A plain key while `tile` holds the keyboard; `own` when the tile itself has it (not a
-/// control in it, which takes Enter itself). True when the kind took it.
+/// A key while `tile` holds the keyboard, as GPUI writes it (`down`, `ctrl-tab`, `alt-n`); `own`
+/// when the tile itself has it (not a control in it, which takes Enter itself). True when the
+/// kind took it.
 pub(super) fn key(
     root: &mut SplatRoot,
     tile: &Tile,
@@ -39,6 +41,8 @@ pub(super) fn key(
     match &tile.kind {
         Kind::Party => party::key(root, tile, key, own, cx),
         Kind::Run => run::key(root, key, own, cx),
-        Kind::Unknown(_) => false,
+        Kind::Entries(_) => entries::key(root, &tile.id, key, cx),
+        // Lookup's own controls take their keys.
+        Kind::Lookup | Kind::Unknown(_) => false,
     }
 }

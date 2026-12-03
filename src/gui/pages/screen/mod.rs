@@ -22,6 +22,7 @@ mod keys;
 pub(crate) use keys::key_down;
 mod tile;
 mod tiles;
+pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 
 #[cfg(test)]
 mod tests;
@@ -33,6 +34,8 @@ pub(crate) struct TileState {
     pub(crate) scroll: ScrollHandle,
     /// The row the arrows chose (the party tile's player).
     pub(crate) selected: usize,
+    /// An entry tile's tabs' scroll and its `+` search.
+    pub(crate) entries: tiles::entries::State,
 }
 
 /// This area's GPUI-only state, kept in `root.pages.screen`.
@@ -57,6 +60,7 @@ impl State {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             selected: 0,
+            entries: Default::default(),
         })
     }
 }
@@ -107,6 +111,28 @@ pub(crate) fn shown(root: &SplatRoot) -> Option<Shown> {
     })
 }
 
+/// Whether the page draws a grid now: it is the page shown, a session is being played and the
+/// file reads. The draw and the shell's choice of side panel ([`lookup_tile`]) both follow it.
+fn draws_grid(root: &mut SplatRoot) -> bool {
+    root.app.page == crate::Page::Screen
+        && root.app.sessions.played_session() != crate::sessions::page::Played::No
+        && root.app.screen.screen().is_ok()
+}
+
+/// Whether the grid drawn now has the Lookup tile: Lookup is drawn there and the side panel
+/// does not open (`SplatRoot::place_lookup`). One decision for the draw, the side panel and the
+/// keys that open Lookup.
+pub(crate) fn lookup_tile(root: &mut SplatRoot) -> bool {
+    if !draws_grid(root) {
+        return false;
+    }
+    let (Some(campaign), Ok(screen)) = (root.app.campaigns.active_id(), root.app.screen.screen())
+    else {
+        return false;
+    };
+    screen.grids()[root.app.screen_kept.shown(campaign, screen)].has_lookup()
+}
+
 /// Whether the grid shows as one column in a room `width` wide.
 pub(crate) fn stacked(width: Pixels) -> bool {
     f32::from(width) < screen::STACK_BELOW
@@ -123,7 +149,9 @@ pub(crate) fn render(
     } else if let Err(unreadable) = root.app.screen.screen() {
         let unreadable = unreadable.clone();
         self::unreadable(root, &unreadable)
-    } else if let Some(shown) = shown(root) {
+    } else if draws_grid(root)
+        && let Some(shown) = shown(root)
+    {
         grid(root, shown, window, cx)
     } else {
         div().into_any_element()

@@ -997,7 +997,7 @@ impl Splat {
             run.copy_label = copy;
             run.account_status = Some(self.settings.connection_status());
             run.recording_notice = self.sessions.run_notice();
-            let panel = self.lookup.open || self.sessions.notes_open;
+            let panel = self.lookup.place() == lookup::Place::Panel || self.sessions.notes_open;
             // Beside a panel, a letter is the next word typed, never a command. A click
             // on Next turn moves the caret, so stray typing must not change the run.
             run.lookup_open = panel;

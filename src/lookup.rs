@@ -46,7 +46,9 @@ fn search_hint(width: f32) -> &'static str {
     }
 }
 /// What an empty search finds, below the search field.
-pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline. Press Escape to close.";
+pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline.";
+/// After the help in the side panel, which Escape closes (a tile stays).
+pub const PANEL_CLOSES: &str = "Press Escape to close.";
 
 /// Where something the DM wrote lives, so that it can open there.
 #[derive(Clone, Debug, PartialEq)]
@@ -1702,6 +1704,11 @@ impl ContentIndex {
         self.by_id.get(&id).copied()
     }
 
+    /// The entry a result at `position` reads: itself, or for a heading's result its note.
+    pub fn entry_of(&self, position: usize) -> usize {
+        self.target_of(position).0
+    }
+
     /// Best first: exact name, then a prefix, then a word, then anywhere in the name, then
     /// each word of the search in any order. Then the section's name, then a note's words. A
     /// typo comes last: in a name, and then, last of all, in a note's words. A creature's name
@@ -1826,9 +1833,26 @@ enum Landing {
     Card,
 }
 
+/// Where Lookup is drawn ([`Lookup::place`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Nowhere: the side panel is closed and no tile shows Lookup.
+    Closed,
+    /// The side panel beside the page.
+    Panel,
+    /// The DM screen's Lookup tile on the grid shown. The side panel does not open there.
+    Tile,
+}
+
 #[derive(Default)]
 pub struct Lookup {
+    /// The side panel is open: the DM opened Lookup beside the page. While Lookup is drawn in a
+    /// tile ([`Place::Tile`]) it stays as the DM left it, so a page without the tile shows the
+    /// panel as before. Read where Lookup is drawn from [`Lookup::place`], never from this.
     pub open: bool,
+    /// The DM screen's shown grid has the Lookup tile, and Lookup is drawn there. The shell sets
+    /// it once a frame (`SplatRoot::place_lookup`).
+    in_tile: bool,
     pub run_open: bool,
     query: String,
     index: Option<Arc<ContentIndex>>,
@@ -2035,7 +2059,7 @@ impl Lookup {
 
     /// Is the panel open with old words, or none? The shell then passes them in.
     pub fn wants_written(&self) -> bool {
-        self.open && self.written_stale
+        self.drawn() && self.written_stale
     }
 
     pub fn set_written(&mut self, written: Vec<Written>) {
@@ -2080,6 +2104,45 @@ impl Lookup {
         }
     }
 
+    /// Where Lookup is drawn now: the one answer that the shell's side panel, the DM screen's
+    /// tile and every key that opens Lookup take.
+    pub fn place(&self) -> Place {
+        match (self.in_tile, self.open) {
+            (true, _) => Place::Tile,
+            (false, true) => Place::Panel,
+            (false, false) => Place::Closed,
+        }
+    }
+
+    /// Whether Lookup is drawn now, in its tile or as the side panel.
+    pub fn drawn(&self) -> bool {
+        self.place() != Place::Closed
+    }
+
+    /// Draw Lookup in a tile (`true`) or as the side panel. A tile that comes into view reads
+    /// the found notes again, as the panel does when it opens.
+    pub fn set_in_tile(&mut self, in_tile: bool) {
+        if in_tile && !self.in_tile && !self.open {
+            self.written_stale = true;
+        }
+        self.in_tile = in_tile;
+    }
+
+    /// Show Lookup: in its tile, which is always shown, or by opening the side panel.
+    fn show(&mut self) {
+        if self.place() != Place::Tile {
+            self.open = true;
+        }
+    }
+
+    /// Ctrl+K while Lookup is in its tile: the tile takes the keyboard, with the search
+    /// selected unless Trackers is the view (its keys are its own). Nothing opens or closes.
+    pub fn focus_in_tile(&mut self) {
+        self.focus_search = !self.trackers_shown;
+        self.trackers_closes = false;
+        self.results_open = self.current.is_none() || !self.query.is_empty();
+    }
+
     pub fn toggle(&mut self) {
         self.written_stale = true;
         self.open = !self.open;
@@ -2092,6 +2155,16 @@ impl Lookup {
     /// Ctrl+T: show Trackers, and again go back to what Lookup showed. When Lookup was closed,
     /// the second press closes it.
     pub fn toggle_trackers(&mut self) {
+        if self.place() == Place::Tile {
+            // The tile is always shown: Ctrl+T shows Trackers in it and goes back.
+            if self.trackers_shown {
+                self.leave_trackers();
+            } else {
+                self.trackers_shown = true;
+                self.trackers_from_top = true;
+            }
+            return;
+        }
         if self.open && self.trackers_shown {
             self.trackers_shown = false;
             if std::mem::take(&mut self.trackers_closes) {
@@ -2110,13 +2183,13 @@ impl Lookup {
 
     /// The rail's `Due N`: Trackers in view, whatever Lookup showed.
     pub fn show_trackers(&mut self) {
-        if !(self.open && self.trackers_shown) {
+        if !self.on_trackers() {
             self.toggle_trackers();
         }
     }
 
     pub fn on_trackers(&self) -> bool {
-        self.open && self.trackers_shown
+        self.drawn() && self.trackers_shown
     }
 
     /// The DM opened something in Lookup, so the panel shows it.
@@ -2168,9 +2241,9 @@ impl Lookup {
         if self.generated.is_none() {
             return;
         }
-        if !self.open {
+        if !self.drawn() {
             self.written_stale = true;
-            self.open = true;
+            self.show();
         }
         self.leave_trackers();
         self.show_now(Landing::Card);
@@ -2196,7 +2269,7 @@ impl Lookup {
                 self.open_position(at);
             }
             Go::Many(positions) => {
-                self.open = true;
+                self.show();
                 self.leave_trackers();
                 self.query.clear();
                 self.reader.choose_link(positions, target);
@@ -2208,7 +2281,7 @@ impl Lookup {
     }
 
     pub fn open_position(&mut self, position: usize) {
-        self.open = true;
+        self.show();
         self.leave_trackers();
         self.written_stale = true;
         self.navigate(position);
@@ -2218,7 +2291,7 @@ impl Lookup {
 
     /// Open with this search, for a link to something that does not exist yet.
     pub fn search_for(&mut self, words: &str) {
-        self.open = true;
+        self.show();
         self.leave_trackers();
         self.query = words.to_owned();
         self.focus_search = true;
@@ -2226,7 +2299,7 @@ impl Lookup {
     }
 
     pub fn open_id(&mut self, id: Uuid) {
-        self.open = true;
+        self.show();
         self.leave_trackers();
         self.written_stale = true;
         self.results_open = false;

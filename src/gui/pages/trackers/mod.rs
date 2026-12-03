@@ -269,8 +269,11 @@ pub(crate) fn poll(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Contex
 
 /// Trackers in Lookup's panel: its title line (Back while Lookup holds something, Close), the
 /// search field that leaves Trackers for a search, and the view.
+/// Trackers as Lookup's view: in the side panel (`tile` is `None`), or in the DM screen's Lookup
+/// tile, `tile` wide, under the tile's title line, with no Close and no sides of its own.
 pub(crate) fn render_view(
     root: &mut SplatRoot,
+    tile: Option<Pixels>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -293,14 +296,16 @@ pub(crate) fn render_view(
         .child(kit::text(Type::Heading, colors().text, "Trackers"))
         .children(back)
         .child(div().flex_1())
-        .child(
-            kit::IconButton::new("trackers-close", icons::CLOSE, "Close Lookup").on_click(
-                cx.listener(|root, _, _, cx| {
-                    root.app.lookup.close();
-                    cx.notify();
-                }),
-            ),
-        );
+        .when(tile.is_none(), |title| {
+            title.child(
+                kit::IconButton::new("trackers-close", icons::CLOSE, "Close Lookup").on_click(
+                    cx.listener(|root, _, _, cx| {
+                        root.app.lookup.close();
+                        cx.notify();
+                    }),
+                ),
+            )
+        });
     // Empty, with its placeholder, so it does not read as a filter of the trackers.
     let search = kit::TextField::new("trackers-search", "")
         .search()
@@ -310,17 +315,23 @@ pub(crate) fn render_view(
             root.app.lookup.search_from_trackers(words);
             cx.notify();
         }));
+    // The view's sides and its room for its rows: the panel's, or the tile's (its text edge is
+    // the tile's).
+    let (sides, room) = match tile {
+        Some(width) => (px(0.0), width - SCROLL_BAR_WIDTH),
+        None => (M, panel_room(root.side_width())),
+    };
     div()
         .flex()
         .flex_col()
         .size_full()
-        .pt(M)
+        .when(tile.is_none(), |view| view.pt(M))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(S)
-                .px(M)
+                .when(tile.is_none(), |head| head.px(M))
                 .pb(S)
                 .child(title)
                 .child(search),
@@ -330,15 +341,17 @@ pub(crate) fn render_view(
             div()
                 .flex_1()
                 .min_h_0()
-                .child(render_body(root, window, cx)),
+                .child(render_body(root, room, sides, window, cx)),
         )
         .into_any_element()
 }
 
 /// The view itself, without Lookup's title line and search: the empty state, a file that cannot
-/// be read, or the trackers, then the message footer.
+/// be read, or the trackers, then the message footer. `room` is the rows' width inside `sides`.
 pub(crate) fn render_body(
     root: &mut SplatRoot,
+    room: Pixels,
+    sides: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -374,7 +387,7 @@ pub(crate) fn render_body(
             .trackers
             .hold
             .fit_room(&root.pages.trackers.scroll);
-        body(root, window, cx)
+        body(root, room, window, cx)
     };
     let scroll = root.pages.trackers.scroll.clone();
     let room = root.pages.trackers.hold.room.get();
@@ -389,7 +402,7 @@ pub(crate) fn render_body(
                 .child(kit::scroll::scroll_column_with(
                     "trackers-scroll",
                     &scroll,
-                    div().px(M).pb(S).child(body).child(kit::gap(room)),
+                    div().px(sides).pb(S).child(body).child(kit::gap(room)),
                 )),
         )
         .when(!footer.is_empty(), |pane| {
@@ -398,7 +411,7 @@ pub(crate) fn render_body(
                     .flex()
                     .flex_col()
                     .gap(S)
-                    .px(M)
+                    .px(sides)
                     .py(S)
                     .border_t(HAIRLINE_WIDTH)
                     .border_color(colors().hairline)
@@ -444,7 +457,12 @@ fn fault_message(fault: &TrackerFault, small: bool) -> kit::Message {
     if small { message.small() } else { message }
 }
 
-fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn body(
+    root: &mut SplatRoot,
+    room: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let trackers = &root.app.trackers;
     if let Some(error) = &trackers.unreadable {
         let fault = TrackerFault::LedgerUnreadable(error.clone());
@@ -475,7 +493,6 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .child(fault_message(&fault, false))
             .into_any_element();
     }
-    let room = panel_room(root.side_width());
     lay(&mut root.pages.trackers, &root.app.trackers, room, window);
     let focus = root.app.trackers.take_focus_asking();
     let trackers = &root.app.trackers;

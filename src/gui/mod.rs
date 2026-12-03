@@ -401,7 +401,7 @@ impl SplatRoot {
     /// the Session page, which has the note itself). Its natural width is the window's share
     /// (`design::side_panel_width`); the DM can drag it (`Column::panel`).
     fn side_column(&self, window: &Window) -> Option<kit::EdgeColumn> {
-        let (key, name) = if self.app.lookup.open {
+        let (key, name) = if self.app.lookup.place() == crate::lookup::Place::Panel {
             ("lookup", "Lookup")
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
             ("session_notes", "session notes")
@@ -460,12 +460,29 @@ impl SplatRoot {
 
     // The global keys (`update`'s shortcuts), each refused while a modal is open.
 
-    fn toggle_lookup(&mut self, _: &ToggleLookup, _: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_lookup(&mut self, _: &ToggleLookup, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_open(cx) {
             return;
         }
-        self.app.toggle_lookup();
+        self.lookup_key(window, cx);
+    }
+
+    /// Ctrl+K and the rail's `Lookup`: while the grid shown has the Lookup tile, the tile takes
+    /// the keyboard with its search selected; else the side panel opens or closes.
+    pub(crate) fn lookup_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.app.lookup.place() {
+            crate::lookup::Place::Tile => pages::screen::lookup_take_keyboard(self, window, cx),
+            crate::lookup::Place::Panel | crate::lookup::Place::Closed => self.app.toggle_lookup(),
+        }
         cx.notify();
+    }
+
+    /// Where Lookup is drawn this frame: in the Lookup tile of the grid drawn, else as the side
+    /// panel while it is open. Once a frame, after the frame's logic and before the shell is
+    /// measured, so the draw and the keys that follow it read one decision.
+    fn place_lookup(&mut self) {
+        let in_tile = pages::screen::lookup_tile(self);
+        self.app.lookup.set_in_tile(in_tile);
     }
 
     fn toggle_notes(&mut self, _: &ToggleNotes, _: &mut Window, cx: &mut Context<Self>) {
@@ -480,7 +497,10 @@ impl SplatRoot {
         if self.modal_open(cx) {
             return;
         }
-        self.app.notes_give_way();
+        // In its tile Lookup is always shown, so the Notes panel need not give way.
+        if self.app.lookup.place() != crate::lookup::Place::Tile {
+            self.app.notes_give_way();
+        }
         self.app.lookup.toggle_trackers();
         cx.notify();
     }
@@ -511,7 +531,9 @@ impl SplatRoot {
             return;
         }
         let app = &mut self.app;
-        let notes_panel = app.sessions.notes_open && app.page != Page::Sessions && !app.lookup.open;
+        let notes_panel = app.sessions.notes_open
+            && app.page != Page::Sessions
+            && app.lookup.place() != crate::lookup::Place::Panel;
         if notes_panel && app.sessions.gv_note_had_focus() {
             app.sessions.gv_save_note();
         } else if !pages::world::reader::text_save_key(self, window, cx)
@@ -570,7 +592,8 @@ impl SplatRoot {
         } else {
             app.lookup.reader.takes_escape()
         };
-        if app.lookup.open
+        // Lookup in its tile is not closed by Escape: a tile stays.
+        if app.lookup.place() == crate::lookup::Place::Panel
             && !view_takes_escape
             && !(app.page == Page::Library && app.library.form_open())
         {
@@ -787,6 +810,7 @@ impl Render for SplatRoot {
         kit::dialog::begin_frame(cx);
         kit::menu::begin_frame(window, cx);
         self.frame_logic(window, cx);
+        self.place_lookup();
         self.app.begin_draw();
         // After the frame logic, which can open or close a panel or change page.
         self.measure_shell(window, cx);
@@ -801,7 +825,7 @@ impl Render for SplatRoot {
         let banner = pages::sessions::render_banner(self, window, cx);
         // One panel beside the page at a time: Lookup, or the session's notes.
         let side_column = self.side_column(window);
-        let side = if self.app.lookup.open {
+        let side = if self.app.lookup.place() == crate::lookup::Place::Panel {
             Some(pages::lookup::render_panel(self, window, cx))
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
             Some(pages::sessions::render_notes_panel(self, window, cx))

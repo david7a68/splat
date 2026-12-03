@@ -44,7 +44,12 @@ pub(crate) fn key_down(
             None => true,
         },
         (_, Some(n)) if only(true, false, false) => show_grid(root, &shown, n - 1),
-        _ if only(false, false, false) => tile_key(root, &shown, key, window, cx),
+        // Any other key goes to the tile, as GPUI writes it: a plain `down`, or the entry
+        // tile's `ctrl-tab` and `alt-n`.
+        _ if !m.platform && !m.function => {
+            let words = keystroke.unparse(gpui::OperatingSystem::Linux);
+            tile_key(root, &shown, &words, window, cx)
+        }
         _ => false,
     };
     if took {

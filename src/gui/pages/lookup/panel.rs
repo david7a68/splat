@@ -1,6 +1,8 @@
 //! Lookup's panel: its title line
 //! with Back, the open action and Close; the search field; the result list; New NPC, New location
-//! and Generate NPC; the held NPC's card; then what the reader shows.
+//! and Generate NPC; the held NPC's card; then what the reader shows. The DM screen's Lookup tile
+//! draws the same view ([`view`]) under the tile's own title line, which holds Back and the open
+//! action, with no Close.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
 use crate::gui::theme::{Density, L, M, PANEL_MIN_WIDTH, S, Type, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons};
@@ -12,14 +14,35 @@ use gpui::{
 /// A result row's height (`RESULT_ROW`).
 const RESULT_ROW: gpui::Pixels = XXL;
 
+/// Where Lookup's view is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Host {
+    /// The side panel: its own title line with Back, the open action and Close, and `M` sides.
+    Panel,
+    /// The DM screen's Lookup tile, under the tile's title line. `open_line`: the title line
+    /// did not hold the open action, so it stands on a line of its own above the entry.
+    Tile { open_line: bool },
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     // The search field's room: the panel's width less its sides.
     let width = root.side_width().unwrap_or(PANEL_MIN_WIDTH) - M * 2.0;
+    view(root, Host::Panel, width, window, cx)
+}
+
+/// Lookup's view in `host`, `width` wide inside its sides.
+pub(crate) fn view(
+    root: &mut SplatRoot,
+    host: Host,
+    width: gpui::Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let c = colors();
     let lookup = &mut root.app.lookup;
     let query = lookup.refresh_matches();
     let focus = lookup.take_focus_search();
@@ -37,16 +60,9 @@ pub(super) fn render(
                 cx.notify();
             }))
     });
-    let open = lookup.open_action_label().map(|words| {
-        Button::quiet("lookup-open", words)
-            .icon(icons::OPEN_OUT)
-            .density(Density::Read)
-            .blocked(lookup.open_reason())
-            .on_click(cx.listener(|root, _, _, cx| {
-                root.app.lookup.press_open();
-                cx.notify();
-            }))
-    });
+    let open = (host == Host::Panel)
+        .then(|| open_action(lookup, false, cx))
+        .flatten();
     let title = div()
         .flex()
         .flex_row()
@@ -110,15 +126,12 @@ pub(super) fn render(
                 )),
             )
         });
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .p(M)
-        .gap(XS)
-        .bg(c.page)
-        .child(title)
-        .child(search);
+    let mut column = div().flex().flex_col().size_full().gap(XS).bg(c.page);
+    column = match host {
+        Host::Panel => column.p(M).child(title),
+        Host::Tile { .. } => column,
+    };
+    column = column.child(search);
     let lookup = &root.app.lookup;
     if let Some(error) = lookup.error() {
         column = column.child(Message::new(Tone::Error, error.to_owned()));
@@ -192,6 +205,12 @@ pub(super) fn render(
         return column.child(card(root, cx)).into_any_element();
     }
     column = column.child(kit::rule());
+    if host == (Host::Tile { open_line: true })
+        && let Some(open) = open_action(&root.app.lookup, true, cx)
+    {
+        column = column.child(open);
+    }
+    let lookup = &root.app.lookup;
     if let Some(npc) = lookup.generated() {
         column = column.child(
             div()
@@ -222,9 +241,17 @@ pub(super) fn render(
         Showing::Written(at) => written(root, at, &query, cx),
         Showing::Entry(position) => super::entry::render(root, position, window, cx),
         Showing::Generated | Showing::Nothing => {
-            let help = query
-                .is_empty()
-                .then(|| kit::help(crate::lookup::SEARCH_HELP).pt(S));
+            let help = query.is_empty().then(|| {
+                kit::help(match host {
+                    Host::Panel => format!(
+                        "{} {}",
+                        crate::lookup::SEARCH_HELP,
+                        crate::lookup::PANEL_CLOSES
+                    ),
+                    Host::Tile { .. } => crate::lookup::SEARCH_HELP.to_owned(),
+                })
+                .pt(S)
+            });
             let mut pane = kit::Pane::new("lookup-nothing").flush().children(help);
             for line in super::entry::gone_lines(root, cx) {
                 pane = pane.footer(line);
@@ -235,6 +262,37 @@ pub(super) fn render(
     column
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
+}
+
+/// The open action (`Open in Library`, `Open in World`) while the entry on show has one: in a
+/// title line with its icon and its words; on a line of its own (`own_line`) with its words
+/// alone, from the text edge.
+pub(crate) fn open_action(
+    lookup: &crate::lookup::Lookup,
+    own_line: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Option<Button> {
+    let words = lookup.open_action_label()?;
+    let action = Button::quiet("lookup-open", words)
+        .density(Density::Read)
+        .blocked(lookup.open_reason())
+        .on_click(cx.listener(|root, _, _, cx| {
+            root.app.lookup.press_open();
+            cx.notify();
+        }));
+    Some(if own_line {
+        action.line_start()
+    } else {
+        action.icon(icons::OPEN_OUT)
+    })
+}
+
+/// The width of the open action in a title line, with its icon and its words.
+pub(crate) fn open_action_width(window: &Window, words: &str) -> gpui::Pixels {
+    S * 2.0
+        + kit::measure::icon_width(window, Type::Body, icons::OPEN_OUT)
+        + XS
+        + kit::measure::width(window, Type::Body, words)
 }
 
 /// The separator between a result row's name and the parts of its detail.
