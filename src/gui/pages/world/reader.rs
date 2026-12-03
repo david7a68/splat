@@ -263,7 +263,7 @@ impl Jump {
 /// Ctrl+S for Lookup's edit form, before the page's: the form takes the key while its Status
 /// or Text field has the keyboard, and saves when its Save would. True when Lookup took the key.
 pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    if !root.app.lookup.open {
+    if !root.app.lookup.drawn() {
         return false;
     }
     let crate::lookup::panel_view::Showing::Entry(position) = root.app.lookup.showing() else {
@@ -1678,6 +1678,59 @@ fn note_text(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
+    // In Lookup, a plain note's prose has the reader's gap below the kind line, as every
+    // entry's has. World's follows its file line.
+    let column = div()
+        .flex()
+        .flex_col()
+        .gap(theme::S)
+        .pt(if compact && facts.has_prose {
+            theme::L
+        } else {
+            theme::S
+        });
+    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
+        if let Some((_, index)) = super::world(root)
+            && let Some(position) = index.position(id)
+            && let Some(nav) = host
+                .reader(root)
+                .follow(&index.items[position], &index, note)
+        {
+            host.take_nav(root, nav, &index);
+        }
+        cx.notify();
+    });
+    // Each host's own id: a table's typed roll and result belong to the reader that asked
+    // (`roll_table::roll_state`), so Lookup never shows World's.
+    let name = match host {
+        Host::World => "world-text",
+        Host::Lookup => "lookup-text",
+    };
+    column
+        .children(note_sections(
+            |at| (name, at).into(),
+            item,
+            index,
+            scroll,
+            std::rc::Rc::new(follow),
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// A plain note's words as every reader shows them, read only: each section's heading (where a
+/// followed link's jump lands) and its Markdown, with its dice, roll tables and note links. `id`
+/// names the Markdown of section `at`: each reader its own, so a table's roll is the reader's
+/// that asked. `on_note` follows a note link.
+pub(crate) fn note_sections(
+    id: impl Fn(usize) -> gpui::ElementId,
+    item: &Item,
+    index: &ContentIndex,
+    scroll: &gpui::ScrollHandle,
+    on_note: crate::gui::pages::reader::entry::OnNote,
+    cx: &gpui::App,
+) -> Vec<AnyElement> {
+    let document = item.entry.id;
     let ctx = cx
         .try_global::<kit::markdown::Host>()
         .map(|host| host.0.clone());
@@ -1687,61 +1740,37 @@ fn note_text(
         crate::world::model::session_names(index),
     );
     let sections = crate::library::presentation::reading_sections(&body, &item.entry.name);
-    // In Lookup, a plain note's prose has the reader's gap below the kind line, as every
-    // entry's has. World's follows its file line.
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .gap(theme::S)
-        .pt(if compact && facts.has_prose {
-            theme::L
-        } else {
-            theme::S
-        });
+    let mut parts = Vec::new();
     for (at, section) in sections.iter().enumerate() {
         if section.title != "Overview" {
             // A followed link's heading: the column scrolls it to its top.
             if let Some(ctx) = &ctx
-                && crate::markdown_view::is_wanted(ctx, Some(id), &section.title)
+                && crate::markdown_view::is_wanted(ctx, Some(document), &section.title)
             {
-                column = column.child(kit::markdown::jump_here(
-                    scroll.clone(),
-                    ctx.clone(),
-                    Some(id),
-                    section.title.clone().into(),
-                ));
+                parts.push(
+                    kit::markdown::jump_here(
+                        scroll.clone(),
+                        ctx.clone(),
+                        Some(document),
+                        section.title.clone().into(),
+                    )
+                    .into_any_element(),
+                );
             }
-            column = column.child(kit::heading(kit::Heading::Section(&section.title), false));
+            parts.push(
+                kit::heading(kit::Heading::Section(&section.title), false).into_any_element(),
+            );
         }
-        column = column.child(
-            // Each host's own id: a table's typed roll and result belong to the reader that
-            // asked (`roll_table::roll_state`), so Lookup never shows World's.
-            kit::markdown::Markdown::new(
-                (
-                    match host {
-                        Host::World => "world-text",
-                        Host::Lookup => "lookup-text",
-                    },
-                    at,
-                ),
-                section.body.to_owned(),
-            )
-            .document(id)
-            .jump_in(scroll)
-            .on_note(cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
-                if let Some((_, index)) = super::world(root)
-                    && let Some(position) = index.position(id)
-                    && let Some(nav) =
-                        host.reader(root)
-                            .follow(&index.items[position], &index, note)
-                {
-                    host.take_nav(root, nav, &index);
-                }
-                cx.notify();
-            })),
+        let on_note = on_note.clone();
+        parts.push(
+            kit::markdown::Markdown::new(id(at), section.body.to_owned())
+                .document(document)
+                .jump_in(scroll)
+                .on_note(move |note, window, cx| on_note(note, window, cx))
+                .into_any_element(),
         );
     }
-    column.into_any_element()
+    parts
 }
 
 /// What is here, its members, its history, and the lines other notes hold about it.
