@@ -478,11 +478,12 @@ impl Markdown {
     }
 }
 
-/// What a document's blocks were prepared from. A quiet frame compares it in O(1) while the
-/// caller keeps its words in one string (the note editor does), else with one pass over the
-/// bytes: nothing is hashed.
+/// The words a document's blocks were made from, and how they were read: a change starts a new
+/// generation of the words (`KeptWords`). A quiet frame compares it in O(1) while the caller keeps
+/// its words in one string (the note editor does), else with one pass over the bytes: nothing is
+/// hashed.
 #[derive(PartialEq)]
-struct PrepareKey {
+struct WordsKey {
     words: PreparedWords,
     mode: Mode,
     /// What the blocks keep of their source.
@@ -490,11 +491,62 @@ struct PrepareKey {
     managed: Option<usize>,
     entries: bool,
     document: Option<uuid::Uuid>,
+}
+
+/// What a document's words are resolved against. A change makes the blocks again from the same
+/// words, in the same generation (`WordsGeneration`): a press held on a link stays held.
+#[derive(Clone, Copy, PartialEq)]
+struct ContextKey {
     /// The link index's generation.
     index: Option<u64>,
     /// The art index's generation.
     art: Option<u64>,
 }
+
+mod generation {
+    use super::WordsKey;
+
+    /// Which preparation of a document's words its blocks are. Only `KeptWords::keep` makes
+    /// one, and it makes a new one exactly when the words change: a new link index or art keeps
+    /// it, so a press held across a reload still belongs to its release (`Held`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct WordsGeneration(u64);
+
+    /// The words a document was prepared from, and their generation: one owner for both.
+    pub(super) struct KeptWords {
+        key: Option<WordsKey>,
+        generation: WordsGeneration,
+    }
+
+    impl Default for KeptWords {
+        fn default() -> Self {
+            Self {
+                key: None,
+                generation: WordsGeneration(0),
+            }
+        }
+    }
+
+    impl KeptWords {
+        pub fn key(&self) -> Option<&WordsKey> {
+            self.key.as_ref()
+        }
+
+        pub fn generation(&self) -> WordsGeneration {
+            self.generation
+        }
+
+        /// Keep `key` (the same words in another string keep their generation); other words
+        /// start a new generation.
+        pub fn keep(&mut self, key: WordsKey) {
+            if self.key.as_ref() != Some(&key) {
+                self.generation.0 += 1;
+            }
+            self.key = Some(key);
+        }
+    }
+}
+use generation::{KeptWords, WordsGeneration};
 
 /// The words a document was prepared from, kept with its blocks. While they are kept no other
 /// string can take their address, and a `SharedString` never changes: words at the same address
@@ -529,32 +581,33 @@ enum Control {
     Roll(usize),
 }
 
-/// The one held press on a control: the control, the preparation of the document it was
-/// pressed in, and where. Made only by `hold`, taken only by `release`.
+/// The one held press on a control: the control, the generation of the words it was pressed
+/// in, and where. Made only by `hold`, taken only by `release`.
 #[derive(Clone, Copy, Debug)]
 struct Held {
     control: Control,
-    generation: u64,
+    generation: WordsGeneration,
     origin: gpui::Point<Pixels>,
 }
 
 /// How far a press may move and still be a click on a control (a drag past it selects).
 const CLICK_SLOP: Pixels = px(3.0);
 
-/// A left press on `control`: the document holds it, with the preparation it was pressed in.
+/// A left press on `control`: the document holds it, with the words it was pressed in.
 fn hold(kept: &Entity<Prepared>, control: Control, event: &gpui::MouseDownEvent, cx: &mut App) {
     kept.update(cx, |kept, _| {
         kept.held = Some(Held {
             control,
-            generation: kept.generation,
+            generation: kept.words_from.generation(),
             origin: event.position,
         });
     });
 }
 
 /// Whether a click on `control` acts: Enter or Space always; a release only when it ends the
-/// press held on this control in this same preparation of the words, within `CLICK_SLOP` of the
-/// press. The held press is gone after any release.
+/// press held on this control in this same generation of the words (a new link index between
+/// them does not count), within `CLICK_SLOP` of the press. The held press is gone after any
+/// release.
 fn release(
     kept: &Entity<Prepared>,
     control: Control,
@@ -572,7 +625,7 @@ fn release(
             click.down.button == gpui::MouseButton::Left
                 && click.up.button == gpui::MouseButton::Left
                 && held.control == control
-                && held.generation == kept.generation
+                && held.generation == kept.words_from.generation()
                 && (now.x - at.x).abs().max((now.y - at.y).abs()) <= CLICK_SLOP
         })
     })
@@ -605,7 +658,10 @@ type KeptTabRows = ((bool, bool), Rc<Vec<usize>>);
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
-    key: Option<PrepareKey>,
+    /// The words the blocks were made from, and their generation.
+    words_from: KeptWords,
+    /// What the words were resolved against.
+    context: Option<ContextKey>,
     blocks: Rc<Vec<Block>>,
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
     /// The blocks by segment (`rows::Row`): the document places them (`placed`).
@@ -632,9 +688,6 @@ struct Prepared {
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
-    /// Which preparation of the words this is: it goes up at every prepare, so a press held
-    /// across a reload belongs to another document than its release (`Held`).
-    generation: u64,
     /// The control a held left press is on (`hold`, `release`).
     held: Option<Held>,
     /// Each link's hover words and accessible name, by its paragraph and its place: a note
@@ -698,21 +751,24 @@ impl RenderOnce for Markdown {
             (false, true) => parse::Source::Tracked,
             (false, false) => parse::Source::Untracked,
         };
-        let key = PrepareKey {
+        let key = WordsKey {
             words: PreparedWords(self.source.clone()),
             mode,
             source: parsed_source,
             managed: self.managed.map(|managed| managed as *const () as usize),
             entries: self.entries,
             document: self.document,
+        };
+        let context = ContextKey {
             index: index.as_ref().map(|index| index.generation()),
             art,
         };
         let (same, identical) = {
-            let kept = kept.read(cx).key.as_ref();
+            let kept = kept.read(cx);
+            let words = kept.words_from.key();
             (
-                kept == Some(&key),
-                kept.is_some_and(|kept| kept.words.identical(&key.words)),
+                words == Some(&key) && kept.context == Some(context),
+                words.is_some_and(|words| words.words.identical(&key.words)),
             )
         };
         if !same {
@@ -746,8 +802,8 @@ impl RenderOnce for Markdown {
                     .carry(prepared.rows.len(), |a, b| rows::same(old, a, new, b));
                 kept.headings = Rc::new(headings);
                 kept.tab_rows = None;
-                kept.key = Some(key);
-                kept.generation += 1;
+                kept.words_from.keep(key);
+                kept.context = Some(context);
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.source = prepared.source.map(Rc::new);
                 kept.rows = Rc::new(prepared.rows);
@@ -759,7 +815,7 @@ impl RenderOnce for Markdown {
         } else if !identical {
             // The same words in another string: keep that one, so the next frame with it
             // compares their addresses only.
-            kept.update(cx, |kept, _| kept.key = Some(key));
+            kept.update(cx, |kept, _| kept.words_from.keep(key));
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
@@ -1639,8 +1695,8 @@ impl Draw {
             .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
             .map(|control| source::control(control, self.presses.as_ref()));
         // At the release, as a link acts: a press that becomes a drag over the note selects, and
-        // the box does not change. It acts only in the preparation it was pressed in, so `done`
-        // is the state the DM pressed.
+        // the box does not change. It acts only in the generation of the words it was pressed
+        // in, so `done` is the state the DM pressed.
         let control = acts_at_release(
             control,
             &self.kept,

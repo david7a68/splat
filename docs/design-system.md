@@ -1033,8 +1033,10 @@ button does: on a click (down and up on it), or on Enter or Space with the keybo
 A Markdown view's links and figures are Tab stops only where the view knows its scroll column (`jump_in`):
 there each comes into the column's view as it takes the keyboard. Without one they are pressed with the
 mouse only (a focus the DM cannot see is worse than none).
-Each link has its own target over its words, placed where the last frame laid them out
-(`kit::markdown::words`).
+Each link has its own target over its words. The paragraph's words element places it from its own layout,
+in the same frame (`kit::markdown::words`), so no frame draws a link without its target. A press held on a
+link acts at its release while the words stay the same: a new link index or new art between the press and
+the release (a saved note, a sync) does not end it, and the link goes where the index at the release says.
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note

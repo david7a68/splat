@@ -769,10 +769,9 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         "a word press reports the same click count"
     );
     // R1: a held task box and a held link act only at a release that ends their own press in
-    // the same preparation of the words: not after new art or new words, not at a release on
-    // the other control, not after a key; a press held long acts. With a jump column (it takes
-    // the keys) and without one. The campaign's index is in first: one that lands during the
-    // long hold prepares the words again, and the release rightly does nothing.
+    // the same generation of the words: not after new words, not at a release on the other
+    // control, not after a key; a press held long acts, and so does one held across new art
+    // (the same words, resolved again). With a jump column (it takes the keys) and without one.
     use crate::gui::harness::MouseInput::{Down, Up};
     use std::cell::Cell;
     let none = gpui::Modifiers::default();
@@ -827,8 +826,8 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                 shell.mouse(Up, release, none);
                 let acted = (tasks.get() - before.0, links.get() - before.1);
                 let wanted = match (name, case) {
-                    ("Open", "held long") => (1, 0),
-                    ("Map", "held long") => (0, 1),
+                    ("Open", "held long" | "new art") => (1, 0),
+                    ("Map", "held long" | "new art") => (0, 1),
                     _ => (0, 0),
                 };
                 assert_eq!(
