@@ -297,6 +297,23 @@ One meeting of the table, with its notes in a Markdown file in the campaign's fo
 The current session, while a fight is open, a recording is live, or its note is not dated before today. The party
 bar and a World entry's Log line follow it.
 
+**DM screen**:
+The page the DM keeps open at the table: tiles on a grid, each showing part of the session being played or the
+campaign. Always the full term, never "screen" alone, which means the monitor.
+_Avoid_: Dashboard, board.
+
+**Tile**:
+One box on the DM screen, with a place and a size on its grid, that shows one kind of thing.
+_Avoid_: Widget (a kit part), panel (Lookup, Notes), card.
+
+**Grid**:
+One arrangement of tiles on the DM screen. The DM screen holds one or more grids and shows one at a time.
+_Avoid_: Desktop, space, page, layout.
+
+**Pin**:
+An entry kept as a tab of an entry tile on the DM screen, until the DM closes it.
+_Avoid_: Bookmark, favourite.
+
 **Session plan**:
 The fights, groups and scenes a session's note lists under its plan, with what has happened so far. The note
 holds the plan, so that Obsidian sees it too.

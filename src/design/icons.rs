@@ -121,6 +121,8 @@ pub const CONCENTRATING: &str = "\u{E6A2}";
 pub const BUSY: &str = "\u{E66A}";
 /// Phosphor `STAR`.
 pub const MAJOR_EVENT: &str = "\u{E46A}";
+/// Phosphor `SQUARES_FOUR`: the DM screen, tiles on a grid.
+pub const SCREEN: &str = "\u{E464}";
 /// Phosphor `STOP`.
 pub const STOP_RECORDING: &str = "\u{E46C}";
 /// Phosphor `SWORD`.

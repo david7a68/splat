@@ -140,6 +140,20 @@ impl Waker {
         }
     }
 
+    /// Tests only: the frame asked for (now or later) is due now, as when its time came; false
+    /// when none was asked for. No sleep, and no other clock moves.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn come_due(&self) -> bool {
+        let mut due = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        match *due {
+            Some(at) => {
+                *due = Some(at.min(Instant::now()));
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Whether any frame is asked for (now or later).
     pub fn pending(&self) -> bool {
         self.0

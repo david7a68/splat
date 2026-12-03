@@ -20,6 +20,7 @@ pub mod lookup;
 pub mod party;
 pub mod reader;
 pub mod run;
+pub mod screen;
 pub mod sessions;
 pub mod settings;
 pub mod timeline;
@@ -40,6 +41,7 @@ pub struct States {
     pub party: party::State,
     pub reader: reader::State,
     pub run: run::State,
+    pub screen: screen::State,
     pub sessions: sessions::State,
     pub settings: settings::State,
     pub timeline: timeline::State,
@@ -56,6 +58,7 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     party::init(root, window, cx);
     reader::init(root, window, cx);
     run::init(root, window, cx);
+    screen::init(root, window, cx);
     sessions::init(root, window, cx);
     settings::init(root, window, cx);
     timeline::init(root, window, cx);
@@ -72,6 +75,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     party::poll(root, window, cx);
     reader::poll(root, window, cx);
     run::poll(root, window, cx);
+    screen::poll(root, window, cx);
     sessions::poll(root, window, cx);
     settings::poll(root, window, cx);
     timeline::poll(root, window, cx);
@@ -103,6 +107,7 @@ pub(crate) fn render_page(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     match root.app.page {
+        Page::Screen => screen::render(root, window, cx),
         Page::Run => run::render(root, window, cx),
         Page::Encounters => encounters::render(root, window, cx),
         Page::Sessions => sessions::render(root, window, cx),
@@ -132,6 +137,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         Page::Library => library::save_key(root, cx),
         Page::Campaign => campaigns::save_key(root, cx),
         // No draft that Ctrl+S saves.
-        Page::Run | Page::Party | Page::Settings => {}
+        Page::Screen | Page::Run | Page::Party | Page::Settings => {}
     }
 }

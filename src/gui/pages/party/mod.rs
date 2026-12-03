@@ -1,6 +1,6 @@
 //! The Party page and the party bar on the Session page (state: `src/party.rs` (`PartyPage`),
 //! `src/party_support/sheets.rs`, `src/party_bar.rs`, `Splat::party_bar`).
-mod bar;
+pub(crate) mod bar;
 mod list;
 pub(crate) mod sheet;
 pub(crate) mod sync_editor;

@@ -1,0 +1,514 @@
+//! The DM screen (`docs/design-system.md`, The DM screen): tiles on a grid of 12 columns, the
+//! band at the page's bottom edge, and the keys that move between tiles and grids. The data is
+//! `crate::screen`; this area draws it and keeps the window's own state (focus, scroll places,
+//! the dot under the pointer).
+//!
+//! - `tile`: the one tile contract every kind plugs into (title line, focus look, a `Pane` body
+//!   with its own footer, the wrong-reference state).
+//! - `tiles`: one module for each kind.
+//! - `band`: the grid's name, its dots and their preview.
+//! - `keys`: F6, Shift+F6, Alt+1 to Alt+9, Ctrl+PageUp and Ctrl+PageDown, Ctrl+1 to Ctrl+9.
+use crate::gui::theme::{self, L, S, Type, XS, colors};
+use crate::gui::{SplatRoot, icons, kit};
+use crate::screen::{self, ShownGrid, TileKey, View};
+use gpui::{
+    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
+    ScrollHandle, Styled, UniformListScrollHandle, Window, div, px,
+};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+mod arrange;
+mod band;
+mod keys;
+pub(crate) use keys::key_down;
+mod settings;
+mod tile;
+mod tiles;
+
+#[cfg(test)]
+mod tests;
+
+/// A tile's own window state: its keyboard focus, its body's scroll place, its rows' scroll and
+/// their keyboard focus (the chosen row is the row with the keyboard; `tile::rows`), and what its
+/// kind keeps from frame to frame. A change of grid keeps it.
+pub(crate) struct TileState {
+    pub(crate) focus: FocusHandle,
+    pub(crate) body: ScrollHandle,
+    pub(crate) rows: UniformListScrollHandle,
+    pub(crate) row_focus: Vec<FocusHandle>,
+    pub(crate) kind: tiles::Kept,
+}
+
+/// The window's state of one campaign's DM screen as it was read: each tile's state, by its
+/// key. A campaign switch makes another (the old one is dropped with its tiles), and a new read
+/// retires the state of each tile it no longer holds.
+pub(crate) struct Loaded {
+    file: PathBuf,
+    /// The revision of the read it was matched to.
+    seen: Option<crate::design::memo::Revision>,
+    tiles: HashMap<TileKey, TileState>,
+}
+
+/// This area's GPUI-only state, kept in `root.pages.screen`. The page has no keyboard of its
+/// own: the root takes its keys wherever the keyboard is (`keys::key_down`).
+#[derive(Default)]
+pub struct State {
+    pub(crate) loaded: Option<Loaded>,
+    /// The grid's scroll.
+    pub(crate) grid_scroll: ScrollHandle,
+    /// Each grid dot's keyboard focus, in the grids' order.
+    pub(crate) dots: Vec<FocusHandle>,
+    /// The dot under the pointer: its grid's preview shows.
+    pub(crate) hovered_dot: Option<usize>,
+    /// The page's mode in this window, with what only Arrange holds (a drag, the form open).
+    /// It is read through `PageMode::at` ([`ground`]).
+    pub(crate) mode: screen::PageMode<Form>,
+    /// Arrange mode's own GPUI state (the grid's geometry, the cells in use).
+    pub(crate) arrange: arrange::State,
+}
+
+/// The one small form Arrange mode can hold open (`screen::Mode::open`): it goes, with its
+/// words and no write, when Arrange ends.
+pub(crate) enum Form {
+    /// A tile's settings.
+    Settings(settings::Open),
+    /// `Rename` of a grid.
+    Rename(arrange::RenameOpen),
+}
+
+impl State {
+    /// Match the window's state to the DM screen as read: another campaign starts afresh; a new
+    /// read retires each tile it no longer holds, and the others keep theirs. Constant time
+    /// while nothing was read again. True when what was read changed since the last frame.
+    pub(crate) fn follow(&mut self, screen: &screen::DmScreen) -> bool {
+        let Some(file) = screen.path() else {
+            self.loaded = None;
+            return false;
+        };
+        let revision = screen.revision();
+        match &mut self.loaded {
+            Some(loaded) if loaded.file == file => {
+                if loaded.seen == Some(revision) {
+                    return false;
+                }
+                loaded.seen = Some(revision);
+                loaded.tiles.retain(|key, _| screen.holds(key));
+            }
+            _ => {
+                self.loaded = Some(Loaded {
+                    file,
+                    seen: Some(revision),
+                    tiles: HashMap::new(),
+                });
+            }
+        }
+        true
+    }
+
+    /// The state of the tile `key` names, made the first time it shows.
+    pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
+        if self
+            .loaded
+            .as_ref()
+            .is_none_or(|loaded| loaded.file != key.file())
+        {
+            self.loaded = Some(Loaded {
+                file: key.file().to_path_buf(),
+                seen: None,
+                tiles: HashMap::new(),
+            });
+        }
+        let loaded = self.loaded.as_mut().expect("made above");
+        loaded
+            .tiles
+            .entry(key.clone())
+            .or_insert_with(|| TileState {
+                focus: cx.focus_handle(),
+                body: ScrollHandle::new(),
+                rows: UniformListScrollHandle::new(),
+                row_focus: Vec::new(),
+                kind: tiles::Kept::default(),
+            })
+    }
+
+    /// The state of the tile `key` names, when it has shown.
+    pub(crate) fn tile_if(&self, key: &TileKey) -> Option<&TileState> {
+        self.loaded.as_ref()?.tiles.get(key)
+    }
+}
+
+/// Once, when the root is built.
+pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
+
+/// Once per frame, before anything draws: the window's state follows what was read, and a drag
+/// whose tile changed or went drops (`Move::Read`).
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, _cx: &mut Context<SplatRoot>) {
+    if root.pages.screen.follow(&root.app.screen) {
+        let ground = ground(root, window);
+        let _ = root
+            .pages
+            .screen
+            .mode
+            .at(ground.as_ref(), &root.app.screen)
+            .go(screen::Move::Read, &root.app.screen);
+    }
+}
+
+/// What the page shows now: the one decision that drawing and the keys both take.
+pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
+    let played = root.app.sessions.played_session() != crate::sessions::page::Played::No;
+    root.app.screen.view(
+        root.app.campaigns.active_id(),
+        played,
+        &root.app.screen_kept,
+    )
+}
+
+/// What the page stands on now (`screen::Ground`): the grid it shows and whether its room
+/// stacks it, or `None` while it shows no grid. A handler passes it to `PageMode::at` before it
+/// reads the mode for an act, so the mode is the page's as it is at the event.
+pub(crate) fn ground(root: &mut SplatRoot, window: &Window) -> Option<screen::Ground> {
+    let view = view(root);
+    ground_of(root, view.as_ref(), window)
+}
+
+pub(super) fn ground_of(
+    root: &SplatRoot,
+    view: Option<&View>,
+    window: &Window,
+) -> Option<screen::Ground> {
+    match view {
+        Some(View::Grid(shown)) => Some(screen::Ground {
+            grid: shown.grid.id.clone(),
+            stacked: stacked(room_width(root, window)),
+        }),
+        _ => None,
+    }
+}
+
+/// The page's mode at this event, brought up to date with its ground (`PageMode::at`).
+pub(crate) fn mode<'r>(root: &'r mut SplatRoot, window: &Window) -> &'r mut screen::Mode<Form> {
+    let ground = ground(root, window);
+    root.pages.screen.mode.at(ground.as_ref(), &root.app.screen)
+}
+
+/// Show grid `grid` of `campaign`'s DM screen, with the page's mode (`Kept::show`).
+pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &screen::GridId) {
+    let app = &mut root.app;
+    app.screen_kept
+        .show(campaign, grid, &mut root.pages.screen.mode, &app.screen);
+}
+
+/// The width the grid lays out in.
+fn room_width(root: &SplatRoot, window: &Window) -> Pixels {
+    root.page_width(window) - theme::SCROLL_BAR_WIDTH
+}
+
+/// Whether the grid shows as one column in a room `width` wide.
+pub(crate) fn stacked(width: Pixels) -> bool {
+    f32::from(width) < screen::STACK_BELOW
+}
+
+/// The page.
+pub(crate) fn render(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let view = view(root);
+    // The mode first takes the page's ground: with no grid to arrange (no session played, a
+    // file that cannot be read) or a stacked grid, Arrange ends; a drag on another grid drops.
+    let ground = ground_of(root, view.as_ref(), window);
+    let arranging = root
+        .pages
+        .screen
+        .mode
+        .at(ground.as_ref(), &root.app.screen)
+        .arranging();
+    // The tiles that draw their own footers: those of the grid shown in Play.
+    let drawn: Vec<(screen::GridId, screen::TileId)> = match &view {
+        Some(View::Grid(shown)) if !arranging => shown
+            .grid
+            .tiles()
+            .iter()
+            .map(|tile| (shown.grid.id.clone(), tile.id.clone()))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let (body, band) = match view {
+        None => (div().into_any_element(), None),
+        Some(View::NotPlayed) => (not_played(cx), None),
+        Some(View::Fault(unreadable)) => (self::unreadable(root, &unreadable), None),
+        Some(View::Grid(shown)) => {
+            let (area, band) = grid(root, shown, window, cx);
+            (area, Some(band))
+        }
+    };
+    // The page's result area is the shell's, drawn in every view: the answer to an act never
+    // goes unseen because the view changed under it (a file that became unreadable), and a line
+    // of a tile that does not draw its footer now shows here.
+    let results = footer(root, &drawn, cx);
+    let dialog = settings::dialog(root, window, cx).or_else(|| arrange::rename_dialog(root, cx));
+    div()
+        .id("screen-page")
+        .key_context("DmScreen")
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(div().flex_1().min_h_0().child(body))
+        .children(results)
+        .children(band)
+        .children(dialog)
+        .into_any_element()
+}
+
+/// No session is being played: the page's empty state, with `Go to Sessions`.
+fn not_played(cx: &mut Context<SplatRoot>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(kit::page_header(
+            crate::Page::Screen.name(),
+            None,
+            Vec::new(),
+        ))
+        .child(kit::empty_state(
+            icons::SCREEN,
+            "No session is being played",
+            "It holds the party, the fight and your notes while you play.",
+            Some(
+                kit::Button::primary("screen-go-sessions", "Go to Sessions").on_click(
+                    cx.listener(|root, _, _, cx| root.show_page(crate::Page::Sessions, cx)),
+                ),
+            ),
+        ))
+        .into_any_element()
+}
+
+/// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
+/// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
+/// `Open the folder`. The rest of the campaign works.
+fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
+    let c = colors();
+    let (first, next) = match unreadable.line {
+        Some(line) => (
+            format!("Splat cannot read line {line} of {}.", screen::FILE),
+            "Fix the line in an editor. Splat reads the file again when it changes.",
+        ),
+        None => (
+            format!("Splat cannot read {}.", screen::FILE),
+            "Splat reads the file again when it changes.",
+        ),
+    };
+    let mut message = kit::Message::new(kit::Tone::Error, first)
+        .detail(kit::text(Type::Small, c.muted, unreadable.words()))
+        .detail(kit::text(Type::Body, c.text, next));
+    if let Some(root_folder) = root.app.screen.root()
+        && let Some(url) = crate::design::outcome::file_url(root_folder)
+    {
+        let hint = root_folder.display().to_string();
+        message = message.action(
+            kit::Link::new("screen-open-folder", "Open the folder")
+                .hint(hint)
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(kit::page_header(
+            crate::Page::Screen.name(),
+            None,
+            Vec::new(),
+        ))
+        .child(div().max_w(theme::READER_MEASURE).child(message))
+        .into_any_element()
+}
+
+/// The page's footer of the DM screen (`DmScreen::footer`): the last write's result with its
+/// Undo, and a write that did not land, unless a tile of `drawn` shows them in its own footer.
+/// `None` while it holds nothing.
+fn footer(
+    root: &SplatRoot,
+    drawn: &[(screen::GridId, screen::TileId)],
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    use crate::design::outcome::{Messages, PaneFrame};
+    let frame = PaneFrame::new();
+    let mut messages = Messages::new();
+    root.app.screen.footer(
+        &frame,
+        &mut messages,
+        &screen::Footer::Page,
+        |grid, tile| drawn.iter().any(|(g, t)| g == grid && t == tile),
+        screen::FooterAct::Undo,
+    );
+    let lines = messages.into_plain();
+    if lines.is_empty() {
+        return None;
+    }
+    let lines = kit::messages::lines(
+        "screen-footer".to_owned(),
+        lines,
+        cx.listener(
+            |root, pressed: &kit::messages::Pressed<screen::FooterAct>, _, cx| {
+                if let Some(press) = pressed.take()
+                    && let Some(ticket) = press.ticket
+                {
+                    match press.id {
+                        screen::FooterAct::Undo => {
+                            let _ = root.app.screen.undo(ticket);
+                        }
+                    }
+                    cx.notify();
+                }
+            },
+        ),
+    );
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(S)
+            .py(S)
+            .border_t(theme::HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .children(lines)
+            .into_any_element(),
+    )
+}
+
+/// The grid shown (its scrolling area) and the band under it, apart: the page's result area
+/// goes between them (`render`).
+fn grid(
+    root: &mut SplatRoot,
+    shown: ShownGrid,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, AnyElement) {
+    let width = room_width(root, window);
+    let stacked = stacked(width);
+    // `render` brought the mode up to date with this grid and room.
+    let arranging = root.pages.screen.mode.last().arranging();
+    let row_height = screen::settings(&root.app.screen_kept).row_height.px();
+    let gap = f32::from(L);
+    let order = shown.tiles();
+    let (laid, height) = screen::lay(
+        order
+            .iter()
+            .map(|(key, tile)| ((key, *tile), tile.place))
+            .collect(),
+        f32::from(width),
+        row_height,
+        gap,
+        stacked,
+    );
+    let geometry =
+        arrange::Geometry::new(screen::column_width(f32::from(width), gap), row_height, gap);
+    // A tile just added comes whole into view.
+    if let Some(added) = root.pages.screen.arrange.reveal.take()
+        && let Some((_, rect)) = laid.iter().find(|((_, tile), _)| tile.id == added)
+    {
+        let handle = &root.pages.screen.grid_scroll;
+        let view = f32::from(handle.bounds().size.height);
+        let top = -f32::from(handle.offset().y);
+        if rect.y < top || rect.y + rect.height > top + view {
+            handle.set_offset(gpui::point(px(0.0), px(-rect.y)));
+        }
+    }
+    let mut tiles = Vec::with_capacity(laid.len());
+    for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
+        tiles.push(
+            div()
+                .absolute()
+                .left(px(rect.x))
+                .top(px(rect.y))
+                .w(px(rect.width))
+                .h(px(rect.height))
+                .child(tile::render(root, key, tile, rect, number + 1, window, cx))
+                .into_any_element(),
+        );
+    }
+    let content: AnyElement = if arranging {
+        // The rows shown: those in use and two more, or those that fill the room (as the last
+        // frame measured it), whichever is more.
+        let occupied = arrange::occupied(root, &shown);
+        let room = f32::from(root.pages.screen.grid_scroll.bounds().size.height);
+        let fill = ((room + gap) / (row_height + gap)).floor().max(0.0) as u32;
+        let rows = (occupied.end() + 2).max(fill);
+        // At least the room's height (less the `XS` the scroll reaches above the grid), so the
+        // dots of the last row that fills it are drawn.
+        let height = (rows as f32 * (row_height + gap) - gap).max(room - f32::from(XS));
+        let outline = arrange::outline(root, &shown, geometry);
+        let follow = arrange::follow_drag(root, cx);
+        div()
+            .relative()
+            .w_full()
+            .h(px(height.max(row_height)))
+            .child(arrange::measure_grid(geometry, root))
+            .child(arrange::free_cells(geometry, occupied))
+            .children(tiles)
+            .children(outline)
+            .children(follow)
+            .into_any_element()
+    } else if tiles.is_empty() {
+        // The next step: `Arrange`, or why it is blocked while the grid is stacked.
+        let next = if stacked {
+            kit::text(Type::Small, colors().muted, arrange::STACKED).into_any_element()
+        } else {
+            kit::Button::secondary("screen-empty-arrange", "Arrange")
+                .name("Arrange this grid")
+                .on_click(cx.listener(|root, _, window, cx| {
+                    arrange::go(root, screen::Move::Arrange { stacked: false }, window, cx);
+                }))
+                .into_any_element()
+        };
+        div()
+            .pt(S)
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(S)
+            .child(kit::text(
+                Type::Body,
+                colors().muted,
+                "This grid has no tiles.",
+            ))
+            .child(next)
+            .into_any_element()
+    } else {
+        div()
+            .relative()
+            .w_full()
+            .h(px(height))
+            .children(tiles)
+            .into_any_element()
+    };
+    let handle = root.pages.screen.grid_scroll.clone();
+    // The scroll reaches `XS` past the grid's left and top edges, and the grid keeps its place:
+    // Arrange's frames, drawn `XS` outside each tile, are not cut there.
+    let area = kit::target(
+        div().size_full().pb(S).child(
+            div().relative().size_full().child(
+                div()
+                    .absolute()
+                    .top(-XS)
+                    .left(-XS)
+                    .right_0()
+                    .bottom_0()
+                    .child(kit::scroll::scroll_column_with(
+                        "screen-grid",
+                        &handle,
+                        div().pl(XS).pt(XS).child(content),
+                    )),
+            ),
+        ),
+        "screen-grid",
+    )
+    .into_any_element();
+    (area, band::render(root, &shown, width, stacked, window, cx))
+}

@@ -37,6 +37,7 @@ fn no_campaign_leads_to_settings() {
 fn the_rail_switches_pages() {
     let mut shell = Shell::new("gpui-rail", Seed::Campaign);
     for (word, page) in [
+        ("DM screen", Page::Screen),
         ("Library", Page::Library),
         ("Session", Page::Sessions),
         ("Timeline", Page::Timeline),

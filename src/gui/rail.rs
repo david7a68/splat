@@ -1,6 +1,6 @@
-//! The rail (`Splat::rail`): the app's name, the campaign switcher, the Run slot, the pages, then
-//! at the bottom edge the status slot (it grows upward), Lookup, Notes, Settings and the account
-//! line. No rail target moves when a state comes or goes: the Run slot keeps one height in every
+//! The rail (`Splat::rail`): the app's name, the campaign switcher, the DM screen, the Run slot,
+//! the pages, then at the bottom edge the status slot (it grows upward), Lookup, Notes, Settings
+//! and the account line. No rail target moves when a state comes or goes: the Run slot keeps one height in every
 //! state, and the bottom group keeps its place whatever the statuses say
 //! (`docs/design-system.md`, Space, shape and density).
 use super::{SplatRoot, icons, kit, theme};
@@ -59,6 +59,11 @@ pub fn render(
         .child(kit::gap(XS))
         .child(switcher(root, cx))
         .child(kit::gap(S))
+        .child(
+            kit::NavItem::new("nav-screen", icons::SCREEN, Page::Screen.name())
+                .selected(page == Some(Page::Screen))
+                .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Screen, cx))),
+        )
         .child(run_slot(root, page, window, cx));
     let review = root.app.campaign_content.review_detail();
     for (item, icon) in [

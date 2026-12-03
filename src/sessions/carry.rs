@@ -1409,7 +1409,7 @@ mod tests {
         let carried = fs::read_to_string(&tonight.path).unwrap();
         let mut page = Sessions {
             selected: Some(tonight.id),
-            notes: crate::sessions::list_notes(&dir),
+            notes: crate::design::memo::Revised::new(crate::sessions::list_notes(&dir)),
             folder: Some(dir.clone()),
             draft: Some(Draft::open(&tonight.path, tonight.id).unwrap()),
             reading_note: true,
@@ -1480,7 +1480,7 @@ mod tests {
         assert!(shown.contains("The recap’s source is gone: My missing session › What happened."));
         // The last note is renamed outside Splat: its embed now names nothing, and says so.
         fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
-        page.notes = crate::sessions::list_notes(&dir);
+        page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
         page.carries.scanned();
         let shown = read(&mut page, &load());
         assert!(!shown.contains("Wolves at the ford."));
@@ -1785,7 +1785,7 @@ mod tests {
                 .clone();
             Sessions {
                 selected: Some(selected),
-                notes,
+                notes: crate::design::memo::Revised::new(notes),
                 folder: Some(dir.path().to_owned()),
                 draft: Some(Draft::open(&path, selected).unwrap()),
                 ..Sessions::default()
@@ -1906,7 +1906,7 @@ mod tests {
         let last_text = fs::read_to_string(&last.path).unwrap();
         fs::remove_file(&last.path).unwrap();
         let rescan = |page: &mut Sessions| {
-            page.notes = crate::sessions::list_notes(dir.path());
+            page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(dir.path()));
             page.last_time = None;
             page.carries.scanned();
             carry_frame(page, &book, &fights).1

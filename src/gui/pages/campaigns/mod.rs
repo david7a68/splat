@@ -25,9 +25,6 @@ pub struct State {
     )>,
     /// The repairs whose editor is open, by their files.
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
-    /// Packages' keyboard focus, so Ctrl+S reaches the tab while nothing else holds the
-    /// keyboard.
-    pub(crate) focus: Option<gpui::FocusHandle>,
 }
 
 /// Ctrl+S on the Campaign page (`pages::save_key`): the shown tab's save, exactly when its button
