@@ -27,7 +27,7 @@ pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, Se
 pub use kind::Kind;
 pub use mode::{Ground, Mode, Move, PageMode};
 pub use settings::{Kept, RowHeight, settings};
-pub use state::{DmScreen, Screen, Unreadable};
+pub use state::{DmScreen, FILE, Screen, Unreadable};
 pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
 pub use write::{Footer, FooterAct, Why};
 

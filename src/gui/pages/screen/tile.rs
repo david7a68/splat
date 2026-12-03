@@ -256,10 +256,18 @@ pub(super) fn render(
         pane = pane.footer(lines);
     }
     let layer = if arranging {
-        super::arrange::tile_layer(root, key, tile, cx)
+        super::arrange::tile_layer(root, key, tile, (room.width, room.height), cx)
     } else {
         Vec::new()
     };
+    // The tile a drag moves or resizes is faded until the drag ends; its outline holds its title.
+    let dragged = root
+        .pages
+        .screen
+        .mode
+        .last()
+        .drag()
+        .is_some_and(|drag| drag.key() == key);
     let tile_box = div()
         .id(part("box"))
         .relative()
@@ -267,9 +275,9 @@ pub(super) fn render(
         .track_focus(&focus)
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
-        // In Arrange the frame lies on the tile's edge, inside the grid's clip, and the stand-in
-        // keeps `XS` from it.
-        .when(arranging, |tile| tile.p(XS))
+        // In Arrange the frame lies `XS` outside the tile (`arrange::tile_layer`), so its title
+        // keeps its place in both modes.
+        .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY))
         .child(pane)
         .children(layer);
     kit::target(tile_box, format!("tile {title}")).into_any_element()

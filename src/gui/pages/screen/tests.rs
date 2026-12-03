@@ -228,7 +228,7 @@ fn no_session_played_is_the_empty_state() {
             shell.press("ctrl-2");
             shell.press("ctrl-pagedown");
             assert!(
-                shell.read(|root| root.app.screen_kept.shown.is_empty()),
+                shell.read(|root| root.app.screen_kept == crate::screen::Kept::default()),
                 "Ctrl+2 keeps no grid while the empty state shows"
             );
             shell.press("f6");
@@ -283,10 +283,16 @@ fn two_grids_show_dots_and_a_preview() {
             modifiers: Modifiers::default(),
         })]);
         assert!(shell.bounds("preview Notes").is_none(), "the preview goes");
+        // The keyboard reaches the dot by Tab, so it draws the focus ring.
         shell.update(|root, window, cx| {
-            let focus = root.pages.screen.dots[1].clone();
+            let focus = root.pages.screen.dots[0].clone();
             window.focus(&focus, cx);
         });
+        shell.press("tab");
+        assert!(
+            shell.update(|root, window, _| root.pages.screen.dots[1].is_focused(window)),
+            "Tab reaches the next dot"
+        );
         assert!(
             shell.bounds("preview Notes").is_some(),
             "keyboard focus shows the preview"
@@ -453,7 +459,7 @@ fn keys_move_between_tiles_and_grids() {
     assert_eq!(
         shell.read(|root| {
             let campaign = root.app.campaigns.active_id().unwrap();
-            root.app.screen_kept.shown.get(&campaign).cloned()
+            root.app.screen_kept.shown_id(campaign).map(str::to_owned)
         }),
         Some("notes".to_owned()),
         "the grid shown is kept for the campaign"
@@ -528,12 +534,15 @@ fn an_unreadable_file_stops_only_the_page() {
         );
         let words = painted(&mut shell);
         assert!(
-            words.contains("Splat cannot read DM screen.json."),
-            "the page says it cannot read the file: {words}"
+            words.contains("Splat cannot read line 3 of DM screen.json."),
+            "the page says what it cannot read, by file and line: {words}"
         );
         assert!(
-            words.contains("DM screen.json · line 3: "),
-            "the fault names its line: {words}"
+            words.contains("DM screen.json · line 3: ")
+                && words.contains(
+                    "Fix the line in an editor. Splat reads the file again when it changes."
+                ),
+            "then the parser's words and the next step: {words}"
         );
         assert!(shell.bounds("Open the folder").is_some());
         assert!(shell.bounds("tile Party").is_none());
@@ -780,6 +789,22 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             Some(from),
             "and a later release moves nothing"
         );
+        // A press and a move before the next frame: the move takes the mode at its event, so it
+        // moves the drag the press began.
+        shell.pointer_batch(vec![button(true, fight.center()), pointer_to(elsewhere)]);
+        assert!(
+            shell.read(|root| {
+                root.pages
+                    .screen
+                    .mode
+                    .last()
+                    .drag()
+                    .is_some_and(|drag| drag.to() != drag.from())
+            }),
+            "a move before the next frame moves the drag"
+        );
+        shell.press("escape");
+        assert_eq!(place_of(&mut shell, "fight"), Some(from), "Escape drops it");
         // A grab, then another grid shown by its key and the release before the next frame:
         // the drag went with its grid, and the release writes nothing.
         shell.click("Add grid");
@@ -787,14 +812,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         shell.mouse(Down, fight.center(), none);
         shell.mouse(Move, elsewhere, none);
         assert!(shell.bounds("drag outline").is_some(), "a drag in progress");
-        shell.pointer_batch(vec![
-            Batched::Then(Box::new(|window, cx| {
-                let os = cx.platform_info().os;
-                let keystroke = gpui::Keystroke::parse_with_os("ctrl-2", os).expect("a key");
-                window.dispatch_keystroke(keystroke, cx);
-            })),
-            button(false, elsewhere),
-        ]);
+        shell.pointer_batch(vec![keystroke("ctrl-2"), button(false, elsewhere)]);
         assert_eq!(
             grid_shown(&mut shell),
             "Grid 2",
@@ -805,7 +823,41 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             Some(from),
             "a release after another grid shows writes nothing"
         );
+        // A press on `Remove` of the first grid's tile, then another grid shown by its key and
+        // the release before the next frame: the control's act takes the grid shown at the
+        // event, so it removes nothing.
+        shell.press("ctrl-1");
+        let remove = shell.bounds("Remove “Fight”").expect("the fight's Remove");
+        shell.pointer_batch(vec![
+            button(true, remove.center()),
+            keystroke("ctrl-2"),
+            button(false, remove.center()),
+        ]);
+        assert_eq!(grid_shown(&mut shell), "Grid 2", "the key showed grid 2");
+        assert_eq!(
+            place_of(&mut shell, "fight"),
+            Some(from),
+            "a control of a grid no longer shown removes nothing"
+        );
     }
+}
+
+/// The keys `keys`, pressed inside a batch, before the next frame.
+fn keystroke(keys: &'static str) -> Batched {
+    Batched::Then(Box::new(move |window, cx| {
+        let os = cx.platform_info().os;
+        let keystroke = gpui::Keystroke::parse_with_os(keys, os).expect("a key");
+        window.dispatch_keystroke(keystroke, cx);
+    }))
+}
+
+/// The pointer moved to `at` with the left button down, as one platform event.
+fn pointer_to(at: gpui::Point<Pixels>) -> Batched {
+    Batched::Input(PlatformInput::MouseMove(MouseMoveEvent {
+        position: at,
+        pressed_button: Some(gpui::MouseButton::Left),
+        modifiers: Modifiers::default(),
+    }))
 }
 
 /// The left button down (`down`) or up at `at`, as one platform event.
@@ -930,7 +982,7 @@ fn arrange_mode_by_the_keys() {
     });
     let words = painted(&mut shell);
     assert!(
-        words.contains("Splat cannot read DM screen.json.")
+        words.contains("Splat cannot read line 1 of DM screen.json.")
             && words
                 .contains("DM screen.json changed outside Splat. Your last change was not saved."),
         "the answer shows beside the file's fault: {words}"
@@ -1053,6 +1105,15 @@ fn arrange_mode_grids_tiles_and_row_height() {
     assert!(
         arranging(&mut narrow),
         "Escape closes the menu and Arrange stays"
+    );
+    // An empty grid in Play gives its next step, `Arrange`.
+    narrow.click("Done");
+    assert!(painted(&mut narrow).contains("This grid has no tiles."));
+    narrow.capture("screen-arrange-band__05-empty-grid__960x1080");
+    narrow.click("Arrange this grid");
+    assert!(
+        arranging(&mut narrow),
+        "the empty grid's Arrange opens Arrange"
     );
     // The rename dialog open, words typed: a grid that stacks ends Arrange mode, and the form
     // goes with it, its words not written (not even by its Enter).
