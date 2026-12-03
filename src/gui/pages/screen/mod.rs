@@ -205,11 +205,6 @@ fn room_width(root: &SplatRoot, window: &Window) -> Pixels {
     root.page_width(window) - theme::SCROLL_BAR_WIDTH
 }
 
-/// The height of `rows` grid rows.
-fn height_of_rows(rows: u32, row_height: f32, gap: f32) -> Pixels {
-    px(rows as f32 * (row_height + gap) - gap)
-}
-
 /// Whether the grid shows as one column in a room `width` wide.
 pub(crate) fn stacked(width: Pixels) -> bool {
     f32::from(width) < screen::STACK_BELOW
@@ -453,7 +448,7 @@ fn grid(
         div()
             .relative()
             .w_full()
-            .h(px(height.max(f32::from(height_of_rows(1, row_height, gap)))))
+            .h(px(height.max(row_height)))
             .child(arrange::measure_grid(geometry, root))
             .child(arrange::free_cells(geometry, occupied))
             .children(tiles)

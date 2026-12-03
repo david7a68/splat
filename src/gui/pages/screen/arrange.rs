@@ -10,9 +10,9 @@
 //!   handle at its bottom right corner that starts a new span.
 //! - The grid: a faint dot at each crossing of its gaps beside a free cell, for the rows in use
 //!   and two more or the rows that fill the room, painted only for the rows in view; and
-//!   while a drag goes on an outline at whole cells: the accent where the tile can go, the
-//!   warning colour and `Taken` where another tile is. The mode holds the drag (`screen::Dragging`);
-//!   a release commits the act it gives.
+//!   while a drag goes on an outline at whole cells with the tile's title: the accent where the
+//!   tile can go, the warning colour and `Taken by “Party”` where another tile is. The mode holds
+//!   the drag (`screen::Dragging`); a release commits the act it gives.
 //! - The keys: with a tile holding the keyboard, the arrows move it a cell, Shift with an arrow
 //!   changes its span, Delete removes it; Enter is `Done`; Escape drops a drag, else is `Done`.
 use super::{Form, settings};
@@ -106,12 +106,6 @@ pub(super) fn occupied(root: &mut SplatRoot, shown: &ShownGrid) -> Rc<Occupied> 
             occupied
         }
     }
-}
-
-/// Whether the page is in Arrange mode at this event (`super::mode`): an Arrange act acts only
-/// then, never on a mode the last frame left behind.
-fn arranging(root: &mut SplatRoot, window: &Window) -> bool {
-    super::mode(root, window).arranging()
 }
 
 /// Whether a control painted for grid `grid` may act at this event: Arrange mode is on and
@@ -209,7 +203,7 @@ pub(super) fn band(
         .density(Density::Read)
         .on_click(cx.listener(move |root, _, window, cx| {
             let id = GridId(crate::hermetic::new_uuid().to_string());
-            if arranging(root, window)
+            if super::mode(root, window).arranging()
                 && let Some(held) = root.app.screen.hold(whole.clone())
                 && root
                     .app
