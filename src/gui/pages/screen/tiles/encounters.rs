@@ -202,57 +202,114 @@ fn coming(root: &mut SplatRoot) -> Option<(Arc<Coming>, Option<String>)> {
     })
 }
 
-/// What a row's press and Enter do, with its word and icon: the plan's act, the run's add, or
-/// nothing (a line that names several files, a group with no fight open).
+/// What a row's press and Enter, or its name link, do: the plan's act on a fight, the run's
+/// add, the encounter read in Lookup, the group's editor, or nothing (a line that names several
+/// files, a group with no fight open).
 #[derive(Clone)]
 enum Act {
     Plan(&'static str, PlanAct),
     Join(Arc<crate::encounter_run::RunGroup>),
+    /// The name link of an encounter, by its id.
+    Read(uuid::Uuid),
+    /// The name link of a group, by its file.
+    Group(String),
     None,
 }
 
 impl Act {
+    /// The row act's words; a link's words are its name.
     fn word(&self) -> Option<&'static str> {
         match self {
             Self::Plan(word, _) => Some(word),
             Self::Join(_) => Some("Add to fight"),
-            Self::None => None,
+            Self::Read(_) | Self::Group(_) | Self::None => None,
         }
     }
 
-    /// What the plan's blocked state holds back: a fight's start, not the open fight or an add.
+    /// What the plan's blocked state holds back: a fight's start, not the open fight, an add
+    /// or a link.
     fn held<'a>(&self, blocked: Option<&'a str>) -> Option<&'a str> {
         match self {
-            Self::Plan(_, PlanAct::BackToRun) | Self::Join(_) | Self::None => None,
+            Self::Plan(_, PlanAct::BackToRun)
+            | Self::Join(_)
+            | Self::Read(_)
+            | Self::Group(_)
+            | Self::None => None,
             Self::Plan(..) => blocked,
         }
     }
 }
 
-/// The one way an act leaves the tile: an earlier refusal ends; a held act is refused here in
-/// the plan's words; a plan act runs with this tile as the asker, so a fight that does not
-/// start says why here; a refused add says why here.
+/// Where an act's result is, as the DM sees it. There is no arm for a result on a page that is
+/// not shown: each act lands on the screen the DM looks at, or on the page the shell now shows.
+enum Outcome {
+    /// On this screen: the tile's footer line, or Lookup open over it.
+    Here,
+    /// The shell now shows this page, which holds the target.
+    Shows(crate::Page),
+    /// A fight's start, asked of the plan with this tile as the asker: the shell then shows the
+    /// Run page, or this tile's footer says why the fight did not start (`App::plan_asker`).
+    Asked,
+    /// Nothing happened, and this is why: in this tile's footer.
+    Refused(String),
+}
+
+/// The one way an act leaves the tile (a row's press and Enter, and its name link): an earlier
+/// refusal ends, the act runs ([`act`]), and its outcome lands where the DM looks.
 fn run_act(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) {
-    root.app.screen.acted();
+    root.app.screen.end_refusal();
+    match outcome(root, key, act, held) {
+        Outcome::Here | Outcome::Asked => {}
+        Outcome::Shows(page) => root.app.page = page,
+        Outcome::Refused(words) => root.app.screen.refused(key, words),
+    }
+}
+
+/// Run `act` (unless `held` refuses it) and say where its result is.
+fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -> Outcome {
     if let Some(reason) = held {
-        root.app.screen.refused(key, reason);
-        return;
+        return Outcome::Refused(reason.to_owned());
     }
     match act {
         Act::Plan(_, act) => {
             root.app.plan_asker = Some(key.clone());
             plan_act(root, act.clone());
+            Outcome::Asked
         }
-        Act::Join(group) => {
-            let refused = match root.app.encounters.run_mut() {
-                Some(run) => run.join_from_plan(group.clone()).err(),
-                None => Some("No fight is open.".to_owned()),
+        Act::Join(group) => match root.app.encounters.run_mut() {
+            Some(run) => match run.join_from_plan(group.clone()) {
+                Ok(()) => Outcome::Here,
+                Err(words) => Outcome::Refused(words),
+            },
+            None => Outcome::Refused("No fight is open.".to_owned()),
+        },
+        Act::Read(id) => {
+            root.app.notes_give_way();
+            root.app.lookup.open_id(*id);
+            Outcome::Here
+        }
+        Act::Group(path) => {
+            // The plan's own rule first, then the editor's: the same target as the plan's
+            // link, the group's editor in the Sessions plan.
+            let blocked =
+                with_plan(root, |_, _, _, plan| plan.group_blocked.map(str::to_owned)).flatten();
+            if let Some(reason) = blocked {
+                return Outcome::Refused(reason);
+            }
+            let Some(campaign) = root.app.campaigns.active_campaign() else {
+                return Outcome::Refused("No campaign is open.".to_owned());
             };
-            if let Some(words) = refused {
-                root.app.screen.refused(key, words);
+            match root.app.encounters.open_group_in_plan(path, &campaign) {
+                crate::encounters::PlanOpen::Opened => {
+                    root.app.sessions.gv_group_opened();
+                    Outcome::Shows(crate::Page::Sessions)
+                }
+                crate::encounters::PlanOpen::Refused(reason) => Outcome::Refused(reason.to_owned()),
+                // Encounters says why it cannot read the file.
+                crate::encounters::PlanOpen::Failed => Outcome::Shows(crate::Page::Encounters),
             }
         }
-        Act::None => {}
+        Act::None => Outcome::Here,
     }
 }
 
@@ -260,7 +317,8 @@ fn run_act(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) {
 struct Line {
     second: AnyElement,
     act: Act,
-    link: Option<PlanAct>,
+    /// The name link's act (`Act::Read` or `Act::Group`).
+    link: Option<Act>,
     /// The whole second line, in hover, when it can be cut (a list of files).
     hover: Option<String>,
 }
@@ -303,7 +361,7 @@ fn line(row: &ComingRow) -> Line {
             Line {
                 second,
                 act,
-                link: Some(PlanAct::ReadEntry(row.id)),
+                link: Some(Act::Read(row.id)),
                 hover: None,
             }
         }
@@ -314,7 +372,7 @@ fn line(row: &ComingRow) -> Line {
             } else {
                 Act::None
             },
-            link: Some(PlanAct::ReadGroup(row.path.clone())),
+            link: Some(Act::Group(row.path.clone())),
             hover: None,
         },
         ComingRow::Many(row) => {
@@ -398,12 +456,15 @@ fn row(
             )
             .cut()
             .keyboard(focus, None, None)
-            .on_click(cx.listener(move |root, _, _, cx| {
-                // The link's press is its own, not the row's act.
-                cx.stop_propagation();
-                plan_act(root, target.clone());
-                cx.notify();
-            }))
+            .on_click({
+                let key = key.clone();
+                cx.listener(move |root, _, _, cx| {
+                    // The link's press is its own, not the row's act.
+                    cx.stop_propagation();
+                    run_act(root, &key, &target, None);
+                    cx.notify();
+                })
+            })
             .into_any_element()
         }
         None => kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element(),
@@ -521,7 +582,7 @@ pub(super) fn press(root: &mut SplatRoot, key: &TileKey, press: Press<TileAct>) 
         && let Some(run) = root.app.encounters.run_mut()
     {
         let refused = run.undo_plan_join(ticket).err();
-        root.app.screen.acted();
+        root.app.screen.end_refusal();
         if let Some(words) = refused {
             root.app.screen.refused(key, words);
         }

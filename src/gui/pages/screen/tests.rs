@@ -737,6 +737,29 @@ fn plan_rows(shell: &mut Shell) -> Vec<String> {
     })
 }
 
+/// The Sessions plan's row for a line that names several files, by its name: its files. `None`
+/// when the plan draws that name as any other row.
+fn plan_many(shell: &mut Shell, name: &str) -> Option<Vec<String>> {
+    use crate::sessions::page::gpui_facade::PlanRow;
+    shell.update(|root, _, _| {
+        let index = root.app.lookup.index();
+        crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
+            sessions
+                .gv_plan(book, plan, index.as_deref())
+                .rows
+                .into_iter()
+                .find_map(|row| match row {
+                    PlanRow::Many(row) if row.name == name => Some(Some(row.paths)),
+                    PlanRow::Fight(row) if row.name == name => Some(None),
+                    PlanRow::Group(row) if row.name == name => Some(None),
+                    _ => None,
+                })
+                .flatten()
+        })
+        .flatten()
+    })
+}
+
 /// The rows' names without their act's word.
 fn bare(rows: &[String]) -> Vec<String> {
     rows.iter()
@@ -927,8 +950,28 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .find(|name| name.starts_with("Undo") && name.contains(GROUP_GOBLINS))
             .unwrap_or_else(|| panic!("the add's Undo: {:?}", crate::gui::kit::probe::names()));
         shell.capture(&format!("screen-encounters__04-added__{suffix}"));
-        // An unrelated act in the run is its newest step: the add's line goes. The run's own
-        // Undo takes back its newest step first, and the add's line is back with its step.
+        shell.click(&undo);
+        let in_fight = |shell: &mut Shell| {
+            shell.read(|root| {
+                root.app
+                    .encounters
+                    .run()
+                    .map_or(0, |run| run.state.participants.len())
+            })
+        };
+        assert_eq!(
+            in_fight(&mut shell),
+            before,
+            "the tile's Undo takes the group out of the fight"
+        );
+        assert!(!painted(&mut shell).contains(&added), "and its line goes");
+        // An unrelated act in the run is its newest step, and its save is a later write of the
+        // run's file: the add's line ends, and the run's own Undo of the later step does not
+        // bring it back (its file changed since the add).
+        shell.press("alt-2");
+        shell.press("down down down down");
+        shell.press("enter");
+        assert!(painted(&mut shell).contains(&added), "added again");
         shell.update(|root, _, cx| {
             let run = root.app.encounters.run_mut().expect("the run");
             run.apply(crate::encounter_run::Command::Initiative(0, Some(3)))
@@ -946,30 +989,17 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         });
         shell.settle();
         assert!(
-            painted(&mut shell).contains(&added),
-            "the run's Undo of the later step brings the add's line back"
+            !painted(&mut shell).contains(&added),
+            "the later step's save ended the add's line for good"
         );
-        shell.click(&undo);
-        assert_eq!(
-            shell.read(|root| root
-                .app
-                .encounters
-                .run()
-                .map_or(0, |run| run.state.participants.len())),
-            before,
-            "the tile's Undo takes the group out of the fight"
-        );
-        assert!(!painted(&mut shell).contains(&added), "and its line goes");
+        shell.update(|root, _, cx| {
+            root.app.encounters.run_mut().expect("the run").undo();
+            cx.notify();
+        });
+        shell.settle();
+        assert_eq!(in_fight(&mut shell), before, "the run's Undo takes it out");
         // The keyboard is on a row by its plan line, not by its place: a change from outside
         // takes a line before it away, and Enter still acts on its own line.
-        let in_fight = |shell: &mut Shell| {
-            shell.read(|root| {
-                root.app
-                    .encounters
-                    .run()
-                    .map_or(0, |run| run.state.participants.len())
-            })
-        };
         shell.press("alt-2");
         shell.press("down down down down down");
         assert_eq!(
@@ -1136,6 +1166,19 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the same id in two files: {rows:?}"
         );
         assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        // The Sessions plan draws the same line as the two-files row, with both files: no
+        // fight's row, so no Start fight.
+        let paths = plan_many(&mut shell, RUN).expect("the plan's two-files row");
+        assert_eq!(paths.len(), 2, "both files: {paths:?}");
+        assert!(
+            paths
+                .iter()
+                .any(|path| path.ends_with(&format!("{RUN} (conflict).md")))
+                && paths
+                    .iter()
+                    .any(|path| path.ends_with(&format!("{RUN}.md"))),
+            "the copy and the first file: {paths:?}"
+        );
         shell.press("alt-1");
         shell.press("down down");
         assert_eq!(
@@ -1224,6 +1267,93 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the name is cut inside the tile at its least width or more: {name:?} {tile:?}"
         );
         shell.capture(&format!("screen-encounters__08-long-name__{suffix}"));
+        // A refusal is its tile's own: it ends with the grid it was said in and in Arrange,
+        // and is never said in the page's footer.
+        let refuse = |shell: &mut Shell| {
+            shell.press("alt-1");
+            shell.press("down");
+            shell.press("enter");
+            assert!(
+                painted(shell).contains(&blocked),
+                "the held Start fight says why in its tile"
+            );
+        };
+        refuse(&mut shell);
+        write_screen(
+            &mut shell,
+            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 4, "kind": "encounters" }
+] }, { "id": "party", "name": "Party", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" }
+] } ] }"#,
+        );
+        assert!(
+            painted(&mut shell).contains(&blocked),
+            "a read of the same grid keeps it"
+        );
+        shell.press("ctrl-pagedown");
+        assert_eq!(grid_shown(&mut shell), "Party");
+        assert!(
+            !painted(&mut shell).contains(&blocked),
+            "not on another grid, nor in the page's footer"
+        );
+        shell.press("ctrl-pageup");
+        assert_eq!(grid_shown(&mut shell), "Table");
+        assert!(
+            !painted(&mut shell).contains(&blocked),
+            "back on its grid, the refusal is over"
+        );
+        refuse(&mut shell);
+        shell.click("Arrange");
+        assert!(
+            !painted(&mut shell).contains(&blocked),
+            "Arrange ends it, and the page's footer does not take it"
+        );
+        shell.click("Done");
+        assert!(
+            !painted(&mut shell).contains(&blocked),
+            "back in Play, the refusal is over"
+        );
+        // A name that an encounter and a group share: the line names both files, on the tile
+        // and in the plan, and acts on neither.
+        // outside_change after step 5
+        shell.update(|root, _, cx| {
+            let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+            let modules = root.app.campaigns.modules().to_vec();
+            let folder = campaign.path.join("Encounter Groups");
+            let text =
+                fs::read_to_string(folder.join(format!("{GROUP_GOBLINS}.md"))).expect("the group");
+            let id = text
+                .lines()
+                .find_map(|line| line.strip_prefix("splat_id: "))
+                .expect("its id")
+                .to_owned();
+            let other = uuid::Uuid::from_u128(0x5eed_0006).to_string();
+            fs::write(
+                folder.join(format!("{LONG}.md")),
+                text.replace(&id, &other).replace(GROUP_GOBLINS, LONG),
+            )
+            .expect("a group of the encounter's name");
+            root.app.encounters.refresh_now(&campaign, &modules);
+            cx.notify();
+        });
+        shell.settle();
+        let rows = encounter_rows(&mut shell);
+        assert_eq!(
+            rows,
+            [format!("{LONG}: 2 files match:")],
+            "an encounter and a group of one name"
+        );
+        assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        let paths = plan_many(&mut shell, LONG).expect("the plan's two-files row");
+        assert!(
+            paths.len() == 2
+                && paths
+                    .iter()
+                    .any(|path| path.starts_with("Encounter Groups/")),
+            "the encounter and the group: {paths:?}"
+        );
+        shell.capture(&format!("screen-encounters__09-fight-and-group__{suffix}"));
     }
 }
 

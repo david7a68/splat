@@ -96,9 +96,28 @@ pub(super) enum Said {
     /// The file could not be read to check it (a sync tool between its two steps): nothing was
     /// written, and the Undo or the hold stays, to try again.
     NotRead(String),
-    /// A tile's act that its data's owner refused (a plan whose fights cannot start now, a run
-    /// that could not take a group), in the owner's words: only in the tile that was pressed.
-    Refused(String),
+}
+
+/// A tile's act that its data's owner refused (a plan whose fights cannot start now, a run that
+/// could not take a group), in the owner's words. Its owner is the tile that was pressed: it is
+/// said in that tile's footer only, never in the page's, and it ends by
+/// [`DmScreen::end_refusal`] alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TileRefusal {
+    key: super::TileKey,
+    words: String,
+}
+
+/// A refusal's words, as a fault of the act.
+struct RefusalFault<'a>(&'a str);
+
+impl crate::design::outcome::Fault for RefusalFault<'_> {
+    fn severity(&self) -> Severity {
+        Severity::NeedsFixing
+    }
+    fn cause(&self) -> Sentence {
+        crate::timeline::page::as_sentence(self.0)
+    }
 }
 
 /// The file of one campaign's DM screen: the owner of its Undo.
@@ -152,7 +171,7 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
             Said::ChangedOutside | Said::NotSaved(_) | Said::NotPutBack(_) | Said::NotRead(_) => {
                 Severity::NotSaved
             }
-            Said::NothingPutBack | Said::Refused(_) => Severity::NeedsFixing,
+            Said::NothingPutBack => Severity::NeedsFixing,
         }
     }
     fn cause(&self) -> Sentence {
@@ -169,7 +188,6 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
             Said::NotRead(error) => crate::timeline::page::as_sentence(&format!(
                 "Splat could not read DM screen.json, so it changed nothing. Try again: {error}"
             )),
-            Said::Refused(words) => crate::timeline::page::as_sentence(words),
             Said::NothingPutBack => Refusal::at_limit(
                 FailedAct::NothingPutBack,
                 Limit::ChangedSince(File::DmScreen),
@@ -279,28 +297,30 @@ impl DmScreen {
     }
 
     /// The owner's refusal of the act pressed in tile `key`, in its words: said in that tile's
-    /// footer (`footer`), and in no other, until the next act.
+    /// footer, and in no other, until it ends (`end_refusal`).
     pub fn refused(&mut self, key: &super::TileKey, words: impl Into<String>) {
-        self.answer = Some(Answer {
-            footer: Footer::Tile {
-                grid: key.grid().clone(),
-                tile: key.tile().clone(),
-            },
-            said: Said::Refused(words.into()),
+        self.refusal = Some(TileRefusal {
+            key: key.clone(),
+            words: words.into(),
         });
     }
 
-    /// A new act in a tile: an earlier refusal is over (a write's answer stays until a write
-    /// lands).
-    pub fn acted(&mut self) {
-        if matches!(
-            self.answer,
-            Some(Answer {
-                said: Said::Refused(_),
-                ..
-            })
-        ) {
-            self.answer = None;
+    /// The one end of a tile's refusal: the next act in any tile that acts on data, a change of
+    /// the grid shown, the move into Arrange ([`Self::refusal_stands`]), and a campaign switch
+    /// (`follow` makes a new DM screen).
+    pub fn end_refusal(&mut self) {
+        self.refusal = None;
+    }
+
+    /// Once a frame, before the page draws: a refusal stands only in Play on the grid it was
+    /// said in (`shown`).
+    pub fn refusal_stands(&mut self, shown: Option<&GridId>, arranging: bool) {
+        if self
+            .refusal
+            .as_ref()
+            .is_some_and(|refusal| arranging || shown != Some(refusal.key.grid()))
+        {
+            self.end_refusal();
         }
     }
 
@@ -372,6 +392,15 @@ impl DmScreen {
             && Self::place_of(&answer.footer, &drawn) == *footer
         {
             messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
+        }
+        // A refusal is its tile's only: drawn there, and nowhere else.
+        if let Some(refusal) = &self.refusal
+            && let Footer::Tile { grid, tile } = footer
+            && refusal.key.grid() == grid
+            && refusal.key.tile() == tile
+            && drawn(grid, tile)
+        {
+            messages.outcome(FaultMessage::new(&RefusalFault(&refusal.words)));
         }
     }
 }

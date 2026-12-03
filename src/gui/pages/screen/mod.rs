@@ -229,6 +229,10 @@ pub(crate) fn render(
         .mode
         .at(ground.as_ref(), &root.app.screen)
         .arranging();
+    // A tile's refusal ends with the grid it was said in, and in Arrange.
+    root.app
+        .screen
+        .refusal_stands(ground.as_ref().map(|ground| &ground.grid), arranging);
     // The tiles that draw their own footers: those of the grid shown in Play.
     let drawn: Vec<(screen::GridId, screen::TileId)> = match &view {
         Some(View::Grid(shown)) if !arranging => shown

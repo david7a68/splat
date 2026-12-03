@@ -556,14 +556,14 @@ impl ProjectionCache {
 pub(super) struct PlanProjection {
     pub(super) model: Arc<PlanModel>,
     /// The planned fights still to come: each line's linked name and what it names in
-    /// `Plan::fights`, resolved once here (`Lines::fight`).
+    /// `Plan::fights` (or a group of the same name), resolved once here (`Lines::resolve`).
     pub(super) planned: Vec<Planned>,
     /// Each scene's line among the model's lines, at each place (before each planned fight and
     /// after the last).
     pub(super) scenes: Vec<Vec<usize>>,
     pub(super) scene_count: usize,
     /// The groups the note links that are not fights: each linked name and what it names in
-    /// `Plan::groups`, resolved once here (`Lines::group`).
+    /// `Plan::groups`, resolved once here (`Lines::resolve`).
     pub(super) planned_groups: Vec<Planned>,
     /// The Timeline's events in this session.
     pub(super) events_here: usize,
@@ -582,7 +582,16 @@ pub(super) struct PlanProjection {
 /// encounter tile read this one value, so both name the same files and act on the same one.
 pub(super) struct Planned {
     pub(super) name: String,
-    pub(super) found: Resolved<usize>,
+    pub(super) found: Resolved<Target>,
+}
+
+/// What a plan line's link names: an encounter or a group, by its place in `Plan::fights` or
+/// `Plan::groups`. A line resolves over both kinds at once (`Lines::resolve`), so a name that
+/// an encounter and a group share is `Many`, never the first kind looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Fight(usize),
+    Group(usize),
 }
 
 /// The one way from a plan line's linked name to what it names (Obsidian links match in any
@@ -620,27 +629,25 @@ impl Lines {
         }
     }
 
-    /// The encounters a fight line's name names, by their place in `Plan::fights`.
-    fn fight(&self, name: &str, plan: &Plan<'_>) -> Resolved<usize> {
-        let named = self.fights.get(&name.to_lowercase());
-        let mut all: Vec<usize> = named
+    /// Everything a line's linked name names, of both kinds: every encounter of that name with
+    /// each encounter that shares an id with one of them, and every group of that name.
+    fn resolve(&self, name: &str, plan: &Plan<'_>) -> Resolved<Target> {
+        let name = name.to_lowercase();
+        let mut fights: Vec<usize> = self
+            .fights
+            .get(&name)
             .into_iter()
             .flatten()
             .flat_map(|&at| self.fight_ids[&plan.fights[at].id].iter().copied())
             .collect();
-        all.sort_unstable();
-        all.dedup();
-        Resolved::from_matches(all)
-    }
-
-    /// The groups a group link names, by their place in `Plan::groups`.
-    fn group(&self, name: &str) -> Resolved<usize> {
+        fights.sort_unstable();
+        fights.dedup();
+        let groups = self.groups.get(&name).into_iter().flatten().copied();
         Resolved::from_matches(
-            self.groups
-                .get(&name.to_lowercase())
+            fights
                 .into_iter()
-                .flatten()
-                .copied(),
+                .map(Target::Fight)
+                .chain(groups.map(Target::Group)),
         )
     }
 }
@@ -670,7 +677,7 @@ impl PlanProjection {
                     .push(at),
                 ModelLine::Fights(names) => {
                     for name in names {
-                        let found = lines.fight(name, plan);
+                        let found = lines.resolve(name, plan);
                         if found == Resolved::None {
                             continue;
                         }
@@ -693,14 +700,17 @@ impl PlanProjection {
             .filter(|name| !lines.fights.contains_key(&name.to_lowercase()))
             .map(|name| Planned {
                 name: name.clone(),
-                found: lines.group(name),
+                found: lines.resolve(name, plan),
             })
             .filter(|planned| planned.found != Resolved::None)
             .collect();
         let planned_results = planned
             .iter()
-            .filter_map(|planned| planned.found.one())
-            .map(|&at| {
+            .filter_map(|planned| match planned.found.one() {
+                Some(&Target::Fight(at)) => Some(at),
+                Some(Target::Group(_)) | None => None,
+            })
+            .map(|at| {
                 let fight = &plan.fights[at];
                 (
                     fight.name.clone(),

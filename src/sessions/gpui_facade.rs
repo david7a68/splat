@@ -1,6 +1,7 @@
 //! What the GPUI Session page (`src/gui/pages/sessions/`) reads from the page's state and the
 //! acts it asks for. Toolkit-free. Each act calls the page's own methods, so a press makes one
 //! state change wherever it comes from. The GPUI view holds no copy of the page's logic; what it needs from a private field is read here.
+use super::plan::Target;
 use super::{
     DraftState, Form, Note, Plan, ProcessingSettings, SessionAct, Sessions, Tab, Template, View,
     form_reason,
@@ -1383,6 +1384,13 @@ impl Sessions {
         (self.selected == Some(played) && self.draft.is_some()).then_some(played)
     }
 
+    /// A group's editor opened in this session's plan from outside it (the DM screen's
+    /// encounter tile): the plan shows it as its own link's press would.
+    pub fn gv_group_opened(&mut self) {
+        self.plan_group_refused = None;
+        self.group_session = self.selected;
+    }
+
     /// The headings of the open note's words now (`NoteBody::headings`: read once per change
     /// of the words), with the snapshot they are of.
     pub fn gv_note_headings(
@@ -2020,13 +2028,12 @@ fn many_row(
     group: bool,
 ) -> ManyRow {
     let paths = match &planned.found {
-        Resolved::Many(found) if group => found
-            .iter()
-            .map(|&at| plan.groups[at].path.clone())
-            .collect(),
         Resolved::Many(found) => found
             .iter()
-            .map(|&at| plan.fights[at].path.clone())
+            .map(|target| match *target {
+                Target::Fight(at) => plan.fights[at].path.clone(),
+                Target::Group(at) => plan.groups[at].path.clone(),
+            })
             .collect(),
         Resolved::One(_) | Resolved::None => Vec::new(),
     };
@@ -2285,13 +2292,13 @@ impl Sessions {
         scene_rows(&mut rows, projection.planned.len());
         for (position, planned) in projection.planned_groups.iter().enumerate() {
             rows.extend(match &planned.found {
-                Resolved::One(at) => Some(PlanRow::Group(self.group_row(
+                Resolved::One(Target::Group(at)) => Some(PlanRow::Group(self.group_row(
                     position,
                     &plan.groups[*at],
                     plan,
                 ))),
                 Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, true))),
-                Resolved::None => None,
+                Resolved::One(Target::Fight(_)) | Resolved::None => None,
             });
         }
         PlanView {
@@ -2334,14 +2341,14 @@ impl Sessions {
         road: &[(String, Option<String>)],
     ) -> Option<PlanRow> {
         match &planned.found {
-            Resolved::One(at) => Some(PlanRow::Fight(self.fight_row(
+            Resolved::One(Target::Fight(at)) => Some(PlanRow::Fight(self.fight_row(
                 position,
                 &plan.fights[*at],
                 plan,
                 road,
             ))),
             Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, false))),
-            Resolved::None => None,
+            Resolved::One(Target::Group(_)) | Resolved::None => None,
         }
     }
 
@@ -2514,12 +2521,12 @@ impl Sessions {
         }
         for (position, planned) in projection.planned_groups.iter().enumerate() {
             let row = match &planned.found {
-                Resolved::One(at) => {
+                Resolved::One(Target::Group(at)) => {
                     let group = &plan.groups[*at];
                     ComingRow::Group(self.group_row(position, group, plan), group.clone())
                 }
                 Resolved::Many(_) => ComingRow::Many(many_row(position, planned, plan, true)),
-                Resolved::None => continue,
+                Resolved::One(Target::Fight(_)) | Resolved::None => continue,
             };
             rows.push(ComingItem {
                 id: ids.next(true, &planned.name),

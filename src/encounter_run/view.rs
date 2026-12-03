@@ -887,7 +887,7 @@ impl Run {
         let saved_lines = self
             .storage
             .as_ref()
-            .and_then(|s| s.baseline.as_ref())
+            .and_then(|s| s.baseline())
             .and_then(|bytes| serde_json::from_slice::<super::SavedRun>(bytes).ok())
             .map_or(0, |saved| saved.state.log.len());
         let changes: Vec<_> = self

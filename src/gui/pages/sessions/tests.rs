@@ -2341,24 +2341,18 @@ fn notes_panel_beside_another_page() {
     // its own that the panel does not know (`gui::page_focus`).
     shell.click("DM screen");
     assert!(shell.read(|root| root.app.sessions.notes_open));
-    // The blank room under the party tile: the gutter to the next tile below it in its
-    // column, in the grid and in the stacked column alike.
-    let party = shell.bounds("tile Party").expect("the party tile");
-    let below = ["tile Fights and groups", "tile Fight", "tile What happened"]
-        .into_iter()
-        .filter_map(|name| shell.bounds(name))
-        .filter(|tile| tile.top() >= party.bottom() && tile.left() < party.right())
-        .map(|tile| tile.top())
-        .reduce(|a, b| if a < b { a } else { b });
-    let blank = gpui::point(
-        party.left() + gpui::px(40.0),
-        below.map_or(party.bottom() + gpui::px(6.0), |top| {
-            (party.bottom() + top) / 2.0
-        }),
+    // The blank room between two tiles: the built-in tiles fill the narrow grid's column, the
+    // encounter tile under the party.
+    let (party, next) = (
+        shell.bounds("tile Party").expect("the party tile"),
+        shell
+            .bounds("tile Fights and groups")
+            .expect("the encounter tile"),
     );
+    let blank = gpui::point(party.center().x, (party.bottom() + next.top()) / 2.0);
     assert!(
-        below.is_none_or(|top| party.bottom() < blank.y && blank.y < top),
-        "a gutter under the party tile: {party:?} {below:?}"
+        party.bottom() < blank.y && blank.y < next.top(),
+        "a gutter between the tiles: {party:?} {next:?}"
     );
     shell.click_at(blank);
     shell.type_text("Screen words");

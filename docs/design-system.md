@@ -3973,10 +3973,16 @@ Each kind has a least span, below which a resize stops, and a default span for a
   colour with no play icon, and hover gives the plan's reason; Enter or a press on such a row puts the
   reason in this tile's footer, and the next action clears it. `Open the fight` stays. A group's row has
   `Add to fight` while a run is open: it adds the group to the run, stays here, and leaves `Added “Wolf
-  pack” to the fight.` with `Undo` in the tile's footer. That Undo first checks that the run's file still
-  holds the bytes Splat wrote, puts back the bytes from before the add, and only then takes the group out;
-  when the file changed, it changes nothing and says why in the footer.
-- A refusal goes to the footer of the tile the DM pressed, and to no other tile.
+  pack” to the fight.` with `Undo` in the tile's footer. That Undo first checks the run's file: when it
+  holds the add's own save, the bytes from before the add go back, and only then does the group go out;
+  when it holds anything else, Undo changes nothing and says why in the footer. A later save of the run
+  (a later step, a revised Prep, `Save as a new run`) ends the add's line and its Undo.
+- A refusal goes to the footer of the tile the DM pressed, and to no other tile and never to the page's
+  footer. It ends at the next action in any encounter tile, a change of grid, the move into Arrange and
+  a campaign switch.
+- Every action of the tile, its name links too, shows its target or says why not where the DM looks: an
+  encounter's name opens it in Lookup; a group's name shows the Sessions page with that group's editor
+  open, as the plan's own link does.
 - The chosen row's action is in the text colour; other rows' actions are muted. When the tile is narrow,
   an action gives way first: its icon only, with its words in hover and in its accessible name. A name
   that does not fit is cut with `…` and keeps a least width.
@@ -3985,8 +3991,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
   adds or removes lines before it, the keyboard stays on its line; when its line goes, or its line can no
   longer be told apart from another of one name, the keyboard goes back to the tile. The link keeps the
   keyboard by its line in the same way.
-- A plan line that names two files (two encounters or groups of one name, or two encounter files with one
-  id, as a sync conflict leaves them) shows a warning mark, the name without a link and `2 files match:`
+- A plan line that names two files (two encounters or groups of one name, an encounter and a group of one
+  name, or two encounter files with one id, as a sync conflict leaves them) shows a warning mark, the name without a link and `2 files match:`
   with their paths (whole in hover), and has no action. The Sessions plan shows the same line in the same
   state.
 - With nothing to come: `Nothing left in the plan`.

@@ -1551,33 +1551,61 @@ impl Run {
         }
     }
     /// A planned group joins the fight from the DM screen's encounter tile, by the run's own
-    /// add: one step, with the run file's bytes from before it, which its Undo puts back
-    /// (`undo_plan_join`). Its result is the step's (`plan_join_result`). A refusal is the
-    /// caller's to say, where the DM pressed (`Err` with the run's words): the run keeps
-    /// nothing of it.
+    /// add: one step, saved at once, with the run file's bytes from before it and from its own
+    /// save, which its Undo needs (`undo_plan_join`). Its result is the step's
+    /// (`plan_join_result`). A refusal is the caller's to say, where the DM pressed (`Err` with
+    /// the run's words): the run keeps nothing of it.
     pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), String> {
         // The file holds the run as it stands before the add, so its bytes are the ones the
         // Undo puts back.
         if self.storage.is_some() && self.dirty {
             self.save()?;
         }
-        let before = self
-            .storage
-            .as_ref()
-            .and_then(|storage| storage.baseline.clone());
+        let file = match &self.storage {
+            Some(storage) => Some((
+                storage.path.clone(),
+                storage
+                    .baseline()
+                    .cloned()
+                    .ok_or("The run has not been saved yet, so the group cannot join.")?,
+            )),
+            None => None,
+        };
         let name = group.name.clone();
         self.apply(Command::AddGroup(group, None))?;
-        self.plan_join = self
-            .history_steps
-            .last()
-            .map(|&step| PlanJoin { step, name, before });
+        let Some(&step) = self.history_steps.last() else {
+            return Ok(());
+        };
+        let Some((path, before)) = file else {
+            return Ok(());
+        };
+        self.plan_join = Some(PlanJoin {
+            step,
+            name,
+            path,
+            before,
+            saved: None,
+        });
+        // The add's own save, so no other change reaches the file in its place; a refused save
+        // leaves `saved` empty, and the run says why as for any save.
+        if let Err(error) = self.save() {
+            self.error = Some(error);
+        }
         Ok(())
     }
+    /// The run file's baseline moves (`Storage::set_baseline`), with this run's join and
+    /// newest step.
+    fn baseline_moved(&mut self, bytes: Option<Vec<u8>>) {
+        let newest = self.history_steps.last().copied();
+        if let Some(storage) = self.storage.as_mut() {
+            storage.set_baseline(bytes, &mut self.plan_join, newest);
+        }
+    }
     /// The Undo of a planned group's add, by its result's ticket, while its step is the newest:
-    /// first the run file, then the roster. The file must hold the bytes this run last wrote or
-    /// read; then the bytes from before the add go back, and only then does the step leave the
-    /// roster and the ticket end. A file that changed since refuses it with its reason, and
-    /// nothing changes. An older ticket does nothing.
+    /// first the run file, then the roster. The file holds the bytes from before the add (it
+    /// was never saved): nothing is written. It holds the add's own save: the bytes from before
+    /// go back. It holds anything else: Undo refuses with its reason and nothing changes. Only
+    /// then does the step leave the roster and the ticket end. An older ticket does nothing.
     pub fn undo_plan_join(&mut self, ticket: crate::design::results::Ticket) -> Result<(), String> {
         let Some(join) = &self.plan_join else {
             return Ok(());
@@ -1590,19 +1618,20 @@ impl Run {
         if !newest || !ours {
             return Ok(());
         }
-        let written = match (&mut self.storage, &join.before) {
-            (Some(storage), Some(before)) => {
-                put_back(&storage.path, storage.baseline.as_deref(), before)?;
-                storage.baseline = Some(before.clone());
-                true
+        let disk = fs::read(&join.path).ok();
+        if disk.as_deref() != Some(join.before.as_slice()) {
+            match &join.saved {
+                Some(saved) if disk.as_deref() == Some(saved.as_slice()) => {
+                    put_back(&join.path, saved, &join.before)?;
+                }
+                _ => return Err(JOIN_FILE_CHANGED.into()),
             }
-            _ => false,
-        };
+        }
+        let join = self.plan_join.take().expect("the join was read above");
+        self.baseline_moved(Some(join.before));
         let _ = self.step_results.undo_by(ticket, |_| Ok::<(), ()>(()));
         self.take_back();
-        if written {
-            self.dirty = false;
-        }
+        self.dirty = false;
         Ok(())
     }
     /// The newest step's footer result while that step joined a planned group from the
@@ -3549,39 +3578,102 @@ impl Run {
     }
 }
 type SavedRun = splat_campaign::encounter_run::SavedRun<rolling::Cast>;
-/// The step that joined a planned group from the DM screen, the group's name, and the run
-/// file's bytes from before it (`None` with no file).
+/// The step that joined a planned group from the DM screen, the group's name, and its run
+/// file: its path, the bytes from before the add, and the bytes of the add's own first save.
+/// Only `Run::baseline_moved` changes `saved` or ends the join for a write of the file.
 struct PlanJoin {
     step: u64,
     name: String,
-    before: Option<Vec<u8>>,
+    path: PathBuf,
+    before: Vec<u8>,
+    saved: Option<Vec<u8>>,
 }
 
-/// The bytes `before` back in the run file at `path`, while it holds `holds` (the bytes this
-/// run last wrote or read), checked again just before the rename.
-fn put_back(path: &Path, holds: Option<&[u8]>, before: &[u8]) -> Result<(), String> {
-    const CHANGED: &str =
-        "Nothing was put back: this run’s file changed on disk since the group joined.";
-    if fs::read(path).ok().as_deref() != holds {
-        return Err(CHANGED.into());
+/// Why the Undo of a planned group's add puts nothing back.
+const JOIN_FILE_CHANGED: &str =
+    "Nothing was put back: this run’s file changed on disk since the group joined.";
+
+/// The bytes `before` back in the run file at `path`, while it holds `holds` (the add's own
+/// save), checked again just before the rename.
+fn put_back(path: &Path, holds: &[u8], before: &[u8]) -> Result<(), String> {
+    if fs::read(path).ok().as_deref() != Some(holds) {
+        return Err(JOIN_FILE_CHANGED.into());
     }
     let parent = path.parent().ok_or("Invalid run location")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     temp.write_all(before)
         .and_then(|_| temp.as_file().sync_all())
         .map_err(|e| e.to_string())?;
-    if fs::read(path).ok().as_deref() != holds {
-        return Err(CHANGED.into());
+    if fs::read(path).ok().as_deref() != Some(holds) {
+        return Err(JOIN_FILE_CHANGED.into());
     }
     temp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
-pub struct Storage {
-    path: PathBuf,
-    root: PathBuf,
-    campaign: Uuid,
-    baseline: Option<Vec<u8>>,
+pub use storage::Storage;
+
+/// The run's file. Its baseline (the bytes the run last wrote or read) has one setter, so a
+/// planned group's join sees every write of the file.
+mod storage {
+    use super::PlanJoin;
+    use std::path::PathBuf;
+    use uuid::Uuid;
+
+    pub struct Storage {
+        pub(super) path: PathBuf,
+        pub(super) root: PathBuf,
+        pub(super) campaign: Uuid,
+        baseline: Option<Vec<u8>>,
+    }
+
+    impl Storage {
+        pub(super) fn new(
+            path: PathBuf,
+            root: PathBuf,
+            campaign: Uuid,
+            baseline: Option<Vec<u8>>,
+        ) -> Self {
+            Self {
+                path,
+                root,
+                campaign,
+                baseline,
+            }
+        }
+
+        /// The bytes the run last wrote or read.
+        pub(super) fn baseline(&self) -> Option<&Vec<u8>> {
+            self.baseline.as_ref()
+        }
+
+        /// The one way the baseline moves (each write and read of the file). While a planned
+        /// group's `join` is open, its step is the `newest` and its add is not saved yet, a
+        /// write of its file is the add's own save; any other write of other bytes, or of
+        /// another file, ends the join and its result line (a change of its files).
+        pub(super) fn set_baseline(
+            &mut self,
+            bytes: Option<Vec<u8>>,
+            join: &mut Option<PlanJoin>,
+            newest: Option<u64>,
+        ) {
+            if let Some(open) = join.as_mut() {
+                let ours = self.path == open.path && newest == Some(open.step);
+                let keeps = match (&open.saved, &bytes) {
+                    (None, Some(bytes)) if ours => {
+                        open.saved = Some(bytes.clone());
+                        true
+                    }
+                    (Some(saved), Some(bytes)) => ours && saved == bytes,
+                    _ => false,
+                };
+                if !keeps {
+                    *join = None;
+                }
+            }
+            self.baseline = bytes;
+        }
+    }
 }
 
 impl Run {
@@ -3696,16 +3788,18 @@ impl Run {
         initiative: Initiative,
     ) -> Result<(), String> {
         self.initiative = initiative;
-        self.storage = Some(Storage {
-            root: directory
+        self.storage = Some(Storage::new(
+            directory.join(format!("{}.json", self.id)),
+            directory
                 .ancestors()
                 .find(|path| path.is_dir())
                 .ok_or("Campaign folder not found.")?
                 .to_owned(),
-            path: directory.join(format!("{}.json", self.id)),
             campaign,
-            baseline: None,
-        });
+            None,
+        ));
+        // A new file: a join of the old one ends.
+        self.baseline_moved(None);
         self.save()
     }
     /// Set the campaign's inspiration rule, before the run is first saved.
@@ -3863,7 +3957,7 @@ impl Run {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.to_string()),
         };
-        if current != storage.baseline {
+        if current.as_ref() != storage.baseline() {
             self.disk_conflict = true;
             return Err(DISK_CONFLICT.into());
         }
@@ -3872,17 +3966,17 @@ impl Run {
             .and_then(|_| temp.as_file().sync_all())
             .map_err(|e| e.to_string())?;
         // Recheck after staging, just before atomic replacement.
-        if fs::read(&storage.path).ok() != storage.baseline {
+        if fs::read(&storage.path).ok().as_ref() != storage.baseline() {
             self.disk_conflict = true;
             return Err(DISK_CONFLICT.into());
         }
-        if storage.baseline.is_some() {
+        if storage.baseline().is_some() {
             temp.persist(&storage.path).map_err(|e| e.to_string())?;
         } else {
             temp.persist_noclobber(&storage.path)
                 .map_err(|e| e.to_string())?;
         }
-        storage.baseline = Some(bytes);
+        self.baseline_moved(Some(bytes));
         self.dirty = false;
         Ok(())
     }
@@ -3892,11 +3986,12 @@ impl Run {
             .storage
             .as_mut()
             .ok_or("This run has no save location.")?;
-        storage.baseline = match fs::read(&storage.path) {
+        let read = match fs::read(&storage.path) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.to_string()),
         };
+        self.baseline_moved(read);
         self.disk_conflict = false;
         self.dirty = true;
         self.error = None;
@@ -3931,7 +4026,8 @@ impl Run {
             .unwrap_or(0)
             .saturating_add(1);
         let old_path = std::mem::replace(&mut storage.path, path);
-        let old_baseline = storage.baseline.take();
+        let old_baseline = storage.baseline().cloned();
+        self.baseline_moved(None);
         let old_id = std::mem::replace(&mut self.id, id);
         let old_recovery = self.recovery.clone();
         self.recovery.copied_from = Some(old_id);
@@ -3947,7 +4043,7 @@ impl Run {
             Err(error) => {
                 let storage = self.storage.as_mut().expect("storage was set above");
                 storage.path = old_path;
-                storage.baseline = old_baseline;
+                self.baseline_moved(old_baseline);
                 self.id = old_id;
                 self.name = old_name;
                 self.recovery = old_recovery;
@@ -4067,12 +4163,12 @@ impl Run {
             },
             state: saved.state,
             setup_details: saved.setup_details,
-            storage: Some(Storage {
-                root: path.parent().ok_or("Invalid run location")?.to_owned(),
-                path: path.into(),
+            storage: Some(Storage::new(
+                path.into(),
+                path.parent().ok_or("Invalid run location")?.to_owned(),
                 campaign,
-                baseline: Some(bytes),
-            }),
+                Some(bytes),
+            )),
             portraits: BTreeMap::new(),
             portraits_read: None,
             dirty: false,
@@ -6088,12 +6184,16 @@ mod tests {
         (dir, run, path, external, campaign)
     }
     /// A planned group's Undo puts back the file's own bytes from before the add, and only
-    /// then the roster; a file that changed since refuses it and changes nothing.
+    /// then the roster; a file that changed since refuses it and changes nothing; a later
+    /// write of the run's file by Splat itself (Save as a new run, a revised Prep) ends the
+    /// join, and its Undo then writes nothing.
     #[test]
     fn a_planned_groups_undo_puts_back_the_file_first() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = Uuid::new_v4();
         let mut run = run();
+        let encounter = Uuid::new_v4();
+        run.came_from(encounter);
         begin(&mut run);
         run.configure_storage(campaign, dir.path(), Initiative::default())
             .unwrap();
@@ -6104,7 +6204,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let compact = serde_json::to_vec(&value).unwrap();
         fs::write(&path, &compact).unwrap();
-        run.storage.as_mut().unwrap().baseline = Some(compact.clone());
+        run.baseline_moved(Some(compact.clone()));
         let roster = run.state.participants.len();
         let ticket = |run: &Run| run.newest_step_result().unwrap().ticket_for_caller_test();
 
@@ -6135,6 +6235,45 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), outside);
         assert_eq!(run.state.participants.len(), roster + 2);
         assert!(run.plan_join_result().is_some());
+
+        // (a) The DM keeps both files: Save as a new run writes this run to a new file. The
+        // join ends, and its Undo puts nothing into the new file.
+        run.save_as_new_run().unwrap();
+        let new_path = run.path().unwrap().to_path_buf();
+        assert_ne!(new_path, path);
+        let new_file = fs::read(&new_path).unwrap();
+        assert!(
+            run.plan_join_result().is_none(),
+            "another file ends the join"
+        );
+        let in_fight = run.state.participants.len();
+        run.undo_plan_join(ticket(&run)).unwrap();
+        assert_eq!(fs::read(&new_path).unwrap(), new_file, "the new file stays");
+        assert_eq!(fs::read(&path).unwrap(), outside, "and the changed one");
+        assert_eq!(run.state.participants.len(), in_fight);
+
+        // (b) A revised Prep of this run's encounter is saved after the add: the join ends,
+        // and its Undo does not put back the old Prep.
+        run.join_from_plan(guard_group("Reserve", 1)).unwrap();
+        assert!(run.plan_join_result().is_some());
+        let joined = ticket(&run);
+        assert!(run.follow_prep(encounter, "The ford is high tonight."));
+        run.autosave();
+        let revised = fs::read(&new_path).unwrap();
+        assert!(String::from_utf8_lossy(&revised).contains("The ford is high tonight."));
+        assert!(
+            run.plan_join_result().is_none(),
+            "a later save ends the join"
+        );
+        let in_fight = run.state.participants.len();
+        run.undo_plan_join(joined).unwrap();
+        assert_eq!(
+            fs::read(&new_path).unwrap(),
+            revised,
+            "the revised Prep stays"
+        );
+        assert_eq!(run.state.participants.len(), in_fight);
+        assert!(!run.needs_save());
     }
     #[test]
     fn a_changed_file_stops_saving_and_autosave_does_not_retry() {
