@@ -756,7 +756,11 @@ fn the_lookup_tile_is_the_windows_lookup() {
         // The rail's Lookup is Ctrl+K here.
         shell.press("f6");
         shell.click("id:nav-lookup");
-        assert_eq!(focused_tile(&mut shell).as_deref(), Some("lookup"));
+        assert_eq!(
+            focused_tile(&mut shell).as_deref(),
+            Some("lookup"),
+            "the rail's Lookup gives the tile the keyboard"
+        );
         assert!(!side_panel(&mut shell), "the rail's Lookup opens no panel");
         // A link anywhere opens its entry through Lookup: here, in the tile.
         let id = shell.read(|root| {
@@ -987,7 +991,11 @@ fn entry_tile_shows_its_pins_as_tabs() {
             "with its roll table live"
         );
         shell.click("tab Lost Lantern");
-        assert_eq!(tab_shown(&mut shell).as_deref(), Some("Lost Lantern"));
+        assert_eq!(
+            tab_shown(&mut shell).as_deref(),
+            Some("Lost Lantern"),
+            "a press on a tab shows it"
+        );
         assert!(
             painted(&mut shell).contains("No package gives “Lost Lantern”."),
             "a missing entry's tab says so by name"
