@@ -2,7 +2,7 @@
 //! [`Kind`], its row in [`Kind::spec`] and its word in the file ([`Kind::read`]), and one module
 //! for its view (`gui::pages::screen::tiles`). Until a kind is built, a tile of it is
 //! [`Kind::Unknown`]: its JSON is kept as it was, and it shows `This tile needs a newer Splat.`
-use super::{Pins, Span};
+use super::{Pins, Place, Span};
 use serde_json::{Map, Value};
 
 /// A kind of tile.
@@ -22,16 +22,19 @@ pub enum Kind {
 }
 
 /// A tile this Splat cannot show: its fields as the file holds them (its `kind` and that kind's
-/// settings), kept whole through every write, and why it cannot show it.
+/// settings), kept whole, why it cannot show it, and the tile's JSON text as read, written back
+/// as it was while the tile keeps the id and place it was read with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unknown {
     fields: Map<String, Value>,
-    why: Why,
+    why: CannotShow,
+    /// The tile's whole JSON text and the place it was read at.
+    text: Option<(String, Place)>,
 }
 
 /// Why a tile cannot show, which its place says.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Why {
+pub enum CannotShow {
     /// A kind this Splat does not know or has not built yet.
     Newer,
     /// A second Lookup tile on one grid: a grid shows one.
@@ -44,9 +47,11 @@ impl Unknown {
     /// What its place says.
     pub fn words(&self) -> String {
         match &self.why {
-            Why::Newer => "This tile needs a newer Splat.".to_owned(),
-            Why::SecondLookup => "This grid has another Lookup tile. A grid shows one.".to_owned(),
-            Why::Unreadable(reason) => {
+            CannotShow::Newer => "This tile needs a newer Splat.".to_owned(),
+            CannotShow::SecondLookup => {
+                "This grid has another Lookup tile. A grid shows one.".to_owned()
+            }
+            CannotShow::Unreadable(reason) => {
                 format!("Splat cannot read this tile in DM screen.json: {reason}")
             }
         }
@@ -56,7 +61,7 @@ impl Unknown {
         not(test),
         expect(dead_code, reason = "tests read why a tile cannot show")
     )]
-    pub fn why(&self) -> &Why {
+    pub fn why(&self) -> &CannotShow {
         &self.why
     }
 
@@ -68,10 +73,23 @@ impl Unknown {
     /// Its fields as the file holds them.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the write keeps them (step 1b)")
+        expect(dead_code, reason = "the tests of the model read them")
     )]
     pub fn fields(&self) -> &Map<String, Value> {
         &self.fields
+    }
+
+    /// Keep the tile's JSON text, read at `place` with its own id.
+    pub(super) fn keep_text(&mut self, text: String, place: Place) {
+        self.text = Some((text, place));
+    }
+
+    /// The tile's JSON text as read, while it is still at `place`.
+    pub(super) fn text_at(&self, place: Place) -> Option<&str> {
+        self.text
+            .as_ref()
+            .filter(|(_, read)| *read == place)
+            .map(|(text, _)| text.as_str())
     }
 }
 
@@ -142,16 +160,36 @@ impl Kind {
             Some("lookup") => Self::Lookup,
             Some("entries") => match Pins::read(fields.get("pins")) {
                 Ok(pins) => Self::Entries(pins),
-                Err(reason) => Self::kept(fields, Why::Unreadable(sentence(&reason))),
+                Err(reason) => Self::kept(fields, CannotShow::Unreadable(sentence(&reason))),
             },
-            _ => Self::kept(fields, Why::Newer),
+            _ => Self::kept(fields, CannotShow::Newer),
+        }
+    }
+
+    /// Its `kind` and that kind's settings, as the file holds them.
+    pub fn fields(&self) -> Map<String, Value> {
+        let word = |word: &str| Map::from_iter([("kind".to_owned(), Value::from(word))]);
+        match self {
+            Self::Party => word("party"),
+            Self::Run => word("run"),
+            Self::Lookup => word("lookup"),
+            Self::Entries(pins) => {
+                let mut fields = word("entries");
+                fields.insert("pins".to_owned(), pins.to_value());
+                fields
+            }
+            Self::Unknown(unknown) => unknown.fields.clone(),
         }
     }
 
     /// A tile Splat cannot show (a kind it does not know, a second Lookup tile, settings that do
     /// not read): its fields kept whole, so a write keeps it as the file had it.
-    pub(super) fn kept(fields: Map<String, Value>, why: Why) -> Self {
-        Self::Unknown(Unknown { fields, why })
+    pub(super) fn kept(fields: Map<String, Value>, why: CannotShow) -> Self {
+        Self::Unknown(Unknown {
+            fields,
+            why,
+            text: None,
+        })
     }
 
     /// Whether it is the Lookup tile, of which a grid holds at most one.

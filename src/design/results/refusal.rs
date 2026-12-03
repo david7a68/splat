@@ -319,6 +319,8 @@ pub enum File {
     HouseRuleNote,
     /// `Campaign.md`, which lists the house rule notes in play (M-S0.5).
     CampaignNote,
+    /// `DM screen.json`, the DM screen's grids and tiles.
+    DmScreen,
 }
 
 impl File {
@@ -333,6 +335,7 @@ impl File {
             Self::RunFile => "The run file",
             Self::HouseRuleNote => "A house rule note",
             Self::CampaignNote => "Campaign.md",
+            Self::DmScreen => "DM screen.json",
         }
     }
 
@@ -347,6 +350,7 @@ impl File {
             Self::RunFile => "the run file",
             Self::HouseRuleNote => "the house rule notes",
             Self::CampaignNote => "Campaign.md",
+            Self::DmScreen => "DM screen.json",
         }
     }
 
@@ -361,6 +365,7 @@ impl File {
             Self::RunFile => "that session’s runs folder",
             Self::HouseRuleNote => "the house rule notes",
             Self::CampaignNote => "Campaign.md",
+            Self::DmScreen => "DM screen.json",
         }
     }
 }
@@ -442,6 +447,9 @@ pub enum Limit {
     /// the refusal is `Refusal::new(…, Cause::LaterPlayed | Cause::NotOnTimeline,
     /// Recovery::StartNewRun)`.
     EncounterGone(RunRule),
+    /// `DM screen.json changed since.`: the file holds other bytes than the act wrote, so its
+    /// Undo cannot put the old bytes back without losing the new ones.
+    ChangedSince(File),
 }
 
 /// The run rule that refused Continue fight or the Undo of an ending: Continue fight is only
@@ -517,6 +525,9 @@ pub enum FailedAct {
     NotRolled { table: Name },
     /// The Undo of a tracker's act: `Nothing was undone for Take seal.`
     NotUndone { act: Name },
+    /// The Undo of a change of a file Splat writes whole (`DM screen.json`): `Nothing was put
+    /// back.`
+    NothingPutBack,
 }
 
 /// Why the act was refused: a typed diagnosis, which also gives the tone (R41). The part writes
@@ -985,6 +996,7 @@ impl Refusal {
             FailedAct::NotUndone { act } => {
                 crate::sentence!("Nothing was undone for {}.", place(act))
             }
+            FailedAct::NothingPutBack => crate::sentence!("Nothing was put back."),
         };
         let cause = match &self.0.cause {
             Cause::Changed(file) => crate::sentence!("{} changed on disk.", file.subject()),
@@ -1156,6 +1168,9 @@ impl Refusal {
             }
             Cause::AtLimit(Limit::EncounterGone(RunRule::NotOnTimeline)) => {
                 crate::sentence!("It is not on the Timeline, and its encounter was deleted.")
+            }
+            Cause::AtLimit(Limit::ChangedSince(file)) => {
+                crate::sentence!("{} changed since.", file.subject())
             }
         };
         let next = match &self.0.recovery {

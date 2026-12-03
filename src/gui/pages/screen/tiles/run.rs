@@ -51,7 +51,14 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
         column = column.child(kit::text::one_line(Type::Small, c.text, side));
     }
     let open = kit::IconButton::new(
-        ElementId::Name(format!("screen-{}-open-fight", room.id.0).into()),
+        ElementId::Name(
+            format!(
+                "screen-{}-{}-open-fight",
+                room.key.grid().0,
+                room.key.tile().0
+            )
+            .into(),
+        ),
         icons::RUN,
         "Open the fight",
     )

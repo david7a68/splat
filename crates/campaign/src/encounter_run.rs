@@ -753,6 +753,7 @@ pub struct FightSummary {
     pub log: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FightRow {
     /// The participant's identity: a player's matches its party sheet.
     pub id: Uuid,

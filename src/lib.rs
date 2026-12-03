@@ -490,7 +490,10 @@ impl Splat {
                 }
                 carry
             });
-        self.party.tonight.clone_from(&carry);
+        self.party.tonight.revise(|tonight| {
+            tonight.clone_from(&carry);
+            design::memo::Changed::Yes
+        });
         if let Some(run) = self.encounters.run_mut()
             && let Some(carry) = &carry
         {

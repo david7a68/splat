@@ -179,6 +179,15 @@ impl Grid {
         self.tiles.iter().find(|tile| tile.kind.is_lookup())
     }
 
+    /// The kind of tile `id`, to change its settings before a write (`DmScreen::edit_tile`).
+    /// Its place changes only through `apply`.
+    pub(super) fn kind_mut(&mut self, id: &TileId) -> Option<&mut Kind> {
+        self.tiles
+            .iter_mut()
+            .find(|tile| tile.id == *id)
+            .map(|tile| &mut tile.kind)
+    }
+
     /// Whether `place` has no cell of another tile than `except`.
     pub fn is_free(&self, place: Place, except: Option<&TileId>) -> bool {
         self.tiles

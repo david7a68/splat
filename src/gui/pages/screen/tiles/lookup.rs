@@ -74,13 +74,14 @@ pub(crate) fn take_keyboard(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some(shown) = super::super::shown(root) else {
+    let Some(crate::screen::View::Grid(shown)) = super::super::view(root) else {
         return;
     };
     let Some(tile) = shown.grid.lookup() else {
         return;
     };
+    let key = shown.key(tile);
     root.app.lookup.focus_in_tile();
-    let focus = root.pages.screen.tile(&tile.id, cx).focus.clone();
+    let focus = root.pages.screen.tile(&key, cx).focus.clone();
     window.focus(&focus, cx);
 }

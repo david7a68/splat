@@ -29,6 +29,7 @@ pub mod icons;
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod kit;
+pub mod page_focus;
 pub mod pages;
 mod rail;
 #[cfg(test)]
@@ -149,6 +150,9 @@ pub struct SplatRoot {
     pub pages: pages::States,
     /// The root's keyboard focus, so the global keys reach it with nothing else focused.
     pub focus: FocusHandle,
+    /// Where the keyboard is when no control has it: the root's handle and each page's own
+    /// (`page_focus`), in one value.
+    pub page_focus: page_focus::PageFocus,
     /// The rail's and the side panel's widths in this frame (`measure_shell`), for `page_width`.
     shell_widths: (gpui::Pixels, Option<gpui::Pixels>),
     /// What `remember` last wrote, so an unchanged frame writes nothing.
@@ -167,11 +171,13 @@ impl SplatRoot {
     /// this computer remembers, set up each page, and start the background poll.
     pub fn new(mut app: Splat, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = app.restore();
+        let focus = cx.focus_handle();
         let mut root = Self {
             app,
             ctx: StateContext::new(),
             pages: pages::States::default(),
-            focus: cx.focus_handle(),
+            page_focus: page_focus::PageFocus::new(focus.clone(), cx),
+            focus,
             remembered: None,
             shell_widths: (theme::RAIL_WIDTH, None),
             _poll: None,

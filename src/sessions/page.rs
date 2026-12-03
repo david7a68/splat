@@ -447,6 +447,22 @@ struct Live {
     recorder: Recorder,
 }
 
+/// What `played_session` reads, besides today (fixed for the app's run).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlayedInputs {
+    notes: crate::design::memo::Revision,
+    events_to: Option<Option<Uuid>>,
+    run_open: bool,
+    live: bool,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times this thread worked out the session being played (a frame with no change
+    /// works it out none).
+    pub static PLAYED_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether a session is being played (W14), and which: the answer of `played_session`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Played {
@@ -640,7 +656,12 @@ pub struct Sessions {
     last_time: Option<(Uuid, Option<LastTime>)>,
     /// The results of carry-over acts, by the session each changed.
     carries: carry::Carries,
-    notes: Vec<Note>,
+    /// The listed notes. Every change gives a new revision, so what is worked out from them
+    /// (the session being played) is kept until they change.
+    notes: crate::design::memo::Revised<Vec<Note>>,
+    /// The session being played and the dated words, kept for the inputs they were worked out
+    /// from (`played_session`, `current_dated`).
+    played: Option<(PlayedInputs, Played, Option<String>)>,
     unreadable: Vec<String>,
     mentions: BTreeMap<Uuid, Vec<String>>,
     selected: Option<Uuid>,
@@ -2017,7 +2038,10 @@ impl Sessions {
             if !self.notes.is_empty() {
                 self.notes_revision += 1;
             }
-            self.notes.clear();
+            self.notes.revise(|notes| {
+                notes.clear();
+                crate::design::memo::Changed::Yes
+            });
             self.mentions.clear();
             self.templates.clear();
             return;
@@ -2043,7 +2067,10 @@ impl Sessions {
             // Row 123: a plan line's owners are checked again only now.
             self.notes_revision += 1;
         }
-        self.notes = notes;
+        self.notes.revise(|kept| {
+            *kept = notes;
+            crate::design::memo::Changed::Yes
+        });
         // A new, renamed or removed note can change which titles are shared.
         self.last_time = None;
         self.carries.scanned();
@@ -2177,16 +2204,41 @@ impl Sessions {
     /// The session being played (W14): a fight is open, a recording is live, or the current
     /// session is not dated before today. Every reader of "the session being played" asks this
     /// one function.
+    /// It is worked out once for each change of what it reads (the notes' revision, the
+    /// session chosen, an open fight, a live recording), so a frame with no change searches no
+    /// note.
     pub fn played_session(&mut self) -> Played {
+        self.played_now().0
+    }
+
+    /// The session being played and the dated words, from the kept answer while its inputs
+    /// stand.
+    fn played_now(&mut self) -> (Played, Option<String>) {
+        let inputs = PlayedInputs {
+            notes: self.notes.revision(),
+            events_to: self.events_to,
+            run_open: self.run_open,
+            live: self.live.is_some(),
+        };
+        if let Some((seen, played, dated)) = &self.played
+            && *seen == inputs
+        {
+            return (*played, dated.clone());
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        PLAYED_WORK.with(|work| work.set(work.get() + 1));
         let today = self.today();
         let current = self.current();
-        let dated = current
-            .and_then(|current| self.notes.iter().find(|note| note.id == current))
-            .is_some_and(|note| note.date.as_str() >= today.as_str());
-        if !(self.run_open || self.live.is_some() || dated) {
-            return Played::No;
-        }
-        current.map_or(Played::NoNote, Played::Session)
+        let note = current.and_then(|current| self.notes.iter().find(|note| note.id == current));
+        let tonight = note.is_some_and(|note| note.date.as_str() >= today.as_str());
+        let dated = note.and_then(|note| dated_before_today(note, &today));
+        let played = if !(self.run_open || self.live.is_some() || tonight) {
+            Played::No
+        } else {
+            current.map_or(Played::NoNote, Played::Session)
+        };
+        self.played = Some((inputs, played, dated.clone()));
+        (played, dated)
     }
 
     /// Today, as of when the app started. A game that passes midnight is still tonight.
@@ -2238,10 +2290,7 @@ impl Sessions {
 
     /// The words if new events go to a session that looks like an old one.
     pub fn current_dated(&mut self) -> Option<String> {
-        let today = self.today();
-        let current = self.current()?;
-        let note = self.notes.iter().find(|note| note.id == current)?;
-        dated_before_today(note, &today)
+        self.played_now().1
     }
 
     pub fn play_current(&mut self) {
@@ -2415,7 +2464,7 @@ impl Sessions {
         // The old names that the notes' links say: a title typed letter by letter passes many
         // names, and the offer names only those a link holds.
         let mut said = std::collections::BTreeSet::new();
-        for note in &self.notes {
+        for note in self.notes.iter() {
             let draft =
                 if let Some(draft) = self.draft.as_ref().filter(|draft| draft.path == note.path) {
                     draft.clone()
@@ -4925,7 +4974,7 @@ mod tests {
         ];
         let mut sessions = Sessions {
             draft: Some(Draft::open(&note_b.path, note_b.id).unwrap()),
-            notes: vec![note_a.clone(), note_b],
+            notes: crate::design::memo::Revised::new(vec![note_a.clone(), note_b]),
             ..Default::default()
         };
         book.remove("a");
@@ -5010,7 +5059,7 @@ mod tests {
         open.id = Uuid::new_v4();
         open.path = PathBuf::from("Session 1 - The Bridge 2.md");
         let mut sessions = Sessions {
-            notes: vec![played.clone(), open.clone()],
+            notes: crate::design::memo::Revised::new(vec![played.clone(), open.clone()]),
             selected: Some(open.id),
             events_to: Some(Some(played.id)),
             ..Default::default()
@@ -5022,7 +5071,10 @@ mod tests {
             ),
             "iter-8-C-ST2-files"
         );
-        sessions.notes[1].number = 2;
+        sessions.notes.revise(|notes| {
+            notes[1].number = 2;
+            crate::design::memo::Changed::Yes
+        });
         assert_eq!(
             sessions.not_being_played().as_ref().map(Sentence::as_str),
             Some(
@@ -5085,7 +5137,7 @@ mod tests {
         let mut sessions = Sessions {
             campaign: Some(campaign),
             folder: Some(folder),
-            notes: vec![note.clone()],
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
             ..Default::default()
         };
         sessions.select(Some(note.id));
@@ -5229,7 +5281,7 @@ mod tests {
         )
         .unwrap();
         let mut sessions = Sessions {
-            notes: vec![note.clone()],
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
             ..Default::default()
         };
         let mut book = Book::default();
@@ -5408,7 +5460,7 @@ mod tests {
         assert!(problem.contains(&a_name), "{problem}");
         // (d) While that result is held, with the notes listed, a frame away from Timeline
         // reads no note.
-        sessions.notes = list_notes(dir.path());
+        sessions.notes = crate::design::memo::Revised::new(list_notes(dir.path()));
         assert!(!sessions.notes.is_empty());
         sessions.link_undo_state = Some(LinkUndoState {
             notes: Vec::new(),
@@ -5500,13 +5552,13 @@ mod tests {
         fs::write(&note_b, &original[1]).unwrap();
         let mut sessions = Sessions {
             folder: Some(dir.path().to_path_buf()),
-            notes: vec![
+            notes: crate::design::memo::Revised::new(vec![
                 notes[0].clone(),
                 Note {
                     path: note_b.clone(),
                     ..notes[1].clone()
                 },
-            ],
+            ]),
             ..Default::default()
         };
         let offer = sessions.event_link_offer(&book, &id).expect("link offer");
@@ -5625,10 +5677,10 @@ mod tests {
         book.events[0].title = String::new();
         book.touch();
         let sessions = Sessions {
-            notes: vec![Note {
+            notes: crate::design::memo::Revised::new(vec![Note {
                 path: note_a.clone(),
                 ..notes[0].clone()
-            }],
+            }]),
             ..Default::default()
         };
         let offer = sessions
@@ -6001,7 +6053,7 @@ mod tests {
         for (case, date, fight, recording, played) in cases {
             let mut sessions = Sessions {
                 today: Some("2026-05-10".to_owned()),
-                notes: date.map(note).into_iter().collect(),
+                notes: crate::design::memo::Revised::new(date.map(note).into_iter().collect()),
                 run_open: fight,
                 ..Sessions::default()
             };
@@ -6061,7 +6113,7 @@ mod tests {
         };
         let mut sessions = Sessions {
             folder: Some(dir.path().to_path_buf()),
-            notes: vec![note.clone()],
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
             selected: Some(note.id),
             ..Sessions::default()
         };

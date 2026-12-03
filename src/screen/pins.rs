@@ -92,10 +92,6 @@ impl Pins {
     }
 
     /// The `pins` field as the file keeps it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the write path writes the pins (step 1b)")
-    )]
     pub fn to_value(&self) -> Value {
         serde_json::to_value(&self.0).expect("pins are plain data")
     }

@@ -3774,7 +3774,7 @@ mod tests {
         fs::write(&note.path, text).unwrap();
         let sessions = Sessions {
             selected: session,
-            notes: vec![note],
+            notes: crate::design::memo::Revised::new(vec![note]),
             ..Sessions::default()
         };
         let id = b.add(Kind::Encounter, session);
@@ -3892,7 +3892,7 @@ mod tests {
         let session = Some(note.id);
         let sessions = Sessions {
             selected: session,
-            notes: vec![note.clone()],
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
             draft: Some(Draft::open(&note.path, note.id).unwrap()),
             ..Sessions::default()
         };
@@ -3942,7 +3942,7 @@ mod tests {
         )
         .unwrap();
         let sessions = Sessions {
-            notes: vec![note],
+            notes: crate::design::memo::Revised::new(vec![note]),
             ..Sessions::default()
         };
         let written = sessions.written(&Book::default());
@@ -3991,7 +3991,7 @@ mod tests {
         fs::write(&note.path, &text).unwrap();
         let sessions = Sessions {
             selected: session,
-            notes: vec![note.clone()],
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
             draft: Some(Draft::open(&note.path, note.id).unwrap()),
             ..Sessions::default()
         };
@@ -4131,7 +4131,7 @@ mod tests {
             draft.save();
             let mut sessions = Sessions {
                 selected: Some(note.id),
-                notes: vec![note.clone()],
+                notes: crate::design::memo::Revised::new(vec![note.clone()]),
                 folder: Some(dir.path().to_owned()),
                 draft: Some(draft),
                 removed_fight: Some((Some(note.id), 0, "Bridge".into(), undo)),
@@ -4487,7 +4487,7 @@ mod tests {
         let mut sessions = Sessions {
             campaign: Some(campaign("Marches")),
             selected: Some(a),
-            notes: vec![a_note.clone(), b_note.clone()],
+            notes: crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]),
             draft: Some(Draft::open(&a_note.path, a_note.id).unwrap()),
             open_event: Some("an event of A".into()),
             last_check: Some(Instant::now()),
@@ -4760,7 +4760,10 @@ mod tests {
         sessions.draft.as_mut().unwrap().edited();
         let moved = dir.path().join("Moved road.md");
         fs::rename(&b_note.path, &moved).unwrap();
-        sessions.notes[1].path = moved.clone();
+        sessions.notes.revise(|notes| {
+            notes[1].path = moved.clone();
+            crate::design::memo::Changed::Yes
+        });
         let refused =
             sessions.plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names);
         assert!(
@@ -4776,7 +4779,10 @@ mod tests {
         );
         assert!(!b_note.path.exists());
         fs::rename(&moved, &b_note.path).unwrap();
-        sessions.notes[1].path = b_note.path.clone();
+        sessions.notes.revise(|notes| {
+            notes[1].path = b_note.path.clone();
+            crate::design::memo::Changed::Yes
+        });
         sessions.draft = None;
         sessions.select(Some(a));
         // Final review point 1: B open, its plan line's save fails (the Undo waits in the
@@ -4882,14 +4888,17 @@ mod tests {
             .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
             .unwrap();
         assert!(sessions.planned_live());
-        sessions.notes.retain(|note| note.id != b);
+        sessions.notes.revise(|notes| {
+            notes.retain(|note| note.id != b);
+            crate::design::memo::Changed::Yes
+        });
         sessions.notes_revision += 1;
         assert!(!sessions.planned_live());
         assert_eq!(sessions.try_plan_undo(), None);
         b_file(1);
         // Final review point 3: the campaign-change event itself ends the result: A, then B,
         // then A again, with no read of the result between.
-        sessions.notes = vec![a_note.clone(), b_note.clone()];
+        sessions.notes = crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]);
         sessions.notes_revision += 1;
         fs::write(&b_note.path, &text).unwrap();
         sessions
@@ -4899,7 +4908,7 @@ mod tests {
         let home = sessions.campaign.clone().unwrap();
         sessions.open_campaign(Some(&campaign("Other")));
         sessions.open_campaign(Some(&home));
-        sessions.notes = vec![a_note.clone(), b_note.clone()];
+        sessions.notes = crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]);
         sessions.notes_revision += 1;
         sessions.last_check = Some(Instant::now());
         assert!(!sessions.planned_live(), "the result ended at the change");
@@ -5059,7 +5068,10 @@ mod tests {
         sessions.draft.as_mut().unwrap().edited();
         let renamed = dir.path().join("Renamed road.md");
         fs::rename(&b_note.path, &renamed).unwrap();
-        sessions.notes[1].path = renamed.clone();
+        sessions.notes.revise(|notes| {
+            notes[1].path = renamed.clone();
+            crate::design::memo::Changed::Yes
+        });
         sessions.notes_revision += 1;
         assert_eq!(
             sessions.plan_line_refusal_for(Some(b)).as_deref(),
@@ -5072,7 +5084,10 @@ mod tests {
             "the dirty draft is not saved"
         );
         fs::rename(&renamed, &b_note.path).unwrap();
-        sessions.notes[1].path = b_note.path.clone();
+        sessions.notes.revise(|notes| {
+            notes[1].path = b_note.path.clone();
+            crate::design::memo::Changed::Yes
+        });
         sessions.notes_revision += 1;
         let _ = sessions
             .draft
@@ -5164,7 +5179,10 @@ mod tests {
         let twin = new_note(1, "Road");
         let twin_road = book.add(Kind::Travel, Some(twin.id));
         book.event_mut(&twin_road).unwrap().checks = book.event_mut(&road).unwrap().checks.clone();
-        sessions.notes.push(twin.clone());
+        sessions.notes.revise(|notes| {
+            notes.push(twin.clone());
+            crate::design::memo::Changed::Yes
+        });
         sessions.notes_revision += 1;
         sessions.select(Some(a));
         fs::write(&b_note.path, &text).unwrap();
@@ -5200,7 +5218,10 @@ mod tests {
         let third_road = book.add(Kind::Travel, Some(third.id));
         book.event_mut(&third_road).unwrap().checks = book.event_mut(&road).unwrap().checks.clone();
         book.event_mut(&third_road).unwrap().title = "Travel · 2".into();
-        sessions.notes.push(third.clone());
+        sessions.notes.revise(|notes| {
+            notes.push(third.clone());
+            crate::design::memo::Changed::Yes
+        });
         sessions.notes_revision += 1;
         sessions
             .plan_from_timeline(&book, &third_road, &chosen("Shrine of Cinders"), &names)
@@ -5477,7 +5498,7 @@ mod tests {
         let read = || fs::read_to_string(&note.path).unwrap();
         let mut page = Sessions {
             selected: Some(note.id),
-            notes: vec![note.clone()],
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
             folder: Some(sessions.clone()),
             draft: Some(Draft::open(&note.path, note.id).unwrap()),
             campaign: Some(crate::persistence::Campaign {

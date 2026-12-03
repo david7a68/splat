@@ -92,7 +92,7 @@ pub(super) fn keys(
     let panel_drawn = root.app.sessions.notes_open && root.app.page != crate::Page::Sessions;
     let on_nothing = window
         .focused(cx)
-        .is_none_or(|focused| page_keyboard(root).contains(&focused));
+        .is_none_or(|focused| root.page_focus.holds_no_control(&focused));
     if !panel_drawn || !on_nothing || root.modal_open(cx) {
         return;
     }
@@ -113,23 +113,6 @@ pub(super) fn keys(
     root.app.sessions.gv_stray_words(&words);
     cx.stop_propagation();
     cx.notify();
-}
-
-/// The focus handles that mean no control has the keyboard: the root's, and a page's own, which
-/// a page takes from the root so its keys reach it.
-fn page_keyboard(root: &SplatRoot) -> Vec<gpui::FocusHandle> {
-    let pages = &root.pages;
-    std::iter::once(Some(&root.focus))
-        .chain([
-            pages.timeline.focus.as_ref(),
-            pages.run.focus.as_ref(),
-            pages.encounters.focus.as_ref(),
-            pages.library.focus.as_ref(),
-            pages.campaigns.focus.as_ref(),
-        ])
-        .flatten()
-        .cloned()
-        .collect()
 }
 
 /// Where the note editor last drew the character at byte `at` of the whole note, in window

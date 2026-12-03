@@ -19,12 +19,13 @@
 //! - **Keys** while the tile has the keyboard: Ctrl+Tab and Ctrl+Shift+Tab show the next and
 //!   the previous tab, round; Alt+N opens the search; Ctrl+W closes the shown tab.
 use super::super::tile::{self, Body, Room, View};
+use crate::design::outcome::Verb;
 use crate::gui::pages::reader::entry::{EntryLink, EntryView, Source, index_links};
 use crate::gui::pages::settings::act;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
-use crate::screen::{GridId, Pin, PinRef, Pinned, Pins, TileId};
+use crate::screen::{Kind, Pin, PinRef, Pinned, Pins, TileKey, Told};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -41,8 +42,9 @@ const SEARCH_HINT: &str = "Search entries to pin…";
 /// The empty state.
 pub(crate) const NO_PINS: &str = "No entries pinned";
 
-/// The tile's own GUI state, kept in its `TileState` (`entries`): the tabs' sideways scroll, the
-/// tab that scroll last brought into view, and the `+` search while it is open.
+/// The tile's own window state, kept in its `TileState` (`tiles::Kept::entries`, by its
+/// `TileKey`): the tabs' sideways scroll, the tab that scroll last brought into view, and the `+`
+/// search while it is open.
 #[derive(Default)]
 pub(crate) struct State {
     tabs: ScrollHandle,
@@ -117,21 +119,18 @@ impl Search {
     }
 }
 
-/// Where a tile's shown tab is kept: its campaign, its grid and the tile.
+/// Where a tile's shown tab is kept: its campaign, and the tile by its key (its grid and id).
 #[derive(Clone)]
 struct Place {
     campaign: uuid::Uuid,
-    grid: GridId,
-    tile: TileId,
+    key: TileKey,
 }
 
 impl Place {
-    fn of(root: &SplatRoot, tile: &TileId) -> Option<Self> {
-        let shown = super::super::shown(root)?;
+    fn of(root: &SplatRoot, key: &TileKey) -> Option<Self> {
         Some(Self {
-            campaign: shown.campaign,
-            grid: shown.grid.id,
-            tile: tile.clone(),
+            campaign: root.app.campaigns.active_id()?,
+            key: key.clone(),
         })
     }
 
@@ -139,29 +138,31 @@ impl Place {
     fn kept(&self, root: &SplatRoot) -> Option<PinRef> {
         root.app
             .screen_kept
-            .tab(self.campaign, &self.grid, &self.tile)
+            .tab(self.campaign, self.key.grid(), self.key.tile())
             .cloned()
     }
 
     fn show(&self, root: &mut SplatRoot, pin: PinRef) {
         root.app
             .screen_kept
-            .show_tab(self.campaign, &self.grid, &self.tile, pin);
+            .show_tab(self.campaign, self.key.grid(), self.key.tile(), pin);
     }
 }
 
 /// The tile's pins now, from the file as Splat read it.
-fn pins_of(root: &SplatRoot, place: &Place) -> Option<Pins> {
+fn pins_of(root: &SplatRoot, key: &TileKey) -> Option<Pins> {
     let screen = root.app.screen.screen().ok()?;
-    let grid = screen.grids().iter().find(|grid| grid.id == place.grid)?;
-    match &grid.tile(&place.tile)?.kind {
-        crate::screen::Kind::Entries(pins) => Some(pins.clone()),
+    let grid = screen.grids().iter().find(|grid| grid.id == *key.grid())?;
+    match &grid.tile(key.tile())?.kind {
+        Kind::Entries(pins) => Some(pins.clone()),
         _ => None,
     }
 }
 
-fn id(room: &TileId, part: &str) -> ElementId {
-    ElementId::Name(format!("screen-{}-{part}", room.0).into())
+/// An element id of the tile's part `part`: its grid's and its own, as two grids may each have
+/// a tile of one id.
+fn id(key: &TileKey, part: &str) -> ElementId {
+    ElementId::Name(format!("screen-{}-{}-{part}", key.grid().0, key.tile().0).into())
 }
 
 /// The tile.
@@ -172,7 +173,7 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let Some(place) = Place::of(root, &room.id) else {
+    let Some(place) = Place::of(root, &room.key) else {
         return View::body(Body::Empty {
             words: NO_PINS.into(),
             action: None,
@@ -186,7 +187,7 @@ pub(super) fn view(
     let mut actions = Vec::new();
     if let Some((_, at)) = shown_entry {
         actions.push(
-            kit::IconButton::new(id(&room.id, "edit"), icons::EDIT, "Edit in Lookup")
+            kit::IconButton::new(id(&room.key, "edit"), icons::EDIT, "Edit in Lookup")
                 .on_click(cx.listener(move |root, _, _, cx| {
                     root.app.lookup.open_position(at);
                     cx.notify();
@@ -194,9 +195,9 @@ pub(super) fn view(
                 .into_any_element(),
         );
     }
-    let tile_id = room.id.clone();
+    let tile_id = room.key.clone();
     actions.push(
-        kit::IconButton::new(id(&room.id, "pin"), icons::ADD, "Pin an entry")
+        kit::IconButton::new(id(&room.key, "pin"), icons::ADD, "Pin an entry")
             .hint("Pin an entry (Alt+N)")
             .on_click(cx.listener(move |root, _, _, cx| {
                 open_search(root, &tile_id, cx);
@@ -204,15 +205,15 @@ pub(super) fn view(
             }))
             .into_any_element(),
     );
-    let searching = state(root, &room.id, cx).search.is_some();
+    let searching = state(root, &room.key, cx).search.is_some();
     if pins.is_empty() && !searching {
-        let tile_id = room.id.clone();
+        let tile_id = room.key.clone();
         return View {
             actions,
             body: Body::Empty {
                 words: NO_PINS.into(),
                 action: Some(
-                    kit::Button::secondary(id(&room.id, "pin-first"), "Pin an entry")
+                    kit::Button::secondary(id(&room.key, "pin-first"), "Pin an entry")
                         .on_click(cx.listener(move |root, _, _, cx| {
                             open_search(root, &tile_id, cx);
                             cx.notify();
@@ -224,14 +225,14 @@ pub(super) fn view(
         };
     }
     let top = if searching {
-        search_line(root, &room.id, cx)
+        search_line(root, &room.key, cx)
     } else {
         tabs_line(root, pins, shown, &place, room, cx)
     };
-    let scroll = root.pages.screen.tile(&room.id, cx).scroll.clone();
+    let scroll = root.pages.screen.tile(&room.key, cx).body.clone();
     let reader: AnyElement = match (shown.and_then(|at| pins.get(at)), index.as_ref()) {
         (Some(pin), Some(index)) => match pin.entry.find(index) {
-            Some(at) => reader(index, at, &room.id, &scroll, cx),
+            Some(at) => reader(index, at, &room.key, &scroll, cx),
             None => tile::missing(format!("No package gives “{}”.", pin.name)),
         },
         (Some(_), None) => {
@@ -240,7 +241,7 @@ pub(super) fn view(
         (None, _) => div().into_any_element(),
     };
     let results = (searching && index.is_some())
-        .then(|| results(root, index.as_deref().expect("checked"), &room.id, cx));
+        .then(|| results(root, index.as_deref().expect("checked"), &room.key, cx));
     let body = div()
         .flex()
         .flex_col()
@@ -264,12 +265,12 @@ pub(super) fn view(
 }
 
 /// The tile's own GUI state.
-fn state<'a>(root: &'a mut SplatRoot, tile: &TileId, cx: &mut gpui::App) -> &'a mut State {
-    &mut root.pages.screen.tile(tile, cx).entries
+fn state<'a>(root: &'a mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) -> &'a mut State {
+    &mut root.pages.screen.tile(tile, cx).kind.entries
 }
 
 /// `+` and Alt+N: the search field in the tabs' place, with the keyboard.
-fn open_search(root: &mut SplatRoot, tile: &TileId, cx: &mut gpui::App) {
+fn open_search(root: &mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) {
     let state = state(root, tile, cx);
     match &mut state.search {
         Some(search) => search.focus = true,
@@ -287,20 +288,20 @@ fn tabs_line(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let handle = state(root, &room.id, cx).tabs.clone();
+    let handle = state(root, &room.key, cx).tabs.clone();
     // The shown tab comes whole into view each time it changes, and when the strip's width
     // does (an arrow that comes or goes changes it).
     let strip = f32::from(handle.bounds().size.width) as i32;
     if let Some(at) = shown {
         let wanted = (pins.get(at).expect("shown").entry.clone(), strip);
-        let state = state(root, &room.id, cx);
+        let state = state(root, &room.key, cx);
         if state.revealed.as_ref() != Some(&wanted) {
             handle.scroll_to_item(at);
             state.revealed = Some(wanted);
         }
     }
     let mut tabs = div()
-        .id(id(&room.id, "tabs"))
+        .id(id(&room.key, "tabs"))
         .flex()
         .flex_row()
         .items_center()
@@ -323,7 +324,12 @@ fn tabs_line(
         ));
         let mut tab = div()
             .id(ElementId::Name(
-                format!("screen-{}-tab-{at}", room.id.0).into(),
+                format!(
+                    "screen-{}-{}-tab-{at}",
+                    room.key.grid().0,
+                    room.key.tile().0
+                )
+                .into(),
             ))
             .relative()
             .flex()
@@ -341,11 +347,11 @@ fn tabs_line(
             .with_tooltip(name.clone());
         if chosen {
             let entry = pin.entry.clone();
-            let tile_id = room.id.clone();
+            let tile_id = room.key.clone();
             tab = tab
                 .child(
                     kit::IconButton::new(
-                        id(&room.id, &format!("close-{at}")),
+                        id(&room.key, &format!("close-{at}")),
                         icons::CLOSE,
                         format!("Close {name}"),
                     )
@@ -417,7 +423,7 @@ fn tabs_line(
         .when(edges.0, |line| {
             line.child(
                 kit::IconButton::new(
-                    id(&room.id, "tabs-left"),
+                    id(&room.key, "tabs-left"),
                     icons::PREVIOUS,
                     "More tabs before",
                 )
@@ -433,12 +439,12 @@ fn tabs_line(
                 .h_full()
                 .items_center()
                 .child(tabs),
-            format!("tabs {}", room.id.0),
+            format!("tabs {}", room.key.tile().0),
         ))
         // The right arrow's room is kept while it is hidden, so showing it never makes the tabs
         // fit again (which would hide it, and so on).
         .child(if edges.1 {
-            kit::IconButton::new(id(&room.id, "tabs-right"), icons::NEXT, "More tabs after")
+            kit::IconButton::new(id(&room.key, "tabs-right"), icons::NEXT, "More tabs after")
                 .on_click(step(-width))
                 .into_any_element()
         } else {
@@ -459,7 +465,7 @@ fn more_tabs(offset: Pixels, most: Pixels) -> (bool, bool) {
 }
 
 /// The `+` search's field, in the tabs' place.
-fn search_line(root: &mut SplatRoot, tile: &TileId, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>) -> AnyElement {
     let search = state(root, tile, cx).search.as_mut().expect("open");
     let focus = std::mem::take(&mut search.focus);
     let words = search.words.clone();
@@ -519,7 +525,7 @@ fn search_line(root: &mut SplatRoot, tile: &TileId, cx: &mut Context<SplatRoot>)
 fn results(
     root: &mut SplatRoot,
     index: &ContentIndex,
-    tile: &TileId,
+    tile: &TileKey,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -552,7 +558,9 @@ fn results(
         let tile = tile.clone();
         list = list.child(
             kit::list::Row::new(
-                ElementId::Name(format!("screen-{}-result-{row}", tile.0).into()),
+                ElementId::Name(
+                    format!("screen-{}-{}-result-{row}", tile.grid().0, tile.tile().0).into(),
+                ),
                 format!("{name} · {detail}"),
             )
             .height(Density::Scan.row())
@@ -583,7 +591,7 @@ fn results(
 
 /// Enter in the search, or a press on a result: pin the chosen result as the last tab and show
 /// it, or show it when it is pinned already. The field closes.
-fn pin_chosen(root: &mut SplatRoot, tile: &TileId, cx: &mut gpui::App) {
+fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) {
     let Some(index) = root.app.lookup.index() else {
         return;
     };
@@ -598,48 +606,61 @@ fn pin_chosen(root: &mut SplatRoot, tile: &TileId, cx: &mut gpui::App) {
 }
 
 /// Pin the entry at `at` in `index` as the last tab of `tile` and show it; an entry pinned
-/// already is shown, not pinned twice.
-fn pin(root: &mut SplatRoot, tile: &TileId, index: &ContentIndex, at: usize, cx: &mut gpui::App) {
+/// already is shown, not pinned twice. The pin is written at once (`DmScreen::edit_tile`), with
+/// `Pinned “Goblin”.` and its Undo in the tile's footer.
+fn pin(root: &mut SplatRoot, tile: &TileKey, index: &ContentIndex, at: usize, cx: &mut gpui::App) {
     let Some(place) = Place::of(root, tile) else {
-        return;
-    };
-    let Some(mut pins) = pins_of(root, &place) else {
         return;
     };
     let pin = Pin::of(&index.items[index.entry_of(at)].entry);
     let entry = pin.entry.clone();
-    match pins.pin(pin) {
-        Pinned::Already(_) => place.show(root, entry),
-        Pinned::Added(_) => {
-            if write(root, &place, pins, cx) {
-                place.show(root, entry);
+    let mut already = false;
+    let written = root
+        .app
+        .screen
+        .edit_tile(tile.grid(), tile.tile(), |kind| {
+            let Kind::Entries(pins) = kind else {
+                return None;
+            };
+            let told = Told::of(Verb::Pin, &pin.name);
+            match pins.pin(pin) {
+                Pinned::Added(_) => Some(told),
+                Pinned::Already(_) => {
+                    already = true;
+                    None
+                }
             }
-        }
+        })
+        .is_ok();
+    if written || already {
+        place.show(root, entry);
     }
+    let _ = cx;
 }
 
-/// Close the tab for `entry`; the tab that takes its place is shown.
-fn close(root: &mut SplatRoot, tile: &TileId, entry: &PinRef, cx: &mut gpui::App) {
+/// Close the tab for `entry`, written at once with `Closed “Goblin”.` and its Undo in the
+/// tile's footer; the tab that takes its place is shown.
+fn close(root: &mut SplatRoot, tile: &TileKey, entry: &PinRef, cx: &mut gpui::App) {
     let Some(place) = Place::of(root, tile) else {
         return;
     };
-    let Some(mut pins) = pins_of(root, &place) else {
-        return;
-    };
-    let Some((at, _)) = pins.close(entry) else {
-        return;
-    };
-    let next = pins.after_close(at).map(|pin| pin.entry.clone());
-    if write(root, &place, pins, cx)
-        && let Some(next) = next
-    {
+    let mut next = None;
+    let written = root
+        .app
+        .screen
+        .edit_tile(tile.grid(), tile.tile(), |kind| {
+            let Kind::Entries(pins) = kind else {
+                return None;
+            };
+            let (at, closed) = pins.close(entry)?;
+            next = pins.after_close(at).map(|pin| pin.entry.clone());
+            Some(Told::of(Verb::Close, &closed.name))
+        })
+        .is_ok();
+    if written && let Some(next) = next {
         place.show(root, next);
     }
-}
-
-/// Write the tile's new pins through the DM screen's one write path. True when it wrote.
-fn write(_root: &mut SplatRoot, _place: &Place, _pins: Pins, _cx: &mut gpui::App) -> bool {
-    false
+    let _ = cx;
 }
 
 /// The shown entry, read only: the Reader with its live parts. A plain press on a link opens it
@@ -647,7 +668,7 @@ fn write(_root: &mut SplatRoot, _place: &Place, _pins: Pins, _cx: &mut gpui::App
 fn reader(
     index: &Arc<ContentIndex>,
     at: usize,
-    tile: &TileId,
+    tile: &TileKey,
     scroll: &ScrollHandle,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -685,7 +706,7 @@ fn reader(
     // A plain note reads as World and Lookup read it: its sections with their roll tables. An
     // entry with a kind reads as the Reader shows every entry.
     let view = if item.is_note() {
-        let name = format!("screen-{}-text", tile.0);
+        let name = format!("screen-{}-{}-text", tile.grid().0, tile.tile().0);
         div()
             .flex()
             .flex_col()
@@ -702,7 +723,9 @@ fn reader(
             .into_any_element()
     } else {
         EntryView::new(
-            ElementId::Name(format!("screen-{}-entry-{}", tile.0, id).into()),
+            ElementId::Name(
+                format!("screen-{}-{}-entry-{}", tile.grid().0, tile.tile().0, id).into(),
+            ),
             item.entry.name.clone(),
             Some(&item.entry),
             item.entry.body.clone(),
@@ -719,7 +742,7 @@ fn reader(
         .into_any_element()
     };
     kit::scroll::scroll_column_with(
-        ElementId::Name(format!("screen-{}-reader", tile.0).into()),
+        ElementId::Name(format!("screen-{}-{}-reader", tile.grid().0, tile.tile().0).into()),
         scroll,
         div().pr(S).child(view),
     )
@@ -730,14 +753,14 @@ fn reader(
 /// previous tab, round; Alt+N opens the search; Ctrl+W closes the shown tab.
 pub(super) fn key(
     root: &mut SplatRoot,
-    tile: &TileId,
+    tile: &TileKey,
     key: &str,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let Some(place) = Place::of(root, tile) else {
         return false;
     };
-    let Some(pins) = pins_of(root, &place) else {
+    let Some(pins) = pins_of(root, tile) else {
         return false;
     };
     let shown = pins.shown(place.kept(root).as_ref());

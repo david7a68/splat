@@ -1,18 +1,119 @@
 //! The party tile: one item for each player, with the party bar's parts (`party::bar::parts`)
 //! and its order of what gives way (`party_bar::steps`). In a tile at least as wide as it is
-//! tall each item is a row of one `Scan` height on one line; in a taller tile an item wraps:
-//! portrait and name, then HP, then the stats, with `M` between items. Up and Down move between
-//! players; Enter or a press opens the sheet on Party. The source status stands at the title
-//! line's end, in its short form when the full one does not fit.
-use super::super::tile::{Body, Room, View};
+//! tall the items are rows of one `Scan` height, and the rows are a table: each part starts at
+//! one x in every row (the name, the HP readout, a slot for temporary HP and the HP state, then
+//! `AC`, `Per`, `Ins`, `DC`), each column as wide as its widest value in the party. In a taller
+//! tile an item wraps: portrait and name, then HP, then the stats. The rows are the contract's
+//! (`tile::rows`): Up and Down move the keyboard between players, and Enter or a press opens
+//! the sheet on Party. The source status stands at the title line's end, in its short form when
+//! the full one does not fit.
+//!
+//! **Cost.** The glances, their measures and the fit are worked out once for each change of
+//! what they read (`Kept`): the party's members and sheets and tonight's fights (by revision),
+//! and the run's players, the connection, the minute and the room (`Inputs`, compared as a
+//! value: the run's players are the creatures of one fight). A frame with no change measures
+//! nothing, and only the rows in view are built.
+use super::super::tile::{self, Body, Room, RowAt, View};
+use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::pages::party::bar;
-use crate::gui::theme::{Density, M, S, Type, XS};
+use crate::gui::theme::{Density, S, Type, XS};
 use crate::gui::{SplatRoot, kit, theme};
-use crate::screen::Tile;
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
-use splat_party::party_bar::{self, Measured, Step};
+use splat_party::party_bar::{self, Glance, Measured, Names, Step};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+const PORTRAIT: f32 = 24.0;
+
+/// What the party tile keeps from frame to frame.
+#[derive(Default)]
+pub(crate) struct Kept {
+    inputs: Option<Revised<Inputs>>,
+    projection: Memo<(Revision, Revision, Revision), Arc<Projection>>,
+}
+
+/// What the glances and their fit read besides the party's own revisions.
+#[derive(Clone, PartialEq, Eq)]
+struct Inputs {
+    /// The open fight's players as they are now.
+    run: BTreeMap<uuid::Uuid, splat_campaign::encounter_run::FightRow>,
+    connected: bool,
+    /// The minute, for how old the sheets are.
+    minute: u64,
+    /// The room for the items, in whole pixels, and whether they are rows or wrap.
+    room: u32,
+    wide: bool,
+}
+
+/// The tile's items, measured and fitted.
+struct Projection {
+    glances: Vec<Glance>,
+    source: party_bar::Source,
+    step: Step,
+    /// The table's columns, for rows.
+    columns: Columns,
+}
+
+/// The widths of the table's columns at one step: each as wide as its widest value.
+#[derive(Clone, Default)]
+struct Columns {
+    name: f32,
+    hp: f32,
+    /// Temporary HP, then the HP state (each with its leading space).
+    state: f32,
+    stats: Vec<f32>,
+}
+
+impl Columns {
+    /// The columns of `items` at `step`.
+    fn of(items: &[Measured], step: Step) -> Self {
+        let max = |width: &dyn Fn(&Measured) -> f32| items.iter().map(width).fold(0.0, f32::max);
+        let shown = items
+            .iter()
+            .map(|item| item.stats.len())
+            .max()
+            .unwrap_or(0)
+            .min(step.shown);
+        Self {
+            name: max(&|item| {
+                match step.names {
+                    Names::First => item.first,
+                    Names::Initial => item.initial,
+                }
+                .unwrap_or(0.0)
+            }),
+            hp: max(&|item| item.hp),
+            state: max(&|item| {
+                item.temp.map_or(0.0, |w| XS_F + w)
+                    + if step.state_word {
+                        item.full_word
+                    } else {
+                        item.icon_word
+                    }
+                    .map_or(0.0, |w| S_F + w)
+            }),
+            stats: (0..shown)
+                .map(|at| max(&|item| item.stats.get(at).copied().unwrap_or(0.0)))
+                .collect(),
+        }
+    }
+
+    /// The width of a row of these columns, with its sides.
+    fn width(&self, step: Step) -> f32 {
+        XS_F + if step.portrait { PORTRAIT + XS_F } else { 0.0 }
+            + self.name
+            + S_F
+            + self.hp
+            + self.state
+            + self.stats.iter().map(|w| S_F + w).sum::<f32>()
+            + XS_F
+    }
+}
+
+const XS_F: f32 = crate::design::XS;
+const S_F: f32 = crate::design::S;
 
 /// The tile.
 pub(super) fn view(
@@ -21,16 +122,9 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let app = &root.app;
-    let run = app
-        .encounters
-        .run()
-        .map(crate::encounter_run::Run::party_now)
-        .unwrap_or_default();
-    let glances = app.party.glances(&run);
-    let source = app.party.glance_source(!run.is_empty());
-    let actions = source_status(&source, room.actions, window);
-    if glances.is_empty() {
+    let projection = project(root, room, window, cx);
+    let actions = source_status(&projection.source, room.actions, window);
+    if projection.glances.is_empty() {
         let open = kit::Link::new(id(room, "open-party"), "Open Party")
             .on_click(cx.listener(|root, _, _, cx| root.show_page(crate::Page::Party, cx)));
         return View {
@@ -42,81 +136,185 @@ pub(super) fn view(
             footer: Vec::new(),
         };
     }
-    let selected = {
-        let state = root.pages.screen.tile(&room.id, cx);
-        state.selected = state.selected.min(glances.len() - 1);
-        state.selected
-    };
-    let measured: Vec<Measured> = glances.iter().map(|g| bar::measure(window, g)).collect();
-    // A row's sides (`kit::Row`'s `S`) hold the measure's own `XS` at each end.
-    let room_width = f32::from(room.content_width() - S * 2.0 + XS * 2.0);
     let wide = room.width >= room.height;
-    let step = if wide {
-        fit(&measured, |item, step| item.width(step) <= room_width)
-    } else {
-        fit(&measured, |item, step| {
-            wrapped_width(item, step) <= room_width
-        })
-    };
-    let mut items = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .when(!wide, |items| items.gap(M));
-    for (at, glance) in glances.iter().enumerate() {
-        let parts = bar::parts(glance, step, &source.word, window);
-        let label = parts.label.clone();
-        let hover = parts.hover.clone();
-        let content: AnyElement = if wide {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .overflow_hidden()
-                .children(bar::line(parts))
-                .into_any_element()
-        } else {
-            wrapped(parts)
-        };
-        let member = glance.id.clone();
-        let mut row = kit::list::Row::new(
-            ElementId::Name(format!("screen-party-{}-{at}", room.id.0).into()),
-            label,
-        )
-        .selected(room.focused && at == selected)
-        .on_click(cx.listener(move |root, _, _, cx| open_sheet(root, member.clone(), cx)))
-        .child(content);
-        row = if wide {
-            row.height(Density::Scan.row())
-        } else {
-            row.height(Density::Scan.row()).grows()
-        };
-        items = items.child(
-            div()
-                .id(ElementId::Name(
-                    format!("screen-party-hover-{}-{at}", room.id.0).into(),
-                ))
-                .child(row)
-                .tooltip(kit::tooltip::tip(hover.into())),
-        );
-    }
+    let count = projection.glances.len();
+    let name = room.key.tile().0.clone();
+    let body = tile::rows(
+        root,
+        &room.key,
+        count,
+        move |root, row, window, cx| item(root, &projection, &name, wide, row, window, cx),
+        cx,
+    );
     View {
         actions,
-        body: Body::Content(items.into_any_element()),
+        body,
         footer: Vec::new(),
     }
 }
 
-/// The first step, from the fullest down, at which every item `fits`; else the last.
-fn fit(items: &[Measured], fits: impl Fn(&Measured, Step) -> bool) -> Step {
-    let most = items.iter().map(|item| item.stats.len()).max().unwrap_or(0);
-    let steps = party_bar::steps(most);
-    steps
-        .iter()
-        .copied()
-        .find(|step| items.iter().all(|item| fits(item, *step)))
-        .or_else(|| steps.last().copied())
-        .expect("at least one step")
+/// The tile's items, from the kept projection while nothing it reads changed.
+fn project(
+    root: &mut SplatRoot,
+    room: &Room,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Arc<Projection> {
+    let SplatRoot { app, pages, .. } = root;
+    let wide = room.width >= room.height;
+    let inputs = Inputs {
+        run: app
+            .encounters
+            .run()
+            .map(crate::encounter_run::Run::party_now)
+            .unwrap_or_default(),
+        connected: app.party.connected(),
+        minute: crate::hermetic::now() / 60,
+        room: f32::from(room.content_width()) as u32,
+        wide,
+    };
+    let kept = &mut pages.screen.tile(&room.key, cx).kind.party;
+    match &mut kept.inputs {
+        Some(kept) => kept.set(inputs),
+        None => kept.inputs = Some(Revised::new(inputs)),
+    }
+    let revised = kept.inputs.as_ref().expect("set above");
+    let (sheets, tonight) = app.party.glance_revisions();
+    let key = (sheets, tonight, revised.revision());
+    let inputs: &Inputs = revised;
+    let party = &app.party;
+    kept.projection
+        .get_or(key, || {
+            #[cfg(test)]
+            PARTY_WORK.with(|work| work.set(work.get() + 1));
+            let glances = party.glances(&inputs.run);
+            let source = party.glance_source(!inputs.run.is_empty());
+            let measured: Vec<Measured> = glances.iter().map(|g| bar::measure(window, g)).collect();
+            // A row's sides (`kit::Row`'s `S`) hold the measure's own `XS` at each end.
+            let room = inputs.room as f32 - S_F * 2.0 + XS_F * 2.0;
+            let most = measured
+                .iter()
+                .map(|item| item.stats.len())
+                .max()
+                .unwrap_or(0);
+            let steps = party_bar::steps(most);
+            let fits = |step: Step| {
+                if inputs.wide {
+                    Columns::of(&measured, step).width(step) <= room
+                } else {
+                    measured
+                        .iter()
+                        .all(|item| wrapped_width(item, step) <= room)
+                }
+            };
+            let step = steps
+                .iter()
+                .copied()
+                .find(|step| fits(*step))
+                .or_else(|| steps.last().copied())
+                .expect("at least one step");
+            Arc::new(Projection {
+                columns: Columns::of(&measured, step),
+                glances,
+                source,
+                step,
+            })
+        })
+        .clone()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread worked out a party tile's items: a frame with no change works
+    /// them out none.
+    pub(crate) static PARTY_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One player's row: the contract's row, with the bar's parts in the table's columns (or
+/// wrapped). A press, or Enter while it has the keyboard, opens the sheet.
+fn item(
+    _root: &mut SplatRoot,
+    projection: &Projection,
+    tile: &str,
+    wide: bool,
+    row: RowAt,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let Some(glance) = projection.glances.get(row.at) else {
+        return div().into_any_element();
+    };
+    let parts = bar::parts(glance, projection.step, &projection.source.word, window);
+    let (label, hover) = (parts.label.clone(), parts.hover.clone());
+    let content = if wide {
+        table_row(
+            parts,
+            &projection.columns,
+            projection.step,
+            &format!("{tile} row {}", row.at),
+        )
+    } else {
+        wrapped(parts)
+    };
+    let member = glance.id.clone();
+    let height = if wide {
+        Density::Scan.row()
+    } else {
+        Density::Scan.row() * 3.0
+    };
+    kit::Row::new(
+        ElementId::Name(format!("screen-party-{tile}-{}", row.at).into()),
+        label,
+    )
+    .focus_handle(&row.focus)
+    .selected(row.chosen)
+    .height(height)
+    .on_click(cx.listener(move |root, _, _, cx| {
+        root.app.party.choose(member.clone());
+        root.show_page(crate::Page::Party, cx);
+    }))
+    .child(
+        div()
+            .id(ElementId::Name(
+                format!("screen-party-hover-{tile}-{}", row.at).into(),
+            ))
+            .size_full()
+            .flex()
+            .items_center()
+            .child(content)
+            .tooltip(kit::tooltip::tip(hover.into())),
+    )
+    .into_any_element()
+}
+
+/// The parts in the table's columns: each starts at one x in every row, and a part a row does
+/// not have leaves its place empty. `name` names the stat cells for the harness.
+fn table_row(parts: bar::Parts, columns: &Columns, step: Step, name: &str) -> AnyElement {
+    let cell = |width: f32| div().flex_none().w(px(width)).overflow_hidden();
+    let mut line = div().flex().flex_row().items_center().overflow_hidden();
+    if step.portrait {
+        line = line.child(cell(PORTRAIT + XS_F).children(parts.portrait));
+    }
+    line = line
+        .child(cell(columns.name).children(parts.name))
+        .child(cell(S_F))
+        .child(cell(columns.hp).child(parts.hp));
+    let mut state = div().flex().flex_row().items_center();
+    if let Some(temp) = parts.temp {
+        state = state.child(div().ml(XS).child(temp));
+    }
+    if let Some(word) = parts.state {
+        state = state.child(div().ml(S).flex_none().child(word));
+    }
+    line = line.child(cell(columns.state).child(state));
+    let mut stats = parts.stats.into_iter();
+    for (at, width) in columns.stats.iter().enumerate() {
+        line = line.child(cell(S_F)).child(kit::target(
+            cell(*width).children(stats.next()),
+            format!("{name} stat {at}"),
+        ));
+    }
+    line.into_any_element()
 }
 
 /// A wrapped item's widest line: portrait and name; HP, temporary HP and its state; its stats.
@@ -159,7 +357,7 @@ fn wrapped_width(item: &Measured, step: Step) -> f32 {
 
 /// An item in three lines.
 fn wrapped(parts: bar::Parts) -> AnyElement {
-    let line = || div().flex().flex_row().items_center().flex_wrap();
+    let line = || div().flex().flex_row().items_center();
     let mut first = line();
     if let Some(portrait) = parts.portrait {
         first = first.child(div().mr(XS).child(portrait));
@@ -212,40 +410,16 @@ fn source_status(source: &party_bar::Source, room: Pixels, window: &mut Window) 
     vec![kit::target(status, words).into_any_element()]
 }
 
-/// The player's sheet, on Party.
-fn open_sheet(root: &mut SplatRoot, member: String, cx: &mut Context<SplatRoot>) {
-    root.app.party.choose(member);
-    root.show_page(crate::Page::Party, cx);
-}
-
-/// Up and Down move between players; Enter on the tile opens the chosen player's sheet.
-pub(super) fn key(
-    root: &mut SplatRoot,
-    tile: &Tile,
-    key: &str,
-    own: bool,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    let count = root.app.party.reader.members.len();
-    if count == 0 {
-        return false;
-    }
-    let state = root.pages.screen.tile(&tile.id, cx);
-    match key {
-        "up" => state.selected = state.selected.saturating_sub(1),
-        "down" => state.selected = (state.selected + 1).min(count - 1),
-        "enter" if own => {
-            let at = state.selected.min(count - 1);
-            let member = root.app.party.reader.members[at].id.clone();
-            open_sheet(root, member, cx);
-        }
-        _ => return false,
-    }
-    true
-}
-
 fn id(room: &Room, part: &str) -> ElementId {
-    ElementId::Name(format!("screen-{}-{}", room.id.0, part).into())
+    ElementId::Name(
+        format!(
+            "screen-{}-{}-{}",
+            room.key.grid().0,
+            room.key.tile().0,
+            part
+        )
+        .into(),
+    )
 }
 
 use gpui::prelude::*;

@@ -3,8 +3,8 @@
 //! the page is shown, so a change from outside (a sync, an editor) is read when it lands. Only
 //! the file of that exact name is read; a sync conflict's copy under another name is not.
 //!
-//! The write comes in the next step (1b) as one method here, beside the bytes it must find on
-//! disk (`DmScreen::bytes`): Splat replaces the file only while it holds them.
+//! The one write is `DmScreen::put` (`screen::write`): it replaces the file only while it holds
+//! the bytes Splat read (`DmScreen::bytes`).
 use super::{Grid, file};
 use crate::state_context::StateContext;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,36 @@ pub const FILE: &str = "DM screen.json";
 
 /// How often a shown DM screen looks at its file for a change from outside.
 const CHECK_EVERY: Duration = Duration::from_secs(1);
+
+/// The follow of one file: its timer, the read's due time and the request for the frame that
+/// reads, in one object, so no caller can ask for a read and forget the frame that makes it.
+/// (Trackers and the Timeline keep their own one-second reads; moving them onto this is a
+/// follow-up.)
+#[derive(Default)]
+pub struct Follow {
+    checked: Option<Instant>,
+}
+
+impl Follow {
+    /// Whether to read the file now: `look` (the window came back from another program), or a
+    /// second passed while it is `shown`. While shown, it asks for the frame that reads next,
+    /// so a change lands while nothing else moves.
+    pub fn due(&mut self, shown: bool, look: bool, ctx: &StateContext) -> bool {
+        let due = look || (shown && self.checked.is_none_or(|at| at.elapsed() >= CHECK_EVERY));
+        if due {
+            self.checked = Some(Instant::now());
+        }
+        if shown {
+            ctx.request_repaint_after(CHECK_EVERY);
+        }
+        due
+    }
+
+    /// The file was read now, by another way (a campaign opened, a write's check).
+    fn read_now(&mut self) {
+        self.checked = Some(Instant::now());
+    }
+}
 
 /// The grids of one DM screen: one or more.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +61,11 @@ impl Screen {
     /// Its grids, in their order (the band's dots, Ctrl+1 to Ctrl+9).
     pub fn grids(&self) -> &[Grid] {
         &self.grids
+    }
+
+    /// Its grids, to change before a write (`screen::write`); never left empty.
+    pub(super) fn grids_mut(&mut self) -> &mut Vec<Grid> {
+        &mut self.grids
     }
 }
 
@@ -135,11 +170,18 @@ pub struct DmScreen {
     root: Option<PathBuf>,
     /// What the file gave: the DM screen, or why it cannot be read. The built-in DM screen
     /// while there is no file.
-    read: Result<Screen, Unreadable>,
+    pub(super) read: Result<Screen, Unreadable>,
     /// The bytes Splat read: `None` while it has not read the file, `Some(None)` when there was
     /// no file.
-    bytes: Option<Option<Vec<u8>>>,
-    checked: Option<Instant>,
+    pub(super) bytes: Option<Option<Vec<u8>>>,
+    follow: Follow,
+    /// Advances each time what was read changes, so the window's state kept for its tiles is
+    /// matched to it again (`DmScreen::holds`).
+    revision: crate::design::memo::Revised<u64>,
+    /// The Undo of the last write, by the file it wrote. A campaign switch keeps it, hidden.
+    pub(super) undos: crate::design::Results<super::write::ScreenFile, super::write::ScreenUndo>,
+    /// A write that did not land, until the next one lands.
+    pub(super) notice: Option<super::write::Notice>,
 }
 
 impl Default for DmScreen {
@@ -148,7 +190,10 @@ impl Default for DmScreen {
             root: None,
             read: Ok(file::built_in()),
             bytes: None,
-            checked: None,
+            follow: Follow::default(),
+            revision: crate::design::memo::Revised::new(0),
+            undos: crate::design::Results::new(),
+            notice: None,
         }
     }
 }
@@ -162,6 +207,7 @@ impl DmScreen {
         if root != self.root.as_deref() {
             *self = Self {
                 root: root.map(Path::to_path_buf),
+                undos: std::mem::take(&mut self.undos),
                 ..Self::default()
             };
             self.read_file();
@@ -170,18 +216,14 @@ impl DmScreen {
         if root.is_none() {
             return;
         }
-        let due = self.checked.is_none_or(|at| at.elapsed() >= CHECK_EVERY);
-        if look || (shown && due) {
+        if self.follow.due(shown, look, ctx) {
             self.read_file();
-        }
-        if shown {
-            ctx.request_repaint_after(CHECK_EVERY);
         }
     }
 
     /// Read the file now, and take what it holds when its bytes changed.
-    fn read_file(&mut self) {
-        self.checked = Some(Instant::now());
+    pub(super) fn read_file(&mut self) {
+        self.follow.read_now();
         let Some(path) = self.path() else { return };
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => Some(bytes),
@@ -190,6 +232,7 @@ impl DmScreen {
                 if self.read.as_ref().err() != Some(&Unreadable::io(&error)) {
                     self.read = Err(Unreadable::io(&error));
                     self.bytes = None;
+                    self.changed();
                 }
                 return;
             }
@@ -197,11 +240,33 @@ impl DmScreen {
         if self.bytes.as_ref() == Some(&bytes) {
             return;
         }
+        // A change from outside ends the Undo of an act whose bytes the file no longer holds.
+        self.undos
+            .source_changed(|undo| undo.holds(&path, bytes.as_deref()));
+        self.take(bytes);
+    }
+
+    /// Take `bytes` as what the file holds: the DM screen they give, or why they cannot be read.
+    pub(super) fn take(&mut self, bytes: Option<Vec<u8>>) {
         self.read = match &bytes {
             None => Ok(file::built_in()),
             Some(bytes) => file::read(bytes),
         };
         self.bytes = Some(bytes);
+        self.changed();
+    }
+
+    /// What was read changed.
+    fn changed(&mut self) {
+        self.revision.revise(|reads| {
+            *reads += 1;
+            crate::design::memo::Changed::Yes
+        });
+    }
+
+    /// The revision of what was read.
+    pub fn revision(&self) -> crate::design::memo::Revision {
+        self.revision.revision()
     }
 
     /// The DM screen, or why its file cannot be read.

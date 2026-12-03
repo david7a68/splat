@@ -10,16 +10,18 @@
 //! - `keys`: F6, Shift+F6, Alt+1 to Alt+9, Ctrl+PageUp and Ctrl+PageDown, Ctrl+1 to Ctrl+9.
 use crate::gui::theme::{self, L, S, Type, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, Grid, GridId, TileId};
+use crate::screen::{self, ShownGrid, TileKey, View};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    ScrollHandle, Styled, Window, div, px,
+    ScrollHandle, Styled, UniformListScrollHandle, Window, div, px,
 };
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 mod band;
 mod keys;
 pub(crate) use keys::key_down;
+mod settings;
 mod tile;
 mod tiles;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
@@ -27,115 +29,130 @@ pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 #[cfg(test)]
 mod tests;
 
-/// A tile's own GPUI state, kept by its id while the page lives: its keyboard focus, its body's
-/// scroll place and the row it has chosen. A change of grid keeps them.
+/// A tile's own window state: its keyboard focus, its body's scroll place, its rows' scroll and
+/// their keyboard focus (the chosen row is the row with the keyboard; `tile::rows`), and what its
+/// kind keeps from frame to frame. A change of grid keeps it.
 pub(crate) struct TileState {
     pub(crate) focus: FocusHandle,
-    pub(crate) scroll: ScrollHandle,
-    /// The row the arrows chose (the party tile's player).
-    pub(crate) selected: usize,
-    /// An entry tile's tabs' scroll and its `+` search.
-    pub(crate) entries: tiles::entries::State,
+    pub(crate) body: ScrollHandle,
+    pub(crate) rows: UniformListScrollHandle,
+    pub(crate) row_focus: Vec<FocusHandle>,
+    pub(crate) kind: tiles::Kept,
 }
 
-/// This area's GPUI-only state, kept in `root.pages.screen`.
+/// The window's state of one campaign's DM screen as it was read: each tile's state, by its
+/// key. A campaign switch makes another (the old one is dropped with its tiles), and a new read
+/// retires the state of each tile it no longer holds.
+pub(crate) struct Loaded {
+    file: PathBuf,
+    /// The revision of the read it was matched to.
+    seen: Option<crate::design::memo::Revision>,
+    tiles: HashMap<TileKey, TileState>,
+}
+
+/// This area's GPUI-only state, kept in `root.pages.screen`. The page has no keyboard of its
+/// own: the root takes its keys wherever the keyboard is (`keys::key_down`).
 #[derive(Default)]
 pub struct State {
-    /// The page's keyboard focus: its keys reach it while no tile has the keyboard.
-    pub(crate) focus: Option<FocusHandle>,
-    /// Each tile's state, by its id.
-    pub(crate) tiles: HashMap<TileId, TileState>,
+    pub(crate) loaded: Option<Loaded>,
     /// The grid's scroll.
     pub(crate) grid_scroll: ScrollHandle,
     /// Each grid dot's keyboard focus, in the grids' order.
     pub(crate) dots: Vec<FocusHandle>,
     /// The dot under the pointer: its grid's preview shows.
     pub(crate) hovered_dot: Option<usize>,
+    /// A tile's settings dialog, while it is open.
+    pub(crate) settings: Option<settings::Open>,
 }
 
 impl State {
-    /// The state of tile `id`, made the first time the tile shows.
-    pub(crate) fn tile(&mut self, id: &TileId, cx: &mut gpui::App) -> &mut TileState {
-        self.tiles.entry(id.clone()).or_insert_with(|| TileState {
-            focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            selected: 0,
-            entries: Default::default(),
-        })
+    /// Match the window's state to the DM screen as read: another campaign starts afresh; a new
+    /// read retires each tile it no longer holds, and the others keep theirs. Constant time
+    /// while nothing was read again.
+    pub(crate) fn follow(&mut self, screen: &screen::DmScreen) {
+        let Some(file) = screen.path() else {
+            self.loaded = None;
+            return;
+        };
+        let revision = screen.revision();
+        match &mut self.loaded {
+            Some(loaded) if loaded.file == file => {
+                if loaded.seen != Some(revision) {
+                    loaded.seen = Some(revision);
+                    loaded.tiles.retain(|key, _| screen.holds(key));
+                }
+            }
+            _ => {
+                self.loaded = Some(Loaded {
+                    file,
+                    seen: Some(revision),
+                    tiles: HashMap::new(),
+                });
+            }
+        }
+    }
+
+    /// The state of the tile `key` names, made the first time it shows.
+    pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
+        if self
+            .loaded
+            .as_ref()
+            .is_none_or(|loaded| loaded.file != key.file())
+        {
+            self.loaded = Some(Loaded {
+                file: key.file().to_path_buf(),
+                seen: None,
+                tiles: HashMap::new(),
+            });
+        }
+        let loaded = self.loaded.as_mut().expect("made above");
+        loaded
+            .tiles
+            .entry(key.clone())
+            .or_insert_with(|| TileState {
+                focus: cx.focus_handle(),
+                body: ScrollHandle::new(),
+                rows: UniformListScrollHandle::new(),
+                row_focus: Vec::new(),
+                kind: tiles::Kept::default(),
+            })
+    }
+
+    /// The state of the tile `key` names, when it has shown.
+    pub(crate) fn tile_if(&self, key: &TileKey) -> Option<&TileState> {
+        self.loaded.as_ref()?.tiles.get(key)
     }
 }
 
 /// Once, when the root is built.
-pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.pages.screen.focus = Some(cx.focus_handle());
+pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
+
+/// Once per frame, before anything draws: the window's state follows what was read.
+pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+    root.pages.screen.follow(&root.app.screen);
 }
 
-/// Once per frame, before anything draws: the page takes the keyboard when nothing else has it,
-/// so its keys work from the start.
-pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.app.page != crate::Page::Screen {
-        return;
-    }
-    if let Some(focus) = &root.pages.screen.focus
-        && window
-            .focused(cx)
-            .is_none_or(|focused| focused == root.focus)
-    {
-        window.focus(focus, cx);
-    }
-}
-
-/// What the page shows of the active campaign's DM screen: the grid shown, and every grid's id
-/// and name (the band, the keys).
-pub(crate) struct Shown {
-    pub(crate) campaign: uuid::Uuid,
-    pub(crate) at: usize,
-    pub(crate) grid: Grid,
-    pub(crate) grids: Vec<(GridId, String)>,
-}
-
-/// The grid shown now, or `None` while no campaign is open or its file cannot be read.
-pub(crate) fn shown(root: &SplatRoot) -> Option<Shown> {
-    let campaign = root.app.campaigns.active_id()?;
-    let screen = root.app.screen.screen().ok()?;
-    let at = root.app.screen_kept.shown(campaign, screen);
-    Some(Shown {
-        campaign,
-        at,
-        grid: screen.grids()[at].clone(),
-        grids: screen
-            .grids()
-            .iter()
-            .map(|grid| (grid.id.clone(), grid.name.clone()))
-            .collect(),
-    })
-}
-
-/// Whether the page draws a grid now: it is the page shown, a session is being played and the
-/// file reads. The draw and the shell's choice of side panel ([`lookup_tile`]) both follow it.
-fn draws_grid(root: &mut SplatRoot) -> bool {
-    root.app.page == crate::Page::Screen
-        && root.app.sessions.played_session() != crate::sessions::page::Played::No
-        && root.app.screen.screen().is_ok()
-}
-
-/// Whether the grid drawn now has the Lookup tile: Lookup is drawn there and the side panel
-/// does not open (`SplatRoot::place_lookup`). One decision for the draw, the side panel and the
-/// keys that open Lookup.
-pub(crate) fn lookup_tile(root: &mut SplatRoot) -> bool {
-    if !draws_grid(root) {
-        return false;
-    }
-    let (Some(campaign), Ok(screen)) = (root.app.campaigns.active_id(), root.app.screen.screen())
-    else {
-        return false;
-    };
-    screen.grids()[root.app.screen_kept.shown(campaign, screen)].has_lookup()
+/// What the page shows now: the one decision that drawing and the keys both take.
+pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
+    let played = root.app.sessions.played_session() != crate::sessions::page::Played::No;
+    root.app.screen.view(
+        root.app.campaigns.active_id(),
+        played,
+        &root.app.screen_kept,
+    )
 }
 
 /// Whether the grid shows as one column in a room `width` wide.
 pub(crate) fn stacked(width: Pixels) -> bool {
     f32::from(width) < screen::STACK_BELOW
+}
+
+/// Whether the grid the page draws now has the Lookup tile: Lookup is drawn there and the side
+/// panel does not open (`SplatRoot::place_lookup`). It reads the page's one [`View`], so the
+/// draw, the side panel and the keys that open Lookup take one decision.
+pub(crate) fn lookup_tile(root: &mut SplatRoot) -> bool {
+    root.app.page == crate::Page::Screen
+        && matches!(view(root), Some(View::Grid(shown)) if shown.grid.has_lookup())
 }
 
 /// The page.
@@ -144,29 +161,22 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let body = if root.app.sessions.played_session() == crate::sessions::page::Played::No {
-        not_played(cx)
-    } else if let Err(unreadable) = root.app.screen.screen() {
-        let unreadable = unreadable.clone();
-        self::unreadable(root, &unreadable)
-    } else if draws_grid(root)
-        && let Some(shown) = shown(root)
-    {
-        grid(root, shown, window, cx)
-    } else {
-        div().into_any_element()
+    let body = match view(root) {
+        None => div().into_any_element(),
+        Some(View::NotPlayed) => not_played(cx),
+        Some(View::Fault(unreadable)) => self::unreadable(root, &unreadable),
+        Some(View::Grid(shown)) => grid(root, shown, window, cx),
     };
-    let mut page = div()
+    let dialog = settings::dialog(root, window, cx);
+    div()
         .id("screen-page")
         .key_context("DmScreen")
         .flex()
         .flex_col()
         .size_full()
-        .child(body);
-    if let Some(focus) = &root.pages.screen.focus {
-        page = page.track_focus(focus);
-    }
-    page.into_any_element()
+        .child(body)
+        .children(dialog)
+        .into_any_element()
 }
 
 /// No session is being played: the page's empty state, with `Go to Sessions`.
@@ -222,10 +232,58 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
         .into_any_element()
 }
 
+/// A footer of the DM screen (`DmScreen::footer`): the last write's result with its Undo where
+/// it shows, and on the page a write that did not land. `None` while it holds nothing.
+pub(crate) fn footer(
+    root: &SplatRoot,
+    footer: screen::Footer,
+    id: &str,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    use crate::design::outcome::{Messages, PaneFrame};
+    let frame = PaneFrame::new();
+    let mut messages = Messages::new();
+    root.app.screen.footer(&frame, &mut messages, &footer);
+    let lines = messages.into_plain();
+    if lines.is_empty() {
+        return None;
+    }
+    let lines = kit::messages::lines(
+        id.to_owned(),
+        lines,
+        cx.listener(
+            |root, pressed: &kit::messages::Pressed<screen::FooterAct>, _, cx| {
+                if let Some(press) = pressed.take()
+                    && let Some(ticket) = press.ticket
+                {
+                    match press.id {
+                        screen::FooterAct::Undo => {
+                            let _ = root.app.screen.undo(ticket);
+                        }
+                    }
+                    cx.notify();
+                }
+            },
+        ),
+    );
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(S)
+            .py(S)
+            .border_t(theme::HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .children(lines)
+            .into_any_element(),
+    )
+}
+
 /// The grid shown and the band under it.
 fn grid(
     root: &mut SplatRoot,
-    shown: Shown,
+    shown: ShownGrid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -239,18 +297,12 @@ fn grid(
         f32::from(L),
         stacked,
     );
-    let order: Vec<TileId> = shown
-        .grid
-        .reading_order()
-        .into_iter()
-        .map(|tile| tile.id.clone())
-        .collect();
+    let order = shown.tiles();
     let mut tiles = Vec::with_capacity(laid.len());
-    for (id, rect) in &laid {
-        let Some(tile) = shown.grid.tile(id) else {
+    for (number, (key, tile)) in order.iter().enumerate() {
+        let Some((_, rect)) = laid.iter().find(|(id, _)| *id == tile.id) else {
             continue;
         };
-        let number = order.iter().position(|other| other == id).unwrap_or(0) + 1;
         tiles.push(
             div()
                 .absolute()
@@ -258,7 +310,7 @@ fn grid(
                 .top(px(rect.y))
                 .w(px(rect.width))
                 .h(px(rect.height))
-                .child(tile::render(root, tile, *rect, number, window, cx))
+                .child(tile::render(root, key, tile, *rect, number + 1, window, cx))
                 .into_any_element(),
         );
     }
@@ -296,6 +348,7 @@ fn grid(
                 )),
             "screen-grid",
         ))
+        .children(footer(root, screen::Footer::Page, "screen-footer", cx))
         .child(band::render(root, &shown, width, window, cx))
         .into_any_element()
 }

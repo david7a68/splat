@@ -21,9 +21,11 @@ mod mode;
 mod pins;
 mod settings;
 mod state;
+mod view;
+mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
-pub use kind::{Kind, Why};
+pub use kind::{CannotShow, Kind};
 pub use mode::Mode;
 #[cfg_attr(
     not(test),
@@ -33,6 +35,10 @@ pub use mode::Move;
 pub use pins::{Pin, PinRef, Pinned, Pins};
 pub use settings::{Kept, settings};
 pub use state::{DmScreen, Screen, Unreadable};
+pub use view::{ShownGrid, TileKey, View};
+pub use write::Told;
+pub use write::{Arrange, NotWritten, Why};
+pub use write::{Footer, FooterAct};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;

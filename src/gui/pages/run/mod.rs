@@ -30,8 +30,8 @@ use crate::encounter_run::{Command, Phase, Run, view};
 use crate::gui::{SplatRoot, kit, theme};
 use crate::{Page, design};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Styled, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Styled, Window, div, prelude::*, px,
 };
 use theme::{Type, colors};
 
@@ -51,8 +51,6 @@ impl State {
 /// This area's GPUI-only state, kept in `root.pages.run`.
 #[derive(Default)]
 pub struct State {
-    /// The page's keyboard focus: the run's letters and digits reach it while no field has it.
-    pub(crate) focus: Option<FocusHandle>,
     /// The page's width in the last frame, so the next frame's facts use the room it had.
     width: Option<Pixels>,
     /// The live roster's scroll, kept so the selected row can be brought into view and the
@@ -79,9 +77,7 @@ pub struct State {
 }
 
 /// Once, when the root is built.
-pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.pages.run.focus = Some(cx.focus_handle());
-}
+pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
 
 /// Once per frame, before anything draws: the requests the last frame's acts left, the save,
 /// and the keyboard for the page when nothing else has it.
@@ -100,7 +96,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     let side_open =
         root.app.lookup.place() == crate::lookup::Place::Panel || root.app.sessions.notes_open;
     let closed = std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open;
-    if let Some(focus) = &root.pages.run.focus
+    if let Some(focus) = root.page_focus.of(Page::Run)
         && (closed
             || window
                 .focused(cx)
@@ -165,7 +161,7 @@ pub(crate) fn render(
         .size_full()
         .child(body)
         .children(dialog);
-    if let Some(focus) = &root.pages.run.focus {
+    if let Some(focus) = root.page_focus.of(Page::Run) {
         page = page.track_focus(focus);
     }
     page.into_any_element()
