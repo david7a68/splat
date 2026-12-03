@@ -34,7 +34,15 @@ use std::rc::Rc;
 pub(super) const STACKED: &str = "Make the window wider to arrange tiles.";
 
 /// The kinds `Add tile` offers: only the kinds this Splat has built.
-const ADDABLE: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Run];
+const ADDABLE: &[fn() -> Kind] = &[
+    || Kind::Party,
+    || Kind::Run,
+    || Kind::Lookup,
+    || Kind::Entries(crate::screen::Pins::default()),
+];
+
+/// Why `Add tile` blocks a Lookup tile: the grid holds at most one.
+const ONE_LOOKUP: &str = "This grid has the Lookup tile.";
 
 /// Where the grid lies in the window in the last frame, and its measures: a pointer's cell is
 /// worked out from it.
@@ -264,14 +272,16 @@ pub(super) fn band(
             .density(Density::Read),
     )
     .match_width();
+    let has_lookup = shown.tiles().iter().any(|(_, tile)| tile.kind.is_lookup());
     for make in ADDABLE {
-        let title = make().title();
+        let kind = make();
+        let blocked = (kind.is_lookup() && has_lookup).then_some(ONE_LOOKUP);
         let grid = grid.clone();
-        add_tile = add_tile.item(kit::MenuItem::new(title).on_click(cx.listener(
-            move |root, _, window, cx| {
+        add_tile = add_tile.item(kit::MenuItem::new(kind.title()).blocked(blocked).on_click(
+            cx.listener(move |root, _, window, cx| {
                 add(root, &grid, make(), window, cx);
-            },
-        )));
+            }),
+        ));
     }
     let height = screen::settings(&root.app.screen_kept).row_height;
     let row_height = kit::Stepper::new(

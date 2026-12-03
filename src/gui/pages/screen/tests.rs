@@ -1894,6 +1894,33 @@ fn arrange_mode_grids_tiles_and_row_height() {
         [("Party".to_owned(), 0, 0)],
         "at the first free place"
     );
+    // Lookup and Entries are kinds `Add tile` offers; a grid with the Lookup tile blocks a second.
+    for kind in ["Lookup", "Entries"] {
+        shell.click("Add tile");
+        shell.click(kind);
+    }
+    let kinds = shell.read(|root| {
+        root.app.screen.screen().unwrap().grids()[1]
+            .tiles()
+            .iter()
+            .map(|tile| tile.kind.title())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        kinds,
+        ["Party", "Lookup", "Entries"],
+        "Lookup and Entries added"
+    );
+    shell.click("Add tile");
+    assert!(
+        painted(&mut shell).contains("This grid has the Lookup tile."),
+        "a second Lookup is blocked, and says why"
+    );
+    shell.capture("screen-arrange-band__06-lookup-blocked__1920x1080");
+    shell.click("Lookup");
+    let count = shell.read(|root| root.app.screen.screen().unwrap().grids()[1].tiles().len());
+    assert_eq!(count, 3, "a press on the blocked Lookup adds nothing");
+    shell.press("escape");
     shell.click("More for grid “Grid 2”");
     shell.click("Rename");
     shell.type_text(" ");
