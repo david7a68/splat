@@ -1143,7 +1143,8 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
         for g in 0..grids {
             let mut tiles = Vec::new();
             for t in 0..1 + dice.roll(4) {
-                let kind = ["party", "run", "section"][dice.roll(3) as usize];
+                let kind =
+                    ["party", "run", "section", "due", "quick-actions"][dice.roll(5) as usize];
                 // Now and then two tiles of a grid share an id: the load repairs the second.
                 let id = if t == 0 || dice.roll(4) == 0 {
                     "same".to_owned()
@@ -1157,6 +1158,17 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
                 if kind == "section" {
                     tile["heading"] = json!(format!("H{g}{t}"));
                     tile["later_list"] = json!([seed, t]);
+                }
+                // A quick-action tile's chosen actions, in their order; now and then one that
+                // does not read, which keeps the whole tile as it is.
+                if kind == "quick-actions" {
+                    tile["actions"] = match dice.roll(4) {
+                        0 => json!([{ "tracker": 3 }]),
+                        _ => json!([
+                            { "tracker": "seals", "for": format!("G{g}"), "label": "Take seal" },
+                            { "tracker": "race_clock", "label": format!("Enter room {t}") },
+                        ]),
+                    };
                 }
                 tiles.push(tile);
             }
@@ -1235,7 +1247,7 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
                     .unwrap_or_else(|| {
                         panic!("seed {seed}: the tile's field {}", tile["later_tile"])
                     });
-                for field in ["kind", "heading", "later_list"] {
+                for field in ["kind", "heading", "later_list", "actions"] {
                     assert_eq!(
                         kept.get(field),
                         tile.get(field),

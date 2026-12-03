@@ -11,6 +11,13 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Select a player, or press Enter on the party tile, to open the sheet on
   **Party**. Press Enter on the fight's tile, or select its run icon, to open the
   run.
+- A **Quick actions** tile shows the house rules' quick actions you chose in its
+  settings, as buttons. Select one, or press its number (1 to 9) while the tile
+  has the keyboard, to make it as Trackers does. Its result and **Undo** show at
+  the tile's foot. An action that is no longer in play shows its name, muted.
+- A **Due** tile lists what Trackers has due. Select a notice, or press Enter on
+  it, for **Done**; select **Dismiss**, or press Delete, to dismiss it. Its
+  result and **Undo** show at the tile's foot, and on Trackers.
 - With more than one grid, select a dot under the grid to show it. Point at a
   dot, or focus it with Tab, to see the grid's outline.
 - Select **Arrange** to change the screen: drag a tile to move it, drag its

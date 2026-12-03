@@ -78,7 +78,12 @@ file at your first arrange act.
 - `version` is 1. A file of another version is not read.
 - Each grid has an `id`, a `name` and its `tiles`. The grid shown is kept on this computer, not in the file.
 - Each tile has an `id`, its place in whole cells (`col` from 0 to 11, `row` from 0, `cols` and `rows`), and
-  its `kind` (`party`, `run`) with that kind's settings as more fields. A kind this Splat does not know keeps
+  its `kind` (`party`, `run`, `quick-actions`, `due`) with that kind's settings as more fields. A
+  `quick-actions` tile has `actions`: the quick actions it shows, in order, each by its `tracker`, the
+  line `for` a tracker with `per`, and its `label`
+  (`{ "tracker": "seals", "for": "Party", "label": "Take seal" }`). An action that is no longer in play
+  stays in the list. A list that does not read keeps the whole tile, which shows
+  `This tile needs a newer Splat.` A kind this Splat does not know keeps
   all its fields and shows `This tile needs a newer Splat.`
 - A place outside the 12 columns is brought inside them, a span below its kind's least grows to it, and a
   tile on another tile's cell moves down to the first free rows. Splat writes none of this until your next

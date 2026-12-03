@@ -3810,7 +3810,8 @@ over a change it did not see.
   empty state's place, and every other tile works.
 - **Keys.** F6 and Shift+F6 move the keyboard to the next and the previous tile in reading order, and wrap.
   Alt+1 to Alt+9 go to tile N. The page's keys work wherever the keyboard is while the page is shown (a rail
-  item just pressed, Lookup beside it). In a tile, Tab reaches each control. The keys below act while their tile has
+  item just pressed, Lookup beside it), but a character typed while a field has the keyboard is the field's
+  (`kit::field::typing`). In a tile, Tab reaches each control. The keys below act while their tile has
   the keyboard; no key hint is drawn.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
@@ -3818,7 +3819,9 @@ over a change it did not see.
   content, name and act, and the contract makes the row (its focus, its chosen look, its press). A row a kind
   builds by hand is a review fault. Only the rows in view are
   built, and the chosen row is the row with the keyboard. Up and Down move the keyboard to the next or the
-  previous row and bring it into view; Enter and a press run that row's act. No tile keeps a chosen index of
+  previous row and bring it into view; Enter and a press run that row's act. A row may have one second act
+  (`tile::Aside`): the contract draws it as a quiet button at the row's end, which Tab reaches and whose
+  press is its own, and gives it a key while the row has the keyboard. No tile keeps a chosen index of
   its own.
 - **Kept state.** A tile kind keeps no act state: a result, an Undo, a refusal or a draft belongs to its
   data's owner (the DM screen's file, a note's draft, the run, the trackers), and the tile's footer takes
@@ -3939,12 +3942,22 @@ Each kind has a least span, below which a resize stops, and a default span for a
 ### Quick-action tile and Due tile
 
 - **Quick actions.** The tile shows the quick actions chosen in its settings (a checkbox for each quick
-  action in play), in the settings' order, as secondary buttons that wrap. A press makes the action's changes
-  through the trackers' own path, and its result line with `Undo` is in the tile's footer. The digits 1 to 9
-  press action N while the tile has the keyboard. With none chosen: `No quick actions chosen` and, in Arrange
-  mode, its settings.
-- **Due.** The Due list by the trackers' own rules, with `Done` and `Dismiss` on each notice. With nothing
-  due: `Nothing is due`.
+  action in play, in the trackers' order; each ticked box shows its key, `Key 1`), in the order they were
+  ticked, as secondary buttons that wrap. A press makes the action's changes through the trackers' own path
+  (an action that asks opens its amount field in the button's place), and its result line with `Undo` is in
+  the tile's footer. The digits 1 to 9 press action N while the tile has the keyboard; a digit typed in a
+  field is the field's. A chosen action no longer in play keeps its place as its name with `(not in play)`,
+  muted and not a button, and its digit does nothing. With none chosen: `No quick actions chosen` and, in
+  Arrange mode, its settings; the stand-in says how many are chosen (`3 actions chosen`).
+- **Due.** The Due list by the trackers' own rules (`trackers::view::due_rows`), each notice a row: its
+  words over its proposed changes in muted `Small`. Enter and a press are `Done` (with the changes as ticked
+  on Trackers); `Dismiss` is the row's second act, a quiet button that Tab reaches, and Delete while the row
+  has the keyboard. With nothing due: `Nothing is due`.
+- **Their result.** The trackers own one result, their newest act's (`trackers::view::kept`); a tile shows it
+  only while that act is one it offers (a Due tile: a notice's act; a quick-action tile: one of its chosen
+  actions, by label), with `Undo` and without `Add to Timeline`, which stays on Trackers so the body keeps
+  its room. Trackers shows it always. Why the trackers' last act recorded nothing shows in each of their
+  tiles.
 
 ### Order of work
 

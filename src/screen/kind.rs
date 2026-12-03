@@ -12,6 +12,10 @@ pub enum Kind {
     Party,
     /// The open fight: its round, whose turn it is and its sides.
     Run,
+    /// The quick actions chosen in its settings, as buttons.
+    QuickActions(QuickActions),
+    /// The Due list of the trackers.
+    Due,
     /// A kind this Splat does not know or has not built yet.
     Unknown(Unknown),
 }
@@ -36,6 +40,15 @@ impl Unknown {
     }
 }
 
+/// A quick-action tile's settings: the quick actions chosen, in the order the DM ticked them,
+/// each by its reference (`trackers::ActionRef`). The file keeps a reference whose action is no
+/// longer in play; the tile shows it as missing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct QuickActions {
+    #[serde(default)]
+    pub actions: Vec<crate::trackers::ActionRef>,
+}
+
 /// A kind's title, least span (below which a resize stops) and default span (for a new tile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spec {
@@ -43,6 +56,9 @@ pub struct Spec {
     pub least: Span,
     pub default: Span,
 }
+
+/// A quick-action tile's `kind` in the file.
+const QUICK_ACTIONS: &str = "quick-actions";
 
 const fn span(cols: u16, rows: u32) -> Span {
     Span { cols, rows }
@@ -61,6 +77,16 @@ impl Kind {
                 title: "Fight",
                 least: span(2, 1),
                 default: span(3, 2),
+            },
+            Self::QuickActions(_) => Spec {
+                title: "Quick actions",
+                least: span(2, 1),
+                default: span(3, 2),
+            },
+            Self::Due => Spec {
+                title: "Due",
+                least: span(2, 2),
+                default: span(3, 3),
             },
             // It may have any place: it shows one line.
             Self::Unknown(_) => Spec {
@@ -90,7 +116,12 @@ impl Kind {
     /// (`Party`): its stand-in is its title line only. It never repeats the title.
     pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party | Self::Run => None,
+            Self::Party | Self::Run | Self::Due => None,
+            Self::QuickActions(quick) => Some(match quick.actions.len() {
+                0 => "None chosen".to_owned(),
+                1 => "1 action chosen".to_owned(),
+                n => format!("{n} actions chosen"),
+            }),
             Self::Unknown(_) => Some("Needs a newer Splat".to_owned()),
         }
     }
@@ -103,10 +134,26 @@ impl Kind {
         let known = match tile.get("kind").and_then(Value::as_str) {
             Some("party") => Self::Party,
             Some("run") => Self::Run,
+            Some("due") => Self::Due,
+            // Settings that do not read keep the whole tile, as a newer Splat's would be kept.
+            Some(QUICK_ACTIONS) => match tile
+                .get("actions")
+                .map(|actions| serde_json::from_value(actions.clone()))
+                .transpose()
+            {
+                Ok(actions) => Self::QuickActions(QuickActions {
+                    actions: actions.unwrap_or_default(),
+                }),
+                Err(_) => return (Self::Unknown(Unknown { raw: tile }), Map::new()),
+            },
             _ => return (Self::Unknown(Unknown { raw: tile }), Map::new()),
         };
         for field in ["id", "col", "row", "cols", "rows", "kind"] {
             tile.remove(field);
+        }
+        // A kind's own settings leave what it keeps as unknown.
+        if let Self::QuickActions(_) = known {
+            tile.remove("actions");
         }
         (known, tile)
     }
@@ -118,6 +165,15 @@ impl Kind {
         match self {
             Self::Party => word("party"),
             Self::Run => word("run"),
+            Self::Due => word("due"),
+            Self::QuickActions(quick) => {
+                let mut fields = word(QUICK_ACTIONS);
+                fields.insert(
+                    "actions".to_owned(),
+                    serde_json::to_value(&quick.actions).expect("references are plain data"),
+                );
+                fields
+            }
             Self::Unknown(unknown) => unknown.raw.clone(),
         }
     }
