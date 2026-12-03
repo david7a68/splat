@@ -183,8 +183,6 @@ struct Splat {
     screen: screen::DmScreen,
     /// What the UI state keeps for the DM screen: the row height and the grid shown.
     screen_kept: screen::Kept,
-    /// The DM screen's mode in this window: Play or Arrange.
-    screen_mode: screen::Mode,
 }
 
 impl Default for Splat {
@@ -224,7 +222,6 @@ impl Default for Splat {
             ui_store: ui_state::Store::user(),
             screen: Default::default(),
             screen_kept: Default::default(),
-            screen_mode: Default::default(),
         }
     }
 }

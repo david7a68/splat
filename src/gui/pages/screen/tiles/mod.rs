@@ -42,15 +42,15 @@ impl Draft {
     }
 }
 
-/// The form of the draft open in `root.pages.screen.settings`: its fields edit that draft and
-/// nothing else, so `Cancel` leaves the file as it was. Each kind draws its own fields from the
-/// kit.
+/// The form of the settings draft open (`super::settings::draft`): its fields edit that draft
+/// and nothing else (`super::settings::draft_mut`, at the field's event), so `Cancel` leaves the
+/// file as it was. Each kind draws its own fields from the kit.
 pub(super) fn settings_form(
     root: &mut SplatRoot,
     _window: &mut Window,
     _cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    let draft = root.pages.screen.settings.as_ref()?.draft.draft();
+    let draft = super::settings::draft(root)?;
     match *draft {}
 }
 

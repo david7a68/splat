@@ -25,7 +25,7 @@ mod write;
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, SettingsDraft};
 pub use kind::Kind;
-pub use mode::{Mode, Move};
+pub use mode::{Ground, Mode, Move, PageMode};
 pub use settings::{Kept, RowHeight, settings};
 pub use state::{DmScreen, Screen, Unreadable};
 pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
@@ -117,16 +117,6 @@ pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> Cell {
         .clamp(0.0, (COLUMNS - 1) as f32) as u16;
     let row = (y / (row_height + gap)).floor().max(0.0) as u32;
     Cell { col, row }
-}
-
-/// The box of one cell.
-pub fn cell_rect(cell: Cell, column: f32, row_height: f32, gap: f32) -> Rect {
-    Rect {
-        x: f32::from(cell.col) * (column + gap),
-        y: cell.row as f32 * (row_height + gap),
-        width: column,
-        height: row_height,
-    }
 }
 
 /// Which cells of one grid a tile has: made once when the grid changes, and asked for each cell

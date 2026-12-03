@@ -74,7 +74,7 @@ pub const WINDOW_SIZE: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN_SIZE: (f32, f32) = (960.0, 640.0);
 
 /// How often the background poll looks for reported work between frames.
-const POLL_EVERY: Duration = Duration::from_millis(50);
+pub(crate) const POLL_EVERY: Duration = Duration::from_millis(50);
 
 /// Open the GPUI app's window and run until it closes.
 pub fn run() {

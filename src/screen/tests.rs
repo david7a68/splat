@@ -225,8 +225,10 @@ fn a_place_stays_inside_the_columns() {
 /// outside changes (read now, or not yet), grid switches, drags and commits. Against the file
 /// as it was just before each written commit: the commit's target was as it was held, and the
 /// file after is that file with only the act made on its target. A drag drops when the grid
-/// shown changes, when its tile changed or went, and on Escape or Done; a release whose span the
-/// grid can reach (`Grid::reach`), or whose move is free, is written.
+/// shown changes, when its tile changed or went, and on Escape, Done or a stacked grid; a move
+/// keeps the grabbed cell (any cell of the tile, modelled apart from the mode) under the
+/// pointer, a resize keeps its corner; a release whose span the grid can reach (`Grid::reach`),
+/// or whose move is free, is written.
 #[test]
 fn a_commit_changes_only_its_target_as_it_was_held() {
     use super::hold::Target;
@@ -277,6 +279,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
     }
     let mut written = 0;
     let mut refused_changed = 0;
+    let mut ended_with_a_drag = 0;
     for seed in 1..=60_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (dir, mut screen) = following();
@@ -291,7 +294,10 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
             )
         };
         look(&mut screen);
-        let mut mode = Mode::default();
+        let mut mode = Mode::<()>::default();
+        // The model of the drag: whether it resizes, and the grabbed cell from the tile's top
+        // left cell.
+        let mut grabbed: Option<(bool, (u16, u32))> = None;
         let mut at = 0_usize;
         // An outside change Splat has not read yet: a commit then finds other bytes.
         let mut unread = false;
@@ -303,6 +309,9 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
             if screen.revision() != seen {
                 seen = screen.revision();
                 mode.go(Move::Read, &screen);
+                if mode.drag().is_none() {
+                    grabbed = None;
+                }
             }
             let grid_count = screen.screen().map_or(1, |screen| screen.grids().len());
             at = at.min(grid_count - 1);
@@ -362,6 +371,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                             mode.drag().is_none(),
                             "seed {seed}: a switch drops the drag"
                         );
+                        grabbed = None;
                     }
                 }
                 // Commit a tile hold with an act.
@@ -409,33 +419,56 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         unread = false;
                     }
                 }
-                // The mode: Arrange, a grab, the pointer over a cell, Escape, a release.
+                // The mode: Arrange, Done, a grid that stacks, a grab, the pointer over a cell,
+                // Escape, a release.
                 8 => {
-                    mode.go(
-                        Move::Arrange {
+                    // During a drag `Arrange` does nothing: Done or a stacked grid, then.
+                    let to = match dice.roll(if grabbed.is_some() { 2 } else { 4 }) {
+                        0 => Move::Done,
+                        1 => Move::Stacked,
+                        _ => Move::Arrange {
                             stacked: dice.roll(4) == 0,
                         },
-                        &screen,
-                    );
+                    };
+                    let ends = matches!(to, Move::Done | Move::Stacked);
+                    if ends && grabbed.is_some() {
+                        ended_with_a_drag += 1;
+                    }
+                    mode.go(to, &screen);
+                    if ends {
+                        assert!(
+                            !mode.arranging() && mode.drag().is_none(),
+                            "seed {seed}: Done and a stacked grid end Arrange, and its drag"
+                        );
+                        grabbed = None;
+                    }
                 }
                 9 => {
                     let order = shown.tiles();
                     if mode.arranging() && !order.is_empty() {
                         let (key, tile) = &order[dice.roll(order.len() as u64) as usize];
+                        // Any cell of the tile.
+                        let span = tile.place.span();
+                        let off = (
+                            dice.roll(u64::from(span.cols)) as u16,
+                            dice.roll(u64::from(span.rows)) as u32,
+                        );
                         let cell = Cell {
-                            col: tile.place.col(),
-                            row: tile.place.row(),
+                            col: tile.place.col() + off.0,
+                            row: tile.place.row() + off.1,
                         };
+                        let resize = dice.roll(2) == 0;
                         if let Some(held) = screen.hold(key.clone()) {
                             mode.go(
                                 Move::Grab {
                                     held: Box::new(held),
-                                    resize: dice.roll(2) == 0,
+                                    resize,
                                     cell,
                                 },
                                 &screen,
                             );
                             assert!(mode.drag().is_some(), "seed {seed}: a grab in Arrange");
+                            grabbed = Some((resize, off));
                         }
                     }
                 }
@@ -445,9 +478,29 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         row: dice.roll(8) as u32,
                     };
                     mode.go(Move::Over { cell }, &screen);
-                    if let Some(drag) = mode.drag() {
-                        let to = drag.to();
+                    if let (Some(drag), Some((resize, off))) = (mode.drag(), grabbed) {
+                        let (to, from) = (drag.to(), drag.from());
                         assert!(to.col() + to.span().cols <= COLUMNS, "inside the columns");
+                        if resize {
+                            assert_eq!(
+                                (to.col(), to.row()),
+                                (from.col(), from.row()),
+                                "seed {seed}: a resize keeps its corner"
+                            );
+                        } else {
+                            assert_eq!(to.span(), from.span(), "a move keeps the span");
+                            // Where no edge stops it, the grabbed cell stays under the pointer.
+                            let fits = cell.col >= off.0
+                                && cell.col - off.0 + to.span().cols <= COLUMNS
+                                && cell.row >= off.1;
+                            if fits {
+                                assert_eq!(
+                                    (to.col() + off.0, to.row() + off.1),
+                                    (cell.col, cell.row),
+                                    "seed {seed}: the grabbed cell stays under the pointer"
+                                );
+                            }
+                        }
                     }
                 }
                 _ => {
@@ -458,6 +511,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                             assert!(mode.drag().is_none(), "seed {seed}: Escape drops the drag");
                             assert!(mode.arranging(), "seed {seed}: and stays in Arrange");
                         }
+                        grabbed = None;
                         continue;
                     }
                     let drag = mode.drag().map(|drag| {
@@ -476,6 +530,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         mode.drag().is_none(),
                         "seed {seed}: a release ends the drag"
                     );
+                    grabbed = None;
                     match (release, drag) {
                         (Some(Release { held, act }), Some((true, free))) => {
                             let resize = matches!(act, OnTile::Resize(_));
@@ -500,13 +555,23 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                     }
                 }
             }
-            // A drag is only of the grid shown, and only of a tile as it was held.
+            // A drag is only of the grid shown, and only of a tile as it was held; the model
+            // and the mode agree on it.
             if let Some(drag) = mode.drag() {
                 assert_eq!(*drag.key().grid(), shown_at(&screen, at).grid.id);
             }
+            assert_eq!(
+                mode.drag().is_some(),
+                grabbed.is_some(),
+                "seed {seed}: the model and the mode agree on the drag"
+            );
         }
     }
     assert!(written > 150, "the sequences write: {written}");
+    assert!(
+        ended_with_a_drag > 4,
+        "Done and a stacked grid meet drags: {ended_with_a_drag}"
+    );
     assert!(
         refused_changed > 10,
         "and meet changed targets: {refused_changed}"
@@ -631,10 +696,11 @@ fn settings_come_from_one_place() {
     let campaign = uuid::Uuid::from_u128(1);
     let mut kept = Kept::default();
     assert_eq!(kept.shown(campaign, &screen), 0);
-    kept.show(campaign, &GridId("b".into()));
+    let (mut mode, none) = (PageMode::<()>::default(), DmScreen::default());
+    kept.show(campaign, &GridId("b".into()), &mut mode, &none);
     assert_eq!(kept.shown(campaign, &screen), 1, "the grid kept is shown");
     assert_eq!(kept.shown(uuid::Uuid::from_u128(2), &screen), 0);
-    kept.show(campaign, &GridId("gone".into()));
+    kept.show(campaign, &GridId("gone".into()), &mut mode, &none);
     assert_eq!(kept.shown(campaign, &screen), 0);
 }
 
@@ -754,7 +820,12 @@ const CAMPAIGN: uuid::Uuid = uuid::Uuid::from_u128(1);
 /// Grid `at` as the page would show it: the only maker of keys.
 fn shown_at(screen: &DmScreen, at: usize) -> ShownGrid {
     let mut kept = Kept::default();
-    kept.show(CAMPAIGN, &grid_id(screen, at));
+    kept.show(
+        CAMPAIGN,
+        &grid_id(screen, at),
+        &mut PageMode::<()>::default(),
+        screen,
+    );
     match screen.view(Some(CAMPAIGN), true, &kept) {
         Some(View::Grid(shown)) => shown,
         _ => panic!("a grid"),
@@ -986,7 +1057,72 @@ fn a_write_keeps_a_change_from_outside() {
             );
             assert_eq!(screen.undo(again.expect("its Undo stays")), Undone::PutBack);
         }
+        // The file cannot be read for a moment (a sync tool between its two steps): an Undo
+        // puts nothing back and keeps its ticket, and a commit keeps its hold; neither takes
+        // a failed read for other bytes.
+        let (dir, mut screen) = following();
+        let path = dir.path().join(FILE);
+        rename(&mut screen, "Night").unwrap();
+        let written = fs::read(&path).unwrap();
+        let ticket = footer_of(&screen, &Footer::Page).1.unwrap();
+        let readable = fs::metadata(&path).unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        // A user who may read anything (root) reads it: then there is nothing to check.
+        if fs::read(&path).is_err() {
+            assert_eq!(
+                screen.undo(ticket),
+                Undone::NotRead,
+                "an Undo over a file it cannot read puts nothing back"
+            );
+            let held = screen.hold(shown_at(&screen, 0).grid_key()).unwrap();
+            let Err(refused) = screen.commit(held, OnGrid::Rename("Dawn".into())) else {
+                panic!("a commit over a file it cannot read is refused");
+            };
+            assert_eq!(refused.reason, Reason::Unreadable, "and says so");
+            assert!(
+                refused.held_back.is_some(),
+                "a commit over a file it cannot read keeps its hold"
+            );
+            fs::set_permissions(&path, readable).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), written, "nothing was written");
+            let (words, again) = footer_of(&screen, &Footer::Page);
+            assert!(
+                words
+                    .iter()
+                    .any(|words| words.starts_with("Splat could not read DM screen.json")),
+                "in its own words: {words:?}"
+            );
+            assert_eq!(
+                screen.undo(again.expect("an Undo over a file it cannot read stays")),
+                Undone::PutBack
+            );
+        }
     }
+    // A file that does not parse for a moment: `Gone` is only for a file that parses and has
+    // no such target, so the hold stays, and writes once the file parses again.
+    let (dir, mut screen) = following();
+    let path = dir.path().join(FILE);
+    rename(&mut screen, "Night").unwrap();
+    let good = fs::read(&path).unwrap();
+    let held = screen.hold(shown_at(&screen, 0).grid_key()).unwrap();
+    fs::write(&path, br#"{ "version": 1, "grids": ["#).unwrap();
+    let Err(refused) = screen.commit(held, OnGrid::Rename("Dawn".into())) else {
+        panic!("a commit over a file that does not parse is refused");
+    };
+    assert_eq!(
+        refused.reason,
+        Reason::Unreadable,
+        "a file that does not parse is not a gone grid"
+    );
+    let held = refused
+        .held_back
+        .expect("a file that does not parse keeps the hold");
+    fs::write(&path, &good).unwrap();
+    screen.read_file();
+    assert_eq!(
+        screen.commit(held, OnGrid::Rename("Dawn".into())).ok(),
+        Some(Committed::Written)
+    );
 }
 
 /// Every field this Splat does not know, at every level of generated files (the file's, a

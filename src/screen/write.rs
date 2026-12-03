@@ -93,6 +93,9 @@ pub(super) enum Said {
     /// An Undo found other bytes than its act wrote: `Nothing was put back. DM screen.json
     /// changed since.` Its ticket is used up.
     NothingPutBack,
+    /// The file could not be read to check it (a sync tool between its two steps): nothing was
+    /// written, and the Undo or the hold stays, to try again.
+    NotRead(String),
 }
 
 /// The file of one campaign's DM screen: the owner of its Undo.
@@ -143,7 +146,9 @@ struct WriteFault<'a>(&'a Said);
 impl crate::design::outcome::Fault for WriteFault<'_> {
     fn severity(&self) -> Severity {
         match self.0 {
-            Said::ChangedOutside | Said::NotSaved(_) | Said::NotPutBack(_) => Severity::NotSaved,
+            Said::ChangedOutside | Said::NotSaved(_) | Said::NotPutBack(_) | Said::NotRead(_) => {
+                Severity::NotSaved
+            }
             Said::NothingPutBack => Severity::NeedsFixing,
         }
     }
@@ -158,6 +163,9 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
             Said::NotPutBack(error) => crate::timeline::page::as_sentence(&format!(
                 "Splat could not put DM screen.json back: {error}"
             )),
+            Said::NotRead(error) => crate::timeline::page::as_sentence(&format!(
+                "Splat could not read DM screen.json, so it changed nothing. Try again: {error}"
+            )),
             Said::NothingPutBack => Refusal::at_limit(
                 FailedAct::NothingPutBack,
                 Limit::ChangedSince(File::DmScreen),
@@ -167,17 +175,44 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
     }
 }
 
+/// What `DM screen.json` holds on disk, against the bytes expected (`None`: no file).
+pub(super) enum OnDisk {
+    /// The bytes expected.
+    Same,
+    /// Other bytes, no file where one was expected, or a file where none was.
+    Other,
+    /// The file could not be read, with the system's cause: what it holds is not known.
+    Unread(String),
+}
+
+/// The one look at what the file holds, against `expected`.
+pub(super) fn on_disk(path: &Path, expected: Option<&[u8]>) -> OnDisk {
+    let now = match std::fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return OnDisk::Unread(error.to_string()),
+    };
+    if now.as_deref() == expected {
+        OnDisk::Same
+    } else {
+        OnDisk::Other
+    }
+}
+
 /// What the checked write found.
 pub(super) enum Checked {
     Written,
     /// The file held other bytes than expected: nothing was written.
     ChangedSince,
+    /// The file could not be read: nothing was written, and whether it changed is not known.
+    Unread(String),
     /// The system refused the write.
     NotSaved(String),
 }
 
 /// The one write of `DM screen.json`: `bytes` (or no file) in place of `expected`, only while
-/// the file still holds them (the shared batch write's one check).
+/// the file still holds them (the shared batch write's one check). A write that did not land
+/// says why from what the file holds now ([`on_disk`]).
 pub(super) fn write_checked(
     path: &Path,
     expected: Option<Vec<u8>>,
@@ -188,10 +223,13 @@ pub(super) fn write_checked(
         before: expected.clone(),
         after: bytes,
     }]);
-    match written {
-        Ok(_) => Checked::Written,
-        Err(_) if std::fs::read(path).ok() != expected => Checked::ChangedSince,
-        Err(error) => Checked::NotSaved(error),
+    let Err(error) = written else {
+        return Checked::Written;
+    };
+    match on_disk(path, expected.as_deref()) {
+        OnDisk::Same => Checked::NotSaved(error),
+        OnDisk::Other => Checked::ChangedSince,
+        OnDisk::Unread(cause) => Checked::Unread(cause),
     }
 }
 
@@ -205,6 +243,9 @@ pub enum Undone {
     NothingPutBack,
     /// The system refused the write: the Undo stays, to press again.
     NotSaved,
+    /// The file could not be read to check it: nothing went back, and the Undo stays, to press
+    /// again.
+    NotRead,
     /// The ticket names no Undo now.
     Gone,
 }
@@ -248,21 +289,23 @@ impl DmScreen {
         }
         let checked = write_checked(&path, Some(after), before.clone());
         // The one transition from the checked write's outcome: the ticket ends when the bytes
-        // went back or the file holds others; a refused write keeps it, with its own words.
+        // went back or the file holds others; a refused write or a file that could not be read
+        // keeps it, with its own words.
         let (undone, said) = match checked {
             Checked::Written => (Undone::PutBack, None),
             Checked::ChangedSince => (Undone::NothingPutBack, Some(Said::NothingPutBack)),
+            Checked::Unread(cause) => (Undone::NotRead, Some(Said::NotRead(cause))),
             Checked::NotSaved(error) => (Undone::NotSaved, Some(Said::NotPutBack(error))),
         };
         let _ = self.undos.undo_by(ticket, |_| match undone {
-            Undone::NotSaved => Err(()),
-            _ => Ok(()),
+            Undone::PutBack | Undone::NothingPutBack => Ok(()),
+            Undone::NotSaved | Undone::NotRead | Undone::Gone => Err(()),
         });
         self.answer = said.map(|said| Answer { footer, said });
         match undone {
             Undone::PutBack => self.take(before),
             Undone::NothingPutBack => self.read_file(),
-            Undone::NotSaved | Undone::Gone => {}
+            Undone::NotSaved | Undone::NotRead | Undone::Gone => {}
         }
         undone
     }
