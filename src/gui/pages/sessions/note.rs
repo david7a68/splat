@@ -297,7 +297,9 @@ pub(super) fn editor(
             if *view == NoteView::Panel {
                 kit::NoteHandle::part(
                     "",
-                    splat_content_ui::note_editor::to_the_end(crate::sessions::notes_part_start),
+                    splat_content_ui::note_editor::PartRule::ToTheEnd(
+                        crate::sessions::notes_part_start,
+                    ),
                     window,
                     cx,
                 )

@@ -741,17 +741,32 @@ impl<T> Stamped<T> {
     }
 }
 
-/// The rule that finds a view's part of the note in the words: the bytes from its first to the
-/// byte after its last (the Notes panel: from the note's `What happened` heading to its end; a
-/// section tile: the words under one heading, up to the next heading of its level or higher).
-/// The caller's words, given once when the model is made (`NoteModel::with_part`): the model
-/// knows no heading of its own.
-pub type PartRule = std::rc::Rc<dyn Fn(&str) -> Range<usize>>;
+/// How a view that shows a part of the note finds it in the words and follows them
+/// (`NoteModel::with_part`). The caller's words, given once when the model is made: the model
+/// knows no heading of its own. Each kind has its own window (`NoteModel::window`) and its own
+/// rule for a selection that other words moved (`NoteModel::follow`); no rule is shared.
+#[derive(Clone)]
+pub enum PartRule {
+    /// The Notes panel's: from the byte the function finds to the note's end. The window starts
+    /// at the part, or at the caret's block when that is higher, and ends at the note's end; a
+    /// selection a change states is always taken, so Undo above the part shows its block.
+    ToTheEnd(fn(&str) -> usize),
+    /// A section tile's: the bytes the function finds (the words under one heading, up to the
+    /// next heading of its level or higher), bounded at both ends. A selection that other words
+    /// moved (a reload, another view's step) is clipped into the part as the words now give it;
+    /// only an edit made in this view takes the window past the part, to the caret's block, which
+    /// it keeps until the caret leaves it.
+    Bounded(std::rc::Rc<dyn Fn(&str) -> Range<usize>>),
+}
 
-/// The rule of a part that runs from the byte `start` finds to the note's end (the Notes
-/// panel's).
-pub fn to_the_end(start: fn(&str) -> usize) -> PartRule {
-    std::rc::Rc::new(move |words: &str| start(words)..words.len())
+impl PartRule {
+    /// The part's bytes in `words`.
+    fn find(&self, words: &str) -> Range<usize> {
+        match self {
+            Self::ToTheEnd(start) => start(words)..words.len(),
+            Self::Bounded(rule) => rule(words),
+        }
+    }
 }
 
 /// A view that shows a part of the note: its rule, and where the rule puts the part in the words
@@ -851,7 +866,7 @@ impl NoteModel {
         let Some(part) = &mut self.part else {
             return;
         };
-        let range = (part.rule)(&self.source);
+        let range = part.rule.find(&self.source);
         let len = self.source.len();
         let start = floor_boundary(&self.source, range.start);
         let last = if range.end >= len {
@@ -1119,23 +1134,40 @@ impl NoteModel {
         };
         // The segment that holds byte `at`.
         let block = |at: usize| &self.segments[owner(&self.segments, at)].text;
-        let (start, end) = match held {
-            None => (part.start, part.end),
-            Some((selection, seat)) => {
-                let range = selection.range();
-                let (start, end) = (block(range.start).start, block(range.end).end);
-                match seat {
-                    Some(seat) => (
-                        start.min(block(seat.start.0).start),
-                        end.max(block(seat.end.0).end),
-                    ),
-                    None => (start, end),
+        match part.rule {
+            // From the part or the caret's block, whichever is higher, to the note's end.
+            PartRule::ToTheEnd(_) => {
+                let held = held.map_or(part.start, |(selection, seat)| {
+                    let start = block(selection.range().start).start;
+                    seat.map_or(start, |seat| start.min(block(seat.start.0).start))
+                });
+                Window {
+                    start: NoteByte(part.start.min(held)),
+                    end: NoteByte(self.source.len()),
                 }
             }
-        };
-        Window {
-            start: NoteByte(part.start.min(start)),
-            end: NoteByte(part.end.max(end)),
+            // The part, widened to the blocks the selection and the seat hold: only this view's
+            // own edit leaves them outside the part (`follow` clips every other move into it).
+            PartRule::Bounded(_) => {
+                let (start, end) = match held {
+                    None => (part.start, part.end),
+                    Some((selection, seat)) => {
+                        let range = selection.range();
+                        let (start, end) = (block(range.start).start, block(range.end).end);
+                        match seat {
+                            Some(seat) => (
+                                start.min(block(seat.start.0).start),
+                                end.max(block(seat.end.0).end),
+                            ),
+                            None => (start, end),
+                        }
+                    }
+                };
+                Window {
+                    start: NoteByte(part.start.min(start)),
+                    end: NoteByte(part.end.max(end)),
+                }
+            }
         }
     }
 
@@ -1197,14 +1229,18 @@ impl NoteModel {
             },
         ));
         let end = NoteByte(seat.start.0 + text.len());
-        // The view's selection is in its own text, the seat as the edit left it; the window is
-        // read from that seat after the move (`window`), so it is clipped to the words only, never
-        // to the window from before the edit (Enter after a heading the DM typed that ends the
-        // part: the caret goes on to the new line).
+        // The view's selection is in its own text, the seat as the edit left it.
         let after = Seat { end, ..seat }.selection(selection);
-        let after = Selection {
-            anchor: self.in_words(after.anchor.0),
-            head: self.in_words(after.head.0),
+        let after = match self.part.as_ref().map(|part| &part.rule) {
+            // A bounded part's window is read from that seat after the move (`window`): this
+            // view's own edit, so it is clipped to the words only, never to the window from
+            // before the edit (Enter after a heading the DM typed that ends the part: the caret
+            // goes on to the new line).
+            Some(PartRule::Bounded(_)) => Selection {
+                anchor: self.in_words(after.anchor.0),
+                head: self.in_words(after.head.0),
+            },
+            None | Some(PartRule::ToTheEnd(_)) => self.clip(after),
         };
         self.go(ModeMove::Track(after, end));
         let joining = match std::mem::take(&mut self.since) {
@@ -1282,25 +1318,43 @@ impl NoteModel {
         } else {
             self.revision.0 += 1;
         }
-        // A step whose stated selection lies outside the window this view's own selection makes
-        // (a section tile, the Notes panel, the step made in another section): the view shows no
-        // change, and its selection moves with the changed bytes. (A view's own edit is in the
-        // words it holds already: its caret is the edit's.)
-        let in_words = |selection: Selection| Selection {
-            anchor: self.in_words(selection.anchor.0),
-            head: self.in_words(selection.head.0),
+        // A bounded part (a section tile) and other words (a reload, another view's step; this
+        // view's own edit is in the words it holds already): the selection is clipped into the
+        // part as the words now give it. A stated selection inside the part is taken; one
+        // outside it (Ctrl+Z here of a step made in another section) is not: the view shows no
+        // change, and its own selection moves with the changed bytes, clipped into the part.
+        let bounded = match self.part.as_ref() {
+            Some(Part {
+                rule: PartRule::Bounded(_),
+                start,
+                end,
+            }) if !same => Some(*start..*end),
+            Some(_) | None => None,
         };
-        let (after, stated) = match (stated, after) {
-            (true, Some(states)) if !same && self.part.is_some() => {
-                let window = self.window_holding(own.map(|own| (in_words(own), None)));
-                let range = states.range();
-                if window.holds(range.start) && window.holds(range.end) {
-                    (Some(states), true)
-                } else {
-                    (own, false)
-                }
+        let (after, stated) = match bounded {
+            None => (after, stated),
+            Some(part) => {
+                let inside = |selection: Selection| {
+                    let range = selection.range();
+                    part.start <= range.start && range.end <= part.end
+                };
+                let (after, stated) = match (stated, after) {
+                    (true, Some(states)) if inside(states) => (Some(states), true),
+                    (true, _) => (own, false),
+                    (false, after) => (after, false),
+                };
+                let clip = |at: NoteByte| {
+                    NoteByte(floor_boundary(
+                        &self.source,
+                        at.0.clamp(part.start, part.end),
+                    ))
+                };
+                let after = after.map(|after| Selection {
+                    anchor: clip(after.anchor),
+                    head: clip(after.head),
+                });
+                (after, stated)
             }
-            _ => (after, stated),
         };
         // A selection the draft's write states (this view's carried or changed edit, Undo, an
         // own write) is no move of the DM's: a typing group goes on when the history lets it.

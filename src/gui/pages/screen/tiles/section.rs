@@ -355,11 +355,11 @@ fn writable(words: &str, section: &crate::sessions::Section) -> bool {
 /// The bytes a section tile's window shows of `words`: the words under `heading`, or none when
 /// it has no such heading. The editor reads it again at each change of the words.
 fn window_of(heading: String) -> splat_content_ui::note_editor::PartRule {
-    std::rc::Rc::new(move |words: &str| {
+    splat_content_ui::note_editor::PartRule::Bounded(std::rc::Rc::new(move |words: &str| {
         crate::sessions::section(words, &heading).map_or(words.len()..words.len(), |section| {
             shown(words, section.words)
         })
-    })
+    }))
 }
 
 /// The bytes of a section a tile shows: its words less the blank lines under the heading, which

@@ -220,8 +220,8 @@ fn heading(words: &str) -> usize {
 
 /// A view of the note's part: the model of `doc`'s words, with the rule.
 fn part_view(doc: &mut Doc) {
-    doc.model =
-        NoteModel::new(doc.words.clone()).with_part(crate::note_editor::to_the_end(heading));
+    doc.model = NoteModel::new(doc.words.clone())
+        .with_part(crate::note_editor::PartRule::ToTheEnd(heading));
 }
 
 /// The Notes panel's window on the note is read from the words and the selection, never kept:
@@ -410,13 +410,13 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     doc.model.set_selection(doc.model.caret(threads));
     edit_view(&mut doc, 0, "Then ", false);
     assert!(doc.words.contains("Then Ask"));
-    let rule: crate::note_editor::PartRule = std::rc::Rc::new(|words: &str| {
+    let rule = crate::note_editor::PartRule::Bounded(std::rc::Rc::new(|words: &str| {
         let start = words.find("## What happened\n").map_or(0, |at| at + 17);
         start
             ..words[start..]
                 .find("\n## ")
                 .map_or(words.len(), |at| start + at + 1)
-    });
+    }));
     doc.model = NoteModel::new(doc.words.clone()).with_part(rule);
     let wolves = doc.words.find("Wolves").unwrap();
     doc.model.set_selection(doc.model.caret(wolves));
@@ -433,6 +433,41 @@ fn a_window_follows_the_words_and_holds_the_caret() {
         "the caret stays on the section's words"
     );
     assert_eq!(doc.model.window(), window, "the window shows no change");
+    // Other words loaded under the section's caret (a reload with a long paragraph above the
+    // section): the caret is clipped into the section as the words now give it, and the window
+    // stays the section, so the next letter cannot land in that paragraph.
+    let long = format!("{plan}{}\n\n{rest}", "Rain on the ford. ".repeat(20));
+    doc.model.follow(&long, Follow::Whole);
+    let section =
+        long.find("## What happened\n").unwrap() + 17..long.find("\n## Open").unwrap() + 1;
+    let caret = doc.model.selection().unwrap().range();
+    assert!(
+        section.start <= caret.start && caret.end <= section.end,
+        "a reload's caret is clipped into the section: {caret:?} {section:?}"
+    );
+    assert!(
+        !doc.model.window().holds(long.find("Rain").unwrap()),
+        "the window stays the section"
+    );
+    // The Notes panel: Undo of a step made on the page above the part puts back the selection
+    // it states, and the panel shows from its block.
+    let mut doc = Doc::new(&format!("{plan}{rest}"));
+    doc.model.set_selection(doc.model.caret(0));
+    edit_view(&mut doc, 0, "Then ", false);
+    part_view(&mut doc);
+    let wolves = doc.words.find("Wolves").unwrap();
+    doc.model.set_selection(doc.model.caret(wolves));
+    doc.undo();
+    let caret = doc.model.selection().unwrap().range();
+    assert!(
+        caret.end < plan.len(),
+        "the panel takes the selection Undo states: {caret:?}"
+    );
+    assert_eq!(
+        doc.model.window().start().get(),
+        0,
+        "and shows from its block"
+    );
 }
 
 /// A paste with line endings that reached the draft's own write: the selection it states moves
@@ -618,9 +653,9 @@ proptest! {
         };
         let mut doc = Doc::new(&words);
         let part: crate::note_editor::PartRule = if ends {
-            std::rc::Rc::new(section)
+            crate::note_editor::PartRule::Bounded(std::rc::Rc::new(section))
         } else {
-            crate::note_editor::to_the_end(rule)
+            crate::note_editor::PartRule::ToTheEnd(rule)
         };
         doc.model = NoteModel::new(doc.words.clone()).with_part(part);
         holds(&doc.model)?;
