@@ -457,6 +457,11 @@ pub struct Run {
     /// app works it out when the Timeline or the run changes, for the view to show. The acts
     /// work it out again (`unend`). Never saved.
     pub continue_blocked: Option<&'static str>,
+    /// The step that joined a planned group from the DM screen's encounter tile, with the
+    /// group's name: its footer result shows in that tile while the step is the newest
+    /// (`plan_join_result`). Ends with its step: an Undo, a later step, the run's close.
+    /// Never saved.
+    plan_join: Option<(u64, String)>,
     /// The answer to the DM's last refused Continue fight or Undo of the ending (issue #507),
     /// with the reason it answered and whether the fight's encounter existed then (its words
     /// say so). It belongs to that attempt: Dismiss, the next attempt, the app's next working-out
@@ -927,6 +932,7 @@ impl Run {
             hide_panel: false,
             lookup_open: false,
             continue_blocked: None,
+            plan_join: None,
             unend_refused: None,
             wants_unend: None,
             reopened: false,
@@ -1543,6 +1549,29 @@ impl Run {
         if let Err(error) = self.apply(Command::AddGroup(group, total)) {
             self.error = Some(error);
         }
+    }
+    /// A planned group joins the fight from the DM screen's encounter tile, by the run's own
+    /// add: one step, which the run's Undo takes away. Its result is the step's
+    /// (`plan_join_result`); a refusal is the run's error, as for every add.
+    pub fn join_from_plan(&mut self, group: Arc<RunGroup>) {
+        let name = group.name.clone();
+        match self.apply(Command::AddGroup(group, None)) {
+            Ok(()) => {
+                self.plan_join = self.history_steps.last().map(|step| (*step, name));
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+    /// The newest step's footer result while that step joined a planned group from the
+    /// encounter tile, with the group's name.
+    pub fn plan_join_result(
+        &self,
+    ) -> Option<(crate::design::results::Shown<'_, StepResult>, &str)> {
+        let (step, name) = self.plan_join.as_ref()?;
+        (self.history_steps.last() == Some(step))
+            .then(|| self.newest_step_result())
+            .flatten()
+            .map(|shown| (shown, name.as_str()))
     }
     /// True while the ending is the newest Undo step. Undo then takes the ending away, so the
     /// run shows no second control for that.
@@ -4046,6 +4075,7 @@ impl Run {
             hide_panel: false,
             lookup_open: false,
             continue_blocked: None,
+            plan_join: None,
             unend_refused: None,
             wants_unend: None,
             reopened: true,
