@@ -972,7 +972,12 @@ mod tests {
             // No rows: the state goes once.
             assert!(!rows.clear(window));
             assert!(rows.handles.is_empty());
+            let cleared = rows.ids.clone();
             assert!(!rows.clear(window));
+            assert!(
+                std::sync::Arc::ptr_eq(&cleared, &rows.ids),
+                "a second frame with no rows makes nothing"
+            );
         });
         let given = |act: bool, aside: bool| RowContent {
             name: String::new(),
