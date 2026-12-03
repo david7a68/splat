@@ -50,9 +50,8 @@ pub(super) fn settings_form(
     _window: &mut Window,
     _cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    match &root.pages.screen.settings.as_ref()?.draft {
-        draft => match *draft {},
-    }
+    let draft = &root.pages.screen.settings.as_ref()?.draft;
+    match *draft {}
 }
 
 /// What `tile`'s kind shows in `room`.

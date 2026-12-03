@@ -253,6 +253,8 @@ impl DmScreen {
             Some(bytes) => file::read(bytes),
         };
         self.bytes = Some(bytes);
+        // What Splat took is what the file holds now: the next look is a second away.
+        self.follow.read_now();
         self.changed();
     }
 

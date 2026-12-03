@@ -13,14 +13,11 @@
 //! - **Exact bytes.** An Undo puts back the file's bytes from before its act (no file, when the
 //!   act made it), and refuses with `Nothing was put back. DM screen.json changed since.` when
 //!   the file holds other bytes than the act wrote.
-// Until Arrange mode (step 1b, item 3) and the tile kinds' own changes call them, the acts are
-// called by the model's tests only.
+// A tile's own change (`DmScreen::edit_tile`) is called by the model's tests only, until the
+// entry tile's pins call it.
 #![cfg_attr(
     not(test),
-    allow(
-        dead_code,
-        reason = "Arrange mode and the tile kinds call the acts next"
-    )
+    allow(dead_code, reason = "the entry tile pins call `edit_tile` next")
 )]
 use super::{Change, DmScreen, Grid, GridId, Kind, Screen, TileId, file};
 use crate::design::outcome::{

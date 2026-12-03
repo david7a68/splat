@@ -313,7 +313,11 @@ fn two_grids_show_dots_and_a_preview() {
             for _ in 0..3 {
                 shell.press("down");
             }
-            assert_eq!(row_with_keyboard(&mut shell), Some(2));
+            assert_eq!(
+                row_with_keyboard(&mut shell),
+                Some(2),
+                "the third player's row has the keyboard"
+            );
             let party = tile(&mut shell, "Party");
             let row = shell
                 .bounds("id:screen-party-party-2")
@@ -600,4 +604,272 @@ fn a_lenient_load_keeps_tiles_apart_and_inside() {
     );
     assert!(fight.top() >= party.bottom(), "the fight moved down");
     shell.capture("screen-lenient__01-inside__1920x1080");
+}
+
+/// The DM screen's model as read now, by the tile's id in the grid shown.
+fn place_of(shell: &mut Shell, tile: &str) -> Option<crate::screen::Place> {
+    shell.read(|root| {
+        root.app.screen.screen().ok().and_then(|screen| {
+            screen
+                .grids()
+                .iter()
+                .find_map(|grid| grid.tile(&crate::screen::TileId(tile.into())))
+                .map(|tile| tile.place)
+        })
+    })
+}
+
+fn arranging(shell: &mut Shell) -> bool {
+    shell.read(|root| root.app.screen_mode.arranging())
+}
+
+/// Arrange mode by the pointer: `Arrange` turns it on; a drag on a tile moves an outline at whole
+/// cells, in the accent over free cells and `Taken` over another tile; a release over taken
+/// cells puts the tile back, over free ones moves it, with its result and `Undo` in the page's
+/// footer; Undo puts back the file's bytes; an Undo after a change from outside puts nothing
+/// back and says why.
+#[test]
+fn arrange_mode_moves_a_tile_by_the_pointer() {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    let none = Modifiers::default();
+    for window in SIZES {
+        let suffix = dims(window);
+        let mut shell = at(&sized("screen-arrange", window), window);
+        playing(&mut shell);
+        shell.click("Arrange");
+        assert!(arranging(&mut shell), "Arrange turns Arrange mode on");
+        shell.capture(&format!("screen-arrange__01-idle__{suffix}"));
+        let from = place_of(&mut shell, "fight").expect("the fight");
+        let fight = shell.bounds("move Fight").expect("the fight's cover");
+        let party = shell.bounds("move Party").expect("the party's cover");
+        let column = fight.size.width / 3.0;
+        // Over free cells: the outline in the accent.
+        shell.mouse(Down, fight.center(), none);
+        let free = gpui::point(fight.center().x + column * 4.0, fight.center().y);
+        shell.mouse(Move, free, none);
+        assert!(
+            shell.bounds("drag outline").is_some(),
+            "the outline over free cells"
+        );
+        shell.capture(&format!("screen-arrange__02-drag-free__{suffix}"));
+        // Over the party: `Taken`, and a release there puts the tile back.
+        shell.mouse(Move, party.center(), none);
+        assert!(
+            shell.bounds("drag outline taken").is_some(),
+            "the outline says Taken over another tile"
+        );
+        shell.capture(&format!("screen-arrange__03-drag-taken__{suffix}"));
+        shell.mouse(Up, party.center(), none);
+        assert_eq!(
+            place_of(&mut shell, "fight"),
+            Some(from),
+            "a release over taken cells puts the tile back"
+        );
+        // Over free cells, a release moves it.
+        shell.mouse(Down, fight.center(), none);
+        shell.mouse(Move, free, none);
+        shell.mouse(Up, free, none);
+        let moved = place_of(&mut shell, "fight").expect("the fight");
+        assert_eq!(
+            moved.col(),
+            from.col() + 4,
+            "a release over free cells moves the tile"
+        );
+        assert!(
+            painted(&mut shell).contains("Moved “Fight”."),
+            "the move's result is in the page's footer"
+        );
+        shell.capture(&format!("screen-arrange__04-undo-line__{suffix}"));
+        let path = shell.read(|root| root.app.screen.path().unwrap());
+        let written = fs::read(&path).expect("the first act wrote the file");
+        if window == SIZES[1] {
+            shell.click("Undo move “Fight”");
+            assert_eq!(
+                place_of(&mut shell, "fight"),
+                Some(from),
+                "Undo puts the tile back"
+            );
+            assert!(!path.exists(), "and the file's bytes from before: no file");
+            continue;
+        }
+        // A change from outside before the press: Undo puts nothing back and says why. (One
+        // update, so the page's one-second look cannot read the change first.)
+        let outside = String::from_utf8(written)
+            .unwrap()
+            .replace("Table", "Night");
+        shell.update(|root, _, cx| {
+            fs::write(&path, &outside).unwrap();
+            use crate::design::outcome::{Messages, PaneFrame};
+            let frame = PaneFrame::new();
+            let mut messages = Messages::new();
+            root.app
+                .screen
+                .footer(&frame, &mut messages, &crate::screen::Footer::Page);
+            let ticket = messages
+                .into_plain()
+                .iter()
+                .find_map(|line| line.press_undo())
+                .and_then(|press| press.ticket)
+                .expect("the move's Undo");
+            let _ = root.app.screen.undo(ticket);
+            cx.notify();
+        });
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            outside,
+            "nothing was put back"
+        );
+        assert!(
+            painted(&mut shell).contains("Nothing was put back. DM screen.json changed since."),
+            "the Undo says why"
+        );
+        shell.capture(&format!("screen-arrange__05-undo-refused__{suffix}"));
+    }
+}
+
+/// Arrange mode by the keys: with a tile holding the keyboard the arrows move it a cell, Shift
+/// with an arrow changes its span (never under the kind's least), Delete removes it, and a
+/// place that is not free does nothing; Enter and Escape end Arrange mode. A write over a change
+/// from outside keeps the change and says so.
+#[test]
+fn arrange_mode_by_the_keys() {
+    let mut shell = at("screen-arrange-keys", SIZES[1]);
+    playing(&mut shell);
+    shell.click("Arrange");
+    let party = place_of(&mut shell, "party").expect("the party");
+    shell.press("alt-1");
+    shell.press("down");
+    let now = place_of(&mut shell, "party").expect("the party");
+    assert_eq!(now.row(), party.row() + 1, "Down moves the tile a cell");
+    shell.press("right");
+    assert_eq!(
+        place_of(&mut shell, "party"),
+        Some(now),
+        "a move onto the fight's cells does nothing"
+    );
+    shell.press("up");
+    shell.press("up");
+    assert_eq!(
+        place_of(&mut shell, "party").map(|place| place.row()),
+        Some(0),
+        "a move past the first row does nothing"
+    );
+    shell.press("shift-down");
+    assert_eq!(
+        place_of(&mut shell, "party").map(|place| place.span().rows),
+        Some(party.span().rows + 1),
+        "Shift+Down adds a row"
+    );
+    shell.press("shift-right");
+    assert_eq!(
+        place_of(&mut shell, "party").map(|place| place.span().cols),
+        Some(party.span().cols),
+        "a span onto the fight's cells does nothing"
+    );
+    for _ in 0..5 {
+        shell.press("shift-left");
+    }
+    assert_eq!(
+        place_of(&mut shell, "party").map(|place| place.span().cols),
+        Some(2),
+        "Shift+Left stops at the kind's least span"
+    );
+    shell.press("delete");
+    assert_eq!(
+        place_of(&mut shell, "party"),
+        None,
+        "Delete removes the tile"
+    );
+    assert!(painted(&mut shell).contains("Removed “Party”."));
+    // A write over a change from outside keeps it and says so (one update: the page's look
+    // cannot read the change first).
+    let path = shell.read(|root| root.app.screen.path().unwrap());
+    let outside = fs::read_to_string(&path).unwrap().replace("Table", "Night");
+    shell.update(|root, _, cx| {
+        fs::write(&path, &outside).unwrap();
+        let grid = crate::screen::GridId("table".into());
+        let _ = root.app.screen.arrange(crate::screen::Arrange::RenameGrid {
+            grid,
+            name: "Dawn".into(),
+        });
+        cx.notify();
+    });
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        outside,
+        "the outside change stays"
+    );
+    assert!(
+        painted(&mut shell)
+            .contains("DM screen.json changed outside Splat. Your last change was not saved."),
+        "the page says the change was not saved"
+    );
+    shell.capture("screen-arrange-keys__01-conflict__1920x1080");
+    shell.press("escape");
+    assert!(!arranging(&mut shell), "Escape ends Arrange mode");
+    shell.click("Arrange");
+    shell.press("enter");
+    assert!(!arranging(&mut shell), "Enter ends Arrange mode");
+}
+
+/// Arrange mode's band: grids as tabs, `Add grid`, `Rename` and `Remove grid` (never the last),
+/// `Add tile` (a new tile at the first free place of its default span) and `Row height` (in
+/// steps of 4, kept for this computer); `Arrange` waits while the grid is stacked, and a grid
+/// that becomes stacked ends Arrange mode.
+#[test]
+fn arrange_mode_grids_tiles_and_row_height() {
+    let mut shell = at("screen-arrange-band", SIZES[1]);
+    playing(&mut shell);
+    shell.click("Arrange");
+    shell.click("Add grid");
+    assert_eq!(grid_shown(&mut shell), "Grid 2", "a new grid is shown");
+    shell.click("Add tile");
+    shell.click("Party");
+    let added = shell.read(|root| {
+        root.app.screen.screen().unwrap().grids()[1]
+            .tiles()
+            .iter()
+            .map(|tile| (tile.kind.title(), tile.place.col(), tile.place.row()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        added,
+        [("Party".to_owned(), 0, 0)],
+        "at the first free place"
+    );
+    shell.click("More for grid “Grid 2”");
+    shell.click("Rename");
+    shell.type_text("Downtime");
+    shell.press("enter");
+    assert_eq!(grid_shown(&mut shell), "Downtime", "the grid is renamed");
+    shell.capture("screen-arrange-band__01-grids__1920x1080");
+    shell.click("More for grid “Downtime”");
+    shell.click("Remove grid");
+    assert_eq!(grid_shown(&mut shell), "Table", "the grid is removed");
+    let before = tile(&mut shell, "Party").size.height;
+    shell.click("Increase Row height");
+    assert_eq!(
+        shell.read(|root| root.app.screen_kept.row_height),
+        Some(76),
+        "a step of 4, kept for this computer"
+    );
+    assert!(
+        tile(&mut shell, "Party").size.height > before,
+        "the rows are taller"
+    );
+    shell.click("Done");
+    // Stacked (Lookup beside a half-screen window): a grid that becomes stacked ends Arrange
+    // mode, and Arrange waits while it is.
+    let mut narrow = at("screen-arrange-stacked", SIZES[0]);
+    playing(&mut narrow);
+    narrow.click("Arrange");
+    assert!(arranging(&mut narrow));
+    narrow.update(|root, _, _| root.app.toggle_lookup());
+    assert!(!arranging(&mut narrow), "a stacked grid ends Arrange mode");
+    narrow.click("Arrange");
+    assert!(
+        !arranging(&mut narrow),
+        "Arrange waits while the grid is stacked"
+    );
+    narrow.capture("screen-arrange-stacked__01-blocked__960x1080");
 }

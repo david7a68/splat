@@ -195,25 +195,99 @@ fn a_place_stays_inside_the_columns() {
     );
 }
 
-/// The mode's moves over every sequence of three: Arrange starts only from Play and never while
-/// the grid is stacked; Done and a stacked grid end it; tiles act exactly in Play.
+/// The mode's one function over long random sequences of moves, against a model: Arrange starts
+/// only from Play and never while the grid is stacked; Done and a stacked grid end it (and any
+/// drag with it); a drag exists only in Arrange; a move keeps the grabbed cell under the
+/// pointer, a new span never goes under the kind's least or past column 12; a release gives the
+/// one change its drag made, and nothing when the tile is where it was. Tiles act exactly in
+/// Play.
 #[test]
 fn the_mode_moves_by_its_one_function() {
-    let moves = [Move::Arrange, Move::Done, Move::Stacked];
-    for a in moves {
-        for b in moves {
-            for c in moves {
-                for stacked in [false, true] {
-                    let mut mode = Mode::default();
-                    let mut model_arranging = false;
-                    for to in [a, b, c] {
-                        mode = mode.go(to, stacked);
-                        model_arranging = match to {
-                            Move::Arrange => model_arranging || !stacked,
-                            Move::Done | Move::Stacked => false,
-                        };
-                        assert_eq!(mode == Mode::Arrange, model_arranging, "{a:?} {b:?} {c:?}");
-                        assert_eq!(mode.tiles_act(), !model_arranging);
+    let grid = built_in().grids()[0].clone();
+    let party = grid.tile(&TileId("party".into())).unwrap().clone();
+    let least = party.kind.spec().least;
+    for seed in 1..=60_u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut mode = Mode::default();
+        let mut arranging = false;
+        let mut drag: Option<(bool, (u16, u32))> = None;
+        for _ in 0..80 {
+            let cell = (dice.roll(12) as u16, dice.roll(8) as u32);
+            let stacked = dice.roll(5) == 0;
+            let to = match dice.roll(6) {
+                0 => Move::Arrange,
+                1 => Move::Done,
+                2 if stacked => Move::Stacked,
+                2 | 3 => Move::Grab {
+                    tile: party.id.clone(),
+                    from: party.place,
+                    resize: dice.roll(2) == 0,
+                    cell: (
+                        party.place.col() + dice.roll(u64::from(party.place.span().cols)) as u16,
+                        party.place.row() + dice.roll(u64::from(party.place.span().rows)) as u32,
+                    ),
+                },
+                4 => Move::Over { cell },
+                _ => Move::Release,
+            };
+            let made = mode.go(to.clone(), stacked, &grid);
+            match &to {
+                Move::Arrange => arranging |= !stacked,
+                Move::Done | Move::Stacked => {
+                    arranging = false;
+                    drag = None;
+                }
+                Move::Grab { resize, cell, .. } if arranging => drag = Some((*resize, *cell)),
+                Move::Release => {
+                    let held = drag.take().is_some();
+                    match &made {
+                        Some(Change::Place { tile, to }) => {
+                            assert!(
+                                held,
+                                "seed {seed}: a release without a drag changes nothing"
+                            );
+                            assert_eq!(*tile, party.id);
+                            assert_ne!(*to, party.place, "seed {seed}: only a move or a new span");
+                        }
+                        Some(other) => panic!("seed {seed}: a release gave {other:?}"),
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+            if !matches!(to, Move::Release) {
+                assert_eq!(made, None, "seed {seed}: only a release changes the grid");
+            }
+            assert_eq!(mode.arranging(), arranging, "seed {seed}: {to:?}");
+            assert_eq!(mode.tiles_act(), !arranging);
+            assert_eq!(mode.drag().is_some(), drag.is_some(), "seed {seed}: {to:?}");
+            if let (Some(held), Some((resize, grabbed))) = (mode.drag(), drag) {
+                let place = held.to;
+                assert!(
+                    place.col() + place.span().cols <= COLUMNS,
+                    "inside the columns"
+                );
+                if resize {
+                    assert_eq!(
+                        (place.col(), place.row()),
+                        (party.place.col(), party.place.row())
+                    );
+                    assert!(place.span().cols >= least.cols && place.span().rows >= least.rows);
+                } else {
+                    assert_eq!(place.span(), party.place.span(), "a move keeps the span");
+                    // Where no edge stops it, the grabbed cell stays under the pointer.
+                    if let Move::Over { cell } = &to {
+                        let off = (grabbed.0 - party.place.col(), grabbed.1 - party.place.row());
+                        let fits = cell.0 >= off.0
+                            && cell.0 - off.0 + place.span().cols <= COLUMNS
+                            && cell.1 >= off.1;
+                        if fits {
+                            assert_eq!(
+                                (place.col() + off.0, place.row() + off.1),
+                                *cell,
+                                "seed {seed}: the grabbed cell stays under the pointer"
+                            );
+                        }
                     }
                 }
             }
@@ -537,7 +611,9 @@ fn a_write_keeps_a_change_from_outside() {
     assert_eq!(fs::read_to_string(&path).unwrap(), outside);
     let (words, _) = footer_of(&screen, &Footer::Page);
     assert!(
-        words[0].starts_with("Nothing was put back. DM screen.json changed since."),
+        words.first().is_some_and(
+            |words| words.starts_with("Nothing was put back. DM screen.json changed since.")
+        ),
         "the Undo says why: {words:?}"
     );
     // A write over a change Splat has not read yet keeps it and says so.

@@ -104,10 +104,6 @@ pub struct Tile {
 
 /// One change of a grid's tiles. [`Grid::apply`] makes each, or refuses it and changes nothing.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Arrange mode moves and removes tiles (step 1b)")
-)]
 pub enum Change {
     /// A new tile at its place.
     Add(Tile),

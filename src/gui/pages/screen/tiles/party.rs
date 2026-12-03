@@ -267,6 +267,7 @@ fn item(
         label,
     )
     .focus_handle(&row.focus)
+    .inert(row.inert)
     .selected(row.chosen)
     .height(height)
     .on_click(cx.listener(move |root, _, _, cx| {

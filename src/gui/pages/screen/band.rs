@@ -19,10 +19,27 @@ pub(super) fn render(
     root: &mut SplatRoot,
     shown: &ShownGrid,
     grid_width: Pixels,
+    stacked: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    let band = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(S)
+        .flex_none()
+        .h(Density::Read.row())
+        .border_t(theme::HAIRLINE_WIDTH)
+        .border_color(c.hairline);
+    if root.app.screen_mode.arranging() {
+        let (left, right) = super::arrange::band(root, shown, window, cx);
+        return band
+            .child(div().flex_1().min_w_0().child(left))
+            .child(right)
+            .into_any_element();
+    }
     let mut dots = div().flex().flex_row().items_center().flex_none();
     if shown.grids.len() > 1 {
         while root.pages.screen.dots.len() < shown.grids.len() {
@@ -36,22 +53,22 @@ pub(super) fn render(
             dots = dots.child(dot(root, shown, at, grid_width, row_height, window, cx));
         }
     }
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .h(Density::Read.row())
-        .border_t(theme::HAIRLINE_WIDTH)
-        .border_color(c.hairline)
-        .child(div().flex_1().min_w_0().child(kit::text::one_line(
-            Type::Small,
-            c.muted,
-            shown.grid.name.clone(),
-        )))
-        .child(dots)
-        .child(div().flex_1().min_w_0())
-        .into_any_element()
+    band.child(div().flex_1().min_w_0().child(kit::text::one_line(
+        Type::Small,
+        c.muted,
+        shown.grid.name.clone(),
+    )))
+    .child(dots)
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .child(super::arrange::arrange_button(stacked, cx)),
+    )
+    .into_any_element()
 }
 
 /// Grid `at`'s dot: a 24 px target that shows the grid, with its preview on hover and focus.
