@@ -636,8 +636,8 @@ struct Prepared {
     width: Option<Pixels>,
     /// Each table's columns and rows, for the width they were laid out at.
     tables: HashMap<usize, (Pixels, Rc<table::Laid>)>,
-    /// Each roll table's typed roll.
-    typed: HashMap<usize, String>,
+    /// Each roll table's typed roll, by the table in its document.
+    typed: HashMap<crate::roll_table::TableKey, String>,
     /// Where each linked paragraph's links were laid out, for their targets.
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
@@ -839,7 +839,10 @@ impl RenderOnce for Markdown {
             kept: kept.clone(),
             reader: crate::roll_table::Reader::new(
                 Key::new("gpui_reader").with(format!("{:?}", self.id)),
-                self.document,
+                self.document
+                    .map_or(crate::roll_table::Document::HostWords, |id| {
+                        crate::roll_table::Document::Note(id)
+                    }),
             ),
             column: self.jump.clone(),
             presses: presses.clone(),
@@ -2128,8 +2131,8 @@ impl Draw {
     }
 
     /// The key a roll table's state has in the state context: this reader's and the table's.
-    fn roll_reader(&self, at: usize) -> crate::roll_table::Reader {
-        self.reader.at(at)
+    fn roll_reader(&self, at: usize) -> crate::roll_table::TableKey {
+        self.reader.table(at)
     }
 
     /// **Roll** and a box for a typed result under a marked table, its result line, and its
@@ -2159,14 +2162,14 @@ impl Draw {
             .kept
             .read(cx)
             .typed
-            .get(&at)
+            .get(&reader)
             .cloned()
             .unwrap_or_default();
         let on_change = {
             let kept = self.kept.clone();
             move |words: &str, _: &mut Window, cx: &mut App| {
                 kept.update(cx, |kept, _| {
-                    kept.typed.insert(at, words.to_owned());
+                    kept.typed.insert(reader, words.to_owned());
                 });
             }
         };
@@ -2176,7 +2179,8 @@ impl Draw {
             let ctx = self.ctx.clone();
             let key = marker.key.clone();
             move |window: &mut Window, cx: &mut App| {
-                let typed = kept.update(cx, |kept, _| kept.typed.remove(&at).unwrap_or_default());
+                let typed =
+                    kept.update(cx, |kept, _| kept.typed.remove(&reader).unwrap_or_default());
                 match crate::design::parse_signed(&typed) {
                     Some(value) => ask(Some(value), window),
                     None if typed.trim().is_empty() => {}
@@ -2250,16 +2254,19 @@ impl Draw {
                             .map(|button| source::control(button, self.presses.as_ref()))
                     })
                     .child(
-                        super::TextField::new(self.child_id(format!("typed-{at}")), typed)
-                            .on_focused(typed_focused)
-                            .placeholder("Typed roll")
-                            .name(format!(
-                                "Typed roll for {}",
-                                crate::design::reader::human_label(&marker.key)
-                            ))
-                            .width(crate::gui::theme::XXL * 3.0)
-                            .on_change(on_change)
-                            .on_enter(on_enter),
+                        super::TextField::new(
+                            self.child_id(format!("typed-{at}-{reader:?}")),
+                            typed,
+                        )
+                        .on_focused(typed_focused)
+                        .placeholder("Typed roll")
+                        .name(format!(
+                            "Typed roll for {}",
+                            crate::design::reader::human_label(&marker.key)
+                        ))
+                        .width(crate::gui::theme::XXL * 3.0)
+                        .on_change(on_change)
+                        .on_enter(on_enter),
                     ),
             )
             // One line under the Roll row is kept for the result, so a roll moves nothing.

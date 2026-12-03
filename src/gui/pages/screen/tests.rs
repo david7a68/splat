@@ -1254,6 +1254,72 @@ fn entry_tile_links_open_in_lookup() {
     assert!(arranging(&mut shell));
     shell.capture("screen-entries-links__02-arrange__1920x1080");
     shell.click("Done");
+    // A plain press on a note link with a heading opens the note in Lookup at that heading,
+    // through Lookup's own route.
+    let filler: String = (1..=60)
+        .map(|n| format!("Line {n} of the keep.\n\n"))
+        .collect();
+    fs::write(
+        campaign.join("Keep.md"),
+        format!("# Keep\n\n{filler}## Vault\n\nThe vault is under the keep.\n"),
+    )
+    .unwrap();
+    fs::write(
+        campaign.join("Gate.md"),
+        "# Gate\n\nSee [[Keep#Vault|the vault]].\n",
+    )
+    .unwrap();
+    // Two notes from one template: one roll table each, one key.
+    let trip = |name: &str| {
+        format!(
+            "# {name}\n\n<!-- splat:rolls key=trip dice=1d20 -->\n\n| d20 | Trip |\n|---|---|\n\
+             | 1-10 | Rough. |\n| 11-20 | Clean. |\n"
+        )
+    };
+    fs::write(campaign.join("Trip A.md"), trip("Trip A")).unwrap();
+    fs::write(campaign.join("Trip B.md"), trip("Trip B")).unwrap();
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    shell.wait_for_index();
+    let notes = [
+        pin_of(&mut shell, "Gate"),
+        pin_of(&mut shell, "Trip A"),
+        pin_of(&mut shell, "Trip B"),
+    ];
+    write_screen(&mut shell, &entries_screen(&notes, 6, 8));
+    shell.wait_for_index();
+    shell.click("tab Gate");
+    let vault = link_named(&mut shell, "the vault");
+    shell.click_at(vault);
+    shell.settle();
+    assert_eq!(lookup_entry(&mut shell).as_deref(), Some("Keep"));
+    let look = tile(&mut shell, "Lookup");
+    // Without the heading, Lookup opens Keep at its top, and the heading is far below the tile.
+    assert!(
+        shell
+            .texts()
+            .into_iter()
+            .any(|(words, at)| words == "Vault" && look.contains(&at.center())),
+        "the heading is in view in Lookup"
+    );
+    // A typed roll is the table's in its own note: another note from the template has none. A
+    // field's words are not painted text, so Enter shows them: an empty field rolls nothing.
+    let result = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(&format!("{}: ", crate::gui::kit::markdown::ROLL_RESULT)))
+    };
+    shell.click("tab Trip A");
+    shell.click("Typed roll for Trip");
+    shell.type_text("17");
+    shell.click("tab Trip B");
+    shell.click("Typed roll for Trip");
+    shell.press("enter");
+    assert_eq!(result(), None, "Trip B's field has none of Trip A's roll");
+    shell.click("tab Trip A");
+    shell.click("Typed roll for Trip");
+    shell.press("enter");
+    let rolled = result().expect("Trip A keeps its own typed roll");
+    assert!(rolled.contains("17"), "{rolled}");
     // On a grid without the Lookup tile, a plain press opens the side panel.
     let no_lookup = serde_json::json!({ "version": 1, "grids": [ { "id": "table", "name": "Table",
         "tiles": [ { "id": "pins", "col": 0, "row": 0, "cols": 6, "rows": 8, "kind": "entries",
