@@ -1037,6 +1037,9 @@ Each link has its own target over its words. The paragraph's words element place
 in the same frame (`kit::markdown::words`), so no frame draws a link without its target. A press held on a
 link acts at its release while the words stay the same: a new link index or new art between the press and
 the release (a saved note, a sync) does not end it, and the link goes where the index at the release says.
+Each link, figure, task box and Roll button is known by the source byte it starts at (`parse::Control`), never
+by its count among the others: its press, its id and its focus stay with it when a new index or new art adds or
+takes away other controls, and a release acts only on the control that was pressed.
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note
