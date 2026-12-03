@@ -149,13 +149,19 @@ impl DmScreen {
 
     /// Whether `key` still names a tile of this DM screen.
     pub fn holds(&self, key: &TileKey) -> bool {
-        self.path().as_deref() == Some(key.file.as_path())
-            && self.screen().is_ok_and(|screen| {
-                screen
-                    .grids()
-                    .iter()
-                    .find(|grid| grid.id == key.grid)
-                    .is_some_and(|grid| grid.tile(&key.tile).is_some())
-            })
+        self.tile(key).is_some()
+    }
+
+    /// The tile `key` names, while this DM screen still has it.
+    pub fn tile(&self, key: &TileKey) -> Option<&Tile> {
+        if self.path().as_deref() != Some(key.file.as_path()) {
+            return None;
+        }
+        let screen = self.screen().ok()?;
+        screen
+            .grids()
+            .iter()
+            .find(|grid| grid.id == key.grid)?
+            .tile(&key.tile)
     }
 }

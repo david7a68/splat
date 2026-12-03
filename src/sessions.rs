@@ -20,6 +20,17 @@ mod slash;
 /// The `/` menu's rules, for the GPUI note.
 pub use slash::plain as slash_plain;
 
+/// A view of the open session's note, each with its own editor and caret: the Sessions page's,
+/// the Notes panel's, or a DM screen section tile's on this session's note (by the tile's key,
+/// `K`, which only the GUI knows). The words and their one typing history are the draft's,
+/// whichever view the DM writes in.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum NoteView<K> {
+    Page,
+    Panel,
+    Tile(K),
+}
+
 use crate::{
     content_workspace::{CampaignDocument, patch_fields},
     library::write_note,

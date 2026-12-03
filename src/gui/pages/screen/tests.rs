@@ -1385,6 +1385,68 @@ fn section_tile_states() {
             read,
             "a frame where nothing changed reads no headings"
         );
+        // The note's `/` menu in a tile on this session's note (`Recap`, a narrow span at the
+        // grid's right edge): `/` opens it at the `/`, inside the window; a command acts on the
+        // note's one draft; Escape after a command closes it, and the caret stays in the tile.
+        shell.click("Write here");
+        assert_eq!(focused_tile(&mut shell).as_deref(), Some("plan"));
+        shell.type_text("/");
+        let rows = [shell.bounds("Search"), shell.bounds("Generate NPC")];
+        assert!(
+            rows.iter().all(Option::is_some),
+            "the / menu lists its commands in the tile"
+        );
+        for row in rows.into_iter().flatten() {
+            assert!(
+                row.left() >= px(0.0)
+                    && row.right() <= px(window.0)
+                    && row.bottom() <= px(window.1),
+                "the menu stays inside the window: {row:?}"
+            );
+        }
+        shell.capture(&format!("screen-section-states__05-slash-menu__{suffix}"));
+        shell.type_text("se");
+        shell.press("enter");
+        shell.type_text("gate");
+        assert!(
+            shell.bounds("id:slash-result-0").is_some(),
+            "the search finds the note"
+        );
+        shell.press("enter");
+        let words = session_words(&mut shell);
+        let recap = crate::sessions::section(&words, "Recap").expect("the heading");
+        assert!(
+            words[recap.words].starts_with("[[Gate"),
+            "the link goes into the note's one draft, where the / was: {words:?}"
+        );
+        shell.type_text(" /se");
+        shell.press("enter");
+        assert!(
+            shell.bounds("id:slash-search").is_some(),
+            "the search opens"
+        );
+        shell.press("escape");
+        assert!(
+            shell.bounds("id:slash-search").is_none(),
+            "Escape closes the menu"
+        );
+        assert_eq!(
+            focused_tile(&mut shell).as_deref(),
+            Some("plan"),
+            "the keyboard stays in the tile"
+        );
+        let (caret, shown) = section_read(&mut shell, "plan");
+        assert!(
+            shown.start <= caret.start && caret.end <= shown.end,
+            "the caret stays in the window: {caret:?} {shown:?}"
+        );
+        shell.type_text("x");
+        let words = session_words(&mut shell);
+        let recap = crate::sessions::section(&words, "Recap").expect("the heading");
+        assert!(
+            words[recap.words].trim_end().ends_with("]] x"),
+            "no link, and the words go on at the caret: {words:?}"
+        );
         // The settings of the tile on a note that is not there (Arrange mode, its `Settings`):
         // the path names no note; the heading is chosen from the note's headings once the
         // path names one; `Save` waits for a heading, and writes the note and the heading the

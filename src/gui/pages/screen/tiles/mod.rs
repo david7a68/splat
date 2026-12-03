@@ -13,6 +13,7 @@ mod section;
 
 #[cfg(test)]
 pub(super) use section::editor_of;
+pub(crate) use section::session_editor;
 pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]

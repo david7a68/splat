@@ -22,6 +22,7 @@ mod arrange;
 mod band;
 mod keys;
 pub(crate) use keys::{key_down, notes_key, save_key};
+pub(crate) use tiles::session_editor;
 mod settings;
 mod tile;
 mod tiles;

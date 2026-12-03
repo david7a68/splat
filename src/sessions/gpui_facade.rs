@@ -1427,12 +1427,15 @@ impl Sessions {
 
     /// A place another act wrote to (the plan's rewards), for the page's note editor to bring
     /// into view, focus or not, once: a byte of the whole note. `None` when nothing waits, in
-    /// the Notes panel, and when the note changed since the write (the place is the draft's,
-    /// `Place`).
-    pub fn gv_take_caret_to_show(&mut self, in_panel: bool) -> Option<usize> {
-        // The jump is the page's note editor's, beside the plan that wrote it. The Notes panel
+    /// another view of the note (the Notes panel, a DM screen tile), and when the note changed
+    /// since the write (the place is the draft's, `Place`).
+    pub fn gv_take_caret_to_show<K>(
+        &mut self,
+        view: &crate::sessions::NoteView<K>,
+    ) -> Option<usize> {
+        // The jump is the page's note editor's, beside the plan that wrote it. Another view
         // never takes it: the DM types there where they left off.
-        if in_panel {
+        if !matches!(view, crate::sessions::NoteView::Page) {
             return None;
         }
         let (session, place) = self.caret_to_show.take()?;
@@ -1559,9 +1562,14 @@ impl Sessions {
     /// Where the keyboard is: in the note's editor (`focused`), or in another control
     /// (`elsewhere`). Narrowing keeps whichever side the DM last worked in: the note while it has
     /// focus, the plan once focus moves to a plan control.
-    pub fn gv_note_has_focus(&mut self, in_panel: bool, focused: bool, elsewhere: bool) {
+    pub fn gv_note_has_focus<K>(
+        &mut self,
+        view: &crate::sessions::NoteView<K>,
+        focused: bool,
+        elsewhere: bool,
+    ) {
         self.note_had_focus = focused;
-        if in_panel {
+        if !matches!(view, crate::sessions::NoteView::Page) {
             return;
         }
         if focused && self.tab == Tab::Plan {

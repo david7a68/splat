@@ -3853,6 +3853,10 @@ Each kind has a least span, below which a resize stops, and a default span for a
   - It is one more view of the note's one draft. The draft owns the words, their autosave and their one
     typing history: Ctrl+Z in the tile takes back the note's last text step, wherever it is, and a tile
     whose window does not hold that step shows no change. Ctrl+S saves the note.
+  - On this session's note, the note's `/` menu works in the tile as on Sessions: it opens at the `/` in
+    the tile, stays inside the window, and its link goes into the note's one draft. Escape after a command
+    puts the caret back in the window. A tile on a note of the campaign has no `/` menu: World's editor
+    has none.
 - With no such heading, the tile says `No “NPCs” heading in this session’s note` (or the note's name), with
   `Add the heading`, which appends it to the note as a text step. A heading with no line under it before
   the next heading says `Nothing under “NPCs” yet.`, with `Write here`, which puts a line break under it as a

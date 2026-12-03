@@ -18,13 +18,17 @@
 //! - **Keys.** Enter on the tile acts on its state (`Add the heading`, `Write here`); Ctrl+J
 //!   gives the keyboard to the first section tile on this session's note (`take_keyboard`);
 //!   Ctrl+S saves the note of the tile that has the keyboard (`save_key`).
+//! - **This session's note is one more view of it** (`NoteView::Tile`): its edits and steps go
+//!   through the Sessions note's own (`sessions::note_edited`), so the note's `/` menu opens in
+//!   the tile and acts on the one draft. A note of the campaign has no `/` menu (World has none).
 use super::super::tile::{Body, Room, Stamped, View};
+use crate::gui::pages::sessions::NoteView;
 use crate::gui::theme::Type;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::screen::{Section, Target, Tile, TileKey};
 use crate::sessions::Headings;
-use gpui::{Context, ElementId, IntoElement, SharedString, Window};
-use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
+use gpui::{Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -54,27 +58,61 @@ impl NoteDraft {
         self.words(root).map(|(snapshot, _)| snapshot)
     }
 
-    /// The DM's edit in the tile, from words of revision `base`.
-    fn edit(self, root: &mut SplatRoot, base: BodyRevision, edit: Edit) -> Option<Applied> {
+    /// The DM's edit in tile `key`, from words of revision `base`, and the draft after it. This
+    /// session's note takes it as the Sessions note takes every view's edit, `/` menu and all.
+    fn edited(
+        self,
+        root: &mut SplatRoot,
+        key: &TileKey,
+        base: BodyRevision,
+        edit: Edit,
+        cx: &mut Context<SplatRoot>,
+    ) -> Option<kit::EditAnswer> {
         match self {
             Self::Session(session) => (root.app.sessions.gv_selected() == Some(session))
-                .then(|| root.app.sessions.gv_note_edit(base, edit))
+                .then(|| {
+                    crate::gui::pages::sessions::note_edited(
+                        root,
+                        &NoteView::Tile(key.clone()),
+                        edit,
+                        base,
+                        cx,
+                    )
+                })
                 .flatten(),
             Self::World { campaign, id } => {
-                world_texts(root).edit(campaign, id, crate::world::texts::Place::World, base, edit)
+                let applied = world_texts(root).edit(
+                    campaign,
+                    id,
+                    crate::world::texts::Place::World,
+                    base,
+                    edit,
+                );
+                cx.notify();
+                Some(kit::EditAnswer {
+                    applied,
+                    now: self.snapshot(root)?,
+                })
             }
         }
     }
 
-    /// Ctrl+Z (`back`) or Ctrl+Y in the tile: a step of the note's one typing history.
-    fn step(self, root: &mut SplatRoot, back: bool) -> bool {
+    /// Ctrl+Z (`back`) or Ctrl+Y in the tile: a step of the note's one typing history, and the
+    /// draft after it.
+    fn stepped(
+        self,
+        root: &mut SplatRoot,
+        back: bool,
+        cx: &mut Context<SplatRoot>,
+    ) -> Option<Snapshot> {
         match self {
-            Self::Session(session) => {
-                root.app.sessions.gv_selected() == Some(session)
-                    && root.app.sessions.gv_note_step(back)
-            }
+            Self::Session(session) => (root.app.sessions.gv_selected() == Some(session))
+                .then(|| crate::gui::pages::sessions::note_stepped(root, back, cx))
+                .flatten(),
             Self::World { campaign, id } => {
-                world_texts(root).step(campaign, id, crate::world::texts::Place::World, back)
+                world_texts(root).step(campaign, id, crate::world::texts::Place::World, back);
+                cx.notify();
+                self.snapshot(root)
             }
         }
     }
@@ -136,6 +174,30 @@ struct ReadOf {
     id: Uuid,
     generation: u64,
     heading: String,
+}
+
+/// Tile `key`'s editor of this session's note, while the tile shows it: the note's view
+/// `NoteView::Tile`, where the `/` menu reads its caret and draws.
+pub(crate) fn session_editor(root: &SplatRoot, key: &TileKey) -> Option<kit::NoteHandle> {
+    let crate::screen::Kind::Section(section) = &root.app.screen.tile(key)?.kind else {
+        return None;
+    };
+    if section.target != Target::ThisSession {
+        return None;
+    }
+    let now = (
+        NoteDraft::Session(root.app.sessions.gv_selected()?),
+        section.heading.clone(),
+    );
+    root.pages
+        .screen
+        .tile_if(key)?
+        .kind
+        .section
+        .editor
+        .as_ref()?
+        .get(&now)
+        .cloned()
 }
 
 /// Tile `key`'s editor of its section's note as it is now, if it has one (tests).
@@ -401,6 +463,7 @@ pub(super) fn view(
     }
     let scroll = root.pages.screen.tile(&room.key, cx).body.clone();
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
+    let edits = room.key.clone();
     let mut editor = kit::NoteEditor::new(at("note"), snapshot)
         .handle(&handle)
         .name(tile.kind.title())
@@ -416,24 +479,13 @@ pub(super) fn view(
         }))
         .on_edit(move |edit, base, _, cx| {
             on_edit
-                .update(cx, |root, cx| {
-                    let applied = draft.edit(root, base, edit);
-                    cx.notify();
-                    Some(kit::EditAnswer {
-                        applied,
-                        now: draft.snapshot(root)?,
-                    })
-                })
+                .update(cx, |root, cx| draft.edited(root, &edits, base, edit, cx))
                 .ok()
                 .flatten()
         })
         .on_step(move |back, _, cx| {
             on_step
-                .update(cx, |root, cx| {
-                    draft.step(root, back);
-                    cx.notify();
-                    draft.snapshot(root)
-                })
+                .update(cx, |root, cx| draft.stepped(root, back, cx))
                 .ok()
                 .flatten()
         });
@@ -443,9 +495,22 @@ pub(super) fn view(
             .entry(name)
             .managed(crate::world::texts::managed_block);
     }
+    // The `/` menu of this session's note, while it is open in this tile.
+    let menu = match draft {
+        NoteDraft::Session(_) => {
+            crate::gui::pages::sessions::slash_menu(root, &NoteView::Tile(room.key.clone()), cx)
+        }
+        NoteDraft::World { .. } => None,
+    };
     View {
         actions,
-        body: Body::Content(editor.into_any_element()),
+        body: Body::Content(
+            div()
+                .relative()
+                .child(editor)
+                .children(menu)
+                .into_any_element(),
+        ),
     }
 }
 
@@ -855,7 +920,6 @@ pub(super) fn settings_form(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    use gpui::{ParentElement, Styled, div};
     let settings = settings_mut(root)?;
     let (on, path, heading) = (settings.on, settings.path.clone(), settings.heading.clone());
     // The headings offered: this session's note's (read once per change of its words), or the
