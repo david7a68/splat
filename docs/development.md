@@ -256,6 +256,10 @@ fn library_browse() {
   runs frames until the app is idle. It also waits for a read of the party's sheets in flight, on the
   read's own result: the party bar, the run's Sheet tab and synced roster rows
   show those sheets. `wait(Duration)` moves the clock on (timers, the poll).
+- `outside_change(bytes)` is the one way a test lands an outside change of the DM screen's file: the
+  bytes go in, the page's follower is brought to the wake it asked for on its own clock (a page that
+  forgot to ask fails there), and one pass of the frame logic takes it, with no sleep, no other part's
+  timer and no forced draw before it.
 - `type_then_press_unsettled(words, keys)` sends each letter and then each key as its own event, with
   no settle and no task run between, then settles: a check that the last letters before Ctrl+S reach
   the file. It cannot hold a draw back: GPUI's test mode draws a dirty window when an event ends, so

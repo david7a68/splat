@@ -522,20 +522,19 @@ impl DmScreen {
 
     /// Each line of `footer`: the result of the last write with its Undo when it shows there,
     /// and the answer to an act that did not land when it is that footer's.
-    pub fn footer<'f>(
+    pub fn footer<'f, A: Clone + 'static>(
         &self,
         frame: &'f PaneFrame,
-        messages: &mut Messages<'f, FooterAct>,
+        messages: &mut Messages<'f, A>,
         footer: &Footer,
+        undo: A,
     ) {
         if let Some(path) = self.path()
             && let Some(shown) = self.undos.get(&ScreenFile(path))
             && shown.value().footer == *footer
         {
-            messages.kept(shown.outcome(frame, |undo| {
-                KeptOutcome::Done(
-                    Done::new(undo.told.verb, undo.told.object.clone()).undo(FooterAct::Undo),
-                )
+            messages.kept(shown.outcome(frame, |kept| {
+                KeptOutcome::Done(Done::new(kept.told.verb, kept.told.object.clone()).undo(undo))
             }));
         }
         if let Some(answer) = &self.answer
