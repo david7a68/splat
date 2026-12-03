@@ -67,6 +67,13 @@ impl Default for Kept {
     }
 }
 
+impl Kept {
+    /// The Play view ends (Arrange starts): the `+` search, part of that view, closes with it.
+    pub(super) fn end_play(&mut self) {
+        self.search = Stamped::new(Pins::default(), None);
+    }
+}
+
 /// The `+` search: its own words, the chosen result by its entry, and the results for the words.
 struct Search {
     words: String,

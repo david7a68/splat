@@ -166,6 +166,10 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
     if let Some(release) = released {
         let _ = root.app.screen.commit(release.held, release.act);
     }
+    // The move into Arrange ends the Play view: what lives only in it ends here.
+    if super::mode(root, window).arranging() {
+        root.pages.screen.end_play();
+    }
     cx.notify();
 }
 

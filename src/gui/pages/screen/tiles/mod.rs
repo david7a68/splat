@@ -23,6 +23,14 @@ pub(crate) struct Kept {
     pub(crate) entries: entries::Kept,
 }
 
+impl Kept {
+    /// The Play view ends (Arrange starts): what lives only in a kind's view ends with it.
+    pub(crate) fn end_play(&mut self) {
+        let Self { party: _, entries } = self;
+        entries.end_play();
+    }
+}
+
 /// A kind's settings in progress, kept by the page while its settings dialog is open
 /// (`super::settings`): one variant for each kind that has settings, holding its own module's
 /// draft type. A kind with no variant has no settings, and its tile has no `Settings`.

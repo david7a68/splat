@@ -133,6 +133,17 @@ impl State {
             })
     }
 
+    /// The Play view ends (Arrange starts): each tile's view state that lives only in Play.
+    fn end_play(&mut self) {
+        for tile in self
+            .loaded
+            .iter_mut()
+            .flat_map(|loaded| loaded.tiles.values_mut())
+        {
+            tile.kind.end_play();
+        }
+    }
+
     /// The state of the tile `key` names, when it has shown.
     pub(crate) fn tile_if(&self, key: &TileKey) -> Option<&TileState> {
         self.loaded.as_ref()?.tiles.get(key)
@@ -230,7 +241,8 @@ pub(super) fn undo(root: &mut SplatRoot, ticket: crate::design::results::Ticket)
 /// Escape for a tile on the grid drawn that holds the keyboard (an entry tile's open `+` search
 /// closes), before the shell's Escape closes another panel. True when a tile took it.
 pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
-    if root.app.page != crate::Page::Screen {
+    // A tile's own view, and so its search, is drawn only in Play.
+    if root.app.page != crate::Page::Screen || mode(root, window).arranging() {
         return false;
     }
     let Some(View::Grid(shown)) = view(root) else {

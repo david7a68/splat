@@ -1439,6 +1439,17 @@ fn entry_tile_search() {
         "and leaves the Notes panel open"
     );
     shell.press("ctrl-j");
+    // The search is part of the Play view: Arrange ends it, so Escape in Arrange is Arrange's
+    // (Done), and the search does not come back with Play.
+    shell.click("id:screen-table-pins-pin-first");
+    shell.click("Arrange");
+    shell.press("alt-1");
+    shell.press("escape");
+    assert!(!arranging(&mut shell), "Escape in Arrange is Done");
+    assert!(
+        shell.bounds("Search entries to pin").is_none(),
+        "the search ended with the Play view"
+    );
     let pins = [
         pin_of(&mut shell, "Goblin Boss"),
         pin_of(&mut shell, "Setting"),
