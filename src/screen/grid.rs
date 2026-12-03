@@ -1,0 +1,269 @@
+//! Places, tiles and grids. A [`Place`] is whole cells inside the 12 columns; a [`Grid`]'s tiles
+//! change only through [`Grid::apply`], so "no two tiles of a grid share a cell" is checked in
+//! one place.
+use super::Kind;
+
+/// The grid's columns. A place is always inside them.
+pub const COLUMNS: u16 = 12;
+
+/// The lowest first row a place may have: a file's place below it is brought up to it.
+const LAST_ROW: u32 = 9_999;
+/// The most rows one tile may span.
+const MOST_ROWS: u32 = 99;
+
+/// A span of whole cells: columns across, rows down. Never empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub cols: u16,
+    pub rows: u32,
+}
+
+/// A tile's place: its first column and row and its span (`screen::Place`). Only
+/// [`Place::new`] and [`Place::inside`] make one, so a place never reaches past column 12 and
+/// never spans nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    col: u16,
+    row: u32,
+    span: Span,
+}
+
+impl Place {
+    /// The place at column `col` and row `row` (from 0) spanning `span`, or `None` when it would
+    /// not be inside the 12 columns or spans nothing.
+    pub fn new(col: u16, row: u32, span: Span) -> Option<Self> {
+        let inside = span.cols >= 1
+            && span.rows >= 1
+            && col.checked_add(span.cols).is_some_and(|end| end <= COLUMNS)
+            && span.rows <= MOST_ROWS
+            && row <= LAST_ROW;
+        inside.then_some(Self { col, row, span })
+    }
+
+    /// A file's place, brought inside the 12 columns and up to `least` (the lenient load): a span
+    /// wider than the grid is cut to it, a column past the edge moves left, a span under the
+    /// kind's least grows to it.
+    pub fn inside(col: i64, row: i64, cols: i64, rows: i64, least: Span) -> Self {
+        let cols = cols.clamp(i64::from(least.cols.max(1)), i64::from(COLUMNS)) as u16;
+        let rows = rows.clamp(i64::from(least.rows.max(1)), i64::from(MOST_ROWS)) as u32;
+        let col = col.clamp(0, i64::from(COLUMNS - cols)) as u16;
+        let row = row.clamp(0, i64::from(LAST_ROW)) as u32;
+        Self {
+            col,
+            row,
+            span: Span { cols, rows },
+        }
+    }
+
+    pub fn col(self) -> u16 {
+        self.col
+    }
+
+    pub fn row(self) -> u32 {
+        self.row
+    }
+
+    pub fn span(self) -> Span {
+        self.span
+    }
+
+    /// The row after its last.
+    pub fn end_row(self) -> u32 {
+        self.row + self.span.rows
+    }
+
+    /// Whether it shares a cell with `other`.
+    pub fn overlaps(self, other: Self) -> bool {
+        self.col < other.col + other.span.cols
+            && other.col < self.col + self.span.cols
+            && self.row < other.end_row()
+            && other.row < self.end_row()
+    }
+
+    /// The same columns and span, from row `row`.
+    fn at_row(self, row: u32) -> Self {
+        Self { row, ..self }
+    }
+}
+
+/// A grid's id in the file: the grid shown is kept by it (UI state).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GridId(pub String);
+
+/// A tile's id in the file: its keyboard focus and scroll place are kept by it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TileId(pub String);
+
+/// One tile: its id, its place and what it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub id: TileId,
+    pub place: Place,
+    pub kind: Kind,
+}
+
+/// One change of a grid's tiles. [`Grid::apply`] makes each, or refuses it and changes nothing.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Arrange mode moves and removes tiles (step 1b)")
+)]
+pub enum Change {
+    /// A new tile at its place.
+    Add(Tile),
+    /// A tile to another place: a move, or a new span (a resize).
+    Place { tile: TileId, to: Place },
+    /// A tile taken away.
+    Remove(TileId),
+}
+
+/// Why [`Grid::apply`] changed nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Another tile has a cell of the place.
+    Taken,
+    /// The span is under the kind's least.
+    UnderLeast,
+    /// No tile of the grid has that id.
+    NoSuchTile,
+    /// A tile of the grid already has that id.
+    SameId,
+}
+
+/// One named arrangement of tiles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grid {
+    pub id: GridId,
+    pub name: String,
+    tiles: Vec<Tile>,
+}
+
+impl Grid {
+    /// An empty grid.
+    pub fn new(id: GridId, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            tiles: Vec::new(),
+        }
+    }
+
+    /// Its tiles, in the order they were added.
+    pub fn tiles(&self) -> &[Tile] {
+        &self.tiles
+    }
+
+    /// Its tiles in reading order: by row, then by column. The keys (F6, Alt+1 to Alt+9) and the
+    /// stacked form follow it.
+    pub fn reading_order(&self) -> Vec<&Tile> {
+        let mut tiles: Vec<&Tile> = self.tiles.iter().collect();
+        tiles.sort_by_key(|tile| (tile.place.row(), tile.place.col()));
+        tiles
+    }
+
+    /// The tile with this id.
+    pub fn tile(&self, id: &TileId) -> Option<&Tile> {
+        self.tiles.iter().find(|tile| tile.id == *id)
+    }
+
+    /// Whether `place` has no cell of another tile than `except`.
+    pub fn is_free(&self, place: Place, except: Option<&TileId>) -> bool {
+        self.tiles
+            .iter()
+            .filter(|tile| Some(&tile.id) != except)
+            .all(|tile| !tile.place.overlaps(place))
+    }
+
+    /// The first free place of `span` in reading order: the first row, then the first column,
+    /// where every cell is free.
+    pub fn first_free(&self, span: Span) -> Place {
+        let cols = span.cols.clamp(1, COLUMNS);
+        let span = Span { cols, ..span };
+        let last = self
+            .tiles
+            .iter()
+            .map(|tile| tile.place.end_row())
+            .max()
+            .unwrap_or(0);
+        for row in 0..=last {
+            for col in 0..=(COLUMNS - cols) {
+                if let Some(place) = Place::new(col, row, span)
+                    && self.is_free(place, None)
+                {
+                    return place;
+                }
+            }
+        }
+        // Under every tile: always free.
+        Place::inside(
+            0,
+            i64::from(last),
+            i64::from(cols),
+            i64::from(span.rows),
+            span,
+        )
+    }
+
+    /// The first free rows at `place`'s columns and span, from its own row down: where a tile
+    /// that shares a cell with an earlier one goes on load.
+    pub fn free_below(&self, place: Place) -> Place {
+        let mut at = place;
+        // Each step moves under one tile that is in the way, so it ends within the tiles' count.
+        while let Some(blocking) = self
+            .tiles
+            .iter()
+            .filter(|tile| tile.place.overlaps(at))
+            .map(|tile| tile.place.end_row())
+            .max()
+        {
+            at = at.at_row(blocking);
+        }
+        at
+    }
+
+    /// The one way a grid's tiles change: the change is made whole, or refused with nothing
+    /// changed. A place must be free of every other tile and at least the kind's least span.
+    pub fn apply(&mut self, change: Change) -> Result<(), Refused> {
+        match change {
+            Change::Add(tile) => {
+                if self.tile(&tile.id).is_some() {
+                    return Err(Refused::SameId);
+                }
+                Self::check_least(&tile.kind, tile.place)?;
+                if !self.is_free(tile.place, None) {
+                    return Err(Refused::Taken);
+                }
+                self.tiles.push(tile);
+            }
+            Change::Place { tile, to } => {
+                let at = self
+                    .tiles
+                    .iter()
+                    .position(|t| t.id == tile)
+                    .ok_or(Refused::NoSuchTile)?;
+                Self::check_least(&self.tiles[at].kind, to)?;
+                if !self.is_free(to, Some(&tile)) {
+                    return Err(Refused::Taken);
+                }
+                self.tiles[at].place = to;
+            }
+            Change::Remove(tile) => {
+                let at = self
+                    .tiles
+                    .iter()
+                    .position(|t| t.id == tile)
+                    .ok_or(Refused::NoSuchTile)?;
+                self.tiles.remove(at);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_least(kind: &Kind, place: Place) -> Result<(), Refused> {
+        let least = kind.spec().least;
+        if place.span().cols < least.cols || place.span().rows < least.rows {
+            return Err(Refused::UnderLeast);
+        }
+        Ok(())
+    }
+}

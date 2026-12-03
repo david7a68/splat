@@ -1,0 +1,221 @@
+//! The campaign's DM screen as Splat read it from `DM screen.json`, following the file: read when
+//! the campaign opens, when the window comes back from another program, and every second while
+//! the page is shown, so a change from outside (a sync, an editor) is read when it lands. Only
+//! the file of that exact name is read; a sync conflict's copy under another name is not.
+//!
+//! The write comes in the next step (1b) as one method here, beside the bytes it must find on
+//! disk (`DmScreen::bytes`): Splat replaces the file only while it holds them.
+use super::{Grid, file};
+use crate::state_context::StateContext;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The file's name, in the campaign's root.
+pub const FILE: &str = "DM screen.json";
+
+/// How often a shown DM screen looks at its file for a change from outside.
+const CHECK_EVERY: Duration = Duration::from_secs(1);
+
+/// The grids of one DM screen: one or more.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    grids: Vec<Grid>,
+}
+
+impl Screen {
+    pub(super) fn new(grids: Vec<Grid>) -> Self {
+        assert!(!grids.is_empty(), "a DM screen has at least one grid");
+        Self { grids }
+    }
+
+    /// Its grids, in their order (the band's dots, Ctrl+1 to Ctrl+9).
+    pub fn grids(&self) -> &[Grid] {
+        &self.grids
+    }
+}
+
+/// Why `DM screen.json` cannot be read: the reason, and the line it is on when the parser knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreadable {
+    pub reason: String,
+    pub line: Option<usize>,
+}
+
+impl Unreadable {
+    /// The parser's words, as a sentence with no place in it (the line is kept apart).
+    pub(super) fn of(error: &serde_json::Error) -> Self {
+        let words = error.to_string();
+        let words = words
+            .rsplit_once(" at line ")
+            .map_or(words.as_str(), |(words, _)| words);
+        Self {
+            reason: sentence(words),
+            line: (error.line() > 0).then_some(error.line()),
+        }
+    }
+
+    /// A file of another version.
+    pub(super) fn version(version: u32) -> Self {
+        Self {
+            reason: format!(
+                "It is version {version}, and this Splat reads version {}.",
+                file::VERSION
+            ),
+            line: None,
+        }
+    }
+
+    /// The system refused the read.
+    fn io(error: &std::io::Error) -> Self {
+        let reason = match error.kind() {
+            std::io::ErrorKind::PermissionDenied => "Splat may not read it.",
+            std::io::ErrorKind::IsADirectory => "It is a folder, not a file.",
+            _ => "The system could not read it.",
+        };
+        Self {
+            reason: reason.to_owned(),
+            line: None,
+        }
+    }
+
+    /// The fault's words in its one form (`outcome::fault_words`):
+    /// `DM screen.json · line 3: Expected value.`
+    pub fn words(&self) -> String {
+        crate::design::outcome::fault_words(self).to_string()
+    }
+}
+
+impl crate::design::outcome::Fault for Unreadable {
+    fn severity(&self) -> crate::design::outcome::Severity {
+        crate::design::outcome::Severity::CannotRead
+    }
+
+    fn place(&self) -> Option<crate::design::outcome::FaultPlace<'_>> {
+        Some(crate::design::outcome::FaultPlace {
+            name: FILE.into(),
+            line: self.line.and_then(|line| u32::try_from(line).ok()),
+        })
+    }
+
+    fn cause(&self) -> crate::design::outcome::Sentence {
+        crate::timeline::page::as_sentence(&self.reason)
+    }
+}
+
+/// Words from outside the app, with a capital, curly quotes for the parser's backticks, and an
+/// end mark.
+fn sentence(words: &str) -> String {
+    let mut open = true;
+    let words: String = words
+        .trim()
+        .chars()
+        .map(|letter| match letter {
+            '`' => {
+                open = !open;
+                if open { '”' } else { '“' }
+            }
+            letter => letter,
+        })
+        .collect();
+    let words = words.as_str();
+    let mut letters = words.chars();
+    let mut sentence: String = letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default();
+    if !sentence.ends_with(['.', '?', '!']) {
+        sentence.push('.');
+    }
+    sentence
+}
+
+/// The active campaign's DM screen, as read from its file.
+pub struct DmScreen {
+    /// The campaign root it follows.
+    root: Option<PathBuf>,
+    /// What the file gave: the DM screen, or why it cannot be read. The built-in DM screen
+    /// while there is no file.
+    read: Result<Screen, Unreadable>,
+    /// The bytes Splat read: `None` while it has not read the file, `Some(None)` when there was
+    /// no file.
+    bytes: Option<Option<Vec<u8>>>,
+    checked: Option<Instant>,
+}
+
+impl Default for DmScreen {
+    fn default() -> Self {
+        Self {
+            root: None,
+            read: Ok(file::built_in()),
+            bytes: None,
+            checked: None,
+        }
+    }
+}
+
+impl DmScreen {
+    /// Once a frame: follow the campaign at `root`. A new campaign is read at once; `look` reads
+    /// now (the window came back from another program); while the page is `shown`, the file is
+    /// read every second, and a frame is asked for then, so a change lands while nothing else
+    /// moves. Only new bytes are parsed.
+    pub fn follow(&mut self, root: Option<&Path>, shown: bool, look: bool, ctx: &StateContext) {
+        if root != self.root.as_deref() {
+            *self = Self {
+                root: root.map(Path::to_path_buf),
+                ..Self::default()
+            };
+            self.read_file();
+            return;
+        }
+        if root.is_none() {
+            return;
+        }
+        let due = self.checked.is_none_or(|at| at.elapsed() >= CHECK_EVERY);
+        if look || (shown && due) {
+            self.read_file();
+        }
+        if shown {
+            ctx.request_repaint_after(CHECK_EVERY);
+        }
+    }
+
+    /// Read the file now, and take what it holds when its bytes changed.
+    fn read_file(&mut self) {
+        self.checked = Some(Instant::now());
+        let Some(path) = self.path() else { return };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                if self.read.as_ref().err() != Some(&Unreadable::io(&error)) {
+                    self.read = Err(Unreadable::io(&error));
+                    self.bytes = None;
+                }
+                return;
+            }
+        };
+        if self.bytes.as_ref() == Some(&bytes) {
+            return;
+        }
+        self.read = match &bytes {
+            None => Ok(file::built_in()),
+            Some(bytes) => file::read(bytes),
+        };
+        self.bytes = Some(bytes);
+    }
+
+    /// The DM screen, or why its file cannot be read.
+    pub fn screen(&self) -> Result<&Screen, &Unreadable> {
+        self.read.as_ref()
+    }
+
+    /// The file's path, while a campaign is open.
+    pub fn path(&self) -> Option<PathBuf> {
+        self.root.as_ref().map(|root| root.join(FILE))
+    }
+
+    /// The campaign root it follows.
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+}

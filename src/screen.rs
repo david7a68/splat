@@ -1,0 +1,93 @@
+//! The DM screen's plain data, with no GPUI (`docs/design-system.md`, The DM screen): tiles on
+//! named grids of 12 columns, read from `DM screen.json` in the campaign's root.
+//!
+//! - [`Place`]: a tile's whole cells. A place cannot be outside the 12 columns once made.
+//! - [`Grid`]: one arrangement. Its tiles change only through [`Grid::apply`], the one function
+//!   that checks that no two tiles share a cell.
+//! - [`Kind`]: what a tile shows. A new kind is one variant here and one module (its spec in
+//!   [`Kind::spec`], its view in `gui::pages::screen::tiles`). A kind this Splat does not know,
+//!   or has not built yet, keeps its JSON as it was ([`Unknown`]).
+//! - [`file`]: the file's serde types, the lenient load and the built-in DM screen.
+//! - [`Mode`]: Play or Arrange, one enum with one function for its moves.
+//! - [`settings`]: the row height (this computer) and the grid shown (this window and campaign).
+//! - [`DmScreen`]: the campaign's DM screen as Splat read it, following its file.
+pub mod fight;
+mod file;
+mod grid;
+mod kind;
+mod mode;
+mod settings;
+mod state;
+
+pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
+pub use kind::Kind;
+pub use mode::Mode;
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "Arrange mode is the next step (1b)")
+)]
+pub use mode::Move;
+pub use settings::{Kept, settings};
+pub use state::{DmScreen, Screen, Unreadable};
+
+/// The room under which the grid shows as one column, every tile at the full width.
+pub const STACK_BELOW: f32 = 720.0;
+
+/// A tile's box on the page, in pixels from the grid's top left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Where each tile of `grid` stands in a room `width` wide, with rows `row_height` tall and `gap`
+/// between tiles: by its place on the 12 columns, or, `stacked`, one under another at the full
+/// width and at its own height, in reading order. With the grid's whole height.
+pub fn lay(
+    grid: &Grid,
+    width: f32,
+    row_height: f32,
+    gap: f32,
+    stacked: bool,
+) -> (Vec<(TileId, Rect)>, f32) {
+    let height_of = |rows: u32| rows as f32 * row_height + rows.saturating_sub(1) as f32 * gap;
+    let mut laid = Vec::with_capacity(grid.tiles().len());
+    let mut bottom = 0.0_f32;
+    if stacked {
+        let mut y = 0.0;
+        for tile in grid.reading_order() {
+            let height = height_of(tile.place.span().rows);
+            laid.push((
+                tile.id.clone(),
+                Rect {
+                    x: 0.0,
+                    y,
+                    width,
+                    height,
+                },
+            ));
+            bottom = y + height;
+            y = bottom + gap;
+        }
+        return (laid, bottom);
+    }
+    let column = ((width - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).max(0.0);
+    for tile in grid.reading_order() {
+        let place = tile.place;
+        let span = place.span();
+        let rect = Rect {
+            x: place.col() as f32 * (column + gap),
+            y: place.row() as f32 * (row_height + gap),
+            width: span.cols as f32 * column + (span.cols - 1) as f32 * gap,
+            height: height_of(span.rows),
+        };
+        bottom = bottom.max(rect.y + rect.height);
+        laid.push((tile.id.clone(), rect));
+    }
+    (laid, bottom)
+}
+
+#[cfg(test)]
+mod tests;

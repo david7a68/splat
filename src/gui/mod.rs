@@ -594,7 +594,8 @@ impl SplatRoot {
         }
         let needs_campaign = matches!(
             self.app.page,
-            Page::Sessions
+            Page::Screen
+                | Page::Sessions
                 | Page::Timeline
                 | Page::Encounters
                 | Page::World
@@ -875,6 +876,8 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(pages::lookup::back))
             .on_action(cx.listener(pages::lookup::forward))
+            // The DM screen's keys, wherever the keyboard is while it is shown.
+            .on_key_down(cx.listener(pages::screen::key_down))
             .relative()
             .flex()
             .flex_row()

@@ -1,0 +1,119 @@
+//! `DM screen.json`: its serde types, the lenient load, and the built-in DM screen a campaign
+//! has before its file is first written.
+//!
+//! ```json
+//! { "version": 1,
+//!   "grids": [ { "id": "table", "name": "Table",
+//!                "tiles": [ { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3,
+//!                             "kind": "party" } ] } ] }
+//! ```
+//!
+//! A tile's `kind` and that kind's settings are its other fields, so a kind this Splat does not
+//! know keeps them all ([`super::Unknown`]).
+use super::{Change, Grid, GridId, Kind, Place, Screen, Tile, TileId, Unreadable};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The version of the file this Splat reads and writes.
+pub const VERSION: u32 = 1;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct File {
+    version: u32,
+    grids: Vec<FileGrid>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct FileGrid {
+    id: String,
+    name: String,
+    #[serde(default)]
+    tiles: Vec<FileTile>,
+}
+
+/// A tile as the file holds it. Its place is read as any whole number, so a place outside the
+/// grid is brought inside it rather than refused.
+#[derive(Debug, Serialize, Deserialize)]
+struct FileTile {
+    id: String,
+    col: i64,
+    row: i64,
+    cols: i64,
+    rows: i64,
+    /// Its `kind` and that kind's settings.
+    #[serde(flatten)]
+    kind: Map<String, Value>,
+}
+
+/// The kinds the built-in DM screen holds, in reading order: each takes the first free place of
+/// its default span. A built kind joins it with one line here.
+const BUILT_IN: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Run];
+
+/// The DM screen of a campaign that has no `DM screen.json`: one grid, `Table`, with the
+/// built-in tiles ([`BUILT_IN`]). It is first written by the DM's first arrange act.
+pub fn built_in() -> Screen {
+    let mut grid = Grid::new(GridId("table".to_owned()), "Table");
+    for kind in BUILT_IN.iter().map(|kind| kind()) {
+        let place = grid.first_free(kind.spec().default);
+        let id = TileId(
+            kind.title()
+                .to_lowercase()
+                .replace(char::is_whitespace, "-"),
+        );
+        grid.apply(Change::Add(Tile { id, place, kind }))
+            .expect("a first free place is free");
+    }
+    Screen::new(vec![grid])
+}
+
+/// Read the file's bytes: the DM screen they hold, or why they cannot be read. The load is
+/// lenient where the design says so, and these changes are not written until the DM's next act:
+/// a place outside the 12 columns is brought inside them (and up to its kind's least span); a
+/// tile that shares a cell with an earlier one moves down to the first free rows; a second tile
+/// or grid with one id gets a new one; a file with no grid has one empty grid.
+pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
+    let file: File = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
+    if file.version != VERSION {
+        return Err(Unreadable::version(file.version));
+    }
+    let mut grids: Vec<Grid> = Vec::with_capacity(file.grids.len());
+    for (at, grid) in file.grids.into_iter().enumerate() {
+        let id = unique(grid.id, at, |id| grids.iter().any(|grid| grid.id.0 == id));
+        let mut laid = Grid::new(GridId(id), grid.name);
+        for (number, tile) in grid.tiles.into_iter().enumerate() {
+            let kind = Kind::read(tile.kind);
+            let place = Place::inside(tile.col, tile.row, tile.cols, tile.rows, kind.spec().least);
+            let place = laid.free_below(place);
+            let id = unique(tile.id, number, |id| {
+                laid.tile(&TileId(id.to_owned())).is_some()
+            });
+            laid.apply(Change::Add(Tile {
+                id: TileId(id),
+                place,
+                kind,
+            }))
+            .expect("the first free rows under a place are free, and its id is new");
+        }
+        grids.push(laid);
+    }
+    if grids.is_empty() {
+        grids.push(Grid::new(GridId("grid-1".to_owned()), "Grid 1"));
+    }
+    Ok(Screen::new(grids))
+}
+
+/// `id`, or, when it is blank or `taken`, a new one from it and its place in the file.
+fn unique(id: String, at: usize, taken: impl Fn(&str) -> bool) -> String {
+    let id = if id.trim().is_empty() {
+        format!("{}", at + 1)
+    } else {
+        id
+    };
+    if !taken(&id) {
+        return id;
+    }
+    (2..)
+        .map(|n| format!("{id}-{n}"))
+        .find(|candidate| !taken(candidate))
+        .expect("a free id")
+}

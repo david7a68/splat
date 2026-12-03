@@ -1,0 +1,452 @@
+//! The DM screen in Play: both tiles while a fight is open, the empty state, two grids with the
+//! band's dots and preview, the keys of the tile contract, the stacked form, an unreadable file,
+//! a change from outside, a kind that needs a newer Splat and the lenient load (`screen__*`
+//! captures at 960×1080, 1920×1080 and 1920×2160).
+use crate::Page;
+use crate::fixtures::Seed;
+use crate::gui::harness::Shell;
+use gpui::{Bounds, Modifiers, MouseMoveEvent, Pixels, PlatformInput, px, size};
+use std::fs;
+
+/// Half a 1080p screen, a whole one, and half a 4K screen.
+const SIZES: [(f32, f32); 3] = [(960.0, 1080.0), (1920.0, 1080.0), (1920.0, 2160.0)];
+
+fn at(name: &str, (width, height): (f32, f32)) -> Shell {
+    Shell::with_size(name, Seed::Campaign, size(px(width), px(height)))
+}
+
+fn sized(name: &str, window: (f32, f32)) -> String {
+    format!("{name}__{}", dims(window))
+}
+
+/// A capture's size words: `960x1080`.
+fn dims((width, height): (f32, f32)) -> String {
+    format!("{}x{}", width as u32, height as u32)
+}
+
+/// The fixture's saved run open, so a session is being played, then the DM screen.
+fn playing(shell: &mut Shell) {
+    shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+        let path = root
+            .app
+            .encounters
+            .saved_runs()
+            .iter()
+            .find(|run| run.encounter == crate::fixtures::RUN)
+            .expect("the fixture's saved run")
+            .path
+            .clone();
+        root.app.encounters.open_saved_run(&path, &campaign);
+    });
+    shell.click("DM screen");
+    assert_eq!(shell.read(|root| root.app.page), Page::Screen);
+}
+
+/// Write `DM screen.json` in the campaign's root, as a sync or an editor would, and come back to
+/// the window, which reads it.
+fn write_screen(shell: &mut Shell, text: &str) {
+    let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
+    fs::write(path, text).expect("the file");
+    shell.focus_window_again();
+}
+
+/// The words the page painted, joined.
+fn painted(shell: &mut Shell) -> String {
+    shell
+        .texts()
+        .into_iter()
+        .map(|(words, _)| words)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The tile that holds the keyboard, by its id.
+fn focused_tile(shell: &mut Shell) -> Option<String> {
+    shell.update(|root, window, cx| {
+        root.pages
+            .screen
+            .tiles
+            .iter()
+            .find(|(_, state)| state.focus.contains_focused(window, cx))
+            .map(|(id, _)| id.0.clone())
+    })
+}
+
+/// The name of the grid shown.
+fn grid_shown(shell: &mut Shell) -> String {
+    shell.read(|root| super::shown(root).expect("a grid").grid.name)
+}
+
+fn tile(shell: &mut Shell, title: &str) -> Bounds<Pixels> {
+    shell
+        .bounds(&format!("tile {title}"))
+        .unwrap_or_else(|| panic!("the tile {title}"))
+}
+
+fn apart(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    a.right() <= b.left() || b.right() <= a.left() || a.bottom() <= b.top() || b.bottom() <= a.top()
+}
+
+/// Two grids: `Table` with the party and the fight, and `Notes` with a section tile this Splat
+/// has not built, beside the party.
+const TWO_GRIDS: &str = r#"{
+  "version": 1,
+  "grids": [
+    { "id": "table", "name": "Table", "tiles": [
+      { "id": "party", "col": 0, "row": 0, "cols": 5, "rows": 3, "kind": "party" },
+      { "id": "fight", "col": 5, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+    ] },
+    { "id": "notes", "name": "Notes", "tiles": [
+      { "id": "npcs", "col": 0, "row": 0, "cols": 4, "rows": 4, "kind": "section",
+        "heading": "NPCs" },
+      { "id": "party-2", "col": 4, "row": 0, "cols": 8, "rows": 1, "kind": "party" }
+    ] }
+  ]
+}"#;
+
+/// While a fight is open the built-in DM screen shows the party and the fight, side by side and
+/// whole, at each size; `Open the fight` shows the Run page and a player opens the sheet.
+#[test]
+fn play_shows_the_party_and_the_fight() {
+    for window in SIZES {
+        let name = sized("screen-play", window);
+        let mut shell = at(&name, window);
+        playing(&mut shell);
+        let (party, fight) = (tile(&mut shell, "Party"), tile(&mut shell, "Fight"));
+        assert!(apart(party, fight), "{party:?} {fight:?}");
+        assert!(
+            party.left() < fight.left(),
+            "the party first in reading order"
+        );
+        let words = painted(&mut shell);
+        assert!(words.contains("Round "), "the fight's round: {words}");
+        assert!(words.contains("Next: "), "who is next: {words}");
+        assert!(
+            words.contains("Party ") && !words.contains(crate::NO_FIGHT_OPEN),
+            "the sides' lines: {words}"
+        );
+        shell.capture(&format!("screen-play__01-tiles__{}", dims(window)));
+        if window == SIZES[1] {
+            shell.click("Open the fight");
+            assert_eq!(
+                shell.read(|root| root.app.page),
+                Page::Run,
+                "Open the fight shows the Run page"
+            );
+            shell.click("DM screen");
+            let first = shell.read(|root| root.app.party.reader.members[0].name.clone());
+            let row = shell
+                .texts()
+                .into_iter()
+                .find(|(words, _)| first.starts_with(words.as_str()) && !words.is_empty())
+                .map(|(_, bounds)| bounds.center())
+                .expect("the first player's name");
+            shell.click_at(row);
+            assert_eq!(
+                shell.read(|root| root.app.page),
+                Page::Party,
+                "a press on a player opens the sheet"
+            );
+        }
+    }
+}
+
+/// With no session being played the page is its empty state, and `Go to Sessions` goes there.
+#[test]
+fn no_session_played_is_the_empty_state() {
+    for window in SIZES {
+        let name = sized("screen-empty", window);
+        let mut shell = at(&name, window);
+        shell.click("DM screen");
+        let words = painted(&mut shell);
+        assert!(
+            words.contains("No session is being played"),
+            "the empty state: {words}"
+        );
+        assert!(shell.bounds("tile Party").is_none(), "no tile shows");
+        shell.capture(&format!("screen-empty__01-not-played__{}", dims(window)));
+        if window == SIZES[0] {
+            shell.click("Go to Sessions");
+            assert_eq!(shell.read(|root| root.app.page), Page::Sessions);
+        }
+    }
+}
+
+/// Two grids: one dot for each in the band, the preview on hover and on keyboard focus, and a
+/// tile of a kind this Splat has not built says so in its place while the others work.
+#[test]
+fn two_grids_show_dots_and_a_preview() {
+    for window in SIZES {
+        let name = sized("screen-grids", window);
+        let mut shell = at(&name, window);
+        playing(&mut shell);
+        write_screen(&mut shell, TWO_GRIDS);
+        assert_eq!(
+            grid_shown(&mut shell),
+            "Table",
+            "the first grid shows first"
+        );
+        let suffix = dims(window);
+        shell.capture(&format!("screen-grids__01-table__{suffix}"));
+        let dot = shell
+            .bounds("Show grid “Notes”")
+            .expect("a dot for each grid");
+        assert!(dot.size.width >= px(24.0) && dot.size.height >= px(24.0));
+        assert!(shell.bounds("preview Notes").is_none(), "no preview yet");
+        shell.pointer_batch(vec![PlatformInput::MouseMove(MouseMoveEvent {
+            position: dot.center(),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        })]);
+        let preview = shell
+            .bounds("preview Notes")
+            .expect("hover shows the grid's preview");
+        assert!(
+            preview.bottom() <= dot.top(),
+            "above the dot: {preview:?} {dot:?}"
+        );
+        shell.capture(&format!("screen-grids__02-preview-hover__{suffix}"));
+        shell.pointer_batch(vec![PlatformInput::MouseMove(MouseMoveEvent {
+            position: gpui::point(dot.center().x, dot.top() - px(400.0)),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        })]);
+        assert!(shell.bounds("preview Notes").is_none(), "the preview goes");
+        shell.update(|root, window, cx| {
+            let focus = root.pages.screen.dots[1].clone();
+            window.focus(&focus, cx);
+        });
+        assert!(
+            shell.bounds("preview Notes").is_some(),
+            "keyboard focus shows the preview"
+        );
+        shell.capture(&format!("screen-grids__03-preview-focus__{suffix}"));
+        shell.click("Show grid “Notes”");
+        assert_eq!(
+            grid_shown(&mut shell),
+            "Notes",
+            "a press on its dot shows the grid"
+        );
+        assert!(
+            painted(&mut shell).contains("This tile needs a newer Splat."),
+            "a kind this Splat has not built says so"
+        );
+        assert!(shell.bounds("tile Party").is_some(), "the other tile works");
+        shell.capture(&format!("screen-grids__04-notes__{suffix}"));
+    }
+}
+
+/// The contract's keys: F6 and Shift+F6 go round the tiles in reading order, Alt+N goes to tile
+/// N, Ctrl+PageDown and Ctrl+PageUp show the next and previous grid and stop at the ends, Ctrl+N
+/// shows grid N; in the party tile Up, Down and Enter choose a player and open the sheet; in the
+/// fight's tile Enter shows the Run page. The grid shown is kept for the campaign.
+#[test]
+fn keys_move_between_tiles_and_grids() {
+    let mut shell = at("screen-keys", SIZES[1]);
+    playing(&mut shell);
+    write_screen(&mut shell, TWO_GRIDS);
+    assert_eq!(focused_tile(&mut shell), None);
+    shell.press("f6");
+    assert_eq!(
+        focused_tile(&mut shell).as_deref(),
+        Some("party"),
+        "F6 goes to the first tile"
+    );
+    shell.capture("screen-keys__01-party-focused__1920x1080");
+    shell.press("f6");
+    assert_eq!(
+        focused_tile(&mut shell).as_deref(),
+        Some("fight"),
+        "F6 goes to the next tile"
+    );
+    shell.press("f6");
+    assert_eq!(
+        focused_tile(&mut shell).as_deref(),
+        Some("party"),
+        "F6 wraps"
+    );
+    shell.press("shift-f6");
+    assert_eq!(
+        focused_tile(&mut shell).as_deref(),
+        Some("fight"),
+        "back, wrapping"
+    );
+    shell.press("alt-1");
+    assert_eq!(
+        focused_tile(&mut shell).as_deref(),
+        Some("party"),
+        "Alt+1 goes to tile 1"
+    );
+    shell.press("alt-2");
+    assert_eq!(
+        focused_tile(&mut shell).as_deref(),
+        Some("fight"),
+        "Alt+2 goes to tile 2"
+    );
+    shell.press("alt-9");
+    assert_eq!(
+        focused_tile(&mut shell).as_deref(),
+        Some("fight"),
+        "no tile 9: nothing moves"
+    );
+    shell.press("ctrl-pagedown");
+    assert_eq!(
+        grid_shown(&mut shell),
+        "Notes",
+        "Ctrl+PageDown shows the next grid"
+    );
+    shell.press("ctrl-pagedown");
+    assert_eq!(grid_shown(&mut shell), "Notes", "it stops at the last grid");
+    shell.press("ctrl-pageup");
+    assert_eq!(
+        grid_shown(&mut shell),
+        "Table",
+        "Ctrl+PageUp shows the previous grid"
+    );
+    shell.press("ctrl-pageup");
+    assert_eq!(
+        grid_shown(&mut shell),
+        "Table",
+        "it stops at the first grid"
+    );
+    shell.press("ctrl-2");
+    assert_eq!(grid_shown(&mut shell), "Notes", "Ctrl+2 shows grid 2");
+    shell.press("ctrl-1");
+    assert_eq!(grid_shown(&mut shell), "Table", "Ctrl+1 shows grid 1");
+    shell.press("ctrl-2");
+    assert_eq!(
+        shell.read(|root| {
+            let campaign = root.app.campaigns.active_id().unwrap();
+            root.app.screen_kept.shown.get(&campaign).cloned()
+        }),
+        Some("notes".to_owned()),
+        "the grid shown is kept for the campaign"
+    );
+    shell.press("ctrl-1");
+    // The party tile: Down chooses the next player, Enter opens their sheet.
+    shell.press("alt-1");
+    shell.press("down");
+    shell.press("down");
+    shell.press("up");
+    let chosen = shell.read(|root| root.app.party.reader.members[1].id.clone());
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        Page::Party,
+        "Enter on the party tile opens the sheet on Party"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.party.reader.selected.clone()),
+        Some(chosen),
+        "Enter opens the chosen player's sheet"
+    );
+    shell.click("DM screen");
+    shell.press("alt-2");
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        Page::Run,
+        "Enter on the fight's tile shows the Run page"
+    );
+}
+
+/// In a room narrower than 720 px (Lookup beside the page) the grid is one column: every tile at
+/// the full width, one under another in reading order.
+#[test]
+fn a_narrow_room_stacks_the_tiles() {
+    let mut shell = at("screen-stacked", SIZES[0]);
+    playing(&mut shell);
+    shell.update(|root, _, _| root.app.toggle_lookup());
+    assert!(shell.read(|root| root.app.lookup.open));
+    let (party, fight) = (tile(&mut shell, "Party"), tile(&mut shell, "Fight"));
+    assert_eq!(party.left(), fight.left(), "one column");
+    assert_eq!(party.size.width, fight.size.width, "the full width");
+    assert!(party.bottom() < fight.top(), "in reading order");
+    shell.capture("screen-stacked__01-lookup-open__960x1080");
+}
+
+/// A file that does not parse stops only the DM screen: the page says so with the reason, its
+/// line and `Open the folder`; the rest of the campaign works; a repaired file is read when it
+/// lands.
+#[test]
+fn an_unreadable_file_stops_only_the_page() {
+    for window in SIZES {
+        let name = sized("screen-unreadable", window);
+        let mut shell = at(&name, window);
+        playing(&mut shell);
+        write_screen(
+            &mut shell,
+            "{\n  \"version\": 1,\n  \"grids\": [ { \"id\": 3 ] }\n",
+        );
+        let words = painted(&mut shell);
+        assert!(
+            words.contains("Splat cannot read DM screen.json."),
+            "the page says it cannot read the file: {words}"
+        );
+        assert!(
+            words.contains("DM screen.json · line 3: "),
+            "the fault names its line: {words}"
+        );
+        assert!(shell.bounds("Open the folder").is_some());
+        assert!(shell.bounds("tile Party").is_none());
+        shell.capture(&format!("screen-unreadable__01-fault__{}", dims(window)));
+        if window == SIZES[1] {
+            shell.click("Session");
+            assert_eq!(shell.read(|root| root.app.page), Page::Sessions);
+            shell.click("DM screen");
+            write_screen(&mut shell, TWO_GRIDS);
+            assert!(
+                shell.bounds("tile Party").is_some(),
+                "the repaired file shows"
+            );
+        }
+    }
+}
+
+/// A change of the file from outside is read when it lands: within a second while the page is
+/// shown, and at once when the window comes back from another program.
+#[test]
+fn an_outside_change_is_read_when_it_lands() {
+    let mut shell = at("screen-outside", SIZES[1]);
+    playing(&mut shell);
+    assert_eq!(grid_shown(&mut shell), "Table", "the built-in DM screen");
+    let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
+    fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Night\"")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    shell.settle();
+    assert_eq!(grid_shown(&mut shell), "Night", "read within a second");
+    fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Dawn\"")).unwrap();
+    shell.focus_window_again();
+    assert_eq!(
+        grid_shown(&mut shell),
+        "Dawn",
+        "read as the window comes back"
+    );
+}
+
+/// The lenient load on the page: a place outside the 12 columns is brought inside them, and a
+/// tile on another's cell moves down; no tile covers another or leaves the grid.
+#[test]
+fn a_lenient_load_keeps_tiles_apart_and_inside() {
+    let mut shell = at("screen-lenient", SIZES[1]);
+    playing(&mut shell);
+    write_screen(
+        &mut shell,
+        r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "party", "col": 10, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+          { "id": "fight", "col": 9, "row": 1, "cols": 3, "rows": 2, "kind": "run" }
+        ] } ] }"#,
+    );
+    let (party, fight) = (tile(&mut shell, "Party"), tile(&mut shell, "Fight"));
+    let grid = shell.bounds("screen-grid").expect("the grid");
+    assert!(apart(party, fight), "{party:?} {fight:?}");
+    assert!(
+        party.right() <= grid.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+        "inside the columns, clear of the scroll lane: {party:?} {grid:?}"
+    );
+    assert!(fight.top() >= party.bottom(), "the fight moved down");
+    shell.capture("screen-lenient__01-inside__1920x1080");
+}
