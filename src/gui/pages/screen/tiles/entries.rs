@@ -27,7 +27,7 @@ use crate::gui::pages::settings::act;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
-use crate::screen::{Committed, Kind, OnTile, Pin, PinRef, Pins, Reason, TileKey};
+use crate::screen::{Committed, Found, Kind, OnTile, Pin, PinRef, Pins, Reason, TileKey};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -71,13 +71,13 @@ struct Search {
     words: String,
     /// The chosen result's entry: the first result while it is none or not among them.
     chosen: Option<uuid::Uuid>,
-    found: Option<Found>,
+    found: Option<Results>,
     /// The field takes the keyboard at its next draw.
     focus: bool,
 }
 
 /// The results for `words` in the index of `generation`: entries, each once, best first.
-struct Found {
+struct Results {
     words: String,
     generation: u64,
     rows: Vec<usize>,
@@ -111,11 +111,12 @@ impl Search {
             #[cfg(test)]
             SEARCHES.with(|count| count.set(count.get() + 1));
             let mut rows: Vec<usize> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
             let words = self.words.trim().to_lowercase();
             if !words.is_empty() {
                 for at in index.search(&words) {
                     let entry = index.entry_of(at);
-                    if !rows.contains(&entry) {
+                    if seen.insert(entry) {
                         rows.push(entry);
                     }
                     if rows.len() == RESULTS {
@@ -123,7 +124,7 @@ impl Search {
                     }
                 }
             }
-            self.found = Some(Found {
+            self.found = Some(Results {
                 words: self.words.clone(),
                 generation,
                 rows,
@@ -212,15 +213,17 @@ pub(super) fn view(
     };
     let index = root.app.lookup.index();
     let shown = pins.shown(place.kept(root).as_ref());
-    let shown_entry = shown
-        .and_then(|at| pins.get(at))
-        .and_then(|pin| Some((pin, pin.entry.find(index.as_deref()?)?)));
+    // `Edit in Lookup` names the entry by its id: the index can change before the press.
+    let shown_entry = shown.and_then(|at| pins.get(at)).and_then(|pin| {
+        let index = index.as_deref()?;
+        Some(index.items[pin.entry.at(index)?].entry.id)
+    });
     let mut actions = Vec::new();
-    if let Some((_, at)) = shown_entry {
+    if let Some(entry) = shown_entry {
         actions.push(
             kit::IconButton::new(id(&room.key, "edit"), icons::EDIT, "Edit in Lookup")
                 .on_click(cx.listener(move |root, _, _, cx| {
-                    root.app.lookup.open_position(at);
+                    root.app.lookup.open_id(entry);
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -260,10 +263,38 @@ pub(super) fn view(
         tabs_line(root, pins, shown, &place, room, cx)
     };
     let scroll = root.pages.screen.tile(&room.key, cx).body.clone();
+    // A tab that shows nothing says why, with `Close tab` at the line start under it.
+    let missing = |words: String, pin: &Pin, cx: &mut Context<SplatRoot>| {
+        let (tile_id, entry) = (room.key.clone(), pin.entry.clone());
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(S)
+            .child(tile::missing(words))
+            .child(
+                kit::Button::quiet(id(&room.key, "close-missing"), "Close tab")
+                    .line_start()
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        write(root, &tile_id, OnTile::Unpin(entry.clone()));
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    };
     let reader: AnyElement = match (shown.and_then(|at| pins.get(at)), index.as_ref()) {
         (Some(pin), Some(index)) => match pin.entry.find(index) {
-            Some(at) => reader(index, at, &room.key, &scroll, cx),
-            None => tile::missing(format!("No package gives “{}”.", pin.name)),
+            Found::At(at) => reader(index, at, &room.key, &scroll, cx),
+            Found::Shared => missing(
+                format!(
+                    "More than one file has the key of “{}”, so Splat shows none of them. \
+                     Choose a new identity in Library.",
+                    pin.name
+                ),
+                pin,
+                cx,
+            ),
+            Found::Missing => missing(format!("No package gives “{}”.", pin.name), pin, cx),
         },
         (Some(_), None) => {
             kit::text(Type::Body, colors().muted, "Reading content…").into_any_element()
@@ -271,7 +302,7 @@ pub(super) fn view(
         (None, _) => div().into_any_element(),
     };
     let results = (searching && index.is_some())
-        .then(|| results(root, index.as_deref().expect("checked"), &room.key, cx));
+        .then(|| results(root, index.as_ref().expect("checked"), pins, &room.key, cx));
     let body = div()
         .flex()
         .flex_col()
@@ -342,10 +373,11 @@ fn tabs_line(
             *revealed = Stamped::new(pins.clone(), Some(wanted));
         }
     }
-    // A tab that the strip's last layout cut at an end is not drawn, so no part of a name shows
-    // beside an arrow.
+    // As the strip's last layout left them: a tab cut at an end is not drawn, so no part of a
+    // name shows beside an arrow; a tab far out of view is only its room, so a frame lays out
+    // the words of the tabs near the view, however many there are.
     let count = pins.len();
-    let whole = whole_tabs(&handle, count);
+    let seen = seen_tabs(&handle, count);
     let mut tabs = div()
         .id(id(&room.key, "tabs"))
         .flex()
@@ -362,6 +394,10 @@ fn tabs_line(
         .max(MIN_TARGET);
     for (at, pin) in pins.iter().enumerate() {
         let chosen = Some(at) == shown;
+        if let (Seen::Far(width), false) = (seen[at], chosen) {
+            tabs = tabs.child(div().flex_none().w(width).h(control));
+            continue;
+        }
         let name = SharedString::from(pin.name.clone());
         let words = div().max_w(tab_most).min_w_0().child(kit::text::one_line(
             Type::Small,
@@ -391,7 +427,7 @@ fn tabs_line(
             .aria_selected(chosen)
             .child(words)
             .with_tooltip(name.clone())
-            .when(!whole[at], |tab| tab.invisible());
+            .when(seen[at] != Seen::Whole, |tab| tab.invisible());
         if chosen {
             let entry = pin.entry.clone();
             let tile_id = room.key.clone();
@@ -456,18 +492,20 @@ fn tabs_line(
             let width = f32::from(handle.bounds().size.width) as i32;
             if more_tabs(offset, most) != edges
                 || width != strip
-                || whole_tabs(&handle, count) != whole
+                || seen_tabs(&handle, count) != seen
             {
                 window.request_animation_frame();
             }
         }
     };
+    // The line starts `S` left, in the gutter, so the first tab's words stand at the tile's text
+    // edge and its padding hangs outside it (as a quiet action that starts a line).
     div()
         .relative()
         .flex()
         .flex_row()
         .items_center()
-        .w_full()
+        .ml(-S)
         .h(Density::Read.row())
         .when(edges.0, |line| {
             line.child(
@@ -506,16 +544,34 @@ fn tabs_line(
         .into_any_element()
 }
 
-/// For each of `count` tabs, whether the strip's last layout shows it whole (true before the
-/// first layout). With half a pixel to spare.
-fn whole_tabs(handle: &ScrollHandle, count: usize) -> Vec<bool> {
+/// Where the strip's last layout left a tab.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Seen {
+    /// Whole in view (also every tab before the first layout).
+    Whole,
+    /// Cut at an end, or out of view near it.
+    Cut,
+    /// More than the strip's width out of view: its room, of this width.
+    Far(Pixels),
+}
+
+/// Where the strip's last layout left each of `count` tabs. With half a pixel to spare.
+fn seen_tabs(handle: &ScrollHandle, count: usize) -> Vec<Seen> {
     let (view, offset) = (handle.bounds(), handle.offset().x);
+    let near = view.size.width;
     (0..count)
-        .map(|at| {
-            handle.bounds_for_item(at).is_none_or(|tab| {
-                tab.left() + offset >= view.left() - px(0.5)
-                    && tab.right() + offset <= view.right() + px(0.5)
-            })
+        .map(|at| match handle.bounds_for_item(at) {
+            None => Seen::Whole,
+            Some(tab) => {
+                let (left, right) = (tab.left() + offset, tab.right() + offset);
+                if left >= view.left() - px(0.5) && right <= view.right() + px(0.5) {
+                    Seen::Whole
+                } else if right < view.left() - near || left > view.right() + near {
+                    Seen::Far(tab.size.width)
+                } else {
+                    Seen::Cut
+                }
+            }
         })
         .collect()
 }
@@ -585,6 +641,7 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
                     row.saturating_sub(1)
                 };
                 search.choose(&index, next);
+                tile::reveal_row(root, &keys, next, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -596,10 +653,12 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
         .into_any_element()
 }
 
-/// The `+` search's results, as a list over the body.
+/// The `+` search's results, as a list on a raised layer over the body (`tile::picker`): a
+/// press on one pins it; a result pinned already says so at its row's end.
 fn results(
     root: &mut SplatRoot,
-    index: &ContentIndex,
+    index: &Arc<ContentIndex>,
+    pins: &Pins,
     tile: &TileKey,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -608,78 +667,137 @@ fn results(
     let chosen = search.chosen_row(index);
     let empty = search.words.trim().is_empty();
     let rows = search.rows(index).to_vec();
-    let mut list = div()
+    if empty {
+        return div().into_any_element();
+    }
+    let layer = div()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
-        .flex()
-        .flex_col()
-        .bg(c.page)
-        .border_b(crate::gui::theme::HAIRLINE_WIDTH)
-        .border_color(c.hairline)
-        .pb(XS);
-    if rows.is_empty() && !empty {
-        list = list.child(kit::text(
-            Type::Body,
-            c.muted,
-            "Nothing found. Check the spelling, or try fewer words.",
-        ));
+        .p(XS)
+        .bg(c.raised)
+        .border(crate::gui::theme::HAIRLINE_WIDTH)
+        .border_color(c.rule)
+        .rounded(crate::gui::theme::RADIUS_LAYER)
+        .shadow_lg()
+        .occlude();
+    if rows.is_empty() {
+        return layer
+            .child(kit::text(
+                Type::Body,
+                c.muted,
+                "Nothing found. Check the spelling, or try fewer words.",
+            ))
+            .into_any_element();
     }
-    for (row, at) in rows.into_iter().enumerate() {
-        let item = &index.items[at];
-        let name = item.entry.name.clone();
-        let detail = index.result_detail(at);
-        let tile = tile.clone();
-        list = list.child(
-            kit::list::Row::new(
-                ElementId::Name(
-                    format!("screen-{}-{}-result-{row}", tile.grid().0, tile.tile().0).into(),
-                ),
-                format!("{name} · {detail}"),
-            )
-            .height(Density::Scan.row())
-            .selected(Some(row) == chosen)
-            .on_click(cx.listener(move |root, _, window, cx| {
-                if let Some(index) = root.app.lookup.index()
-                    && let Some(search) = search_of(root, &tile, cx)
-                {
-                    search.choose(&index, row);
-                }
-                pin_chosen(root, &tile, window, cx);
-                cx.notify();
-            }))
-            .child(
-                div()
+    let pinned: Vec<bool> = rows
+        .iter()
+        .map(|at| pins.position(&PinRef::of(index, *at)).is_some())
+        .collect();
+    let height = Density::Scan.row();
+    let count = rows.len();
+    let (index, key) = (index.clone(), tile.clone());
+    let list = tile::picker(
+        root,
+        tile,
+        count,
+        height,
+        chosen,
+        move |_, row, _, _| {
+            let item = &index.items[rows[row]];
+            let (name, entry) = (item.entry.name.clone(), item.entry.id);
+            let detail = index.result_detail(rows[row]);
+            let key = key.clone();
+            tile::RowContent {
+                name: format!("{name} · {detail}"),
+                hover: None,
+                content: div()
                     .flex()
                     .flex_row()
                     .items_baseline()
                     .gap(S)
+                    .w_full()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .child(kit::text(Type::Body, c.text, name).flex_none())
-                    .child(kit::text::one_line(Type::Small, c.muted, detail)),
-            ),
-        );
-    }
-    list.into_any_element()
+                    .child(div().flex_1().min_w_0().child(kit::text::one_line(
+                        Type::Small,
+                        c.muted,
+                        detail,
+                    )))
+                    .when(pinned[row], |line| {
+                        line.child(kit::text(Type::Small, c.muted, "Pinned").flex_none())
+                    })
+                    .into_any_element(),
+                act: Rc::new(move |root, window, cx| {
+                    pin_entry(root, &key, entry, window, cx);
+                    cx.notify();
+                }),
+            }
+        },
+        cx,
+    );
+    layer
+        .child(div().h(height * count as f32).child(list))
+        .into_any_element()
 }
 
-/// Enter in the search, or a press on a result: pin the chosen result as the last tab and show
-/// it, or show it when it is pinned already. The field closes.
+/// Enter in the search: pin the chosen result (by its entry), as a press on it does.
 fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mut gpui::App) {
     let Some(index) = root.app.lookup.index() else {
         return;
     };
     let chosen = search_of(root, tile, cx).and_then(|search| {
         let row = search.chosen_row(&index)?;
-        search.rows(&index).get(row).copied()
+        search
+            .rows(&index)
+            .get(row)
+            .map(|at| index.items[*at].entry.id)
     });
-    if let Some(at) = chosen {
-        close_search(root, tile, window, cx);
+    if let Some(entry) = chosen {
+        pin_entry(root, tile, entry, window, cx);
+    }
+}
+
+/// Pin the entry `entry` (by its id, as the index may change before the press lands) as the last
+/// tab and show it, or show it when it is pinned already. The field closes.
+fn pin_entry(
+    root: &mut SplatRoot,
+    tile: &TileKey,
+    entry: uuid::Uuid,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let Some(index) = root.app.lookup.index() else {
+        return;
+    };
+    close_search(root, tile, window, cx);
+    if let Some(at) = index.position(entry) {
         pin(root, tile, &index, at);
     }
+}
+
+/// Escape while `tile` holds the keyboard with its `+` search open: the search closes, before
+/// the shell's Escape closes another panel. True when it took the key.
+pub(super) fn take_escape(
+    root: &mut SplatRoot,
+    tile: &TileKey,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    let held = root
+        .pages
+        .screen
+        .tile(tile, cx)
+        .focus
+        .contains_focused(window, cx);
+    if !held || search_of(root, tile, cx).is_none() {
+        return false;
+    }
+    close_search(root, tile, window, cx);
+    true
 }
 
 /// The search closes (Enter, a result, Escape) and the tile takes the keyboard back, so its
@@ -691,10 +809,17 @@ fn close_search(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &
     window.focus(&focus, cx);
 }
 
+/// Show the tab of `pin` in `tile`, as kept for the next draw.
+pub(super) fn show_tab(root: &mut SplatRoot, tile: &TileKey, pin: PinRef) {
+    if let Some(place) = Place::of(root, tile) {
+        place.show(root, pin);
+    }
+}
+
 /// Pin the entry at `at` in `index` as the last tab of `tile` and show it; an entry pinned
 /// already is shown, not pinned twice.
 fn pin(root: &mut SplatRoot, tile: &TileKey, index: &ContentIndex, at: usize) {
-    let pin = Pin::of(&index.items[index.entry_of(at)].entry);
+    let pin = Pin::of(index, at);
     write(root, tile, OnTile::Pin(pin));
 }
 
@@ -743,6 +868,56 @@ fn write(root: &mut SplatRoot, tile: &TileKey, act: OnTile) {
     }
 }
 
+/// A link in the shown entry that names an entry: each kind the Reader gives. Web links and
+/// dice keep the Reader's own acts.
+enum Named {
+    /// A related, feature or spell link: its entry by id.
+    Entry(EntryLink),
+    /// A note link's words (`[[…]]`).
+    Note(String),
+    /// A bold name's words.
+    Bold(String),
+}
+
+/// A press on a link that names an entry, in the entry `from` of `tile`: with Ctrl (`pin_it`) it
+/// pins that entry here (one named by no single entry opens Lookup on it); else it opens in
+/// Lookup, as a press in any reader does.
+fn follow_named(
+    root: &mut SplatRoot,
+    tile: &TileKey,
+    from: uuid::Uuid,
+    named: Named,
+    pin_it: bool,
+) {
+    let Some(index) = root.app.lookup.index() else {
+        return;
+    };
+    // A note link and a bold name name an entry the one way the reader made them links.
+    let found = match &named {
+        Named::Entry(link) => link.place_in(&index),
+        Named::Note(words) | Named::Bold(words) => match index.resolve_link(words, Some(from)) {
+            crate::world::Go::Item(at, _) => Some(at),
+            crate::world::Go::Many(_)
+            | crate::world::Go::Missing(_)
+            | crate::world::Go::Timeline(_)
+            | crate::world::Go::Reload(_)
+            | crate::world::Go::Join(_) => None,
+        },
+    };
+    match (found, pin_it) {
+        (Some(at), true) => pin(root, tile, &index, at),
+        (Some(at), false) => root.app.lookup.open_id(index.items[at].entry.id),
+        (None, _) => match named {
+            Named::Entry(_) => {}
+            Named::Note(note) => {
+                let SplatRoot { app, ctx, .. } = root;
+                app.lookup.open_note_link(&note, Some(from), ctx);
+            }
+            Named::Bold(words) => root.app.lookup.open_words(&words),
+        },
+    }
+}
+
 /// The shown entry, read only: the Reader with its live parts. A plain press on a link opens it
 /// in Lookup; Ctrl with the press pins it here.
 fn reader(
@@ -754,35 +929,25 @@ fn reader(
 ) -> AnyElement {
     let item = &index.items[at];
     let id = item.entry.id;
-    let (on_open, on_note) = (tile.clone(), tile.clone());
+    let named = |make: fn(&str) -> Named| {
+        let tile = tile.clone();
+        let take = cx.listener(move |root: &mut SplatRoot, words: &str, window, cx| {
+            follow_named(root, &tile, id, make(words), window.modifiers().control);
+            cx.notify();
+        });
+        let take: crate::gui::pages::reader::entry::OnNote = Rc::new(take);
+        take
+    };
+    let (follow, bold) = (
+        named(|words| Named::Note(words.to_owned())),
+        named(|words| Named::Bold(words.to_owned())),
+    );
+    let on_open = tile.clone();
     let open = cx.listener(move |root: &mut SplatRoot, link: &EntryLink, window, cx| {
-        let Some(index) = root.app.lookup.index() else {
-            return;
-        };
-        let Some(at) = link.place_in(&index) else {
-            return;
-        };
-        if window.modifiers().control {
-            pin(root, &on_open, &index, at);
-        } else {
-            root.app.lookup.open_position(at);
-        }
+        let pin_it = window.modifiers().control;
+        follow_named(root, &on_open, id, Named::Entry(link.clone()), pin_it);
         cx.notify();
     });
-    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, window, cx| {
-        if window.modifiers().control {
-            if let Some(index) = root.app.lookup.index()
-                && let crate::world::Go::Item(at, _) = index.resolve_link(note, Some(id))
-            {
-                pin(root, &on_note, &index, at);
-            }
-        } else {
-            let SplatRoot { app, ctx, .. } = root;
-            app.lookup.open_note_link(note, Some(id), ctx);
-        }
-        cx.notify();
-    });
-    let follow: crate::gui::pages::reader::entry::OnNote = Rc::new(follow);
     // A plain note reads as World and Lookup read it: its sections with their roll tables. An
     // entry with a kind reads as the Reader shows every entry.
     let view = if item.is_note() {
@@ -791,13 +956,16 @@ fn reader(
             .flex()
             .flex_col()
             .gap(S)
-            .pt(S)
             .children(crate::gui::pages::world::reader::note_sections(
                 |at| ElementId::NamedInteger(name.clone().into(), at as u64),
                 item,
                 index,
                 scroll,
-                follow,
+                crate::gui::pages::world::reader::Links {
+                    on_note: follow,
+                    on_named: Some(bold),
+                    at_top: true,
+                },
                 cx,
             ))
             .into_any_element()
@@ -818,15 +986,21 @@ fn reader(
         )
         .on_open(move |link, window, cx| open(link, window, cx))
         .on_note(move |note, window, cx| follow(note, window, cx))
+        .on_named(move |words, window, cx| bold(words, window, cx))
         .jump_in(scroll)
         .into_any_element()
     };
-    kit::scroll::scroll_column_with(
-        ElementId::Name(format!("screen-{}-{}-reader", tile.grid().0, tile.tile().0).into()),
-        scroll,
-        div().pr(S).child(view),
-    )
-    .into_any_element()
+    div()
+        .relative()
+        .size_full()
+        .min_h_0()
+        .child(kit::scroll::scroll_column_with(
+            ElementId::Name(format!("screen-{}-{}-reader", tile.grid().0, tile.tile().0).into()),
+            scroll,
+            div().pr(S).child(view),
+        ))
+        .child(kit::scroll::foot_rule(scroll))
+        .into_any_element()
 }
 
 /// Keys while the tile has the keyboard: Ctrl+Tab and Ctrl+Shift+Tab show the next and the

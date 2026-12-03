@@ -201,9 +201,10 @@ pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &scree
         .show(campaign, grid, &mut root.pages.screen.mode, &app.screen);
 }
 
-/// The width the grid lays out in.
+/// The width the grid lays out in: the page less the scroll bar's lane, and the grid's gap
+/// before the lane, so the last column is as clear of the lane as of another column.
 fn room_width(root: &SplatRoot, window: &Window) -> Pixels {
-    root.page_width(window) - theme::SCROLL_BAR_WIDTH
+    root.page_width(window) - theme::SCROLL_BAR_WIDTH - L
 }
 
 /// Whether the grid shows as one column in a room `width` wide.
@@ -211,12 +212,52 @@ pub(crate) fn stacked(width: Pixels) -> bool {
     f32::from(width) < screen::STACK_BELOW
 }
 
-/// Whether the grid the page draws now has the Lookup tile: Lookup is drawn there and the side
-/// panel does not open (`SplatRoot::place_lookup`). It reads the page's one [`View`], so the
-/// draw, the side panel and the keys that open Lookup take one decision.
-pub(crate) fn lookup_tile(root: &mut SplatRoot) -> bool {
-    root.app.page == crate::Page::Screen
-        && matches!(view(root), Some(View::Grid(shown)) if shown.grid.has_lookup())
+/// The Undo a footer line's press names (the page's footer or a tile's): the bytes go back,
+/// and the screen shows again what the act's Undo names (a closed tab comes back shown).
+pub(super) fn undo(root: &mut SplatRoot, ticket: crate::design::results::Ticket) {
+    match root.app.screen.undo(ticket) {
+        screen::Undone::PutBack(screen::Shows::Tab { tile, pin }) => {
+            tiles::show_tab(root, &tile, pin);
+        }
+        screen::Undone::PutBack(screen::Shows::Nothing)
+        | screen::Undone::NothingPutBack
+        | screen::Undone::NotSaved
+        | screen::Undone::NotRead
+        | screen::Undone::Gone => {}
+    }
+}
+
+/// Escape for a tile on the grid drawn that holds the keyboard (an entry tile's open `+` search
+/// closes), before the shell's Escape closes another panel. True when a tile took it.
+pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
+    if root.app.page != crate::Page::Screen {
+        return false;
+    }
+    let Some(View::Grid(shown)) = view(root) else {
+        return false;
+    };
+    shown
+        .tiles()
+        .into_iter()
+        .any(|(key, tile)| tiles::take_escape(root, &key, tile, window, cx))
+}
+
+/// What the page leaves Lookup now (`SplatRoot::place_lookup`): the grid drawn has the Lookup
+/// tile, in Play (Lookup is drawn there) or in Arrange (Lookup is drawn nowhere and its keys do
+/// nothing), else the side panel. It reads the page's one [`View`] and its mode at this event,
+/// so the draw, the side panel and every key that opens Lookup take one decision.
+pub(crate) fn lookup_host(root: &mut SplatRoot, window: &Window) -> crate::lookup::Host {
+    use crate::lookup::Host;
+    if root.app.page != crate::Page::Screen
+        || !matches!(view(root), Some(View::Grid(shown)) if shown.grid.has_lookup())
+    {
+        return Host::Free;
+    }
+    if mode(root, window).arranging() {
+        Host::Arranged
+    } else {
+        Host::Tile
+    }
 }
 
 /// The page.
@@ -368,9 +409,7 @@ fn footer(
                     && let Some(ticket) = press.ticket
                 {
                     match press.id {
-                        screen::FooterAct::Undo => {
-                            let _ = root.app.screen.undo(ticket);
-                        }
+                        screen::FooterAct::Undo => undo(root, ticket),
                     }
                     cx.notify();
                 }

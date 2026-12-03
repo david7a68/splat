@@ -3668,8 +3668,8 @@ separate tiles.
 
 ### Grids
 
-- A grid has 12 columns that share the page's room, with `L` between tiles, from the page's text edge to its
-  scroll bar's lane. Its
+- A grid has 12 columns that share the page's room, with `L` between tiles, from the page's text edge to `L`
+  before its scroll bar's lane, so the last column is as clear of the lane as of another column. Its
   rows are one height, the **row height**: 72 px by default, 48 to 120 px in steps of 4, set in Arrange mode
   with a `stepper` named `Row height`. A tile's place is whole cells: a column, a row, a span of columns and
   a span of rows (`screen::Place`). No two tiles of a grid share a cell.
@@ -3805,6 +3805,10 @@ over a change it did not see.
 - **Body and footer.** A tile is a `Pane`: its body scrolls inside it beside a lane kept for its scroll bar,
   and its results, reasons and notices are in its own footer, by the rules of [Panes and
   footers](#panes-and-footers). A tile's Undo is the tile's, and no tile shows another tile's message.
+  While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
+  (a footer has its hairline always). The contract draws it for a body and for rows; a kind whose content
+  scrolls inside itself (Lookup, the entry tile's Reader) draws it with the same part
+  (`kit::scroll::foot_rule`, `kit::Pane::scroll_ruled`).
 - **A wrong reference stops only its tile.** A note that is gone, a heading that is gone, an entry that no
   package gives, a quick action that is no longer in play: that tile says what is missing by name, at the
   empty state's place, and every other tile works.
@@ -3842,7 +3846,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | --- | --- | --- | --- |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
 | Entries | `Entries` | 3 × 3 | 4 × 6 |
-| Lookup | `Lookup` | 4 × 4 | 4 × 8 |
+| Lookup | `Lookup` | 4 × 6 | 4 × 8 |
 | Party | `Party` | 2 × 2 | 4 × 3 |
 | Encounters | `Fights and groups` | 3 × 2 | 4 × 4 |
 | Run | `Fight` | 2 × 1 | 3 × 2 |

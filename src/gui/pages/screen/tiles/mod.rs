@@ -101,6 +101,26 @@ pub(super) fn view(
     }
 }
 
+/// Show the tab of `pin` in the entry tile `tile` (an Undo put it back).
+pub(super) fn show_tab(root: &mut SplatRoot, tile: &TileKey, pin: crate::screen::PinRef) {
+    entries::show_tab(root, tile, pin);
+}
+
+/// Escape for the kind's own while `held` holds the keyboard (an open search closes), before the
+/// shell's Escape closes a panel or a result (`SplatRoot::take_escape`). True when it took it.
+pub(super) fn take_escape(
+    root: &mut SplatRoot,
+    held: &TileKey,
+    tile: &Tile,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    match &tile.kind {
+        Kind::Entries(_) => entries::take_escape(root, held, window, cx),
+        Kind::Party | Kind::Run | Kind::Lookup | Kind::Unknown(_) => false,
+    }
+}
+
 /// A key of the kind's own, as GPUI writes it (`ctrl-tab`, `alt-n`), while `tile` (named by
 /// `held`) holds the keyboard; `own` when the tile itself has
 /// it (not a row or a control in it, whose Enter is its own). Up and Down in rows are the
