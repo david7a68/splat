@@ -246,6 +246,7 @@ fn item(
             hover: None,
             content: div().into_any_element(),
             act: std::rc::Rc::new(|_, _| {}),
+            aside: None,
         };
     };
     let parts = bar::parts(glance, projection.step, &projection.source.word, window);
@@ -269,6 +270,7 @@ fn item(
             root.app.party.choose(member.clone());
             root.show_page(crate::Page::Party, cx);
         }),
+        aside: None,
     }
 }
 

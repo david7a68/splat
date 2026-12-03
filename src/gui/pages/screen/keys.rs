@@ -2,13 +2,14 @@
 //! reading order, and wrap; Alt+1 to Alt+9 go to tile N. Ctrl+PageDown and Ctrl+PageUp show the
 //! next and the previous grid and stop at the ends; Ctrl+1 to Ctrl+9 show grid N. Up and Down
 //! move between a tile's rows (`tile::step_rows`); any other key goes to the tile that holds the
-//! keyboard (`tiles::key`). No key hint is drawn.
+//! keyboard (`tiles::key`), but a character typed while a field has the keyboard is the field's.
+//! No key hint is drawn.
 //!
 //! The root's key listener calls [`key_down`] wherever the keyboard is (a rail item just
 //! pressed, Lookup beside the page). The keys act only on the grid the page shows: each takes
 //! the [`ShownGrid`] of the page's one [`View`], so with the empty state or a fault no key acts.
 use super::{tile, tiles};
-use crate::gui::SplatRoot;
+use crate::gui::{SplatRoot, kit};
 use crate::screen::{ShownGrid, TileKey, View};
 use gpui::{Context, KeyDownEvent, Window};
 
@@ -55,13 +56,21 @@ pub(crate) fn key_down(
         _ if arranging && (only(false, false, false) || only(false, false, true)) => {
             arrange_key(root, &shown, key, m.shift, window, cx)
         }
-        _ if only(false, false, false) => tile_key(root, &shown, key, window, cx),
+        // A character typed in a field is the field's (`kit::field::typing`), wherever it is.
+        _ if only(false, false, false) && !(typed(key) && kit::field::typing(window)) => {
+            tile_key(root, &shown, key, window, cx)
+        }
         _ => false,
     };
     if took {
         cx.stop_propagation();
         cx.notify();
     }
+}
+
+/// Whether `key` types a character (`1`, `a`), not a named key (`up`, `enter`, `delete`).
+fn typed(key: &str) -> bool {
+    key.chars().count() == 1
 }
 
 /// The tile of the shown grid that holds the keyboard, by its place in reading order.

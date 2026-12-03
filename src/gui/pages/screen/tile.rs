@@ -68,19 +68,11 @@ pub(super) struct TileMessages<'f> {
 
 impl<'f> TileMessages<'f> {
     /// A kept result its owner's store issued.
-    #[allow(
-        dead_code,
-        reason = "the first kind whose owner keeps results adds them"
-    )]
     pub fn kept(&mut self, line: crate::design::outcome::KeptLine<'f, TileAct>) {
         self.messages.kept(line);
     }
 
     /// A typed answer of its owner (a fault the owner keeps).
-    #[allow(
-        dead_code,
-        reason = "the first kind whose owner keeps faults adds them"
-    )]
     pub fn answer(&mut self, answer: crate::design::outcome::FaultMessage<TileAct>) {
         self.messages.outcome(answer);
     }
@@ -280,7 +272,10 @@ pub(super) fn render(
         .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY))
         .child(pane)
         .children(layer);
-    kit::target(tile_box, format!("tile {title}")).into_any_element()
+    // Named by its title, and by its id (`id:screen-tile-<grid>-<tile>-box`): two tiles of one
+    // kind share a title.
+    let tile_box = kit::target(tile_box, format!("tile {title}"));
+    kit::target(tile_box, kit::button::element_name(&part("box"))).into_any_element()
 }
 
 /// The body at its place: the kind's content, or its empty or missing state at the top.
@@ -311,12 +306,26 @@ fn body(body: Body) -> AnyElement {
 /// A tile's rows, made only by [`rows`].
 pub(super) struct Rows(AnyElement);
 
-/// One row as a kind gives it: its accessible name, its hover, its content and its act. The
-/// contract makes the row around it (`rows`): its focus, its chosen look, its press and Enter.
+/// One row as a kind gives it: its accessible name, its hover, its content and its act, and at
+/// most one second act ([`Aside`]). The contract makes the row around it (`rows`): its focus, its
+/// chosen look, its press and Enter, and the second act's control and key.
 pub(super) struct RowContent {
     pub name: String,
     pub hover: Option<String>,
     pub content: AnyElement,
+    pub act: RowAct,
+    pub aside: Option<Aside>,
+}
+
+/// A row's second act (a Due notice's `Dismiss`): a quiet button at the row's end, which Tab
+/// reaches after the row and whose press is its own (never the row's act), and a plain key that
+/// runs it while the row or that button has the keyboard.
+pub(super) struct Aside {
+    pub label: &'static str,
+    /// Its accessible name: the label with what it acts on (`Dismiss: Bell`).
+    pub name: String,
+    /// Its key, as GPUI names it (`delete`).
+    pub key: &'static str,
     pub act: RowAct,
 }
 
@@ -357,24 +366,54 @@ pub(super) fn rows(
                         let act = given.act.clone();
                         let content = div()
                             .id(ElementId::Name(format!("screen-row-{name}-{at}").into()))
-                            .size_full()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
                             .flex()
                             .items_center()
                             .child(given.content)
                             .when_some(given.hover, |content, hover| {
                                 content.tooltip(kit::tooltip::tip(hover.into()))
                             });
+                        let row = kit::Row::new(
+                            ElementId::Name(format!("screen-row-press-{name}-{at}").into()),
+                            given.name,
+                        )
+                        .focus_handle(&focus)
+                        .selected(focus.is_focused(window))
+                        .height(height)
+                        .on_click(cx.listener(move |root, _, _, cx| act(root, cx)))
+                        .child(content);
+                        let Some(aside) = given.aside else {
+                            return Some(row.into_any_element());
+                        };
+                        let (pressed, keyed, key) = (aside.act.clone(), aside.act, aside.key);
+                        // Its press is its own: it goes no further, to the row's act.
+                        let button = kit::Button::quiet(
+                            ElementId::Name(format!("screen-row-aside-{name}-{at}").into()),
+                            aside.label,
+                        )
+                        .name(aside.name)
+                        .density(theme::Density::Read)
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            cx.stop_propagation();
+                            pressed(root, cx);
+                        }));
                         Some(
-                            kit::Row::new(
-                                ElementId::Name(format!("screen-row-press-{name}-{at}").into()),
-                                given.name,
-                            )
-                            .focus_handle(&focus)
-                            .selected(focus.is_focused(window))
-                            .height(height)
-                            .on_click(cx.listener(move |root, _, _, cx| act(root, cx)))
-                            .child(content)
-                            .into_any_element(),
+                            div()
+                                .w_full()
+                                .on_key_down(cx.listener(
+                                    move |root, event: &gpui::KeyDownEvent, _, cx| {
+                                        let keystroke = &event.keystroke;
+                                        if keystroke.key == key && !keystroke.modifiers.modified() {
+                                            cx.stop_propagation();
+                                            keyed(root, cx);
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                                .child(row.child(button))
+                                .into_any_element(),
                         )
                     })
                     .collect::<Vec<_>>()
