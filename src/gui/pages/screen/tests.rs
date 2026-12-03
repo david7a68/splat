@@ -1467,24 +1467,19 @@ fn section_tile_states() {
         let words = fs::read_to_string(&gate).unwrap();
         fs::write(&gate, format!("{words}\n## Lore\n\n{lore}")).unwrap();
         shell.update(|root, _, _| root.app.lookup.refresh());
-        let read_again = |shell: &mut Shell| {
+        // The next frame starts the read again (`Lookup::refresh`); `wait_for_index` waits for it.
+        shell.settle();
+        shell.wait_for_index();
+        assert!(
             shell.read(|root| {
                 root.app.lookup.index().is_some_and(|index| {
                     index
                         .at_path("Gate Mechanics.md")
                         .is_some_and(|at| index.items[at].entry.body.contains("Lore line 400"))
                 })
-            })
-        };
-        for _ in 0..600 {
-            shell.update(|root, _, _| root.app.lookup.wait_for_load());
-            shell.settle();
-            if read_again(&mut shell) {
-                break;
-            }
-            shell.wait(std::time::Duration::from_millis(50));
-        }
-        assert!(read_again(&mut shell), "the index reads the long note");
+            }),
+            "the index reads the long note"
+        );
         // The grid, with the headings of the tiles `happened` and `plan`.
         let screen = |happened: &str, plan: &str| {
             let (happened, plan) = (
