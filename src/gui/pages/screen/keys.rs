@@ -19,10 +19,7 @@ pub(crate) fn key_down(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if root.app.page != crate::Page::Screen
-        || root.modal_open(cx)
-        || !root.app.screen_mode.tiles_act()
-    {
+    if root.app.page != crate::Page::Screen || root.modal_open(cx) {
         return;
     }
     let Some(View::Grid(shown)) = super::view(root) else {
@@ -46,9 +43,14 @@ pub(crate) fn key_down(
             None => true,
         },
         (_, Some(n)) if only(true, false, false) => show_grid(root, &shown, n - 1),
-        // Any other key goes to the tile, as GPUI writes it: a plain `down`, or the entry
-        // tile's `ctrl-tab` and `alt-n`.
-        _ if !m.platform && !m.function => {
+        _ if root.app.screen_mode.arranging()
+            && (only(false, false, false) || only(false, false, true)) =>
+        {
+            arrange_key(root, &shown, key, m.shift, window, cx)
+        }
+        // In Play, any other key goes to the tile, as GPUI writes it: a plain `down`, or the
+        // entry tile's `ctrl-tab` and `alt-n`. In Arrange a tile's content takes no key.
+        _ if !root.app.screen_mode.arranging() && !m.platform && !m.function => {
             let words = keystroke.unparse(gpui::OperatingSystem::Linux);
             tile_key(root, &shown, &words, window, cx)
         }
@@ -122,6 +124,32 @@ fn show_grid(root: &mut SplatRoot, shown: &ShownGrid, at: usize) -> bool {
         root.app.screen_kept.show(shown.campaign, id);
     }
     true
+}
+
+/// A key in Arrange mode, with the tile that holds the keyboard (`arrange::key`). Enter is
+/// `Done` only while no control of a tile has the keyboard (a focused `Remove` takes its own).
+fn arrange_key(
+    root: &mut SplatRoot,
+    shown: &ShownGrid,
+    key: &str,
+    shift: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    let tiles = shown.tiles();
+    let order: Vec<TileKey> = tiles.iter().map(|(key, _)| key.clone()).collect();
+    let held = holding(root, &order, window, cx);
+    let own = held.is_some_and(|at| {
+        root.pages
+            .screen
+            .tile_if(&order[at])
+            .is_some_and(|state| state.focus.is_focused(window))
+    });
+    if key == "enter" && held.is_some() && !own {
+        return false;
+    }
+    let tile = held.map(|at| tiles[at].1);
+    super::arrange::key(root, shown, tile, key, shift, cx)
 }
 
 /// A plain key for the tile that holds the keyboard: Up and Down in its rows, else its kind's.

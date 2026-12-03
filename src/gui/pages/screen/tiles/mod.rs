@@ -51,7 +51,7 @@ pub(super) fn settings_form(
     _window: &mut Window,
     _cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    let draft = &root.pages.screen.settings.as_ref()?.draft;
+    let draft = root.pages.screen.settings.as_ref()?.draft.draft();
     match *draft {}
 }
 

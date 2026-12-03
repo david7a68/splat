@@ -662,6 +662,8 @@ pub struct Sessions {
     /// The session being played and the dated words, kept for the inputs they were worked out
     /// from (`played_session`, `current_dated`).
     played: Option<(PlayedInputs, Played, Option<String>)>,
+    /// The notes' revision the Timeline's session links were made from.
+    links_of: Option<crate::design::memo::Revision>,
     unreadable: Vec<String>,
     mentions: BTreeMap<Uuid, Vec<String>>,
     selected: Option<Uuid>,
@@ -1542,11 +1544,17 @@ impl Sessions {
         if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
             self.open_campaign(active);
         }
-        book.session_links = self
-            .notes
-            .iter()
-            .map(|note| (note.id, note.link()))
-            .collect();
+        // The links are made again only when the notes changed (or the book holds others).
+        if self.links_of != Some(self.notes.revision())
+            || book.session_links.len() != self.notes.len()
+        {
+            self.links_of = Some(self.notes.revision());
+            book.session_links = self
+                .notes
+                .iter()
+                .map(|note| (note.id, note.link()))
+                .collect();
+        }
         book.open(self.folder.as_deref());
         self.end_removal_on_note_edit(book);
         self.end_dropped();
@@ -2067,7 +2075,11 @@ impl Sessions {
             // Row 123: a plan line's owners are checked again only now.
             self.notes_revision += 1;
         }
+        // The same notes again (the five-second look) keep their revision.
         self.notes.revise(|kept| {
+            if *kept == notes {
+                return crate::design::memo::Changed::No;
+            }
             *kept = notes;
             crate::design::memo::Changed::Yes
         });

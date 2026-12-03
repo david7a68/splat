@@ -50,8 +50,8 @@ pub struct ShownGrid {
 }
 
 impl ShownGrid {
-    /// The key of `tile` of this grid.
-    pub fn key(&self, tile: &Tile) -> TileKey {
+    /// The key of `tile`, which `tiles` takes from this grid.
+    fn key(&self, tile: &Tile) -> TileKey {
         TileKey {
             file: self.file.clone(),
             grid: self.grid.id.clone(),

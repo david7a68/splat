@@ -13,6 +13,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   run.
 - With more than one grid, select a dot under the grid to show it. Point at a
   dot, or focus it with Tab, to see the grid's outline.
+- Select **Arrange** to change the screen: drag a tile to move it, drag its
+  corner to resize it, or use the arrow keys (Shift with an arrow resizes,
+  Delete removes). **Add tile**, **Add grid**, **Row height** and the grid's
+  **⋯** menu are in the band. Each change has **Undo**. Select **Done**, or
+  press Enter or Escape, to go back to play.
 
 ## Plan a session
 

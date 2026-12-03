@@ -94,20 +94,30 @@ pub struct GridId(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TileId(pub String);
 
-/// One tile: its id, its place and what it shows.
+/// One tile: its id, its place, what it shows, and the fields of it that this Splat does not
+/// know (a newer Splat wrote them), kept through every write.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tile {
     pub id: TileId,
     pub place: Place,
     pub kind: Kind,
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Tile {
+    /// A new tile, with no fields this Splat does not know.
+    pub fn new(id: TileId, place: Place, kind: Kind) -> Self {
+        Self {
+            id,
+            place,
+            kind,
+            extra: serde_json::Map::new(),
+        }
+    }
 }
 
 /// One change of a grid's tiles. [`Grid::apply`] makes each, or refuses it and changes nothing.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Arrange mode moves and removes tiles (step 1b)")
-)]
 pub enum Change {
     /// A new tile at its place.
     Add(Tile),
@@ -138,6 +148,8 @@ pub struct Grid {
     pub id: GridId,
     pub name: String,
     tiles: Vec<Tile>,
+    /// The grid's fields that this Splat does not know, kept through every write.
+    pub(super) extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Grid {
@@ -147,6 +159,7 @@ impl Grid {
             id,
             name: name.into(),
             tiles: Vec::new(),
+            extra: serde_json::Map::new(),
         }
     }
 
@@ -171,12 +184,7 @@ impl Grid {
     /// Whether it has the Lookup tile. Lookup is then drawn in it, and the side panel does not
     /// open while it is shown.
     pub fn has_lookup(&self) -> bool {
-        self.lookup().is_some()
-    }
-
-    /// Its Lookup tile.
-    pub fn lookup(&self) -> Option<&Tile> {
-        self.tiles.iter().find(|tile| tile.kind.is_lookup())
+        self.tiles.iter().any(|tile| tile.kind.is_lookup())
     }
 
     /// The kind of tile `id`, to change its settings before a write (`DmScreen::edit_tile`).

@@ -264,6 +264,19 @@ pub(super) fn view(
     }
 }
 
+/// The tile's one muted line in Arrange mode, where its view is not built: `Entries · 3 pins`.
+#[expect(
+    dead_code,
+    reason = "the Arrange stand-in draws it once the contract has the hook (step 1b structures)"
+)]
+pub(super) fn summary(pins: &Pins) -> String {
+    match pins.len() {
+        0 => "Entries · no pins".to_owned(),
+        1 => "Entries · 1 pin".to_owned(),
+        count => format!("Entries · {count} pins"),
+    }
+}
+
 /// The tile's own GUI state.
 fn state<'a>(root: &'a mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) -> &'a mut State {
     &mut root.pages.screen.tile(tile, cx).kind.entries
@@ -357,7 +370,7 @@ fn tabs_line(
                     )
                     .hint(format!("Close {name} (Ctrl+W)"))
                     .on_click(cx.listener(move |root, _, _, cx| {
-                        close(root, &tile_id, &entry, cx);
+                        write(root, &tile_id, PinAct::Close(entry.clone()));
                         cx.notify();
                     })),
                 )
@@ -601,7 +614,7 @@ fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mu
     });
     if let Some(at) = chosen {
         close_search(root, tile, window, cx);
-        pin(root, tile, &index, at, cx);
+        pin(root, tile, &index, at);
     }
 }
 
@@ -614,16 +627,31 @@ fn close_search(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &
     window.focus(&focus, cx);
 }
 
+/// A change of a tile's pins. Every write of them goes through [`write`].
+enum PinAct {
+    /// Pin an entry as the last tab, or show its tab when it is pinned already.
+    Pin(Pin),
+    /// Close the tab for an entry.
+    Close(PinRef),
+}
+
 /// Pin the entry at `at` in `index` as the last tab of `tile` and show it; an entry pinned
-/// already is shown, not pinned twice. The pin is written at once (`DmScreen::edit_tile`), with
-/// `Pinned “Goblin”.` and its Undo in the tile's footer.
-fn pin(root: &mut SplatRoot, tile: &TileKey, index: &ContentIndex, at: usize, cx: &mut gpui::App) {
+/// already is shown, not pinned twice.
+fn pin(root: &mut SplatRoot, tile: &TileKey, index: &ContentIndex, at: usize) {
+    let pin = Pin::of(&index.items[index.entry_of(at)].entry);
+    write(root, tile, PinAct::Pin(pin));
+}
+
+/// The one write of a tile's pins, at once through `DmScreen::edit_tile`, with its result line
+/// (`Pinned “Goblin”.`, `Closed “Goblin”.`) and Undo in the tile's footer. The tab shown after it
+/// is the new pin, the one pinned already (nothing is written), or the tab that takes a closed
+/// one's place; a write that does not land shows nothing new.
+fn write(root: &mut SplatRoot, tile: &TileKey, act: PinAct) {
     let Some(place) = Place::of(root, tile) else {
         return;
     };
-    let pin = Pin::of(&index.items[index.entry_of(at)].entry);
-    let entry = pin.entry.clone();
-    let mut already = false;
+    // The tab to show after it, and whether that needs the write to land.
+    let mut after: Option<(PinRef, bool)> = None;
     let written = root
         .app
         .screen
@@ -631,45 +659,26 @@ fn pin(root: &mut SplatRoot, tile: &TileKey, index: &ContentIndex, at: usize, cx
             let Kind::Entries(pins) = kind else {
                 return None;
             };
-            let told = Told::of(Verb::Pin, &pin.name);
-            match pins.pin(pin) {
-                Pinned::Added(_) => Some(told),
-                Pinned::Already(_) => {
-                    already = true;
-                    None
+            match act {
+                PinAct::Pin(pin) => {
+                    let (entry, told) = (pin.entry.clone(), Told::of(Verb::Pin, &pin.name));
+                    let added = matches!(pins.pin(pin), Pinned::Added(_));
+                    after = Some((entry, added));
+                    added.then_some(told)
+                }
+                PinAct::Close(entry) => {
+                    let (at, closed) = pins.close(&entry)?;
+                    after = pins.after_close(at).map(|pin| (pin.entry.clone(), true));
+                    Some(Told::of(Verb::Close, &closed.name))
                 }
             }
         })
         .is_ok();
-    if written || already {
+    if let Some((entry, needs_write)) = after
+        && (written || !needs_write)
+    {
         place.show(root, entry);
     }
-    let _ = cx;
-}
-
-/// Close the tab for `entry`, written at once with `Closed “Goblin”.` and its Undo in the
-/// tile's footer; the tab that takes its place is shown.
-fn close(root: &mut SplatRoot, tile: &TileKey, entry: &PinRef, cx: &mut gpui::App) {
-    let Some(place) = Place::of(root, tile) else {
-        return;
-    };
-    let mut next = None;
-    let written = root
-        .app
-        .screen
-        .edit_tile(tile.grid(), tile.tile(), |kind| {
-            let Kind::Entries(pins) = kind else {
-                return None;
-            };
-            let (at, closed) = pins.close(entry)?;
-            next = pins.after_close(at).map(|pin| pin.entry.clone());
-            Some(Told::of(Verb::Close, &closed.name))
-        })
-        .is_ok();
-    if written && let Some(next) = next {
-        place.show(root, next);
-    }
-    let _ = cx;
 }
 
 /// The shown entry, read only: the Reader with its live parts. A plain press on a link opens it
@@ -692,7 +701,7 @@ fn reader(
             return;
         };
         if window.modifiers().control {
-            pin(root, &on_open, &index, at, cx);
+            pin(root, &on_open, &index, at);
         } else {
             root.app.lookup.open_position(at);
         }
@@ -703,7 +712,7 @@ fn reader(
             if let Some(index) = root.app.lookup.index()
                 && let crate::world::Go::Item(at, _) = index.resolve_link(note, Some(id))
             {
-                pin(root, &on_note, &index, at, cx);
+                pin(root, &on_note, &index, at);
             }
         } else {
             let SplatRoot { app, ctx, .. } = root;
@@ -783,7 +792,7 @@ pub(super) fn key(
         }
         "ctrl-w" => {
             if let Some(pin) = shown.and_then(|at| pins.get(at)) {
-                close(root, tile, &pin.entry.clone(), cx);
+                write(root, tile, PinAct::Close(pin.entry.clone()));
             }
         }
         _ => return false,

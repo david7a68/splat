@@ -18,6 +18,7 @@ use gpui::{
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+mod arrange;
 mod band;
 mod keys;
 pub(crate) use keys::key_down;
@@ -63,6 +64,8 @@ pub struct State {
     pub(crate) hovered_dot: Option<usize>,
     /// A tile's settings dialog, while it is open.
     pub(crate) settings: Option<settings::Open>,
+    /// Arrange mode's own GPUI state (the grid's geometry, the rename dialog).
+    pub(crate) arrange: arrange::State,
 }
 
 impl State {
@@ -142,6 +145,11 @@ pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
     )
 }
 
+/// The height of `rows` grid rows.
+fn height_of_rows(rows: u32, row_height: f32, gap: f32) -> Pixels {
+    px(rows as f32 * (row_height + gap) - gap)
+}
+
 /// Whether the grid shows as one column in a room `width` wide.
 pub(crate) fn stacked(width: Pixels) -> bool {
     f32::from(width) < screen::STACK_BELOW
@@ -161,20 +169,28 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let body = match view(root) {
-        None => div().into_any_element(),
-        Some(View::NotPlayed) => not_played(cx),
-        Some(View::Fault(unreadable)) => self::unreadable(root, &unreadable),
-        Some(View::Grid(shown)) => grid(root, shown, window, cx),
+    let (body, band) = match view(root) {
+        None => (div().into_any_element(), None),
+        Some(View::NotPlayed) => (not_played(cx), None),
+        Some(View::Fault(unreadable)) => (self::unreadable(root, &unreadable), None),
+        Some(View::Grid(shown)) => {
+            let (area, band) = grid(root, shown, window, cx);
+            (area, Some(band))
+        }
     };
-    let dialog = settings::dialog(root, window, cx);
+    // The page's result area is the shell's, drawn in every view: the answer to an act never
+    // goes unseen because the view changed under it (a file that became unreadable).
+    let results = footer(root, screen::Footer::Page, "screen-footer", cx);
+    let dialog = settings::dialog(root, window, cx).or_else(|| arrange::rename_dialog(root, cx));
     div()
         .id("screen-page")
         .key_context("DmScreen")
         .flex()
         .flex_col()
         .size_full()
-        .child(body)
+        .child(div().flex_1().min_h_0().child(body))
+        .children(results)
+        .children(band)
         .children(dialog)
         .into_any_element()
 }
@@ -280,23 +296,28 @@ pub(crate) fn footer(
     )
 }
 
-/// The grid shown and the band under it.
+/// The grid shown (its scrolling area) and the band under it, apart: the page's result area
+/// goes between them (`render`).
 fn grid(
     root: &mut SplatRoot,
     shown: ShownGrid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, AnyElement) {
     let width = root.page_width(window) - theme::SCROLL_BAR_WIDTH;
     let stacked = stacked(width);
+    // A grid that became stacked ends Arrange mode (`Move::Stacked`).
+    if stacked && root.app.screen_mode.arranging() {
+        root.app
+            .screen_mode
+            .go(screen::Move::Stacked, true, &shown.grid);
+    }
+    let arranging = root.app.screen_mode.arranging();
     let row_height = screen::settings(&root.app.screen_kept).row_height.px();
-    let (laid, height) = screen::lay(
-        &shown.grid,
-        f32::from(width),
-        row_height,
-        f32::from(L),
-        stacked,
-    );
+    let gap = f32::from(L);
+    let (laid, height) = screen::lay(&shown.grid, f32::from(width), row_height, gap, stacked);
+    let geometry =
+        arrange::Geometry::new(screen::column_width(f32::from(width), gap), row_height, gap);
     let order = shown.tiles();
     let mut tiles = Vec::with_capacity(laid.len());
     for (number, (key, tile)) in order.iter().enumerate() {
@@ -314,7 +335,41 @@ fn grid(
                 .into_any_element(),
         );
     }
-    let content: AnyElement = if tiles.is_empty() {
+    // A tile just added comes whole into view.
+    if let Some(added) = root.pages.screen.arrange.reveal.take()
+        && let Some((_, rect)) = laid.iter().find(|(id, _)| *id == added)
+    {
+        let handle = &root.pages.screen.grid_scroll;
+        let view = f32::from(handle.bounds().size.height);
+        let top = -f32::from(handle.offset().y);
+        if rect.y < top || rect.y + rect.height > top + view {
+            handle.set_offset(gpui::point(px(0.0), px(-rect.y)));
+        }
+    }
+    let content: AnyElement = if arranging {
+        // The rows a tile can go to: those in use and two more.
+        let rows = shown
+            .grid
+            .tiles()
+            .iter()
+            .map(|tile| tile.place.end_row())
+            .max()
+            .unwrap_or(0)
+            + 2;
+        let height = rows as f32 * (row_height + gap) - gap;
+        let outline = arrange::outline(root, &shown, geometry);
+        let follow = arrange::follow_drag(root, cx);
+        div()
+            .relative()
+            .w_full()
+            .h(px(height.max(f32::from(height_of_rows(1, row_height, gap)))))
+            .child(arrange::measure_grid(geometry, root))
+            .child(arrange::free_cells(&shown, geometry, rows))
+            .children(tiles)
+            .children(outline)
+            .children(follow)
+            .into_any_element()
+    } else if tiles.is_empty() {
         div()
             .pt(S)
             .child(kit::text(
@@ -332,23 +387,17 @@ fn grid(
             .into_any_element()
     };
     let handle = root.pages.screen.grid_scroll.clone();
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(kit::target(
-            div()
-                .flex_1()
-                .min_h_0()
-                .pb(S)
-                .child(kit::scroll::scroll_column_with(
-                    "screen-grid",
-                    &handle,
-                    content,
-                )),
-            "screen-grid",
-        ))
-        .children(footer(root, screen::Footer::Page, "screen-footer", cx))
-        .child(band::render(root, &shown, width, window, cx))
-        .into_any_element()
+    let area = kit::target(
+        div()
+            .size_full()
+            .pb(S)
+            .child(kit::scroll::scroll_column_with(
+                "screen-grid",
+                &handle,
+                content,
+            )),
+        "screen-grid",
+    )
+    .into_any_element();
+    (area, band::render(root, &shown, width, stacked, window, cx))
 }

@@ -30,9 +30,24 @@ impl Follow {
     /// second passed while it is `shown`. While shown, it asks for the frame that reads next,
     /// so a change lands while nothing else moves.
     pub fn due(&mut self, shown: bool, look: bool, ctx: &StateContext) -> bool {
-        let due = look || (shown && self.checked.is_none_or(|at| at.elapsed() >= CHECK_EVERY));
+        self.due_at(Instant::now(), shown, look, ctx)
+    }
+
+    /// `due`, at `now`.
+    pub(super) fn due_at(
+        &mut self,
+        now: Instant,
+        shown: bool,
+        look: bool,
+        ctx: &StateContext,
+    ) -> bool {
+        let due = look
+            || (shown
+                && self
+                    .checked
+                    .is_none_or(|at| now.saturating_duration_since(at) >= CHECK_EVERY));
         if due {
-            self.checked = Some(Instant::now());
+            self.checked = Some(now);
         }
         if shown {
             ctx.request_repaint_after(CHECK_EVERY);
@@ -50,12 +65,17 @@ impl Follow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
     grids: Vec<Grid>,
+    /// The file's top-level fields that this Splat does not know, kept through every write.
+    pub(super) extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Screen {
     pub(super) fn new(grids: Vec<Grid>) -> Self {
         assert!(!grids.is_empty(), "a DM screen has at least one grid");
-        Self { grids }
+        Self {
+            grids,
+            extra: serde_json::Map::new(),
+        }
     }
 
     /// Its grids, in their order (the band's dots, Ctrl+1 to Ctrl+9).
@@ -178,10 +198,11 @@ pub struct DmScreen {
     /// Advances each time what was read changes, so the window's state kept for its tiles is
     /// matched to it again (`DmScreen::holds`).
     revision: crate::design::memo::Revised<u64>,
-    /// The Undo of the last write, by the file it wrote. A campaign switch keeps it, hidden.
+    /// The Undo of the last write. It belongs to this campaign's DM screen: a campaign switch
+    /// drops it with the rest (`follow`), so no ticket can reach another campaign's file.
     pub(super) undos: crate::design::Results<super::write::ScreenFile, super::write::ScreenUndo>,
-    /// A write that did not land, until the next one lands.
-    pub(super) notice: Option<super::write::Notice>,
+    /// The answer to the last act that did not land, until a write lands.
+    pub(super) answer: Option<super::write::Answer>,
 }
 
 impl Default for DmScreen {
@@ -193,7 +214,7 @@ impl Default for DmScreen {
             follow: Follow::default(),
             revision: crate::design::memo::Revised::new(0),
             undos: crate::design::Results::new(),
-            notice: None,
+            answer: None,
         }
     }
 }
@@ -207,7 +228,6 @@ impl DmScreen {
         if root != self.root.as_deref() {
             *self = Self {
                 root: root.map(Path::to_path_buf),
-                undos: std::mem::take(&mut self.undos),
                 ..Self::default()
             };
             self.read_file();
@@ -253,6 +273,20 @@ impl DmScreen {
             Some(bytes) => file::read(bytes),
         };
         self.bytes = Some(bytes);
+        // What Splat took is what the file holds now: the next look is a second away.
+        self.follow.read_now();
+        // An answer whose tile is gone shows in the page's footer.
+        if let Some(answer) = &mut self.answer
+            && let super::Footer::Tile { grid, tile } = &answer.footer
+            && !self.read.as_ref().is_ok_and(|screen| {
+                screen
+                    .grids()
+                    .iter()
+                    .any(|g| g.id == *grid && g.tile(tile).is_some())
+            })
+        {
+            answer.footer = super::Footer::Page;
+        }
         self.changed();
     }
 

@@ -28,6 +28,17 @@ impl RowHeight {
     pub fn px(self) -> f32 {
         f32::from(self.0)
     }
+
+    /// Its whole pixels.
+    pub fn get(self) -> u16 {
+        self.0
+    }
+
+    /// One step (4 px) up or down from it, inside 48 to 120.
+    pub fn stepped(self, up: bool) -> Self {
+        let step = i64::from(Self::STEP);
+        Self::new(i64::from(self.0) + if up { step } else { -step })
+    }
 }
 
 /// What the UI state keeps for the DM screen.
@@ -66,6 +77,11 @@ impl Kept {
                     .position(|grid| grid.id == GridId(id.clone()))
             })
             .unwrap_or(0)
+    }
+
+    /// Keep `height` as this computer's row height.
+    pub fn keep_row_height(&mut self, height: RowHeight) {
+        self.row_height = Some(height.get());
     }
 
     /// Show `grid` in `campaign`'s DM screen.

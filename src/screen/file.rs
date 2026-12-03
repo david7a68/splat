@@ -16,9 +16,12 @@
 //! }
 //! ```
 //!
-//! A tile's `kind` and that kind's settings are its other fields, so a kind this Splat does not
-//! know keeps them all ([`super::Unknown`]). Its JSON text is written back as it was read while
-//! its id and place are as read.
+//! A tile's `kind` and that kind's settings are its other fields. Every level keeps the fields
+//! this Splat does not know (a newer Splat on another computer wrote them): the file's, a
+//! grid's, a tile's; a tile of a kind this Splat does not know is kept whole
+//! ([`super::Unknown`]), and only its id and place are written anew. Key order and whitespace
+//! of what Splat writes are not words: Splat writes the file whole, two spaces deep, one line
+//! for each tile.
 use super::{Change, Grid, GridId, Kind, Place, Screen, Tile, TileId, Unreadable};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -27,10 +30,13 @@ use serde_json::{Map, Value};
 /// The version of the file this Splat reads and writes.
 pub const VERSION: u32 = 1;
 
+/// The file, read for its faults: a field of the wrong type stops the read with its line.
 #[derive(Debug, Deserialize)]
 struct File {
     version: u32,
     grids: Vec<FileGrid>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,6 +45,8 @@ struct FileGrid {
     name: String,
     #[serde(default)]
     tiles: Vec<FileTile>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 /// A tile as the file holds it. Its place is read as any whole number, so a place outside the
@@ -50,13 +58,10 @@ struct FileTile {
     row: i64,
     cols: i64,
     rows: i64,
-    /// Its `kind` and that kind's settings.
-    #[serde(flatten)]
-    kind: Map<String, Value>,
 }
 
-/// The same file, each tile as its own JSON text (read only once the typed read worked, so a
-/// fault keeps the line the typed read gave).
+/// The same file's tiles, each as the whole object the file holds (read once the typed read
+/// worked, so a fault keeps the line the typed read gave).
 #[derive(Deserialize)]
 struct RawFile {
     grids: Vec<RawGrid>,
@@ -65,7 +70,7 @@ struct RawFile {
 #[derive(Deserialize)]
 struct RawGrid {
     #[serde(default)]
-    tiles: Vec<Box<RawValue>>,
+    tiles: Vec<Map<String, Value>>,
 }
 
 /// The kinds the built-in DM screen holds, in reading order: each takes the first free place of
@@ -83,7 +88,7 @@ pub fn built_in() -> Screen {
                 .to_lowercase()
                 .replace(char::is_whitespace, "-"),
         );
-        grid.apply(Change::Add(Tile { id, place, kind }))
+        grid.apply(Change::Add(Tile::new(id, place, kind)))
             .expect("a first free place is free");
     }
     Screen::new(vec![grid])
@@ -94,9 +99,9 @@ pub fn built_in() -> Screen {
 /// a place outside the 12 columns is brought inside them (and up to its kind's least span); a
 /// tile that shares a cell with an earlier one moves down to the first free rows; a second tile
 /// of a grid, or a second grid, with one id gets a new one; a file with no grid has one empty
-/// grid; a second Lookup tile on one grid is kept whole, as a kind this Splat cannot show, and
-/// says so in its place. Two grids may each have a tile of one id (the window keeps their state
-/// apart by `TileKey`).
+/// grid; a second Lookup tile on one grid is kept whole, as a tile this Splat cannot show, and
+/// says so in its place. Two grids may each have a tile of one id (the window keeps their state apart by
+/// `TileKey`).
 pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     let file: File = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
     if file.version != VERSION {
@@ -107,34 +112,25 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     for (at, (grid, raw)) in file.grids.into_iter().zip(raw.grids).enumerate() {
         let id = unique(grid.id, at, |id| grids.iter().any(|grid| grid.id.0 == id));
         let mut laid = Grid::new(GridId(id), grid.name);
-        for (number, (tile, text)) in grid.tiles.into_iter().zip(raw.tiles).enumerate() {
-            let mut kind = Kind::read(tile.kind.clone());
+        laid.extra = grid.extra;
+        for (number, (tile, whole)) in grid.tiles.into_iter().zip(raw.tiles).enumerate() {
+            let (mut kind, mut extra) = Kind::read(whole.clone());
             if kind.is_lookup() && laid.has_lookup() {
-                kind = Kind::kept(tile.kind, super::CannotShow::SecondLookup);
+                (kind, extra) = (
+                    Kind::kept(whole, super::CannotShow::SecondLookup),
+                    Map::new(),
+                );
             }
             let place = Place::inside(tile.col, tile.row, tile.cols, tile.rows, kind.spec().least);
             let place = laid.free_below(place);
-            let read_id = tile.id.clone();
             let id = unique(tile.id, number, |id| {
                 laid.tile(&TileId(id.to_owned())).is_some()
             });
-            let as_read = id == read_id
-                && [tile.col, tile.row, tile.cols, tile.rows]
-                    == [
-                        i64::from(place.col()),
-                        i64::from(place.row()),
-                        i64::from(place.span().cols),
-                        i64::from(place.span().rows),
-                    ];
-            if let Kind::Unknown(unknown) = &mut kind
-                && as_read
-            {
-                unknown.keep_text(text.get().to_owned(), place);
-            }
             laid.apply(Change::Add(Tile {
                 id: TileId(id),
                 place,
                 kind,
+                extra,
             }))
             .expect("the first free rows under a place are free, and its id is new");
         }
@@ -143,13 +139,17 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     if grids.is_empty() {
         grids.push(Grid::new(GridId("grid-1".to_owned()), "Grid 1"));
     }
-    Ok(Screen::new(grids))
+    let mut screen = Screen::new(grids);
+    screen.extra = file.extra;
+    Ok(screen)
 }
 
 #[derive(Serialize)]
 struct OutFile<'a> {
     version: u32,
     grids: Vec<OutGrid<'a>>,
+    #[serde(flatten)]
+    extra: &'a Map<String, Value>,
 }
 
 #[derive(Serialize)]
@@ -157,10 +157,12 @@ struct OutGrid<'a> {
     id: &'a str,
     name: &'a str,
     tiles: Vec<Box<RawValue>>,
+    #[serde(flatten)]
+    extra: &'a Map<String, Value>,
 }
 
-/// The whole file's bytes for `screen`: two-space indents, one line for each tile, and a tile
-/// of a kind this Splat does not know as its own text while its id and place are as read.
+/// The whole file's bytes for `screen`: two-space indents and one line for each tile, with
+/// every field this Splat does not know where it was.
 pub fn write(screen: &Screen) -> Vec<u8> {
     let grids = screen
         .grids()
@@ -169,32 +171,39 @@ pub fn write(screen: &Screen) -> Vec<u8> {
             id: &grid.id.0,
             name: &grid.name,
             tiles: grid.tiles().iter().map(tile_text).collect(),
+            extra: &grid.extra,
         })
         .collect();
     let mut bytes = serde_json::to_vec_pretty(&OutFile {
         version: VERSION,
         grids,
+        extra: &screen.extra,
     })
     .expect("plain data serializes");
     bytes.push(b'\n');
     bytes
 }
 
-/// One tile's JSON text.
+/// One tile's JSON text. A tile of a kind this Splat does not know is its whole object, with only
+/// its id and place written anew; a known tile is its id and place, its kind and settings, then
+/// the fields this Splat does not know.
 fn tile_text(tile: &Tile) -> Box<RawValue> {
-    if let Kind::Unknown(unknown) = &tile.kind
-        && let Some(text) = unknown.text_at(tile.place)
-    {
-        return RawValue::from_string(text.to_owned()).expect("text read as JSON");
-    }
     let place = tile.place;
-    let mut fields = Map::new();
+    let mut fields = match &tile.kind {
+        Kind::Unknown(unknown) => unknown.raw().clone(),
+        _ => Map::new(),
+    };
     fields.insert("id".to_owned(), Value::from(tile.id.0.clone()));
     fields.insert("col".to_owned(), Value::from(place.col()));
     fields.insert("row".to_owned(), Value::from(place.row()));
     fields.insert("cols".to_owned(), Value::from(place.span().cols));
     fields.insert("rows".to_owned(), Value::from(place.span().rows));
-    fields.extend(tile.kind.fields());
+    if !matches!(tile.kind, Kind::Unknown(_)) {
+        fields.extend(tile.kind.fields());
+        for (key, value) in &tile.extra {
+            fields.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
     serde_json::value::to_raw_value(&fields).expect("plain data serializes")
 }
 

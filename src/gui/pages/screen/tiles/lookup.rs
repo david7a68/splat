@@ -15,6 +15,13 @@ use crate::gui::theme::{Density, L, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{Context, IntoElement, Window};
 
+/// The tile's one muted line in Arrange mode, where its view is not built.
+#[expect(
+    dead_code,
+    reason = "the Arrange stand-in draws it once the contract has the hook (step 1b structures)"
+)]
+pub(super) const SUMMARY: &str = "Lookup";
+
 /// The tile.
 pub(super) fn view(
     root: &mut SplatRoot,
@@ -77,10 +84,13 @@ pub(crate) fn take_keyboard(
     let Some(crate::screen::View::Grid(shown)) = super::super::view(root) else {
         return;
     };
-    let Some(tile) = shown.grid.lookup() else {
+    let Some(key) = shown
+        .tiles()
+        .into_iter()
+        .find_map(|(key, tile)| tile.kind.is_lookup().then_some(key))
+    else {
         return;
     };
-    let key = shown.key(tile);
     root.app.lookup.focus_in_tile();
     let focus = root.pages.screen.tile(&key, cx).focus.clone();
     window.focus(&focus, cx);
