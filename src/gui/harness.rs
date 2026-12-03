@@ -867,28 +867,45 @@ impl Shell {
 
     /// Read the campaign's content index again, as a saved note or a sync does, and let the new
     /// index land in exactly one frame, with no settle after it: a test then reads that frame.
-    /// The read starts in one frame, the test blocks on its result, and the next frame takes it.
+    /// The read starts in a frame; when it has not landed there, the test blocks on its result
+    /// and the next frame takes it. It fails unless exactly one frame was drawn with the new
+    /// index.
     pub(crate) fn new_index_in_one_frame(&mut self) {
         let root = self.root.clone();
-        let draw = |cx: &mut HeadlessAppContext, window: AnyWindowHandle| {
-            cx.update_window(window, |_, window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
-            })
-            .expect("the window");
+        let generation = |shell: &mut Self| {
+            shell.read(|root| root.app.lookup.index().map(|index| index.generation()))
         };
+        let draw = |shell: &mut Self| {
+            shell
+                .cx
+                .update_window(shell.window, |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                })
+                .expect("the window");
+        };
+        let old = generation(self);
         self.cx
             .update_window(self.window, |_, _, cx| {
                 root.update(cx, |root, _| root.app.lookup.refresh());
             })
             .expect("the window");
-        draw(&mut self.cx, self.window);
-        self.cx
-            .update_window(self.window, |_, _, cx| {
-                root.update(cx, |root, _| root.app.lookup.wait_for_load());
-            })
-            .expect("the window");
-        draw(&mut self.cx, self.window);
+        // The frame that starts the read: a quick read lands in it.
+        draw(self);
+        if generation(self) == old {
+            self.cx
+                .update_window(self.window, |_, _, cx| {
+                    root.update(cx, |root, _| root.app.lookup.wait_for_load());
+                })
+                .expect("the window");
+            draw(self);
+        }
+        assert_ne!(generation(self), old, "a new index landed");
+        assert_eq!(
+            FRAMES.with(|frames| frames.get().with_index()),
+            1,
+            "exactly one frame was drawn with the new index"
+        );
     }
 
     /// The window's size now.
@@ -897,6 +914,39 @@ impl Shell {
             .update_window(self.window, |_, window, _| window.viewport_size())
             .expect("the window")
     }
+}
+
+/// The frames this thread drew: how many, the index the last one drew with, and the count at the
+/// first frame drawn with that index.
+#[derive(Clone, Copy, Default)]
+struct Frames {
+    drawn: u64,
+    index: Option<u64>,
+    first: u64,
+}
+
+impl Frames {
+    /// How many frames were drawn with the index of the last one.
+    fn with_index(self) -> u64 {
+        self.drawn + 1 - self.first
+    }
+}
+
+thread_local! {
+    static FRAMES: std::cell::Cell<Frames> = std::cell::Cell::new(Frames::default());
+}
+
+/// The root drew a frame with the content index of generation `index`.
+pub(crate) fn drew_frame(index: Option<u64>) {
+    FRAMES.with(|frames| {
+        let mut now = frames.get();
+        now.drawn += 1;
+        if now.index != index || now.drawn == 1 {
+            now.index = index;
+            now.first = now.drawn;
+        }
+        frames.set(now);
+    });
 }
 
 /// A read the app runs on its own thread, whose result the next frame takes.
