@@ -251,7 +251,10 @@ fn quick_actions_notices_and_amounts() {
     shell.click("Fight minute");
     shell.settle();
     assert!(
-        shell.read(|root| root.app.trackers.takes_escape()),
+        shell.read(|root| root
+            .app
+            .trackers
+            .takes_escape(&crate::trackers::view::AskedIn::Trackers)),
         "the field asks"
     );
     shell.type_text("40");
@@ -273,7 +276,11 @@ fn quick_actions_notices_and_amounts() {
     shell.type_text("5");
     shell.press("escape");
     shell.settle();
-    assert!(!shell.read(|root| root.app.trackers.takes_escape()));
+    assert!(!shell.read(|root| {
+        root.app
+            .trackers
+            .takes_escape(&crate::trackers::view::AskedIn::Trackers)
+    }));
     assert!(
         shell.read(|root| root.app.lookup.on_trackers()),
         "Lookup stays"

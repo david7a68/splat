@@ -2,7 +2,8 @@
 //! messages and the acts a press asks for. The GPUI page (`gui::pages::trackers`) lays them out
 //! and draws them; every press is one act, which the shell applies.
 use super::{
-    Rules, Says, State, TrackerFault, Trackers, Unrecorded, ledger::Entry, ledger::NoticeRef,
+    NewestAct, Rules, Says, State, TrackerFault, Trackers, Unrecorded, ledger::Entry,
+    ledger::NoticeRef,
 };
 use crate::design::outcome::PaneFrame;
 use crate::design::outcome::{
@@ -11,12 +12,16 @@ use crate::design::outcome::{
 };
 use std::collections::HashSet;
 
-/// What the view keeps between frames: a typed amount and the DM's unticked proposals.
+/// What the views keep between frames: a typed amount, the DM's unticked proposals, and which
+/// quick action the newest act was pressed on.
 #[derive(Default)]
 pub(crate) struct ViewState {
-    /// A typed amount: the tracker, its instance, the action's label, and the words so far.
-    asking: Option<(String, Option<String>, String, String)>,
+    /// The one amount field open in any view.
+    asking: Option<Asking>,
     focus_asking: bool,
+    /// The quick action of the newest act, by the ids of the entries that act made: it reads as
+    /// nothing once the newest act is another (`Trackers::newest_on`).
+    last_press: Option<(Vec<String>, ActionKey)>,
     /// Proposed changes the DM unticked, by notice and the change's own key. Ticked is the
     /// default.
     unticked: HashSet<Tick>,
@@ -42,28 +47,54 @@ pub fn value_slot(value: i64, goal: Option<i64>) -> String {
     }
 }
 
+/// The view an amount field was opened in: the Trackers view, or a DM screen tile by its grid and
+/// tile ids. Only that view draws the field, gives it the keyboard and closes it on blur.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskedIn {
+    Trackers,
+    Tile { grid: String, tile: String },
+}
+
+/// The amount field open: its action (`ActionKey`), its label, the words typed so far, and the
+/// view it is open in.
+struct Asking {
+    action: ActionKey,
+    label: String,
+    typed: String,
+    from: AskedIn,
+}
+
+/// An amount typed in a view's field, with that view: an act that records nothing opens the
+/// field there again, with the number.
+#[derive(Clone, Debug)]
+pub struct Asked {
+    pub amount: i64,
+    pub from: AskedIn,
+}
+
+/// The amount field as its own view draws it (`Trackers::asking`).
+pub struct AskingView<'a> {
+    pub action: &'a ActionKey,
+    pub label: &'a str,
+    pub typed: &'a str,
+}
+
 impl ViewState {
     /// The amount field again, with the number typed for an act that recorded nothing.
-    pub(super) fn ask_again(
-        &mut self,
-        key: &str,
-        instance: Option<&str>,
-        label: &str,
-        amount: i64,
-    ) {
-        self.asking = Some((
-            key.to_owned(),
-            instance.map(str::to_owned),
-            label.to_owned(),
-            amount.to_string(),
-        ));
+    pub(super) fn ask_again(&mut self, action: ActionKey, label: &str, asked: &Asked) {
+        self.asking = Some(Asking {
+            action,
+            label: label.to_owned(),
+            typed: asked.amount.to_string(),
+            from: asked.from.clone(),
+        });
         self.focus_asking = true;
     }
 
     /// The words in the amount field, while it is open.
     #[cfg(feature = "test-support")]
     pub(super) fn typed(&self) -> Option<&str> {
-        self.asking.as_ref().map(|(_, _, _, typed)| typed.as_str())
+        self.asking.as_ref().map(|asking| asking.typed.as_str())
     }
 }
 
@@ -104,12 +135,9 @@ pub(crate) const DAY_MARKS_WAIT: Sentence =
 #[derive(Clone)]
 pub enum Act {
     Press {
-        key: String,
-        instance: Option<String>,
+        action: ActionKey,
         label: String,
-        /// The action's place in `quick`: two actions can share a label.
-        at: usize,
-        asked: Option<i64>,
+        asked: Option<Asked>,
     },
     Roll(super::Notice, String),
     Done(super::Notice, Vec<bool>),
@@ -122,8 +150,16 @@ pub enum Act {
 }
 
 impl Trackers {
-    /// Does a typed amount hold Escape? Then Escape ends the amount, not Lookup.
-    pub fn takes_escape(&self) -> bool {
+    /// Does a typed amount of view `from` hold Escape? Then Escape ends the amount, not Lookup.
+    pub fn takes_escape(&self, from: &AskedIn) -> bool {
+        self.view
+            .asking
+            .as_ref()
+            .is_some_and(|asking| asking.from == *from)
+    }
+
+    /// Is an amount field open in any view? Then no tile's digit presses an action.
+    pub fn asking_open(&self) -> bool {
         self.view.asking.is_some()
     }
 
@@ -146,64 +182,66 @@ impl Trackers {
         self.view.pressed = Some(act);
     }
 
-    /// The typed amount while its field is open: the tracker, its line, the action's label and
-    /// the words so far.
-    pub fn asking(&self) -> Option<(&str, Option<&str>, &str, &str)> {
+    /// The amount field, to the view it is open in (`from`) and to no other.
+    pub fn asking(&self, from: &AskedIn) -> Option<AskingView<'_>> {
         self.view
             .asking
             .as_ref()
-            .map(|(key, instance, label, typed)| {
-                (
-                    key.as_str(),
-                    instance.as_deref(),
-                    label.as_str(),
-                    typed.as_str(),
-                )
+            .filter(|asking| asking.from == *from)
+            .map(|asking| AskingView {
+                action: &asking.action,
+                label: &asking.label,
+                typed: &asking.typed,
             })
     }
 
-    /// An action that asks for an amount was pressed: its field opens in its place, with focus.
-    pub fn ask(&mut self, key: &str, instance: Option<&str>, label: &str) {
-        self.view.asking = Some((
-            key.to_owned(),
-            instance.map(str::to_owned),
-            label.to_owned(),
-            String::new(),
-        ));
+    /// An action that asks for an amount was pressed in view `from`: its field opens in its
+    /// place there, with focus.
+    fn ask(&mut self, action: ActionKey, label: &str, from: AskedIn) {
+        self.view.asking = Some(Asking {
+            action,
+            label: label.to_owned(),
+            typed: String::new(),
+            from,
+        });
         self.view.focus_asking = true;
     }
 
-    /// The words typed in the open amount field.
-    pub fn set_typed(&mut self, words: &str) {
-        if let Some((_, _, _, typed)) = self.view.asking.as_mut() {
-            words.clone_into(typed);
+    /// The words typed in the amount field of view `from`.
+    pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
+        if let Some(asking) = self.view.asking.as_mut().filter(|a| a.from == *from) {
+            words.clone_into(&mut asking.typed);
         }
     }
 
-    /// Whether the amount field takes focus in this frame (once).
-    pub fn take_focus_asking(&mut self) -> bool {
-        std::mem::take(&mut self.view.focus_asking)
+    /// Whether view `from`'s amount field takes focus in this frame (once).
+    pub fn take_focus_asking(&mut self, from: &AskedIn) -> bool {
+        self.takes_escape(from) && std::mem::take(&mut self.view.focus_asking)
     }
 
-    /// The amount field closes: Enter presses its action (`at`, its place in `quick`) with the
-    /// typed number (a number that does not read presses nothing), Escape and focus elsewhere
-    /// press nothing.
-    pub fn end_asking(&mut self, enter: bool, at: usize) {
-        let Some((key, instance, label, typed)) = self.view.asking.take() else {
+    /// View `from`'s amount field closes: Enter presses its action with the typed number (a
+    /// number that does not read presses nothing), Escape and focus elsewhere press nothing. A
+    /// field of another view stays open.
+    pub fn end_asking(&mut self, from: &AskedIn, enter: bool) {
+        if !self.takes_escape(from) {
+            return;
+        }
+        let Some(asking) = self.view.asking.take() else {
             return;
         };
         if !enter {
             return;
         }
-        let Some(amount) = crate::design::parse_signed(&typed) else {
+        let Some(amount) = crate::design::parse_signed(&asking.typed) else {
             return;
         };
         self.view.pressed = Some(Act::Press {
-            key,
-            instance,
-            label,
-            at,
-            asked: Some(amount),
+            action: asking.action,
+            label: asking.label,
+            asked: Some(Asked {
+                amount,
+                from: asking.from,
+            }),
         });
     }
 
@@ -284,17 +322,31 @@ impl TrackerPress {
 fn apply(trackers: &mut Trackers, act: Act) {
     match act {
         Act::Press {
-            key,
-            instance,
+            action,
             label,
-            at,
             asked,
         } => {
-            let action = super::QuickRef {
+            let quick = super::QuickRef {
                 label: &label,
-                at: Some(at),
+                at: Some(action.at),
             };
-            trackers.press_at(&key, instance.as_deref(), action, asked);
+            trackers.press_at(
+                &action.tracker,
+                action.line.as_deref(),
+                quick,
+                asked.as_ref().map(|asked| asked.amount),
+            );
+            match &asked {
+                // A typed number of an act that recorded nothing stays in its field.
+                Some(asked) if trackers.reason.is_some() => {
+                    trackers.view.ask_again(action, &label, asked);
+                }
+                _ if trackers.reason.is_none() => {
+                    let made = trackers.newest.iter().map(|e| e.id.clone()).collect();
+                    trackers.view.last_press = Some((made, action));
+                }
+                _ => {}
+            }
         }
         Act::Roll(notice, table) => trackers.roll_notice(&notice, &table),
         Act::Done(notice, ticked) => {
@@ -431,20 +483,31 @@ pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
         .collect()
 }
 
-/// One quick action in play, as a view outside a tracker's line offers it: its reference (what a
-/// DM screen tile keeps), its place in `quick` (two actions can share a label), whether it asks
-/// for an amount, and the tracker's name, which tells two actions of one label apart.
+/// A quick action in play by its place: the tracker, the line (of a tracker with `per`) and its
+/// place in `quick`. Two actions with one label have two keys. A press, the amount field and the
+/// newest act's owner name the action by it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ActionKey {
+    pub tracker: String,
+    pub line: Option<String>,
+    pub at: usize,
+}
+
+/// One quick action in play, as a view outside a tracker's line offers it: its key, its reference
+/// (what a DM screen tile keeps; `nth` tells two of one label apart), whether it asks for an
+/// amount, and the tracker's name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickAction {
+    pub key: ActionKey,
     pub reference: super::ActionRef,
-    pub at: usize,
     pub asks: bool,
     pub tracker: String,
 }
 
 /// Every quick action in play, in the trackers' order: each tracker in the notes' order, each of
 /// its lines, each action the line shows (`line_words`, so an action a line leaves out is not
-/// here either). None while the ledger or the definitions cannot be read.
+/// here either). A line that `per` names twice shows its actions once: both act on one line.
+/// None while the ledger or the definitions cannot be read.
 pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
     let rules = &trackers.rules;
     if !trackers.in_play() || trackers.unreadable.is_some() || rules.unreadable.is_some() {
@@ -454,15 +517,33 @@ pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
     for tracker in &rules.trackers {
         let Ok(def) = &tracker.def else { continue };
         for line in line_words(rules, &trackers.state, &tracker.key, def) {
+            if line.twin > 0 {
+                continue;
+            }
             for (at, _) in &line.actions {
                 let quick = &def.quick[*at];
+                let same: Vec<usize> = line
+                    .actions
+                    .iter()
+                    .map(|(other, _)| *other)
+                    .filter(|other| def.quick[*other].label == quick.label)
+                    .collect();
+                let nth = (same.len() > 1).then(|| {
+                    let place = same.iter().position(|other| other == at).unwrap_or(0);
+                    u32::try_from(place + 1).unwrap_or(u32::MAX)
+                });
                 actions.push(QuickAction {
+                    key: ActionKey {
+                        tracker: tracker.key.clone(),
+                        line: line.instance.clone(),
+                        at: *at,
+                    },
                     reference: super::ActionRef {
                         tracker: tracker.key.clone(),
                         line: line.instance.clone(),
                         label: quick.label.clone(),
+                        nth,
                     },
-                    at: *at,
                     asks: quick.asks(),
                     tracker: def.name.clone(),
                 });
@@ -472,12 +553,15 @@ pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
     actions
 }
 
-/// What the newest act of the session being played was made on: a quick action (by its label,
-/// as its entries keep it), or a notice of the Due list (its `Done`, `Dismiss` or a roll). A view
-/// that offers only some acts (a DM screen tile) shows the act's result only when it is its own.
+/// What the newest act of the session being played was made on: a quick action pressed in a
+/// view (its key), a quick action read from the ledger (by its tracker, line and label, as its
+/// entries keep it: after a restart, or an act made by another view of this file), or a notice
+/// of the Due list (its `Done`, `Dismiss` or a roll). A view that offers only some acts (a DM
+/// screen tile) shows the act's result only when it is its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActOn {
-    Action(String),
+    Pressed(ActionKey),
+    Named(super::ActionRef),
     Notice,
 }
 
@@ -485,33 +569,68 @@ impl Trackers {
     /// What the newest act was made on, while there is one.
     pub fn newest_on(&self) -> Option<ActOn> {
         let entries = self.newest();
+        let first = entries.first()?;
         if entries.iter().any(|entry| entry.notice.is_some()) {
-            Some(ActOn::Notice)
-        } else {
-            let label = entries.first()?.why.clone()?;
-            Some(ActOn::Action(label))
+            return Some(ActOn::Notice);
         }
+        if let Some((made, key)) = &self.view.last_press
+            && made.len() == entries.len()
+            && made.iter().zip(entries).all(|(id, entry)| *id == entry.id)
+        {
+            return Some(ActOn::Pressed(key.clone()));
+        }
+        Some(ActOn::Named(super::ActionRef {
+            tracker: first.tracker.clone()?,
+            line: first.instance.clone(),
+            label: first.why.clone()?,
+            nth: None,
+        }))
     }
 
-    /// A quick action pressed in a view, by its tracker, its line and its place in `quick`: an
-    /// action that asks opens its amount field, any other is pressed (`press_in_view`). Every
-    /// view's press passes here.
-    pub fn press_quick(&mut self, key: &str, instance: Option<&str>, at: usize) {
-        let Some(quick) = self.rules.def(key).and_then(|def| def.quick.get(at)) else {
+    /// A quick action pressed in view `from`, by its key: an action that asks opens its amount
+    /// field there, any other is pressed (`press_in_view`). Every view's press passes here.
+    pub fn press_quick(&mut self, action: &ActionKey, from: AskedIn) {
+        let Some(quick) = self
+            .rules
+            .def(&action.tracker)
+            .and_then(|def| def.quick.get(action.at))
+        else {
             return;
         };
         let label = quick.label.clone();
         // Read on the press only: a dice amount is parsed to tell it from `ask`.
         if quick.asks() {
-            self.ask(key, instance, &label);
+            self.ask(action.clone(), &label, from);
         } else {
             self.press_in_view(Act::Press {
-                key: key.to_owned(),
-                instance: instance.map(str::to_owned),
+                action: action.clone(),
                 label,
-                at,
                 asked: None,
             });
+        }
+    }
+
+    /// A press in a footer line of the trackers' kept result, in any view, with the ticket of the
+    /// line it was made on. It acts only while that line is the newest act's; a line replaced
+    /// since (another act, a read of the file, another campaign or session) does nothing.
+    pub fn press_footer(&mut self, press: TrackerPress, ticket: &crate::design::results::Ticket) {
+        let Some(owner) = self.played_owner() else {
+            return;
+        };
+        let current = self.results.get_by(ticket).is_some_and(|shown| {
+            let NewestAct(made_for, made) = shown.value();
+            *made_for == owner
+                && made.len() == self.newest.len()
+                && made
+                    .iter()
+                    .zip(&self.newest)
+                    .all(|(id, entry)| *id == entry.id)
+        });
+        if !current {
+            return;
+        }
+        if let Some(act) = footer_act(self, press) {
+            self.press_in_view(act);
         }
     }
 
@@ -724,8 +843,9 @@ pub fn kept<'f>(
     Some(line)
 }
 
-/// The act a footer press asks for, from the view's state in this frame.
-pub fn footer_press(trackers: &Trackers, pressed: Option<TrackerPress>, act: &mut Option<Act>) {
+/// The act a footer press asks for, from the newest act now (`Trackers::press_footer`, which
+/// checks the press's ticket first).
+fn footer_act(trackers: &Trackers, pressed: TrackerPress) -> Option<Act> {
     let entries = trackers.newest();
     let first = entries.first();
     let added = first.and_then(|first| {
@@ -735,15 +855,13 @@ pub fn footer_press(trackers: &Trackers, pressed: Option<TrackerPress>, act: &mu
             .filter(|added| added.entry == first.id)
     });
     match (pressed, first, added) {
-        (Some(TrackerPress::UndoAdd), _, Some(added)) => {
-            *act = Some(Act::UndoAdd(added.event.clone()));
-        }
-        (Some(TrackerPress::UndoAct), Some(_), None) => *act = Some(Act::Undo(entries.to_vec())),
-        (Some(TrackerPress::AddToTimeline), Some(first), None) => {
+        (TrackerPress::UndoAdd, _, Some(added)) => Some(Act::UndoAdd(added.event.clone())),
+        (TrackerPress::UndoAct, Some(_), None) => Some(Act::Undo(entries.to_vec())),
+        (TrackerPress::AddToTimeline, Some(first), None) => {
             let title = super::timeline_title(&trackers.rules, &trackers.ledger, entries);
-            *act = Some(Act::AddToTimeline(first.id.clone(), title));
+            Some(Act::AddToTimeline(first.id.clone(), title))
         }
-        _ => {}
+        _ => None,
     }
 }
 

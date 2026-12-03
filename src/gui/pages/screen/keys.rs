@@ -193,5 +193,5 @@ fn tile_key(
         .screen
         .tile_if(held)
         .is_some_and(|state| state.focus.is_focused(window));
-    tiles::key(root, tile, key, own, cx)
+    tiles::key(root, held, tile, key, own, cx)
 }

@@ -72,43 +72,43 @@ pub(super) fn settings_form(
 /// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
 /// of the owner's store, or its typed answer).
 pub(super) fn footer<'f>(
-    root: &SplatRoot,
-    _key: &crate::screen::TileKey,
+    root: &mut SplatRoot,
+    key: &crate::screen::TileKey,
     tile: &Tile,
     frame: &'f crate::design::outcome::PaneFrame,
     lines: &mut super::tile::TileMessages<'f>,
+    cx: &mut Context<SplatRoot>,
 ) {
-    use crate::trackers::view::ActOn;
     match &tile.kind {
         Kind::QuickActions(quick) if !quick.actions.is_empty() => {
-            trackers_footer(root, frame, lines, |on| match on {
-                ActOn::Action(label) => quick.actions.iter().any(|chosen| chosen.label == *label),
-                ActOn::Notice => false,
-            })
+            let owns = quick::owns_newest(root, quick, key, cx);
+            trackers_footer(root, frame, lines, owns);
         }
-        Kind::Due => trackers_footer(root, frame, lines, |on| *on == ActOn::Notice),
+        Kind::Due => {
+            let owns = due::owns_newest(root, key, cx);
+            trackers_footer(root, frame, lines, owns);
+        }
         Kind::QuickActions(_) | Kind::Party | Kind::Run | Kind::Unknown(_) => {}
     }
 }
 
 /// The trackers' lines in a tile that offers some of their acts: why their last act recorded
-/// nothing, and their one kept result while its act is one this tile offers (`offers`). Each
-/// line is the trackers' own (`trackers::view::reason`, `kept`), so Trackers and the tile show
-/// one result, and its press comes back to the trackers.
+/// nothing, and their one kept result while its act is one this tile offers (`owns`, from the
+/// kind's kept work). Each line is the trackers' own (`trackers::view::reason`, `kept`), so
+/// Trackers and the tile show one result, and its press comes back to the trackers by its
+/// ticket.
 fn trackers_footer<'f>(
     root: &SplatRoot,
     frame: &'f crate::design::outcome::PaneFrame,
     lines: &mut super::tile::TileMessages<'f>,
-    offers: impl Fn(&crate::trackers::view::ActOn) -> bool,
+    owns: bool,
 ) {
     use crate::trackers::view;
     let trackers = &root.app.trackers;
     if let Some(fault) = view::reason(trackers) {
         lines.answer(crate::design::outcome::FaultMessage::new(&fault));
     }
-    if trackers.newest_on().is_some_and(|on| offers(&on))
-        && let Some(line) = view::kept(frame, trackers, view::Room::Short)
-    {
+    if owns && let Some(line) = view::kept(frame, trackers, view::Room::Short) {
         lines.kept(line.map(|press| super::tile::TileAct::Choice(press.at())));
     }
 }
@@ -129,7 +129,8 @@ fn trackers_fault(trackers: &crate::trackers::Trackers) -> Option<gpui::SharedSt
     )
 }
 
-/// A press of a footer line the kind's owner issued: back to that owner, by its ticket.
+/// A press of a footer line the kind's owner issued: back to that owner, with the ticket of the
+/// line it was made on (a press with none does nothing).
 pub(super) fn press(
     root: &mut SplatRoot,
     _key: &crate::screen::TileKey,
@@ -139,18 +140,12 @@ pub(super) fn press(
 ) {
     match &tile.kind {
         Kind::QuickActions(_) | Kind::Due => {
-            use crate::trackers::view::{TrackerPress, footer_press};
-            let super::tile::TileAct::Choice(at) = press.id else {
+            use crate::trackers::view::TrackerPress;
+            let (super::tile::TileAct::Choice(at), Some(ticket)) = (press.id, &press.ticket) else {
                 return;
             };
-            let mut act = None;
-            footer_press(
-                &root.app.trackers,
-                TrackerPress::ALL.get(at).copied(),
-                &mut act,
-            );
-            if let Some(act) = act {
-                root.app.trackers.press_in_view(act);
+            if let Some(pressed) = TrackerPress::ALL.get(at).copied() {
+                root.app.trackers.press_footer(pressed, ticket);
             }
         }
         Kind::Party | Kind::Run | Kind::Unknown(_) => {}
@@ -169,7 +164,7 @@ pub(super) fn view(
         Kind::Party => party::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
         Kind::QuickActions(quick) => quick::view(root, quick, room, window, cx),
-        Kind::Due => due::view(root, room, cx),
+        Kind::Due => due::view(root, room, window, cx),
         Kind::Unknown(_) => View::body(Body::Missing(NEEDS_NEWER.into())),
     }
 }
@@ -179,6 +174,7 @@ pub(super) fn view(
 /// contract's (`tile::step_rows`). True when the kind took it.
 pub(super) fn key(
     root: &mut SplatRoot,
+    held: &crate::screen::TileKey,
     tile: &Tile,
     key: &str,
     own: bool,
@@ -187,6 +183,6 @@ pub(super) fn key(
     match &tile.kind {
         Kind::Party | Kind::Due | Kind::Unknown(_) => false,
         Kind::Run => run::key(root, key, own, cx),
-        Kind::QuickActions(quick) => quick::key(root, quick, key),
+        Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
     }
 }

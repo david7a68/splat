@@ -153,6 +153,12 @@ pub fn width(window: &mut gpui::Window, ty: Type, words: &str) -> Pixels {
         .width
 }
 
+/// Words that wrap on at most `lines` lines, the last cut with an ellipsis when they need more
+/// (a Due notice's words in a tile row: the whole words are its hover).
+pub fn lines(ty: Type, color: Hsla, words: impl Into<SharedString>, lines: usize) -> Div {
+    text(ty, color, words).line_clamp(lines).text_ellipsis()
+}
+
 /// One line that is cut with an ellipsis when it does not fit.
 pub fn one_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     text(ty, color, words).truncate()

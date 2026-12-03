@@ -49,6 +49,31 @@ pub struct QuickActions {
     pub actions: Vec<crate::trackers::ActionRef>,
 }
 
+impl QuickActions {
+    /// What the chosen action `reference` names among the quick actions in play
+    /// (`trackers::view::quick_actions`): those of its tracker and line with its label, and of
+    /// them the `nth` when it has one. A label that names two actions without `nth` names both
+    /// (`Many`), and the tile presses neither: it never guesses.
+    pub fn resolve<'a>(
+        reference: &crate::trackers::ActionRef,
+        in_play: &'a [crate::trackers::view::QuickAction],
+    ) -> super::resolved::Resolved<&'a crate::trackers::view::QuickAction> {
+        use super::resolved::Resolved;
+        let mut named = in_play.iter().filter(|action| {
+            action.reference.tracker == reference.tracker
+                && action.reference.line == reference.line
+                && action.reference.label == reference.label
+        });
+        match reference.nth {
+            Some(nth) => match nth.checked_sub(1).and_then(|skip| named.nth(skip as usize)) {
+                Some(action) => Resolved::One(action),
+                None => Resolved::None,
+            },
+            None => Resolved::from_matches(named),
+        }
+    }
+}
+
 /// A kind's title, least span (below which a resize stops) and default span (for a new tile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spec {

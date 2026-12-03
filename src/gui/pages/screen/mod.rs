@@ -36,7 +36,7 @@ pub(crate) struct TileState {
     pub(crate) focus: FocusHandle,
     pub(crate) body: ScrollHandle,
     pub(crate) rows: UniformListScrollHandle,
-    pub(crate) row_focus: Vec<FocusHandle>,
+    pub(crate) row_focus: tile::RowFocus,
     pub(crate) kind: tiles::Kept,
 }
 
@@ -127,7 +127,7 @@ impl State {
                 focus: cx.focus_handle(),
                 body: ScrollHandle::new(),
                 rows: UniformListScrollHandle::new(),
-                row_focus: Vec::new(),
+                row_focus: tile::RowFocus::default(),
                 kind: tiles::Kept::default(),
             })
     }

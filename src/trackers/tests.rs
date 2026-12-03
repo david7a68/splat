@@ -2000,4 +2000,23 @@ fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
         "B's own Undo puts B back, and A stays out"
     );
     assert_eq!(t.test_removed(), None);
+    // The newest act's footer line goes by its ticket too, in every view that shows it (Trackers,
+    // a DM screen tile): A's line, pressed after B is the newest act, does nothing; B's own line
+    // undoes B.
+    use super::view::TrackerPress;
+    t.press("favor", None, "Crowd loves it", None);
+    let a_line = t.test_newest_ticket().expect("A's line");
+    t.press("favor", None, "Crowd loves it", None);
+    let kept = t.ledger.clone();
+    t.press_footer(TrackerPress::UndoAct, &a_line);
+    t.apply_pressed();
+    assert_eq!(t.ledger.changes, kept.changes, "A's old line undid B");
+    let b_line = t.test_newest_ticket().expect("B's line");
+    t.press_footer(TrackerPress::UndoAct, &b_line);
+    t.apply_pressed();
+    assert_eq!(
+        t.ledger.changes.len() + 1,
+        kept.changes.len(),
+        "B's own line undoes B"
+    );
 }

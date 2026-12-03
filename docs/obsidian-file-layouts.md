@@ -81,8 +81,10 @@ file at your first arrange act.
   its `kind` (`party`, `run`, `quick-actions`, `due`) with that kind's settings as more fields. A
   `quick-actions` tile has `actions`: the quick actions it shows, in order, each by its `tracker`, the
   line `for` a tracker with `per`, and its `label`
-  (`{ "tracker": "seals", "for": "Party", "label": "Take seal" }`). An action that is no longer in play
-  stays in the list. A list that does not read keeps the whole tile, which shows
+  (`{ "tracker": "seals", "for": "Party", "label": "Take seal" }`). When the tracker has two actions with
+  that label, `nth` says which, from 1 (`{ "tracker": "purses", "label": "Tip", "nth": 2 }`); a label
+  that names two actions without `nth` presses neither. An action that is no longer in play stays in the
+  list. A list that does not read keeps the whole tile, which shows
   `This tile needs a newer Splat.` A kind this Splat does not know keeps
   all its fields and shows `This tile needs a newer Splat.`
 - A place outside the 12 columns is brought inside them, a span below its kind's least grows to it, and a

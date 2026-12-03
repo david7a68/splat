@@ -17,6 +17,7 @@ mod grid;
 mod hold;
 mod kind;
 mod mode;
+pub mod resolved;
 mod settings;
 mod state;
 mod view;
