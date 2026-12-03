@@ -2322,11 +2322,17 @@ fn notes_panel_beside_another_page() {
     // its own that the panel does not know (`gui::page_focus`).
     shell.click("DM screen");
     assert!(shell.read(|root| root.app.sessions.notes_open));
-    let grid = shell.bounds("screen-grid").expect("the DM screen's grid");
-    shell.click_at(gpui::point(
-        grid.right() - gpui::px(40.0),
-        grid.bottom() - gpui::px(40.0),
-    ));
+    // The blank room between two tiles: the built-in tiles fill the narrow grid's column.
+    let (party, fight) = (
+        shell.bounds("tile Party").expect("the party tile"),
+        shell.bounds("tile Fight").expect("the fight tile"),
+    );
+    let blank = gpui::point(party.center().x, (party.bottom() + fight.top()) / 2.0);
+    assert!(
+        party.bottom() < blank.y && blank.y < fight.top(),
+        "a gutter between the tiles: {party:?} {fight:?}"
+    );
+    shell.click_at(blank);
     shell.type_text("Screen words");
     shell.update(|_, _, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("Pasted beside".into()));
@@ -2410,8 +2416,10 @@ fn notes_panel_beside_another_page() {
     }
     load_note(&mut shell, &old_words);
     // Hide the panel, then edit the prefix on the page until its old revision leaves the log.
+    // (Its close button: beside the DM screen, Ctrl+J gives the section tile the keyboard.)
     let load = shell.read(|root| root.app.sessions.gv_note_snapshot().unwrap().load);
-    shell.press("ctrl-j");
+    shell.click("Close notes");
+    assert!(!shell.read(|root| root.app.sessions.notes_open));
     shell.click("Session");
     shell.click("Note text");
     shell.press("ctrl-home");

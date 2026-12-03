@@ -1335,7 +1335,8 @@ fn section_tile_states() {
         shell.capture(&format!("screen-section-states__01-states__{suffix}"));
         shell.press("ctrl-j");
         shell.capture(&format!("screen-section-states__02-focused__{suffix}"));
-        shell.settle();
+        // The capture saved the note, and the index reads the saved file again: a change.
+        shell.wait_for_index();
         let read = splat_content_ui::note_draft::headings::headings_read();
         shell.update(|_, _, cx| cx.notify());
         shell.settle();
@@ -1343,6 +1344,59 @@ fn section_tile_states() {
             splat_content_ui::note_draft::headings::headings_read(),
             read,
             "a frame where nothing changed reads no headings"
+        );
+        // The settings of the tile on a note that is not there: the path names no note; the
+        // heading is chosen from the note's headings once the path names one; `Save` waits
+        // for a heading, and writes the note and the heading the form shows.
+        shell.update(|root, _, _| {
+            let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+                panic!("a grid is shown");
+            };
+            let tile = shown.grid.tile(&crate::screen::TileId("gone".into())).expect("the tile");
+            assert!(super::settings::open(root, &shown.key(tile), tile), "a section tile has settings");
+        });
+        shell.settle();
+        let words = painted(&mut shell);
+        assert!(words.contains("Ships settings"), "{words}");
+        assert!(words.contains("No note at “World/Gone.md” yet."), "{words}");
+        shell.capture(&format!("screen-section-states__03-settings__{suffix}"));
+        shell.click("id:screen-section-note");
+        shell.press("ctrl-a");
+        shell.type_text("Gate Mechanics.md");
+        assert!(painted(&mut shell).contains("“Gate Mechanics”"), "the path names the note");
+        shell.click("id:screen-section-heading");
+        shell.press("ctrl-a");
+        shell.press("backspace");
+        assert!(
+            painted(&mut shell).contains("Choose or type a heading."),
+            "Save waits for a heading"
+        );
+        shell.click("id:screen-section-headings");
+        shell.capture(&format!("screen-section-states__04-headings__{suffix}"));
+        // The note's headings in its order: `Forced trips`, then `Reliability`.
+        shell.click("id:screen-section-headings-choice-0");
+        shell.click("id:screen-settings-save");
+        let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
+        let file: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).expect("the file")).expect("JSON");
+        let gone = file["grids"][0]["tiles"]
+            .as_array()
+            .expect("the tiles")
+            .iter()
+            .find(|tile| tile["id"] == "gone")
+            .expect("the tile");
+        assert_eq!(
+            (&gone["note"], &gone["heading"]),
+            (
+                &serde_json::json!("Gate Mechanics.md"),
+                &serde_json::json!("Forced trips")
+            ),
+            "Save writes the note and the heading the form shows"
+        );
+        assert_eq!(
+            painted(&mut shell).matches("Every forced trip rolls here.").count(),
+            2,
+            "the tile shows the section chosen"
         );
     }
 }

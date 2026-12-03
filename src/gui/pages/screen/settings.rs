@@ -19,9 +19,12 @@ pub(crate) struct Open {
 }
 
 /// Open the settings of `tile` (named by `key`): true when its kind has any.
-#[expect(
-    dead_code,
-    reason = "the Settings of Arrange mode and Add tile open it next"
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the Settings of Arrange mode and Add tile open it next"
+    )
 )]
 pub(super) fn open(root: &mut SplatRoot, key: &TileKey, tile: &Tile) -> bool {
     let Some(draft) = tiles::Draft::of(&tile.kind) else {

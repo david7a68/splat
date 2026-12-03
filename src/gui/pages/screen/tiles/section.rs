@@ -390,6 +390,7 @@ pub(super) fn view(
         .handle(&handle)
         .name(tile.kind.title())
         .scroll_in(&scroll)
+        .marked_by_caller()
         .on_note_link(cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
             let from = match draft {
                 NoteDraft::World { id, .. } => Some(id),

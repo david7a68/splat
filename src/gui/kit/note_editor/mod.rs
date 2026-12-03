@@ -152,6 +152,8 @@ pub struct NoteEditor {
     entry: Option<SharedString>,
     /// The blocks the caller manages (`managed`).
     managed: Option<splat_content_ui::note_editor::Managed>,
+    /// The caller marks the keyboard, not the editor's ring (`marked_by_caller`).
+    marked_by_caller: bool,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -180,6 +182,7 @@ impl NoteEditor {
             scroll: None,
             entry: None,
             managed: None,
+            marked_by_caller: false,
         }
     }
 
@@ -250,6 +253,14 @@ impl NoteEditor {
     /// typed jump to a heading scrolls it.
     pub fn scroll_in(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// In the caller's column (`scroll_in`), the caller marks that the note has the keyboard (a
+    /// DM screen tile's title rule), and the editor draws no focus ring of its own: one mark,
+    /// and none cut by a column that ends at the words' edge.
+    pub fn marked_by_caller(mut self) -> Self {
+        self.marked_by_caller = true;
         self
     }
 
@@ -494,7 +505,7 @@ impl RenderOnce for NoteEditor {
         // The frame is a Tab stop at rest; once open, Tab goes to the text area and the drawn
         // links in their order, not back through the frame.
         let mut frame = if in_page {
-            page_frame(focused)
+            page_frame(focused && !self.marked_by_caller)
         } else {
             field::steady_frame(focused, Type::Prose.line())
         }
