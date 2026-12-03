@@ -183,6 +183,9 @@ struct Splat {
     screen: screen::DmScreen,
     /// What the UI state keeps for the DM screen: the row height and the grid shown.
     screen_kept: screen::Kept,
+    /// The DM screen tile whose plan act this frame runs (`tiles::encounters`): a fight that
+    /// does not start says why in that tile, in place of a move to Encounters.
+    plan_asker: Option<screen::TileKey>,
 }
 
 impl Default for Splat {
@@ -222,6 +225,7 @@ impl Default for Splat {
             ui_store: ui_state::Store::user(),
             screen: Default::default(),
             screen_kept: Default::default(),
+            plan_asker: None,
         }
     }
 }
@@ -1318,6 +1322,7 @@ impl Splat {
             self.page = Page::Campaign;
             self.campaign_tab = CampaignTab::RunSettings;
         }
+        let asker = self.plan_asker.take();
         if let Some(campaign) = &active {
             if std::mem::take(&mut self.sessions.wants_runs_refresh) {
                 self.encounters.read_runs_again(campaign);
@@ -1343,9 +1348,19 @@ impl Splat {
                 self.lookup.open_id(id);
                 self.lookup.reader.open_log(campaign.id, id, &name, &words);
             }
-            // Encounters shows why, and a button that seems dead tells the table nothing.
+            // Encounters shows why, and a button that seems dead tells the table nothing; a
+            // DM screen tile that asked says why itself, and the DM stays at the table.
             if asked && !self.encounters.go_to_run {
-                self.page = Page::Encounters;
+                match asker {
+                    Some(key) => {
+                        let words = self
+                            .encounters
+                            .take_refusal()
+                            .unwrap_or_else(|| "The fight did not start.".to_owned());
+                        self.screen.refused(&key, words);
+                    }
+                    None => self.page = Page::Encounters,
+                }
             }
         }
         if std::mem::take(&mut self.sessions.wants_new_fight) {
@@ -1378,6 +1393,10 @@ impl Splat {
         }
         if std::mem::take(&mut self.sessions.wants_index_refresh) {
             self.lookup.refresh();
+        }
+        if let Some(id) = self.sessions.wants_lookup_id.take() {
+            self.notes_give_way();
+            self.lookup.open_id(id);
         }
         if let Some(name) = self.sessions.wants_lookup.take() {
             self.notes_give_way();

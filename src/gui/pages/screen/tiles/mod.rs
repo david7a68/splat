@@ -12,7 +12,7 @@ mod party;
 mod run;
 
 #[cfg(test)]
-pub(crate) use encounters::NOTHING_LEFT;
+pub(crate) use encounters::{NAME_LEAST, NOTHING_LEFT};
 #[cfg(test)]
 pub(crate) use party::PARTY_WORK;
 
@@ -76,13 +76,13 @@ pub(super) fn footer<'f>(
 /// A press of a footer line the kind's owner issued: back to that owner, by its ticket.
 pub(super) fn press(
     root: &mut SplatRoot,
-    _key: &crate::screen::TileKey,
+    key: &crate::screen::TileKey,
     tile: &Tile,
     press: crate::design::outcome::Press<super::tile::TileAct>,
     _cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
-        Kind::Encounters => encounters::press(root, press),
+        Kind::Encounters => encounters::press(root, key, press),
         Kind::Party | Kind::Run | Kind::Unknown(_) => {}
     }
 }

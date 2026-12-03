@@ -11,8 +11,8 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// A link of `Body` words on one line (`.small()` for `Small`, `.wrap()` for words of unknown
-/// length).
+/// A link of `Body` words on one line (`.small()` for `Small`, `.wrap()` or `.cut()` for words
+/// of unknown length).
 ///
 /// ```ignore
 /// kit::Link::new("open-session", "Open this session")
@@ -23,7 +23,7 @@ pub struct Link {
     id: ElementId,
     words: SharedString,
     ty: Type,
-    wrap: bool,
+    fit: Fit,
     hint: Option<SharedString>,
     name: Option<SharedString>,
     on_click: Option<OnClick>,
@@ -34,6 +34,17 @@ pub struct Link {
         Option<gpui::AnyElement>,
         Option<SharedString>,
     )>,
+}
+
+/// How a link's words meet a row narrower than they are.
+#[derive(Clone, Copy)]
+enum Fit {
+    /// One line, whole: the row gives way.
+    Whole,
+    /// They wrap at the column's edge.
+    Wrap,
+    /// One line, cut with `…`.
+    Cut,
 }
 
 /// `link(id, "Show file").on_click(…)`: the same as `Link::new`.
@@ -47,7 +58,7 @@ impl Link {
             id: id.into(),
             words: words.into(),
             ty: Type::Body,
-            wrap: false,
+            fit: Fit::Whole,
             hint: None,
             name: None,
             on_click: None,
@@ -64,7 +75,14 @@ impl Link {
     /// The words wrap at the column's edge (`design::wrapped_link`): a note's name, a path, a
     /// check's line, whose length the app does not choose.
     pub fn wrap(mut self) -> Self {
-        self.wrap = true;
+        self.fit = Fit::Wrap;
+        self
+    }
+
+    /// The words stay on one line and are cut with `…` at the room left beside the row's other
+    /// parts (a name in a tile's row, whose other lines say the rest).
+    pub fn cut(mut self) -> Self {
+        self.fit = Fit::Cut;
         self
     }
 
@@ -130,17 +148,22 @@ impl RenderOnce for Link {
             }
             None => link.focusable().tab_stop(true),
         };
-        link = if self.wrap {
+        link = match self.fit {
             // GPUI measures a text's smallest width as its whole line, so in a row a wrapped
             // link's words would never give way: the link and its words may shrink to the room
             // left beside the row's other parts, and the words wrap there.
-            link.min_w_0()
+            Fit::Wrap => link
+                .min_w_0()
                 .flex_shrink_1()
-                .child(div().min_w_0().child(self.words.clone()))
-        } else {
-            link.flex_none()
+                .child(div().min_w_0().child(self.words.clone())),
+            Fit::Cut => link
+                .min_w_0()
+                .flex_shrink_1()
+                .child(div().min_w_0().truncate().child(self.words.clone())),
+            Fit::Whole => link
+                .flex_none()
                 .whitespace_nowrap()
-                .child(self.words.clone())
+                .child(self.words.clone()),
         };
         let mut link = {
             let shown = link;

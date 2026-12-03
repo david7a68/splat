@@ -96,6 +96,9 @@ pub(super) enum Said {
     /// The file could not be read to check it (a sync tool between its two steps): nothing was
     /// written, and the Undo or the hold stays, to try again.
     NotRead(String),
+    /// A tile's act that its data's owner refused (a plan whose fights cannot start now, a run
+    /// that could not take a group), in the owner's words: only in the tile that was pressed.
+    Refused(String),
 }
 
 /// The file of one campaign's DM screen: the owner of its Undo.
@@ -149,7 +152,7 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
             Said::ChangedOutside | Said::NotSaved(_) | Said::NotPutBack(_) | Said::NotRead(_) => {
                 Severity::NotSaved
             }
-            Said::NothingPutBack => Severity::NeedsFixing,
+            Said::NothingPutBack | Said::Refused(_) => Severity::NeedsFixing,
         }
     }
     fn cause(&self) -> Sentence {
@@ -166,6 +169,7 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
             Said::NotRead(error) => crate::timeline::page::as_sentence(&format!(
                 "Splat could not read DM screen.json, so it changed nothing. Try again: {error}"
             )),
+            Said::Refused(words) => crate::timeline::page::as_sentence(words),
             Said::NothingPutBack => Refusal::at_limit(
                 FailedAct::NothingPutBack,
                 Limit::ChangedSince(File::DmScreen),
@@ -272,6 +276,32 @@ impl DmScreen {
         });
         self.answer = None;
         self.take(Some(after));
+    }
+
+    /// The owner's refusal of the act pressed in tile `key`, in its words: said in that tile's
+    /// footer (`footer`), and in no other, until the next act.
+    pub fn refused(&mut self, key: &super::TileKey, words: impl Into<String>) {
+        self.answer = Some(Answer {
+            footer: Footer::Tile {
+                grid: key.grid().clone(),
+                tile: key.tile().clone(),
+            },
+            said: Said::Refused(words.into()),
+        });
+    }
+
+    /// A new act in a tile: an earlier refusal is over (a write's answer stays until a write
+    /// lands).
+    pub fn acted(&mut self) {
+        if matches!(
+            self.answer,
+            Some(Answer {
+                said: Said::Refused(_),
+                ..
+            })
+        ) {
+            self.answer = None;
+        }
     }
 
     /// The Undo its line's press names, in this DM screen's file only (a campaign switch drops

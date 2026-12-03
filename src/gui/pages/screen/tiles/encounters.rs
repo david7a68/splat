@@ -2,63 +2,71 @@
 //! and groups of the plan of the session being played that are still to come, in the plan's
 //! order, as two-line rows: the name, then the plan row's second line.
 //!
-//! - **The plan's rules, not a copy.** The rows are `Sessions::gv_coming`: the fight played
-//!   last while it may continue (the plan's projection says which, by `continue_blocked`), the
-//!   planned fights still to come and the planned groups, each made by the plan's own row
-//!   builder, with its second line (`FightRow::second`). The tile writes no rule of its own for
-//!   any of them.
-//! - **A plan line resolves as a whole.** A row holds everything its line's name matches
-//!   (`Matches`): two files with one name or one id are an ordinary state (a sync conflict's
-//!   copy). [`resolve`] is the one way from that list to a row: only `Resolved::One` builds the
-//!   link and the act, from the thing it holds; `Many` names the files and acts on nothing.
-//! - **The acts are the plan's.** A fight's row starts it (`Start fight`, or `Resume` for its
-//!   paused run), and the fight played last goes on (`Continue fight`), each through the plan's
-//!   act (`sessions::plan_act`), which opens the Run page, or Encounters with why it could not.
-//!   A group's row, while a run takes arrivals, adds the group to the run by the run's own add
-//!   (`Run::join_from_plan`) and stays here; without one it has no act.
-//! - **Rows only through `tile::rows`, chosen by their item.** Up and Down, Enter and a press run
-//!   the row's act. The name is a link to the encounter: a plain press opens it in Lookup, as the
-//!   plan's link does. The row with the keyboard is kept by its plan line's identity
-//!   (`ComingId`, in [`Kept`]): when lines before it come or go, the keyboard follows the line
-//!   ([`follow`]); when the line goes, the keyboard goes back to the tile, and Enter acts on
-//!   nothing.
-//! - **No act state.** `Added “Wolf pack” to the fight.` with `Undo` is the run's: the result
-//!   of the step that joined the group (`Run::plan_join_result`), shown while that step is the
-//!   newest, and undone by the run's own Undo of that step (`Run::undo_step`). The tile keeps
-//!   only the chosen row's identity in its tile state.
+//! - **The plan's rows, not a copy.** The rows are `Sessions::gv_coming`: the fight played last
+//!   while it may continue, then each plan line as the plan's projection resolved it, made by the
+//!   plan's own row builders (`ComingRow`). A line that names several files is a `ManyRow`: it
+//!   holds no target, so nothing here can act on it.
+//! - **The acts take their target.** `Start fight` and `Resume` take the encounter's file,
+//!   `Continue fight` the run's file, `Add to fight` the group, the name link the encounter's id
+//!   (or the group's file): never a name to search again. Each goes through the plan's act
+//!   (`sessions::plan_act`) or the run's own add (`Run::join_from_plan`), from [`run_act`].
+//! - **A refusal is said where the DM pressed.** [`run_act`] is the one way an act leaves the
+//!   tile: a plan that cannot start a fight now, a start that did not happen and an add the run
+//!   refused come back as the DM screen's answer for this tile's key (`DmScreen::refused`), in
+//!   this tile's footer only. The add's result with its Undo is the run's, shown in each
+//!   encounter tile.
+//! - **Rows only through `tile::rows`, kept by their line.** The row, its name link and its press
+//!   carry the line's identity (`ComingId`). When the list changes, [`follow`] moves the
+//!   keyboard with its line (`Coming::follow`); when the line went or can no longer be told from
+//!   an equal one, the keyboard goes back to the tile, and Enter acts on nothing.
 //! - **Cost.** The rows are worked out once per change of what they read (`gv_coming`); a frame
-//!   with no change copies nothing, and only the rows in view are built.
-use super::super::tile::{self, Body, Room, RowContent, Stamped, TileAct, TileMessages, View};
+//!   with no change compares one pointer, and only the rows in view are built.
+use super::super::tile::{self, Body, Room, RowContent, TileAct, TileMessages, View};
+use crate::design::memo::Revised;
 use crate::design::outcome::{PaneFrame, Press, Said, UndoStep};
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::resolved::Resolved;
+use crate::screen::TileKey;
 use crate::sessions::page::gpui_facade::{
-    Coming, ComingId, ComingItem, ComingRow, Matches, PlanAct, SecondLine,
+    Coming, ComingId, ComingRow, Followed, PlanAct, SecondLine,
 };
 use gpui::{
     AnyElement, Context, ElementId, FocusHandle, IntoElement, ParentElement, SharedString, Styled,
-    Window, div,
+    Window, div, prelude::FluentBuilder as _, px,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// The words with nothing to come, and with no plan at all.
 pub(crate) const NOTHING_LEFT: &str = "Nothing left in the plan";
 
-/// The tile's view state: the row that holds the keyboard, by its plan line, stamped with the
-/// row handle that had the keyboard when it was chosen.
-pub(crate) struct Kept {
-    chosen: Stamped<Option<FocusHandle>, Option<ComingId>>,
+/// The least width a row's name keeps before its act gives way to its icon alone.
+pub(crate) const NAME_LEAST: f32 = 96.0;
+
+/// Below this content width a row's act shows its icon only: its words are in hover and in
+/// the row's accessible name.
+const ACT_WORDS_FROM: f32 = 240.0;
+
+/// The list the tile last laid out, by its pointer: equal only to itself.
+#[derive(Clone)]
+pub(crate) struct Laid(Arc<Coming>);
+
+impl PartialEq for Laid {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
-impl Default for Kept {
-    fn default() -> Self {
-        Self {
-            chosen: Stamped::new(None, None),
-        }
-    }
+impl Eq for Laid {}
+
+/// The tile's view state: the list its keyboard was last placed in (to follow it at a change),
+/// and each row's name link's keyboard, by its line.
+#[derive(Default)]
+pub(crate) struct Kept {
+    laid: Option<Revised<Laid>>,
+    links: HashMap<ComingId, FocusHandle>,
 }
 
 /// The tile.
@@ -68,82 +76,117 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let Some((coming, blocked)) = coming(root) else {
-        follow(root, room, &[], window, cx);
-        return nothing_left();
+    let (coming, blocked) = match coming(root) {
+        Some((coming, blocked)) => (coming, blocked),
+        None => (Arc::new(Coming { rows: Vec::new() }), None),
     };
-    follow(root, room, &coming.rows, window, cx);
-    if coming.rows.is_empty() {
-        return nothing_left();
+    let moved = follow(root, &room.key, &coming, window, cx);
+    let view = if coming.rows.is_empty() {
+        View::body(Body::Empty {
+            words: NOTHING_LEFT.into(),
+            action: None,
+        })
+    } else {
+        let count = coming.rows.len();
+        let key = room.key.clone();
+        let narrow = f32::from(room.content_width()) < ACT_WORDS_FROM;
+        View::body(tile::rows(
+            root,
+            &room.key,
+            count,
+            MIN_TARGET + Type::Small.line() + XS * 2.0,
+            move |root, at, window, cx| {
+                row(
+                    root,
+                    (&coming, blocked.as_deref()),
+                    &key,
+                    narrow,
+                    at,
+                    window,
+                    cx,
+                )
+            },
+            cx,
+        ))
+    };
+    // After `tile::rows`, which keeps a handle for each row.
+    let state = root.pages.screen.tile(&room.key, cx);
+    match moved {
+        Moved::Row(to) => {
+            if let Some(focus) = state.row_focus.get(to).cloned() {
+                state.rows.scroll_to_item(to, gpui::ScrollStrategy::Nearest);
+                window.focus(&focus, cx);
+            }
+        }
+        Moved::Tile => window.focus(&state.focus.clone(), cx),
+        Moved::Stay => {}
     }
-    let count = coming.rows.len();
-    let name = format!("{}-{}", room.key.grid().0, room.key.tile().0);
-    let body = tile::rows(
-        root,
-        &room.key,
-        count,
-        MIN_TARGET + Type::Small.line() + XS * 2.0,
-        move |_, at, _, cx| row(&coming, blocked.as_deref(), &name, at, cx),
-        cx,
-    );
-    View::body(body)
+    view
 }
 
-/// The keyboard stays with its plan line: when the row that holds it shows another line now
-/// (lines before it came or went), the keyboard moves to its own line's row; when its line is
-/// gone, to the tile. Then the chosen line is the row's that holds the keyboard. A frame with no
-/// change compares one identity.
+/// Where the keyboard goes when the list changed.
+enum Moved {
+    Row(usize),
+    Tile,
+    Stay,
+}
+
+/// At a change of the list (a frame with none compares one pointer): what had the keyboard in
+/// the tile, a row or a row's name link, and where its line is now (`Coming::follow`). A link
+/// keeps its own handle by its line, so it stays with it by itself; a row's handle is its
+/// place's (`tile::rows`), so the keyboard moves to its line's row. A line that went or cannot
+/// be told apart any more sends the keyboard to the tile.
 fn follow(
     root: &mut SplatRoot,
-    room: &Room,
-    rows: &[ComingItem],
-    window: &mut Window,
+    key: &TileKey,
+    now: &Arc<Coming>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
-) {
-    let state = root.pages.screen.tile(&room.key, cx);
-    let Some(at) = state
+) -> Moved {
+    let state = root.pages.screen.tile(key, cx);
+    let laid = Laid(now.clone());
+    let older = match &mut state.kind.encounters.laid {
+        Some(kept) if **kept == laid => return Moved::Stay,
+        Some(kept) => {
+            let older = kept.0.clone();
+            kept.set(laid);
+            older
+        }
+        None => {
+            state.kind.encounters.laid = Some(Revised::new(laid));
+            return Moved::Stay;
+        }
+    };
+    let row = state
         .row_focus
         .iter()
         .position(|focus| focus.is_focused(window))
-    else {
-        return;
-    };
-    let handle = state.row_focus[at].clone();
-    let shown = rows.get(at).map(|item| &item.id);
-    let chosen = state
+        .and_then(|at| older.rows.get(at))
+        .map(|item| item.id.clone());
+    let link = state
         .kind
         .encounters
-        .chosen
-        .get(&Some(handle.clone()))
-        .cloned()
-        .flatten();
-    let (handle, id) = match chosen {
-        Some(id) if shown != Some(&id) => {
-            match rows.iter().position(|item| item.id == id) {
-                Some(to) if to < state.row_focus.len() => {
-                    let handle = state.row_focus[to].clone();
-                    state.rows.scroll_to_item(to, gpui::ScrollStrategy::Nearest);
-                    window.focus(&handle, cx);
-                    (Some(handle), Some(id))
-                }
-                // A row the list has not made yet: the next frame's `tile::rows` makes it.
-                Some(_) => return,
-                None => {
-                    window.focus(&state.focus.clone(), cx);
-                    (None, None)
-                }
-            }
-        }
-        _ => (Some(handle), shown.cloned()),
+        .links
+        .iter()
+        .find(|(_, focus)| focus.is_focused(window))
+        .map(|(id, _)| id.clone());
+    let moved = match (row, link) {
+        (Some(id), _) => match now.follow(&id, &older) {
+            Followed::At(to) => Moved::Row(to),
+            Followed::Lost => Moved::Tile,
+        },
+        (None, Some(id)) => match now.follow(&id, &older) {
+            Followed::At(_) => Moved::Stay,
+            Followed::Lost => Moved::Tile,
+        },
+        (None, None) => Moved::Stay,
     };
-    state.kind.encounters.chosen = Stamped::new(handle, id);
-}
-
-fn nothing_left() -> View {
-    View::body(Body::Empty {
-        words: NOTHING_LEFT.into(),
-        action: None,
-    })
+    state
+        .kind
+        .encounters
+        .links
+        .retain(|id, _| now.rows.iter().any(|item| item.id == *id));
+    moved
 }
 
 /// The plan's fights and groups still to come, and why no fight can start now; `None` while no
@@ -159,45 +202,160 @@ fn coming(root: &mut SplatRoot) -> Option<(Arc<Coming>, Option<String>)> {
     })
 }
 
-/// What a plan line names now, as a whole: the one thing to show and act on, the several it
-/// matches (which it names and acts on none of), or nothing.
-fn resolve<T>(matches: &Matches<T>) -> Resolved<&T> {
-    Resolved::from_matches(matches.iter())
-}
-
-/// What a row's press and Enter do, with its word: the plan's act for it.
+/// What a row's press and Enter do, with its word and icon: the plan's act, the run's add, or
+/// nothing (a line that names several files, a group with no fight open).
+#[derive(Clone)]
 enum Act {
     Plan(&'static str, PlanAct),
     Join(Arc<crate::encounter_run::RunGroup>),
     None,
 }
 
-/// A resolved row's second line and act; or the files a line matches, when it matches several.
-enum Line {
-    One(AnyElement, Act),
-    Many(Vec<String>),
-}
-
-impl Line {
-    /// From a resolution: `One` gives its row by `one`, `Many` and `None` its files' paths.
-    fn of<T>(resolved: Resolved<&T>, path: fn(&T) -> String, one: impl FnOnce(&T) -> Self) -> Self {
-        if let Some(row) = resolved.one() {
-            return one(row);
+impl Act {
+    fn word(&self) -> Option<&'static str> {
+        match self {
+            Self::Plan(word, _) => Some(word),
+            Self::Join(_) => Some("Add to fight"),
+            Self::None => None,
         }
-        match resolved {
-            Resolved::Many(rows) => Self::Many(rows.into_iter().map(path).collect()),
-            Resolved::One(_) | Resolved::None => Self::Many(Vec::new()),
+    }
+
+    /// What the plan's blocked state holds back: a fight's start, not the open fight or an add.
+    fn held<'a>(&self, blocked: Option<&'a str>) -> Option<&'a str> {
+        match self {
+            Self::Plan(_, PlanAct::BackToRun) | Self::Join(_) | Self::None => None,
+            Self::Plan(..) => blocked,
         }
     }
 }
 
-/// Row `at` as the tile gives it to the contract: the name as a link and the act's word on its
-/// first line, the plan row's second line under it.
+/// The one way an act leaves the tile: an earlier refusal ends; a held act is refused here in
+/// the plan's words; a plan act runs with this tile as the asker, so a fight that does not
+/// start says why here; a refused add says why here.
+fn run_act(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) {
+    root.app.screen.acted();
+    if let Some(reason) = held {
+        root.app.screen.refused(key, reason);
+        return;
+    }
+    match act {
+        Act::Plan(_, act) => {
+            root.app.plan_asker = Some(key.clone());
+            plan_act(root, act.clone());
+        }
+        Act::Join(group) => {
+            let refused = match root.app.encounters.run_mut() {
+                Some(run) => run.join_from_plan(group.clone()).err(),
+                None => Some("No fight is open.".to_owned()),
+            };
+            if let Some(words) = refused {
+                root.app.screen.refused(key, words);
+            }
+        }
+        Act::None => {}
+    }
+}
+
+/// A row's second line, its act and where its name link goes, from the plan's row.
+struct Line {
+    second: AnyElement,
+    act: Act,
+    link: Option<PlanAct>,
+    /// The whole second line, in hover, when it can be cut (a list of files).
+    hover: Option<String>,
+}
+
+fn line(row: &ComingRow) -> Line {
+    let c = colors();
+    match row {
+        ComingRow::Continue(row) => Line {
+            second: small(row.second.clone()),
+            act: Act::Plan("Continue fight", PlanAct::ContinueFight(row.run.clone())),
+            link: None,
+            hover: None,
+        },
+        ComingRow::Fight(row) => {
+            let act = match (&row.saved, row.running) {
+                (_, true) => Act::Plan("Open the fight", PlanAct::BackToRun),
+                (Some(saved), false) => Act::Plan("Resume", PlanAct::Resume(saved.path.clone())),
+                (None, false) => Act::Plan("Start fight", PlanAct::StartFight(row.path.clone())),
+            };
+            let second = match row.second(false) {
+                SecondLine::State(state) => small(state),
+                SecondLine::Words { words, strong } => {
+                    let highlights = strong.into_iter().map(|range| {
+                        (
+                            range,
+                            gpui::HighlightStyle {
+                                color: Some(c.text),
+                                font_weight: Some(gpui::FontWeight::SEMIBOLD),
+                                ..Default::default()
+                            },
+                        )
+                    });
+                    one_line(
+                        div()
+                            .text_color(c.muted)
+                            .child(gpui::StyledText::new(words).with_highlights(highlights)),
+                    )
+                }
+            };
+            Line {
+                second,
+                act,
+                link: Some(PlanAct::ReadEntry(row.id)),
+                hover: None,
+            }
+        }
+        ComingRow::Group(row, group) => Line {
+            second: small(row.second()),
+            act: if row.joins_fight {
+                Act::Join(group.clone())
+            } else {
+                Act::None
+            },
+            link: Some(PlanAct::ReadGroup(row.path.clone())),
+            hover: None,
+        },
+        ComingRow::Many(row) => {
+            let words = format!("{} {}", row.words(), row.paths.join(", "));
+            Line {
+                second: div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(XS)
+                    .w_full()
+                    .min_w_0()
+                    .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
+                    .child(div().flex_1().min_w_0().child(kit::text::one_line(
+                        Type::Small,
+                        c.muted,
+                        words.clone(),
+                    )))
+                    .into_any_element(),
+                act: Act::None,
+                link: None,
+                hover: Some(
+                    std::iter::once(row.words())
+                        .chain(row.paths.iter().cloned())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            }
+        }
+    }
+}
+
+/// Row `at` as the tile gives it to the contract: the name (a link while it names one thing)
+/// and the act at its end, the plan row's second line under it.
 fn row(
-    coming: &Coming,
-    blocked: Option<&str>,
-    tile: &str,
+    root: &mut SplatRoot,
+    (coming, blocked): (&Coming, Option<&str>),
+    key: &TileKey,
+    narrow: bool,
     at: usize,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> RowContent {
     let c = colors();
@@ -209,135 +367,86 @@ fn row(
             act: Rc::new(|_, _| {}),
         };
     };
-    let line = match &item.row {
-        ComingRow::Continue(matches) => Line::of(
-            resolve(matches),
-            |row| row.run.display().to_string(),
-            |row| {
-                Line::One(
-                    small(row.second.clone()),
-                    Act::Plan("Continue fight", PlanAct::ContinueFight(row.run.clone())),
-                )
-            },
-        ),
-        ComingRow::Fight(matches) => Line::of(
-            resolve(matches),
-            |row| row.path.clone(),
-            |row| {
-                let act = match (&row.saved, row.running) {
-                    (_, true) => Act::Plan("Open the fight", PlanAct::BackToRun),
-                    (Some(saved), false) => {
-                        Act::Plan("Resume", PlanAct::Resume(saved.path.clone()))
-                    }
-                    (None, false) => {
-                        Act::Plan("Start fight", PlanAct::StartFight(row.path.clone()))
-                    }
-                };
-                let second = match row.second(false) {
-                    SecondLine::State(state) => small(state),
-                    SecondLine::Words { words, strong } => {
-                        let highlights = strong.into_iter().map(|range| {
-                            (
-                                range,
-                                gpui::HighlightStyle {
-                                    color: Some(colors().text),
-                                    font_weight: Some(gpui::FontWeight::SEMIBOLD),
-                                    ..Default::default()
-                                },
-                            )
-                        });
-                        one_line(
-                            div()
-                                .text_color(colors().muted)
-                                .child(gpui::StyledText::new(words).with_highlights(highlights)),
-                        )
-                    }
-                };
-                Line::One(second, act)
-            },
-        ),
-        ComingRow::Group(matches) => Line::of(
-            resolve(matches),
-            |(row, _)| row.path.clone(),
-            |(row, group)| {
-                Line::One(
-                    small(row.summary.clone()),
-                    if row.joins_fight {
-                        Act::Join(group.clone())
-                    } else {
-                        Act::None
-                    },
-                )
-            },
-        ),
-    };
-    let name = item.name.as_str();
-    let (second, act, many) = match line {
-        Line::One(second, act) => (second, act, None),
-        Line::Many(paths) => {
-            let words = match paths.len() {
-                0 => "Not found".to_owned(),
-                count => format!("{count} files match: {}", paths.join(", ")),
-            };
-            (small(words.clone()), Act::None, Some(words))
+    let state = root.pages.screen.tile(key, cx);
+    let chosen = state
+        .row_focus
+        .get(at)
+        .is_some_and(|focus| focus.is_focused(window));
+    let Line {
+        second,
+        act,
+        link,
+        hover,
+    } = line(&item.row);
+    let name = item.row.name().to_owned();
+    let held = act.held(blocked);
+    let word = act.word();
+    // The name: cut with `…`, never under its least width; a link while it names one thing,
+    // with its own keyboard kept by its line.
+    let title: AnyElement = match link {
+        Some(target) => {
+            let focus = state
+                .kind
+                .encounters
+                .links
+                .entry(item.id.clone())
+                .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                .clone();
+            kit::Link::new(
+                ElementId::Name(format!("screen-encounter-{}", item.id.key()).into()),
+                name.clone(),
+            )
+            .cut()
+            .keyboard(focus, None, None)
+            .on_click(cx.listener(move |root, _, _, cx| {
+                // The link's press is its own, not the row's act.
+                cx.stop_propagation();
+                plan_act(root, target.clone());
+                cx.notify();
+            }))
+            .into_any_element()
         }
+        None => kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element(),
     };
-    // A fight that cannot start now says why in hover, as the plan's blocked button does.
-    let held = match &act {
-        Act::Plan(_, PlanAct::BackToRun) | Act::Join(_) | Act::None => None,
-        Act::Plan(..) => blocked,
+    // The act: muted; in the text colour on the row with the keyboard, which Enter presses;
+    // held, in the disabled colour with no icon. Narrow, its icon alone.
+    let act_color = match (held, chosen) {
+        (Some(_), _) => c.disabled,
+        (None, true) => c.text,
+        (None, false) => c.muted,
     };
-    let word = match &act {
-        Act::Plan(word, _) => Some(*word),
-        Act::Join(_) => Some("Add to fight"),
-        Act::None => None,
-    };
-    // The link only on a line that names one encounter or group.
-    let title: AnyElement = if many.is_some() {
-        kit::text::one_line(Type::Body, c.text, name.to_owned()).into_any_element()
-    } else {
-        let link_name = name.to_owned();
-        kit::Link::new(
-            ElementId::Name(format!("screen-encounter-{tile}-{at}").into()),
-            name.to_owned(),
-        )
-        .on_click(cx.listener(move |root, _, _, cx| {
-            // The link's press is its own, not the row's act.
-            cx.stop_propagation();
-            plan_act(root, PlanAct::ReadEncounter(link_name.clone()));
-            cx.notify();
-        }))
-        .into_any_element()
-    };
+    let act_part = word.map(|word| {
+        let icon = match (&act, held) {
+            (_, Some(_)) => None,
+            (Act::Join(_), None) => Some(icons::ADD),
+            (_, None) => Some(icons::RUN),
+        };
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(XS)
+            .children(icon.map(|icon| kit::icon(icon, Type::Small, act_color)))
+            .when(!narrow || icon.is_none(), |part| {
+                part.child(kit::text::one_line(Type::Small, act_color, word))
+            })
+    });
     let first = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(S)
         .w_full()
-        .child(div().flex_1().min_w_0().overflow_hidden().child(title))
-        .children(word.map(|word| {
+        .child(
             div()
                 .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(XS)
-                .child(kit::icon(
-                    if matches!(act, Act::Join(_)) {
-                        icons::ADD
-                    } else {
-                        icons::RUN
-                    },
-                    Type::Small,
-                    if held.is_some() { c.faint } else { c.muted },
-                ))
-                .child(kit::text::one_line(
-                    Type::Small,
-                    if held.is_some() { c.faint } else { c.muted },
-                    word,
-                ))
-        }));
+                .flex_1()
+                .min_w(px(NAME_LEAST))
+                .overflow_hidden()
+                .child(title),
+        )
+        .children(act_part);
     let content = div()
         .flex()
         .flex_col()
@@ -346,29 +455,27 @@ fn row(
         .child(first)
         .child(second)
         .into_any_element();
-    let accessible = match (word, &many) {
-        (Some(word), _) => format!("{word}: {name}"),
-        (None, Some(many)) => format!("{name}: {many}"),
-        (None, None) => name.to_owned(),
+    let accessible = match word {
+        Some(word) => format!("{word}: {name}"),
+        None => match &item.row {
+            ComingRow::Many(row) => format!("{name}: {}", row.words()),
+            _ => name.clone(),
+        },
     };
-    let act: tile::RowAct = match (act, held) {
-        (_, Some(_)) | (Act::None, None) => Rc::new(|_, _| {}),
-        (Act::Plan(_, act), None) => Rc::new(move |root, cx| {
-            plan_act(root, act.clone());
-            cx.notify();
-        }),
-        (Act::Join(group), None) => Rc::new(move |root, cx| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.join_from_plan(group.clone());
-            }
-            cx.notify();
-        }),
-    };
+    let hover = held
+        .map(str::to_owned)
+        .or(hover)
+        .or_else(|| narrow.then(|| word.map(str::to_owned)).flatten());
+    let key = key.clone();
+    let held = held.map(str::to_owned);
     RowContent {
         name: accessible,
-        hover: held.map(str::to_owned).or(many),
+        hover,
         content,
-        act,
+        act: Rc::new(move |root, cx| {
+            run_act(root, &key, &act, held.as_deref());
+            cx.notify();
+        }),
     }
 }
 
@@ -389,8 +496,9 @@ fn one_line(words: gpui::Div) -> AnyElement {
         .into_any_element()
 }
 
-/// The tile's footer: the run's result of the step that joined a planned group from this
-/// tile's kind, with its Undo, while that step is the run's newest.
+/// The tile's footer: the run's result of the step that joined a planned group from an
+/// encounter tile, with its Undo, while that step is the run's newest. (A refusal is the DM
+/// screen's answer for the pressed tile, which the contract's footer says.)
 pub(super) fn footer<'f>(root: &SplatRoot, frame: &'f PaneFrame, lines: &mut TileMessages<'f>) {
     let Some(run) = root.app.encounters.run() else {
         return;
@@ -405,12 +513,17 @@ pub(super) fn footer<'f>(root: &SplatRoot, frame: &'f PaneFrame, lines: &mut Til
     }));
 }
 
-/// A press of the footer's `Undo`: back to the run, by its ticket.
-pub(super) fn press(root: &mut SplatRoot, press: Press<TileAct>) {
+/// A press of the footer's `Undo`: back to the run, by its ticket. A refusal (the run file
+/// changed since) is said in this tile.
+pub(super) fn press(root: &mut SplatRoot, key: &TileKey, press: Press<TileAct>) {
     if press.id == TileAct::Undo
         && let Some(ticket) = press.ticket
         && let Some(run) = root.app.encounters.run_mut()
     {
-        run.undo_step(ticket);
+        let refused = run.undo_plan_join(ticket).err();
+        root.app.screen.acted();
+        if let Some(words) = refused {
+            root.app.screen.refused(key, words);
+        }
     }
 }

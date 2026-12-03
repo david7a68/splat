@@ -461,7 +461,7 @@ pub struct Run {
     /// group's name: its footer result shows in that tile while the step is the newest
     /// (`plan_join_result`). Ends with its step: an Undo, a later step, the run's close.
     /// Never saved.
-    plan_join: Option<(u64, String)>,
+    plan_join: Option<PlanJoin>,
     /// The answer to the DM's last refused Continue fight or Undo of the ending (issue #507),
     /// with the reason it answered and whether the fight's encounter existed then (its words
     /// say so). It belongs to that attempt: Dismiss, the next attempt, the app's next working-out
@@ -1551,27 +1551,70 @@ impl Run {
         }
     }
     /// A planned group joins the fight from the DM screen's encounter tile, by the run's own
-    /// add: one step, which the run's Undo takes away. Its result is the step's
-    /// (`plan_join_result`); a refusal is the run's error, as for every add.
-    pub fn join_from_plan(&mut self, group: Arc<RunGroup>) {
-        let name = group.name.clone();
-        match self.apply(Command::AddGroup(group, None)) {
-            Ok(()) => {
-                self.plan_join = self.history_steps.last().map(|step| (*step, name));
-            }
-            Err(error) => self.error = Some(error),
+    /// add: one step, with the run file's bytes from before it, which its Undo puts back
+    /// (`undo_plan_join`). Its result is the step's (`plan_join_result`). A refusal is the
+    /// caller's to say, where the DM pressed (`Err` with the run's words): the run keeps
+    /// nothing of it.
+    pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), String> {
+        // The file holds the run as it stands before the add, so its bytes are the ones the
+        // Undo puts back.
+        if self.storage.is_some() && self.dirty {
+            self.save()?;
         }
+        let before = self
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.baseline.clone());
+        let name = group.name.clone();
+        self.apply(Command::AddGroup(group, None))?;
+        self.plan_join = self
+            .history_steps
+            .last()
+            .map(|&step| PlanJoin { step, name, before });
+        Ok(())
+    }
+    /// The Undo of a planned group's add, by its result's ticket, while its step is the newest:
+    /// first the run file, then the roster. The file must hold the bytes this run last wrote or
+    /// read; then the bytes from before the add go back, and only then does the step leave the
+    /// roster and the ticket end. A file that changed since refuses it with its reason, and
+    /// nothing changes. An older ticket does nothing.
+    pub fn undo_plan_join(&mut self, ticket: crate::design::results::Ticket) -> Result<(), String> {
+        let Some(join) = &self.plan_join else {
+            return Ok(());
+        };
+        let newest = self.history_steps.last() == Some(&join.step);
+        let ours = self
+            .step_results
+            .get_by(&ticket)
+            .is_some_and(|shown| shown.value().owner.step == join.step);
+        if !newest || !ours {
+            return Ok(());
+        }
+        let written = match (&mut self.storage, &join.before) {
+            (Some(storage), Some(before)) => {
+                put_back(&storage.path, storage.baseline.as_deref(), before)?;
+                storage.baseline = Some(before.clone());
+                true
+            }
+            _ => false,
+        };
+        let _ = self.step_results.undo_by(ticket, |_| Ok::<(), ()>(()));
+        self.take_back();
+        if written {
+            self.dirty = false;
+        }
+        Ok(())
     }
     /// The newest step's footer result while that step joined a planned group from the
     /// encounter tile, with the group's name.
     pub fn plan_join_result(
         &self,
     ) -> Option<(crate::design::results::Shown<'_, StepResult>, &str)> {
-        let (step, name) = self.plan_join.as_ref()?;
-        (self.history_steps.last() == Some(step))
+        let join = self.plan_join.as_ref()?;
+        (self.history_steps.last() == Some(&join.step))
             .then(|| self.newest_step_result())
             .flatten()
-            .map(|shown| (shown, name.as_str()))
+            .map(|shown| (shown, join.name.as_str()))
     }
     /// True while the ending is the newest Undo step. Undo then takes the ending away, so the
     /// run shows no second control for that.
@@ -3506,6 +3549,34 @@ impl Run {
     }
 }
 type SavedRun = splat_campaign::encounter_run::SavedRun<rolling::Cast>;
+/// The step that joined a planned group from the DM screen, the group's name, and the run
+/// file's bytes from before it (`None` with no file).
+struct PlanJoin {
+    step: u64,
+    name: String,
+    before: Option<Vec<u8>>,
+}
+
+/// The bytes `before` back in the run file at `path`, while it holds `holds` (the bytes this
+/// run last wrote or read), checked again just before the rename.
+fn put_back(path: &Path, holds: Option<&[u8]>, before: &[u8]) -> Result<(), String> {
+    const CHANGED: &str =
+        "Nothing was put back: this run’s file changed on disk since the group joined.";
+    if fs::read(path).ok().as_deref() != holds {
+        return Err(CHANGED.into());
+    }
+    let parent = path.parent().ok_or("Invalid run location")?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    temp.write_all(before)
+        .and_then(|_| temp.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    if fs::read(path).ok().as_deref() != holds {
+        return Err(CHANGED.into());
+    }
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub struct Storage {
     path: PathBuf,
     root: PathBuf,
@@ -6015,6 +6086,55 @@ mod tests {
         run.apply(Command::Damage(0, 5)).unwrap();
         assert!(run.save().is_err());
         (dir, run, path, external, campaign)
+    }
+    /// A planned group's Undo puts back the file's own bytes from before the add, and only
+    /// then the roster; a file that changed since refuses it and changes nothing.
+    #[test]
+    fn a_planned_groups_undo_puts_back_the_file_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Uuid::new_v4();
+        let mut run = run();
+        begin(&mut run);
+        run.configure_storage(campaign, dir.path(), Initiative::default())
+            .unwrap();
+        run.save().unwrap();
+        let path = run.path().unwrap().to_path_buf();
+        // Bytes that Splat would not write itself: the Undo must give back these, not a
+        // new save of the same run.
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let compact = serde_json::to_vec(&value).unwrap();
+        fs::write(&path, &compact).unwrap();
+        run.storage.as_mut().unwrap().baseline = Some(compact.clone());
+        let roster = run.state.participants.len();
+        let ticket = |run: &Run| run.newest_step_result().unwrap().ticket_for_caller_test();
+
+        run.join_from_plan(guard_group("Reserve", 2)).unwrap();
+        run.save().unwrap();
+        assert_eq!(run.state.participants.len(), roster + 2);
+        let joined = ticket(&run);
+        run.undo_plan_join(ticket(&run)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), compact);
+        assert_eq!(run.state.participants.len(), roster);
+        assert!(
+            run.step_results.get_by(&joined).is_none(),
+            "the ticket ended"
+        );
+        assert!(run.plan_join_result().is_none());
+        assert!(!run.needs_save());
+
+        run.join_from_plan(guard_group("Reserve", 2)).unwrap();
+        run.save().unwrap();
+        let outside = b"{\"changed\": \"by a sync tool\"}".to_vec();
+        fs::write(&path, &outside).unwrap();
+        let held = ticket(&run);
+        assert!(
+            run.undo_plan_join(held)
+                .unwrap_err()
+                .contains("changed on disk")
+        );
+        assert_eq!(fs::read(&path).unwrap(), outside);
+        assert_eq!(run.state.participants.len(), roster + 2);
+        assert!(run.plan_join_result().is_some());
     }
     #[test]
     fn a_changed_file_stops_saving_and_autosave_does_not_retry() {
