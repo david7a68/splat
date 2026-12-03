@@ -1018,19 +1018,23 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     // choice is.
     shell.press("ctrl-y");
     assert!(session_words(&mut shell).contains("Ask Hobb."));
-    fs::write(&path, saved.replace("Wolves", "Crows")).unwrap();
-    // The autosave meets the other bytes: the draft keeps both texts for the DM's choice.
-    shell.update(|root, _, cx| {
+    // The autosave meets the other bytes: the draft keeps both texts for the DM's choice. The
+    // edit, its disk check and the save land in one update, with no draw between them and the
+    // checks of the draft and the file.
+    let conflict = shell.update(|root, _, cx| {
+        fs::write(&path, saved.replace("Wolves", "Crows")).unwrap();
         root.app.sessions.check_disk_now();
         root.app.sessions.save_pending();
         cx.notify();
+        root.app.sessions.gv_conflict()
     });
-    shell.settle();
-    assert!(shell.read(|root| root.app.sessions.gv_conflict()));
+    assert!(conflict, "the draft keeps both texts");
     assert!(
         fs::read_to_string(&path).unwrap().contains("Crows"),
         "the outside words stay in the file"
     );
+    // One draw shows the tile's stop.
+    shell.settle();
     let words = painted_in(&mut shell, "What happened");
     assert!(
         words.contains("changed on disk under your words"),
