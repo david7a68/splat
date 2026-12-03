@@ -21,6 +21,7 @@ use std::path::PathBuf;
 mod band;
 mod keys;
 pub(crate) use keys::key_down;
+mod settings;
 mod tile;
 mod tiles;
 
@@ -59,6 +60,8 @@ pub struct State {
     pub(crate) dots: Vec<FocusHandle>,
     /// The dot under the pointer: its grid's preview shows.
     pub(crate) hovered_dot: Option<usize>,
+    /// A tile's settings dialog, while it is open.
+    pub(crate) settings: Option<settings::Open>,
 }
 
 impl State {
@@ -155,6 +158,7 @@ pub(crate) fn render(
         Some(View::Fault(unreadable)) => self::unreadable(root, &unreadable),
         Some(View::Grid(shown)) => grid(root, shown, window, cx),
     };
+    let dialog = settings::dialog(root, window, cx);
     div()
         .id("screen-page")
         .key_context("DmScreen")
@@ -162,6 +166,7 @@ pub(crate) fn render(
         .flex_col()
         .size_full()
         .child(body)
+        .children(dialog)
         .into_any_element()
 }
 

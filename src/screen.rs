@@ -40,10 +40,6 @@ pub use view::{ShownGrid, TileKey, View};
     )
 )]
 pub use write::Told;
-#[cfg_attr(
-    not(test),
-    expect(unused_imports, reason = "Arrange mode (step 1b) calls the acts")
-)]
 pub use write::{Arrange, NotWritten, Why};
 pub use write::{Footer, FooterAct};
 

@@ -688,3 +688,28 @@ fn a_tile_change_has_its_own_footer_and_the_same_undo_rule() {
         .unwrap();
     assert_eq!(screen.screen().unwrap().grids().len(), 1);
 }
+
+/// A change of a tile's settings is an arrange act: the same kind with other settings, its
+/// line in the page's footer; settings of another kind, or the same ones, write nothing.
+#[test]
+fn a_change_of_settings_is_an_arrange_act() {
+    let (dir, mut screen) = following();
+    let table = grid_id(&screen, 0);
+    let fight = TileId("fight".into());
+    let settings = |kind| Arrange::Settings {
+        grid: table.clone(),
+        tile: fight.clone(),
+        kind,
+    };
+    assert_eq!(
+        screen.arrange(settings(Kind::Party)),
+        Err(NotWritten::Refused(Why::OtherKind)),
+        "settings of another kind"
+    );
+    assert_eq!(
+        screen.arrange(settings(Kind::Run)),
+        Err(NotWritten::Refused(Why::NoChange)),
+        "the same settings"
+    );
+    assert!(!dir.path().join(FILE).exists(), "nothing was written");
+}

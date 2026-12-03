@@ -3770,6 +3770,14 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   the keyboard; no key hint is drawn.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
+- **Rows.** A tile's list is the contract's rows (`tile::rows`): only the rows in view are built, and the
+  chosen row is the row with the keyboard. Up and Down move the keyboard to the next or the previous row
+  and bring it into view; Enter and a press are that row's own. No tile keeps a chosen index of its own.
+- **Settings.** A kind that has settings gives a draft of them and its form (`tiles::Draft`,
+  `tiles::settings_form`). `Settings` in Arrange mode, and `Add tile` for such a kind, open the form in a
+  dialog titled `<Title> settings` with `Cancel` and `Save`. `Save` writes the kind with its new settings
+  as an arrange act (`Changed “NPCs”.` with `Undo` in the page's footer); `Cancel` and Escape leave the
+  file as it was. The form is small, so its words stay unsaved until its own `Save`.
 
 Each kind has a least span, below which a resize stops, and a default span for a new tile:
 

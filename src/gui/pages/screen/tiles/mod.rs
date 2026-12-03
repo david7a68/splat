@@ -22,6 +22,39 @@ pub(crate) struct Kept {
     pub(crate) party: party::Kept,
 }
 
+/// A kind's settings in progress, kept by the page while its settings dialog is open
+/// (`super::settings`): one variant for each kind that has settings, holding its own module's
+/// draft type. A kind with no variant has no settings, and its tile has no `Settings`.
+pub(crate) enum Draft {}
+
+impl Draft {
+    /// A draft of `kind`'s settings as they are now, or `None` for a kind with none.
+    pub(super) fn of(kind: &Kind) -> Option<Self> {
+        match kind {
+            Kind::Party | Kind::Run | Kind::Unknown(_) => None,
+        }
+    }
+
+    /// The kind with the draft's settings, to write (`Arrange::Settings`), or why `Save` waits
+    /// (a heading not chosen yet).
+    pub(super) fn kind(&self) -> Result<Kind, &'static str> {
+        match *self {}
+    }
+}
+
+/// The form of the draft open in `root.pages.screen.settings`: its fields edit that draft and
+/// nothing else, so `Cancel` leaves the file as it was. Each kind draws its own fields from the
+/// kit.
+pub(super) fn settings_form(
+    root: &mut SplatRoot,
+    _window: &mut Window,
+    _cx: &mut Context<SplatRoot>,
+) -> Option<gpui::AnyElement> {
+    match &root.pages.screen.settings.as_ref()?.draft {
+        draft => match *draft {},
+    }
+}
+
 /// What `tile`'s kind shows in `room`.
 pub(super) fn view(
     root: &mut SplatRoot,

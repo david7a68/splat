@@ -51,6 +51,13 @@ pub enum Arrange {
     RemoveGrid {
         grid: GridId,
     },
+    /// A tile's new settings, from its kind's settings form: the same kind with other
+    /// settings. Its result line is the page's (`Changed “NPCs”.`).
+    Settings {
+        grid: GridId,
+        tile: TileId,
+        kind: Kind,
+    },
 }
 
 /// Why an act wrote nothing.
@@ -78,6 +85,8 @@ pub enum Why {
     BlankName,
     /// The act would leave the file as it is.
     NoChange,
+    /// Settings of another kind than the tile's.
+    OtherKind,
 }
 
 /// What a written act says in its footer, typed: `Removed “NPCs”.` with `Undo remove “NPCs”`.
@@ -201,6 +210,20 @@ impl Screen {
                 }
                 grid.name = name;
                 Ok(Told::of(Verb::Rename, &grid.name))
+            }
+            Arrange::Settings { grid, tile, kind } => {
+                let at = grid_at(self, &grid)?;
+                let held = self.grids_mut()[at]
+                    .kind_mut(&tile)
+                    .ok_or(Why::NoSuchTile)?;
+                if std::mem::discriminant(held) != std::mem::discriminant(&kind) {
+                    return Err(Why::OtherKind);
+                }
+                if *held == kind {
+                    return Err(Why::NoChange);
+                }
+                *held = kind;
+                Ok(Told::of(Verb::Change, &held.title()))
             }
             Arrange::RemoveGrid { grid } => {
                 let at = grid_at(self, &grid)?;
@@ -329,9 +352,7 @@ impl DmScreen {
             return Err(NotWritten::Unreadable);
         };
         let disk = |path: &Path| std::fs::read(path).ok();
-        if disk(&path) != read {
-            return Err(self.changed_outside());
-        }
+        // The batch write replaces the file only while it holds `read` (its one check).
         let written = splat_campaign::file_batch::apply(&[splat_campaign::file_batch::Change {
             path: path.clone(),
             before: read.clone(),
