@@ -1099,6 +1099,31 @@ fn entry_tile_shows_its_pins_as_tabs() {
             Some("Goblin Boss"),
             "Ctrl+Shift+Tab at the first goes round to the last"
         );
+        // The Reader's scroll place is the shown tab's: another tab starts at its top.
+        let line = |shell: &mut Shell, words: &str| {
+            shell
+                .texts()
+                .into_iter()
+                .find(|(drawn, _)| drawn == words)
+                .map(|(_, at)| at.top())
+        };
+        shell.click("tab Gate Mechanics");
+        let top = line(&mut shell, "Every forced trip rolls here.").expect("Gate Mechanics");
+        shell.click("tab Goblin Boss");
+        let body = tile(&mut shell, "Entries").center();
+        shell.scroll(
+            body,
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
+            Modifiers::default(),
+        );
+        shell.click("tab Gate Mechanics");
+        assert_eq!(
+            line(&mut shell, "Every forced trip rolls here."),
+            Some(top),
+            "Goblin Boss's scroll place stays Goblin Boss's"
+        );
+        shell.click("tab Goblin Boss");
+        shell.press("alt-1");
         shell.press("ctrl-shift-tab");
         assert_eq!(tab_shown(&mut shell).as_deref(), Some("Lost Lantern"));
         // The tab shown is kept for the window and campaign, by the grid and the tile.

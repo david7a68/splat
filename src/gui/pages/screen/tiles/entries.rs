@@ -46,13 +46,16 @@ const SEARCH_HINT: &str = "Search entries to pin…";
 pub(crate) const NO_PINS: &str = "No entries pinned";
 
 /// The tile's view state, kept in its `TileState` (`tiles::Kept::entries`, by its `TileKey`):
-/// the tabs' sideways scroll, the tab that scroll last brought into view, and the `+` search
-/// while it is open. What names the tile's pins is stamped with the pins it was made from, so it
+/// the tabs' sideways scroll, the tab that scroll last brought into view, the Reader's scroll
+/// place, and the `+` search while it is open. What names the tile's pins is stamped with the pins it was made from, so it
 /// reads as empty once they changed (`tile::Stamped`): a search open over other pins is closed.
 pub(crate) struct Kept {
     tabs: ScrollHandle,
     /// The tab the strip last brought into view, at the strip's width then.
     revealed: Stamped<Pins, Option<(PinRef, i32)>>,
+    /// The Reader's scroll place, stamped with the pin it scrolls: another tab starts at the
+    /// top, and a tab keeps its place only while it stays the one shown.
+    reader: Stamped<Option<PinRef>, ScrollHandle>,
     /// The `+` search while it is open.
     search: Stamped<Pins, Option<Search>>,
 }
@@ -62,6 +65,7 @@ impl Default for Kept {
         Self {
             tabs: ScrollHandle::default(),
             revealed: Stamped::new(Pins::default(), None),
+            reader: Stamped::new(None, ScrollHandle::new()),
             search: Stamped::new(Pins::default(), None),
         }
     }
@@ -272,7 +276,10 @@ pub(super) fn view(
     } else {
         tabs_line(root, pins, shown, &place, room, cx)
     };
-    let scroll = root.pages.screen.tile(&room.key, cx).body.clone();
+    let shown_pin = shown
+        .and_then(|at| pins.get(at))
+        .map(|pin| pin.entry.clone());
+    let scroll = reader_scroll(root, &room.key, shown_pin, cx);
     // A tab that shows nothing says why, with `Close tab` at the line start under it.
     let missing = |words: String, pin: &Pin, cx: &mut Context<SplatRoot>| {
         let (tile_id, entry) = (room.key.clone(), pin.entry.clone());
@@ -338,6 +345,23 @@ pub(super) fn view(
 /// The tile's view state.
 fn state<'a>(root: &'a mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) -> &'a mut Kept {
     &mut root.pages.screen.tile(tile, cx).kind.entries
+}
+
+/// The Reader's scroll place for the pin `shown`: the one kept while it scrolls that pin, else a
+/// new one at the top.
+fn reader_scroll(
+    root: &mut SplatRoot,
+    tile: &TileKey,
+    shown: Option<PinRef>,
+    cx: &mut gpui::App,
+) -> ScrollHandle {
+    let kept = &mut state(root, tile, cx).reader;
+    if let Some(handle) = kept.get(&shown) {
+        return handle.clone();
+    }
+    let handle = ScrollHandle::new();
+    *kept = Stamped::new(shown, handle.clone());
+    handle
 }
 
 /// The `+` search, while it is open over the tile's pins as they are now.
