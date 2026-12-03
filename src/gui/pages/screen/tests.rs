@@ -1034,7 +1034,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
                 .cloned()
                 .unwrap_or_default()
         });
-        assert_eq!(kept.len(), 1);
+        assert_eq!(kept.len(), 1, "the tab shown is kept");
         assert_eq!(
             (kept[0].grid.as_str(), kept[0].tile.as_str()),
             ("table", "pins")
@@ -1283,9 +1283,20 @@ fn entry_tile_search() {
     shell.press("alt-n");
     shell.type_text("wolf");
     shell.press("enter");
-    assert_eq!(pins_in_file(&path), ["Goblin Boss", "Setting", "Wolf"]);
-    assert_eq!(tab_shown(&mut shell).as_deref(), Some("Wolf"));
-    assert!(painted(&mut shell).contains("Pinned “Wolf”."));
+    assert_eq!(
+        pins_in_file(&path),
+        ["Goblin Boss", "Setting", "Wolf"],
+        "Alt+N after a search, and the new pin is written as the last tab"
+    );
+    assert_eq!(
+        tab_shown(&mut shell).as_deref(),
+        Some("Wolf"),
+        "the new pin is shown"
+    );
+    assert!(
+        painted(&mut shell).contains("Pinned “Wolf”."),
+        "the pin's result line"
+    );
     shell.capture("screen-entries-search__03-pinned__1920x1080");
     let undo = undo_named(&mut shell, "Undo pin");
     shell.click(&undo);
@@ -1303,9 +1314,20 @@ fn entry_tile_search() {
     let pinned = fs::read(&path).unwrap();
     shell.press("alt-1");
     shell.press("ctrl-w");
-    assert_eq!(pins_in_file(&path), ["Goblin Boss", "Setting"]);
-    assert_eq!(tab_shown(&mut shell).as_deref(), Some("Setting"));
-    assert!(painted(&mut shell).contains("Closed “Wolf”."));
+    assert_eq!(
+        pins_in_file(&path),
+        ["Goblin Boss", "Setting"],
+        "Ctrl+W closes the shown tab in the file"
+    );
+    assert_eq!(
+        tab_shown(&mut shell).as_deref(),
+        Some("Setting"),
+        "the tab before it is shown"
+    );
+    assert!(
+        painted(&mut shell).contains("Closed “Wolf”."),
+        "the close's result line"
+    );
     shell.capture("screen-entries-search__04-closed__1920x1080");
     let undo = undo_named(&mut shell, "Undo close");
     shell.click(&undo);
