@@ -8,6 +8,8 @@
 //!   [`Kind::spec`], its view in `gui::pages::screen::tiles`). A kind this Splat does not know,
 //!   or has not built yet, keeps its JSON as it was ([`Unknown`]).
 //! - [`file`]: the file's serde types, the lenient load and the built-in DM screen.
+//! - [`Pins`]: the entry tile's pins, which change only through [`Pins::pin`] and
+//!   [`Pins::close`]; the tab shown is a pin's reference ([`PinRef`]) in the UI state.
 //! - [`Mode`]: Play or Arrange, one enum with one function for its moves.
 //! - [`settings`]: the row height (this computer) and the grid shown (this window and campaign).
 //! - [`DmScreen`]: the campaign's DM screen as Splat read it, following its file.
@@ -16,17 +18,19 @@ mod file;
 mod grid;
 mod kind;
 mod mode;
+mod pins;
 mod settings;
 mod state;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
-pub use kind::Kind;
+pub use kind::{Kind, Why};
 pub use mode::Mode;
 #[cfg_attr(
     not(test),
     expect(unused_imports, reason = "Arrange mode is the next step (1b)")
 )]
 pub use mode::Move;
+pub use pins::{Pin, PinRef, Pinned, Pins};
 pub use settings::{Kept, settings};
 pub use state::{DmScreen, Screen, Unreadable};
 

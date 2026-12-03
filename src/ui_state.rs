@@ -168,6 +168,16 @@ mod tests {
             dm_screen: crate::screen::Kept {
                 row_height: Some(96),
                 shown: BTreeMap::from([(Uuid::from_u128(7), "notes".to_owned())]),
+                // The tab shown in an entry tile, by its pin's reference.
+                tabs: BTreeMap::from([(
+                    Uuid::from_u128(7),
+                    vec![
+                        serde_json::from_value(serde_json::json!({
+                            "grid": "notes", "tile": "pins", "pin": "srd:creature/goblin"
+                        }))
+                        .unwrap(),
+                    ],
+                )]),
             },
         };
         store.save(&state);

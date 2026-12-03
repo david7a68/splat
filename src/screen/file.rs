@@ -47,7 +47,7 @@ struct FileTile {
 
 /// The kinds the built-in DM screen holds, in reading order: each takes the first free place of
 /// its default span. A built kind joins it with one line here.
-const BUILT_IN: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Run];
+const BUILT_IN: &[fn() -> Kind] = &[|| Kind::Party, || Kind::Run, || Kind::Lookup];
 
 /// The DM screen of a campaign that has no `DM screen.json`: one grid, `Table`, with the
 /// built-in tiles ([`BUILT_IN`]). It is first written by the DM's first arrange act.
@@ -70,7 +70,8 @@ pub fn built_in() -> Screen {
 /// lenient where the design says so, and these changes are not written until the DM's next act:
 /// a place outside the 12 columns is brought inside them (and up to its kind's least span); a
 /// tile that shares a cell with an earlier one moves down to the first free rows; a second tile
-/// or grid with one id gets a new one; a file with no grid has one empty grid.
+/// or grid with one id gets a new one; a file with no grid has one empty grid; a second Lookup
+/// tile on one grid is kept whole, as a kind this Splat cannot show, and says so in its place.
 pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     let file: File = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
     if file.version != VERSION {
@@ -81,7 +82,10 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
         let id = unique(grid.id, at, |id| grids.iter().any(|grid| grid.id.0 == id));
         let mut laid = Grid::new(GridId(id), grid.name);
         for (number, tile) in grid.tiles.into_iter().enumerate() {
-            let kind = Kind::read(tile.kind);
+            let mut kind = Kind::read(tile.kind.clone());
+            if kind.is_lookup() && laid.has_lookup() {
+                kind = Kind::kept(tile.kind, super::Why::SecondLookup);
+            }
             let place = Place::inside(tile.col, tile.row, tile.cols, tile.rows, kind.spec().least);
             let place = laid.free_below(place);
             let id = unique(tile.id, number, |id| {

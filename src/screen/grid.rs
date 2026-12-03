@@ -128,6 +128,8 @@ pub enum Refused {
     NoSuchTile,
     /// A tile of the grid already has that id.
     SameId,
+    /// The grid has the Lookup tile already: it holds at most one.
+    SecondLookup,
 }
 
 /// One named arrangement of tiles.
@@ -164,6 +166,17 @@ impl Grid {
     /// The tile with this id.
     pub fn tile(&self, id: &TileId) -> Option<&Tile> {
         self.tiles.iter().find(|tile| tile.id == *id)
+    }
+
+    /// Whether it has the Lookup tile. Lookup is then drawn in it, and the side panel does not
+    /// open while it is shown.
+    pub fn has_lookup(&self) -> bool {
+        self.lookup().is_some()
+    }
+
+    /// Its Lookup tile.
+    pub fn lookup(&self) -> Option<&Tile> {
+        self.tiles.iter().find(|tile| tile.kind.is_lookup())
     }
 
     /// Whether `place` has no cell of another tile than `except`.
@@ -222,12 +235,16 @@ impl Grid {
     }
 
     /// The one way a grid's tiles change: the change is made whole, or refused with nothing
-    /// changed. A place must be free of every other tile and at least the kind's least span.
+    /// changed. A place must be free of every other tile and at least the kind's least span; a
+    /// grid holds at most one Lookup tile.
     pub fn apply(&mut self, change: Change) -> Result<(), Refused> {
         match change {
             Change::Add(tile) => {
                 if self.tile(&tile.id).is_some() {
                     return Err(Refused::SameId);
+                }
+                if tile.kind.is_lookup() && self.has_lookup() {
+                    return Err(Refused::SecondLookup);
                 }
                 Self::check_least(&tile.kind, tile.place)?;
                 if !self.is_free(tile.place, None) {

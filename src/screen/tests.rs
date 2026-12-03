@@ -39,11 +39,12 @@ fn free_in(cells: &std::collections::HashMap<(u16, u32), usize>, place: Place) -
 
 /// The grid's one function over long random sequences of adds, moves, resizes and removes,
 /// checked against a model of cells: a change is made exactly when its cells are free (of the
-/// other tiles) and its span is at least the kind's least; a refused change changes nothing;
-/// no two tiles ever share a cell, and no place leaves the 12 columns.
+/// other tiles) and its span is at least the kind's least, and an add of a Lookup tile only while
+/// the grid has none; a refused change changes nothing; no two tiles ever share a cell, no place
+/// leaves the 12 columns, and no grid holds two Lookup tiles.
 #[test]
 fn a_grid_never_holds_two_tiles_on_one_cell() {
-    let kinds = [Kind::Party, Kind::Run];
+    let kinds = [Kind::Party, Kind::Run, Kind::Lookup];
     for seed in 1..=40_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut grid = Grid::new(GridId("g".into()), "Grid");
@@ -52,7 +53,7 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
             let before = grid.clone();
             let span = Span {
                 cols: 1 + dice.roll(u64::from(COLUMNS)) as u16,
-                rows: 1 + dice.roll(4) as u32,
+                rows: 1 + dice.roll(5) as u32,
             };
             let col = dice.roll(u64::from(COLUMNS - span.cols) + 1) as u16;
             let row = dice.roll(8) as u32;
@@ -81,7 +82,7 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
                 }
                 _ => {
                     next += 1;
-                    let kind = kinds[dice.roll(2) as usize].clone();
+                    let kind = kinds[dice.roll(kinds.len() as u64) as usize].clone();
                     let tile = Tile {
                         id: TileId(format!("t{next}")),
                         place,
@@ -100,7 +101,10 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
                 }
             }
             let least = kind.spec().least;
-            let expected = if span.cols < least.cols || span.rows < least.rows {
+            let adds = moving.is_none();
+            let expected = if adds && kind.is_lookup() && before.has_lookup() {
+                Err(Refused::SecondLookup)
+            } else if span.cols < least.cols || span.rows < least.rows {
                 Err(Refused::UnderLeast)
             } else if !free_in(&others, place) {
                 Err(Refused::Taken)
@@ -115,6 +119,14 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
             assert!(
                 cells(&grid).values().all(|count| *count == 1),
                 "seed {seed}: no two tiles share a cell"
+            );
+            assert!(
+                grid.tiles()
+                    .iter()
+                    .filter(|tile| tile.kind.is_lookup())
+                    .count()
+                    <= 1,
+                "seed {seed}: at most one Lookup tile"
             );
             assert!(
                 grid.tiles()
@@ -220,7 +232,7 @@ fn the_mode_moves_by_its_one_function() {
 
 /// The lenient load: a place outside the 12 columns comes inside them; a tile on another's cell
 /// moves down to the first free rows; a second id gets a new one; a kind this Splat does not know
-/// keeps its fields.
+/// keeps its fields, and so does a second Lookup tile on one grid.
 #[test]
 fn the_file_loads_leniently() {
     let file = br#"{
@@ -231,7 +243,10 @@ fn the_file_loads_leniently() {
           { "id": "b", "col": 9, "row": 1, "cols": 3, "rows": 1, "kind": "run" },
           { "id": "a", "col": 0, "row": 0, "cols": 2, "rows": 1, "kind": "run" },
           { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "section",
-            "heading": "NPCs", "note": null }
+            "heading": "NPCs", "note": null },
+          { "id": "look", "col": 0, "row": 8, "cols": 4, "rows": 4, "kind": "lookup" },
+          { "id": "look-2", "col": 4, "row": 8, "cols": 4, "rows": 4, "kind": "lookup",
+            "note": 1 }
         ] },
         { "id": "table", "name": "Second", "tiles": [] }
       ]
@@ -263,6 +278,18 @@ fn the_file_loads_leniently() {
     assert_eq!(
         grid.tile(&TileId("c".into())).unwrap().kind.title(),
         "Section"
+    );
+    assert_eq!(
+        grid.tile(&TileId("look".into())).unwrap().kind,
+        Kind::Lookup
+    );
+    let Kind::Unknown(second) = &grid.tile(&TileId("look-2".into())).unwrap().kind else {
+        panic!("a second Lookup tile is not a Lookup");
+    };
+    assert_eq!(
+        serde_json::to_string(second.fields()).unwrap(),
+        r#"{"kind":"lookup","note":1}"#,
+        "a second Lookup tile keeps its fields"
     );
     assert_eq!(screen.grids()[1].id, GridId("table-2".into()));
     assert!(
@@ -308,7 +335,7 @@ fn the_built_in_screen() {
         .collect();
     assert_eq!(
         tiles,
-        [("party", 0, 0), ("fight", 4, 0)],
+        [("party", 0, 0), ("fight", 4, 0), ("lookup", 7, 0)],
         "the built-in kinds at their first free places"
     );
     for tile in grid.tiles() {
@@ -347,7 +374,12 @@ fn settings_come_from_one_place() {
 /// the full width and its own height, in reading order.
 #[test]
 fn tiles_lay_out_on_the_columns_or_stacked() {
-    let screen = built_in();
+    let screen = read(
+        br#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+          { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" } ] } ] }"#,
+    )
+    .unwrap();
     let grid = &screen.grids()[0];
     // 12 columns of 50 and 11 gaps of 16.
     let width = 12.0 * 50.0 + 11.0 * 16.0;
@@ -372,4 +404,96 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
     );
     assert_eq!(stacked[1].1.y, party.height + 16.0);
     assert_eq!(height, party.height + 16.0 + fight.height);
+}
+
+/// The entry tile's pins: read from the tile's JSON (a missing field is no pin, a field that is
+/// not a list of pins keeps the tile whole and says why), an entry pinned once, the tab shown
+/// found by its reference (a reference no longer pinned shows the first tab), the tabs round for
+/// Ctrl+Tab, the tab after a close, and the shown tab kept for each campaign, grid and tile.
+#[test]
+fn pins_keep_their_order_and_the_tab_shown() {
+    let screen = read(
+        br#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "e", "col": 0, "row": 0, "cols": 4, "rows": 6, "kind": "entries",
+            "pins": [ { "entry": "srd:creature/goblin", "name": "Goblin" },
+                      { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" },
+                      { "entry": "srd:creature/goblin", "name": "Goblin again" } ] },
+          { "id": "none", "col": 4, "row": 0, "cols": 4, "rows": 6, "kind": "entries" },
+          { "id": "bad", "col": 8, "row": 0, "cols": 4, "rows": 6, "kind": "entries",
+            "pins": 3 } ] } ] }"#,
+    )
+    .unwrap();
+    let grid = &screen.grids()[0];
+    let kind = |id: &str| grid.tile(&TileId(id.into())).unwrap().kind.clone();
+    let Kind::Entries(mut pins) = kind("e") else {
+        panic!("an entry tile");
+    };
+    let names: Vec<&str> = pins.iter().map(|pin| pin.name.as_str()).collect();
+    assert_eq!(names, ["Goblin", "Old Mill"], "an entry is pinned once");
+    assert_eq!(kind("none"), Kind::Entries(Pins::default()));
+    let Kind::Unknown(bad) = kind("bad") else {
+        panic!("pins that do not read keep the tile whole");
+    };
+    assert!(matches!(bad.why(), Why::Unreadable(_)), "{:?}", bad.why());
+    assert!(
+        bad.words()
+            .starts_with("Splat cannot read this tile in DM screen.json: "),
+        "{}",
+        bad.words()
+    );
+    assert_eq!(
+        serde_json::to_string(bad.fields()).unwrap(),
+        r#"{"kind":"entries","pins":3}"#
+    );
+    assert_eq!(kind("e").title(), "Entries");
+    let goblin = pins.get(0).unwrap().clone();
+    let mill = pins.get(1).unwrap().clone();
+    assert_eq!(pins.shown(None), Some(0), "the first tab with none kept");
+    assert_eq!(pins.shown(Some(&mill.entry)), Some(1), "the kept tab");
+    assert_eq!(
+        pins.pin(goblin.clone()),
+        Pinned::Already(0),
+        "shown, not pinned twice"
+    );
+    assert_eq!(pins.len(), 2);
+    assert_eq!(
+        pins.step(1, 1).unwrap().name,
+        "Goblin",
+        "Ctrl+Tab goes round"
+    );
+    assert_eq!(pins.step(0, -1).unwrap().name, "Old Mill", "and back round");
+    assert_eq!(pins.close(&mill.entry), Some((1, mill.clone())));
+    assert_eq!(
+        pins.shown(Some(&mill.entry)),
+        Some(0),
+        "a closed tab's reference shows the first tab"
+    );
+    assert_eq!(
+        pins.after_close(1).unwrap().name,
+        "Goblin",
+        "the one before it"
+    );
+    assert_eq!(pins.close(&mill.entry), None);
+    assert_eq!(pins.close(&goblin.entry).map(|(at, _)| at), Some(0));
+    assert_eq!(pins.shown(Some(&goblin.entry)), None, "no tab");
+    assert_eq!(pins.step(0, 1), None);
+    assert_eq!(pins.pin(mill.clone()), Pinned::Added(0));
+    assert_eq!(
+        pins.to_value(),
+        serde_json::json!([ { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" } ])
+    );
+    // The tab shown is kept by campaign, grid and tile: a tile id is its own only in its grid.
+    let campaign = uuid::Uuid::from_u128(1);
+    let mut kept = Kept::default();
+    let (a, b) = (GridId("a".into()), GridId("b".into()));
+    let tile = TileId("e".into());
+    kept.show_tab(campaign, &a, &tile, goblin.entry.clone());
+    kept.show_tab(campaign, &b, &tile, mill.entry.clone());
+    assert_eq!(kept.tab(campaign, &a, &tile), Some(&goblin.entry));
+    assert_eq!(kept.tab(campaign, &b, &tile), Some(&mill.entry));
+    kept.show_tab(campaign, &a, &tile, mill.entry.clone());
+    assert_eq!(kept.tab(campaign, &a, &tile), Some(&mill.entry));
+    assert_eq!(kept.tab(uuid::Uuid::from_u128(2), &a, &tile), None);
+    let saved: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+    assert_eq!(saved, kept, "it is saved with the UI state");
 }

@@ -2,7 +2,7 @@
 //! (it follows the monitor), and the grid shown, kept for this window and campaign. Both are in
 //! the UI state ([`Kept`]); callers read them through [`settings`] and [`Kept::shown`], so the
 //! place they are kept can change without a change to a caller.
-use super::{GridId, Screen};
+use super::{GridId, PinRef, Screen, TileId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -39,6 +39,18 @@ pub struct Kept {
     /// The grid shown, by campaign.
     #[serde(default)]
     pub shown: BTreeMap<Uuid, String>,
+    /// The tab shown in each entry tile, by campaign.
+    #[serde(default)]
+    pub tabs: BTreeMap<Uuid, Vec<ShownTab>>,
+}
+
+/// The tab shown in one entry tile: the tile's grid and id (a tile's id is its own only in its
+/// grid), and the shown pin's reference, never its place among the tabs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShownTab {
+    pub grid: String,
+    pub tile: String,
+    pub pin: PinRef,
 }
 
 impl Kept {
@@ -59,6 +71,32 @@ impl Kept {
     /// Show `grid` in `campaign`'s DM screen.
     pub fn show(&mut self, campaign: Uuid, grid: &GridId) {
         self.shown.insert(campaign, grid.0.clone());
+    }
+
+    /// The pin shown in the entry tile `tile` of `grid`, by its reference: the tile shows it
+    /// while it is pinned there (`Pins::shown`).
+    pub fn tab(&self, campaign: Uuid, grid: &GridId, tile: &TileId) -> Option<&PinRef> {
+        self.tabs
+            .get(&campaign)?
+            .iter()
+            .find(|tab| tab.grid == grid.0 && tab.tile == tile.0)
+            .map(|tab| &tab.pin)
+    }
+
+    /// Show `pin` in the entry tile `tile` of `grid`.
+    pub fn show_tab(&mut self, campaign: Uuid, grid: &GridId, tile: &TileId, pin: PinRef) {
+        let tabs = self.tabs.entry(campaign).or_default();
+        match tabs
+            .iter_mut()
+            .find(|tab| tab.grid == grid.0 && tab.tile == tile.0)
+        {
+            Some(tab) => tab.pin = pin,
+            None => tabs.push(ShownTab {
+                grid: grid.0.clone(),
+                tile: tile.0.clone(),
+                pin,
+            }),
+        }
     }
 }
 
