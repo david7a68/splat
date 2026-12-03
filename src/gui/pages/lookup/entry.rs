@@ -70,7 +70,7 @@ pub(super) fn render(
     let body = render_reader(root, Host::Lookup, item, &index, &campaign, window, cx);
     let mut pane = kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
-        .scroll(&root.pages.lookup.jump.scroll(id))
+        .scroll_ruled(&root.pages.lookup.jump.scroll(id))
         .children(lock)
         .child(scroll_closes_results(body, cx));
     for line in footer {
@@ -127,7 +127,7 @@ fn without_campaign(
     .jump_in(&root.pages.lookup.jump.scroll(id));
     kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
-        .scroll(&root.pages.lookup.jump.scroll(id))
+        .scroll_ruled(&root.pages.lookup.jump.scroll(id))
         .child(crate::gui::pages::reader::entry::title_with_art(
             &item.entry.name,
             &index.result_detail(position),

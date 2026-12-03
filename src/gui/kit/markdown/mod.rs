@@ -95,6 +95,7 @@ pub struct Markdown {
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_note: Option<OnLink>,
+    on_named: Option<OnLink>,
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
     hole: Option<Hole>,
@@ -288,6 +289,7 @@ impl Markdown {
             on_link: None,
             on_target: None,
             on_note: None,
+            on_named: None,
             on_press_source: None,
             on_task_press: None,
             hole: None,
@@ -367,6 +369,14 @@ impl Markdown {
     /// its roll. For a reader that follows its own note links (World's, the Library's).
     pub fn on_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_note = Some(Rc::new(handler));
+        self
+    }
+
+    /// A press on a bold name, with its words. Like `on_note`, every other link keeps the
+    /// reader's own routing. For a reader that acts on a named entry itself (the DM screen's
+    /// entry tile pins it on Ctrl).
+    pub fn on_named(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.on_named = Some(Rc::new(handler));
         self
     }
 
@@ -793,13 +803,21 @@ impl RenderOnce for Markdown {
             on_link: self.on_link.clone(),
             on_task_press: self.on_task_press.clone(),
             on_target: self.on_target.clone().or_else(|| {
-                let on_note = self.on_note.clone()?;
+                let (on_note, on_named) = (self.on_note.clone(), self.on_named.clone());
+                if on_note.is_none() && on_named.is_none() {
+                    return None;
+                }
                 let document = self.document;
                 let entry = self.entry.clone();
                 Some(Rc::new(
                     move |target: &LinkTarget, window: &mut Window, cx: &mut App| {
-                        if let LinkTarget::Note(note) = target {
-                            on_note(note, window, cx);
+                        let taken = match (target, &on_note, &on_named) {
+                            (LinkTarget::Note(words), Some(take), _)
+                            | (LinkTarget::Lookup(words), _, Some(take)) => Some((take, words)),
+                            _ => None,
+                        };
+                        if let Some((take, words)) = taken {
+                            take(words, window, cx);
                             window.refresh();
                         } else {
                             let ctx = host(cx);
@@ -815,7 +833,10 @@ impl RenderOnce for Markdown {
             ctx: ctx.clone(),
             entry: self.entry.clone(),
             kept: kept.clone(),
-            reader: Key::new("gpui_reader").with(format!("{:?}", self.id)),
+            reader: crate::roll_table::Reader::new(
+                Key::new("gpui_reader").with(format!("{:?}", self.id)),
+                self.document,
+            ),
             column: self.jump.clone(),
             presses: presses.clone(),
             blocks: blocks.clone(),
@@ -1377,8 +1398,9 @@ struct Draw {
     /// The entry a dice link's preview roll is kept under (`Markdown::entry`).
     entry: Option<SharedString>,
     kept: Entity<Prepared>,
-    /// The reader's key in the state context, where a roll table keeps its state.
-    reader: Key,
+    /// The reader's key in the state context, where a roll table keeps its state: this
+    /// Markdown's id and its document.
+    reader: crate::roll_table::Reader,
     /// The scroll column the document is in (`Markdown::jump_in`).
     column: Option<ScrollHandle>,
     presses: Option<Rc<source::Presses>>,
@@ -2102,8 +2124,8 @@ impl Draw {
     }
 
     /// The key a roll table's state has in the state context: this reader's and the table's.
-    fn roll_reader(&self, at: usize) -> Key {
-        self.reader.with(at)
+    fn roll_reader(&self, at: usize) -> crate::roll_table::Reader {
+        self.reader.at(at)
     }
 
     /// **Roll** and a box for a typed result under a marked table, its result line, and its
@@ -2178,9 +2200,11 @@ impl Draw {
             }
         };
         let c = colors();
+        // `S` under the table's last rule, so the buttons do not touch it.
         div()
             .flex()
             .flex_col()
+            .pt(S)
             .child(
                 div()
                     .flex()

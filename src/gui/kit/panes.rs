@@ -30,6 +30,7 @@ pub struct Pane {
     scrolls: bool,
     padded: bool,
     handle: Option<ScrollHandle>,
+    ruled: bool,
 }
 
 impl Pane {
@@ -42,6 +43,7 @@ impl Pane {
             scrolls: true,
             padded: true,
             handle: None,
+            ruled: false,
         }
     }
 
@@ -49,6 +51,14 @@ impl Pane {
     /// (`kit::Markdown::jump_in`) moves it.
     pub fn scroll(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
+        self
+    }
+
+    /// The body scrolls by `handle`, with a hairline at its foot while it can scroll further
+    /// (`kit::scroll::foot_rule`): a tile's body, and Lookup's entry in its tile.
+    pub fn scroll_ruled(mut self, handle: &ScrollHandle) -> Self {
+        self.handle = Some(handle.clone());
+        self.ruled = true;
         self
     }
 
@@ -97,6 +107,11 @@ impl RenderOnce for Pane {
         } else {
             gpui::px(0.0)
         };
+        // A footer has its own hairline at the body's foot.
+        let rule = (self.scrolls && self.ruled && self.footer.is_empty())
+            .then(|| self.handle.clone())
+            .flatten()
+            .map(|handle| super::scroll::foot_rule(&handle));
         let body: AnyElement = if self.scrolls {
             match &self.handle {
                 Some(handle) => {
@@ -121,6 +136,7 @@ impl RenderOnce for Pane {
                     .min_h_0()
                     .child(super::layer::room_start(lane))
                     .child(body)
+                    .children(rule)
                     .child(super::layer::room_end()),
             )
             .when(!self.footer.is_empty(), |pane| {

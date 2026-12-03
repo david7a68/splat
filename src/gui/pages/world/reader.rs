@@ -1712,24 +1712,44 @@ fn note_text(
             item,
             index,
             scroll,
-            std::rc::Rc::new(follow),
+            Links {
+                on_note: std::rc::Rc::new(follow),
+                on_named: None,
+                at_top: false,
+            },
             cx,
         ))
         .into_any_element()
 }
 
+/// What a plain note's links do in one reader, and where its words start.
+pub(crate) struct Links {
+    /// Follows a note link.
+    pub on_note: crate::gui::pages::reader::entry::OnNote,
+    /// Takes a bold name, when given (else it goes to Lookup).
+    pub on_named: Option<crate::gui::pages::reader::entry::OnNote>,
+    /// The words start the reader's body (no title above them): the first heading takes no
+    /// room above it, so the body's first line stands at the body's top gap.
+    pub at_top: bool,
+}
+
 /// A plain note's words as every reader shows them, read only: each section's heading (where a
 /// followed link's jump lands) and its Markdown, with its dice, roll tables and note links. `id`
 /// names the Markdown of section `at`: each reader its own, so a table's roll is the reader's
-/// that asked. `on_note` follows a note link.
+/// that asked. `links` says what a link does and where the words start.
 pub(crate) fn note_sections(
     id: impl Fn(usize) -> gpui::ElementId,
     item: &Item,
     index: &ContentIndex,
     scroll: &gpui::ScrollHandle,
-    on_note: crate::gui::pages::reader::entry::OnNote,
+    links: Links,
     cx: &gpui::App,
 ) -> Vec<AnyElement> {
+    let Links {
+        on_note,
+        on_named,
+        at_top,
+    } = links;
     let document = item.entry.id;
     let ctx = cx
         .try_global::<kit::markdown::Host>()
@@ -1758,17 +1778,19 @@ pub(crate) fn note_sections(
                 );
             }
             parts.push(
-                kit::heading(kit::Heading::Section(&section.title), false).into_any_element(),
+                kit::heading(kit::Heading::Section(&section.title), at_top && at == 0)
+                    .into_any_element(),
             );
         }
         let on_note = on_note.clone();
-        parts.push(
-            kit::markdown::Markdown::new(id(at), section.body.to_owned())
-                .document(document)
-                .jump_in(scroll)
-                .on_note(move |note, window, cx| on_note(note, window, cx))
-                .into_any_element(),
-        );
+        let mut markdown = kit::markdown::Markdown::new(id(at), section.body.to_owned())
+            .document(document)
+            .jump_in(scroll)
+            .on_note(move |note, window, cx| on_note(note, window, cx));
+        if let Some(on_named) = on_named.clone() {
+            markdown = markdown.on_named(move |words, window, cx| on_named(words, window, cx));
+        }
+        parts.push(markdown.into_any_element());
     }
     parts
 }
