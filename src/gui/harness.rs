@@ -154,19 +154,27 @@ impl Shell {
     }
 
     /// Run frames until nothing is left to do: pending tasks, then a draw, a few times over so
-    /// what a frame's logic changed is drawn too. A read of the party's sheets in flight is
-    /// waited for on its own result first, as the app shows it within a frame or two: the party
-    /// bar, the run's Sheet tab and the synced roster rows read those sheets.
+    /// what a frame's logic changed is drawn too. Each of the app's reads on its own thread
+    /// (`BACKGROUND_READS`) that is in flight is waited for on its own result first, as the app
+    /// shows it within a frame or two.
     pub(crate) fn settle(&mut self) {
         self.draw_frames();
         for _ in 0..10 {
-            if !self.read(|root| root.app.party.reader.loading()) {
+            let busy = BACKGROUND_READS
+                .iter()
+                .filter(|read| self.read(|root| (read.busy)(root)))
+                .collect::<Vec<_>>();
+            if busy.is_empty() {
                 return;
             }
             let root = self.root.clone();
             self.cx
                 .update_window(self.window, |_, _, cx| {
-                    root.update(cx, |root, _| root.app.party.reader.wait_for_load());
+                    root.update(cx, |root, _| {
+                        for read in busy {
+                            (read.wait)(root);
+                        }
+                    });
                 })
                 .expect("the window");
             self.draw_frames();
@@ -890,6 +898,33 @@ impl Shell {
             .expect("the window")
     }
 }
+
+/// A read the app runs on its own thread, whose result the next frame takes.
+struct BackgroundRead {
+    /// Whether it is in flight.
+    busy: fn(&SplatRoot) -> bool,
+    /// Block until it has its result (its completion signal, never a clock), and hand that to
+    /// the next frame.
+    wait: fn(&mut SplatRoot),
+}
+
+/// The app's reads that `settle` waits for: the one list of them. A new read whose result
+/// changes what a page shows goes here.
+const BACKGROUND_READS: &[BackgroundRead] = &[
+    // The party's sheets: the party bar, the run's Sheet tab and the synced roster rows.
+    BackgroundRead {
+        busy: |root| root.app.party.reader.loading(),
+        wait: |root| root.app.party.reader.wait_for_load(),
+    },
+    // Lookup's content index and its check of the files: every reader's links resolve in the
+    // index, and a new one makes each Markdown view on screen again.
+    BackgroundRead {
+        busy: |root| root.app.lookup.busy(),
+        wait: |root| {
+            root.app.lookup.wait_for_load();
+        },
+    },
+];
 
 impl Shell {
     /// Runs `update`, then draws four frames before the executor can deliver an image that is

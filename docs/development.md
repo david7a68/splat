@@ -253,9 +253,11 @@ fn library_browse() {
   `Shell::with_size(name, seed, size(px(w), px(h)))` for another window size: a window cannot change
   size after it opens. Use `Shell::over(app, tempdir, size)` for a `Splat` that you built.
 - `update(|root, window, cx| …)` changes state as a test's setup. `read(|root| …)` reads it. `settle()`
-  runs frames until the app is idle. It also waits for a read of the party's sheets in flight, on the
-  read's own result: the party bar, the run's Sheet tab and synced roster rows
-  show those sheets. `wait(Duration)` moves the clock on (timers, the poll).
+  runs frames until the app is idle. It also waits, on each one's own result, for the app's reads on
+  their own threads that are in flight: one list of them (`BACKGROUND_READS` in `src/gui/harness.rs`:
+  the party's sheets, Lookup's content index and its check of the files). A new read whose result changes
+  what a page shows goes on that list. `wait(Duration)` moves the clock on (timers, the poll).
+  `new_index_in_one_frame()` lands a new content index in exactly one frame, with no settle after it.
 - `type_then_press_unsettled(words, keys)` sends each letter and then each key as its own event, with
   no settle and no task run between, then settles: a check that the last letters before Ctrl+S reach
   the file. It cannot hold a draw back: GPUI's test mode draws a dirty window when an event ends, so
