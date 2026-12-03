@@ -3803,6 +3803,9 @@ Each kind has a least span, below which a resize stops, and a default span for a
     whose window does not hold that step shows no change. Ctrl+S saves the note.
 - With no such heading, the tile says `No “NPCs” heading in this session’s note` (or the note's name), with
   `Add the heading`, which appends it to the note as a text step. An old session's words are never shown.
+- While the shown grid has a section tile on this session's note, Ctrl+J gives the keyboard to the first of
+  them in reading order, with the caret where it was (at the window's end the first time), and the Notes
+  panel does not open on that grid. On a grid without one, Notes is the side panel, as on every page.
 - A roll table in the section keeps the Reader's roll control and its result line in this tile. Each tile is
   its own reader, so two tiles on one table keep two results. A roll writes nothing to the note.
 
@@ -3838,7 +3841,10 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - One item for each player with the party bar's parts and its order of what gives way ([Party
   bar](#party-bar)): a 24 px portrait, the first name, the HP readout over its bar, temporary HP, the HP
   state's icon and word, then `AC`, `Per`, `Ins`, `DC`.
-- In a tile at least as wide as it is tall, the items are rows of one `Scan` height, each on one line. In a
+- In a tile at least as wide as it is tall, the items are rows of one `Scan` height, each on one line, and
+  the rows are a table: each part starts at one x in every row (the name, the HP readout, a slot for
+  temporary HP and the HP state, then `AC`, `Per`, `Ins`, `DC`), so the DM reads a stat down its column. A
+  column is as wide as its widest value in the party; a row without a part leaves its place empty. In a
   tile taller than it is wide, an item wraps: portrait and name on its first line, HP on its second, and the
   stats on a third, with `M` between items.
 - Up and Down move between players. Enter or a press opens the sheet on Party. Items that do not fit scroll.
