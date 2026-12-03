@@ -23,7 +23,7 @@ use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::{
     BlockKind, Follow, NoteByte, NoteModel, PartRule, Seat, SeatByte, Selection, Stamped, Toward,
-    floor_boundary, slice,
+    Window as NoteWindow, floor_boundary, slice,
 };
 use std::ops::Range;
 
@@ -233,7 +233,7 @@ struct Grip {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shown {
     seat: Option<Seat>,
-    window: NoteByte,
+    window: NoteWindow,
     frame: FrameStamp,
 }
 
@@ -457,7 +457,8 @@ struct Run {
 struct Painted {
     seat: Option<Seat>,
     selection: Option<Selection>,
-    window: NoteByte,
+    /// The window (`NoteModel::window`).
+    window: NoteWindow,
 }
 
 impl Painted {
@@ -512,9 +513,11 @@ pub(super) struct Frame {
     pub hole: Option<Range<usize>>,
     /// The selected bytes the Reader shows on its rows (`NoteModel::drawn_selection`).
     pub selection: Vec<Range<usize>>,
-    /// The whole note's words, and the window's start: the Reader draws from there on.
+    /// The whole note's words, and the window's start and end: the Reader draws the blocks
+    /// that start in the window.
     pub words: SharedString,
     pub start: usize,
+    pub end: usize,
     pub rules: std::rc::Rc<Vec<usize>>,
     pub press: Entity<LinkPress>,
     pub scroll: ScrollHandle,
@@ -797,7 +800,8 @@ impl NoteState {
                 range
             }
         });
-        let start = model.window().get();
+        let note_window = model.window();
+        let (start, end) = (note_window.start().get(), note_window.end().get());
         let selection = model.drawn_selection();
         Frame {
             input: self.note.input().clone(),
@@ -807,6 +811,7 @@ impl NoteState {
             selection,
             words: self.note.words(),
             start,
+            end,
             rules: self.note.rules(),
             press: self.press.clone(),
             scroll: self.scroll.clone(),
@@ -2120,17 +2125,21 @@ fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
     let column = source[start..head].chars().count();
     // The window's first line is the first line there is (the window starts at a line start).
     let line = match toward {
-        Toward::Start => (start > model.window().get()).then(|| {
+        Toward::Start => (start > model.window().start().get()).then(|| {
             let end = start - 1;
             source[..end].rfind('\n').map_or(0, |newline| newline + 1)..end
         }),
-        Toward::End => source[head..].find('\n').map(|newline| {
-            let begin = head + newline + 1;
-            begin
-                ..source[begin..]
-                    .find('\n')
-                    .map_or(source.len(), |next| begin + next)
-        }),
+        // The window's last line is the last line there is (the window ends at a line end).
+        Toward::End => source[head..]
+            .find('\n')
+            .map(|newline| head + newline + 1)
+            .filter(|begin| *begin <= model.window().end().get())
+            .map(|begin| {
+                begin
+                    ..source[begin..]
+                        .find('\n')
+                        .map_or(source.len(), |next| begin + next)
+            }),
     };
     let target = match line {
         Some(line) => {
@@ -2196,7 +2205,7 @@ fn press_grip(
         (0 | 1, true) => {
             let anchor = model
                 .selection()
-                .map_or(model.window(), |selection| selection.anchor);
+                .map_or(model.window().start(), |selection| selection.anchor);
             let (anchor, head) = (anchor.get(), at.get());
             let selection = model.select(anchor.min(head)..anchor.max(head), head < anchor);
             (
@@ -2285,7 +2294,7 @@ fn byte_at(
     .max()?;
     let y = position.y;
     if y < top {
-        return Some(model.byte(model.window().get()));
+        return Some(model.byte(model.window().start().get()));
     }
     if y >= bottom {
         return Some(model.byte(model.source().len()));
@@ -2772,10 +2781,10 @@ impl NoteHandle {
         Self(cx.new(|cx| NoteState::new(placeholder, None, window, cx)))
     }
 
-    /// The state of an editor that shows the note's part (the Notes panel): from where `rule`
-    /// finds it in the words, read again each time they change; higher while the caret is
-    /// higher (`NoteModel::window`). Every byte the editor takes and gives is still a byte of
-    /// the whole note.
+    /// The state of an editor that shows the note's part (the Notes panel, a section tile):
+    /// where `rule` finds it in the words, read again each time they change; wider while the
+    /// caret is outside it (`NoteModel::window`, `NoteModel::window_end`). Every byte the editor
+    /// takes and gives is still a byte of the whole note.
     pub fn part(
         placeholder: impl Into<SharedString>,
         rule: PartRule,
@@ -2792,9 +2801,11 @@ impl NoteHandle {
         self.0.read(cx).read()
     }
 
-    /// Where the editor's window on the note starts, a byte of the whole note.
-    pub fn window(&self, cx: &App) -> usize {
-        self.0.read(cx).note.read().window().get()
+    /// The editor's window on the note, bytes of the whole note: from where it starts to its
+    /// last byte (`NoteModel::window`).
+    pub fn window(&self, cx: &App) -> Range<usize> {
+        let window = self.0.read(cx).note.read().window();
+        window.start().get()..window.end().get()
     }
 
     /// The caret, as a byte of the words shown (0 at rest).
@@ -2839,8 +2850,8 @@ impl NoteHandle {
     pub fn bounds_at(&self, at: usize, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         let state = self.0.read(cx);
         let model = state.note.read();
-        // A byte above the window is drawn nowhere.
-        if at < model.window().get() {
+        // A byte above the window or below it is drawn nowhere.
+        if !model.window().holds(at) {
             return None;
         }
         let at = model.seat()?.seat(model.byte(at))?;
@@ -2854,6 +2865,11 @@ impl NoteHandle {
     /// Where the caret was last drawn, in window coordinates.
     pub fn caret_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.bounds_at(self.caret(cx), cx)
+    }
+
+    /// Whether the note is at rest: no caret was placed in it yet.
+    pub fn at_rest(&self, cx: &App) -> bool {
+        self.0.read(cx).note.read().selection().is_none()
     }
 
     /// Whether the note has the keyboard: its text area, or at rest its frame.

@@ -94,7 +94,11 @@ fn the_race_session(shell: &mut Shell) {
     shell.type_text("The Race");
     shell.click("Create session");
     shell.update(|root, _, cx| {
-        let words = root.app.sessions.gv_note_words(false).unwrap_or_default();
+        let words = root
+            .app
+            .sessions
+            .gv_note_words(&crate::gui::pages::sessions::NoteView::Page)
+            .unwrap_or_default();
         let words = words.replace(
             "## Plan for tonight\n",
             "## Plan for tonight\n\n- [[Shrine of Cinders]]\n",
