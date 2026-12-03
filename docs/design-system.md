@@ -3668,7 +3668,8 @@ separate tiles.
 
 ### Grids
 
-- A grid has 12 columns that share the page's room, with `L` between tiles and `L` at the page's edges. Its
+- A grid has 12 columns that share the page's room, with `L` between tiles, from the page's text edge to its
+  scroll bar's lane. Its
   rows are one height, the **row height**: 72 px by default, 48 to 120 px in steps of 4, set in Arrange mode
   with a `stepper` named `Row height`. A tile's place is whole cells: a column, a row, a span of columns and
   a span of rows (`screen::Place`). No two tiles of a grid share a cell.
@@ -3682,7 +3683,8 @@ separate tiles.
   DM screen's settings (`screen::settings`), so the place they are kept can change without a change to a
   caller.
 - **Several grids.** The DM screen holds one or more named grids and shows one. The band at the page's
-  bottom edge (one `Read` row, drawn before the page's pane so it never scrolls) has, from the left: the
+  bottom edge (one `Read` row under a hairline, drawn outside the grid's scroll so it never scrolls) has,
+  from the left: the
   shown grid's name in muted `Small`; at the centre one dot for each grid, each a 24 px target, the shown
   grid's dot in the text colour and the others in `faint`; at the right the quiet action `Arrange`. With one
   grid there is no dot. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
@@ -3719,9 +3721,11 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
     The last grid cannot be removed (`A DM screen has at least one grid.`).
 - **Undo.** Each arrange act (a move, a resize, an add, a remove, a change of settings, a grid added, renamed
   or removed) leaves one result line in the page's footer with `Undo`, such as `Removed “NPCs”.` Its owner is
-  the DM screen of the campaign. It lasts until the next arrange act, a change of `DM screen.json` from
-  outside, or the end of the session. Undo puts back the file's exact bytes from before the act, and refuses
-  with `DM screen.json changed since. Nothing was put back.` when the file holds other bytes.
+  the DM screen of the campaign. It lasts until Splat's next write of `DM screen.json`, whatever makes that
+  write (an arrange act, a change of pins, another tile's Undo), a change of the file from outside, or the
+  end of the session; the one write path ends it, not each caller. So a later change is never lost to the
+  Undo of an older act. Undo puts back the file's exact bytes from before the act, and refuses with
+  `DM screen.json changed since. Nothing was put back.` when the file holds other bytes.
 - Arranging needs the mouse only for a drag; every act also has the keys above or a control that Tab reaches.
 
 ### The file
@@ -3760,7 +3764,8 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   package gives, a quick action that is no longer in play: that tile says what is missing by name, at the
   empty state's place, and every other tile works.
 - **Keys.** F6 and Shift+F6 move the keyboard to the next and the previous tile in reading order, and wrap.
-  Alt+1 to Alt+9 go to tile N. In a tile, Tab reaches each control. The keys below act while their tile has
+  Alt+1 to Alt+9 go to tile N. The page's keys work wherever the keyboard is while the page is shown (a rail
+  item just pressed, Lookup beside it). In a tile, Tab reaches each control. The keys below act while their tile has
   the keyboard; no key hint is drawn.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
@@ -3855,7 +3860,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - While a fight is open: the round, the current turn's name in `Name`, `Next:` and the next name in muted
   `Small`, then one line for each side with its count and its HP states (`Party 4 · 1 bloodied`). It reads the
   run, and changes nothing.
-- Enter or a press on `Open the fight` shows the Run page. With no fight open: `No fight open`.
+- Enter or a press on `Open the fight` (an icon button at the title line's end, so the body fits the kind's
+  default span) shows the Run page. With no fight open: `No fight open`.
 
 ### Quick-action tile and Due tile
 

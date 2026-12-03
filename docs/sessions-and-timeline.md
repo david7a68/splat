@@ -2,6 +2,18 @@
 
 Use **Session** to write tonight's notes and plan fights. Use **Timeline** to track the order and duration of events.
 
+## Play at the table
+
+- Open **DM screen** while a session is played: a fight is open, a recording is
+  live, or the session's note is dated today or later. It shows the party and
+  the open fight as tiles; its grids and tiles are `DM screen.json` in the
+  campaign folder ([Obsidian file layouts](obsidian-file-layouts.md#dm-screen)).
+- Select a player, or press Enter on the party tile, to open the sheet on
+  **Party**. Press Enter on the fight's tile, or select its run icon, to open the
+  run.
+- With more than one grid, select a dot under the grid to show it. Point at a
+  dot, or focus it with Tab, to see the grid's outline.
+
 ## Plan a session
 
 - Open **Session**. The plan shows completed events and fights still to come.
