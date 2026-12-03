@@ -2805,7 +2805,7 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     let first = {
         let note = note.clone();
         shell.update(move |_, window, cx| {
-            let first = note.window(cx);
+            let first = note.window(cx).start;
             note.set_caret(first, window, cx);
             first
         })
@@ -9636,8 +9636,13 @@ pub(crate) fn a_press_in_the_hosts_padding_keeps_the_caret(
         .filter(|name| !own.contains(name))
     {
         let h = note.clone();
-        let (kept, offset, first) = shell
-            .update(move |_, _, cx| (h.read(cx).selection, h.scroll(cx).offset(), h.window(cx)));
+        let (kept, offset, first) = shell.update(move |_, _, cx| {
+            (
+                h.read(cx).selection,
+                h.scroll(cx).offset(),
+                h.window(cx).start,
+            )
+        });
         let h = note.clone();
         shell.update(move |_, window, cx| {
             h.set_caret(first, window, cx);

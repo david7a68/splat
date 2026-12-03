@@ -29,10 +29,6 @@ pub(super) fn draft(root: &SplatRoot) -> Option<&tiles::Draft> {
 
 /// The draft of the settings dialog open at this event, for its form's fields to change
 /// (`super::mode`): with Arrange ended there is none.
-#[expect(
-    dead_code,
-    reason = "the settings fields of the first kind that has settings call it"
-)]
 pub(super) fn draft_mut<'r>(
     root: &'r mut SplatRoot,
     window: &Window,

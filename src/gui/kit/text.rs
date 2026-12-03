@@ -18,6 +18,17 @@ pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     element.child(words)
 }
 
+/// The DM's own words in a role of the type ramp, as they wrote them: the role's size, weight
+/// and colour, and never its capitals (a section tile's title, `NPCs`, in `Label`). Use it only
+/// for words the DM wrote.
+pub fn as_written(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
+    let words = words.into();
+    let element = div().ty(ty).text_color(color);
+    #[cfg(test)]
+    let element = super::shown_text(element, &words);
+    element.child(words)
+}
+
 /// A hair space (U+200A): 0.059 em in IBM Plex Sans, 0.65 px at `Label`'s 11 px.
 const HAIR_SPACE: char = '\u{200A}';
 
