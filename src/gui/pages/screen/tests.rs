@@ -1263,6 +1263,8 @@ fn entry_tile_search() {
         "the results"
     );
     shell.capture("screen-entries-search__02-results__1920x1080");
+    let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
+    let held = fs::read(&path).unwrap();
     shell.press("down");
     shell.press("up");
     shell.press("enter");
@@ -1275,4 +1277,128 @@ fn entry_tile_search() {
         Some("Goblin Boss"),
         "an entry pinned already is shown"
     );
+    assert_eq!(fs::read(&path).unwrap(), held, "and nothing is written");
+    // A new pin is written at once as the last tab and shown, with its Undo in the tile's
+    // footer; that Undo puts back the exact bytes from before it, so the pin was one write.
+    shell.press("alt-n");
+    shell.type_text("wolf");
+    shell.press("enter");
+    assert_eq!(pins_in_file(&path), ["Goblin Boss", "Setting", "Wolf"]);
+    assert_eq!(tab_shown(&mut shell).as_deref(), Some("Wolf"));
+    assert!(painted(&mut shell).contains("Pinned “Wolf”."));
+    shell.capture("screen-entries-search__03-pinned__1920x1080");
+    let undo = undo_named(&mut shell, "Undo pin");
+    shell.click(&undo);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        held,
+        "the pin's Undo: the bytes before it"
+    );
+    // Ctrl+W closes the shown tab, written at once, and shows the one before it; its Undo puts
+    // back the exact bytes.
+    shell.press("alt-1");
+    shell.press("alt-n");
+    shell.type_text("wolf");
+    shell.press("enter");
+    let pinned = fs::read(&path).unwrap();
+    shell.press("alt-1");
+    shell.press("ctrl-w");
+    assert_eq!(pins_in_file(&path), ["Goblin Boss", "Setting"]);
+    assert_eq!(tab_shown(&mut shell).as_deref(), Some("Setting"));
+    assert!(painted(&mut shell).contains("Closed “Wolf”."));
+    shell.capture("screen-entries-search__04-closed__1920x1080");
+    let undo = undo_named(&mut shell, "Undo close");
+    shell.click(&undo);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        pinned,
+        "the close's Undo: the bytes before it"
+    );
+    // A close, then an unrelated write by Splat: the close's Undo ends there (an Undo over the
+    // file ends at its next write), and both changes stay.
+    shell.press("alt-1");
+    shell.press("ctrl-w");
+    assert!(painted(&mut shell).contains("Closed “"));
+    shell.update(|root, _, cx| {
+        root.app
+            .screen
+            .arrange(crate::screen::Arrange::RenameGrid {
+                grid: crate::screen::GridId("table".into()),
+                name: "Night".into(),
+            })
+            .unwrap();
+        cx.notify();
+    });
+    shell.settle();
+    let words = painted(&mut shell);
+    assert!(
+        !words.contains("Closed “")
+            && !undo_names(&mut shell)
+                .iter()
+                .any(|n| n.starts_with("Undo close")),
+        "the close's Undo is gone: {words}"
+    );
+    assert_eq!(pins_in_file(&path).len(), 2, "the close stays");
+    assert!(
+        String::from_utf8(fs::read(&path).unwrap())
+            .unwrap()
+            .contains("Night"),
+        "and the unrelated write"
+    );
+    // A change from outside while the search is open: the search keeps its words, and the pin
+    // lands on what the file holds now.
+    shell.press("alt-1");
+    shell.press("alt-n");
+    shell.type_text("goblin b");
+    let outside = [pin_of(&mut shell, "Setting"), pin_of(&mut shell, "Verori")];
+    write_screen(&mut shell, &entries_screen(&outside, 4, 6));
+    shell.wait_for_index();
+    assert!(
+        shell.bounds("Search entries to pin").is_some(),
+        "the search stays open"
+    );
+    shell.press("enter");
+    assert_eq!(
+        pins_in_file(&path),
+        ["Setting", "Verori", "Goblin Boss"],
+        "the outside change is kept"
+    );
+}
+
+/// The names of the entry tile `pins`' pins in `DM screen.json`, as the file holds them.
+fn pins_in_file(path: &std::path::Path) -> Vec<String> {
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    file["grids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|grid| grid["tiles"].as_array().unwrap().iter())
+        .find(|tile| tile["id"] == "pins")
+        .and_then(|tile| tile["pins"].as_array())
+        .map(|pins| {
+            pins.iter()
+                .map(|pin| pin["name"].as_str().unwrap().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The names of the Undo actions laid out now.
+fn undo_names(shell: &mut Shell) -> Vec<String> {
+    shell.settle();
+    crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("Undo"))
+        .collect()
+}
+
+/// The one Undo action laid out now whose name starts with `start`.
+fn undo_named(shell: &mut Shell, start: &str) -> String {
+    let names = undo_names(shell);
+    let found: Vec<&String> = names
+        .iter()
+        .filter(|name| name.starts_with(start))
+        .collect();
+    assert_eq!(found.len(), 1, "one {start}: {names:?}");
+    found[0].clone()
 }

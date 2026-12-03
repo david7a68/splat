@@ -482,12 +482,12 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
             }
             cx.notify();
         }))
-        .on_enter(act(cx, move |root, _, cx| {
-            pin_chosen(root, &enter, cx);
+        .on_enter(act(cx, move |root, window, cx| {
+            pin_chosen(root, &enter, window, cx);
             cx.notify();
         }))
-        .on_escape(act(cx, move |root, _, cx| {
-            state(root, &escape, cx).search = None;
+        .on_escape(act(cx, move |root, window, cx| {
+            close_search(root, &escape, window, cx);
             cx.notify();
         }));
     div()
@@ -565,11 +565,11 @@ fn results(
             )
             .height(Density::Scan.row())
             .selected(row == chosen)
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(cx.listener(move |root, _, window, cx| {
                 if let Some(search) = &mut state(root, &tile, cx).search {
                     search.chosen = row;
                 }
-                pin_chosen(root, &tile, cx);
+                pin_chosen(root, &tile, window, cx);
                 cx.notify();
             }))
             .child(
@@ -591,7 +591,7 @@ fn results(
 
 /// Enter in the search, or a press on a result: pin the chosen result as the last tab and show
 /// it, or show it when it is pinned already. The field closes.
-fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) {
+fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mut gpui::App) {
     let Some(index) = root.app.lookup.index() else {
         return;
     };
@@ -600,9 +600,18 @@ fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, cx: &mut gpui::App) {
         search.rows(&index).get(chosen).copied()
     });
     if let Some(at) = chosen {
-        state(root, tile, cx).search = None;
+        close_search(root, tile, window, cx);
         pin(root, tile, &index, at, cx);
     }
+}
+
+/// The search closes (Enter, a result, Escape) and the tile takes the keyboard back, so its
+/// keys (Alt+N, Ctrl+Tab, Ctrl+W) work on.
+fn close_search(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mut gpui::App) {
+    let state = root.pages.screen.tile(tile, cx);
+    state.kind.entries.search = None;
+    let focus = state.focus.clone();
+    window.focus(&focus, cx);
 }
 
 /// Pin the entry at `at` in `index` as the last tab of `tile` and show it; an entry pinned
