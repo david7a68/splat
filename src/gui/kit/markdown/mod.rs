@@ -1531,8 +1531,9 @@ impl Draw {
                             block.relative().child(section_rule())
                         });
                     Some(if hidden {
-                        // Link boxes depend on width even when the hole hides their words.
-                        // Prepaint at the same width, with no height, paint or press targets.
+                        // Link boxes depend on width even when the hole hides their words:
+                        // measured at the same width, with no height, paint or press targets, so
+                        // a paragraph the hole leaves is not measured again.
                         div()
                             .relative()
                             .w_full()
@@ -1709,10 +1710,10 @@ impl Draw {
             .into_any_element()
     }
 
-    /// A paragraph's styled words (`words`), and a target
-    /// over each link: at least `MIN_TARGET` high, pressed by the mouse, or reached with Tab
-    /// (with the focus ring) and pressed with Enter or Space. The targets are placed where the
-    /// last frame laid the links out, so they come one frame after the words.
+    /// A paragraph's styled words (`words`), and a target over each link: at least `MIN_TARGET`
+    /// high, pressed by the mouse, or reached with Tab (with the focus ring) and pressed with
+    /// Enter or Space. The words place the targets where they lay the links out, in the same
+    /// frame (`words::Words`).
     fn words(
         &self,
         at: usize,
@@ -1780,40 +1781,44 @@ impl Draw {
         let boxes = self
             .kept
             .update(cx, |kept, _| kept.links.entry(at).or_default().clone());
-        let laid = boxes.borrow().boxes.clone();
-        let words_part = words_part.links(targets.ranges.clone(), boxes);
-        let mut block = block.child(words_part);
         if hidden {
-            return block.into_any_element();
+            // Measured, with no target.
+            let words_part = words_part.links(targets.ranges.clone(), boxes, None);
+            return block.child(words_part).into_any_element();
         }
-        for (n, index) in targets.places.iter().enumerate() {
-            if let (Some(lines), Some(words)) = (laid.get(n), targets.words.get(n)) {
+        let links = targets
+            .places
+            .iter()
+            .zip(&targets.words)
+            .map(|(index, words)| {
                 let (_, target) = &paragraph.links[*index];
-                block = block.children(self.link_target(
-                    (at, *index),
-                    target,
-                    words,
-                    lines,
-                    window,
-                    cx,
-                ));
-            }
-        }
+                self.link_target((at, *index), target, words, window, cx)
+            })
+            .collect::<Vec<_>>();
+        // The words place each link's target from their own layout, in this frame.
+        let place: words::PlaceLinks = Box::new(move |boxes| {
+            links
+                .into_iter()
+                .zip(boxes.iter())
+                .flat_map(|(link, lines)| link(lines))
+                .collect()
+        });
+        let words_part = words_part.links(targets.ranges.clone(), boxes, Some(place));
         // The harness finds a linked paragraph by its words.
-        super::target(block, text).into_any_element()
+        super::target(block.child(words_part), text).into_any_element()
     }
 
-    /// The target of the link `index` of paragraph `at`: one box over each line its words take.
-    /// The first box takes the keyboard; the ring shows on every box while it has it.
+    /// The target of the link `index` of paragraph `at`, built from the boxes its words take in
+    /// this frame (`words::Words`): one box over each line. The first box takes the keyboard; the
+    /// ring shows on every box while it has it.
     fn link_target(
         &self,
         (at, index): (usize, usize),
         target: &LinkTarget,
         words: &SharedString,
-        lines: &[Bounds<Pixels>],
         window: &mut Window,
         cx: &mut App,
-    ) -> Vec<AnyElement> {
+    ) -> words::PlaceLink {
         let c = colors();
         let focus = self.focus_of(format!("link-focus-{at}-{index}"), at, window, cx);
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
@@ -1870,73 +1875,84 @@ impl Draw {
                 );
             })
         };
-        lines
-            .iter()
-            .enumerate()
-            .map(|(line, bounds)| {
-                let height = bounds.size.height.max(MIN_TARGET);
-                let press = press.clone();
-                // The ring sits `XS / 2` outside the words, so it never covers a letter.
-                // The target is the words' own box (at least `MIN_TARGET` high): two links side
-                // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
-                // the words, and takes no press.
-                let element = div()
-                    .id(self.child_id(format!("link-{at}-{index}-{line}")))
-                    .absolute()
-                    .left(bounds.left())
-                    .top(bounds.top() - (height - bounds.size.height) / 2.0)
-                    .w(bounds.size.width)
-                    .h(height)
-                    .cursor_pointer()
-                    .when(ring, |element| {
-                        element.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(-XS / 2.0)
-                                .right(-XS / 2.0)
-                                .rounded(RADIUS_CONTROL)
-                                .border(FOCUS_WIDTH)
-                                .border_color(c.focus),
-                        )
-                    })
-                    .map(|element| source::control(element, self.presses.as_ref()));
-                let mut element = acts_at_release(
-                    element,
-                    &self.kept,
-                    Control::Link(at, index),
-                    move |window, cx| press(window, cx),
-                );
-                if let Some(tip) = &tip {
-                    element = element.tooltip(super::tooltip::tip(tip.clone()));
-                }
-                if line == 0 {
-                    if let Some(column) = &reveal {
-                        element = element
-                            .child(super::reveal::reveal(column, super::reveal::Align::Least));
+        // A Tab stop only where the Markdown knows its scroll column, which brings the link into
+        // view as it takes the keyboard (`Markdown::jump_in`): a focus the DM cannot see is worse
+        // than none.
+        let stop = self.column.is_some();
+        #[cfg(test)]
+        if stop {
+            self.report_stop_row(at);
+        }
+        let (id, presses, prepared) = (self.id.clone(), self.presses.clone(), self.kept.clone());
+        let words = words.clone();
+        Box::new(move |lines: &[Bounds<Pixels>]| {
+            let id = Arc::new(id);
+            lines
+                .iter()
+                .enumerate()
+                .map(|(line, bounds)| {
+                    let height = bounds.size.height.max(MIN_TARGET);
+                    let press = press.clone();
+                    // The ring sits `XS / 2` outside the words, so it never covers a letter.
+                    // The target is the words' own box (at least `MIN_TARGET` high): two links side
+                    // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
+                    // the words, and takes no press.
+                    let element = div()
+                        .id(ElementId::NamedChild(
+                            id.clone(),
+                            format!("link-{at}-{index}-{line}").into(),
+                        ))
+                        .absolute()
+                        .left(bounds.left())
+                        .top(bounds.top() - (height - bounds.size.height) / 2.0)
+                        .w(bounds.size.width)
+                        .h(height)
+                        .cursor_pointer()
+                        .when(ring, |element| {
+                            element.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(-XS / 2.0)
+                                    .right(-XS / 2.0)
+                                    .rounded(RADIUS_CONTROL)
+                                    .border(FOCUS_WIDTH)
+                                    .border_color(c.focus),
+                            )
+                        })
+                        .map(|element| source::control(element, presses.as_ref()));
+                    let mut element = acts_at_release(
+                        element,
+                        &prepared,
+                        Control::Link(at, index),
+                        move |window, cx| press(window, cx),
+                    );
+                    if let Some(tip) = &tip {
+                        element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
-                    // A Tab stop only where the Markdown knows its scroll column, which brings the
-                    // link into view as it takes the keyboard (`Markdown::jump_in`): a focus the
-                    // DM cannot see is worse than none.
-                    if self.column.is_some() {
-                        #[cfg(test)]
-                        self.report_stop_row(at);
-                        element = element.track_focus(&focus);
-                    }
-                    element = element.role(gpui::Role::Link).aria_label(name.clone());
-                    let element = super::target(element, words.clone());
-                    // The harness sees which link shows the ring (`Focus: <words>`).
-                    if ring {
-                        super::target(element, format!("{FOCUSED}{words}")).into_any_element()
+                    if line == 0 {
+                        if let Some(column) = &reveal {
+                            element = element
+                                .child(super::reveal::reveal(column, super::reveal::Align::Least));
+                        }
+                        if stop {
+                            element = element.track_focus(&focus);
+                        }
+                        element = element.role(gpui::Role::Link).aria_label(name.clone());
+                        let element = super::target(element, words.clone());
+                        // The harness sees which link shows the ring (`Focus: <words>`).
+                        if ring {
+                            super::target(element, format!("{FOCUSED}{words}")).into_any_element()
+                        } else {
+                            element.into_any_element()
+                        }
                     } else {
                         element.into_any_element()
                     }
-                } else {
-                    element.into_any_element()
-                }
-            })
-            .collect()
+                })
+                .collect()
+        })
     }
 
     /// Images in the flow of a note, as wide as the text and at most 520 px tall. A press, or
