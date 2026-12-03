@@ -35,8 +35,16 @@ pub use view::{ShownGrid, TileKey, View};
     )
 )]
 pub use write::Told;
-pub use write::{Arrange, NotWritten, Why};
+pub use write::{Arrange, DraftRefused, SettingsDraft};
 pub use write::{Footer, FooterAct};
+#[cfg_attr(
+    not(test),
+    expect(
+        unused_imports,
+        reason = "the own change of a tile kind answers with them"
+    )
+)]
+pub use write::{NotWritten, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;

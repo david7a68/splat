@@ -13,7 +13,7 @@
 //! and the run's players, the connection, the minute and the room (`Inputs`, compared as a
 //! value: the run's players are the creatures of one fight). A frame with no change measures
 //! nothing, and only the rows in view are built.
-use super::super::tile::{self, Body, Room, RowAt, View};
+use super::super::tile::{self, Body, Room, RowContent, View};
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::pages::party::bar;
 use crate::gui::theme::{Density, S, Type, XS};
@@ -139,11 +139,17 @@ pub(super) fn view(
     let wide = room.width >= room.height;
     let count = projection.glances.len();
     let name = room.key.tile().0.clone();
+    let height = if wide {
+        Density::Scan.row()
+    } else {
+        Density::Scan.row() * 3.0
+    };
     let body = tile::rows(
         root,
         &room.key,
         count,
-        move |root, row, window, cx| item(root, &projection, &name, wide, row, window, cx),
+        height,
+        move |_, at, window, _| item(&projection, &name, wide, at, window),
         cx,
     );
     View {
@@ -230,62 +236,45 @@ thread_local! {
     pub(crate) static PARTY_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// One player's row: the contract's row, with the bar's parts in the table's columns (or
-/// wrapped). A press, or Enter while it has the keyboard, opens the sheet.
+/// One player's row as the party tile gives it to the contract (`tile::rows`): the bar's parts
+/// in the table's columns (or wrapped), its name and hover, and its act: the sheet on Party.
 fn item(
-    _root: &mut SplatRoot,
     projection: &Projection,
     tile: &str,
     wide: bool,
-    row: RowAt,
+    at: usize,
     window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let Some(glance) = projection.glances.get(row.at) else {
-        return div().into_any_element();
+) -> RowContent {
+    let Some(glance) = projection.glances.get(at) else {
+        return RowContent {
+            name: String::new(),
+            hover: None,
+            content: div().into_any_element(),
+            act: std::rc::Rc::new(|_, _| {}),
+        };
     };
     let parts = bar::parts(glance, projection.step, &projection.source.word, window);
-    let (label, hover) = (parts.label.clone(), parts.hover.clone());
+    let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let content = if wide {
         table_row(
             parts,
             &projection.columns,
             projection.step,
-            &format!("{tile} row {}", row.at),
+            &format!("{tile} row {at}"),
         )
     } else {
         wrapped(parts)
     };
     let member = glance.id.clone();
-    let height = if wide {
-        Density::Scan.row()
-    } else {
-        Density::Scan.row() * 3.0
-    };
-    kit::Row::new(
-        ElementId::Name(format!("screen-party-{tile}-{}", row.at).into()),
-        label,
-    )
-    .focus_handle(&row.focus)
-    .inert(row.inert)
-    .selected(row.chosen)
-    .height(height)
-    .on_click(cx.listener(move |root, _, _, cx| {
-        root.app.party.choose(member.clone());
-        root.show_page(crate::Page::Party, cx);
-    }))
-    .child(
-        div()
-            .id(ElementId::Name(
-                format!("screen-party-hover-{tile}-{}", row.at).into(),
-            ))
-            .size_full()
-            .flex()
-            .items_center()
-            .child(content)
-            .tooltip(kit::tooltip::tip(hover.into())),
-    )
-    .into_any_element()
+    RowContent {
+        name,
+        hover: Some(hover),
+        content,
+        act: std::rc::Rc::new(move |root, cx| {
+            root.app.party.choose(member.clone());
+            root.show_page(crate::Page::Party, cx);
+        }),
+    }
 }
 
 /// The parts in the table's columns: each starts at one x in every row, and a part a row does

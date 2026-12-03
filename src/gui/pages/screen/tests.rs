@@ -320,7 +320,7 @@ fn two_grids_show_dots_and_a_preview() {
             );
             let party = tile(&mut shell, "Party");
             let row = shell
-                .bounds("id:screen-party-party-2")
+                .bounds("id:screen-row-press-notes-party-2")
                 .expect("the third player's row is drawn");
             assert!(
                 row.top() >= party.top() && row.bottom() <= party.bottom(),
@@ -805,6 +805,25 @@ fn arrange_mode_by_the_keys() {
         "the page says the change was not saved"
     );
     shell.capture("screen-arrange-keys__01-conflict__1920x1080");
+    // The file turns unreadable just before an act: the page shows the file's fault, and the
+    // answer to the act is still in the page's result area.
+    shell.update(|root, _, cx| {
+        fs::write(&path, "{ broken").unwrap();
+        let _ = root.app.screen.arrange(crate::screen::Arrange::AddGrid {
+            id: crate::screen::GridId("later".into()),
+        });
+        cx.notify();
+    });
+    let words = painted(&mut shell);
+    assert!(
+        words.contains("Splat cannot read DM screen.json.")
+            && words
+                .contains("DM screen.json changed outside Splat. Your last change was not saved."),
+        "the answer shows beside the file's fault: {words}"
+    );
+    shell.capture("screen-arrange-keys__02-unreadable-answer__1920x1080");
+    fs::write(&path, &outside).unwrap();
+    shell.focus_window_again();
     shell.press("escape");
     assert!(!arranging(&mut shell), "Escape ends Arrange mode");
     shell.click("Arrange");

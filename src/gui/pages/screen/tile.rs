@@ -236,24 +236,28 @@ fn body(body: Body) -> AnyElement {
 /// A tile's rows, made only by [`rows`].
 pub(super) struct Rows(AnyElement);
 
-/// One row as a kind draws it: its index, the keyboard focus it must track (`kit::Row::
-/// focus_handle`), and whether it is the chosen row (it has the keyboard).
-pub(super) struct RowAt {
-    pub at: usize,
-    pub focus: FocusHandle,
-    pub chosen: bool,
-    /// The row takes no press and no keyboard now (Arrange mode): `kit::Row::inert`.
-    pub inert: bool,
+/// One row as a kind gives it: its accessible name, its hover, its content and its act. The
+/// contract makes the row around it (`rows`): its focus, its chosen look, its press and Enter.
+pub(super) struct RowContent {
+    pub name: String,
+    pub hover: Option<String>,
+    pub content: AnyElement,
+    pub act: RowAct,
 }
 
-/// The tile's `count` rows of one `height`, each made by `row` only while it is in view. The
-/// chosen row is the row with the keyboard ([`step_rows`]); each row is a Tab stop whose press
-/// and Enter are its own.
+/// What a row's press and Enter do.
+pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Context<SplatRoot>)>;
+
+/// The tile's `count` rows of one `height`, each made from what `row` gives only while it is in
+/// view. The chosen row is the row with the keyboard ([`step_rows`]); each row is a Tab stop
+/// whose press and Enter run its act. In Arrange mode the rows take no press and no keyboard.
+/// The rows' focus handles stay in the tile's state from frame to frame.
 pub(super) fn rows(
     root: &mut SplatRoot,
     key: &TileKey,
     count: usize,
-    row: impl Fn(&mut SplatRoot, RowAt, &mut Window, &mut Context<SplatRoot>) -> AnyElement + 'static,
+    height: Pixels,
+    row: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) -> RowContent + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> Body {
     let state = root.pages.screen.tile(key, cx);
@@ -261,31 +265,43 @@ pub(super) fn rows(
         state.row_focus.push(cx.focus_handle().tab_stop(true));
     }
     state.row_focus.truncate(count);
-    let focus = state.row_focus.clone();
     let scroll = state.rows.clone();
-    let inert = !root.app.screen_mode.tiles_act();
-    let id = ElementId::Name(format!("screen-rows-{}-{}", key.grid().0, key.tile().0).into());
+    let name = format!("{}-{}", key.grid().0, key.tile().0);
+    let key = key.clone();
     Body::Rows(Rows(
         kit::uniform_column(
-            id,
+            ElementId::Name(format!("screen-rows-{name}").into()),
             &scroll,
             count,
             cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
+                let inert = !root.app.screen_mode.tiles_act();
                 range
                     .filter_map(|at| {
-                        let focus = focus.get(at)?.clone();
-                        let chosen = focus.is_focused(window);
-                        Some(row(
-                            root,
-                            RowAt {
-                                at,
-                                focus,
-                                chosen,
-                                inert,
-                            },
-                            window,
-                            cx,
-                        ))
+                        let focus = root.pages.screen.tile_if(&key)?.row_focus.get(at)?.clone();
+                        let given = row(root, at, window, cx);
+                        let act = given.act.clone();
+                        let content = div()
+                            .id(ElementId::Name(format!("screen-row-{name}-{at}").into()))
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .child(given.content)
+                            .when_some(given.hover, |content, hover| {
+                                content.tooltip(kit::tooltip::tip(hover.into()))
+                            });
+                        Some(
+                            kit::Row::new(
+                                ElementId::Name(format!("screen-row-press-{name}-{at}").into()),
+                                given.name,
+                            )
+                            .focus_handle(&focus)
+                            .inert(inert)
+                            .selected(!inert && focus.is_focused(window))
+                            .height(height)
+                            .on_click(cx.listener(move |root, _, _, cx| act(root, cx)))
+                            .child(content)
+                            .into_any_element(),
+                        )
                     })
                     .collect::<Vec<_>>()
             }),
@@ -326,5 +342,4 @@ pub(super) fn step_rows(
     true
 }
 
-use gpui::FocusHandle;
 use kit::WithTooltip as _;

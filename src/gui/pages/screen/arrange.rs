@@ -204,11 +204,11 @@ pub(super) fn band(
                 let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
                     return;
                 };
-                let tile = Tile {
-                    id: TileId(crate::hermetic::new_uuid().to_string()),
-                    place: shown.grid.first_free(kind.spec().default),
+                let tile = Tile::new(
+                    TileId(crate::hermetic::new_uuid().to_string()),
+                    shown.grid.first_free(kind.spec().default),
                     kind,
-                };
+                );
                 act(
                     root,
                     Arrange::Tiles {
@@ -218,8 +218,13 @@ pub(super) fn band(
                     cx,
                 );
                 // Its settings open when its kind has any.
-                if let Some(crate::screen::View::Grid(shown)) = super::view(root) {
-                    settings::open(root, &shown.key(&tile), &tile);
+                if let Some(crate::screen::View::Grid(shown)) = super::view(root)
+                    && let Some((key, _)) = shown
+                        .tiles()
+                        .into_iter()
+                        .find(|(_, shown)| shown.id == tile.id)
+                {
+                    settings::open(root, &key, tile.kind.title());
                 }
             },
         )));
@@ -486,7 +491,7 @@ pub(super) fn tile_actions(
     let title = tile.kind.title();
     let mut actions = Vec::new();
     if super::tiles::Draft::of(&tile.kind).is_some() {
-        let (key, tile) = (key.clone(), tile.clone());
+        let (key, title) = (key.clone(), title.clone());
         actions.push(
             kit::IconButton::new(
                 ElementId::Name(format!("screen-settings-{name}").into()),
@@ -494,7 +499,7 @@ pub(super) fn tile_actions(
                 format!("Settings of “{title}”"),
             )
             .on_click(cx.listener(move |root, _, _, cx| {
-                settings::open(root, &key, &tile);
+                settings::open(root, &key, title.clone());
                 cx.notify();
             }))
             .into_any_element(),

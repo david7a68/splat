@@ -3723,13 +3723,18 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
     `Small` before the stepper, which moves by 4) and `Done`.
     The last grid cannot be removed (`A DM screen has at least one grid.`).
 - **Undo.** Each arrange act (a move, a resize, an add, a remove, a change of settings, a grid added, renamed
-  or removed) leaves one result line in the page's footer with `Undo`, such as `Removed “NPCs”.` Its owner is
-  the DM screen of the campaign. It lasts until Splat's next write of `DM screen.json`, whatever makes that
-  write (an arrange act, a change of pins, another tile's Undo), a change of the file from outside, or the
-  end of the session; the one write path ends it, not each caller. So a later change is never lost to the
-  Undo of an older act. Undo puts back the file's exact bytes from before the act (no file, when the act
-  made it), and refuses with `Nothing was put back. DM screen.json changed since.` (a typed refusal at its
-  limit: the act, then its cause) when the file holds other bytes.
+  or removed) leaves one result line with `Undo` in the footer of the place the DM acted in (the page's, or a
+  tile's for its own change), such as `Removed “NPCs”.` Its owner is the campaign's DM screen file. It lasts
+  until Splat's next write of `DM screen.json`, whatever makes that write (an arrange act, a change of pins,
+  another tile's Undo); a change of the file from outside; a switch to another campaign (the DM screen it
+  belongs to goes, and with it every Undo); or the end of the session, which for every kept result in Splat
+  means that Splat closes: no Undo is saved. The one write path ends it, not each caller, so a later change is
+  never lost to the Undo of an older act. Undo puts back the file's exact bytes from before the act (no file,
+  when the act made it). When the file holds other bytes, nothing is put back: the Undo is used up, and its
+  line says `Nothing was put back. DM screen.json changed since.` with nothing to press.
+- **Answers.** An act that did not land (the file changed outside Splat, a write the system refused) answers in
+  the footer where its result would have shown, until a write lands. The page's result area is the page's own,
+  drawn in every view (the grid, the file's fault, the empty state); an answer whose tile is gone moves there.
 - Arranging needs the mouse only for a drag; every act also has the keys above or a control that Tab reaches.
 
 ### The file
@@ -3748,8 +3753,11 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
 - A file that does not parse stops only the DM screen: the page says `Splat cannot read DM screen.json`, the
   reason and its line, with `Open the folder`. The rest of the campaign works. Splat never replaces a file
   it could not read.
-- A tile whose kind this Splat does not know keeps its JSON as it is, through every write, and shows
-  `This tile needs a newer Splat.` in its place. A place outside the 12 columns is brought inside them, and a
+- Every level keeps the fields this Splat does not know (a newer Splat on another computer wrote them): the
+  file's, a grid's and a tile's, each with its value, through every write. A tile whose kind this Splat does
+  not know is kept whole; only its id and place are written anew (a repair, a move), and it shows `This tile
+  needs a newer Splat.` in its place. Key order and whitespace of what Splat writes are not words: nobody edits
+  this file by hand, and Splat writes it whole, two spaces deep, one line for each tile. A place outside the 12 columns is brought inside them, and a
   tile that shares a cell with an earlier one moves down to the first free rows; neither is written until the
   DM's next act.
 - A sync conflict's copy under another name is not read.
@@ -3773,13 +3781,19 @@ One enum holds the page's mode (`screen::Mode`), and one function makes each mov
   the keyboard; no key hint is drawn.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
-- **Rows.** A tile's list is the contract's rows (`tile::rows`): only the rows in view are built, and the
-  chosen row is the row with the keyboard. Up and Down move the keyboard to the next or the previous row
-  and bring it into view; Enter and a press are that row's own. No tile keeps a chosen index of its own.
+- **Rows.** A tile's list is the contract's rows (`tile::rows`): a kind gives each row's content, name and
+  act, and the contract makes the row (its focus, its chosen look, its press). Only the rows in view are
+  built, and the chosen row is the row with the keyboard. Up and Down move the keyboard to the next or the
+  previous row and bring it into view; Enter and a press run that row's act. No tile keeps a chosen index of
+  its own.
 - **Settings.** A kind that has settings gives a draft of them and its form (`tiles::Draft`,
   `tiles::settings_form`). `Settings` in Arrange mode, and `Add tile` for such a kind, open the form in a
-  dialog titled `<Title> settings` with `Cancel` and `Save`. `Save` writes the kind with its new settings
-  as an arrange act (`Changed “NPCs”.` with `Undo` in the page's footer); `Cancel` and Escape leave the
+  dialog titled `<Title> settings` with `Cancel` and `Save`. The DM screen issues the draft, bound to the
+  tile as it was; `Save` hands it back and writes the kind with its new settings as an arrange act
+  (`Changed “NPCs”.` with `Undo` in the page's footer) only while the tile is as the draft began. When a
+  sync changed the tile's settings meanwhile, the dialog stays open with `These settings changed in DM
+  screen.json since you opened them.`, `Keep editing` (a second `Save` replaces them) and `Discard`; when the
+  tile is gone, `This tile is no longer in DM screen.json.` and `Discard`. `Cancel` and Escape leave the
   file as it was. The form is small, so its words stay unsaved until its own `Save`.
 
 Each kind has a least span, below which a resize stops, and a default span for a new tile:

@@ -160,12 +160,18 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let body = match view(root) {
-        None => div().into_any_element(),
-        Some(View::NotPlayed) => not_played(cx),
-        Some(View::Fault(unreadable)) => self::unreadable(root, &unreadable),
-        Some(View::Grid(shown)) => grid(root, shown, window, cx),
+    let (body, band) = match view(root) {
+        None => (div().into_any_element(), None),
+        Some(View::NotPlayed) => (not_played(cx), None),
+        Some(View::Fault(unreadable)) => (self::unreadable(root, &unreadable), None),
+        Some(View::Grid(shown)) => {
+            let (area, band) = grid(root, shown, window, cx);
+            (area, Some(band))
+        }
     };
+    // The page's result area is the shell's, drawn in every view: the answer to an act never
+    // goes unseen because the view changed under it (a file that became unreadable).
+    let results = footer(root, screen::Footer::Page, "screen-footer", cx);
     let dialog = settings::dialog(root, window, cx).or_else(|| arrange::rename_dialog(root, cx));
     div()
         .id("screen-page")
@@ -173,7 +179,9 @@ pub(crate) fn render(
         .flex()
         .flex_col()
         .size_full()
-        .child(body)
+        .child(div().flex_1().min_h_0().child(body))
+        .children(results)
+        .children(band)
         .children(dialog)
         .into_any_element()
 }
@@ -279,13 +287,14 @@ pub(crate) fn footer(
     )
 }
 
-/// The grid shown and the band under it.
+/// The grid shown (its scrolling area) and the band under it, apart: the page's result area
+/// goes between them (`render`).
 fn grid(
     root: &mut SplatRoot,
     shown: ShownGrid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, AnyElement) {
     let width = root.page_width(window) - theme::SCROLL_BAR_WIDTH;
     let stacked = stacked(width);
     // A grid that became stacked ends Arrange mode (`Move::Stacked`).
@@ -369,23 +378,17 @@ fn grid(
             .into_any_element()
     };
     let handle = root.pages.screen.grid_scroll.clone();
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(kit::target(
-            div()
-                .flex_1()
-                .min_h_0()
-                .pb(S)
-                .child(kit::scroll::scroll_column_with(
-                    "screen-grid",
-                    &handle,
-                    content,
-                )),
-            "screen-grid",
-        ))
-        .children(footer(root, screen::Footer::Page, "screen-footer", cx))
-        .child(band::render(root, &shown, width, stacked, window, cx))
-        .into_any_element()
+    let area = kit::target(
+        div()
+            .size_full()
+            .pb(S)
+            .child(kit::scroll::scroll_column_with(
+                "screen-grid",
+                &handle,
+                content,
+            )),
+        "screen-grid",
+    )
+    .into_any_element();
+    (area, band::render(root, &shown, width, stacked, window, cx))
 }
