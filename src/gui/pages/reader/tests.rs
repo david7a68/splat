@@ -836,21 +836,36 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
     // R1: a held task box and a held link act only at a release that ends their own press in
     // the same generation of the words: not after new words, not at a release on the other
     // control, not after a key; a press held long acts, and so does one held across new art
-    // (the same words, resolved again). With a jump column (it takes the keys) and without one.
+    // (the same words, resolved again). The new art makes a figure of a link in a paragraph
+    // above the drawn ones, so every block after it gets another number (and every control
+    // another element id) between the press and the release. With a jump column (it takes the
+    // keys) and without one.
     use crate::gui::harness::MouseInput::{Down, Up};
     use std::cell::Cell;
     let none = gpui::Modifiers::default();
     with_index(&mut shell);
+    let art_root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(art_root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(40, 20)
+        .save(art_root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        art_root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([art_root.path()]));
+    const ABOVE: &str = "*The keep* ([image](https://a/map.png))\n\n";
     for jump in [true, false] {
-        let source = Rc::new(RefCell::new(
-            "- [ ] Shut the gate\n\nFollow [Map](https://example.org/map) today.\n\nLast line."
-                .to_owned(),
-        ));
+        let source = Rc::new(RefCell::new(format!(
+            "{ABOVE}- [ ] Shut the gate\n\nFollow [Map](https://example.org/map) today.\n\nLast line."
+        )));
         let (tasks, links) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let (shown, on_task, on_link) = (source.clone(), tasks.clone(), links.clone());
         show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
             let (on_task, on_link) = (on_task.clone(), on_link.clone());
             let document = kit::markdown("held-controls", shown.borrow().clone())
+                .start(ABOVE.len())
                 .on_task_press(move |_, _, _, _| on_task.set(on_task.get() + 1))
                 .on_target(move |_, _, _| on_link.set(on_link.get() + 1));
             if jump {
@@ -867,6 +882,14 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                 "a key",
                 "held long",
             ] {
+                if case == "new art" {
+                    // The paragraph above has no figure yet: its link is a link.
+                    shell.update(|root, _, cx| {
+                        crate::art::use_index(&root.ctx, std::sync::Arc::default());
+                        cx.notify();
+                    });
+                    shell.settle();
+                }
                 let at = shell.bounds(name).expect(name).center();
                 let before = (tasks.get(), links.get());
                 shell.mouse(Down, at, none);
@@ -875,10 +898,14 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                         source.borrow_mut().push('X');
                         shell.update(|_, _, cx| cx.notify());
                     }
-                    "new art" => shell.update(|root, _, cx| {
-                        crate::art::use_index(&root.ctx, std::sync::Arc::default());
-                        cx.notify();
-                    }),
+                    "new art" => {
+                        let art = art.clone();
+                        shell.update(|root, _, cx| {
+                            crate::art::use_index(&root.ctx, art);
+                            cx.notify();
+                        });
+                        shell.settle();
+                    }
                     "held long" => shell.wait(std::time::Duration::from_millis(1500)),
                     "a key" => shell.press("escape"),
                     _ => {}

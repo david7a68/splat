@@ -148,22 +148,34 @@ impl Words {
 }
 
 /// A control of a document (a link, a figure, a task box, a roll table's Roll button), by the
-/// source byte it starts at. Only the preparation makes one, from the map of the shown words to
-/// the source, so no control is named by a count: a new link index or new art draws the same
-/// words another way, adds or takes away other controls, and keeps this one. A held press
-/// (`Held`), a control's GPUI id and its focus handle are made from it.
+/// source byte it starts at: what a held press (`Held`) is on. Only the preparation makes one
+/// (`Controls::at`), from the map of the shown words to the source, so a new link index or new
+/// art that draws the same words another way, and adds or takes away other controls, keeps this
+/// one. Two controls of one preparation never share a byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Control(SourceByte);
 
 impl Control {
-    /// The control that starts at byte `at` of the parsed words.
-    fn at(map: &Map, at: usize) -> Self {
-        Self(map.at(ShownByte(at), false).unwrap_or(SourceByte(0)))
-    }
-
     /// The source byte the control starts at.
     pub(super) fn source(self) -> SourceByte {
         self.0
+    }
+}
+
+/// The controls one preparation made, by their source bytes: the one maker of `Control`.
+#[derive(Default)]
+struct Controls(std::collections::HashSet<SourceByte>);
+
+impl Controls {
+    /// The control that starts at byte `at` of the parsed words, or none when `map` does not
+    /// place the byte or another control holds it: those words are then not a control. Words
+    /// that the preparation rewrites into more than one control are a fault of the rewrite
+    /// (`world::with_links` gives its messages as plain words).
+    fn at(&mut self, map: &Map, at: usize) -> Option<Control> {
+        let byte = map.at(ShownByte(at), false)?;
+        let new = self.0.insert(byte);
+        debug_assert!(new, "two controls start at source byte {}", byte.0);
+        new.then_some(Control(byte))
     }
 }
 
@@ -220,8 +232,8 @@ pub(crate) struct Table {
     /// An inventory table, shown by its item, quantity, equipment and attunement.
     pub compact: bool,
     pub rolls: Option<Result<crate::roll_table::Marker, String>>,
-    /// Its Roll button's control: the table's first byte.
-    pub control: Control,
+    /// Its Roll button's control, when it has a roll marker: the table's first byte.
+    pub control: Option<Control>,
 }
 
 impl Table {
@@ -585,6 +597,8 @@ struct Blocks {
     prepared: Parsed,
     /// The parsed words' bytes in the source, for every document: each control's place.
     anchors: Map,
+    /// The controls made so far (`Controls::at`).
+    controls: Controls,
     offsets: Option<Map>,
     lines: Option<Lines>,
     /// The parsed words' lines, when the blocks keep no source: a block's row is found by
@@ -594,6 +608,11 @@ struct Blocks {
 }
 
 impl Blocks {
+    /// The control that starts at byte `at` of the parsed words (`Controls::at`).
+    fn control(&mut self, at: usize) -> Option<Control> {
+        self.controls.at(&self.anchors, at)
+    }
+
     fn mapped_lines(&self, at: Range<usize>) -> Option<(source::SourceRange, usize)> {
         Some(self.lines.as_ref()?.whole(self.offsets.as_ref()?.range(at)))
     }
@@ -746,6 +765,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let offsets = inputs.source.tracked().then(|| anchors.clone());
     let mut blocks = Blocks {
         anchors,
+        controls: Controls::default(),
         prepared: Parsed {
             blocks: Vec::new(),
             source: inputs.source.tracked().then(Vec::new),
@@ -867,11 +887,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 // A link to an image with a local copy shows the image instead of opening a page.
                 let local = (inputs.art)(&dest_url)
                     .or_else(|| dest_url.strip_prefix(FILE_LINK).map(Into::into));
-                if let Some(path) = local {
-                    figures.push(Figure {
-                        path,
-                        control: Control::at(&blocks.anchors, range.start),
-                    });
+                if let Some(path) = local
+                    && let Some(control) = blocks.control(range.start)
+                {
+                    figures.push(Figure { path, control });
                     in_figure = true;
                     continue;
                 }
@@ -899,19 +918,15 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     if target.row && words.text.len() == icons::WARN.len() + 1 {
                         target.lead = Some(words.text.len());
                     }
-                    link = Some((
-                        words.text.len(),
-                        LinkTarget::Missing,
-                        Control::at(&blocks.anchors, range.start),
-                    ));
+                    link = blocks
+                        .control(range.start)
+                        .map(|control| (words.text.len(), LinkTarget::Missing, control));
                     continue;
                 }
                 if let Some(destination) = LinkTarget::from_destination(&dest_url) {
-                    link = Some((
-                        words.text.len(),
-                        destination,
-                        Control::at(&blocks.anchors, range.start),
-                    ));
+                    link = blocks
+                        .control(range.start)
+                        .map(|control| (words.text.len(), destination, control));
                 }
             }
             Event::End(TagEnd::Link) => {
@@ -985,13 +1000,17 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                             .unwrap_or(dice)
                             .to_owned();
                     }
+                    let control = rolls
+                        .is_some()
+                        .then(|| blocks.control(range.start))
+                        .flatten();
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {
                             rows,
                             columns,
                             compact,
+                            control,
                             rolls: rolls.take(),
-                            control: Control::at(&blocks.anchors, range.start),
                         })),
                         Some(range),
                         std::mem::take(&mut row_starts),
@@ -1112,6 +1131,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                                 crate::world::Go::Item(..) | crate::world::Go::Many(_)
                             )
                         })
+                        && let Some(control) = blocks.control(from)
                     {
                         let named = named.to_owned();
                         for (stretch, look) in &mut words.looks {
@@ -1123,7 +1143,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         target.links.push(Link {
                             range: start..words.text.len(),
                             target: LinkTarget::Lookup(named),
-                            control: Control::at(&blocks.anchors, from),
+                            control,
                         });
                     }
                 }
@@ -1208,10 +1228,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     line,
                 );
                 words.append(" ", mark_look, line);
-                if let Some(offsets) = &blocks.offsets {
+                if blocks.offsets.is_some() {
                     target.task_source = parsed[range.clone()]
                         .find('[')
-                        .map(|at| Control::at(offsets, range.start + at));
+                        .and_then(|at| blocks.control(range.start + at));
+                }
+                if let Some(offsets) = &blocks.offsets {
                     let mut map = Map::default();
                     map.push(words.text.len(), offsets.range(range), false);
                     words.source = Some(Rc::new(map));

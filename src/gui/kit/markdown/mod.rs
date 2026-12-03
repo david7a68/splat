@@ -569,9 +569,10 @@ impl PartialEq for PreparedWords {
 
 /// The one held press on a control: the control (by its source byte, `parse::Control`), the
 /// generation of the words it was pressed in, and where. Made only by `hold`, taken only by
-/// `release`. A release acts only through the element made for the same control, so when a new
-/// index or new art adds or takes away other controls, the held one still acts and no other
-/// does; when the held one is gone, nothing acts.
+/// `release`. The release is a mouse up on the control under the pointer, which keeps no state
+/// of its own from the press: it acts when that control is the held one, so when a new index or
+/// new art adds or takes away other controls (and their element ids move), the held one still
+/// acts and no other does; when the held one is gone, nothing acts.
 #[derive(Clone, Copy, Debug)]
 struct Held {
     control: Control,
@@ -593,36 +594,31 @@ fn hold(kept: &Entity<Prepared>, control: Control, event: &gpui::MouseDownEvent,
     });
 }
 
-/// Whether a click on `control` acts: Enter or Space always; a release only when it ends the
-/// press held on this control in this same generation of the words (a new link index between
-/// them does not count), within `CLICK_SLOP` of the press. The held press is gone after any
-/// release.
+/// Whether a left release over `control` acts: only when it ends the press held on this control
+/// in this same generation of the words (a new link index between them does not count), within
+/// `CLICK_SLOP` of the press. The held press is gone after any release over a control.
 fn release(
     kept: &Entity<Prepared>,
     control: Control,
-    event: &gpui::ClickEvent,
+    event: &gpui::MouseUpEvent,
     cx: &mut App,
 ) -> bool {
-    let gpui::ClickEvent::Mouse(click) = event else {
-        return true;
-    };
     kept.update(cx, |kept, _| {
         let held = kept.held.take();
         held.is_some_and(|held| {
-            let (at, now) = (held.origin, click.up.position);
-            // Only the left button's release ends the left button's press.
-            click.down.button == gpui::MouseButton::Left
-                && click.up.button == gpui::MouseButton::Left
-                && held.control == control
+            let (at, now) = (held.origin, event.position);
+            held.control == control
                 && held.generation == kept.words_from.generation()
                 && (now.x - at.x).abs().max((now.y - at.y).abs()) <= CLICK_SLOP
         })
     })
 }
 
-/// `element` acts by `act` at a click: a release that ends its own held press (`release`), or
-/// Enter or Space.
-fn acts_at_release<E: gpui::StatefulInteractiveElement>(
+/// `element` holds a left press on `control` and acts by `act` at the left release that ends it
+/// (`release`). The release is the element's mouse up, not its click: a click needs the press
+/// kept under the element's id, and a new index or new art can give the control another id
+/// between the press and the release.
+fn holds_press<E: gpui::InteractiveElement>(
     element: E,
     kept: &Entity<Prepared>,
     control: Control,
@@ -633,11 +629,36 @@ fn acts_at_release<E: gpui::StatefulInteractiveElement>(
         .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
             hold(&down, control, event, cx);
         })
-        .on_click(move |event, window, cx| {
+        .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
             if release(&up, control, event, cx) {
                 act(window, cx);
             }
         })
+}
+
+/// Whether a click is not the mouse's (Enter or Space on a control that has the keyboard, or a
+/// touch): a mouse click acts only through `holds_press`.
+fn not_by_mouse(event: &gpui::ClickEvent) -> bool {
+    !matches!(event, gpui::ClickEvent::Mouse(_))
+}
+
+/// `element` acts by `act` at the left release that ends its own held press (`holds_press`), or
+/// at Enter or Space (`not_by_mouse`).
+fn acts_at_release<E: gpui::StatefulInteractiveElement>(
+    element: E,
+    kept: &Entity<Prepared>,
+    control: Control,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> E {
+    let act = Rc::new(act);
+    let key = act.clone();
+    holds_press(element, kept, control, move |window, cx| act(window, cx)).on_click(
+        move |event, window, cx| {
+            if not_by_mouse(event) {
+                key(window, cx);
+            }
+        },
+    )
 }
 
 /// The drawn rows that hold a Tab stop, kept with the stops they were found for: links and
@@ -671,8 +692,8 @@ struct Prepared {
     width: Option<Pixels>,
     /// Each table's columns and rows, for the width they were laid out at.
     tables: HashMap<usize, (Pixels, Rc<table::Laid>)>,
-    /// Each roll table's typed roll, by its control.
-    typed: HashMap<Control, String>,
+    /// Each roll table's typed roll.
+    typed: HashMap<usize, String>,
     /// Where each linked paragraph's links were laid out, for their targets.
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
@@ -982,8 +1003,8 @@ impl RenderOnce for Markdown {
             }),
         };
         // A key while a control's press is held lets go of it (Escape, or any other): its release
-        // does nothing.
-        let keyed = kept.clone();
+        // does nothing. So does a new press, before a control under it holds it again.
+        let (keyed, pressed) = (kept.clone(), kept.clone());
         let mut document = div()
             .relative()
             .flex()
@@ -992,6 +1013,11 @@ impl RenderOnce for Markdown {
             .capture_key_down(move |_, _, cx| {
                 if keyed.read(cx).held.is_some() {
                     keyed.update(cx, |kept, _| kept.held = None);
+                }
+            })
+            .capture_any_mouse_down(move |_, _, cx| {
+                if pressed.read(cx).held.is_some() {
+                    pressed.update(cx, |kept, _| kept.held = None);
                 }
             })
             .child(placed);
@@ -1456,12 +1482,6 @@ impl Draw {
         ElementId::NamedChild(Arc::new(self.id.clone()), name.into())
     }
 
-    /// The id of `part` of `control`: it stays with the control, whatever other controls a new
-    /// index or new art adds or takes away.
-    fn control_id(&self, part: &str, control: Control) -> ElementId {
-        self.child_id(format!("{part}-{}", control.source().0))
-    }
-
     fn source_of(&self, at: usize) -> Option<&source::BlockSource> {
         self.source.as_ref()?.get(at)?.as_ref()
     }
@@ -1471,13 +1491,13 @@ impl Draw {
     /// beside it (`placed::TabRows::reach`).
     fn focus_of(
         &self,
-        control: Control,
+        name: String,
         at: usize,
         window: &mut Window,
         cx: &mut App,
     ) -> gpui::FocusHandle {
         let focus = window
-            .use_keyed_state(self.control_id("focus", control), cx, |_, cx| {
+            .use_keyed_state(self.child_id(name), cx, |_, cx| {
                 // A tracked handle is a tab stop by its own setting, not the element's.
                 cx.focus_handle().tab_stop(true)
             })
@@ -1681,12 +1701,12 @@ impl Draw {
         let task = paragraph.task_source?;
         let source = task.source().0;
         let done = paragraph.task?;
-        let focus = self.focus_of(task, at, window, cx);
+        let focus = self.focus_of(format!("task-focus-{at}"), at, window, cx);
         #[cfg(test)]
         self.report_stop_row(at);
         let name = if done { "Done" } else { "Open" };
         let control = div()
-            .id(self.control_id("task", task))
+            .id(self.child_id(format!("task-{at}")))
             .absolute()
             .right_0()
             .top((line - MIN_TARGET) / 2.0)
@@ -1879,12 +1899,15 @@ impl Draw {
     ) -> words::PlaceLink {
         let c = colors();
         let (target, control) = (&link.target, link.control);
-        let focus = self.focus_of(control, at, window, cx);
+        let focus = self.focus_of(format!("link-focus-{at}-{index}"), at, window, cx);
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         // A link that takes the keyboard (Tab) comes into its column's view, in the frame it
         // takes it: only then, so a wheel scroll while it keeps the keyboard is the DM's.
-        let shown =
-            window.use_keyed_state(self.control_id("link-shown", control), cx, |_, _| false);
+        let shown = window.use_keyed_state(
+            self.child_id(format!("link-shown-{at}-{index}")),
+            cx,
+            |_, _| false,
+        );
         let reveal = (ring && !*shown.read(cx))
             .then(|| self.column.clone())
             .flatten();
@@ -1938,7 +1961,7 @@ impl Draw {
         #[cfg(test)]
         let stop_row = self.stop_row(at);
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
-        let id = Arc::new(self.control_id("link", control));
+        let id = Arc::new(self.id.clone());
         let words = words.clone();
         Box::new(move |lines: &[Bounds<Pixels>]| {
             lines
@@ -1952,7 +1975,10 @@ impl Draw {
                     // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
                     // the words, and takes no press.
                     let element = div()
-                        .id(ElementId::NamedChild(id.clone(), format!("{line}").into()))
+                        .id(ElementId::NamedChild(
+                            id.clone(),
+                            format!("link-{at}-{index}-{line}").into(),
+                        ))
                         .absolute()
                         .left(bounds.left())
                         .top(bounds.top() - (height - bounds.size.height) / 2.0)
@@ -2041,13 +2067,14 @@ impl Draw {
             .pb(XS)
             .children(figures.iter().enumerate().map(|(n, figure)| {
                 let (path, control) = (&figure.path, figure.control);
-                let focus = self.focus_of(control, at, window, cx);
+                let focus = self.focus_of(format!("figure-focus-{at}-{n}"), at, window, cx);
                 // On Tab it comes into its column's view, in the frame it takes the keyboard.
                 let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-                let shown =
-                    window.use_keyed_state(self.control_id("figure-shown", control), cx, |_, _| {
-                        false
-                    });
+                let shown = window.use_keyed_state(
+                    self.child_id(format!("figure-shown-{at}-{n}")),
+                    cx,
+                    |_, _| false,
+                );
                 let reveal = (ring && !*shown.read(cx))
                     .then(|| self.column.clone())
                     .flatten()
@@ -2074,7 +2101,7 @@ impl Draw {
                 };
                 super::target(
                     div()
-                        .id(self.control_id("figure", control))
+                        .id(self.child_id(format!("figure-{at}-{n}")))
                         .max_w_full()
                         .rounded(RADIUS_CONTROL)
                         .relative()
@@ -2147,7 +2174,7 @@ impl Draw {
     ) -> AnyElement {
         let matched = table.rolls.as_ref().and_then(|marker| {
             self.ctx.as_ref().and_then(|ctx| {
-                crate::roll_table::matched_in(ctx, self.roll_reader(table), marker, &table.rows)
+                crate::roll_table::matched_in(ctx, self.roll_reader(at), marker, &table.rows)
             })
         });
         let recorder = self.recorder(at);
@@ -2158,18 +2185,21 @@ impl Draw {
             matched,
             recorder.as_ref().zip(self.source_of(at)),
         ));
-        if let Some(roll) = table.roll() {
-            block = block.child(match roll {
-                Ok(marker) => self.roll_control(at, table, marker, window, cx),
-                Err(error) => warning(&error),
-            });
+        // A marked table has its Roll unless the preparation refused its control
+        // (`parse::Controls::at`).
+        match (table.roll(), table.control) {
+            (Some(Ok(marker)), Some(control)) => {
+                block = block.child(self.roll_control(at, table, (marker, control), window, cx));
+            }
+            (Some(Err(error)), _) => block = block.child(warning(&error)),
+            _ => {}
         }
         block.child(super::gap(S)).into_any_element()
     }
 
     /// The key a roll table's state has in the state context: this reader's and the table's.
-    fn roll_reader(&self, table: &parse::Table) -> Key {
-        self.reader.with(table.control)
+    fn roll_reader(&self, at: usize) -> Key {
+        self.reader.with(at)
     }
 
     /// **Roll** and a box for a typed result under a marked table, its result line, and its
@@ -2178,12 +2208,11 @@ impl Draw {
         &self,
         at: usize,
         table: &parse::Table,
-        marker: &crate::roll_table::Marker,
+        (marker, control): (&crate::roll_table::Marker, Control),
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let reader = self.roll_reader(table);
-        let control = table.control;
+        let reader = self.roll_reader(at);
         let ask = {
             let ctx = self.ctx.clone();
             let marker = Ok(marker.clone());
@@ -2200,14 +2229,14 @@ impl Draw {
             .kept
             .read(cx)
             .typed
-            .get(&control)
+            .get(&at)
             .cloned()
             .unwrap_or_default();
         let on_change = {
             let kept = self.kept.clone();
             move |words: &str, _: &mut Window, cx: &mut App| {
                 kept.update(cx, |kept, _| {
-                    kept.typed.insert(control, words.to_owned());
+                    kept.typed.insert(at, words.to_owned());
                 });
             }
         };
@@ -2217,9 +2246,7 @@ impl Draw {
             let ctx = self.ctx.clone();
             let key = marker.key.clone();
             move |window: &mut Window, cx: &mut App| {
-                let typed = kept.update(cx, |kept, _| {
-                    kept.typed.remove(&control).unwrap_or_default()
-                });
+                let typed = kept.update(cx, |kept, _| kept.typed.remove(&at).unwrap_or_default());
                 match crate::design::parse_signed(&typed) {
                     Some(value) => ask(Some(value), window),
                     None if typed.trim().is_empty() => {}
@@ -2239,7 +2266,7 @@ impl Draw {
         // Where the keyboard is among its controls: the row that holds it stays drawn.
         #[cfg(test)]
         self.report_stop_row(at);
-        let roll_focus = self.focus_of(control, at, window, cx);
+        let roll_focus = self.focus_of(format!("roll-focus-{at}"), at, window, cx);
         let typed_focused = {
             let (kept, row) = (self.kept.clone(), rows::row_of(&self.rows, at).0);
             move |_: &mut Window, cx: &mut App| {
@@ -2267,31 +2294,28 @@ impl Draw {
                         })
                     })
                     .child({
-                        let (down, up) = (self.kept.clone(), self.kept.clone());
-                        div()
-                            .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
-                                hold(&down, control, event, cx);
-                            })
-                            .child(
-                                super::Button::secondary(
-                                    self.control_id("roll", control),
-                                    format!("Roll {}", marker.dice),
-                                )
-                                .track(&roll_focus)
-                                .icon(icons::DICE)
-                                .density(crate::gui::theme::Density::Read)
-                                .on_click(
-                                    move |event, window, cx| {
-                                        if release(&up, control, event, cx) {
-                                            ask(None, window);
-                                        }
-                                    },
-                                ),
+                        let pressed = ask.clone();
+                        holds_press(div(), &self.kept, control, move |window, _| {
+                            pressed(None, window);
+                        })
+                        .child(
+                            super::Button::secondary(
+                                self.child_id(format!("roll-{at}")),
+                                format!("Roll {}", marker.dice),
                             )
-                            .map(|button| source::control(button, self.presses.as_ref()))
+                            .track(&roll_focus)
+                            .icon(icons::DICE)
+                            .density(crate::gui::theme::Density::Read)
+                            .on_click(move |event, window, _| {
+                                if not_by_mouse(event) {
+                                    ask(None, window);
+                                }
+                            }),
+                        )
+                        .map(|button| source::control(button, self.presses.as_ref()))
                     })
                     .child(
-                        super::TextField::new(self.control_id("typed", control), typed)
+                        super::TextField::new(self.child_id(format!("typed-{at}")), typed)
                             .on_focused(typed_focused)
                             .placeholder("Typed roll")
                             .name(format!(
