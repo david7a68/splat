@@ -90,7 +90,7 @@ fn apart(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
     a.right() <= b.left() || b.right() <= a.left() || a.bottom() <= b.top() || b.bottom() <= a.top()
 }
 
-/// Two grids: `Table` with the party and the fight, and `Notes` with a section tile this Splat
+/// Two grids: `Table` with the party and the fight, and `Notes` with an entry tile this Splat
 /// has not built, beside the party.
 const TWO_GRIDS: &str = r#"{
   "version": 1,
@@ -100,8 +100,8 @@ const TWO_GRIDS: &str = r#"{
       { "id": "fight", "col": 5, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
     ] },
     { "id": "notes", "name": "Notes", "tiles": [
-      { "id": "npcs", "col": 0, "row": 0, "cols": 4, "rows": 4, "kind": "section",
-        "heading": "NPCs" },
+      { "id": "pins", "col": 0, "row": 0, "cols": 4, "rows": 4, "kind": "entries",
+        "pins": ["Goblin"] },
       { "id": "party-2", "col": 4, "row": 0, "cols": 8, "rows": 1, "kind": "party" }
     ] }
   ]
@@ -449,4 +449,728 @@ fn a_lenient_load_keeps_tiles_apart_and_inside() {
     );
     assert!(fight.top() >= party.bottom(), "the fight moved down");
     shell.capture("screen-lenient__01-inside__1920x1080");
+}
+
+// The section tile (`tiles::section`).
+
+/// A session note's words for the section tile's checks (invented): two sections and a plan.
+const SESSION_WORDS: &str = "# Session\n\n## Plan for tonight\n\n- Meet the miller\n\n\
+## What happened\n\nWolves at the ford.\n\nHobb paid the toll.\n\nThe ferry ropes were cut.\n\n\
+## Open threads\n\n- Who cut the ropes?\n";
+
+/// One grid of tiles: `(id, col, row, cols, rows, settings)`, each a section tile.
+fn sections_file(tiles: &[(&str, u16, u32, u16, u32, &str)]) -> String {
+    let tiles: Vec<String> = tiles
+        .iter()
+        .map(|(id, col, row, cols, rows, settings)| {
+            format!(
+                r#"{{ "id": "{id}", "col": {col}, "row": {row}, "cols": {cols}, "rows": {rows}, "kind": "section", {settings} }}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{ "version": 1, "grids": [ {{ "id": "notes", "name": "Notes", "tiles": [ {} ] }},
+          {{ "id": "party", "name": "Party", "tiles": [
+            {{ "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" }} ] }} ] }}"#,
+        tiles.join(",\n")
+    )
+}
+
+/// A new session note, made as the DM makes one (the form, then Create), the one being played
+/// now; then back to the DM screen.
+fn new_session(shell: &mut Shell) {
+    shell.update(|root, _, _| {
+        root.app.sessions.gv_start_new_session();
+        root.app.sessions.gv_form_create();
+    });
+    shell.settle();
+    assert!(
+        !shell.read(|root| root.app.sessions.gv_form_open()),
+        "the session was made"
+    );
+    if shell.read(|root| root.app.page) != Page::Screen {
+        shell.click("DM screen");
+    }
+}
+
+/// The open session note's words, as its draft holds them.
+fn session_words(shell: &mut Shell) -> String {
+    shell.read(|root| {
+        root.app
+            .sessions
+            .gv_note_snapshot()
+            .map(|now| now.words.to_string())
+            .unwrap_or_default()
+    })
+}
+
+/// The open session note's file.
+fn session_file(shell: &mut Shell) -> std::path::PathBuf {
+    shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .map(|note| note.path.clone())
+        })
+        .expect("the open note")
+}
+
+/// The played session's note holds `words`, as a load gives them: saved, then the file changed
+/// outside the app and the disk check read it (no Undo step).
+fn load_session(shell: &mut Shell, words: &str) {
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let path = session_file(shell);
+    let file = fs::read_to_string(&path).expect("the note's file");
+    let body = session_words(shell);
+    let prefix = file
+        .strip_suffix(body.as_str())
+        .expect("the file holds the saved words")
+        .to_owned();
+    fs::write(&path, format!("{prefix}{words}")).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(session_words(shell), words, "the note took the words");
+}
+
+/// Tile `id`'s editor of its note.
+fn section_note(shell: &mut Shell, id: &str) -> crate::gui::kit::NoteHandle {
+    shell.read(|root| {
+        root.pages.screen.tiles[&crate::screen::TileId(id.to_owned())]
+            .section
+            .as_ref()
+            .unwrap_or_else(|| panic!("tile {id} has an editor"))
+            .handle()
+            .clone()
+    })
+}
+
+/// Tile `id`'s editor's selection and window, bytes of the whole note.
+fn section_read(
+    shell: &mut Shell,
+    id: &str,
+) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let note = section_note(shell, id);
+    shell.update(move |_, _, cx| (note.read(cx).selection, note.window(cx)))
+}
+
+/// The words in tile `id`'s open text area: the block the caret is in, which the probe of
+/// painted words does not read. Empty while no block is open.
+fn open_in(shell: &mut Shell, id: &str) -> String {
+    let note = section_note(shell, id);
+    shell.update(move |_, _, cx| {
+        if note.model(cx, |model| model.seat().is_some()) {
+            note.input(cx).read(cx).value().to_string()
+        } else {
+            String::new()
+        }
+    })
+}
+
+/// The bytes under `heading` in `words`: what a section tile's window holds at rest, from its
+/// first line after the blank lines under the heading.
+fn under(words: &str, heading: &str) -> std::ops::Range<usize> {
+    let section = crate::sessions::section(words, heading).expect("the heading");
+    let blank = words[section.words.clone()].len()
+        - words[section.words.clone()].trim_start_matches('\n').len();
+    let end = if section.words.end < words.len() {
+        section.words.end - 1
+    } else {
+        section.words.end
+    };
+    section.words.start + blank..end
+}
+
+/// The words each tile painted: the texts inside each tile's box, by its title.
+fn painted_in(shell: &mut Shell, title: &str) -> String {
+    let tile = tile(shell, title);
+    shell
+        .texts()
+        .into_iter()
+        .filter(|(_, bounds)| tile.contains(&bounds.center()))
+        .map(|(words, _)| words)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A section tile is a window on the note with a start and an end. Ctrl+J gives it the
+/// keyboard at the window's end, and the Notes panel stays closed; Up on the first row, Down on
+/// the last row, Ctrl+Home, Ctrl+End and Ctrl+A act on the window. A heading typed in it ends
+/// the section there, and the window keeps the caret's block until the caret leaves it. Ctrl+S
+/// saves the note. A change of grid and back keeps the caret, the selection and the scroll
+/// place; on a grid with no section tile, Ctrl+J opens the Notes panel.
+#[test]
+fn a_section_tile_is_a_window_with_two_edges() {
+    let mut shell = Shell::with_size(
+        "screen-section-edges",
+        Seed::Plain,
+        size(px(1920.0), px(1080.0)),
+    );
+    shell.click("DM screen");
+    write_screen(
+        &mut shell,
+        &sections_file(&[
+            ("happened", 0, 0, 6, 4, r#""heading": "What happened""#),
+            ("threads", 6, 0, 6, 4, r#""heading": "open threads""#),
+        ]),
+    );
+    load_session(&mut shell, SESSION_WORDS);
+    let words = session_words(&mut shell);
+    let window = under(&words, "What happened");
+    let happened = painted_in(&mut shell, "What happened");
+    assert!(
+        happened.contains("Wolves at the ford.") && !happened.contains("Meet the miller"),
+        "the window starts under its heading: {happened}"
+    );
+    assert!(
+        !happened.contains("Who cut the ropes?"),
+        "the window ends before the next heading: {happened}"
+    );
+    assert!(
+        painted_in(&mut shell, "open threads").contains("Who cut the ropes?"),
+        "the heading is found without regard to case"
+    );
+    shell.press("ctrl-j");
+    assert_eq!(focused_tile(&mut shell).as_deref(), Some("happened"));
+    assert!(
+        !shell.read(|root| root.app.sessions.notes_open),
+        "the Notes panel stays closed on a grid with a section tile"
+    );
+    let (selection, shown) = section_read(&mut shell, "happened");
+    assert_eq!(shown, window, "the window is the section's words");
+    assert_eq!(
+        selection,
+        window.end..window.end,
+        "the caret at the window's end"
+    );
+    shell.capture("screen-section-edges__01-focused__1920x1080");
+    for _ in 0..8 {
+        shell.press("up");
+    }
+    let (top, _) = section_read(&mut shell, "happened");
+    assert!(
+        top.start >= window.start && words[window.start..top.start].find('\n').is_none(),
+        "Up stops on the window's first row: {top:?} {window:?}"
+    );
+    shell.press("up");
+    assert_eq!(section_read(&mut shell, "happened").0, top, "Up stays there");
+    shell.press("ctrl-home");
+    assert_eq!(
+        section_read(&mut shell, "happened").0,
+        window.start..window.start,
+        "Ctrl+Home goes to the window's start"
+    );
+    shell.press("ctrl-end");
+    assert_eq!(
+        section_read(&mut shell, "happened").0,
+        window.end..window.end,
+        "Ctrl+End goes to the window's end"
+    );
+    shell.press("down");
+    assert_eq!(
+        section_read(&mut shell, "happened").0,
+        window.end..window.end,
+        "Down on the last row stays"
+    );
+    shell.press("ctrl-a");
+    assert_eq!(
+        section_read(&mut shell, "happened").0,
+        window.clone(),
+        "Ctrl+A selects the window"
+    );
+    // A heading of the section's level typed at its end ends the section there; the words
+    // being typed stay in view while the caret is in their block.
+    shell.press("ctrl-end");
+    shell.press("enter");
+    shell.type_text("## Later");
+    shell.press("enter");
+    shell.press("enter");
+    shell.type_text("Rain at dusk.");
+    let now = session_words(&mut shell);
+    assert!(
+        now.contains("cut.\n\n## Later\n\nRain at dusk.\n## Open threads"),
+        "Enter after the typed heading goes on to the next line: {now:?}"
+    );
+    assert_eq!(
+        under(&now, "What happened").end,
+        now.find("\n## Later").unwrap(),
+        "the typed heading ends the section"
+    );
+    let (caret, window) = section_read(&mut shell, "happened");
+    assert!(
+        window.start <= caret.start && caret.end <= window.end,
+        "the window keeps the caret's block: {caret:?} {window:?}"
+    );
+    assert!(
+        open_in(&mut shell, "happened").contains("Rain at dusk.")
+            && painted_in(&mut shell, "What happened").contains("Later"),
+        "the words being typed stay in view"
+    );
+    // Ctrl+S saves the note (a capture saves too, as the autosave would: so before it).
+    let path = session_file(&mut shell);
+    assert!(!fs::read_to_string(&path).unwrap().contains("## Later"));
+    shell.press("ctrl-s");
+    assert!(
+        fs::read_to_string(&path).unwrap().contains("## Later"),
+        "Ctrl+S saves the note"
+    );
+    shell.capture("screen-section-edges__02-typed-heading__1920x1080");
+    shell.press("ctrl-home");
+    let left = format!(
+        "{}\n{}",
+        painted_in(&mut shell, "What happened"),
+        open_in(&mut shell, "happened")
+    );
+    assert!(
+        !left.contains("Rain at dusk.") && !left.contains("Later"),
+        "the caret left the block: the window ends at the typed heading: {left}"
+    );
+    shell.press("ctrl-end");
+    assert_eq!(
+        section_read(&mut shell, "happened").0.start,
+        under(&session_words(&mut shell), "What happened").end,
+        "Ctrl+End stops before the typed heading"
+    );
+    // A change of grid and back keeps the caret, the selection and the scroll place.
+    shell.press("shift-up");
+    let kept = section_read(&mut shell, "happened");
+    let scroll = shell.read(|root| {
+        root.pages.screen.tiles[&crate::screen::TileId("happened".to_owned())]
+            .scroll
+            .offset()
+    });
+    shell.press("ctrl-pagedown");
+    assert_eq!(grid_shown(&mut shell), "Party");
+    shell.press("ctrl-pageup");
+    assert_eq!(grid_shown(&mut shell), "Notes");
+    assert_eq!(section_read(&mut shell, "happened"), kept, "the selection stays");
+    assert_eq!(
+        shell.read(|root| {
+            root.pages.screen.tiles[&crate::screen::TileId("happened".to_owned())]
+                .scroll
+                .offset()
+        }),
+        scroll,
+        "the scroll place stays"
+    );
+    // On a grid with no section tile on this session's note, Notes is the side panel.
+    shell.press("ctrl-pagedown");
+    shell.press("ctrl-j");
+    assert!(
+        shell.read(|root| root.app.sessions.notes_open),
+        "Ctrl+J opens the Notes panel on a grid without a section tile"
+    );
+}
+
+/// Two section tiles on one section and one on another, with the Notes panel: an edit in one
+/// shows in the others, Ctrl+Z in tile A takes back the step made in tile B's section (A shows
+/// no change), and no view writes the file: the draft's autosave does, once. Then an outside
+/// edit under unsaved words: the tiles show the choice's place, and the draft keeps both texts.
+#[test]
+fn section_tiles_are_views_of_the_notes_one_draft() {
+    let mut shell = Shell::with_size(
+        "screen-section-draft",
+        Seed::Plain,
+        size(px(1920.0), px(1080.0)),
+    );
+    shell.click("DM screen");
+    write_screen(
+        &mut shell,
+        &sections_file(&[
+            ("a", 0, 0, 4, 5, r#""heading": "What happened""#),
+            ("a2", 4, 0, 4, 5, r#""heading": "What happened""#),
+            ("b", 8, 0, 4, 5, r#""heading": "Open threads""#),
+        ]),
+    );
+    load_session(&mut shell, SESSION_WORDS);
+    let path = session_file(&mut shell);
+    shell.update(|root, _, _| root.app.sessions.notes_open = true);
+    shell.settle();
+    shell.press("ctrl-j");
+    assert_eq!(focused_tile(&mut shell).as_deref(), Some("a"));
+    // The caret is at the window's end, as at the note's end in the Notes panel: the line after
+    // the section's last words.
+    shell.type_text("Rain.");
+    let rain = shell
+        .texts()
+        .into_iter()
+        .filter(|(words, _)| words.contains("Rain."))
+        .count();
+    assert!(
+        open_in(&mut shell, "a").contains("Rain.") && rain >= 2,
+        "the edit shows in tile A, in the other tile on the section and in the Notes panel ({rain})"
+    );
+    shell.capture("screen-section-draft__01-one-edit-three-views__1920x1080");
+    // The capture saved the note, as the autosave would.
+    let file = fs::read_to_string(&path).unwrap();
+    let a = section_read(&mut shell, "a");
+    shell.press("alt-3");
+    shell.press("enter");
+    assert_eq!(focused_tile(&mut shell).as_deref(), Some("b"));
+    shell.type_text("Ask Hobb.");
+    assert!(session_words(&mut shell).contains("ropes?\nAsk Hobb."));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        file,
+        "no view writes the file"
+    );
+    shell.press("alt-1");
+    shell.press("enter");
+    shell.press("ctrl-z");
+    let now = session_words(&mut shell);
+    assert!(
+        !now.contains("Ask Hobb.") && now.contains("cut.\nRain."),
+        "Ctrl+Z in A takes back the note's last text step, made in B: {now:?}"
+    );
+    assert_eq!(
+        section_read(&mut shell, "a").0,
+        a.0,
+        "A's window does not hold the step: it shows no change"
+    );
+    assert!(
+        !painted_in(&mut shell, "Open threads").contains("Ask Hobb.")
+            && !open_in(&mut shell, "b").contains("Ask Hobb."),
+        "B's words on screen go back with the data"
+    );
+    shell.update(|root, _, _| root.app.sessions.save_pending());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(
+        saved.contains("ropes were cut.\nRain.") && !saved.contains("Ask Hobb."),
+        "the draft's autosave writes the note: {saved:?}"
+    );
+    // An outside edit under unsaved words: the draft's rule holds, and the tiles say where the
+    // choice is.
+    shell.press("ctrl-y");
+    assert!(session_words(&mut shell).contains("Ask Hobb."));
+    fs::write(&path, saved.replace("Wolves", "Crows")).unwrap();
+    // The autosave meets the other bytes: the draft keeps both texts for the DM's choice.
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        root.app.sessions.save_pending();
+        cx.notify();
+    });
+    shell.settle();
+    assert!(shell.read(|root| root.app.sessions.gv_conflict()));
+    assert!(
+        fs::read_to_string(&path).unwrap().contains("Crows"),
+        "the outside words stay in the file"
+    );
+    let words = painted_in(&mut shell, "What happened");
+    assert!(
+        words.contains("changed on disk under your words"),
+        "the tile shows the choice's place: {words}"
+    );
+    assert!(shell.bounds("Choose on Sessions").is_some());
+    shell.capture("screen-section-draft__02-changed-on-disk__1920x1080");
+}
+
+/// A, an unrelated B, and Undo of A across two tiles on two notes (this session's, and a world
+/// note of the DM's): B's words stay, and A's go back on screen with its data. A note Splat does
+/// not write (a plain note) is read in the tile: two tiles on one roll table keep two results,
+/// and a roll writes nothing to the note.
+#[test]
+fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
+    let mut shell = Shell::with_size(
+        "screen-section-notes",
+        Seed::World,
+        size(px(1920.0), px(1080.0)),
+    );
+    playing(&mut shell);
+    new_session(&mut shell);
+    shell.wait_for_index();
+    let ferryman = uuid::Uuid::from_u128(0x5e55_1011);
+    let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    fs::create_dir_all(root.join("NPCs")).unwrap();
+    fs::write(
+        root.join("NPCs/Ferryman.md"),
+        format!(
+            "---\nsplat_schema: 2\nsplat_id: {ferryman}\nsplat_kind: world\nsplat_name: Ferryman\n\
+             splat_world: {{type: npc, status: alive}}\n---\n\n# Ferryman\n\n## Crossings\n\n\
+             The ferry runs at dawn.\n\n## Tolls\n\nTwo coppers a head.\n"
+        ),
+    )
+    .unwrap();
+    reload_index(&mut shell, ferryman);
+    write_screen(
+        &mut shell,
+        &sections_file(&[
+            ("happened", 0, 0, 4, 5, r#""heading": "What happened""#),
+            (
+                "crossings",
+                4,
+                0,
+                4,
+                5,
+                r#""note": "NPCs/Ferryman.md", "heading": "Crossings""#,
+            ),
+            (
+                "trips",
+                8,
+                0,
+                4,
+                6,
+                r#""note": "Gate Mechanics.md", "heading": "Forced trips""#,
+            ),
+            (
+                "trips-2",
+                0,
+                5,
+                4,
+                6,
+                r#""note": "Gate Mechanics", "heading": "Forced trips""#,
+            ),
+        ]),
+    );
+    load_session(&mut shell, SESSION_WORDS);
+    assert!(
+        painted_in(&mut shell, "Crossings").contains("The ferry runs at dawn."),
+        "a note's heading, by its path"
+    );
+    assert!(
+        !painted_in(&mut shell, "Crossings").contains("Two coppers"),
+        "the window ends at the next heading"
+    );
+    assert!(
+        painted_in(&mut shell, "Forced trips").contains("Every forced trip rolls here."),
+        "a note Splat does not write is read"
+    );
+    shell.press("ctrl-j");
+    shell.type_text("Rain.");
+    shell.press("alt-2");
+    shell.press("enter");
+    assert_eq!(focused_tile(&mut shell).as_deref(), Some("crossings"));
+    shell.type_text("Fast.");
+    let ferry = |shell: &mut Shell| {
+        shell.read(|root| {
+            let campaign = root.app.campaigns.active_id().unwrap();
+            root.app
+                .world_page
+                .reader
+                .texts()
+                .words(campaign, ferryman)
+                .unwrap()
+        })
+    };
+    assert!(ferry(&mut shell).contains("dawn.\nFast."), "B's words: {:?}", ferry(&mut shell));
+    shell.press("ctrl-j");
+    shell.press("ctrl-z");
+    assert!(
+        !session_words(&mut shell).contains("Rain."),
+        "Undo of A takes back A's words"
+    );
+    assert!(ferry(&mut shell).contains("dawn.\nFast."), "B's change stays");
+    assert!(
+        !painted_in(&mut shell, "What happened").contains("Rain.")
+            && !open_in(&mut shell, "happened").contains("Rain."),
+        "A's words on screen go back with its data"
+    );
+    assert!(
+        format!(
+            "{}{}",
+            painted_in(&mut shell, "Crossings"),
+            open_in(&mut shell, "crossings")
+        )
+        .contains("Fast."),
+        "B's words stay on screen"
+    );
+    // Rolls: each tile is its own reader.
+    let gate = root.join("Gate Mechanics.md");
+    let before = fs::read_to_string(&gate).unwrap();
+    let rolls = crate::gui::kit::probe::find_all("Roll 1d20");
+    assert_eq!(rolls.len(), 2, "each tile has the table's roll control");
+    shell.click_at(rolls[0].center());
+    let results = crate::gui::kit::probe::find_all(crate::gui::kit::markdown::ROLL_RESULT);
+    assert_eq!(results.len(), 1, "one result, in the tile rolled");
+    let trips = crate::gui::kit::probe::find_all("tile Forced trips");
+    assert_eq!(trips.len(), 2);
+    assert!(
+        trips[0].contains(&results[0].center()) != trips[1].contains(&results[0].center()),
+        "the result is in one tile on the table"
+    );
+    let rolls = crate::gui::kit::probe::find_all("Roll 1d20");
+    shell.click_at(rolls[1].center());
+    assert_eq!(
+        crate::gui::kit::probe::find_all(crate::gui::kit::markdown::ROLL_RESULT).len(),
+        2,
+        "two tiles on one table keep two results"
+    );
+    shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
+    assert_eq!(
+        fs::read_to_string(&gate).unwrap(),
+        before,
+        "a roll writes nothing to the note"
+    );
+    shell.capture("screen-section-notes__01-two-notes-two-rolls__1920x1080");
+}
+
+/// Read the campaign's notes again, and wait until the index holds `id`.
+fn reload_index(shell: &mut Shell, id: uuid::Uuid) {
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    for _ in 0..600 {
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.settle();
+        if shell.read(|root| {
+            root.app
+                .lookup
+                .index()
+                .is_some_and(|index| index.position(id).is_some())
+        }) {
+            return;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+    }
+    panic!("the index never read the note");
+}
+
+/// A heading the note does not have: the tile says so by name with `Add the heading`, which
+/// appends it as a text step of the note (Ctrl+Z takes it back); a section with no line yet has
+/// `Write here`. When the session being played changes to a new one, the tile follows to the new
+/// note's heading: an old session's words are never shown.
+#[test]
+fn a_missing_heading_and_the_next_session() {
+    let mut shell = Shell::with_size(
+        "screen-section-missing",
+        Seed::Plain,
+        size(px(1920.0), px(1080.0)),
+    );
+    shell.click("DM screen");
+    write_screen(
+        &mut shell,
+        &sections_file(&[
+            ("npcs", 0, 0, 4, 4, r#""heading": "NPCs""#),
+            ("happened", 4, 0, 4, 4, r#""heading": "What happened""#),
+        ]),
+    );
+    load_session(&mut shell, SESSION_WORDS);
+    let missing = painted_in(&mut shell, "NPCs");
+    assert!(
+        missing.contains("No “NPCs” heading in this session’s note."),
+        "the tile says what is missing, by name: {missing}"
+    );
+    shell.capture("screen-section-missing__01-no-heading__1920x1080");
+    shell.click("Add the heading");
+    let added = session_words(&mut shell);
+    assert!(
+        added.starts_with(SESSION_WORDS) && added.ends_with("\n\n## NPCs\n"),
+        "the heading is appended: {added:?}"
+    );
+    assert_eq!(focused_tile(&mut shell).as_deref(), Some("npcs"));
+    shell.type_text("Hobb the miller.");
+    assert!(session_words(&mut shell).ends_with("## NPCs\nHobb the miller."));
+    shell.capture("screen-section-missing__02-added__1920x1080");
+    shell.press("ctrl-z");
+    shell.press("ctrl-z");
+    assert_eq!(
+        session_words(&mut shell),
+        SESSION_WORDS,
+        "Ctrl+Z takes back the words, then the heading"
+    );
+    assert!(painted_in(&mut shell, "NPCs").contains("No “NPCs” heading"));
+    // A heading with nothing under it, before the next heading: `Write here`.
+    load_session(
+        &mut shell,
+        "## What happened\n## Open threads\n\n- Who cut the ropes?\n",
+    );
+    assert!(painted_in(&mut shell, "What happened").contains("Nothing under “What happened” yet."));
+    shell.press("alt-2");
+    shell.press("enter");
+    assert_eq!(
+        session_words(&mut shell),
+        "## What happened\n\n## Open threads\n\n- Who cut the ropes?\n",
+        "a line under the heading"
+    );
+    shell.type_text("Fog.");
+    let fog = session_words(&mut shell);
+    assert!(
+        fog.starts_with("## What happened\nFog.\n## Open threads"),
+        "{fog:?}"
+    );
+    // The next session: the tile follows to its note.
+    load_session(&mut shell, SESSION_WORDS);
+    shell.update(|root, _, _| root.app.sessions.save_pending());
+    let old = session_file(&mut shell);
+    new_session(&mut shell);
+    let words = painted_in(&mut shell, "What happened");
+    assert!(
+        !words.contains("Wolves at the ford."),
+        "an old session's words are never shown: {words}"
+    );
+    assert_ne!(session_file(&mut shell), old, "the new session's note is open");
+    shell.capture("screen-section-missing__03-next-session__1920x1080");
+}
+
+/// Each state of the section tile at each size: words in a wide and in a narrow tall span, a
+/// section with no line yet, a heading the note does not have, a note that is not there, and a
+/// tile with the keyboard. A frame where nothing changed reads no note's headings again.
+#[test]
+fn section_tile_states() {
+    for window in SIZES {
+        let name = sized("screen-section-states", window);
+        let mut shell = Shell::with_size(&name, Seed::World, size(px(window.0), px(window.1)));
+        playing(&mut shell);
+        new_session(&mut shell);
+        shell.wait_for_index();
+        write_screen(
+            &mut shell,
+            &sections_file(&[
+                ("happened", 0, 0, 6, 4, r#""heading": "What happened""#),
+                ("threads", 6, 0, 3, 8, r#""heading": "Open threads""#),
+                ("plan", 9, 0, 3, 2, r#""heading": "Recap""#),
+                ("npcs", 9, 2, 3, 3, r#""heading": "NPCs""#),
+                (
+                    "gone",
+                    0,
+                    4,
+                    6,
+                    2,
+                    r#""note": "World/Gone.md", "heading": "Ships""#,
+                ),
+                (
+                    "trips",
+                    0,
+                    6,
+                    6,
+                    4,
+                    r#""note": "Gate Mechanics.md", "heading": "Forced trips""#,
+                ),
+            ]),
+        );
+        load_session(
+            &mut shell,
+            &format!(
+                "## Recap\n{}",
+                SESSION_WORDS.replace(
+                    "- Who cut the ropes?\n",
+                    "- Who cut the ropes?\n- Where did the cart go?\n- Who paid the toll?\n\
+                     - Who lit the fires?\n"
+                )
+            ),
+        );
+        let words = painted(&mut shell);
+        for state in [
+            "Wolves at the ford.",
+            "Nothing under “Recap” yet.",
+            "No “NPCs” heading in this session’s note.",
+            "No note at “World/Gone.md”.",
+            "Every forced trip rolls here.",
+        ] {
+            assert!(words.contains(state), "{state}: {words}");
+        }
+        let suffix = dims(window);
+        shell.capture(&format!("screen-section-states__01-states__{suffix}"));
+        shell.press("ctrl-j");
+        shell.capture(&format!("screen-section-states__02-focused__{suffix}"));
+        shell.settle();
+        let read = splat_content_ui::note_draft::headings::headings_read();
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+        assert_eq!(
+            splat_content_ui::note_draft::headings::headings_read(),
+            read,
+            "a frame where nothing changed reads no headings"
+        );
+    }
 }
