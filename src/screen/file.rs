@@ -93,7 +93,9 @@ pub fn built_in() -> Screen {
 /// lenient where the design says so, and these changes are not written until the DM's next act:
 /// a place outside the 12 columns is brought inside them (and up to its kind's least span); a
 /// tile that shares a cell with an earlier one moves down to the first free rows; a second tile
-/// (in any grid) or grid with one id gets a new one; a file with no grid has one empty grid.
+/// of a grid, or a second grid, with one id gets a new one; a file with no grid has one empty
+/// grid. Two grids may each have a tile of one id (the window keeps their state apart by
+/// `TileKey`).
 pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     let file: File = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
     if file.version != VERSION {
@@ -111,9 +113,6 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
             let read_id = tile.id.clone();
             let id = unique(tile.id, number, |id| {
                 laid.tile(&TileId(id.to_owned())).is_some()
-                    || grids
-                        .iter()
-                        .any(|grid| grid.tile(&TileId(id.to_owned())).is_some())
             });
             let as_read = id == read_id
                 && [tile.col, tile.row, tile.cols, tile.rows]

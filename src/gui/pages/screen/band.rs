@@ -2,9 +2,9 @@
 //! shown grid's name in muted `Small`; at the centre one dot for each grid (none with one grid),
 //! the shown grid's in the text colour; hover or keyboard focus on a dot shows that grid's
 //! preview above it. `Arrange` comes at its right end with Arrange mode.
-use super::Shown;
 use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
+use crate::screen::ShownGrid;
 use crate::screen::{self, Grid};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
@@ -17,7 +17,7 @@ const PREVIEW_WIDTH: f32 = 192.0;
 /// The band.
 pub(super) fn render(
     root: &mut SplatRoot,
-    shown: &Shown,
+    shown: &ShownGrid,
     grid_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -32,16 +32,8 @@ pub(super) fn render(
                 .push(cx.focus_handle().tab_stop(true));
         }
         let row_height = screen::settings(&root.app.screen_kept).row_height.px();
-        let grids: Vec<Grid> = root
-            .app
-            .screen
-            .screen()
-            .map(|screen| screen.grids().to_vec())
-            .unwrap_or_default();
-        for (at, grid) in grids.iter().enumerate() {
-            dots = dots.child(dot(
-                root, shown, at, grid, grid_width, row_height, window, cx,
-            ));
+        for at in 0..shown.grids.len() {
+            dots = dots.child(dot(root, shown, at, grid_width, row_height, window, cx));
         }
     }
     div()
@@ -66,9 +58,8 @@ pub(super) fn render(
 #[allow(clippy::too_many_arguments)]
 fn dot(
     root: &mut SplatRoot,
-    shown: &Shown,
+    shown: &ShownGrid,
     at: usize,
-    grid: &Grid,
     grid_width: Pixels,
     row_height: f32,
     window: &mut Window,
@@ -76,10 +67,10 @@ fn dot(
 ) -> AnyElement {
     let c = colors();
     let focus = root.pages.screen.dots[at].clone();
-    let name = format!("Show grid “{}”", grid.name);
+    let (grid_id, grid_name) = shown.grids[at].clone();
+    let name = format!("Show grid “{grid_name}”");
     let id = ElementId::Name(format!("screen-dot-{at}").into());
     let campaign = shown.campaign;
-    let grid_id = grid.id.clone();
     let button = div()
         .id(id)
         .flex()
@@ -125,6 +116,16 @@ fn dot(
     if !previewing {
         return button.into_any_element();
     }
+    // Only the grid previewed is read, from the DM screen as read: no copy of the others.
+    let Some(grid) = root
+        .app
+        .screen
+        .screen()
+        .ok()
+        .and_then(|screen| screen.grids().get(at))
+    else {
+        return button.into_any_element();
+    };
     let preview = preview(grid, grid_width, row_height, window);
     kit::layer::attach(
         div().child(button),

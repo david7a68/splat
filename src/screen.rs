@@ -18,6 +18,7 @@ mod kind;
 mod mode;
 mod settings;
 mod state;
+mod view;
 mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
@@ -30,6 +31,7 @@ pub use mode::Mode;
 pub use mode::Move;
 pub use settings::{Kept, settings};
 pub use state::{DmScreen, Screen, Unreadable};
+pub use view::{ShownGrid, TileKey, View};
 #[cfg_attr(
     not(test),
     expect(

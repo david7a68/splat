@@ -1,13 +1,15 @@
 //! The DM screen's keys. F6 and Shift+F6 move the keyboard to the next and the previous tile in
 //! reading order, and wrap; Alt+1 to Alt+9 go to tile N. Ctrl+PageDown and Ctrl+PageUp show the
-//! next and the previous grid and stop at the ends; Ctrl+1 to Ctrl+9 show grid N. Any other key
-//! goes to the tile that holds the keyboard (`tiles::key`). No key hint is drawn.
+//! next and the previous grid and stop at the ends; Ctrl+1 to Ctrl+9 show grid N. Up and Down
+//! move between a tile's rows (`tile::step_rows`); any other key goes to the tile that holds the
+//! keyboard (`tiles::key`). No key hint is drawn.
 //!
 //! The root's key listener calls [`key_down`] wherever the keyboard is (a rail item just
-//! pressed, Lookup beside the page), so the keys work while the DM screen is shown.
-use super::{Shown, tiles};
+//! pressed, Lookup beside the page). The keys act only on the grid the page shows: each takes
+//! the [`ShownGrid`] of the page's one [`View`], so with the empty state or a fault no key acts.
+use super::{tile, tiles};
 use crate::gui::SplatRoot;
-use crate::screen::TileId;
+use crate::screen::{ShownGrid, TileKey, View};
 use gpui::{Context, KeyDownEvent, Window};
 
 /// The page's keys, while it is shown.
@@ -23,7 +25,7 @@ pub(crate) fn key_down(
     {
         return;
     }
-    let Some(shown) = super::shown(root) else {
+    let Some(View::Grid(shown)) = super::view(root) else {
         return;
     };
     let keystroke = &event.keystroke;
@@ -53,37 +55,30 @@ pub(crate) fn key_down(
     }
 }
 
-/// The tiles of the grid shown, in reading order.
-fn order(shown: &Shown) -> Vec<TileId> {
-    shown
-        .grid
-        .reading_order()
-        .into_iter()
-        .map(|tile| tile.id.clone())
-        .collect()
-}
-
-/// The tile that holds the keyboard, by its place in reading order.
+/// The tile of the shown grid that holds the keyboard, by its place in reading order.
 fn holding(
-    root: &mut SplatRoot,
-    order: &[TileId],
+    root: &SplatRoot,
+    order: &[TileKey],
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<usize> {
-    order.iter().position(|id| {
+    order.iter().position(|key| {
         root.pages
             .screen
-            .tiles
-            .get(id)
+            .tile_if(key)
             .is_some_and(|state| state.focus.contains_focused(window, cx))
     })
+}
+
+fn order(shown: &ShownGrid) -> Vec<TileKey> {
+    shown.tiles().into_iter().map(|(key, _)| key).collect()
 }
 
 /// F6 (`step` 1) and Shift+F6 (`step` -1): the next or previous tile, wrapping; from no tile,
 /// the first or the last.
 fn step_tile(
     root: &mut SplatRoot,
-    shown: &Shown,
+    shown: &ShownGrid,
     step: isize,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -104,46 +99,49 @@ fn step_tile(
 /// Give tile `at` (in reading order) the keyboard; a number past the last tile does nothing.
 fn focus_tile(
     root: &mut SplatRoot,
-    shown: &Shown,
+    shown: &ShownGrid,
     at: usize,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if let Some(id) = order(shown).get(at) {
-        let focus = root.pages.screen.tile(id, cx).focus.clone();
+    if let Some(key) = order(shown).get(at) {
+        let focus = root.pages.screen.tile(key, cx).focus.clone();
         window.focus(&focus, cx);
     }
     true
 }
 
 /// Show grid `at`; past the last grid nothing changes (the keys stop at the ends).
-fn show_grid(root: &mut SplatRoot, shown: &Shown, at: usize) -> bool {
+fn show_grid(root: &mut SplatRoot, shown: &ShownGrid, at: usize) -> bool {
     if let Some((id, _)) = shown.grids.get(at) {
         root.app.screen_kept.show(shown.campaign, id);
     }
     true
 }
 
-/// A plain key for the tile that holds the keyboard.
+/// A plain key for the tile that holds the keyboard: Up and Down in its rows, else its kind's.
 fn tile_key(
     root: &mut SplatRoot,
-    shown: &Shown,
+    shown: &ShownGrid,
     key: &str,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    let order = order(shown);
+    let tiles = shown.tiles();
+    let order: Vec<TileKey> = tiles.iter().map(|(key, _)| key.clone()).collect();
     let Some(at) = holding(root, &order, window, cx) else {
         return false;
     };
-    let Some(tile) = shown.grid.tile(&order[at]) else {
-        return false;
-    };
+    let (held, tile) = &tiles[at];
+    match key {
+        "up" => return tile::step_rows(root, held, -1, window, cx),
+        "down" => return tile::step_rows(root, held, 1, window, cx),
+        _ => {}
+    }
     let own = root
         .pages
         .screen
-        .tiles
-        .get(&tile.id)
+        .tile_if(held)
         .is_some_and(|state| state.focus.is_focused(window));
     tiles::key(root, tile, key, own, cx)
 }

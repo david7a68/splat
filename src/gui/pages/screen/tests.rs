@@ -68,16 +68,39 @@ fn focused_tile(shell: &mut Shell) -> Option<String> {
     shell.update(|root, window, cx| {
         root.pages
             .screen
+            .loaded
+            .as_ref()?
             .tiles
             .iter()
             .find(|(_, state)| state.focus.contains_focused(window, cx))
-            .map(|(id, _)| id.0.clone())
+            .map(|(key, _)| key.tile().0.clone())
+    })
+}
+
+/// The party tile's row that has the keyboard, in the grid shown.
+fn row_with_keyboard(shell: &mut Shell) -> Option<usize> {
+    shell.update(|root, window, _| {
+        root.pages
+            .screen
+            .loaded
+            .as_ref()?
+            .tiles
+            .values()
+            .find_map(|state| {
+                state
+                    .row_focus
+                    .iter()
+                    .position(|focus| focus.is_focused(window))
+            })
     })
 }
 
 /// The name of the grid shown.
 fn grid_shown(shell: &mut Shell) -> String {
-    shell.read(|root| super::shown(root).expect("a grid").grid.name)
+    shell.update(|root, _, _| match super::view(root) {
+        Some(crate::screen::View::Grid(shown)) => shown.grid.name,
+        _ => panic!("a grid shows"),
+    })
 }
 
 fn tile(shell: &mut Shell, title: &str) -> Bounds<Pixels> {
@@ -102,7 +125,7 @@ const TWO_GRIDS: &str = r#"{
     { "id": "notes", "name": "Notes", "tiles": [
       { "id": "npcs", "col": 0, "row": 0, "cols": 4, "rows": 4, "kind": "section",
         "heading": "NPCs" },
-      { "id": "party-2", "col": 4, "row": 0, "cols": 8, "rows": 1, "kind": "party" }
+      { "id": "party", "col": 4, "row": 0, "cols": 8, "rows": 1, "kind": "party" }
     ] }
   ]
 }"#;
@@ -128,8 +151,40 @@ fn play_shows_the_party_and_the_fight() {
             words.contains("Party ") && !words.contains(crate::NO_FIGHT_OPEN),
             "the sides' lines: {words}"
         );
+        // The rows are a table: a stat starts at one x in every row.
+        let ac = |shell: &mut Shell, row: usize| {
+            shell
+                .bounds(&format!("party row {row} stat 0"))
+                .unwrap_or_else(|| panic!("row {row}'s AC"))
+                .left()
+        };
+        let first = ac(&mut shell, 0);
+        for row in 1..4 {
+            assert_eq!(
+                ac(&mut shell, row),
+                first,
+                "AC starts at one x in row {row}"
+            );
+        }
         shell.capture(&format!("screen-play__01-tiles__{}", dims(window)));
         if window == SIZES[1] {
+            // A frame with no change works out neither the session being played nor the party
+            // tile's items (each is kept for its inputs).
+            shell.display_frame(std::time::Duration::from_millis(16));
+            crate::sessions::page::PLAYED_WORK.with(|work| work.set(0));
+            super::tiles::PARTY_WORK.with(|work| work.set(0));
+            shell.display_frame(std::time::Duration::from_millis(16));
+            shell.display_frame(std::time::Duration::from_millis(16));
+            assert_eq!(
+                crate::sessions::page::PLAYED_WORK.with(std::cell::Cell::get),
+                0,
+                "an unchanged frame does not work out the session being played"
+            );
+            assert_eq!(
+                super::tiles::PARTY_WORK.with(std::cell::Cell::get),
+                0,
+                "an unchanged frame does not work out the party tile's items"
+            );
             shell.click("Open the fight");
             assert_eq!(
                 shell.read(|root| root.app.page),
@@ -169,6 +224,21 @@ fn no_session_played_is_the_empty_state() {
         assert!(shell.bounds("tile Party").is_none(), "no tile shows");
         shell.capture(&format!("screen-empty__01-not-played__{}", dims(window)));
         if window == SIZES[0] {
+            // With no grid drawn, the grid's keys do nothing: no grid is kept as shown, and no
+            // tile takes the keyboard.
+            write_screen(&mut shell, TWO_GRIDS);
+            shell.press("ctrl-2");
+            shell.press("ctrl-pagedown");
+            assert!(
+                shell.read(|root| root.app.screen_kept.shown.is_empty()),
+                "Ctrl+2 keeps no grid while the empty state shows"
+            );
+            shell.press("f6");
+            assert_eq!(
+                focused_tile(&mut shell),
+                None,
+                "F6 gives no tile the keyboard while the empty state shows"
+            );
             shell.click("Go to Sessions");
             assert_eq!(shell.read(|root| root.app.page), Page::Sessions);
         }
@@ -236,7 +306,68 @@ fn two_grids_show_dots_and_a_preview() {
         );
         assert!(shell.bounds("tile Party").is_some(), "the other tile works");
         shell.capture(&format!("screen-grids__04-notes__{suffix}"));
+        if window == SIZES[1] {
+            // Up and Down bring the player whose row has the keyboard into view: the Notes
+            // grid's party tile has room for one row.
+            shell.press("alt-2");
+            for _ in 0..3 {
+                shell.press("down");
+            }
+            assert_eq!(row_with_keyboard(&mut shell), Some(2));
+            let party = tile(&mut shell, "Party");
+            let row = shell
+                .bounds("id:screen-party-party-2")
+                .expect("the third player's row is drawn");
+            assert!(
+                row.top() >= party.top() && row.bottom() <= party.bottom(),
+                "the row with the keyboard is in view: {row:?} in {party:?}"
+            );
+            // One tile id on both grids: each grid's tile has its own state.
+            shell.press("ctrl-1");
+            assert_eq!(
+                party_states(&mut shell),
+                ["notes", "table"],
+                "the two party tiles keep two states"
+            );
+            // An outside edit removes the Table's party: its state is retired, the other stays.
+            write_screen(
+                &mut shell,
+                &TWO_GRIDS.replace(
+                    r#"{ "id": "party", "col": 0, "row": 0, "cols": 5, "rows": 3, "kind": "party" },"#,
+                    "",
+                ),
+            );
+            assert_eq!(
+                party_states(&mut shell),
+                ["notes"],
+                "a tile the file no longer holds keeps no state"
+            );
+            write_screen(&mut shell, TWO_GRIDS);
+            assert_eq!(party_states(&mut shell), ["notes", "table"]);
+        }
     }
+}
+
+/// The grids of the party tiles that have window state, in order.
+fn party_states(shell: &mut Shell) -> Vec<String> {
+    shell.read(|root| {
+        let mut grids: Vec<String> = root
+            .pages
+            .screen
+            .loaded
+            .as_ref()
+            .map(|loaded| {
+                loaded
+                    .tiles
+                    .keys()
+                    .filter(|key| key.tile().0 == "party")
+                    .map(|key| key.grid().0.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        grids.sort();
+        grids
+    })
 }
 
 /// The contract's keys: F6 and Shift+F6 go round the tiles in reading order, Alt+N goes to tile
@@ -326,11 +457,23 @@ fn keys_move_between_tiles_and_grids() {
         "the grid shown is kept for the campaign"
     );
     shell.press("ctrl-1");
-    // The party tile: Down chooses the next player, Enter opens their sheet.
+    // The party tile: Tab reaches the first player's row; Down moves the keyboard to the next
+    // player, and Enter opens that player's sheet, never the row Tab reached.
     shell.press("alt-1");
+    shell.press("tab");
+    assert_eq!(
+        row_with_keyboard(&mut shell),
+        Some(0),
+        "Tab reaches the first player's row"
+    );
     shell.press("down");
     shell.press("down");
     shell.press("up");
+    assert_eq!(
+        row_with_keyboard(&mut shell),
+        Some(1),
+        "Down and Up move the keyboard"
+    );
     let chosen = shell.read(|root| root.app.party.reader.members[1].id.clone());
     shell.press("enter");
     assert_eq!(
@@ -416,8 +559,16 @@ fn an_outside_change_is_read_when_it_lands() {
     let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
     fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Night\"")).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    shell.settle();
-    assert_eq!(grid_shown(&mut shell), "Night", "read within a second");
+    // No forced draw: only the frame the page asked for reads the file.
+    shell.idle_until_closed(std::time::Duration::from_millis(200));
+    let read = shell.read(|root| {
+        root.app
+            .screen
+            .screen()
+            .map(|screen| screen.grids()[0].name.clone())
+            .unwrap_or_default()
+    });
+    assert_eq!(read, "Night", "read within a second, with no other frame");
     fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Dawn\"")).unwrap();
     shell.focus_window_again();
     assert_eq!(

@@ -145,10 +145,9 @@ pub(super) fn render(
     // Ctrl+S saves the open repair that can save, else the package choices (`save_shortcut`).
     // The tab takes the keyboard while nothing else holds it, so the key reaches it.
     let focus = root
-        .pages
-        .campaigns
-        .focus
-        .get_or_insert_with(|| cx.focus_handle())
+        .page_focus
+        .of(crate::Page::Campaign)
+        .expect("Campaign takes the keyboard")
         .clone();
     let unheld = window.focused(cx).is_none() || root.focus.is_focused(window);
     if unheld && !root.modal_open(cx) {
