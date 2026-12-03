@@ -731,10 +731,10 @@ fn the_lookup_tile_is_the_windows_lookup() {
         shell.press("f6");
         shell.press("ctrl-k");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("lookup"));
-        shell.type_text("wolf");
+        shell.type_text("minion");
         assert_eq!(
             shell.read(|root| root.app.lookup.query().to_owned()),
-            "wolf",
+            "minion",
             "Ctrl+K selects the search"
         );
         let wolf = lookup_entry(&mut shell).expect("another entry");
@@ -823,6 +823,13 @@ fn the_lookup_tile_is_the_windows_lookup() {
         );
         assert!(!side_panel(&mut shell), "no panel in Arrange");
         assert_eq!(lookup_place(&mut shell), Place::Arranged, "the tile stays");
+        // Back in Play, nothing of them happened: no Trackers, the same entry.
+        shell.click("Done");
+        assert_eq!(lookup_place(&mut shell), Place::Tile);
+        assert!(
+            !shell.read(|root| root.app.lookup.on_trackers()),
+            "Ctrl+T in Arrange showed no Trackers"
+        );
     }
 }
 
