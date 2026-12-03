@@ -65,8 +65,24 @@ pub(super) fn render(
             .min_w_0()
             .flex()
             .flex_row()
+            .items_center()
             .justify_end()
-            .child(super::arrange::arrange_button(stacked, cx)),
+            .gap(S)
+            // A blocked `Arrange` says why without a hover, whole: the end takes its width, and
+            // the dots give up the centre.
+            .when(stacked, |end| {
+                end.flex_none()
+                    .child(div().min_w_0().child(kit::text::one_line(
+                        Type::Small,
+                        c.muted,
+                        super::arrange::STACKED,
+                    )))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .child(super::arrange::arrange_button(stacked, cx)),
+            ),
     )
     .into_any_element()
 }
@@ -143,7 +159,7 @@ fn dot(
     else {
         return button.into_any_element();
     };
-    let preview = preview(grid, grid_width, row_height, window);
+    let preview = preview(grid, grid_width, row_height);
     kit::layer::attach(
         div().child(button),
         &ElementId::Name(format!("screen-preview-{at}").into()),
@@ -154,31 +170,28 @@ fn dot(
 }
 
 /// A grid's preview: its name in `Strong` and its outline, one hairline box for each tile at its
-/// place, `PREVIEW_WIDTH` wide, with the tile's title in `Small` where the box holds it. It draws
-/// no tile content.
-fn preview(grid: &Grid, grid_width: Pixels, row_height: f32, window: &mut Window) -> AnyElement {
+/// place, `PREVIEW_WIDTH` wide. A row is at least one `Small` line and its padding high, so every
+/// box holds its tile's title in `Small` (cut with `…` in a narrow box). It draws no tile content.
+fn preview(grid: &Grid, grid_width: Pixels, row_height: f32) -> AnyElement {
     let c = colors();
     let scale = PREVIEW_WIDTH / f32::from(grid_width).max(PREVIEW_WIDTH);
+    let line = f32::from(Type::Small.line());
     let (laid, height) = screen::lay(
         grid.reading_order()
             .into_iter()
             .map(|tile| (tile, tile.place))
             .collect(),
         PREVIEW_WIDTH,
-        row_height * scale,
+        (row_height * scale).max(line + f32::from(theme::HAIRLINE_WIDTH) * 2.0),
         f32::from(L) * scale,
         false,
     );
-    let line = f32::from(Type::Small.line());
     let mut outline = div()
         .relative()
         .w(px(PREVIEW_WIDTH))
         .h(px(height.max(line)));
     for (tile, rect) in &laid {
         let title = tile.kind.title().to_string();
-        let room = rect.width - f32::from(XS) * 2.0;
-        let holds = f32::from(kit::measure::width(window, Type::Small, &title)) <= room
-            && rect.height >= line + f32::from(XS);
         outline = outline.child(
             div()
                 .absolute()
@@ -190,9 +203,7 @@ fn preview(grid: &Grid, grid_width: Pixels, row_height: f32, window: &mut Window
                 .border(theme::HAIRLINE_WIDTH)
                 .border_color(c.muted)
                 .overflow_hidden()
-                .when(holds, |tile| {
-                    tile.child(kit::text::one_line(Type::Small, c.muted, title))
-                }),
+                .child(kit::text::one_line(Type::Small, c.muted, title)),
         );
     }
     let layer = div()

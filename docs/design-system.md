@@ -261,7 +261,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws the partly-chosen dash. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Menu (`menu`) | `MenuButton::new(id, Button).item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().on_click(f))` | A row's `⋯`, `New ▾`. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().on_click(f))` | A row's `⋯`, `New ▾`. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
@@ -3680,7 +3680,10 @@ separate tiles.
 - The grid scrolls down when its last row is below the page's room. It never scrolls sideways.
 - **Stacked.** In a room narrower than 720 px (a narrow window, or a side panel beside the page) the grid
   shows as one column: every tile at the full width and at its own height, in reading order (by row, then by
-  column). Arrange mode is blocked there with `Make the window wider to arrange tiles.`
+  column). Arrange mode is blocked there: the band says `Make the window wider to arrange tiles.` in muted
+  `Small` before the blocked `Arrange`, so the reason shows without a hover.
+- A grid with no tiles says `This grid has no tiles.` with its next step under it: `Arrange`, or, while the
+  grid is stacked, `Make the window wider to arrange tiles.` in muted `Small`.
 - The row height is kept for each computer (UI state), because it follows the monitor. One function gives the
   DM screen's settings (`screen::settings`), so the place they are kept can change without a change to a
   caller.
@@ -3691,8 +3694,9 @@ separate tiles.
   grid's dot in the text colour and the others in `faint`; at the right the quiet action `Arrange`. With one
   grid there is no dot. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
   **preview** in a raised layer above it: the grid's name in `Strong` and its outline, one hairline box for
-  each tile at its place, 192 px wide, with the tile's title in `Small` where the box holds it. The preview
-  draws no tile content.
+  each tile at its place, 192 px wide. A preview row is at least one `Small` line and its padding high, so
+  every box holds its tile's title in `Small` (cut with `…` in a narrow box). The preview draws no tile
+  content. A dot with the keyboard has the focus ring on its 24 px target.
 - Ctrl+PageDown and Ctrl+PageUp show the next and the previous grid, and stop at the ends. Ctrl+1 to Ctrl+9
   show grid N. The grid shown, and the tab shown in each entry tile, are kept for the window and the
   campaign (UI state), not in the campaign's file.
@@ -3713,26 +3717,32 @@ over a change it did not see.
   title line, and under it, when its settings say more than its title, one muted `Small` line of them (a
   section tile: `This session · NPCs`); a kind with nothing more to say (`Party`) shows its title line
   only. The kind's own view is not built, so nothing in it can take a press, a key or the keyboard. Each
-  tile then has a hairline frame with `RADIUS_CONTROL`, and its title line gains `Settings` (a gear) and
+  tile then has a hairline frame with `RADIUS_CONTROL`, drawn `XS` outside the tile's text edge, so the
+  title keeps its place in both modes, and its title line gains `Settings` (a gear) and
   `Remove` (`×`) at its end. The grid shows its free cells as one faint dot at each crossing of a column
   gap and a row gap (at the gap's centre), none under a tile, for the rows in use and two more or for the
   rows that fill the room, whichever is more; only the rows in view are painted.
   A small form opened in Arrange (a tile's settings, `Rename`) is Arrange's: when Arrange ends (`Done`, a
   room that turns stacked, the session no longer played), it closes and its words go, with no write.
-  - **Move.** A drag on a tile moves it. An outline at whole cells follows the pointer, in the accent colour
-    where the tile can go and in the warning colour with the word `Taken` where another tile is. A release
+  - **Move.** A drag on a tile moves it. An outline at whole cells follows the pointer, drawn as the tile's
+    frame is and holding the tile's title in `Label` at its text edge: in the accent colour where the tile
+    can go, and in the warning colour where another tile is, with `Taken by “Party”` under the title in
+    plain warning-colour `Small` (`Taken` when more than one tile is in the way). The tile being dragged is
+    faded until the drag ends. A release
     over taken cells puts the tile back. Escape drops a drag with no write; so does a change of the grid
     shown, a change of the tile from outside, a room that turns stacked, and the session no longer played.
-  - **Resize.** A 24 px handle at the tile's bottom right corner changes its spans. It stops at the tile
-    kind's least span, at column 12, and at another tile: the outline shows the span the tile reaches, and a
-    release writes that span.
+  - **Resize.** A 24 px handle at the tile's bottom right corner changes its spans; its grip is drawn
+    12 px, muted, and in the text colour on hover. It stops at the tile kind's least span, at column 12, and
+    at another tile: the outline (with the title, as for a move) shows the span the tile reaches, the tile is
+    faded, and a release writes that span.
   - **Keys.** With a tile focused, the arrows move it by one cell, Shift with an arrow changes its span, and
     Delete removes it. A move or a span that is not free does nothing.
-  - **Add.** `Add tile` in the band is a menu of the tile kinds. The new tile takes the first free place of
+  - **Add.** `Add tile` in the band is a menu of the tile kinds, at least as wide as its button. The new tile takes the first free place of
     its default span in reading order, shows whole (the grid scrolls to it), and its settings open when its
     kind has any.
   - **Grids.** In Arrange mode the band shows the grids' names as tabs in place of the dots, then `Add grid`,
-    and a `⋯` for the shown grid with `Rename` (a small dialog) and `Remove grid`. A new grid is named
+    and a `⋯` for the shown grid (a 24 px icon button named `More for grid “<name>”`) with `Rename` (a
+    small dialog) and `Remove grid`. A new grid is named
     `Grid N`, is empty, and is shown. Two grids may have one name; each tab is its grid's. A blank name is
     refused, and the dialog stays open with `Give it a name.` At the band's right end are `Add tile`, `Row
     height` (its name in muted `Small` before the stepper: − and + move by 4, and a typed height is taken
@@ -3771,8 +3781,11 @@ over a change it did not see.
   write, and only while the file still holds the bytes Splat read. When it holds other bytes, Splat keeps
   them, shows what they hold, and says `DM screen.json changed outside Splat. Your last change was not
   saved.` A change of the file from outside is read when it lands, in either mode.
-- A file that does not parse stops only the DM screen: the page says `Splat cannot read DM screen.json`, the
-  reason and its line, with `Open the folder`. The rest of the campaign works. Splat never replaces a file
+- A file that does not parse stops only the DM screen: the page says what is wrong and where in plain
+  words (`Splat cannot read line 3 of DM screen.json.`, or `Splat cannot read DM screen.json.` when the
+  parser gives no line), then the parser's words in muted `Small` (`outcome::fault_words`: `DM screen.json ·
+  line 3: …`), then the next step, `Fix the line in an editor. Splat reads the file again when it
+  changes.` (`Splat reads the file again when it changes.` with no line), with `Open the folder`. The rest of the campaign works. Splat never replaces a file
   it could not read.
 - Every level keeps the fields this Splat does not know (a newer Splat on another computer wrote them): the
   file's, a grid's and a tile's, each with its value, through every write. Splat keeps a field it does not
@@ -3790,7 +3803,7 @@ over a change it did not see.
   DM's words as they wrote them: `screen::Title`), then the tile's own actions
   as icon buttons at its end, each 24 px and clear of the tile's edge. A hairline lies under it. The title
   shortens with `…` and keeps its whole words in hover and its accessible name.
-- **Focus.** The tile that holds the keyboard has its title in the text colour and an accent rule under the
+- **Focus.** The tile that holds the keyboard has its title in the text colour and a 2 px accent rule under the
   title line in place of the hairline; the others have a muted title. Nothing changes size.
 - **Body and footer.** A tile is a `Pane`: its body scrolls inside it beside a lane kept for its scroll bar,
   and its results, reasons and notices are in its own footer, by the rules of [Panes and
@@ -3834,7 +3847,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | Section | The heading's words | 3 × 2 | 4 × 5 |
 | Entries | `Entries` | 3 × 3 | 4 × 6 |
 | Lookup | `Lookup` | 4 × 4 | 4 × 8 |
-| Party | `Party` | 2 × 1 | 4 × 3 |
+| Party | `Party` | 2 × 2 | 4 × 3 |
 | Encounters | `Fights and groups` | 3 × 2 | 4 × 4 |
 | Run | `Fight` | 2 × 1 | 3 × 2 |
 | Quick actions | `Quick actions` | 2 × 1 | 3 × 2 |
@@ -3945,7 +3958,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
   tile taller than it is wide, an item wraps: portrait and name on its first line, HP on its second, and the
   stats on a third, with `M` between items.
 - Up and Down move between players. Enter or a press opens the sheet on Party. Items that do not fit scroll.
-- The source status stands at the title line's end, in its short form when the full one does not fit.
+- The source status stands at the title line's end as muted `Small` words with no icon (so it does not read
+  as a button), in its short form when the full one does not fit.
 
 ### Encounter tile
 
@@ -3963,7 +3977,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - While a fight is open: the round, the current turn's name in `Name`, `Next:` and the next name in muted
   `Small`, then one line for each side with its count and its HP states (`Party 4 · 1 bloodied`). It reads the
   run, and changes nothing.
-- Enter or a press on `Open the fight` (an icon button at the title line's end, so the body fits the kind's
+- Enter or a press on `Open the fight` (an icon button with the open icon at the title line's end, so the body fits the kind's
   default span) shows the Run page. With no fight open: `No fight open`.
 
 ### Quick-action tile and Due tile

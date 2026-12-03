@@ -52,6 +52,9 @@ pub(crate) struct Open {
 
 /// Open the settings of the tile `key` names, in Arrange mode: true when its kind has any.
 pub(super) fn open(root: &mut SplatRoot, key: &TileKey, title: String, window: &Window) -> bool {
+    if !arrange::acts_on(root, window, key.grid()) {
+        return false;
+    }
     let Some(draft) = root
         .app
         .screen

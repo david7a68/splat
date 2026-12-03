@@ -59,7 +59,7 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
             )
             .into(),
         ),
-        icons::RUN,
+        icons::OPEN_OUT,
         "Open the fight",
     )
     .hint("Open the fight (Enter)")

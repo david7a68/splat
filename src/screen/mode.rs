@@ -268,6 +268,29 @@ pub struct Ground {
     pub stacked: bool,
 }
 
+/// The mode as a frame draws it ([`PageMode::last`]): whether it arranges, the drag's tile and
+/// places, the form open. Only reads: every move ([`Mode::go`]) and every change of a form
+/// ([`Mode::open`], [`Mode::close`], [`Mode::form_mut`]) takes `&mut Mode`, which only
+/// [`PageMode::at`] gives.
+pub struct Drawn<'m, F>(&'m Mode<F>);
+
+impl<'m, F> Drawn<'m, F> {
+    /// Whether the mode is Arrange.
+    pub fn arranging(&self) -> bool {
+        self.0.arranging()
+    }
+
+    /// The drag in progress, to draw: its tile and places (its hold stays the mode's).
+    pub fn drag(&self) -> Option<&'m Dragging> {
+        self.0.drag()
+    }
+
+    /// The form open, to draw.
+    pub fn form(&self) -> Option<&'m F> {
+        self.0.form()
+    }
+}
+
 /// The page's mode, kept with the window. A handler reads it only through [`Self::at`], which
 /// brings it up to date with the page's ground first; so a release, a key or a `Save` that
 /// comes before the next frame acts on the mode as the page is now, never as the last frame
@@ -299,11 +322,12 @@ impl<F> PageMode<F> {
         &mut self.mode
     }
 
-    /// The mode as the last [`Self::at`] left it: for the frame that `at` began (the render
-    /// calls it first) and for the rest of the event that called it. An act never starts from
-    /// it alone.
-    pub fn last(&self) -> &Mode<F> {
-        &self.mode
+    /// What the frame draws, as the last [`Self::at`] left the mode (the render calls `at`
+    /// first). It is [`Drawn`]: it reads, and has no move, no form to change and no way to the
+    /// mode, so a handler cannot act on the mode of the last frame; it gets the mode only
+    /// through `at`.
+    pub fn last(&self) -> Drawn<'_, F> {
+        Drawn(&self.mode)
     }
 
     /// The grid shown became `grid` (`Kept::show`, the one way it changes): a drag on another

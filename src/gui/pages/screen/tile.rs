@@ -210,17 +210,7 @@ pub(super) fn render(
                 .id(part("title-words"))
                 .flex_1()
                 .min_w_0()
-                .child({
-                    let color = if focused { c.text } else { c.muted };
-                    match &title {
-                        crate::screen::Title::Kind(words) => {
-                            kit::text::one_line(Type::Label, color, words.clone())
-                        }
-                        crate::screen::Title::Words(words) => {
-                            kit::text::as_written(Type::Label, color, words.clone()).truncate()
-                        }
-                    }
-                })
+                .child(title_words(&title, if focused { c.text } else { c.muted }))
                 .with_tooltip(title.to_string()),
         )
         .child(
@@ -272,10 +262,18 @@ pub(super) fn render(
         pane = pane.footer(lines);
     }
     let layer = if arranging {
-        super::arrange::tile_layer(root, key, tile, cx)
+        super::arrange::tile_layer(root, key, tile, (room.width, room.height), cx)
     } else {
         Vec::new()
     };
+    // The tile a drag moves or resizes is faded until the drag ends; its outline holds its title.
+    let dragged = root
+        .pages
+        .screen
+        .mode
+        .last()
+        .drag()
+        .is_some_and(|drag| drag.key() == key);
     let tile_box = div()
         .id(part("box"))
         .relative()
@@ -283,9 +281,9 @@ pub(super) fn render(
         .track_focus(&focus)
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
-        // In Arrange the frame lies on the tile's edge, inside the grid's clip, and the stand-in
-        // keeps `XS` from it.
-        .when(arranging, |tile| tile.p(XS))
+        // In Arrange the frame lies `XS` outside the tile (`arrange::tile_layer`), so its title
+        // keeps its place in both modes.
+        .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY))
         .child(pane)
         .children(layer);
     kit::target(tile_box, format!("tile {title}")).into_any_element()
@@ -432,6 +430,17 @@ pub(super) fn step_rows(
 }
 
 use kit::WithTooltip as _;
+
+/// A tile's title on one line: a kind's name in the title's capitals, the DM's words as they
+/// wrote them (`NPCs`). Every place that draws a tile's title draws it here.
+pub(super) fn title_words(title: &crate::screen::Title, color: gpui::Hsla) -> gpui::Div {
+    match title {
+        crate::screen::Title::Kind(words) => kit::text::one_line(Type::Label, color, words.clone()),
+        crate::screen::Title::Words(words) => {
+            kit::text::as_written(Type::Label, color, words.clone()).truncate()
+        }
+    }
+}
 
 /// The tile's footer: the DM screen file's own result of this tile's act, with its Undo, and the lines the kind's data owner issued (`tiles::footer`), in the
 /// one order. Presses come back to their owners: the file's Undo to the DM screen, the others to

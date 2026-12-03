@@ -406,6 +406,7 @@ pub struct MenuButton {
     trigger: super::Button,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
+    match_width: bool,
 }
 
 impl MenuButton {
@@ -416,7 +417,14 @@ impl MenuButton {
             trigger,
             heading: None,
             items: Vec::new(),
+            match_width: false,
         }
+    }
+
+    /// The menu at least as wide as its button (a menu of short words under a wider button).
+    pub fn match_width(mut self) -> Self {
+        self.match_width = true;
+        self
     }
 
     /// Muted words above the items that say what they apply to (`This roll only`).
@@ -451,7 +459,7 @@ impl RenderOnce for MenuButton {
             open_from(
                 menu,
                 &self.id,
-                false,
+                self.match_width,
                 div()
                     .flex()
                     .flex_col()

@@ -8,7 +8,7 @@
 //! - `tiles`: one module for each kind.
 //! - `band`: the grid's name, its dots and their preview.
 //! - `keys`: F6, Shift+F6, Alt+1 to Alt+9, Ctrl+PageUp and Ctrl+PageDown, Ctrl+1 to Ctrl+9.
-use crate::gui::theme::{self, L, S, Type, colors};
+use crate::gui::theme::{self, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{self, ShownGrid, TileKey, View};
 use gpui::{
@@ -208,11 +208,6 @@ fn room_width(root: &SplatRoot, window: &Window) -> Pixels {
     root.page_width(window) - theme::SCROLL_BAR_WIDTH
 }
 
-/// The height of `rows` grid rows.
-fn height_of_rows(rows: u32, row_height: f32, gap: f32) -> Pixels {
-    px(rows as f32 * (row_height + gap) - gap)
-}
-
 /// Whether the grid shows as one column in a room `width` wide.
 pub(crate) fn stacked(width: Pixels) -> bool {
     f32::from(width) < screen::STACK_BELOW
@@ -285,7 +280,7 @@ fn not_played(cx: &mut Context<SplatRoot>) -> AnyElement {
         .child(kit::empty_state(
             icons::SCREEN,
             "No session is being played",
-            "The DM screen holds the party, the fight and your notes while you play a session.",
+            "It holds the party, the fight and your notes while you play.",
             Some(
                 kit::Button::primary("screen-go-sessions", "Go to Sessions").on_click(
                     cx.listener(|root, _, _, cx| root.show_page(crate::Page::Sessions, cx)),
@@ -295,12 +290,24 @@ fn not_played(cx: &mut Context<SplatRoot>) -> AnyElement {
         .into_any_element()
 }
 
-/// `DM screen.json` cannot be read: the fault in the empty state's place, with its reason and
-/// line, and `Open the folder`. The rest of the campaign works.
+/// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
+/// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
+/// `Open the folder`. The rest of the campaign works.
 fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
     let c = colors();
-    let mut message = kit::Message::new(kit::Tone::Error, "Splat cannot read DM screen.json.")
-        .detail(kit::text(Type::Body, c.text, unreadable.words()));
+    let (first, next) = match unreadable.line {
+        Some(line) => (
+            format!("Splat cannot read line {line} of {}.", screen::FILE),
+            "Fix the line in an editor. Splat reads the file again when it changes.",
+        ),
+        None => (
+            format!("Splat cannot read {}.", screen::FILE),
+            "Splat reads the file again when it changes.",
+        ),
+    };
+    let mut message = kit::Message::new(kit::Tone::Error, first)
+        .detail(kit::text(Type::Small, c.muted, unreadable.words()))
+        .detail(kit::text(Type::Body, c.text, next));
     if let Some(root_folder) = root.app.screen.root()
         && let Some(url) = crate::design::outcome::file_url(root_folder)
     {
@@ -436,13 +443,15 @@ fn grid(
         let room = f32::from(root.pages.screen.grid_scroll.bounds().size.height);
         let fill = ((room + gap) / (row_height + gap)).floor().max(0.0) as u32;
         let rows = (occupied.end() + 2).max(fill);
-        let height = rows as f32 * (row_height + gap) - gap;
+        // At least the room's height (less the `XS` the scroll reaches above the grid), so the
+        // dots of the last row that fills it are drawn.
+        let height = (rows as f32 * (row_height + gap) - gap).max(room - f32::from(XS));
         let outline = arrange::outline(root, &shown, geometry);
         let follow = arrange::follow_drag(root, cx);
         div()
             .relative()
             .w_full()
-            .h(px(height.max(f32::from(height_of_rows(1, row_height, gap)))))
+            .h(px(height.max(row_height)))
             .child(arrange::measure_grid(geometry, root))
             .child(arrange::free_cells(geometry, occupied))
             .children(tiles)
@@ -450,13 +459,29 @@ fn grid(
             .children(follow)
             .into_any_element()
     } else if tiles.is_empty() {
+        // The next step: `Arrange`, or why it is blocked while the grid is stacked.
+        let next = if stacked {
+            kit::text(Type::Small, colors().muted, arrange::STACKED).into_any_element()
+        } else {
+            kit::Button::secondary("screen-empty-arrange", "Arrange")
+                .name("Arrange this grid")
+                .on_click(cx.listener(|root, _, window, cx| {
+                    arrange::go(root, screen::Move::Arrange { stacked: false }, window, cx);
+                }))
+                .into_any_element()
+        };
         div()
             .pt(S)
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(S)
             .child(kit::text(
                 Type::Body,
                 colors().muted,
                 "This grid has no tiles.",
             ))
+            .child(next)
             .into_any_element()
     } else {
         div()
@@ -467,15 +492,24 @@ fn grid(
             .into_any_element()
     };
     let handle = root.pages.screen.grid_scroll.clone();
+    // The scroll reaches `XS` past the grid's left and top edges, and the grid keeps its place:
+    // Arrange's frames, drawn `XS` outside each tile, are not cut there.
     let area = kit::target(
-        div()
-            .size_full()
-            .pb(S)
-            .child(kit::scroll::scroll_column_with(
-                "screen-grid",
-                &handle,
-                content,
-            )),
+        div().size_full().pb(S).child(
+            div().relative().size_full().child(
+                div()
+                    .absolute()
+                    .top(-XS)
+                    .left(-XS)
+                    .right_0()
+                    .bottom_0()
+                    .child(kit::scroll::scroll_column_with(
+                        "screen-grid",
+                        &handle,
+                        div().pl(XS).pt(XS).child(content),
+                    )),
+            ),
+        ),
         "screen-grid",
     )
     .into_any_element();

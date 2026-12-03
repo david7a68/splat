@@ -372,11 +372,8 @@ fn wrapped(parts: bar::Parts) -> AnyElement {
 /// The source status in the room the title line leaves: its full words, else its short form,
 /// else nothing. Hover keeps the full words.
 fn source_status(source: &party_bar::Source, room: Pixels, window: &mut Window) -> Vec<AnyElement> {
-    let width = |words: &str| {
-        kit::measure::icon_width(window, Type::Small, source.icon)
-            + XS
-            + kit::measure::width(window, Type::Small, words)
-    };
+    // Muted `Small` words with no icon, so the status does not read as a button.
+    let width = |words: &str| kit::measure::width(window, Type::Small, words);
     let Some(words) = [source.word.as_str(), source.short]
         .into_iter()
         .find(|words| width(words) <= room)
@@ -386,11 +383,11 @@ fn source_status(source: &party_bar::Source, room: Pixels, window: &mut Window) 
     };
     let status = div()
         .id("screen-party-source")
-        .child(kit::status(&kit::Status::new(
-            source.icon,
-            words.clone(),
+        .child(kit::text::one_line(
+            Type::Small,
             theme::color(source.color),
-        )))
+            words.clone(),
+        ))
         .with_tooltip(source.word.clone());
     vec![kit::target(status, words).into_any_element()]
 }
