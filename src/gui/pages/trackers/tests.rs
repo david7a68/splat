@@ -26,7 +26,7 @@ fn table(heading: &str, key: &str, dice: &str, rows: &[(&str, &str)]) -> String 
 
 /// The vault's Tournament note as the example writes it (with `Fight minute` asking for its
 /// amount), its tables, and the note in play, as the switch in Campaign → Rules and runs saves it.
-fn race_in_play(shell: &mut Shell) {
+pub(crate) fn race_in_play(shell: &mut Shell) {
     shell.update(|root, _, _| {
         let campaign = root.app.campaigns.active_campaign().expect("a campaign");
         let dir = campaign.path.clone();
@@ -88,7 +88,7 @@ pub(crate) fn read_content_again(shell: &mut Shell) {
 
 /// The evening's session: `The Race`, with the Shrine of Cinders planned for tonight, its note
 /// saved, on the Session page's plan.
-fn the_race_session(shell: &mut Shell) {
+pub(crate) fn the_race_session(shell: &mut Shell) {
     shell.click("Session");
     shell.click("New session");
     shell.type_text("The Race");
@@ -128,7 +128,7 @@ fn view_top(shell: &mut Shell) {
 
 /// Press `name` in the Trackers view, scrolled first so the target is whole in view, as the DM
 /// scrolls to it: the harness presses where a target was laid out, in view or not.
-fn press_in_view(shell: &mut Shell, name: &str) {
+pub(crate) fn press_in_view(shell: &mut Shell, name: &str) {
     let target = shell
         .bounds(name)
         .unwrap_or_else(|| panic!("no target named {name:?}"));

@@ -261,6 +261,26 @@ pub enum TrackerPress {
     ShowFile,
 }
 
+impl TrackerPress {
+    /// Every press, in one order: a view that carries a press by number (a DM screen tile's
+    /// footer) gets the same press back by its place here.
+    pub const ALL: [Self; 5] = [
+        Self::UndoAct,
+        Self::AddToTimeline,
+        Self::UndoAdd,
+        Self::ReadAgain,
+        Self::ShowFile,
+    ];
+
+    /// Its place in [`Self::ALL`].
+    pub fn at(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|press| *press == self)
+            .expect("every press is in ALL")
+    }
+}
+
 fn apply(trackers: &mut Trackers, act: Act) {
     match act {
         Act::Press {
@@ -380,6 +400,134 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
     }
 }
 
+/// One notice of the Due list as a view draws it: the notice as drawn (an act on it is refused
+/// when it changed since), its parts' words, and its rolls' table keys.
+pub struct DueRow {
+    pub notice: super::Notice,
+    pub parts: DueParts,
+    pub tables: Vec<String>,
+}
+
+/// The Due list by the trackers' rules, in their order: every open notice whose mark is still
+/// in play, or none while the ledger or the definitions cannot be read. Every view of the Due
+/// list (Trackers, a DM screen tile) takes it from here, once for each trackers revision.
+pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
+    if trackers.due() == 0 {
+        return Vec::new();
+    }
+    let rules = &trackers.rules;
+    trackers
+        .state
+        .due
+        .iter()
+        .filter_map(|notice| {
+            let mark = super::mark_of(rules, notice)?;
+            Some(DueRow {
+                notice: notice.clone(),
+                parts: due_parts(rules, notice, mark),
+                tables: mark.tables.iter().map(|t| t.key().to_owned()).collect(),
+            })
+        })
+        .collect()
+}
+
+/// One quick action in play, as a view outside a tracker's line offers it: its reference (what a
+/// DM screen tile keeps), its place in `quick` (two actions can share a label), whether it asks
+/// for an amount, and the tracker's name, which tells two actions of one label apart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuickAction {
+    pub reference: super::ActionRef,
+    pub at: usize,
+    pub asks: bool,
+    pub tracker: String,
+}
+
+/// Every quick action in play, in the trackers' order: each tracker in the notes' order, each of
+/// its lines, each action the line shows (`line_words`, so an action a line leaves out is not
+/// here either). None while the ledger or the definitions cannot be read.
+pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
+    let rules = &trackers.rules;
+    if !trackers.in_play() || trackers.unreadable.is_some() || rules.unreadable.is_some() {
+        return Vec::new();
+    }
+    let mut actions = Vec::new();
+    for tracker in &rules.trackers {
+        let Ok(def) = &tracker.def else { continue };
+        for line in line_words(rules, &trackers.state, &tracker.key, def) {
+            for (at, _) in &line.actions {
+                let quick = &def.quick[*at];
+                actions.push(QuickAction {
+                    reference: super::ActionRef {
+                        tracker: tracker.key.clone(),
+                        line: line.instance.clone(),
+                        label: quick.label.clone(),
+                    },
+                    at: *at,
+                    asks: quick.asks(),
+                    tracker: def.name.clone(),
+                });
+            }
+        }
+    }
+    actions
+}
+
+/// What the newest act of the session being played was made on: a quick action (by its label,
+/// as its entries keep it), or a notice of the Due list (its `Done`, `Dismiss` or a roll). A view
+/// that offers only some acts (a DM screen tile) shows the act's result only when it is its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActOn {
+    Action(String),
+    Notice,
+}
+
+impl Trackers {
+    /// What the newest act was made on, while there is one.
+    pub fn newest_on(&self) -> Option<ActOn> {
+        let entries = self.newest();
+        if entries.iter().any(|entry| entry.notice.is_some()) {
+            Some(ActOn::Notice)
+        } else {
+            let label = entries.first()?.why.clone()?;
+            Some(ActOn::Action(label))
+        }
+    }
+
+    /// A quick action pressed in a view, by its tracker, its line and its place in `quick`: an
+    /// action that asks opens its amount field, any other is pressed (`press_in_view`). Every
+    /// view's press passes here.
+    pub fn press_quick(&mut self, key: &str, instance: Option<&str>, at: usize) {
+        let Some(quick) = self.rules.def(key).and_then(|def| def.quick.get(at)) else {
+            return;
+        };
+        let label = quick.label.clone();
+        // Read on the press only: a dice amount is parsed to tell it from `ask`.
+        if quick.asks() {
+            self.ask(key, instance, &label);
+        } else {
+            self.press_in_view(Act::Press {
+                key: key.to_owned(),
+                instance: instance.map(str::to_owned),
+                label,
+                at,
+                asked: None,
+            });
+        }
+    }
+
+    /// `Done` pressed on a Due row's notice as drawn, with its proposed changes' `ticks`
+    /// (`DueParts::ticks`): each as the DM ticked it.
+    pub fn press_done(&mut self, notice: &super::Notice, ticks: &[Tick]) {
+        let ticked = ticks.iter().map(|tick| self.ticked(tick)).collect();
+        self.press_in_view(Act::Done(notice.clone(), ticked));
+    }
+
+    /// `Dismiss` pressed on a Due row as drawn.
+    pub fn press_dismiss(&mut self, notice: &super::Notice) {
+        self.press_in_view(Act::Dismiss(notice.clone()));
+    }
+}
+
 /// A Due row's words. A mark at a value names its line: `Old Guard: First seal.` A day mark
 /// names its day, and a row for several days says how many and which comes next, so an older
 /// period says so before it runs: `End of month ×3. Next: Day 32. Move the rival powers.`
@@ -492,32 +640,60 @@ pub fn line_words(
 /// `Trackers.md` cannot be read.
 pub fn messages<'f>(frame: &'f PaneFrame, trackers: &Trackers) -> Messages<'f, TrackerPress> {
     let mut messages = Messages::new();
+    if let Some(fault) = reason(trackers) {
+        messages.outcome(FaultMessage::new(&fault));
+    }
+    if let Some(line) = kept(frame, trackers, Room::Whole) {
+        messages.kept(line);
+    }
+    messages
+}
+
+/// The room a view gives the kept result: `Whole` offers every choice (Trackers), `Short` only
+/// the result and its Undo (a DM screen tile, whose body must keep its room); `Add to Timeline`
+/// stays on Trackers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    Whole,
+    Short,
+}
+
+/// Why the last act recorded nothing, while that is said; nothing while `Trackers.md` cannot be
+/// read. Every view's footer takes it from here.
+pub fn reason(trackers: &Trackers) -> Option<TrackerFault> {
     if trackers.unreadable.is_some() {
-        return messages;
+        return None;
     }
     match &trackers.reason {
-        Some(Unrecorded::Refused(refusal)) => {
-            messages.outcome(FaultMessage::new(&TrackerFault::Refused(refusal.clone())));
-        }
-        Some(Unrecorded::NotSaved(error)) => {
-            messages.outcome(FaultMessage::new(&TrackerFault::NotSaved(error.clone())));
-        }
-        None => {}
+        Some(Unrecorded::Refused(refusal)) => Some(TrackerFault::Refused(refusal.clone())),
+        Some(Unrecorded::NotSaved(error)) => Some(TrackerFault::NotSaved(error.clone())),
+        None => None,
+    }
+}
+
+/// The newest act of the session being played as the trackers' kept result: its words with
+/// `Undo: <label>` and `Add to Timeline`, or, after `Add to Timeline`, `Added to the Timeline.`
+/// with `Undo add`. Its ticket is the trackers' store's, so every view that shows it shows one
+/// result. Nothing while `Trackers.md` cannot be read.
+pub fn kept<'f>(
+    frame: &'f PaneFrame,
+    trackers: &Trackers,
+    room: Room,
+) -> Option<crate::design::outcome::KeptLine<'f, TrackerPress>> {
+    if trackers.unreadable.is_some() {
+        return None;
     }
     let entries = trackers.newest();
     let (Some(first), Some((label, words))) = (entries.first(), trackers.result.as_ref()) else {
-        return messages;
+        return None;
     };
     let added = trackers
         .added
         .as_ref()
         .filter(|added| added.entry == first.id);
-    let Some(shown) = trackers
+    let shown = trackers
         .played_owner()
-        .and_then(|owner| trackers.results.get(&owner))
-    else {
-        return messages;
-    };
+        .and_then(|owner| trackers.results.get(&owner))?;
     let line = shown.outcome(frame, |_| match added {
         // The event waits in the Timeline's draft when its save failed: say so, not success.
         Some(added) => match &added.not_saved {
@@ -531,16 +707,21 @@ pub fn messages<'f>(frame: &'f PaneFrame, trackers: &Trackers) -> Messages<'f, T
                 )
                 .into(),
         },
-        None => Said::new(words.clone())
-            .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoAct))
-            .choice(Choice::new(
-                MessageChoice::Choice(ADD_TO_TIMELINE),
-                TrackerPress::AddToTimeline,
-            ))
-            .into(),
+        None => {
+            let said = Said::new(words.clone())
+                .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoAct));
+            match room {
+                Room::Whole => said
+                    .choice(Choice::new(
+                        MessageChoice::Choice(ADD_TO_TIMELINE),
+                        TrackerPress::AddToTimeline,
+                    ))
+                    .into(),
+                Room::Short => said.into(),
+            }
+        }
     });
-    messages.kept(line);
-    messages
+    Some(line)
 }
 
 /// The act a footer press asks for, from the view's state in this frame.

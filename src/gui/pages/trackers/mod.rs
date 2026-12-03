@@ -18,8 +18,8 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::trackers::view::{Act, DueParts, LineWords, RULES_ROUTE, TrackerPress};
-use crate::trackers::{Notice, TrackerFault, Trackers, mark_of};
+use crate::trackers::view::{Act, DueRow, LineWords, RULES_ROUTE, TrackerPress};
+use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -135,13 +135,6 @@ impl Hold {
     }
 }
 
-/// One Due row as laid: its notice as drawn, its words and its rolls' table keys.
-struct DueRow {
-    notice: Notice,
-    parts: DueParts,
-    tables: Vec<String>,
-}
-
 /// One tracker as laid: its key, its name over its lines (a tracker with `per`), its lines with
 /// their names as the column shows them, and whether its actions stand beside its values.
 struct TrackerView {
@@ -183,18 +176,7 @@ fn lay(state: &mut State, trackers: &Trackers, room: Pixels, window: &Window) {
         return;
     }
     let (rules, values) = (&trackers.rules, &trackers.state);
-    let due = values
-        .due
-        .iter()
-        .filter_map(|notice| {
-            let mark = mark_of(rules, notice)?;
-            Some(DueRow {
-                notice: notice.clone(),
-                parts: crate::trackers::view::due_parts(rules, notice, mark),
-                tables: mark.tables.iter().map(|t| t.key().to_owned()).collect(),
-            })
-        })
-        .collect();
+    let due = crate::trackers::view::due_rows(trackers);
     let keys: Vec<String> = rules.trackers.iter().map(|t| t.key.clone()).collect();
     if keys != state.widest_keys {
         state.widest_keys = keys;
@@ -625,13 +607,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
             .name(parts.done_name.clone())
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, _, cx| {
-                let ticked = ticks
-                    .iter()
-                    .map(|tick| root.app.trackers.ticked(tick))
-                    .collect();
-                root.app
-                    .trackers
-                    .press_in_view(Act::Done(done_notice.clone(), ticked));
+                root.app.trackers.press_done(&done_notice, &ticks);
                 cx.notify();
             }));
         let dismiss_notice = row.notice.clone();
@@ -644,9 +620,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
         )
         .item(kit::MenuItem::new("Dismiss").on_click(cx.listener(
             move |root, _, _, cx| {
-                root.app
-                    .trackers
-                    .press_in_view(Act::Dismiss(dismiss_notice.clone()));
+                root.app.trackers.press_dismiss(&dismiss_notice);
                 cx.notify();
             },
         )));
@@ -833,23 +807,7 @@ fn tracker_lines(
                 .density(Density::Read)
                 .on_click(cx.listener(move |root, _, _, cx| {
                     root.pages.trackers.hold.press(&pressed);
-                    let trackers = &mut root.app.trackers;
-                    let Some(quick) = trackers.rules.def(&key).and_then(|d| d.quick.get(at)) else {
-                        return;
-                    };
-                    let label = quick.label.clone();
-                    // Read on the click only: a dice amount is parsed to tell it from `ask`.
-                    if quick.asks() {
-                        trackers.ask(&key, instance.as_deref(), &label);
-                    } else {
-                        trackers.press_in_view(Act::Press {
-                            key: key.clone(),
-                            instance: instance.clone(),
-                            label,
-                            at,
-                            asked: None,
-                        });
-                    }
+                    root.app.trackers.press_quick(&key, instance.as_deref(), at);
                     cx.notify();
                 }));
             // Where the action is in each frame, for the hold.

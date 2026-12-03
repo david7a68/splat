@@ -1,7 +1,7 @@
 //! House rules in play, and the acts that read or change their tracker ledger.
 pub mod ledger;
 mod record;
-pub use record::{Act, QuickRef};
+pub use record::{Act, ActionRef, QuickRef};
 
 use crate::loot::Sources;
 use ledger::{Entry, Ledger, NoticeRef, Op, Roll, TableRoll};

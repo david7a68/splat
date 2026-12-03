@@ -10,6 +10,30 @@ pub struct QuickRef<'a> {
     pub at: Option<usize>,
 }
 
+/// A quick action as a view outside the trackers keeps it (a DM screen tile's choice): the
+/// tracker, the line of a tracker with `per`, and the action's label, with the ledger's own field
+/// names. It names the action, not its place in `quick`, so an edit of the house rule note that
+/// moves the action keeps it chosen, and one that removes it leaves it missing.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionRef {
+    pub tracker: String,
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    pub label: String,
+}
+
+impl ActionRef {
+    /// Its name as the Trackers view names the action's button: `Take seal: Party` on a line of
+    /// a tracker with `per`, else the label alone.
+    pub fn words(&self) -> String {
+        match &self.line {
+            Some(line) => format!("{}: {line}", self.label),
+            None => self.label.clone(),
+        }
+    }
+}
+
 impl<'a> From<&'a str> for QuickRef<'a> {
     fn from(label: &'a str) -> Self {
         Self { label, at: None }
