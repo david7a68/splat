@@ -41,9 +41,10 @@ pub struct Kept {
     /// The row height, when the DM changed it on this computer.
     #[serde(default)]
     pub row_height: Option<u16>,
-    /// The grid shown, by campaign.
+    /// The grid shown, by campaign. Private: only [`Kept::show`] changes it (with the page's
+    /// mode), and a saved one comes back whole through serde at startup.
     #[serde(default)]
-    pub shown: BTreeMap<Uuid, String>,
+    shown: BTreeMap<Uuid, String>,
     /// The tab shown in each entry tile, by campaign.
     #[serde(default)]
     pub tabs: BTreeMap<Uuid, Vec<ShownTab>>,
@@ -71,6 +72,22 @@ impl Kept {
                     .position(|grid| grid.id == GridId(id.clone()))
             })
             .unwrap_or(0)
+    }
+
+    /// The id of the grid kept as shown for `campaign`, if any.
+    #[cfg(test)]
+    pub fn shown_id(&self, campaign: Uuid) -> Option<&str> {
+        self.shown.get(&campaign).map(String::as_str)
+    }
+
+    /// A `Kept` that shows `grid` in `campaign` (a saved UI state, for a test).
+    #[cfg(test)]
+    pub fn showing(campaign: Uuid, grid: &GridId) -> Self {
+        Self {
+            row_height: None,
+            shown: BTreeMap::from([(campaign, grid.0.clone())]),
+            tabs: BTreeMap::new(),
+        }
     }
 
     /// Keep `height` as this computer's row height.

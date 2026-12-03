@@ -89,7 +89,7 @@ impl Kind {
         match self {
             Self::Party => Spec {
                 title: "Party",
-                least: span(2, 1),
+                least: span(2, 2),
                 default: span(4, 3),
             },
             Self::Run => Spec {

@@ -170,7 +170,7 @@ fn first_free_place_is_in_reading_order() {
     let free = grid.first_free(span(2, 1));
     assert_eq!(add(&mut grid, "a", free), Err(Refused::SameId));
     // Reading order: by row, then by column.
-    add(&mut grid, "c", Place::new(10, 0, span(2, 1)).unwrap()).unwrap();
+    add(&mut grid, "c", Place::new(10, 0, span(2, 2)).unwrap()).unwrap();
     let order: Vec<&str> = grid
         .reading_order()
         .into_iter()
@@ -214,7 +214,11 @@ fn a_place_stays_inside_the_columns() {
         Place::new(0, 0, span(4, 5)),
         "stopped at the fight's column"
     );
-    assert_eq!(grid.reach(&party, 30, 1), Place::new(0, 0, span(4, 1)));
+    assert_eq!(
+        grid.reach(&party, 30, 1),
+        Place::new(0, 0, span(4, 2)),
+        "a party is at least two rows"
+    );
     assert_eq!(grid.reach(&party, 6, 6), Place::new(0, 0, span(4, 6)));
     let fight = TileId("fight".into());
     assert_eq!(
@@ -712,9 +716,10 @@ fn the_built_in_screen() {
 #[test]
 fn settings_come_from_one_place() {
     assert_eq!(settings(&Kept::default()).row_height.px(), 72.0);
-    let kept = |px| Kept {
-        row_height: Some(px),
-        ..Kept::default()
+    let kept = |px| {
+        let mut kept = Kept::default();
+        kept.row_height = Some(px);
+        kept
     };
     assert_eq!(settings(&kept(10)).row_height.px(), 48.0);
     assert_eq!(settings(&kept(999)).row_height.px(), 120.0);

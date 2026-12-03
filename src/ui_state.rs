@@ -165,11 +165,14 @@ mod tests {
             touchpad_speed: crate::touchpad::TouchpadSpeed::Twelve,
             party_bar: Some(false),
             session_list_hidden: true,
-            dm_screen: crate::screen::Kept {
-                row_height: Some(96),
-                shown: BTreeMap::from([(Uuid::from_u128(7), "notes".to_owned())]),
+            dm_screen: {
+                let mut kept = crate::screen::Kept::showing(
+                    Uuid::from_u128(7),
+                    &crate::screen::GridId("notes".to_owned()),
+                );
+                kept.keep_row_height(crate::screen::RowHeight::new(96));
                 // The tab shown in an entry tile, by its pin's reference.
-                tabs: BTreeMap::from([(
+                kept.tabs = BTreeMap::from([(
                     Uuid::from_u128(7),
                     vec![
                         serde_json::from_value(serde_json::json!({
@@ -177,7 +180,8 @@ mod tests {
                         }))
                         .unwrap(),
                     ],
-                )]),
+                )]);
+                kept
             },
         };
         store.save(&state);

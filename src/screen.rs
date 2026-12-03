@@ -31,7 +31,7 @@ pub use kind::{CannotShow, Kind};
 pub use mode::{Ground, Mode, Move, PageMode};
 pub use pins::{Pin, PinRef, Pinned, Pins};
 pub use settings::{Kept, RowHeight, settings};
-pub use state::{DmScreen, Screen, Unreadable};
+pub use state::{DmScreen, FILE, Screen, Unreadable};
 pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
 pub use write::{Footer, FooterAct, Why};
 
