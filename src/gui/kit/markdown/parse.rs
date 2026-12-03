@@ -1,7 +1,7 @@
 //! Markdown made into the reader's blocks: the links resolved, the figures found, each
 //! paragraph's words styled. Nothing here lays out or draws; `super` draws the blocks.
 use super::rows::{self, Row};
-use super::source::{self, BlockSource, Lines, Map, ShownByte};
+use super::source::{self, BlockSource, Lines, Map, ShownByte, SourceByte};
 use crate::gui::icons;
 use crate::gui::theme::{L, M, S, Type, XL, XS, colors};
 use crate::markdown_view::{FILE_LINK, LinkTarget};
@@ -147,18 +147,62 @@ impl Words {
     }
 }
 
+/// A control of a document (a link, a figure, a task box, a roll table's Roll button), by the
+/// source byte it starts at. Only the preparation makes one, from the map of the shown words to
+/// the source, so no control is named by a count: a new link index or new art draws the same
+/// words another way, adds or takes away other controls, and keeps this one. A held press
+/// (`Held`), a control's GPUI id and its focus handle are made from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Control(SourceByte);
+
+impl Control {
+    /// The control that starts at byte `at` of the parsed words.
+    fn at(map: &Map, at: usize) -> Self {
+        Self(map.at(ShownByte(at), false).unwrap_or(SourceByte(0)))
+    }
+
+    /// The source byte the control starts at.
+    pub(super) fn source(self) -> SourceByte {
+        self.0
+    }
+}
+
+/// A link in a paragraph's words.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Link {
+    /// Its bytes in the words.
+    pub range: Range<usize>,
+    pub target: LinkTarget,
+    pub control: Control,
+}
+
+impl Link {
+    /// The same link drawn the same way, wherever its source lies.
+    fn drawn_eq(&self, other: &Self) -> bool {
+        self.range == other.range && self.target == other.target
+    }
+}
+
+/// An image in the flow of a note.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Figure {
+    pub path: PathBuf,
+    pub control: Control,
+}
+
 /// One paragraph: a list item's words, a heading, a code block or prose.
 #[derive(Clone, Debug)]
 pub(crate) struct Paragraph {
     pub words: Words,
     /// The links in the words, by their bytes.
-    pub links: Vec<(Range<usize>, LinkTarget)>,
+    pub links: Vec<Link>,
     /// A list item's mark (a bullet, a number, a task's box) in its own column, or in a plan
     /// row's words a missing link's icon.
     pub lead: Option<Words>,
     /// A task's box: whether it is done.
     pub task: Option<bool>,
-    pub task_source: Option<source::SourceByte>,
+    /// A task box's control, at its `[`, when the blocks keep their source.
+    pub task_source: Option<Control>,
     /// How many lists it is in. Its words keep their item's edge.
     pub depth: usize,
     /// The space after it.
@@ -176,6 +220,8 @@ pub(crate) struct Table {
     /// An inventory table, shown by its item, quantity, equipment and attunement.
     pub compact: bool,
     pub rolls: Option<Result<crate::roll_table::Marker, String>>,
+    /// Its Roll button's control: the table's first byte.
+    pub control: Control,
 }
 
 impl Table {
@@ -230,7 +276,7 @@ pub(crate) enum Block {
     /// A heading's words: a typed jump to it lands at the next block.
     Heading(String),
     /// Images before the words of their block, which are their caption.
-    Figures(Vec<PathBuf>, String),
+    Figures(Vec<Figure>, String),
     Paragraph(Box<Paragraph>),
     QuoteStart,
     QuoteEnd,
@@ -260,7 +306,8 @@ impl Paragraph {
             section_rule,
         } = self;
         words.drawn_eq(&other.words)
-            && *links == other.links
+            && links.len() == other.links.len()
+            && links.iter().zip(&other.links).all(|(a, b)| a.drawn_eq(b))
             && match (lead, &other.lead) {
                 (Some(lead), Some(other)) => lead.drawn_eq(other),
                 (None, None) => true,
@@ -289,7 +336,11 @@ impl Block {
             (Block::Managed(a), Block::Managed(b)) | (Block::Heading(a), Block::Heading(b)) => {
                 a == b
             }
-            (Block::Figures(a, caption), Block::Figures(b, other)) => a == b && caption == other,
+            (Block::Figures(a, caption), Block::Figures(b, other)) => {
+                caption == other
+                    && a.len() == b.len()
+                    && a.iter().zip(b).all(|(a, b)| a.path == b.path)
+            }
             (Block::Paragraph(a), Block::Paragraph(b)) => a.drawn_eq(b),
             (Block::Table(a), Block::Table(b)) => {
                 let Table {
@@ -297,6 +348,7 @@ impl Block {
                     columns,
                     compact,
                     rolls,
+                    control: _,
                 } = &**a;
                 *rows == b.rows
                     && *columns == b.columns
@@ -377,9 +429,9 @@ pub(crate) struct Inputs<'a> {
 /// What the words waiting to become a paragraph link to.
 #[derive(Default)]
 struct Targets {
-    links: Vec<(Range<usize>, LinkTarget)>,
+    links: Vec<Link>,
     task: Option<bool>,
-    task_source: Option<source::SourceByte>,
+    task_source: Option<Control>,
     row: bool,
     /// The bytes of the mark that starts the words, in its own column.
     lead: Option<usize>,
@@ -404,7 +456,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
     let mut words = std::mem::take(words);
     let lead = target.lead.take().map(|cut| {
         let (mut mark, rest) = std::mem::take(&mut words).split(cut);
-        for (range, _) in &mut links {
+        for Link { range, .. } in &mut links {
             *range = range.start.saturating_sub(cut)..range.end.saturating_sub(cut);
         }
         words = rest;
@@ -450,7 +502,7 @@ fn gap_after_listed(blocks: &mut [Block], gap: Pixels) {
 /// The images found in a block, before its words.
 fn figures_block(
     blocks: &mut Blocks,
-    figures: &mut Vec<PathBuf>,
+    figures: &mut Vec<Figure>,
     caption: &Words,
     span: Option<Range<usize>>,
 ) {
@@ -531,6 +583,8 @@ impl Parsed {
 
 struct Blocks {
     prepared: Parsed,
+    /// The parsed words' bytes in the source, for every document: each control's place.
+    anchors: Map,
     offsets: Option<Map>,
     lines: Option<Lines>,
     /// The parsed words' lines, when the blocks keep no source: a block's row is found by
@@ -637,8 +691,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         row: row.is_some(),
         ..Targets::default()
     };
-    let mut link: Option<(usize, LinkTarget)> = None;
-    let mut strong_link: Option<usize> = None;
+    let mut link: Option<(usize, LinkTarget, Control)> = None;
+    let mut strong_link: Option<(usize, usize)> = None;
     let mut rolls = None;
     let mut in_link = false;
     let mut code = false;
@@ -659,7 +713,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     };
     let mut table: Option<Vec<Vec<String>>> = None;
     let mut row_starts = Vec::new();
-    let mut figures: Vec<PathBuf> = Vec::new();
+    let mut figures: Vec<Figure> = Vec::new();
     let mut in_figure = false;
     // The size of the words of the paragraph being read: a heading's own, else the prose's.
     let mut size = prose.size();
@@ -676,21 +730,22 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let parsed = local_figure_links(
         &linked,
         |url| (inputs.art)(url).is_some(),
-        |at| {
-            if inputs.source.tracked() {
-                deleted.push(at);
-            }
-        },
+        |at| deleted.push(at),
     );
-    let offsets = inputs.source.tracked().then(|| {
+    // Every document maps its parsed words to its source (each control's identity); one that
+    // keeps its source keeps the same map for its words. Its cost follows the rewrites, not
+    // the words.
+    let anchors = {
         let map = source::replaced_map(markdown.len(), &replaced);
         if deleted.is_empty() {
             map
         } else {
             source::without_delimiters(&map, deleted)
         }
-    });
+    };
+    let offsets = inputs.source.tracked().then(|| anchors.clone());
     let mut blocks = Blocks {
+        anchors,
         prepared: Parsed {
             blocks: Vec::new(),
             source: inputs.source.tracked().then(Vec::new),
@@ -813,7 +868,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 let local = (inputs.art)(&dest_url)
                     .or_else(|| dest_url.strip_prefix(FILE_LINK).map(Into::into));
                 if let Some(path) = local {
-                    figures.push(path);
+                    figures.push(Figure {
+                        path,
+                        control: Control::at(&blocks.anchors, range.start),
+                    });
                     in_figure = true;
                     continue;
                 }
@@ -841,18 +899,30 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     if target.row && words.text.len() == icons::WARN.len() + 1 {
                         target.lead = Some(words.text.len());
                     }
-                    link = Some((words.text.len(), LinkTarget::Missing));
+                    link = Some((
+                        words.text.len(),
+                        LinkTarget::Missing,
+                        Control::at(&blocks.anchors, range.start),
+                    ));
                     continue;
                 }
                 if let Some(destination) = LinkTarget::from_destination(&dest_url) {
-                    link = Some((words.text.len(), destination));
+                    link = Some((
+                        words.text.len(),
+                        destination,
+                        Control::at(&blocks.anchors, range.start),
+                    ));
                 }
             }
             Event::End(TagEnd::Link) => {
                 in_link = false;
                 in_figure = false;
-                if let Some((start, destination)) = link.take() {
-                    target.links.push((start..words.text.len(), destination));
+                if let Some((start, target_of, control)) = link.take() {
+                    target.links.push(Link {
+                        range: start..words.text.len(),
+                        target: target_of,
+                        control,
+                    });
                 }
             }
             Event::Start(Tag::Table(_)) => {
@@ -921,6 +991,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                             columns,
                             compact,
                             rolls: rolls.take(),
+                            control: Control::at(&blocks.anchors, range.start),
                         })),
                         Some(range),
                         std::mem::take(&mut row_starts),
@@ -1023,13 +1094,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 strong += 1;
                 if strong == 1 {
                     strong_link = (!in_link && heading.is_none() && table.is_none())
-                        .then_some(words.text.len());
+                        .then_some((words.text.len(), range.start));
                 }
             }
             Event::End(TagEnd::Strong) => {
                 strong = strong.saturating_sub(1);
                 if strong == 0
-                    && let Some(start) = strong_link.take()
+                    && let Some((start, from)) = strong_link.take()
                 {
                     let named = words.text[start..].trim();
                     let table_caption = words.text[..start].trim().is_empty()
@@ -1049,9 +1120,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                                 look.underline = true;
                             }
                         }
-                        target
-                            .links
-                            .push((start..words.text.len(), LinkTarget::Lookup(named)));
+                        target.links.push(Link {
+                            range: start..words.text.len(),
+                            target: LinkTarget::Lookup(named),
+                            control: Control::at(&blocks.anchors, from),
+                        });
                     }
                 }
             }
@@ -1138,7 +1211,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 if let Some(offsets) = &blocks.offsets {
                     target.task_source = parsed[range.clone()]
                         .find('[')
-                        .and_then(|at| offsets.at(ShownByte(range.start + at), false));
+                        .map(|at| Control::at(offsets, range.start + at));
                     let mut map = Map::default();
                     map.push(words.text.len(), offsets.range(range), false);
                     words.source = Some(Rc::new(map));
@@ -1209,7 +1282,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 } else {
                     prose
                 };
-                let missing = matches!(link, Some((_, LinkTarget::Missing)));
+                let missing = matches!(link, Some((_, LinkTarget::Missing, _)));
                 let color = if missing {
                     c.muted
                 } else if link.is_some() {
@@ -1433,10 +1506,10 @@ mod tests {
     fn links_of(blocks: &[Block]) -> Vec<(String, LinkTarget)> {
         paragraphs(blocks)
             .flat_map(|paragraph| {
-                paragraph.links.iter().map(|(range, target)| {
+                paragraph.links.iter().map(|link| {
                     (
-                        paragraph.words.text[range.clone()].to_owned(),
-                        target.clone(),
+                        paragraph.words.text[link.range.clone()].to_owned(),
+                        link.target.clone(),
                     )
                 })
             })
@@ -1519,7 +1592,11 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            prose.links,
+            prose
+                .links
+                .iter()
+                .map(|link| (link.range.clone(), link.target.clone()))
+                .collect::<Vec<_>>(),
             [(32..38, LinkTarget::Url("https://a.example".into()))]
         );
         assert!(prose.words.looks.iter().any(|(range, look)| {
@@ -2008,9 +2085,23 @@ mod tests {
             &art,
         );
         assert!(
-            matches!(&blocks[0], Block::Figures(paths, caption)
-                if paths == &[PathBuf::from("Figures/map.png")] && caption.trim() == "The keep"),
+            matches!(&blocks[0], Block::Figures(figures, caption)
+                if figures.iter().map(|figure| &figure.path).eq([&PathBuf::from("Figures/map.png")])
+                    && caption.trim() == "The keep"),
             "{blocks:?}"
+        );
+        // The figure is named by its link's source byte, past the bracket that the art removed.
+        let Block::Figures(figures, _) = &blocks[0] else {
+            unreachable!()
+        };
+        assert_eq!(
+            figures[0].control.source(),
+            SourceByte(
+                "*The keep* ([image](https://a/map.png))"
+                    .find("[image")
+                    .unwrap()
+            ),
+            "a figure's control is its link's first source byte"
         );
         let blocks = read_in(
             "*The moat* ([image](https://a/moat.png))",
@@ -2051,7 +2142,12 @@ mod tests {
         let targets: Vec<_> = paragraph
             .links
             .iter()
-            .map(|(range, target)| (&paragraph.words.text[range.clone()], target.clone()))
+            .map(|link| {
+                (
+                    &paragraph.words.text[link.range.clone()],
+                    link.target.clone(),
+                )
+            })
             .collect();
         assert_eq!(
             targets,

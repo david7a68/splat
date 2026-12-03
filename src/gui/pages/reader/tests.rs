@@ -156,6 +156,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     with_index(&mut shell);
     const SOURCE: &str = concat!(
         "[[Verori|The home country]] lies past the river.\n\n",
+        "**Oaken Gate** stands by [[Verori|the home road]].\n\n",
         "Wide ravens fly.\n\n",
         "- Listed birds\n\n",
         "| Wing | Count |\n| --- | --- |\n| Feathers | Two |\n\n",
@@ -258,6 +259,42 @@ fn a_note_link_opens_its_note_in_lookup() {
     assert!(
         shell.read(|root| root.app.lookup.open),
         "a press held across a new index opens its note at the release"
+    );
+    shell.press("escape");
+    // A new note makes the bold name before a held link a link of its own: the held link still
+    // opens its own note at the release, and the new link takes no part of the press.
+    let shown = |shell: &mut Shell| {
+        shell.read(|root| {
+            let id = crate::gui::pages::lookup::reading(root)?;
+            let index = root.app.lookup.index()?;
+            Some(index.items[index.position(id)?].entry.name.clone())
+        })
+    };
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    std::fs::write(
+        campaign.join("Oaken Gate.md"),
+        crate::library::note_text("Oaken Gate", "rule", None),
+    )
+    .unwrap();
+    assert!(
+        shell.bounds("Oaken Gate").is_none(),
+        "a bold name, not a link"
+    );
+    let road = shell
+        .bounds("the home road")
+        .expect("the second link's target");
+    shell.mouse(Down, road.center(), none);
+    shell.new_index_in_one_frame();
+    assert!(
+        shell.bounds("Oaken Gate").is_some(),
+        "the new index makes the bold name a link"
+    );
+    shell.settle();
+    shell.mouse(Up, road.center(), none);
+    assert_eq!(
+        shown(&mut shell).as_deref(),
+        Some("Verori"),
+        "a press held while a link appears before it opens its own note"
     );
     shell.press("escape");
     let drawn = |shell: &mut Shell, words| {

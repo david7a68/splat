@@ -50,7 +50,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText,
     TextRun, UnderlineStyle, Window, canvas, div, img, point, prelude::*, px,
 };
-use parse::{Block, Look, Mode, Paragraph, Words};
+use parse::{Block, Control, Look, Mode, Paragraph, Words};
 use rows::Row;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -567,22 +567,11 @@ impl PartialEq for PreparedWords {
     }
 }
 
-/// A control of the document that acts at the release of a press on it, as a click: the one
-/// list of them, so each goes through `hold` and `release`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Control {
-    /// A task box, by its `[` byte.
-    Task(usize),
-    /// A link, by its paragraph and its place in it.
-    Link(usize, usize),
-    /// A figure, by its block and its place in it.
-    Figure(usize, usize),
-    /// A roll table's Roll button, by its block.
-    Roll(usize),
-}
-
-/// The one held press on a control: the control, the generation of the words it was pressed
-/// in, and where. Made only by `hold`, taken only by `release`.
+/// The one held press on a control: the control (by its source byte, `parse::Control`), the
+/// generation of the words it was pressed in, and where. Made only by `hold`, taken only by
+/// `release`. A release acts only through the element made for the same control, so when a new
+/// index or new art adds or takes away other controls, the held one still acts and no other
+/// does; when the held one is gone, nothing acts.
 #[derive(Clone, Copy, Debug)]
 struct Held {
     control: Control,
@@ -682,8 +671,8 @@ struct Prepared {
     width: Option<Pixels>,
     /// Each table's columns and rows, for the width they were laid out at.
     tables: HashMap<usize, (Pixels, Rc<table::Laid>)>,
-    /// Each roll table's typed roll.
-    typed: HashMap<usize, String>,
+    /// Each roll table's typed roll, by its control.
+    typed: HashMap<Control, String>,
     /// Where each linked paragraph's links were laid out, for their targets.
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
@@ -1027,7 +1016,7 @@ impl RenderOnce for Markdown {
         // keyboard goes back to the reader (the window root's fallback when it was in it).
         let gone = kept.read(cx).viewing.as_ref().is_some_and(|viewing| {
             let (at, n) = viewing.at;
-            !matches!(blocks.get(at), Some(Block::Figures(paths, _)) if paths.get(n) == Some(&viewing.path))
+            !matches!(blocks.get(at), Some(Block::Figures(figures, _)) if figures.get(n).map(|figure| &figure.path) == Some(&viewing.path))
                 || hole.as_ref().zip(draw.source_of(at))
                     .is_some_and(|(hole, block)| in_hole(hole, block.range.start.0))
         });
@@ -1235,13 +1224,13 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
         };
         if entries {
             for index in 0..paragraph.links.len() {
-                let range = paragraph.links[index].0.clone();
+                let range = paragraph.links[index].range.clone();
                 if width(&paragraph.words, range.clone()) >= XL {
                     continue;
                 }
                 let floor = index
                     .checked_sub(1)
-                    .map_or(0, |before| paragraph.links[before].0.end);
+                    .map_or(0, |before| paragraph.links[before].range.end);
                 let text = &paragraph.words.text[floor..range.start];
                 // The entry starts after the last breaking blank before the link.
                 let start = text
@@ -1249,7 +1238,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                     .rev()
                     .find(|(_, c)| c.is_whitespace() && *c != '\u{a0}')
                     .map_or(floor, |(at, c)| floor + at + c.len_utf8());
-                paragraph.links[index].0.start = start;
+                paragraph.links[index].range.start = start;
             }
             continue;
         }
@@ -1280,8 +1269,8 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                 .max(px(1.0))
         };
         for index in (0..paragraph.links.len()).rev() {
-            let range = paragraph.links[index].0.clone();
-            if matches!(paragraph.links[index].1, LinkTarget::Missing) {
+            let range = paragraph.links[index].range.clone();
+            if matches!(paragraph.links[index].target, LinkTarget::Missing) {
                 continue;
             }
             let spare = XL - width(&paragraph.words, range.clone());
@@ -1295,7 +1284,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
             let limit = paragraph
                 .links
                 .get(index + 1)
-                .map_or(text.len(), |(next, _)| next.start.max(range.end));
+                .map_or(text.len(), |next| next.range.start.max(range.end));
             let punctuation = text[range.end..limit]
                 .char_indices()
                 .take_while(|(_, c)| closes_phrase(*c))
@@ -1309,7 +1298,8 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
             let end = range.end + punctuation;
             insert_space(paragraph, end, after);
             insert_space(paragraph, range.start, before);
-            paragraph.links[index].0 = range.start..end + (before + after) * '\u{a0}'.len_utf8();
+            paragraph.links[index].range =
+                range.start..end + (before + after) * '\u{a0}'.len_utf8();
         }
     }
 }
@@ -1363,7 +1353,7 @@ fn insert_space(paragraph: &mut Paragraph, at: usize, count: usize) {
     }
     looks.sort_by_key(|(stretch, _)| stretch.start);
     words.looks = looks;
-    for (range, _) in &mut paragraph.links {
+    for parse::Link { range, .. } in &mut paragraph.links {
         if range.start >= at {
             range.start += added;
             range.end += added;
@@ -1443,20 +1433,44 @@ struct Draw {
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
 }
 
+/// A document's row that built a Tab stop in this frame (`PlacedReport::silent`, `unlisted`).
+#[cfg(test)]
+struct StopRow(String, usize);
+
+#[cfg(test)]
+impl StopRow {
+    fn report(&self) {
+        placed::STOP_ROWS.with(|rows| {
+            rows.borrow_mut()
+                .entry(self.0.clone())
+                .or_default()
+                .insert(self.1);
+        });
+    }
+}
+
 impl Draw {
     /// Row of `at` built a Tab stop in this frame (`PlacedReport::silent`, `unlisted`).
     #[cfg(test)]
     fn report_stop_row(&self, at: usize) {
-        placed::STOP_ROWS.with(|rows| {
-            rows.borrow_mut()
-                .entry(format!("{:?}", self.id))
-                .or_default()
-                .insert(rows::row_of(&self.rows, at).0);
-        });
+        self.stop_row(at).report();
+    }
+
+    /// The report that row of `at` built a Tab stop, for a part that builds its stop later in
+    /// the frame (a link's target, built by its words).
+    #[cfg(test)]
+    fn stop_row(&self, at: usize) -> StopRow {
+        StopRow(format!("{:?}", self.id), rows::row_of(&self.rows, at).0)
     }
 
     fn child_id(&self, name: String) -> ElementId {
         ElementId::NamedChild(Arc::new(self.id.clone()), name.into())
+    }
+
+    /// The id of `part` of `control`: it stays with the control, whatever other controls a new
+    /// index or new art adds or takes away.
+    fn control_id(&self, part: &str, control: Control) -> ElementId {
+        self.child_id(format!("{part}-{}", control.source().0))
     }
 
     fn source_of(&self, at: usize) -> Option<&source::BlockSource> {
@@ -1468,13 +1482,13 @@ impl Draw {
     /// beside it (`placed::TabRows::reach`).
     fn focus_of(
         &self,
-        name: String,
+        control: Control,
         at: usize,
         window: &mut Window,
         cx: &mut App,
     ) -> gpui::FocusHandle {
         let focus = window
-            .use_keyed_state(self.child_id(name), cx, |_, cx| {
+            .use_keyed_state(self.control_id("focus", control), cx, |_, cx| {
                 // A tracked handle is a tab stop by its own setting, not the element's.
                 cx.focus_handle().tab_stop(true)
             })
@@ -1600,9 +1614,11 @@ impl Draw {
                         body.into_any_element()
                     })
                 }
-                Block::Figures(paths, caption) if !hidden => {
-                    Some(self.source_block(at, block, self.figures(at, paths, caption, window, cx)))
-                }
+                Block::Figures(figures, caption) if !hidden => Some(self.source_block(
+                    at,
+                    block,
+                    self.figures(at, figures, caption, window, cx),
+                )),
                 Block::Table(table) => match self.table_width {
                     Some(width) => {
                         let laid = self.laid_table(at, table, width, window, cx);
@@ -1673,14 +1689,15 @@ impl Draw {
         cx: &mut App,
     ) -> Option<impl IntoElement> {
         let handler = self.on_task_press.as_ref()?.clone();
-        let source = paragraph.task_source?.0;
+        let task = paragraph.task_source?;
+        let source = task.source().0;
         let done = paragraph.task?;
-        let focus = self.focus_of(format!("task-focus-{at}"), at, window, cx);
+        let focus = self.focus_of(task, at, window, cx);
         #[cfg(test)]
         self.report_stop_row(at);
         let name = if done { "Done" } else { "Open" };
         let control = div()
-            .id(self.child_id(format!("task-{at}")))
+            .id(self.control_id("task", task))
             .absolute()
             .right_0()
             .top((line - MIN_TARGET) / 2.0)
@@ -1697,12 +1714,9 @@ impl Draw {
         // At the release, as a link acts: a press that becomes a drag over the note selects, and
         // the box does not change. It acts only in the generation of the words it was pressed
         // in, so `done` is the state the DM pressed.
-        let control = acts_at_release(
-            control,
-            &self.kept,
-            Control::Task(source),
-            move |window, cx| handler(source, done, window, cx),
-        );
+        let control = acts_at_release(control, &self.kept, task, move |window, cx| {
+            handler(source, done, window, cx)
+        });
         Some(super::target(control, name))
     }
 
@@ -1810,8 +1824,8 @@ impl Draw {
                     .links
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, target))| !matches!(target, LinkTarget::Missing))
-                    .map(|(index, (range, _))| (index, range.clone()))
+                    .filter(|(_, link)| !matches!(link.target, LinkTarget::Missing))
+                    .map(|(index, link)| (index, link.range.clone()))
                     .unzip();
                 let words = ranges
                     .iter()
@@ -1847,8 +1861,7 @@ impl Draw {
             .iter()
             .zip(&targets.words)
             .map(|(index, words)| {
-                let (_, target) = &paragraph.links[*index];
-                self.link_target((at, *index), target, words, window, cx)
+                self.link_target((at, *index), &paragraph.links[*index], words, window, cx)
             })
             .collect::<Vec<_>>();
         // The words place each link's target from their own layout, in this frame.
@@ -1870,21 +1883,19 @@ impl Draw {
     fn link_target(
         &self,
         (at, index): (usize, usize),
-        target: &LinkTarget,
+        link: &parse::Link,
         words: &SharedString,
         window: &mut Window,
         cx: &mut App,
     ) -> words::PlaceLink {
         let c = colors();
-        let focus = self.focus_of(format!("link-focus-{at}-{index}"), at, window, cx);
+        let (target, control) = (&link.target, link.control);
+        let focus = self.focus_of(control, at, window, cx);
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         // A link that takes the keyboard (Tab) comes into its column's view, in the frame it
         // takes it: only then, so a wheel scroll while it keeps the keyboard is the DM's.
-        let shown = window.use_keyed_state(
-            self.child_id(format!("link-shown-{at}-{index}")),
-            cx,
-            |_, _| false,
-        );
+        let shown =
+            window.use_keyed_state(self.control_id("link-shown", control), cx, |_, _| false);
         let reveal = (ring && !*shown.read(cx))
             .then(|| self.column.clone())
             .flatten();
@@ -1936,13 +1947,11 @@ impl Draw {
         // than none.
         let stop = self.column.is_some();
         #[cfg(test)]
-        if stop {
-            self.report_stop_row(at);
-        }
-        let (id, presses, prepared) = (self.id.clone(), self.presses.clone(), self.kept.clone());
+        let stop_row = self.stop_row(at);
+        let (presses, prepared) = (self.presses.clone(), self.kept.clone());
+        let id = Arc::new(self.control_id("link", control));
         let words = words.clone();
         Box::new(move |lines: &[Bounds<Pixels>]| {
-            let id = Arc::new(id);
             lines
                 .iter()
                 .enumerate()
@@ -1954,10 +1963,7 @@ impl Draw {
                     // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
                     // the words, and takes no press.
                     let element = div()
-                        .id(ElementId::NamedChild(
-                            id.clone(),
-                            format!("link-{at}-{index}-{line}").into(),
-                        ))
+                        .id(ElementId::NamedChild(id.clone(), format!("{line}").into()))
                         .absolute()
                         .left(bounds.left())
                         .top(bounds.top() - (height - bounds.size.height) / 2.0)
@@ -1978,12 +1984,10 @@ impl Draw {
                             )
                         })
                         .map(|element| source::control(element, presses.as_ref()));
-                    let mut element = acts_at_release(
-                        element,
-                        &prepared,
-                        Control::Link(at, index),
-                        move |window, cx| press(window, cx),
-                    );
+                    let mut element =
+                        acts_at_release(element, &prepared, control, move |window, cx| {
+                            press(window, cx)
+                        });
                     if let Some(tip) = &tip {
                         element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
@@ -1993,6 +1997,9 @@ impl Draw {
                                 .child(super::reveal::reveal(column, super::reveal::Align::Least));
                         }
                         if stop {
+                            // The row holds a Tab stop where the stop is made.
+                            #[cfg(test)]
+                            stop_row.report();
                             element = element.track_focus(&focus);
                         }
                         element = element.role(gpui::Role::Link).aria_label(name.clone());
@@ -2016,7 +2023,7 @@ impl Draw {
     fn figures(
         &self,
         at: usize,
-        paths: &[std::path::PathBuf],
+        figures: &[parse::Figure],
         caption: &str,
         window: &mut Window,
         cx: &mut App,
@@ -2028,8 +2035,8 @@ impl Draw {
         };
         // An image whose size is not known yet (the cache the image asks has no answer): its
         // row's height is not final, and it stays in the flow until it is (`placed::Heights`).
-        let loading = paths.iter().any(|path| {
-            let resource = gpui::Resource::Path(path.as_path().into());
+        let loading = figures.iter().any(|figure| {
+            let resource = gpui::Resource::Path(figure.path.as_path().into());
             window
                 .use_asset::<gpui::ImgResourceLoader>(&resource, cx)
                 .is_none()
@@ -2043,15 +2050,15 @@ impl Draw {
             .flex_col()
             .gap(XS)
             .pb(XS)
-            .children(paths.iter().enumerate().map(|(n, path)| {
-                let focus = self.focus_of(format!("figure-focus-{at}-{n}"), at, window, cx);
+            .children(figures.iter().enumerate().map(|(n, figure)| {
+                let (path, control) = (&figure.path, figure.control);
+                let focus = self.focus_of(control, at, window, cx);
                 // On Tab it comes into its column's view, in the frame it takes the keyboard.
                 let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-                let shown = window.use_keyed_state(
-                    self.child_id(format!("figure-shown-{at}-{n}")),
-                    cx,
-                    |_, _| false,
-                );
+                let shown =
+                    window.use_keyed_state(self.control_id("figure-shown", control), cx, |_, _| {
+                        false
+                    });
                 let reveal = (ring && !*shown.read(cx))
                     .then(|| self.column.clone())
                     .flatten()
@@ -2078,7 +2085,7 @@ impl Draw {
                 };
                 super::target(
                     div()
-                        .id(self.child_id(format!("figure-{at}-{n}")))
+                        .id(self.control_id("figure", control))
                         .max_w_full()
                         .rounded(RADIUS_CONTROL)
                         .relative()
@@ -2090,9 +2097,7 @@ impl Draw {
                         })
                         .role(gpui::Role::Button)
                         .aria_label(SharedString::from(format!("{name}, open full size")))
-                        .map(|figure| {
-                            acts_at_release(figure, &self.kept, Control::Figure(at, n), open)
-                        })
+                        .map(|figure| acts_at_release(figure, &self.kept, control, open))
                         .map(|figure| source::control(figure, self.presses.as_ref()))
                         .child(
                             img(path.clone())
@@ -2153,7 +2158,7 @@ impl Draw {
     ) -> AnyElement {
         let matched = table.rolls.as_ref().and_then(|marker| {
             self.ctx.as_ref().and_then(|ctx| {
-                crate::roll_table::matched_in(ctx, self.roll_reader(at), marker, &table.rows)
+                crate::roll_table::matched_in(ctx, self.roll_reader(table), marker, &table.rows)
             })
         });
         let recorder = self.recorder(at);
@@ -2174,8 +2179,8 @@ impl Draw {
     }
 
     /// The key a roll table's state has in the state context: this reader's and the table's.
-    fn roll_reader(&self, at: usize) -> Key {
-        self.reader.with(at)
+    fn roll_reader(&self, table: &parse::Table) -> Key {
+        self.reader.with(table.control)
     }
 
     /// **Roll** and a box for a typed result under a marked table, its result line, and its
@@ -2188,7 +2193,8 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let reader = self.roll_reader(at);
+        let reader = self.roll_reader(table);
+        let control = table.control;
         let ask = {
             let ctx = self.ctx.clone();
             let marker = Ok(marker.clone());
@@ -2205,14 +2211,14 @@ impl Draw {
             .kept
             .read(cx)
             .typed
-            .get(&at)
+            .get(&control)
             .cloned()
             .unwrap_or_default();
         let on_change = {
             let kept = self.kept.clone();
             move |words: &str, _: &mut Window, cx: &mut App| {
                 kept.update(cx, |kept, _| {
-                    kept.typed.insert(at, words.to_owned());
+                    kept.typed.insert(control, words.to_owned());
                 });
             }
         };
@@ -2222,7 +2228,9 @@ impl Draw {
             let ctx = self.ctx.clone();
             let key = marker.key.clone();
             move |window: &mut Window, cx: &mut App| {
-                let typed = kept.update(cx, |kept, _| kept.typed.remove(&at).unwrap_or_default());
+                let typed = kept.update(cx, |kept, _| {
+                    kept.typed.remove(&control).unwrap_or_default()
+                });
                 match crate::design::parse_signed(&typed) {
                     Some(value) => ask(Some(value), window),
                     None if typed.trim().is_empty() => {}
@@ -2242,7 +2250,7 @@ impl Draw {
         // Where the keyboard is among its controls: the row that holds it stays drawn.
         #[cfg(test)]
         self.report_stop_row(at);
-        let roll_focus = self.focus_of(format!("roll-focus-{at}"), at, window, cx);
+        let roll_focus = self.focus_of(control, at, window, cx);
         let typed_focused = {
             let (kept, row) = (self.kept.clone(), rows::row_of(&self.rows, at).0);
             move |_: &mut Window, cx: &mut App| {
@@ -2273,11 +2281,11 @@ impl Draw {
                         let (down, up) = (self.kept.clone(), self.kept.clone());
                         div()
                             .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
-                                hold(&down, Control::Roll(at), event, cx);
+                                hold(&down, control, event, cx);
                             })
                             .child(
                                 super::Button::secondary(
-                                    self.child_id(format!("roll-{at}")),
+                                    self.control_id("roll", control),
                                     format!("Roll {}", marker.dice),
                                 )
                                 .track(&roll_focus)
@@ -2285,7 +2293,7 @@ impl Draw {
                                 .density(crate::gui::theme::Density::Read)
                                 .on_click(
                                     move |event, window, cx| {
-                                        if release(&up, Control::Roll(at), event, cx) {
+                                        if release(&up, control, event, cx) {
                                             ask(None, window);
                                         }
                                     },
@@ -2294,7 +2302,7 @@ impl Draw {
                             .map(|button| source::control(button, self.presses.as_ref()))
                     })
                     .child(
-                        super::TextField::new(self.child_id(format!("typed-{at}")), typed)
+                        super::TextField::new(self.control_id("typed", control), typed)
                             .on_focused(typed_focused)
                             .placeholder("Typed roll")
                             .name(format!(
