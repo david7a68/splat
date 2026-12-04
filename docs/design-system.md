@@ -1036,14 +1036,23 @@ button does: on a click (down and up on it), or on Enter or Space with the keybo
 A Markdown view's links and figures are Tab stops only where the view knows its scroll column (`jump_in`):
 there each comes into the column's view as it takes the keyboard. Without one they are pressed with the
 mouse only (a focus the DM cannot see is worse than none).
-Each link has its own target over its words. The paragraph's words element places it from its own layout,
-in the same frame (`kit::markdown::words`), so no frame draws a link without its target. A press held on a
+Each link has its own target over its words. The paragraph's words element places it from its own layout
+(`kit::markdown::words`), so no frame draws a link without its target: while the paragraph keeps the size its
+link boxes were measured at, the targets are built from the kept boxes and laid out with the words in the
+window's one layout pass; only a frame that measures them (after new words, a new index or art, or a resize)
+lays them out as a layout root of their own. A press held on a
 link acts at its release while the words stay the same: a new link index or new art between the press and
 the release (a saved note, a sync) does not end it, and the link goes where the index at the release says.
 A held press names its link, figure, task box or Roll button by the source byte it starts at (`parse::Control`;
 two controls never share one), not by its count among the others. The release is a mouse up on the control
 under the pointer, which keeps nothing from the press under an element id: it acts when that control and the
 words are the held ones, even when a new index or new art adds or takes away other controls; else nothing acts.
+What a control keeps (its element ids, its keyboard focus, a roll table's typed roll, result and pending roll)
+follows the control, never a count: one function (`controls::Controls::carry`) carries it through each new
+preparation. A new index or new art keeps the words, so every control keeps its state. New words keep the
+state of a control whose own words the change did not touch (a task box's own words are its `[`, so its own
+tick keeps its keyboard), moved with the words around it; a control whose words the change touched starts
+again with nothing, and its result and pending roll go.
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note

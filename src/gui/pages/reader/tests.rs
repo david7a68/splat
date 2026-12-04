@@ -877,7 +877,8 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                 document.into_any_element()
             }
         });
-        for (name, other) in [("Open", "Map"), ("Map", "Open")] {
+        const TASK: &str = "Open";
+        for (name, other) in [(TASK, "Map"), ("Map", TASK)] {
             for case in [
                 "new art",
                 "new words",
@@ -921,7 +922,7 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                 shell.mouse(Up, release, none);
                 let acted = (tasks.get() - before.0, links.get() - before.1);
                 let wanted = match (name, case) {
-                    ("Open", "held long" | "new art") => (1, 0),
+                    (TASK, "held long" | "new art") => (1, 0),
                     ("Map", "held long" | "new art") => (0, 1),
                     _ => (0, 0),
                 };
@@ -1401,8 +1402,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
 fn tab_reaches_links_far_from_the_view() {
     use gpui::{InteractiveElement, StatefulInteractiveElement};
     let mut shell = Shell::new("markdown-far-tab", Seed::Empty);
-    // A new link index prepares the document again, and its links have no targets for a frame:
-    // wait for it, so a Tab press meets drawn links.
+    // The campaign's index first: the Tab presses below meet one preparation of the document.
     with_index(&mut shell);
     // A link every 60 lines, each more than a view (and a band of views) from the next; between
     // the first two, a roll table whose rows do not cover its dice: a warning, no Tab stop.
@@ -1518,6 +1518,201 @@ fn tab_reaches_links_far_from_the_view() {
     in_view(&mut shell, &last);
     a_roll_table_warning_is_no_tab_stop();
     every_control_row_is_a_tab_row();
+}
+
+/// Issues 1018 and 1002: a control's keyboard, typed roll and roll result follow the control
+/// through a change of the words or of the context, and go when the change rewrites the control.
+/// Each case is a path one DM, an editor and a sync tool take: the box's own write; a new index
+/// in one frame (the link keeps the keyboard and its ring, and Tab in that frame goes on from
+/// it); a new index that turns a bold name before the focused link into a link; a sync that adds
+/// words before the focused link; a sync that rewrites it; new art above a roll table with a
+/// typed roll; words added above a rolled table; a sync that rewrites the table.
+#[test]
+fn control_state_follows_its_control_through_a_change() {
+    use std::cell::RefCell;
+    let mut shell = Shell::new("markdown-follow", Seed::World);
+    with_index(&mut shell);
+    let art_root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(art_root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(40, 20)
+        .save(art_root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        art_root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([art_root.path()]));
+    // No art yet: the paragraph at the top is a link, not a figure.
+    shell.update(|root, _, _| crate::art::use_index(&root.ctx, std::sync::Arc::default()));
+    let source = Rc::new(RefCell::new(
+        "*The keep* ([image](https://a/map.png))\n\n- [ ] Shut the gate\n\n\
+         **Old Mirelock** waits by [Ford](https://example.com/ford) and [Mill](https://example.com/mill).\n\n\
+         <!-- splat:rolls key=ferry_toll dice=1d20 -->\n\n| d20 | Toll |\n| --- | --- |\n\
+         | 1-10 | One copper. |\n| 11-20 | One silver. |\n"
+            .to_owned(),
+    ));
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let (shown, written, followed) = (source.clone(), source.clone(), opened.clone());
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        let (written, followed) = (written.clone(), followed.clone());
+        kit::markdown("follow", shown.borrow().clone())
+            .jump_in(column)
+            // The box writes its own byte, as the note editor does.
+            .on_task_press(move |at, done, window, _| {
+                let mark = if done { " " } else { "x" };
+                written.borrow_mut().replace_range(at + 1..at + 2, mark);
+                window.refresh();
+            })
+            .on_target(move |target, _, _| {
+                if let kit::markdown::LinkTarget::Url(url) = target {
+                    followed.borrow_mut().push(url.clone());
+                }
+            })
+            .into_any_element()
+    });
+    let rewrite = |shell: &mut Shell, change: &dyn Fn(&mut String)| {
+        change(&mut source.borrow_mut());
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+    };
+    let ring = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find_map(|name| name.strip_prefix(kit::markdown::FOCUSED).map(str::to_owned))
+    };
+    let tab_to = |shell: &mut Shell, name: &str| {
+        for _ in 0..20 {
+            if ring().as_deref() == Some(name) {
+                return;
+            }
+            shell.press("tab");
+        }
+        panic!("Tab reaches {name}");
+    };
+    // The box's own write keeps its keyboard: Space works twice.
+    tab_to(&mut shell, "image");
+    shell.press("tab");
+    shell.press("space");
+    assert!(
+        source.borrow().contains("- [x] Shut"),
+        "Space ticked the box"
+    );
+    shell.press("space");
+    assert!(
+        source.borrow().contains("- [ ] Shut"),
+        "the box kept the keyboard through its own write: Space took the tick back"
+    );
+    // A new index in one frame: the link keeps the keyboard and its ring in that frame, and a
+    // Tab pressed in that frame goes on from it.
+    tab_to(&mut shell, "Ford");
+    shell.new_index_in_one_frame();
+    assert_eq!(
+        ring().as_deref(),
+        Some("Ford"),
+        "the link keeps the keyboard in the frame a new index lands in"
+    );
+    shell.press("tab");
+    assert_eq!(ring().as_deref(), Some("Mill"), "Tab goes on from Ford");
+    shell.press("shift-tab");
+    assert_eq!(ring().as_deref(), Some("Ford"));
+    // A new index turns the bold name before the focused link into a link.
+    let mirelock = uuid::Uuid::from_u128(0x1018);
+    shell.synced_change_of(
+        "Old Mirelock.md",
+        format!(
+            "---\nsplat_schema: 2\nsplat_id: {mirelock}\nsplat_kind: world\nsplat_name: Old Mirelock\n\
+             splat_world: {{type: npc, status: alive}}\n---\n\n# Old Mirelock\n\nThe ferryman.\n"
+        )
+        .as_bytes(),
+        |root| {
+            root.app.lookup.index().is_some_and(|index| {
+                matches!(
+                    index.resolve_link("Old Mirelock", None),
+                    crate::world::Go::Item(..)
+                )
+            })
+        },
+    );
+    shell.settle();
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name == "Old Mirelock"),
+        "the bold name is a link now"
+    );
+    assert_eq!(
+        ring().as_deref(),
+        Some("Ford"),
+        "a new link before the focused one leaves the keyboard on it"
+    );
+    shell.press("tab");
+    assert_eq!(ring().as_deref(), Some("Mill"));
+    // A sync adds words before the focused link: it keeps the keyboard, and Enter opens it.
+    rewrite(&mut shell, &|words| {
+        *words = words.replace("**Old Mirelock**", "At dusk **Old Mirelock**");
+    });
+    assert_eq!(
+        ring().as_deref(),
+        Some("Mill"),
+        "words added before the focused link leave the keyboard on it"
+    );
+    shell.press("enter");
+    assert_eq!(
+        opened.borrow().last().map(String::as_str),
+        Some("https://example.com/mill"),
+        "Enter opens the focused link"
+    );
+    // A sync rewrites the focused link itself: it is another link, and nothing has the keyboard.
+    rewrite(&mut shell, &|words| {
+        *words = words.replace(
+            "[Mill](https://example.com/mill)",
+            "[Mill race](https://example.com/race)",
+        );
+    });
+    assert_eq!(ring(), None, "a rewritten link does not keep the keyboard");
+    let before = opened.borrow().len();
+    shell.press("enter");
+    assert_eq!(
+        opened.borrow().len(),
+        before,
+        "Enter after the rewrite opens nothing"
+    );
+    // New art above a roll table with a typed roll: the figure takes the link's place, every
+    // block after it moves, and the typed roll keeps its words and the keyboard.
+    shell.scroll_into_view("Typed roll for Ferry toll");
+    shell.click("Typed roll for Ferry toll");
+    shell.type_text("7");
+    shell.update(|root, _, cx| {
+        crate::art::use_index(&root.ctx, art);
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        shell.bounds("image").is_none(),
+        "the new art drew a figure in the link's place"
+    );
+    shell.press("enter");
+    let result = || {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(&format!("{}: ", kit::markdown::ROLL_RESULT)))
+    };
+    let rolled = result().expect("Enter rolled the typed roll");
+    assert!(
+        rolled.contains("7") && rolled.contains("One copper"),
+        "the typed roll kept its words and the keyboard through new art: {rolled}"
+    );
+    // Words added above the table: the result stays with it.
+    rewrite(&mut shell, &|words| {
+        words.insert_str(0, "Rain all day.\n\n")
+    });
+    assert_eq!(result(), Some(rolled), "the result follows its table");
+    // A sync rewrites the table: its result goes.
+    rewrite(&mut shell, &|words| {
+        *words = words.replace("One copper.", "Two coppers.");
+    });
+    assert_eq!(result(), None, "a rewritten table shows no old result");
 }
 
 /// Issue 982: a long document builds only the rows near its view, yet a control keeps the
@@ -1734,8 +1929,7 @@ fn a_quiet_sectioned_entry_lays_out_a_row_for_each_section() {
 fn a_roll_table_warning_is_no_tab_stop() {
     use gpui::{InteractiveElement, StatefulInteractiveElement};
     let mut shell = Shell::new("markdown-far-tab", Seed::Empty);
-    // A new link index prepares the document again, and its links have no targets for a frame:
-    // wait for it, so a Tab press meets drawn links.
+    // The campaign's index first: the Tab presses below meet one preparation of the document.
     with_index(&mut shell);
     // A link every 60 lines, each more than a view (and a band of views) from the next.
     let long: String = (0..240)

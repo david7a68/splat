@@ -96,7 +96,14 @@ impl Words {
         let kept = place.as_ref().and_then(|place| {
             let laid = boxes.borrow();
             let size = laid.size?;
-            Some((size, targets(size, place(&laid.boxes)).absolute().top_0().left_0().into_any_element()))
+            Some((
+                size,
+                targets(size, place(&laid.boxes))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .into_any_element(),
+            ))
         });
         self.links = Some(Links {
             ranges,

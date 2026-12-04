@@ -28,6 +28,7 @@ pub(crate) use parse::PREPARES;
 pub(crate) use parse::heading_type;
 #[cfg(test)]
 pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, TINTED};
+mod controls;
 mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES, ROOTS};
@@ -44,6 +45,7 @@ use crate::gui::theme::{
 };
 pub use crate::markdown_view::LinkTarget;
 use crate::state_context::{Key, StateContext};
+use controls::{Change, ControlId};
 use gpui::{
     AnyElement, App, AppContext, Bounds, ElementId, Entity, FontStyle, FontWeight,
     InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, RenderOnce, ScrollHandle,
@@ -536,7 +538,7 @@ struct ContextKey {
 }
 
 mod generation {
-    use super::WordsKey;
+    use super::{Change, WordsKey};
 
     /// Which preparation of a document's words its blocks are. Only `KeptWords::keep` makes
     /// one, and it makes a new one exactly when the words change: a new link index or art keeps
@@ -565,16 +567,23 @@ mod generation {
         }
 
         /// Keep `key`, comparing it with the kept one once (by address, else byte by byte),
-        /// and say whether the words changed: other words start a new generation. The string
-        /// given is kept, so the next frame that gives the same string compares its address
-        /// only.
-        pub fn keep(&mut self, key: WordsKey) -> bool {
-            let changed = self.key.as_ref() != Some(&key);
-            if changed {
-                self.generation.0 += 1;
+        /// and say what changed: none when nothing did; else the change of the words, which is
+        /// none when they are other words altogether (another document). Other words start a
+        /// new generation. The string given is kept, so the next frame that gives the same
+        /// string compares its address only.
+        pub fn keep(&mut self, key: WordsKey) -> Option<Option<Change>> {
+            if self.key.as_ref() == Some(&key) {
+                self.key = Some(key);
+                return None;
             }
+            self.generation.0 += 1;
+            let change = self
+                .key
+                .as_ref()
+                .filter(|old| old.document == key.document && old.managed == key.managed)
+                .map(|old| Change::between(&old.words.0, &key.words.0));
             self.key = Some(key);
-            changed
+            Some(change)
         }
     }
 }
@@ -716,16 +725,17 @@ struct Prepared {
     /// The drawn rows that hold a Tab stop, for the stops the document has (its links and
     /// figures, its task boxes): made again with the rows.
     tab_rows: Option<KeptTabRows>,
-    /// The row whose Tab stop has the keyboard, as the rows built in this frame found it: the
-    /// next frame places it and the stops beside it (`placed::TabRows::reach`).
-    focused: Option<usize>,
+    /// The control whose Tab stop has the keyboard, as the rows built in this frame found it:
+    /// the next frame places its row and the stops beside it (`placed::TabRows::reach`).
+    focused: Option<ControlId>,
+    /// The controls of the blocks and what each keeps (its focus, its typed roll), carried
+    /// through each new preparation (`controls::Controls::carry`).
+    controls: controls::Controls,
     /// The document's width in the last layout: it chooses the prose type and the tables'
     /// columns.
     width: Option<Pixels>,
     /// Each table's columns and rows, for the width they were laid out at.
     tables: HashMap<usize, (Pixels, Rc<table::Laid>)>,
-    /// Each roll table's typed roll, by the table in its document.
-    typed: HashMap<crate::roll_table::TableKey, String>,
     /// Where each linked paragraph's links were laid out, for their targets.
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
@@ -808,7 +818,16 @@ impl RenderOnce for Markdown {
         };
         // The words are compared once, by `KeptWords::keep`, which keeps the string given.
         let words_changed = kept.update(cx, |kept, _| kept.words_from.keep(key));
-        if words_changed || kept.read(cx).context != Some(context) {
+        // The reader's roll tables keep their state in the state context.
+        let reader = crate::roll_table::Reader::new(
+            Key::new("gpui_reader").with(format!("{:?}", self.id)),
+            self.rolls
+                .or(self.document)
+                .map_or(crate::roll_table::Document::HostWords, |id| {
+                    crate::roll_table::Document::Note(id)
+                }),
+        );
+        if words_changed.is_some() || kept.read(cx).context != Some(context) {
             let art = |url: &str| ctx.as_ref().and_then(|ctx| crate::art::link_art(ctx, url));
             let mut prepared = parse::prepare(
                 &self.source,
@@ -823,7 +842,25 @@ impl RenderOnce for Markdown {
             );
             short_links(&mut prepared.blocks, self.entries, window);
             let headings = headings(&prepared.rows, &prepared.blocks);
+            // A new context keeps the words: every control stays.
+            let change = words_changed.unwrap_or_else(|| Some(Change::none()));
             kept.update(cx, |kept, _| {
+                kept.controls.carry(
+                    change.as_ref(),
+                    &prepared.blocks,
+                    &prepared.spans,
+                    |moves| {
+                        if let Some(ctx) = &ctx {
+                            let table = |control: Control| reader.table(control.source().0);
+                            crate::roll_table::carry_in(
+                                ctx,
+                                moves
+                                    .into_iter()
+                                    .map(|(from, to)| (table(from), to.map(table))),
+                            );
+                        }
+                    },
+                );
                 let old = rows::Document {
                     rows: &kept.rows,
                     blocks: &kept.blocks,
@@ -915,14 +952,8 @@ impl RenderOnce for Markdown {
             ctx: ctx.clone(),
             entry: self.entry.clone(),
             kept: kept.clone(),
-            reader: crate::roll_table::Reader::new(
-                Key::new("gpui_reader").with(format!("{:?}", self.id)),
-                self.rolls
-                    .or(self.document)
-                    .map_or(crate::roll_table::Document::HostWords, |id| {
-                        crate::roll_table::Document::Note(id)
-                    }),
-            ),
+            reader,
+            ids: kept.read(cx).controls.ids(),
             column: self.jump.clone(),
             presses: presses.clone(),
             blocks: blocks.clone(),
@@ -1031,7 +1062,11 @@ impl RenderOnce for Markdown {
                 tab_rows
             }
         });
-        let focused = kept.update(cx, |kept, _| kept.focused.take());
+        // The row of the control that had the keyboard, in these rows.
+        let focused = kept.update(cx, |kept, _| {
+            let control = kept.focused.take()?;
+            Some(rows::row_of(&rows, kept.controls.block(control)?).0)
+        });
         let measured = kept.clone();
         let placed = placed::PlacedRows {
             id: draw.child_id("rows".to_owned()),
@@ -1048,11 +1083,9 @@ impl RenderOnce for Markdown {
             jump,
             tab_rows: placed::TabRows(tab_rows),
             focused,
-            viewing: kept
-                .read(cx)
-                .viewing
-                .as_ref()
-                .map(|viewing| rows::row_of(&rows, viewing.at.0).0),
+            viewing: kept.read(cx).viewing.as_ref().and_then(|viewing| {
+                Some(rows::row_of(&rows, kept.read(cx).controls.block(viewing.control)?).0)
+            }),
             // The document's width, for the next frame's prose type, table columns and heights.
             request: ctx.clone().map(|ctx| (ctx, self.document)),
             width: Rc::new(move |width: Pixels, window: &mut Window, cx: &mut App| {
@@ -1094,8 +1127,12 @@ impl RenderOnce for Markdown {
         // with another entry in this reader, a figure that went closes its viewer, and the
         // keyboard goes back to the reader (the window root's fallback when it was in it).
         let gone = kept.read(cx).viewing.as_ref().is_some_and(|viewing| {
-            let (at, n) = viewing.at;
-            !matches!(blocks.get(at), Some(Block::Figures(figures, _)) if figures.get(n).map(|figure| &figure.path) == Some(&viewing.path))
+            let controls = &kept.read(cx).controls;
+            let shown = controls.block(viewing.control).zip(controls.control(viewing.control));
+            let Some((at, control)) = shown else {
+                return true;
+            };
+            !matches!(blocks.get(at), Some(Block::Figures(figures, _)) if figures.iter().any(|figure| figure.control == control && figure.path == viewing.path))
                 || hole.as_ref().zip(draw.source_of(at))
                     .is_some_and(|(hole, block)| in_hole(hole, block.range.start.0))
         });
@@ -1132,7 +1169,7 @@ impl RenderOnce for Markdown {
                 // frame builds it wherever the view is.
                 kept.update(cx, |kept, _| {
                     if let Some(viewing) = kept.viewing.take() {
-                        kept.focused = Some(rows::row_of(&kept.rows, viewing.at.0).0);
+                        kept.focused = Some(viewing.control);
                     }
                 });
                 // The keyboard goes back to the figure that opened it.
@@ -1505,6 +1542,9 @@ struct Draw {
     /// The reader's key in the state context, where a roll table keeps its state: this
     /// Markdown's id and its document.
     reader: crate::roll_table::Reader,
+    /// Each control's identity (`controls::Controls`): its element ids and its state are kept
+    /// under it.
+    ids: Rc<HashMap<Control, ControlId>>,
     /// The scroll column the document is in (`Markdown::jump_in`).
     column: Option<ScrollHandle>,
     presses: Option<Rc<source::Presses>>,
@@ -1536,6 +1576,10 @@ impl Draw {
         self.stop_row(at).report();
     }
 
+    /// Only tests read which rows built a Tab stop.
+    #[cfg(not(test))]
+    fn report_stop_row(&self, _: usize) {}
+
     /// The report that row of `at` built a Tab stop, for a part that builds its stop later in
     /// the frame (a link's target, built by its words).
     #[cfg(test)]
@@ -1551,28 +1595,28 @@ impl Draw {
         self.source.as_ref()?.get(at)?.as_ref()
     }
 
-    /// The focus handle of a Tab stop of block `at`, kept under `name`. While it has the
-    /// keyboard, its row is kept as the focused one, so the next frame places it and the stops
-    /// beside it (`placed::TabRows::reach`).
-    fn focus_of(
-        &self,
-        name: String,
-        at: usize,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> gpui::FocusHandle {
-        let focus = window
-            .use_keyed_state(self.child_id(name), cx, |_, cx| {
-                // A tracked handle is a tab stop by its own setting, not the element's.
-                cx.focus_handle().tab_stop(true)
-            })
-            .read(cx)
-            .clone();
+    /// A control's identity in its document (`controls::Controls`).
+    fn id_of(&self, control: Control) -> ControlId {
+        let id = self.ids.get(&control).copied();
+        debug_assert!(id.is_some(), "every control of the blocks has an identity");
+        id.unwrap_or(ControlId::UNKNOWN)
+    }
+
+    /// The focus handle of a control, kept with its other state (`controls::Controls`). While
+    /// it has the keyboard, the control is kept as the focused one, so the next frame places its
+    /// row and the stops beside it (`placed::TabRows::reach`).
+    fn focus_of(&self, id: ControlId, window: &mut Window, cx: &mut App) -> gpui::FocusHandle {
+        let focus = self.kept.update(cx, |kept, cx| kept.controls.focus(id, cx));
         if focus.is_focused(window) {
-            let row = rows::row_of(&self.rows, at).0;
-            self.kept.update(cx, |kept, _| kept.focused = Some(row));
+            self.kept.update(cx, |kept, _| kept.focused = Some(id));
         }
         focus
+    }
+
+    /// Whether a control's ring was shown in the last frame, keeping whether it is now.
+    fn shown(&self, id: ControlId, ring: bool, cx: &mut App) -> bool {
+        self.kept
+            .update(cx, |kept, _| kept.controls.shown(id, ring))
     }
 
     /// One row: its blocks, in the block quotes that hold it, or nothing when none of its blocks
@@ -1766,12 +1810,12 @@ impl Draw {
         let task = paragraph.task_source?;
         let source = task.source().0;
         let done = paragraph.task?;
-        let focus = self.focus_of(format!("task-focus-{at}"), at, window, cx);
-        #[cfg(test)]
+        let id = self.id_of(task);
+        let focus = self.focus_of(id, window, cx);
         self.report_stop_row(at);
         let name = if done { "Done" } else { "Open" };
         let control = div()
-            .id(self.child_id(format!("task-{at}")))
+            .id(self.child_id(format!("task-{id}")))
             .absolute()
             .right_0()
             .top((line - MIN_TARGET) / 2.0)
@@ -1964,21 +2008,14 @@ impl Draw {
     ) -> words::PlaceLink {
         let c = colors();
         let (target, control) = (&link.target, link.control);
-        let focus = self.focus_of(format!("link-focus-{at}-{index}"), at, window, cx);
+        let id = self.id_of(control);
+        let focus = self.focus_of(id, window, cx);
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         // A link that takes the keyboard (Tab) comes into its column's view, in the frame it
         // takes it: only then, so a wheel scroll while it keeps the keyboard is the DM's.
-        let shown = window.use_keyed_state(
-            self.child_id(format!("link-shown-{at}-{index}")),
-            cx,
-            |_, _| false,
-        );
-        let reveal = (ring && !*shown.read(cx))
+        let reveal = (ring && !self.shown(id, ring, cx))
             .then(|| self.column.clone())
             .flatten();
-        if *shown.read(cx) != ring {
-            shown.update(cx, |shown, _| *shown = ring);
-        }
         let kept = self.kept.read(cx).words.get(&(at, index)).cloned();
         let (tip, name) = match kept {
             Some(kept) => kept,
@@ -2042,7 +2079,7 @@ impl Draw {
                     let element = div()
                         .id(ElementId::NamedChild(
                             id.clone(),
-                            format!("link-{at}-{index}-{line}").into(),
+                            format!("link-{id}-{line}").into(),
                         ))
                         .absolute()
                         .left(bounds.left())
@@ -2130,26 +2167,19 @@ impl Draw {
             .flex_col()
             .gap(XS)
             .pb(XS)
-            .children(figures.iter().enumerate().map(|(n, figure)| {
+            .children(figures.iter().map(|figure| {
                 let (path, control) = (&figure.path, figure.control);
-                let focus = self.focus_of(format!("figure-focus-{at}-{n}"), at, window, cx);
+                let id = self.id_of(control);
+                let focus = self.focus_of(id, window, cx);
                 // On Tab it comes into its column's view, in the frame it takes the keyboard.
                 let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-                let shown = window.use_keyed_state(
-                    self.child_id(format!("figure-shown-{at}-{n}")),
-                    cx,
-                    |_, _| false,
-                );
-                let reveal = (ring && !*shown.read(cx))
+                let reveal = (ring && !self.shown(id, ring, cx))
                     .then(|| self.column.clone())
                     .flatten()
                     .map(|column| {
                         super::reveal::reveal(&column, super::reveal::Align::Least)
                             .into_any_element()
                     });
-                if *shown.read(cx) != ring {
-                    shown.update(cx, |shown, _| *shown = ring);
-                }
                 let open = {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone(), focus.clone());
@@ -2158,7 +2188,7 @@ impl Draw {
                             viewing.0.clone(),
                             viewing.1.clone(),
                             viewing.2.clone(),
-                            (at, n),
+                            id,
                         );
                         kept.update(cx, |kept, _| kept.viewing = Some(viewing));
                         window.refresh();
@@ -2166,7 +2196,7 @@ impl Draw {
                 };
                 super::target(
                     div()
-                        .id(self.child_id(format!("figure-{at}-{n}")))
+                        .id(self.child_id(format!("figure-{id}")))
                         .max_w_full()
                         .rounded(RADIUS_CONTROL)
                         .relative()
@@ -2237,11 +2267,20 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let matched = table.rolls.as_ref().and_then(|marker| {
-            self.ctx.as_ref().and_then(|ctx| {
-                crate::roll_table::matched_in(ctx, self.roll_reader(at), marker, &table.rows)
-            })
-        });
+        let matched = table
+            .rolls
+            .as_ref()
+            .zip(table.control)
+            .and_then(|(marker, control)| {
+                self.ctx.as_ref().and_then(|ctx| {
+                    crate::roll_table::matched_in(
+                        ctx,
+                        self.roll_reader(control),
+                        marker,
+                        &table.rows,
+                    )
+                })
+            });
         let recorder = self.recorder(at);
         let mut block = div().flex().flex_col().w_full().child(table::draw(
             self.child_id(format!("table-{at}")),
@@ -2262,9 +2301,10 @@ impl Draw {
         block.child(super::gap(S)).into_any_element()
     }
 
-    /// The key a roll table's state has in the state context: this reader's and the table's.
-    fn roll_reader(&self, at: usize) -> crate::roll_table::TableKey {
-        self.reader.table(at)
+    /// The key a roll table's state has in the state context: this reader's and the table's
+    /// control's (moved with it by `controls::Controls::carry`).
+    fn roll_reader(&self, control: Control) -> crate::roll_table::TableKey {
+        self.reader.table(control.source().0)
     }
 
     /// **Roll** and a box for a typed result under a marked table, its result line, and its
@@ -2277,7 +2317,8 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let reader = self.roll_reader(at);
+        let reader = self.roll_reader(control);
+        let id = self.id_of(control);
         let ask = {
             let ctx = self.ctx.clone();
             let marker = Ok(marker.clone());
@@ -2290,18 +2331,12 @@ impl Draw {
             }
         };
         let ask = Rc::new(ask);
-        let typed = self
-            .kept
-            .read(cx)
-            .typed
-            .get(&reader)
-            .cloned()
-            .unwrap_or_default();
+        let typed = self.kept.read(cx).controls.typed(id);
         let on_change = {
             let kept = self.kept.clone();
             move |words: &str, _: &mut Window, cx: &mut App| {
                 kept.update(cx, |kept, _| {
-                    kept.typed.insert(reader, words.to_owned());
+                    kept.controls.set_typed(id, words.to_owned());
                 });
             }
         };
@@ -2311,8 +2346,7 @@ impl Draw {
             let ctx = self.ctx.clone();
             let key = marker.key.clone();
             move |window: &mut Window, cx: &mut App| {
-                let typed =
-                    kept.update(cx, |kept, _| kept.typed.remove(&reader).unwrap_or_default());
+                let typed = kept.update(cx, |kept, _| kept.controls.set_typed(id, String::new()));
                 match crate::design::parse_signed(&typed) {
                     Some(value) => ask(Some(value), window),
                     None if typed.trim().is_empty() => {}
@@ -2330,13 +2364,12 @@ impl Draw {
             .as_ref()
             .and_then(|ctx| crate::roll_table::result_in(ctx, reader, &marker.key));
         // Where the keyboard is among its controls: the row that holds it stays drawn.
-        #[cfg(test)]
         self.report_stop_row(at);
-        let roll_focus = self.focus_of(format!("roll-focus-{at}"), at, window, cx);
+        let roll_focus = self.focus_of(id, window, cx);
         let typed_focused = {
-            let (kept, row) = (self.kept.clone(), rows::row_of(&self.rows, at).0);
+            let kept = self.kept.clone();
             move |_: &mut Window, cx: &mut App| {
-                kept.update(cx, |kept, _| kept.focused = Some(row));
+                kept.update(cx, |kept, _| kept.focused = Some(id));
             }
         };
         let c = colors();
@@ -2368,7 +2401,7 @@ impl Draw {
                         })
                         .child(
                             super::Button::secondary(
-                                self.child_id(format!("roll-{at}")),
+                                self.child_id(format!("roll-{id}")),
                                 format!("Roll {}", marker.dice),
                             )
                             .track(&roll_focus)
@@ -2383,19 +2416,16 @@ impl Draw {
                         .map(|button| source::control(button, self.presses.as_ref()))
                     })
                     .child(
-                        super::TextField::new(
-                            self.child_id(format!("typed-{at}-{reader:?}")),
-                            typed,
-                        )
-                        .on_focused(typed_focused)
-                        .placeholder("Typed roll")
-                        .name(format!(
-                            "Typed roll for {}",
-                            crate::design::reader::human_label(&marker.key)
-                        ))
-                        .width(crate::gui::theme::XXL * 3.0)
-                        .on_change(on_change)
-                        .on_enter(on_enter),
+                        super::TextField::new(self.child_id(format!("typed-{id}")), typed)
+                            .on_focused(typed_focused)
+                            .placeholder("Typed roll")
+                            .name(format!(
+                                "Typed roll for {}",
+                                crate::design::reader::human_label(&marker.key)
+                            ))
+                            .width(crate::gui::theme::XXL * 3.0)
+                            .on_change(on_change)
+                            .on_enter(on_enter),
                     ),
             )
             // One line under the Roll row is kept for the result, so a roll moves nothing.

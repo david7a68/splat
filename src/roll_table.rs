@@ -4,8 +4,11 @@ use crate::state_context::{Key, Slot, StateContext};
 use splat::execution::dice::Random;
 pub use splat_campaign::roll_table::*;
 
+/// One table's last roll, for the marker key it was rolled with: a marker with another key
+/// shows none of it.
 #[derive(Clone, Default)]
 struct RollState {
+    key: String,
     result: Option<String>,
     value: Option<i64>,
 }
@@ -31,7 +34,8 @@ impl Reader {
         Self(reader.with(document))
     }
 
-    /// The table at part `at` of the reader's words.
+    /// The table whose Roll control starts at source byte `at` of the reader's words. A change
+    /// of the words moves it with its control (`carry_in`).
     pub fn table(self, at: usize) -> TableKey {
         TableKey(self.0.with(at))
     }
@@ -44,15 +48,29 @@ pub struct TableKey(Key);
 
 /// One table's roll state. World and Lookup showing the same table keep their own typed roll,
 /// result and field (round 26 AE1).
-fn roll_state(table: TableKey, key: &str) -> Slot<RollState> {
-    Slot::new("roll_table").with((table.0, key))
+fn roll_state(table: TableKey) -> Slot<RollState> {
+    Slot::new("roll_table").with(table.0)
+}
+
+/// One table's roll state for the marker key `key`.
+fn state_of(ctx: &StateContext, table: TableKey, key: &str) -> Option<RollState> {
+    ctx.get(roll_state(table)).filter(|state| state.key == key)
+}
+
+/// One table's roll state for `key`, or a new one.
+fn state_or_new(ctx: &StateContext, table: TableKey, key: &str) -> RollState {
+    state_of(ctx, table, key).unwrap_or_else(|| RollState {
+        key: key.to_owned(),
+        ..RollState::default()
+    })
 }
 
 /// The pending roll.
 const REQUEST: Slot<TableRoll> = Slot::new("roll_table_request");
 
-/// The roll state that asked for the pending roll, so its result goes back to that reader only.
-const REQUESTER: Slot<Slot<RollState>> = Slot::new("roll_table_requester");
+/// The table that asked for the pending roll, and its marker key, so its result goes back to
+/// that reader only.
+const REQUESTER: Slot<(TableKey, String)> = Slot::new("roll_table_requester");
 
 pub fn take_roll(ctx: &StateContext) -> Option<TableRoll> {
     ctx.take(REQUEST)
@@ -60,16 +78,44 @@ pub fn take_roll(ctx: &StateContext) -> Option<TableRoll> {
 
 /// Show a roll's result under its table, in the reader that asked for it.
 pub fn settle_roll(ctx: &StateContext, result: String) {
-    let Some(slot) = ctx.take(REQUESTER) else {
+    let Some((table, key)) = ctx.take(REQUESTER) else {
         return;
     };
-    let mut state = ctx.get(slot).unwrap_or_default();
+    let mut state = state_or_new(ctx, table, &key);
     state.value = result
         .split_whitespace()
         .nth(1)
         .and_then(|word| word.parse().ok());
     state.result = Some(result);
-    ctx.set(slot, state);
+    ctx.set(roll_state(table), state);
+}
+
+/// The roll state of one reader's tables through a change of its words: each move takes the
+/// table at its old control to its new one (its result, and the pending roll it asked for), or
+/// clears both (none) when the change left the table's control uncertain. All states are taken
+/// before any is put, so two tables that move past each other keep their own.
+pub fn carry_in(ctx: &StateContext, moves: impl IntoIterator<Item = (TableKey, Option<TableKey>)>) {
+    let requester = ctx.get(REQUESTER);
+    let moves: Vec<_> = moves
+        .into_iter()
+        .map(|(from, to)| (ctx.take(roll_state(from)), from, to))
+        .collect();
+    for (state, from, to) in moves {
+        if let (Some(state), Some(to)) = (state, to) {
+            ctx.set(roll_state(to), state);
+        }
+        if let Some((asked, key)) = &requester
+            && *asked == from
+        {
+            match to {
+                Some(to) => ctx.set(REQUESTER, (to, key.clone())),
+                None => {
+                    ctx.take(REQUESTER);
+                    ctx.take(REQUEST);
+                }
+            }
+        }
+    }
 }
 
 /// The rolled row of a table in one reader (its header is row 0), for any view: the state is
@@ -81,7 +127,7 @@ pub fn matched_in(
     table: &[Vec<String>],
 ) -> Option<usize> {
     let Marker { key, dice, .. } = marker.as_ref().ok()?;
-    let value = ctx.get(roll_state(reader, key))?.value?;
+    let value = state_of(ctx, reader, key)?.value?;
     table_rows(dice, table)
         .ok()?
         .iter()
@@ -91,7 +137,7 @@ pub fn matched_in(
 
 /// The last result line of a table in one reader.
 pub fn result_in(ctx: &StateContext, reader: TableKey, key: &str) -> Option<String> {
-    ctx.get(roll_state(reader, key))?.result
+    state_of(ctx, reader, key)?.result
 }
 
 /// Ask for a roll of a marked table in one reader: `typed` is a roll the DM
@@ -106,7 +152,6 @@ pub fn ask_in(
 ) -> Result<(), String> {
     let marker = marker.as_ref().map_err(String::clone)?;
     let rows = table_rows(&marker.dice, table)?;
-    let slot = roll_state(reader, &marker.key);
     let roll = TableRoll {
         key: marker.key.clone(),
         dice: marker.dice.clone(),
@@ -114,16 +159,15 @@ pub fn ask_in(
         rows,
     };
     ctx.set(REQUEST, roll);
-    ctx.set(REQUESTER, slot);
+    ctx.set(REQUESTER, (reader, marker.key.clone()));
     Ok(())
 }
 
 /// A typed roll that is not a whole number, in one reader: its result line says so.
 pub fn typed_not_a_number_in(ctx: &StateContext, reader: TableKey, key: &str) {
-    let slot = roll_state(reader, key);
-    let mut state = ctx.get(slot).unwrap_or_default();
+    let mut state = state_or_new(ctx, reader, key);
     state.result = Some(TYPED_NOT_A_NUMBER.to_owned());
-    ctx.set(slot, state);
+    ctx.set(roll_state(reader), state);
 }
 
 /// The result line of a typed roll that is not a whole number.
@@ -163,6 +207,45 @@ mod tests {
         assert_eq!(
             table_rows("1d6", &words).unwrap_err(),
             "The first column must be a number or a range such as 2-5, not “2 to 5”."
+        );
+    }
+
+    /// A table's result and the roll it is waiting for follow the table through a change of its
+    /// reader's words (`carry_in`), and go with it when the change rewrote the table.
+    #[test]
+    fn a_tables_roll_state_follows_its_control() {
+        let ctx = StateContext::new();
+        let reader = Reader::new(Key::new("follow"), Document::HostWords);
+        let marker = rolls_marker("<!-- splat:rolls key=toll dice=1d2 -->").unwrap();
+        let row = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
+        let table = [
+            row("d2", "Toll"),
+            row("1", "A copper"),
+            row("2", "A silver"),
+        ];
+        let (at, moved, other) = (reader.table(10), reader.table(25), reader.table(40));
+        // A roll asked for, then the words move the table: the result lands at its new place.
+        ask_in(&ctx, at, &marker, &table, Some(2)).unwrap();
+        carry_in(&ctx, [(at, Some(moved))]);
+        let roll = take_roll(&ctx).expect("the pending roll stays");
+        settle_roll(&ctx, roll_alone(&roll).unwrap());
+        assert!(result_in(&ctx, moved, "toll").is_some_and(|result| result.contains("silver")));
+        assert_eq!(result_in(&ctx, at, "toll"), None);
+        // Two tables that move past each other keep their own results.
+        typed_not_a_number_in(&ctx, other, "toll");
+        carry_in(&ctx, [(moved, Some(other)), (other, Some(moved))]);
+        assert!(result_in(&ctx, other, "toll").is_some_and(|result| result.contains("silver")));
+        assert_eq!(
+            result_in(&ctx, moved, "toll").as_deref(),
+            Some(TYPED_NOT_A_NUMBER)
+        );
+        // A rewritten table: its result and its pending roll go.
+        ask_in(&ctx, other, &marker, &table, Some(1)).unwrap();
+        carry_in(&ctx, [(other, None)]);
+        assert_eq!(result_in(&ctx, other, "toll"), None);
+        assert!(
+            take_roll(&ctx).is_none(),
+            "the pending roll went with its table"
         );
     }
 
