@@ -67,38 +67,77 @@ pub(crate) fn capture_dir() -> PathBuf {
 /// (`hermetic::closed::use_cache_root` takes one root per process). Each campaign's characters
 /// are kept apart inside it by the campaign's id.
 pub(crate) fn character_cache() -> PathBuf {
-    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    static ROOT: std::sync::OnceLock<(PathBuf, std::fs::File)> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
         let temp = std::env::temp_dir();
         remove_ended_caches(&temp);
-        let root = temp.join(format!("{CACHE_PREFIX}{}", std::process::id()));
-        std::fs::create_dir_all(&root).expect("the character cache");
+        let (root, lock) = owned_cache(&temp);
         crate::hermetic::closed::use_cache_root(root.clone());
-        root
+        (root, lock)
     })
+    .0
     .clone()
 }
 
-/// The start of a test process's cache folder name; its process id follows.
+/// The start of a test process's cache folder name.
 const CACHE_PREFIX: &str = "splat-gpui-cache-";
+/// The start of a cache folder's name while it is made: the sweep does not look at it.
+const CACHE_STAGING: &str = ".splat-gpui-cache-new-";
+/// The file in a cache folder that its process holds locked (exclusive) while it runs.
+const CACHE_LOCK: &str = "owner.lock";
 
-/// Removes the cache folders in `temp` of test processes that have ended. A process cannot remove
-/// its own folder (a static is never dropped), so the first shell of the next process does, also
-/// after a kill (issue 1043). Only where `/proc` tells which processes run.
+/// A new cache folder in `temp`, and its `owner.lock` locked by this process until it ends: the
+/// kernel lets go of the lock at the exit or a kill. The folder is locked before it gets its name,
+/// so no folder under that name is ever unlocked while its process runs (issue 1043).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test process's cache folder in the temp folder, outside every campaign"
+)]
+fn owned_cache(temp: &std::path::Path) -> (PathBuf, std::fs::File) {
+    let staging = tempfile::Builder::new()
+        .prefix(CACHE_STAGING)
+        .tempdir_in(temp)
+        .expect("the character cache")
+        .keep();
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(staging.join(CACHE_LOCK))
+        .expect("the cache lock");
+    lock.try_lock().expect("a new lock is free");
+    let name = staging
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix(CACHE_STAGING))
+        .expect("a staging name");
+    let root = temp.join(format!("{CACHE_PREFIX}{name}"));
+    std::fs::rename(&staging, &root).expect("the character cache");
+    (root, lock)
+}
+
+/// Removes the cache folders in `temp` whose process has ended: those whose `owner.lock` this
+/// process can lock at once. A process cannot remove its own folder (a static is never dropped),
+/// so the first shell of the next one does. A folder with no lock file is not removed.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test process's cache folder in the temp folder, outside every campaign"
+)]
 fn remove_ended_caches(temp: &std::path::Path) {
-    let proc = std::path::Path::new("/proc");
     let Ok(entries) = std::fs::read_dir(temp) else {
         return;
     };
-    if !proc.join("self").exists() {
-        return;
-    }
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        let pid = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(CACHE_PREFIX));
-        if pid.is_some_and(|pid| pid.parse::<u32>().is_ok() && !proc.join(pid).exists()) {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(CACHE_PREFIX)
+        {
+            continue;
+        }
+        let Ok(lock) = std::fs::File::open(entry.path().join(CACHE_LOCK)) else {
+            continue;
+        };
+        if lock.try_lock().is_ok() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -1166,23 +1205,20 @@ impl Shell {
     }
 }
 
-/// Issue 1043: the cache folder of a test process that ended goes, and the running process's
-/// folder and other folders stay.
+/// Issue 1043: the cache folder of a test process that ended goes; the folder of a running one,
+/// whatever its process id says, stays, and so does a folder with no lock (an older harness).
 #[test]
 fn an_ended_test_process_leaves_no_cache() {
     let temp = tempfile::tempdir().expect("a test folder");
-    // No process has this id: Linux gives ids up to 2^22.
-    let ended = temp.path().join(format!("{CACHE_PREFIX}{}", u32::MAX));
-    let running = temp
-        .path()
-        .join(format!("{CACHE_PREFIX}{}", std::process::id()));
-    let other = temp.path().join(format!("{CACHE_PREFIX}notes"));
-    for folder in [&ended, &running, &other] {
-        std::fs::create_dir(folder).expect("a folder");
-    }
+    let (running, _held) = owned_cache(temp.path());
+    // The kernel lets go of a lock when its process ends.
+    let (ended, lock) = owned_cache(temp.path());
+    drop(lock);
+    let older = temp.path().join(format!("{CACHE_PREFIX}{}", u32::MAX));
+    std::fs::create_dir(&older).expect("a folder");
     remove_ended_caches(temp.path());
     assert_eq!(
-        [ended.exists(), running.exists(), other.exists()],
+        [ended.exists(), running.exists(), older.exists()],
         [false, true, true],
         "the cache of an ended process goes; the folder of the running process and other folders stay"
     );
