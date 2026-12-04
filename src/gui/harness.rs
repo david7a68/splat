@@ -1175,6 +1175,6 @@ fn an_ended_test_process_leaves_no_cache() {
     assert_eq!(
         [ended.exists(), running.exists(), other.exists()],
         [false, true, true],
-        "an ended process's cache goes; the running one's and other folders stay"
+        "the cache of an ended process goes; the folder of the running process and other folders stay"
     );
 }
