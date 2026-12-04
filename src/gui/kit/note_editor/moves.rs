@@ -2877,6 +2877,14 @@ impl NoteHandle {
         self.0.read(cx).owns_keys(window, cx)
     }
 
+    /// Whether the input method holds a composition (marked text) in its text area: the
+    /// composed letters reach the note only when it ends, through this editor, so a page keeps
+    /// the editor drawn until then.
+    pub fn composing(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.0
+            .update(cx, |state, cx| state.note.composing(window, cx))
+    }
+
     /// Give it the keyboard, opening it at byte 0 when at rest.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.0.update(cx, |state, cx| {

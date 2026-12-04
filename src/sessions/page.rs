@@ -762,6 +762,10 @@ pub struct Sessions {
     /// the next word typed starts a line of its own. Any other write, a load or another session
     /// ends it (`gv_note_edit` checks both).
     break_before_words: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
+    /// The session whose note a view (a DM screen tile) holds an input method's composition in,
+    /// as the page found it this frame (`gv_composing`): that note's draft stays open until the
+    /// composition ends ([`Self::draft_held`]).
+    composing_view: Option<Uuid>,
     move_run_here: Option<(Uuid, String)>,
     /// The open run moved to another session, with `Undo move`.
     moves: design::Results<kept::Page, kept::Moved>,
@@ -1911,7 +1915,9 @@ impl Sessions {
             // scan does not follow the note to a new file under it, or the Undo would go.
             if !draft.unsaved() && draft.dropped.is_none() {
                 match self.notes.iter().find(|note| note.id == id) {
-                    Some(note) if note.path != draft.path => {
+                    // A composition in a view of the note holds its draft: the move is
+                    // followed at the scan after it ends.
+                    Some(note) if note.path != draft.path && !self.draft_held() => {
                         // The one note with this ID moved, so its Undo goes with it. A copy
                         // that claims the ID too is not followed.
                         let moved = note
@@ -2226,6 +2232,17 @@ impl Sessions {
             self.tab = Tab::Plan;
         }
     }
+
+    /// Whether a view holds a composition in the open note now (`gv_composing`): until it ends,
+    /// no change that the DM did not make here replaces the note's draft (the session played
+    /// changed, the note's file moved), so the composed letters land in this note, where they
+    /// were composed, and are saved with it.
+    pub(super) fn draft_held(&self) -> bool {
+        self.composing_view.is_some()
+            && self.composing_view == self.selected
+            && self.draft.is_some()
+    }
+
     pub fn select(&mut self, session: Option<Uuid>) {
         self.flush();
         self.list_only = false;

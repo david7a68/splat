@@ -1363,8 +1363,14 @@ impl Sessions {
     /// The note of the session being played, open as the draft, by its session: a view of it
     /// (a DM screen tile) opens it, as Ctrl+J does for the Notes panel. `None` while no
     /// session's note is played, or while the open note holds words that could not be saved:
-    /// they stay on Sessions, and nothing else opens.
+    /// they stay on Sessions, and nothing else opens. While a view composes in the open note,
+    /// that note (`draft_held`).
     pub fn gv_open_played(&mut self) -> Option<Uuid> {
+        // A view composes in the open note: it stays the one open, and the views follow the
+        // session played when the composition ends (`draft_held`).
+        if self.draft_held() {
+            return self.selected;
+        }
         let super::Played::Session(played) = self.played_session() else {
             return None;
         };
@@ -1376,6 +1382,12 @@ impl Sessions {
             self.select(Some(played));
         }
         (self.selected == Some(played) && self.draft.is_some()).then_some(played)
+    }
+
+    /// The session whose note a DM screen tile's editor holds a composition in, found once per
+    /// frame by the page (`screen::poll`): that note stays open until it ends (`draft_held`).
+    pub fn gv_composing(&mut self, session: Option<Uuid>) {
+        self.composing_view = session;
     }
 
     /// A group's editor opened in this session's plan from outside it (the DM screen's
