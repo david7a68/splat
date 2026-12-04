@@ -95,13 +95,47 @@ fn as_sentence(words: &str) -> Sentence {
 /// A list longer than this gets a search, and it scrolls instead of leaving the window.
 pub(super) const FIGHT_SEARCH_FROM: usize = 8;
 
-/// The names an Add menu lists for its search words: those that hold them, any case.
-pub(super) fn searched<'a>(names: impl IntoIterator<Item = &'a str>, search: &str) -> Vec<&'a str> {
-    let query = search.trim().to_lowercase();
-    names
-        .into_iter()
-        .filter(|name| name.to_lowercase().contains(&query))
-        .collect()
+/// The names the Add menus list: the campaign's fights and groups, each list with its words
+/// (`matching::NameList`). Made once for each read of them (`Plan::fights_revision`), where the
+/// plan view's data is made (`Sessions::gv_plan`), never at a menu's open or a keystroke. A
+/// menu's search reads only the names its words can be in (`Sessions::gv_menu_search`).
+pub struct AddNames {
+    /// The read of the fights and groups these are.
+    revision: design::memo::Revision,
+    /// The Fight menu's names, then the Group menu's.
+    names: [Vec<String>; 2],
+    lists: [splat_content::matching::NameList; 2],
+}
+
+impl AddNames {
+    pub(super) fn new(plan: &Plan<'_>) -> Self {
+        let fights: Vec<String> = plan.fights.iter().map(|fight| fight.name.clone()).collect();
+        let groups: Vec<String> = plan.groups.iter().map(|group| group.name.clone()).collect();
+        let list = |names: &[String]| {
+            splat_content::matching::NameList::new(names.iter().map(String::as_str))
+        };
+        Self {
+            revision: plan.fights_revision,
+            lists: [list(&fights), list(&groups)],
+            names: [fights, groups],
+        }
+    }
+
+    /// The Group menu's names when `group`, else the Fight menu's, in their order.
+    pub fn names(&self, group: bool) -> &[String] {
+        &self.names[usize::from(group)]
+    }
+
+    /// The names of the Group menu when `group`, else the Fight menu's, that hold `words` (in
+    /// lower case): those that hold them, any case.
+    pub(super) fn holding(&self, group: bool, words: &str) -> splat_content::matching::Shown {
+        self.lists[usize::from(group)].holding(words)
+    }
+
+    /// The read of the fights and groups these names are.
+    pub(super) fn revision(&self) -> design::memo::Revision {
+        self.revision
+    }
 }
 
 /// Source-ID matches take priority. Legacy names must identify one planned encounter.
@@ -6436,6 +6470,113 @@ mod tests {
                 "{why} ends the jump"
             );
         }
+    }
+
+    /// #979: the Add menus' names are made once for each read of the fights (the plan view's
+    /// data), and a search reads only the names its words can be in, at 1,000 and at the design
+    /// size of 10,000 fights and groups: the same names are tested at both sizes, a quiet frame
+    /// and the same words again test none, and the menu lists what holding the words lists.
+    #[test]
+    fn add_menus_read_only_the_names_their_words_can_be_in() {
+        use splat_content::matching::NAMES_TESTED;
+        let tested = || NAMES_TESTED.with(|tested| tested.replace(0));
+        let words = ["Bridge", "Ambush", "Mill", "Pond", "Wolves", "the", "Ash", "Road"];
+        let mut reads = Vec::new();
+        for count in [1_000, 10_000] {
+            let mut fights: Vec<PlanFight> = (0..count)
+                .map(|at| {
+                    let name = format!("{} {} {at}", words[at % 8], words[(at / 8) % 8]);
+                    planned_fight(&name, &format!("{name}.md"))
+                })
+                .collect();
+            fights.extend((0..3).map(|at| planned_fight(&format!("Saltrunner Raid {at}"), "")));
+            let group = |name: String| {
+                std::sync::Arc::new(crate::encounter_run::RunGroup {
+                    id: Uuid::new_v4(),
+                    path: format!("{name}.md"),
+                    name,
+                    side: "enemies".into(),
+                    encounter: None,
+                    encounter_name: None,
+                    members: vec![],
+                    notes: String::new(),
+                    xp: 0,
+                    xp_unknown: vec![],
+                    unavailable: 0,
+                    unavailable_members: vec![],
+                    problem: None,
+                    warnings: vec![],
+                })
+            };
+            let mut groups: Vec<_> = (0..count / 10)
+                .map(|at| group(format!("{} Pack {at}", words[at % 8])))
+                .collect();
+            groups.push(group("Saltrunner Crew".into()));
+            let read = crate::design::memo::Revised::new(()).revision();
+            let plan = Plan {
+                fights: &fights,
+                saved_runs: &[],
+                saved_runs_revision: read,
+                fights_revision: read,
+                groups: &groups,
+                group_blocked: None,
+                group_open: false,
+                group_discard: &|_| None,
+                arrivals_open: false,
+                blocked: None,
+                run_directory: None,
+                open_run: None,
+                open_state: String::new(),
+                open_encounter: None,
+                party: &[],
+                tables: &[],
+            };
+            let mut book = Book::default();
+            let mut page = Sessions::default();
+            tested();
+            let view = page.gv_plan(&mut book, &plan, None);
+            assert_eq!(
+                tested(),
+                fights.len() + groups.len(),
+                "the names are read once, with the plan view's data"
+            );
+            let again = page.gv_plan(&mut book, &plan, None);
+            assert_eq!(tested(), 0, "a quiet frame reads no name");
+            assert!(std::sync::Arc::ptr_eq(&view.menus, &again.menus));
+            let mut asked = Vec::new();
+            for (group, search) in [
+                (false, ""),
+                (false, "saltrun"),
+                (false, "  Raid 2 "),
+                (false, "unner r"),
+                (true, "saltrunner"),
+                (true, "zzz"),
+            ] {
+                page.gv_set_menu_search(group, search);
+                let (field, shown) = page.gv_menu_search(group, &view.menus);
+                let read = tested();
+                let names = view.menus.names(group);
+                let listed: Vec<&str> = (0..shown.len())
+                    .map(|row| names[shown.at(row).unwrap()].as_str())
+                    .collect();
+                let query = search.trim().to_lowercase();
+                let every: Vec<&str> = names
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| name.to_lowercase().contains(&query))
+                    .collect();
+                assert_eq!(listed, every, "{search:?}: the names that hold the words");
+                assert_eq!(field.as_deref(), Some(search), "a long list has a search");
+                if !search.is_empty() {
+                    assert!(read <= 3, "{search:?}: names its words are not in cost nothing ({read} at {count})");
+                }
+                let _ = page.gv_menu_search(group, &view.menus);
+                assert_eq!(tested(), 0, "{search:?}: a frame with the menu open searches nothing");
+                asked.push((read, listed.len().min(3)));
+            }
+            reads.push(asked);
+        }
+        assert_eq!(reads[0], reads[1], "the same reads at 1,000 and at 10,000");
     }
 
     /// A plan with these saved runs and nothing else, all its revisions `revision`: the
