@@ -38,6 +38,69 @@ pub struct Heading {
     pub lines: Range<usize>,
     /// Its text, without the marks and the blanks around it (`heading_of`).
     pub text: Range<usize>,
+    /// Its words as the Reader shows them (`heading_words`): what a section's name is matched
+    /// with.
+    pub words: String,
+}
+
+/// A heading's words as the Reader shows them: its text read as a heading's (inline marks such
+/// as `**` and `` ` `` are no words), with each run of blanks (a no-break space too) one space.
+/// The one rule that names a section: a heading's text and a name asked for both go through it
+/// (`Headings::section`).
+pub fn heading_words(text: &str) -> String {
+    use pulldown_cmark::{Event, Parser};
+    let line = format!("# {}", text.replace(['\n', '\r'], " "));
+    let mut words = String::new();
+    for event in Parser::new_ext(&line, crate::note_editor::READER_OPTIONS) {
+        match event {
+            Event::Text(part) | Event::Code(part) => words.push_str(&part),
+            Event::SoftBreak | Event::HardBreak => words.push(' '),
+            _ => {}
+        }
+    }
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether two heading words (`heading_words`) name one section: without regard to case, as
+/// Obsidian resolves a heading link.
+pub fn same_heading(a: &str, b: &str) -> bool {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
+}
+
+/// The key that finds a heading by words the Reader already shows (`heading_words` gives them
+/// from a heading's text): each run of blanks one space, in lower case. Two words have one key
+/// when `same_heading` says they name one section.
+pub fn heading_key(words: &str) -> String {
+    words
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// One block of a note's words, as the Reader's parse reads them (`Headings::blocks`): the one
+/// answer to which lines are words, which are a heading's, and which show as code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block<'a> {
+    /// Its whole lines, with the line ending of its last.
+    pub lines: Range<usize>,
+    /// The number of its first line in the words, from 0.
+    pub number: usize,
+    pub kind: Kind<'a>,
+}
+
+/// What a block is (`Block`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind<'a> {
+    /// A line outside every code block and heading: its text, without the line ending.
+    Words(&'a str),
+    /// A heading's lines.
+    Heading,
+    /// A code block's lines, its fences and any list or quote mark on its first line too: one
+    /// unit, never read line by line.
+    Code,
 }
 
 /// A note's headings, in order: read once from the words they were made from (`headings`), and
@@ -132,6 +195,7 @@ pub fn heading_at(body: &str, level: u8, range: Range<usize>) -> Option<Heading>
         level,
         lines: start..end,
         text: at..at + text.len(),
+        words: heading_words(text),
     })
 }
 
@@ -143,31 +207,105 @@ impl Headings {
 
     /// Whether byte `at` of the words is in a heading's lines.
     pub fn holds(&self, at: usize) -> bool {
+        self.heading_holding(at).is_some()
+    }
+
+    /// The heading whose lines hold byte `at`.
+    fn heading_holding(&self, at: usize) -> Option<&Heading> {
         let after = self
             .list
             .partition_point(|heading| heading.lines.start <= at);
-        after > 0 && self.list[after - 1].lines.contains(&at)
+        (after > 0 && self.list[after - 1].lines.contains(&at)).then(|| &self.list[after - 1])
     }
 
     /// The section under the heading `name` (`Section`), if `body` (the words these headings
-    /// were read from) has one.
+    /// were read from) has one: the first of `sections`.
     pub fn section(&self, body: &str, name: &str) -> Option<Section> {
+        self.sections(body, name).next()
+    }
+
+    /// Every section under a heading `name`, in the note's order: a heading's words
+    /// (`heading_words`) match the name's (`same_heading`).
+    pub fn sections<'a>(&'a self, body: &'a str, name: &str) -> impl Iterator<Item = Section> + 'a {
         debug_assert_eq!(body.len(), self.len, "headings asked with other words");
-        // Without regard to case, as Obsidian resolves a heading link.
-        let name = name.to_lowercase();
-        let at = self.list.iter().position(|heading| {
-            body.get(heading.text.clone())
-                .is_some_and(|text| text.to_lowercase() == name)
-        })?;
-        let heading = &self.list[at];
-        let end = self.list[at + 1..]
+        let name = heading_words(name);
+        self.list
             .iter()
-            .find(|next| next.level <= heading.level)
-            .map_or(body.len(), |next| next.lines.start);
-        Some(Section {
-            heading: heading.lines.clone(),
-            words: heading.lines.end..end.max(heading.lines.end),
+            .enumerate()
+            .filter(move |(_, heading)| same_heading(&heading.words, &name))
+            .map(move |(at, heading)| {
+                let end = self.list[at + 1..]
+                    .iter()
+                    .find(|next| next.level <= heading.level)
+                    .map_or(body.len(), |next| next.lines.start);
+                Section {
+                    heading: heading.lines.clone(),
+                    words: heading.lines.end..end.max(heading.lines.end),
+                }
+            })
+    }
+
+    /// The blocks (`Block`) of the lines of `body` (the words these headings were read from)
+    /// that start in `range`, in order: each line of words, each heading, and each code block
+    /// as one unit. Every reader of a session note's lines takes them from here, so that no
+    /// reader takes a line in a code block for a heading, a task or a link.
+    pub fn blocks<'a>(
+        &'a self,
+        body: &'a str,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = Block<'a>> + 'a {
+        debug_assert_eq!(body.len(), self.len, "headings asked with other words");
+        let end = range.end.min(body.len());
+        let mut at = range.start.min(end);
+        let mut number = body[..at].matches('\n').count();
+        let line_end = |at: usize| body[at..].find('\n').map_or(body.len(), |to| at + to + 1);
+        std::iter::from_fn(move || {
+            if at >= end {
+                return None;
+            }
+            let start = at;
+            let next = line_end(start);
+            let (kind, to) = if let Some(heading) = self.heading_holding(start) {
+                (Kind::Heading, heading.lines.end)
+            } else if let Some(code) = self.code_holding(body, start, next) {
+                (Kind::Code, code)
+            } else {
+                (
+                    Kind::Words(body[start..next].trim_end_matches(['\n', '\r'])),
+                    next,
+                )
+            };
+            // A block that starts in `range` is whole, even past its end.
+            let to = to.max(next);
+            let block = Block {
+                lines: start..to,
+                number,
+                kind,
+            };
+            number += body[start..to].matches('\n').count();
+            at = to;
+            Some(block)
         })
+    }
+
+    /// The end of the whole lines of the code block that the line `start..next` is in (its
+    /// fence, any line of it, or a line whose mark comes before its fence).
+    fn code_holding(&self, body: &str, start: usize, next: usize) -> Option<usize> {
+        // Code blocks do not overlap, and are listed by their start.
+        let after = self.code.partition_point(|code| code.start < next);
+        let code = self.code.get(after.checked_sub(1)?)?;
+        if code.end <= start || code.is_empty() {
+            return None;
+        }
+        // Through the line ending of its last line.
+        let end = if code.end == body.len() || body[..code.end].ends_with('\n') {
+            code.end
+        } else {
+            body[code.end..]
+                .find('\n')
+                .map_or(body.len(), |to| code.end + to + 1)
+        };
+        Some(end)
     }
 }
 

@@ -156,17 +156,20 @@ fn unlink_group(body: &mut String, name: &str) {
 }
 
 fn unlink_planned_fight(body: &str, name: &str, occurrence: usize) -> String {
-    // The plan's words (`section`): a link elsewhere in the note stays.
-    let plan =
-        crate::sessions::section(body, crate::sessions::PLAN).map_or(0..0, |plan| plan.words);
+    // The plan's lines of words (`section`, `Headings::blocks`), as `plan_links` counts them: a
+    // link elsewhere in the note, or in a code block, stays.
+    let headings = crate::sessions::headings(body);
+    let plan = headings
+        .section(body, crate::sessions::PLAN)
+        .map_or(0..0, |plan| plan.words);
     let mut found = 0;
     let mut removed = false;
-    let mut next = 0;
-    body.split_inclusive('\n')
-        .filter_map(|line| {
-            let at = next;
-            next += line.len();
-            if !plan.contains(&at) || removed {
+    headings
+        .blocks(body, 0..body.len())
+        .filter_map(|block| {
+            let line = &body[block.lines.clone()];
+            let words = matches!(block.kind, crate::sessions::Kind::Words(_));
+            if !words || !plan.contains(&block.lines.start) || removed {
                 return Some(line.to_owned());
             }
             let mut start = 0;
@@ -1016,15 +1019,17 @@ fn plan_links<'a>(
         }
     }
     let mut links = Vec::new();
-    // The plan's words (`section`), by their lines.
-    let Some(plan) = crate::sessions::section(body, crate::sessions::PLAN) else {
+    // The plan's lines of words (`section`, `Headings::blocks`): a link in a code block is no
+    // plan line.
+    let headings = crate::sessions::headings(body);
+    let Some(plan) = headings.section(body, crate::sessions::PLAN) else {
         return links;
     };
-    let mut start = plan.words.start;
-    for line in body[plan.words].split_inclusive('\n') {
-        let at = start;
-        start += line.len();
-        let text = line.trim_end_matches(['\n', '\r']);
+    for block in headings.blocks(body, plan.words) {
+        let crate::sessions::Kind::Words(text) = block.kind else {
+            continue;
+        };
+        let at = block.lines.start;
         for name in each_linked_name(text) {
             if let Some(fight) = fights
                 .iter()
@@ -3812,6 +3817,21 @@ mod tests {
         );
         let folded = super::super::compact_plan_for_reading(&alone, &fights, &[], &[], true);
         assert!(!folded.contains("Bridge"), "{folded:?}");
+        // A link in a code block in the plan is the DM's example: Remove takes the plan's own
+        // line, and Read keeps a plan with a code block as it is.
+        let example = "```\n- [[Bridge Ambush]]\n```\n";
+        let fenced = format!("## Plan for tonight\n{example}- [[Bridge Ambush]] {mark}\n");
+        assert_eq!(
+            unlink_planned_fight(&fenced, "Bridge Ambush", 0),
+            format!("## Plan for tonight\n{example}"),
+            "Remove takes the line outside the code block"
+        );
+        let indented = "## Plan for tonight\n\n    - [[Bridge Ambush]]\n";
+        assert_eq!(
+            super::super::compact_plan_for_reading(indented, &fights, &[], &[], true),
+            indented,
+            "a plan that is a code block is not folded"
+        );
         let half = "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road\n";
         assert_eq!(
             super::super::compact_plan_for_reading(half, &fights, &[], &[], true),

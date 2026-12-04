@@ -1,15 +1,15 @@
 //! Carry-over (F5 of `docs/design/session-cycle.md`): what the last session left, added to this
 //! session's note in one act with its exact Undo; and an embed of a session note's heading,
 //! which Read draws by its target.
-use super::{Plan, Sessions, prose};
+use super::{Plan, Sessions, written_prose};
 use crate::{
     content_workspace::patch_fields,
     design::{self},
     encounter_run::RunGroup,
     encounters::PlanFight,
     sessions::{
-        ActFault, Note, NoteUndo, body_of, each_linked_name, list_recordings, properties_yaml,
-        section_text, split_note, task_parts, ticked,
+        ActFault, Headings, Kind, Note, NoteUndo, body_of, each_linked_name, headings,
+        list_recordings, properties_yaml, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
 };
@@ -65,13 +65,58 @@ fn carried(text: &str) -> Carried {
         .unwrap_or_default()
 }
 
-/// The lines under the heading `heading` that hold words (`crate::sessions::section`).
-fn section_lines<'a>(body: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
-    let words = crate::sessions::section(body, heading).map_or(0..0, |section| section.words);
-    body[words]
-        .lines()
-        .map(str::trim_end)
-        .filter(|line| !line.trim().is_empty())
+/// The units of `body` that start in `range`, as Carry over copies and compares them
+/// (`Headings::blocks`): each line of words and each heading line that is not blank, without
+/// the blanks at its end; and each code block whole, with its fences and its blank lines,
+/// without the line ending of its last line. A line in a code block is never a unit of its own.
+fn units<'a>(
+    body: &'a str,
+    found: &'a Headings,
+    range: std::ops::Range<usize>,
+) -> impl Iterator<Item = Unit<'a>> + 'a {
+    found.blocks(body, range).flat_map(move |block| {
+        let lines: Vec<Unit<'a>> = match block.kind {
+            Kind::Words(line) => vec![Unit::Line(line.trim_end())],
+            Kind::Heading => body[block.lines]
+                .lines()
+                .map(str::trim_end)
+                .map(Unit::Line)
+                .collect(),
+            Kind::Code => vec![Unit::Code(body[block.lines].trim_end_matches(['\n', '\r']))],
+        };
+        lines
+            .into_iter()
+            .filter(|unit| !unit.text().trim().is_empty())
+    })
+}
+
+/// One unit of a section that Carry over copies (`units`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unit<'a> {
+    /// A line of words or of a heading.
+    Line(&'a str),
+    /// A whole code block.
+    Code(&'a str),
+}
+
+impl<'a> Unit<'a> {
+    fn text(self) -> &'a str {
+        match self {
+            Self::Line(text) | Self::Code(text) => text,
+        }
+    }
+}
+
+/// The units under the heading `heading` (`units`, `Headings::section`).
+fn section_units<'a>(
+    body: &'a str,
+    found: &'a Headings,
+    heading: &str,
+) -> impl Iterator<Item = Unit<'a>> + 'a {
+    let words = found
+        .section(body, heading)
+        .map_or(0..0, |section| section.words);
+    units(body, found, words)
 }
 
 /// What the last session left, as its note and its recordings hold it when read.
@@ -119,17 +164,22 @@ impl Source {
                 *played.entry(event.title.to_lowercase()).or_default() += 1;
             }
         }
-        let written = section_text(body, WHAT_HAPPENED).and_then(|words| prose(&words));
+        // The note's headings, read once for every section below.
+        let found = headings(body);
         Ok(Self {
             id: note.id,
             name,
             link: note.link(),
             processed: processed_recap(folder, note.id),
-            written: written.is_some(),
-            plan: to_come(body, plan.fights, plan.groups, played),
-            threads: section_lines(body, THREADS)
-                .filter(|line| !task_parts(line).is_some_and(|(done, _)| done))
-                .map(str::to_owned)
+            written: written_prose(body, &found).is_some(),
+            plan: to_come(body, &found, plan.fights, plan.groups, played),
+            // A code block is one thread, copied whole; a ticked line stays behind.
+            threads: section_units(body, &found, THREADS)
+                .filter(|unit| match unit {
+                    Unit::Line(line) => !task_parts(line).is_some_and(|(done, _)| done),
+                    Unit::Code(_) => true,
+                })
+                .map(|unit| unit.text().to_owned())
                 .collect(),
         })
     }
@@ -156,12 +206,17 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
 /// line that links a group. Copied with links kept and boxes empty.
 fn to_come(
     body: &str,
+    found: &Headings,
     fights: &[PlanFight],
     groups: &[Arc<RunGroup>],
     mut played: BTreeMap<String, usize>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    for line in section_lines(body, PLAN) {
+    // The plan's lines of words, as the plan's reader lists them: never a line in a code block.
+    for unit in section_units(body, found, PLAN) {
+        let Unit::Line(line) = unit else {
+            continue;
+        };
         let names = each_linked_name(line);
         let task = task_parts(line);
         let keep = if super::plan::links_fight_or_group(&names, fights, groups) {
@@ -271,7 +326,12 @@ impl Offer {
         } else {
             Recap::Later
         };
-        let has: Vec<&str> = body.lines().map(bare).collect();
+        // What this note holds, by the same units (`units`): a line in a code block is not a
+        // line of the note, and a code block compares whole.
+        let found = headings(body);
+        let has: Vec<&str> = units(body, &found, 0..body.len())
+            .map(|unit| bare(unit.text()))
+            .collect();
         let fresh = |part, lines: &[String]| -> Vec<String> {
             if done(part) {
                 return Vec::new();
@@ -367,13 +427,14 @@ type Put = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
 
 /// Put `block` below what a heading holds, or add the heading at the end of the note.
 fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
-    match section_span(body, heading) {
-        Some((start, end)) => {
+    let found = headings(body);
+    match found.section(body, heading).map(|section| section.words) {
+        Some(std::ops::Range { start, end }) => {
             let kept = start + body[start..end].trim_end().len();
-            let list = body[start..kept]
-                .lines()
+            // The section ends with a list line: its last unit (`units`) is a line with a mark.
+            let list = units(body, &found, start..kept)
                 .last()
-                .is_some_and(|line| bare(line) != line.trim());
+                .is_some_and(|unit| matches!(unit, Unit::Line(line) if bare(line) != line.trim()));
             let gap = if kept > start && !list { "\n\n" } else { "\n" };
             let tail = if end < body.len() { "\n\n" } else { "\n" };
             // A heading on the last line, with no line end, ends its line first.
@@ -1057,6 +1118,7 @@ impl Sessions {
     fn embeds(
         &self,
         body: &str,
+        found: &Headings,
         index: Option<&crate::lookup::ContentIndex>,
         book: &Book,
     ) -> Vec<EmbedLine> {
@@ -1064,7 +1126,11 @@ impl Sessions {
             return Vec::new();
         };
         let mut embeds = Vec::new();
-        for line in body.lines() {
+        // The note's lines of words (`Headings::blocks`): an embed in a code block shows as code.
+        for block in found.blocks(body, 0..body.len()) {
+            let Kind::Words(line) = block.kind else {
+                continue;
+            };
             let Some((name, heading)) = embed_target(line) else {
                 continue;
             };
@@ -1167,18 +1233,24 @@ impl Sessions {
         }
         // The note's own marks out: the marks below stand for what Read draws on its own.
         let body = self.note_body().replace(EMBED_MARK, "");
-        let embeds = self.embeds(&body, index, book);
+        let found = crate::sessions::headings(&body);
+        let embeds = self.embeds(&body, &found, index, book);
         let marked = if embeds.is_empty() {
             body
         } else {
-            body.split_inclusive('\n')
-                .map(|line| {
-                    match embeds
-                        .iter()
-                        .position(|embed| embed.line == line.trim_end())
-                    {
+            // The same blocks as `embeds` read: a line in a code block stays as it is.
+            found
+                .blocks(&body, 0..body.len())
+                .map(|block| {
+                    let embed = match block.kind {
+                        Kind::Words(line) => embeds
+                            .iter()
+                            .position(|embed| embed.line == line.trim_end()),
+                        Kind::Heading | Kind::Code => None,
+                    };
+                    match embed {
                         Some(at) => format!("{EMBED_MARK}{at}{EMBED_MARK}\n"),
-                        None => line.to_owned(),
+                        None => body[block.lines].to_owned(),
                     }
                 })
                 .collect()
@@ -1402,7 +1474,8 @@ mod tests {
             &format!(
                 "{own}## Notes\n\n![[{}#What happened]]\n\n![[Sessions/Archive/Same#What happened]]\n\n\
                  ![[Archive/Same#What happened]]\n\n![[Same#What happened]]\n\n\
-                 ![[Sessions/Deleted/Same#What happened]]\n\n![[Recent/Same#No such part]]\n\n",
+                 ![[Sessions/Deleted/Same#What happened]]\n\n![[Recent/Same#No such part]]\n\n\
+                 ```md\n![[Sessions/Deleted/Same#What happened]]\n```\n\n",
                 last.link(),
             ),
         );
@@ -1476,6 +1549,13 @@ mod tests {
         assert!(shown.contains(
             "The recap’s source is gone: Sessions/Deleted/Same › What happened. Link the session again in Write."
         ), "{shown}");
+        assert_eq!(
+            shown
+                .matches("The recap’s source is gone: Sessions/Deleted/Same")
+                .count(),
+            1,
+            "an embed line in a code block shows as code: {shown}"
+        );
         assert!(shown.contains("The recap’s source is gone: Recent/Same › No such part."));
         assert!(shown.contains("The recap’s source is gone: My missing session › What happened."));
         // The last note is renamed outside Splat: its embed now names nothing, and says so.
@@ -1551,12 +1631,61 @@ mod tests {
             written.contains("Read the inscription.") && written.contains("```\nWest gate\n```"),
             "a closed code block in Open threads carries whole: {written}"
         );
+        // #991: a fenced example in Open threads is one thread, copied whole: its blank line
+        // and the checked line in it stay, and a fence in tonight's note with the same closing
+        // delimiter hides none of it. A task line in a code block in the plan is no plan line.
+        // Carry over changes only tonight's note, and only by the carried part.
+        let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
+        let lake = note(
+            dir.path(),
+            9,
+            "Lake",
+            &format!("{template}- [x] Ferry found\n\n{example}\n").replace(
+                "## Plan for tonight\n",
+                "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n",
+            ),
+        );
+        let lake_bytes = fs::read(&lake.path).unwrap();
+        let shore = note(dir.path(), 10, "Shore", template);
+        let shore_text = fs::read_to_string(&shore.path).unwrap().replace(
+            "## What happened\n",
+            "## What happened\n\n```\nTide table\n```\n",
+        );
+        let from_lake = with_plan(&[], |plan| {
+            Source::read(&lake, dir.path(), plan, &Book::default()).unwrap()
+        });
+        let (written, _) = carry(&shore_text, &from_lake).expect("the fenced thread carries");
+        let found = headings(body_of(&written));
+        assert_eq!(
+            section_units(body_of(&written), &found, THREADS).collect::<Vec<_>>(),
+            [Unit::Code(example)],
+            "the carried block's bytes are the source block's"
+        );
+        assert_eq!(
+            body_of(&written),
+            format!(
+                "{}{example}\n",
+                body_of(&shore_text).replace(
+                    "## Plan for tonight\n\n",
+                    "## Plan for tonight\n\n- [ ] Ring the bell\n\n"
+                )
+            ),
+            "tonight's note changes only by the carried part"
+        );
+        assert_eq!(
+            fs::read(&lake.path).unwrap(),
+            lake_bytes,
+            "the source note keeps its bytes"
+        );
         // A plan heading of another level: each carried line is in Plan, by its words.
         let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
         let (written, added) = carry(&lower, &source).expect("carry into the custom plan");
         assert!(!added.plan.is_empty());
         let listed = crate::sessions::plan_lines(body_of(&written));
-        let texts: Vec<&str> = section_lines(body_of(&written), PLAN).collect();
+        let found = headings(body_of(&written));
+        let texts: Vec<&str> = section_units(body_of(&written), &found, PLAN)
+            .map(Unit::text)
+            .collect();
         for line in &added.plan {
             let names = crate::sessions::each_linked_name(line);
             // The line's whole text is in the plan, and the plan's reader lists it.

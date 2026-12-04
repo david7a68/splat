@@ -41,7 +41,9 @@ use splat::content::Entry;
 use splat_content_ui::note_editor::normalise_line_endings;
 // A note's headings are read next to its words (`note_draft::headings`), which keep them per
 // revision (`NoteBody::headings`).
-pub use splat_content_ui::note_draft::headings::{Heading, Headings, Section, headings};
+pub use splat_content_ui::note_draft::headings::{
+    Heading, Headings, Kind, Section, heading_words, headings,
+};
 use std::{
     fs,
     io::Write,
@@ -211,22 +213,19 @@ pub fn fill_template(new: &NewNote<'_>) -> String {
         .replace("{{title}}", new.title.trim())
         .replace("{{date}}", new.date)
         .replace("{{campaign}}", new.campaign);
-    // An empty title must not leave `# Session 12: ` behind.
+    // An empty title must not leave `# Session 12: ` behind: a heading (`headings`) whose text
+    // ends with a colon loses it, with the blanks after it.
+    let mut filled = filled;
+    for heading in headings(&filled).iter().rev() {
+        let line = &filled[heading.lines.clone()];
+        let text = line.trim_end();
+        if line.starts_with('#') && text.ends_with(':') {
+            let colon = heading.lines.start + text.len() - 1;
+            let after = heading.lines.start + line.trim_end_matches(['\n', '\r']).len();
+            filled.replace_range(colon..after, "");
+        }
+    }
     filled
-        .split_inclusive('\n')
-        .map(|line| {
-            let bare = line.trim_end();
-            match bare.strip_suffix(':') {
-                Some(kept) if bare.starts_with('#') => {
-                    format!(
-                        "{kept}{}",
-                        &line[line.trim_end_matches(['\n', '\r']).len()..]
-                    )
-                }
-                _ => line.to_owned(),
-            }
-        })
-        .collect()
 }
 
 /// The heading a template makes for a session.
@@ -1380,16 +1379,23 @@ pub fn plan_lines_in(body: &str, headings: &Headings) -> Vec<PlanLine> {
     let Some(plan) = headings.section(body, PLAN) else {
         return Vec::new();
     };
-    let first = body[..plan.words.start].matches('\n').count();
-    body[plan.words]
-        .lines()
-        .enumerate()
-        .map(|(at, line)| (first + at, line))
+    // The plan's lines of words (`Headings::blocks`): a line in a code block is no plan line.
+    headings
+        .blocks(body, plan.words)
+        .filter_map(|block| match block.kind {
+            Kind::Words(line) => Some((block.number, line)),
+            // A heading's first line, as the plan lists every line that is not a task.
+            Kind::Heading => Some((
+                block.number,
+                body[block.lines].lines().next().unwrap_or_default(),
+            )),
+            Kind::Code => None,
+        })
         .filter(|(_, line)| !line.trim().is_empty())
         .map(|(at, line)| match task_parts(line.trim_end()) {
             Some((done, words)) => PlanLine::Task(TaskLine {
                 at,
-                line: line.trim_end_matches('\r').to_owned(),
+                line: line.to_owned(),
                 done,
                 // What a reader shows and copies: the mark of a travel check is no word.
                 words: crate::timeline::checks::marked(words)
@@ -3516,6 +3522,15 @@ mod tests {
         let note = create_note(dir.path(), &new_note(3, "", template)).unwrap();
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(text.ends_with("# Session 3\n\nNote: stays.\n"), "{text}");
+        // Only a heading loses its colon (`headings`): a tag and a line in a code block keep it.
+        let kept = "#todo:\n\n```\n# Example:\n```\n";
+        let other =
+            create_note(dir.path(), &new_note(4, "", &format!("{template}{kept}"))).unwrap();
+        let other = fs::read_to_string(&other.path).unwrap();
+        assert!(
+            other.ends_with(&format!("# Session 4\n\nNote: stays.\n{kept}")),
+            "a line that is no heading keeps its colon: {other}"
+        );
         let note = update_details(&note, "The Bridge", "2026-11-01", 3).unwrap();
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(
@@ -4341,6 +4356,27 @@ mod tests {
         );
         assert_eq!(section_text(blocks, "Open threads").unwrap(), "B.");
         assert_eq!(section_text(blocks, "Dial"), None);
+        // #990: a heading is matched by its words as the Reader shows them (`heading_words`):
+        // inline marks are no words, and a run of blanks, a no-break space too, is one space.
+        // The Notes panel's part starts there.
+        for heading in [
+            "## **What happened**",
+            "## What\u{a0}happened",
+            "## *What*  `happened`",
+            "## What happened\t",
+        ] {
+            let body = format!("Plan.\n\n{heading}\n\nA.\n\n# Next\n\nB.\n");
+            assert_eq!(
+                section_text(&body, "What happened").as_deref(),
+                Some("A."),
+                "{heading:?}"
+            );
+            assert_eq!(notes_part_start(&body), "Plan.\n\n".len(), "{heading:?}");
+        }
+        assert_eq!(
+            section_text("## What happened\n\nA.\n", "What\u{a0}happened").as_deref(),
+            Some("A.")
+        );
         // A heading's name matches without regard to case, as Obsidian resolves a heading link.
         for (heading, name) in [
             ("## plan for tonight", "Plan for tonight"),
@@ -4551,6 +4587,20 @@ mod tests {
             "every other line of the plan keeps its links"
         );
         assert!(lines.contains(&PlanLine::Links(vec!["Bridge".into()])));
+        // #991: a task line in a code block, fenced with backticks or tildes, is no plan line.
+        let fenced = "## Plan for tonight\n\n- [ ] Ride north\n```\n- [ ] Meet Wren\n```\n~~~md\n- [x] Bell checked\n~~~\n- [ ] Ride south\n";
+        let listed: Vec<_> = plan_lines(fenced)
+            .into_iter()
+            .map(|line| match line {
+                PlanLine::Task(task) => (task.at, task.words),
+                PlanLine::Links(links) => (usize::MAX, links.join(",")),
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [(2, "Ride north".to_owned()), (9, "Ride south".to_owned())],
+            "the plan lists only lines outside code blocks"
+        );
 
         let tick = change_line(
             body,

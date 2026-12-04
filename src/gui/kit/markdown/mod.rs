@@ -993,7 +993,9 @@ impl RenderOnce for Markdown {
                 let (row, below) = *kept
                     .read(cx)
                     .headings
-                    .get(&wanted.to_ascii_lowercase())?
+                    .get(&splat_content_ui::note_draft::headings::heading_key(
+                        &splat_content_ui::note_draft::headings::heading_words(&wanted),
+                    ))?
                     .iter()
                     .find(|(row, _)| {
                         #[cfg(test)]
@@ -1244,7 +1246,7 @@ fn scroll_to(handle: &ScrollHandle, top: Pixels, window: &mut Window) {
 }
 
 /// Each heading's row and how far below the row's top its jump lands (the gaps drawn before it
-/// in the row), by its words in lower case; every one of equal ones, in order.
+/// in the row), by its words' key (`headings::heading_key`); every one of equal ones, in order.
 fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, Vec<(usize, Pixels)>> {
     let mut headings = HashMap::new();
     for (at, row) in rows.iter().enumerate() {
@@ -1254,7 +1256,7 @@ fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, Vec<(usize, Pixel
                 Block::Gap(gap) => below += *gap,
                 Block::Heading(words) => {
                     headings
-                        .entry(words.trim().to_ascii_lowercase())
+                        .entry(splat_content_ui::note_draft::headings::heading_key(words))
                         .or_insert_with(Vec::new)
                         .push((at, below));
                 }

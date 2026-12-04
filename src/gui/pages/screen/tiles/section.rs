@@ -287,22 +287,17 @@ impl Source {
         }
     }
 
-    /// The note's headings' words, in order.
+    /// The note's headings' words as the Reader shows them (`Heading::words`), in order.
     fn headings(&self) -> Vec<String> {
         match self {
-            Self::Draft {
-                snapshot, headings, ..
-            } => headings
+            Self::Draft { headings, .. } => headings
                 .iter()
-                .map(|heading| snapshot.words[heading.text.clone()].to_owned())
+                .map(|heading| heading.words.clone())
                 .collect(),
-            Self::Read { index, at, .. } => {
-                let body = &index.items[*at].entry.body;
-                crate::sessions::headings(body)
-                    .iter()
-                    .map(|heading| body[heading.text.clone()].to_owned())
-                    .collect()
-            }
+            Self::Read { index, at, .. } => crate::sessions::headings(&index.items[*at].entry.body)
+                .iter()
+                .map(|heading| heading.words.clone())
+                .collect(),
             Self::Stop(_) => Vec::new(),
         }
     }

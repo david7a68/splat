@@ -127,9 +127,13 @@ pub fn wanted_in(ctx: &StateContext, document: Option<uuid::Uuid>) -> Option<Str
     (Some(request.note) == document).then_some(request.heading)
 }
 
-/// Whether the request is for `heading` of the document `document`, without landing it.
+/// Whether the request is for `heading` (its words as drawn) of the document `document`, without
+/// landing it. The request's name is read as a heading's text, by the one rule that names a
+/// section (`headings::heading_words`).
 pub fn is_wanted(ctx: &StateContext, document: Option<uuid::Uuid>, heading: &str) -> bool {
-    wanted_in(ctx, document).is_some_and(|wanted| wanted.eq_ignore_ascii_case(heading.trim()))
+    use crate::note_draft::headings::{heading_key, heading_words};
+    wanted_in(ctx, document)
+        .is_some_and(|wanted| heading_key(&heading_words(&wanted)) == heading_key(heading))
 }
 
 /// The jump to `heading` of the document `document` lands: true once, when the request was for
