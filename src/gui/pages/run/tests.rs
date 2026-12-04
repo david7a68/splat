@@ -8,7 +8,7 @@ use crate::gui::harness::Shell;
 use gpui::{px, size};
 
 /// The fixture's run in progress, opened as Resume opens it.
-fn open_saved(shell: &mut Shell, name: &str) {
+pub(crate) fn open_saved(shell: &mut Shell, name: &str) {
     shell.update(|root, _, cx| {
         let campaign = root
             .app
@@ -1293,13 +1293,41 @@ fn run_keys_after_lookup_and_notes() {
         shell.read(|root| root.app.sessions.notes_open),
         "Ctrl+J opens Notes"
     );
-    // The fixture has no session yet: make one, then back to the run with Notes beside it.
+    // The fixture has no session yet: words pasted beside "No session yet" go nowhere, not in
+    // the note of a session made later.
+    let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
+    shell.click_at(blank);
+    assert!(shell.update(|root, window, _| root.focus.is_focused(window)));
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "Pasted before a session".into(),
+        ));
+    });
+    shell.press("ctrl-v");
+    // Make one, then back to the run with Notes beside it: the new note holds exactly what its
+    // template wrote.
     shell.click("New session");
     shell.click("Create session");
     shell.click("Back to run");
     if !shell.read(|root| root.app.sessions.notes_open) {
         shell.press("ctrl-j");
     }
+    let path = shell
+        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .expect("the new session's note");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
+    let draft = shell.update(|root, _, _| {
+        root.app
+            .sessions
+            .gv_note_words(&crate::gui::pages::sessions::NoteView::Page)
+            .unwrap_or_default()
+    });
+    // The panel's own fresh line under What happened is the only change to the file's words.
+    let template = draft.replacen("## What happened\n\n\n\n", "## What happened\n\n", 1);
+    assert!(
+        !draft.contains("Pasted before") && file.ends_with(&template),
+        "the new note is its template's, with no word pasted before it: {draft:?} {file:?}"
+    );
     // Beside Notes a click on a row takes the keyboard for one number; after the step the
     // keyboard is the note's again, so the next letter is a word of the note.
     let hp = participant(&mut shell, "Ember Cultist").hp.unwrap();

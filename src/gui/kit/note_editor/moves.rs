@@ -2894,6 +2894,17 @@ impl NoteHandle {
         });
     }
 
+    /// The text area's own input handler, for a host that takes words for this note while the
+    /// keyboard is on the host (the shell's page area beside the Notes panel): a key's character,
+    /// a paste, and an input method's composition from its first marked text to its commit go
+    /// through the same text area as when it holds the keyboard, so the note owns them. The host
+    /// gives the note the keyboard (`focus`) before it writes.
+    pub fn input_handler(&self, cx: &App) -> gpui::ElementInputHandler<TextareaState> {
+        let input = self.0.read(cx).note.input().clone();
+        let bounds = input.read(cx).input_bounds();
+        gpui::ElementInputHandler::new(bounds, input)
+    }
+
     /// Start or go on with an input method's composition at the caret (tests).
     #[cfg(test)]
     pub fn compose(&self, text: &str, window: &mut Window, cx: &mut App) {

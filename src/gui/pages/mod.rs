@@ -9,9 +9,14 @@
 //!   before `Splat::route`).
 //! - its render hooks, each `fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) ->
 //!   AnyElement`: the page (`render`), and the bands and panels the shell places for it.
+//!
+//! A page draws only its content. The shell wraps it in the page area (`SplatRoot::page_area`),
+//! the one element that holds the keyboard while no control has it; a page's keys hang on that
+//! wrapper through [`keys`], and no page makes a focusable element around its content (the
+//! design lint's `page-focus` rule counts every focus handle in this folder).
 use super::SplatRoot;
 use crate::Page;
-use gpui::{AnyElement, Context, IntoElement, Window, div};
+use gpui::{AnyElement, Context, Div, IntoElement, Stateful, Window, div};
 
 pub mod campaigns;
 pub mod encounters;
@@ -115,6 +120,28 @@ pub(crate) fn render_page(
         Page::Library => library::render(root, window, cx),
         // Drawn by the shell; listed so the match stays whole.
         Page::Campaign | Page::Settings => div().into_any_element(),
+    }
+}
+
+/// The keys of the page shown, on the shell's page area (`SplatRoot::page_area`): its key
+/// context and its key and action listeners. They hear a key while the page area holds the
+/// keyboard and while a control inside the page does. A new page does not compile until it says
+/// here which keys it has.
+pub(crate) fn keys(page: Page, area: Stateful<Div>, cx: &mut Context<SplatRoot>) -> Stateful<Div> {
+    match page {
+        Page::Run => run::page_keys(area, cx),
+        Page::Library => library::page_keys(area, cx),
+        // The DM screen's keys are the root's, wherever the keyboard is (`screen::key_down`);
+        // the others have keys only in their own controls (a field's Escape, a list's arrows),
+        // or none.
+        Page::Screen
+        | Page::Encounters
+        | Page::Sessions
+        | Page::Timeline
+        | Page::World
+        | Page::Party
+        | Page::Campaign
+        | Page::Settings => area,
     }
 }
 
