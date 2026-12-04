@@ -33,8 +33,8 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum State {
     Asked,
-    /// `left`: the column's offset where the jump left it; another offset later is the DM's
-    /// scroll.
+    /// `left`: the column's offset where the jump left it; another offset later, as far as the
+    /// column can go, is the DM's scroll.
     Waiting {
         left: Pixels,
     },
@@ -66,8 +66,9 @@ pub(crate) enum FrameEnd {
 /// What happens to a jump.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Move {
-    /// A reader of the note was painted; the column's offset now.
-    Painted { offset: Pixels },
+    /// A reader of the note was painted: the column's offset now, and how far it can scroll
+    /// (its layout keeps the offset in `-max..=0`).
+    Painted { offset: Pixels, max: Pixels },
     /// A reader drew the heading: whether every size above it is known, the column's offset
     /// now, and the offset that puts the heading at the column's top.
     Found {
@@ -94,8 +95,10 @@ impl State {
         match (self, step) {
             (Landed | Over(_), _) => (self, Act::Nothing),
             (Asked, Move::Painted { .. }) => (Asked, Act::Nothing),
-            (Waiting { left }, Move::Painted { offset }) => {
-                if (offset - left).abs() > px(0.5) {
+            (Waiting { left }, Move::Painted { offset, max }) => {
+                // The layout keeps the column in its reach: an offset it cut back there is the
+                // jump's own, not the DM's scroll.
+                if (offset - left.clamp(-max, px(0.))).abs() > px(0.5) {
                     (Over(Ended::Scrolled), Act::Nothing)
                 } else {
                     (self, Act::Nothing)
@@ -216,9 +219,10 @@ impl Landing {
             return;
         }
         let offset = jump.column.offset().y;
+        let max = jump.column.max_offset().y;
         pending.frame.painted = true;
         pending.frame.incomplete |= !complete;
-        Self::step(&mut pending, Move::Painted { offset });
+        Self::step(&mut pending, Move::Painted { offset, max });
         drop(pending);
         self.schedule(window, cx);
     }
@@ -247,7 +251,9 @@ impl Landing {
         };
         let column = jump.column.clone();
         let offset = column.offset();
-        let to = offset.y - (top - column.bounds().top());
+        // As near the heading as the column can scroll: a heading near the note's end stays
+        // below the top.
+        let to = (offset.y - (top - column.bounds().top())).clamp(-column.max_offset().y, px(0.));
         if Self::step(
             &mut pending,
             Move::Found {
@@ -368,7 +374,14 @@ mod tests {
             offset: px(offset),
             to: px(to),
         };
-        let painted = |offset: f32| Move::Painted { offset: px(offset) };
+        let painted = |offset: f32| Move::Painted {
+            offset: px(offset),
+            max: px(5000.),
+        };
+        let reach = |offset: f32, max: f32| Move::Painted {
+            offset: px(offset),
+            max: px(max),
+        };
         let end = Move::FrameEnd;
         let complete = |found| Move::FrameEnd(FrameEnd::Complete { found });
         let waiting = |left: f32| State::Waiting { left: px(left) };
@@ -413,6 +426,19 @@ mod tests {
                 Act::Nothing,
             ),
             (waiting(-800.), painted(-800.), waiting(-800.), Act::Nothing),
+            // The layout's cut of an offset past the column's reach is not the DM's scroll.
+            (
+                waiting(-800.),
+                reach(-600., 600.),
+                waiting(-800.),
+                Act::Nothing,
+            ),
+            (
+                waiting(-800.),
+                reach(-500., 600.),
+                State::Ended(Ended::Scrolled),
+                Act::Nothing,
+            ),
             // A complete frame of the note without its heading ends an asked jump and a waiting
             // one (a sync renamed the heading); an incomplete one, or one that drew no reader of
             // the note, keeps it.

@@ -2473,9 +2473,11 @@ fn a_shared_figure_and_a_table_keep_their_heights() {
 /// A jump lands while an image above the heading is still loading, and waits for it
 /// (`JumpState::Waiting`): when the image gets its size, the heading is back at the column's top,
 /// and the jump is over (`Landed`). The DM's own scroll always wins: a scroll in the column while
-/// the jump waits ends it (`Ended(Scrolled)`), and the image then moves nothing back.
+/// the jump waits ends it (`Ended(Scrolled)`), and the image then moves nothing back. A heading
+/// near the note's end cannot reach the top: the column stops at its end, and the layout's stop
+/// is not the DM's scroll.
 fn an_image_above_a_landed_jump_moves_its_heading() {
-    for dm_scrolls in [false, true] {
+    for (dm_scrolls, near_end) in [(false, false), (true, false), (false, true)] {
         let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("Figures")).unwrap();
@@ -2491,8 +2493,13 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
         shell.update(|root, _, _| crate::art::use_index(&root.ctx, index));
 
         let filler = "Trail conditions.\n\n".repeat(70);
+        let after = if near_end {
+            "Trail conditions.\n\n".repeat(3)
+        } else {
+            filler.clone()
+        };
         let body = format!(
-            "{filler}*The keep* ([image](https://a/map.png))\n\n{filler}### Ford\n\n{filler}"
+            "{filler}*The keep* ([image](https://a/map.png))\n\n{filler}### Ford\n\n{after}"
         );
         let current = Rc::new(std::cell::RefCell::new(gpui::SharedString::new_static(
             "Before",
@@ -2540,6 +2547,20 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
                     ))
                 ),
                 "the DM's scroll wins: the jump ended, and the image moved nothing back"
+            );
+        } else if near_end {
+            let view = scroll.bounds().size.height;
+            assert_eq!(
+                (scroll.offset().y, pane_state()),
+                (
+                    -scroll.max_offset().y,
+                    Some(kit::markdown::JumpState::Landed)
+                ),
+                "a heading near the end: the column is at its end, and the jump landed"
+            );
+            assert!(
+                heading.is_some_and(|y| y > px(1.) && y < view),
+                "a heading near the end is in view, below the top: {heading:?}"
             );
         } else {
             assert!(
