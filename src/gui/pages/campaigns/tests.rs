@@ -881,27 +881,25 @@ fn packages_review_and_apply() {
             outcome,
         };
         let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
-        held.finish_with(Applied {
-            lines: vec![
-                line("Orb", Outcome::Removed { archived: None }),
-                line("Cup", Outcome::Stale),
-                line(
-                    "Staff",
-                    Outcome::Unfinished {
-                        left: Left::Sheets(vec!["Ash".into()]),
-                        error: "Could not save campaign copy.".into(),
-                    },
-                ),
-                line(
-                    "Wand",
-                    Outcome::NotDone {
-                        reason: "Another note is at Rod.md.".into(),
-                        added: None,
-                        archived: None,
-                    },
-                ),
-            ],
-        });
+        held.finish_with(Applied::of_lines(vec![
+            line("Orb", Outcome::Removed { archived: None }),
+            line("Cup", Outcome::Stale),
+            line(
+                "Staff",
+                Outcome::Unfinished {
+                    left: Left::Sheets(vec!["Ash".into()]),
+                    error: "Could not save campaign copy.".into(),
+                },
+            ),
+            line(
+                "Wand",
+                Outcome::NotDone {
+                    reason: "Another note is at Rod.md.".into(),
+                    added: None,
+                    archived: None,
+                },
+            ),
+        ]));
         checked(&mut shell);
         content_loaded(&mut shell);
         shell.frame_cost(3);
@@ -964,8 +962,8 @@ fn packages_review_and_apply() {
     // R12: a long report is worded once, when it comes in; redraws word nothing.
     {
         use splat::character::campaign_package::{Applied, Line, Move, Outcome, Proposal};
-        let report = Applied {
-            lines: (0..40)
+        let report = Applied::of_lines(
+            (0..40)
                 .map(|at| Line {
                     proposal: Proposal::for_tests(
                         &format!("key {at}"),
@@ -985,7 +983,7 @@ fn packages_review_and_apply() {
                     outcome: Outcome::Removed { archived: None },
                 }])
                 .collect(),
-        };
+        );
         let reports = || crate::campaign_content::APPLIED_WORDINGS.with(std::cell::Cell::get);
         let before = reports();
         shell.update(move |root, _, _| root.app.campaign_content.show_applied(report));

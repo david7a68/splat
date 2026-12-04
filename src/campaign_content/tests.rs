@@ -275,6 +275,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         &mut content,
         Checked {
             applied: None,
+            undone: None,
             proposals: Ok(vec![
                 proposal("a", None),
                 proposal("b", Some("It has personal notes.")),
@@ -288,6 +289,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         &mut content,
         Checked {
             applied: None,
+            undone: None,
             proposals: Ok(vec![Proposal::for_tests(
                 "c",
                 "Wand",
@@ -316,6 +318,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         &mut content,
         Checked {
             applied: None,
+            undone: None,
             proposals: Ok(vec![
                 proposal("a", None),
                 proposal("b", Some("It has personal notes.")),
@@ -975,59 +978,58 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         outcome,
     };
     let archive = std::path::PathBuf::from("/c/Campaign Package/Items/Rod.md.splat-archive");
-    let report = Applied {
-        lines: vec![
-            line(
-                "Rod",
-                Outcome::Moved {
-                    archived: vec![archive.clone()],
-                    kept: None,
-                },
-            ),
-            // Two removals of one file share its one archive: one archive in the words.
-            line(
-                "Orb",
-                Outcome::Removed {
-                    archived: Some(archive.clone()),
-                },
-            ),
-            line(
-                "Lamp",
-                Outcome::Moved {
-                    archived: Vec::new(),
-                    kept: Some("Ash still uses it.".into()),
-                },
-            ),
-            line(
-                "Staff",
-                Outcome::Unfinished {
-                    left: Left::Sheets(vec!["Ash".into(), "Birch".into()]),
-                    error: "Birch: Could not save campaign copy.".into(),
-                },
-            ),
-            line(
-                "Bell",
-                Outcome::Unfinished {
-                    left: Left::CleanUp,
-                    error: "Bell 1234.md changed during the save".into(),
-                },
-            ),
-            line("Stray", Outcome::Stale),
-            line("Cup", Outcome::Stale),
-            line(
-                "Wand",
-                Outcome::NotDone {
-                    reason: "Another note is at Rod.md.".into(),
-                    added: Some("/p/Items/Staff.md".into()),
-                    archived: Some(archive),
-                },
-            ),
-        ],
-    };
+    let report = Applied::of_lines(vec![
+        line(
+            "Rod",
+            Outcome::Moved {
+                archived: vec![archive.clone()],
+                kept: None,
+            },
+        ),
+        // Two removals of one file share its one archive: one archive in the words.
+        line(
+            "Orb",
+            Outcome::Removed {
+                archived: Some(archive.clone()),
+            },
+        ),
+        line(
+            "Lamp",
+            Outcome::Moved {
+                archived: Vec::new(),
+                kept: Some("Ash still uses it.".into()),
+            },
+        ),
+        line(
+            "Staff",
+            Outcome::Unfinished {
+                left: Left::Sheets(vec!["Ash".into(), "Birch".into()]),
+                error: "Birch: Could not save campaign copy.".into(),
+            },
+        ),
+        line(
+            "Bell",
+            Outcome::Unfinished {
+                left: Left::CleanUp,
+                error: "Bell 1234.md changed during the save".into(),
+            },
+        ),
+        line("Stray", Outcome::Stale),
+        line("Cup", Outcome::Stale),
+        line(
+            "Wand",
+            Outcome::NotDone {
+                reason: "Another note is at Rod.md.".into(),
+                added: Some("/p/Items/Staff.md".into()),
+                archived: Some(archive),
+            },
+        ),
+    ]);
     finished(
         &mut content,
         Checked {
             applied: Some(Ok(report.clone())),
+            undone: None,
             proposals: Ok(Vec::new()),
         },
     );
@@ -1065,9 +1067,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
             )
         )
     );
-    let stale = Applied {
-        lines: vec![line("Cup", Outcome::Stale)],
-    };
+    let stale = Applied::of_lines(vec![line("Cup", Outcome::Stale)]);
     assert_eq!(
         words(&stale),
         (
@@ -1079,6 +1079,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         &mut content,
         Checked {
             applied: Some(Err("A sheet has local edits.".into())),
+            undone: None,
             proposals: Ok(Vec::new()),
         },
     );
@@ -1097,6 +1098,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         &mut content,
         Checked {
             applied: Some(Err("A sheet has local edits.".into())),
+            undone: None,
             proposals: Ok(Vec::new()),
         },
         Some(b),
@@ -1126,6 +1128,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     content.forget_discards_of_other_campaigns(Some(&first));
     let _ = tx.send(Checked {
         applied: Some(Err("A sheet has local edits.".into())),
+        undone: None,
         proposals: Ok(Vec::new()),
     });
     content.finish_check(Some(first.id));
@@ -1168,6 +1171,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         &mut content,
         Checked {
             applied: None,
+            undone: None,
             proposals: Ok(vec![witch()]),
         },
         Some(second.id),
@@ -1184,6 +1188,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         &mut content,
         Checked {
             applied: None,
+            undone: None,
             proposals: Err("The campaign package check stopped.".into()),
         },
         Some(first.id),
@@ -1201,6 +1206,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         &mut content,
         Checked {
             applied: Some(Ok(report.clone())),
+            undone: None,
             proposals: Ok(Vec::new()),
         },
         Some(first.id),
@@ -1231,6 +1237,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     tx.send(Checked {
         applied: Some(Err("A sheet has local edits.".into())),
+        undone: None,
         proposals: Ok(Vec::new()),
     })
     .unwrap();
