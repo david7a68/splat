@@ -1174,8 +1174,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the row names the files and has no act: {words}"
         );
         shell.capture(&format!("screen-encounters__06-two-files__{suffix}"));
-        // A sync copy with the same id, in the same folder: the same two-files state, on the
-        // tile and in the plan. The copy from the step before goes first.
+        // A sync copy with the same id, in the same folder, renamed: the same two-files state,
+        // on the tile and in the plan. The copy from the step before goes first.
         // outside_change after step 5
         shell.update(|root, _, cx| {
             let campaign = root.app.campaigns.active_campaign().expect("a campaign");
@@ -1191,7 +1191,16 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             let file = campaign.path.join(&path);
             let folder = file.parent().expect("its folder");
             fs::remove_dir_all(folder.join("Old")).expect("the other folder goes");
-            fs::copy(&file, folder.join(format!("{RUN} (conflict).md"))).expect("the sync copy");
+            // The DM renamed the copy: the line finds it by its id, not by its name.
+            let text = fs::read_to_string(&file).expect("the encounter");
+            fs::write(
+                folder.join(format!("{RUN} (conflict).md")),
+                text.replace(
+                    &format!("splat_name: {RUN}\n"),
+                    &format!("splat_name: {RUN} at the ford\n"),
+                ),
+            )
+            .expect("the sync copy");
             root.app.encounters.refresh_now(&campaign, &modules);
             cx.notify();
         });
