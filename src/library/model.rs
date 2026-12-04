@@ -1475,9 +1475,16 @@ impl Library {
             );
         }
         write_note(root, path, Some(after), before)?;
-        if let Err(error) = fs::remove_file(copied) {
+        // The one conditional write: the copy goes only while it holds the text it was given.
+        use splat_campaign::file_batch::{Refusal, write};
+        if let Err(refusal) = write(&copied, Some(copied_text.as_bytes()), None) {
             let _ = write_note(root, path, Some(before), after);
-            return Err(error.to_string());
+            return Err(match refusal {
+                Refusal::Changed | Refusal::Exists => {
+                    "The copy changed on disk. Keep it, and change the link in Markdown.".into()
+                }
+                refusal => refusal.words(&copied),
+            });
         }
         self.content_changed = Some(root.clone());
         self.kept.remove_copy(at);

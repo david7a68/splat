@@ -1048,7 +1048,9 @@ impl Library {
         let after =
             crate::content_workspace::redirect_reference(&note.text, &source.entry, copied.id)?;
         if let Err(error) = write_note(&package.path, &note.path, Some(&note.text), &after) {
-            let _ = fs::remove_file(package.path.join(&plan.relative));
+            // The copy goes only while it holds the words the plan wrote.
+            let copy = package.path.join(&plan.relative);
+            let _ = splat_campaign::file_batch::write(&copy, Some(plan.text.as_bytes()), None);
             return Err(error);
         }
         kept.push_copy(DependencyUndo {

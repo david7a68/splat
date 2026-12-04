@@ -871,8 +871,9 @@ pub enum Refusal {
 
 /// The one way Splat puts a note's bytes on disk (a world note, a Library note, the session
 /// note, a draft's save): only when the file and its folder can be written, only while the file
-/// holds `expected` (`None`: a new file, which must not be there), as a temporary file beside it
-/// and then a rename, and the folder synced.
+/// holds `expected` (`None`: a new file, which must not be there), through the one conditional
+/// write (`splat_campaign::file_batch::write`): a temporary file beside it, swapped in, and the
+/// file it displaced checked.
 pub fn write_guarded(
     root: Option<&Path>,
     path: &Path,
@@ -883,9 +884,6 @@ pub fn write_guarded(
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(Refusal::Io(std::io::Error::from_raw_os_error(code)));
     }
-    let parent = path
-        .parent()
-        .ok_or_else(|| Refusal::Io(std::io::Error::other("Invalid location.")))?;
     // A read-only file says so; a folder that refuses the write fails it, and its error names
     // the cause (`FileFault`).
     if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
@@ -895,36 +893,20 @@ pub fn write_guarded(
     if let Some(read_only) = root.and_then(|root| crate::library::ReadOnly::of(root, path)) {
         return Err(Refusal::ReadOnly(read_only.reason()));
     }
-    let current = match fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(Refusal::Unreadable(error)),
-    };
-    if expected.is_none() && current.is_some() {
-        return Err(Refusal::Exists);
-    }
-    if current.as_deref() != expected {
-        return Err(Refusal::Changed);
-    }
-    if expected.is_none() {
-        fs::create_dir_all(parent).map_err(Refusal::Io)?;
-    }
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(Refusal::Io)?;
-    temp.write_all(text.as_bytes())
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(Refusal::Io)?;
-    if expected.is_some() {
-        temp.persist(path)
-            .map_err(|error| Refusal::Io(error.error))?;
-    } else {
-        temp.persist_noclobber(path)
-            .map_err(|error| Refusal::Io(error.error))?;
-    }
+    // The one conditional write: it checks the very file it replaces (`file_batch`).
+    use splat_campaign::file_batch;
+    file_batch::write(path, expected.map(str::as_bytes), Some(text.as_bytes())).map_err(
+        |refusal| match refusal {
+            file_batch::Refusal::Changed => Refusal::Changed,
+            file_batch::Refusal::Exists => Refusal::Exists,
+            file_batch::Refusal::Unreadable(error) => Refusal::Unreadable(error),
+            file_batch::Refusal::Io(error) => Refusal::Io(error),
+        },
+    )?;
     #[cfg(any(test, feature = "test-support"))]
     WRITES.with(|writes| writes.set(writes.get() + 1));
-    splat_campaign::file_batch::sync_folder(parent).map_err(Refusal::Io)?;
     Ok(Wrote {
-        replaced: current,
+        replaced: expected.map(str::to_owned),
         written: text.to_owned(),
     })
 }

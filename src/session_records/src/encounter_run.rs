@@ -210,7 +210,15 @@ impl DeletedRun {
         let saved_at = fs::metadata(&info.path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        fs::remove_file(&info.path).map_err(|e| e.to_string())?;
+        // The one conditional write: the file goes only while it holds the bytes read here.
+        use splat_campaign::file_batch::{Refusal, write};
+        match write(&info.path, Some(&bytes), None) {
+            Ok(()) => {}
+            Err(Refusal::Changed | Refusal::Exists) => {
+                return Err("The saved run changed on disk. Nothing was deleted.".to_owned());
+            }
+            Err(refusal) => return Err(refusal.words(&info.path)),
+        }
         Ok(Self {
             path: info.path.clone(),
             bytes,

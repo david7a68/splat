@@ -418,23 +418,16 @@ impl Transcript {
             serde_json::to_string(model).map_err(|e| e.to_string())?,
             self.body
         );
-        let parent = path.parent().ok_or("Invalid transcript location.")?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temp.write_all(text.as_bytes())
-            .and_then(|()| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        if fs::read(path).ok().as_deref() != baseline {
-            return Err(format!(
+        // The one conditional write: it checks the very file it replaces (`file_batch`).
+        use splat_campaign::file_batch::{Refusal, write};
+        match write(path, baseline, Some(text.as_bytes())) {
+            Ok(()) => Ok(text.into_bytes()),
+            Err(Refusal::Changed | Refusal::Exists) => Err(format!(
                 "{} changed on disk. Processing stopped and kept your edit.",
                 path.display()
-            ));
+            )),
+            Err(refusal) => Err(refusal.words(path)),
         }
-        if baseline.is_some() {
-            temp.persist(path).map_err(|e| e.to_string())?;
-        } else {
-            temp.persist_noclobber(path).map_err(|e| e.to_string())?;
-        }
-        Ok(text.into_bytes())
     }
 
     fn complete(&self) -> bool {

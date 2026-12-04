@@ -1257,7 +1257,15 @@ impl RemovedNote {
                 "This note is not a group.".to_owned()
             });
         }
-        fs::remove_file(&path).map_err(|error| error.to_string())?;
+        // The one conditional write: the note goes only while it holds the text read here.
+        use splat_campaign::file_batch::{Refusal, write};
+        match write(&path, Some(text.as_bytes()), None) {
+            Ok(()) => {}
+            Err(Refusal::Changed | Refusal::Exists) => {
+                return Err("The note changed on disk. Nothing was removed.".to_owned());
+            }
+            Err(refusal) => return Err(refusal.words(&path)),
+        }
         Ok(Self {
             path,
             text,

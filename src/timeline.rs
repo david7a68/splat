@@ -13,7 +13,6 @@ pub use splat_campaign::timeline::*;
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -739,21 +738,16 @@ impl Book {
                 parent.display()
             ));
         }
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temp.write_all(text.as_bytes())
-            .and_then(|()| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        if fs::read(path).ok() != current {
-            self.conflict = true;
-            return Err("Timeline.md changed again on disk. Compare it before saving.".into());
+        // The one conditional write: it checks the very file it replaces (`file_batch`).
+        use splat_campaign::file_batch::{Refusal, write};
+        match write(path, current.as_deref(), Some(text.as_bytes())) {
+            Ok(()) => {}
+            Err(Refusal::Changed | Refusal::Exists) => {
+                self.conflict = true;
+                return Err("Timeline.md changed again on disk. Compare it before saving.".into());
+            }
+            Err(refusal) => return Err(refusal.words(path)),
         }
-        if current.is_some() {
-            temp.persist(path)
-        } else {
-            temp.persist_noclobber(path)
-        }
-        .map_err(|e| e.to_string())?;
-        splat_campaign::file_batch::sync_folder(parent).map_err(|error| error.to_string())?;
         self.flags = formats::parse_with_sessions(&text, &self.session_links).1;
         self.baseline = Some(text.into_bytes());
         self.revision.advance();

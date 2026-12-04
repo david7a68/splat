@@ -357,19 +357,22 @@ impl EntitySnapshot {
             {
                 continue;
             }
-            if fs::read_to_string(&write.path).ok().as_ref() != Some(&write.previous) {
+            let previous = Some(write.previous.as_str());
+            if !put(
+                &write.path,
+                previous,
+                Some(&write.text),
+                "Could not update a package note.",
+            )? {
                 return Ok(false);
             }
-            disk::persist(stage(&write.path, write.text.as_bytes())?, &write.path)
-                .map_err(|_| "Could not update a package note.")?;
         }
         if let Some((previous, text)) = &routed.manifest {
             let path = campaign.join(campaign_package::FOLDER).join("Package.md");
-            if fs::read_to_string(&path).ok() != *previous {
+            let words = "Could not save the campaign package.";
+            if !put(&path, previous.as_deref(), Some(text), words)? {
                 return Ok(false);
             }
-            disk::persist(stage(&path, text.as_bytes())?, &path)
-                .map_err(|_| "Could not save the campaign package.")?;
         }
         // Dependencies precede the creature. A filesystem failure may leave updated dependencies,
         // but never a new creature whose dependency files have not yet been published.
@@ -386,21 +389,25 @@ impl EntitySnapshot {
                 }
                 continue;
             }
-            let temp = stage(&note.path, note.text.as_bytes())?;
+            let mut words = "Could not save campaign copy.";
             if let Some(previous) = &note.previous {
+                // An early look, so no archive is made for a file that already changed. The
+                // write checks again, at the swap.
                 if fs::read_to_string(&note.path).ok().as_ref() != Some(previous) {
                     return Ok(false);
                 }
                 if note.edited {
                     report(archived, archive_copy(&note.path, previous)?);
                 }
-                disk::persist(temp, &note.path).map_err(|_| "Could not replace campaign copy.")?;
-            } else {
-                match disk::persist_new(temp, &note.path) {
-                    Ok(()) => {}
-                    Err(e) if e.error.kind() == ErrorKind::AlreadyExists => return Ok(false),
-                    Err(_) => return Err("Could not save campaign copy.".into()),
-                }
+                words = "Could not replace campaign copy.";
+            }
+            if !put(
+                &note.path,
+                note.previous.as_deref(),
+                Some(&note.text),
+                words,
+            )? {
+                return Ok(false);
             }
         }
         // Only retire after the new creature has been published. Each archive preserves all
@@ -415,21 +422,25 @@ impl EntitySnapshot {
             }
             if former.keep {
                 let copy = parts(&former.text);
-                disk::persist(
-                    stage(&former.path, stamped(copy.generated, copy.notes).as_bytes())?,
-                    &former.path,
-                )
-                .map_err(|_| "Could not replace campaign copy.")?;
+                let text = stamped(copy.generated, copy.notes);
+                let words = "Could not replace campaign copy.";
+                if !put(&former.path, Some(&former.text), Some(&text), words)? {
+                    return Ok(false);
+                }
                 continue;
             }
             let archive = archive_copy(&former.path, &former.text)?;
             if former.edited {
                 report(archived, archive);
             }
-            if fs::read_to_string(&former.path).ok().as_ref() != Some(&former.text) {
+            if !put(
+                &former.path,
+                Some(&former.text),
+                None,
+                "Could not remove campaign copy.",
+            )? {
                 return Ok(false);
             }
-            disk::remove(&former.path).map_err(|e| e.to_string())?;
         }
         let relative = character_path
             .strip_prefix(campaign)
@@ -656,6 +667,22 @@ fn checksum(generated: &str) -> String {
 }
 pub(super) fn stamped(generated: &str, notes: &str) -> String {
     format!("{generated}{MARKER}{} -->\n{notes}", checksum(generated))
+}
+/// Puts `after` at `path` (`None`: removes it) only while the file holds `expected`, through the
+/// one conditional write (`disk::write`). `Ok(false)`: the file changed since it was read, and
+/// the save reads it again; `words` say what failed otherwise.
+fn put(
+    path: &Path,
+    expected: Option<&str>,
+    after: Option<&str>,
+    words: &'static str,
+) -> Result<bool, CampaignCopyError> {
+    use splat_campaign::file_batch::Refusal;
+    match disk::write(path, expected.map(str::as_bytes), after.map(str::as_bytes)) {
+        Ok(()) => Ok(true),
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
+        Err(Refusal::Io(_)) => Err(words.into()),
+    }
 }
 /// A temporary file beside `path`, holding `bytes` on disk, ready to persist.
 pub(super) fn stage(

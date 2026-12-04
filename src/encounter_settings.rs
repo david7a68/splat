@@ -272,23 +272,26 @@ impl Options {
             }
             self.save(campaign, baseline)
         })();
+        // Each copy and each source goes only while it holds the bytes this move read
+        // (`file_batch::write`, the one conditional write).
+        use crate::file_batch::{Refusal, write};
         if let Err(error) = result {
-            for (_, destination, _) in &copied {
-                let _ = fs::remove_file(destination);
+            for (_, destination, bytes) in &copied {
+                let _ = write(destination, Some(bytes), None);
             }
             return Err(error);
         }
         let mut warnings = Vec::new();
         for (source, _, bytes) in copied {
-            if fs::read(&source).ok().as_deref() == Some(bytes.as_slice()) {
-                if let Err(e) = fs::remove_file(&source) {
+            match write(&source, Some(&bytes), None) {
+                Ok(()) => {}
+                Err(Refusal::Io(e) | Refusal::Unreadable(e)) => {
                     warnings.push(format!("Could not remove {}: {e}", source.display()));
                 }
-            } else {
-                warnings.push(format!(
+                Err(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
                     "{} changed during the move and stays in the old folder.",
                     source.display()
-                ));
+                )),
             }
         }
         Ok((!warnings.is_empty())

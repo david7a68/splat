@@ -2607,17 +2607,14 @@ pub(super) fn replace(
     previous: Option<&str>,
     text: &str,
 ) -> Result<(), String> {
-    let current = match fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.to_string()),
-    };
-    if current.as_deref() != previous {
-        return Err(format!("{} changed during the save.", path.display()));
+    use splat_campaign::file_batch::Refusal;
+    match disk::write(path, previous.map(str::as_bytes), Some(text.as_bytes())) {
+        Ok(()) => Ok(()),
+        Err(Refusal::Changed | Refusal::Exists) => {
+            Err(format!("{} changed during the save.", path.display()))
+        }
+        Err(Refusal::Unreadable(e) | Refusal::Io(e)) => Err(e.to_string()),
     }
-    let temp = super::campaign::stage(path, text.as_bytes()).map_err(|e| e.to_string())?;
-    disk::persist(temp, path).map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 /// The proof types of the writer: a value of one of them can be made only by the check it
