@@ -1421,7 +1421,10 @@ pub(super) fn settings_form(
         );
     }
     for name in offered {
-        let checked = name.trim().eq_ignore_ascii_case(heading.trim());
+        // The key the note's reading finds the section by (`HeadingKey`): the shown words chosen
+        // here are the words saved, and they find this heading and no other.
+        let checked =
+            crate::sessions::HeadingKey::of(&name) == crate::sessions::HeadingKey::of(&heading);
         choices = choices.item(kit::MenuItem::new(name.clone()).checked(checked).on_click(
             cx.listener(move |root: &mut SplatRoot, _, window, cx| {
                 if let Some(settings) = settings_mut(root, window) {

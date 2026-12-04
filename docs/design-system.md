@@ -3169,7 +3169,8 @@ no ellipsis show. The preview stops at `READER_MEASURE`, as muted help does. A l
 adds, through `Draft::apply_with_properties` and in one save, the recap as one embed line
 `![[<note>#What happened]]` (or the processed recap under `> This draft was written automatically. Check it
 against your memory.`, which the embed replaces once What happened has prose), the plan lines still to come
-with empty boxes and the open threads, each below what its heading holds and never twice, and the properties
+with empty boxes and the open threads, each below what its heading holds and never twice (the words go in at
+a block boundary, and no other byte of the note changes), and the properties
 `carried_from` and `carried_parts`. The result is a kept line in the Session page's message footer (as
 every result of that page, so the Last time line, the tabs and the plan never move), success tone, naming only
 what it added, with `Undo carry over from <session>`, which puts back the exact text and properties; its order
@@ -3177,7 +3178,9 @@ and its Undo's ticket come from the page's store (`Carries::record`). The result
 the new note by its ID: another session or page leaves it, it shows also when the last session can no longer be
 found, and any other change of the note's text ends it. A refusal shows in the same footer as a bounded
 `Refusal` (`Nothing was carried over from <session> into <session>.`, its cause and its next step; an
-unreadable note is an error, every other cause a warning). Read draws an embed of a session note's heading as that heading's words under a
+unreadable note is an error, every other cause a warning). A part whose words open a code block they do not close is not
+carried: the result and the hover name it (`Not carried: the open threads. A code block there is not closed.`)
+and the other parts carry; with no other part left, the act is that refusal, its cause the open code block. Read draws an embed of a session note's heading as that heading's words under a
 `Type::Small` muted `From` and, one `S` after it in every layout, a small link to the session. Its target is resolved as every campaign link is
 (`ContentIndex::resolve_link`), with its folder when it has one: a target that two notes share stays a link,
 and so does an embed inside a callout or a list item. A target that names nothing, also after a rename outside
@@ -3427,7 +3430,9 @@ from (its place and its whole text): a refused act is a bounded `Refusal` (`The 
 until the note's words change; a save that failed is the error `Notes not saved.` until the note saves. An act
 whose save failed keeps its Undo.
 
-Remove from tonight removes one fight or group link, retaining surrounding words, with `Undo remove <name>` below
+Remove from tonight removes one fight or group link (a fight's row removes its own link, at the place the
+row was read from; when that line changed since, nothing is removed and the page says `<name> was not removed:
+its plan line changed. Try again.`), retaining surrounding words, with `Undo remove <name>` below
 that row after `S` (`PlacedResult`). A removed group's message and Undo sit in the plan's message footer until the next note or plan
 edit. Removing a timeline event names it by its state or result, `Removed “Bridge Ambush”
 (Round 2 · Paused).`, and, when another row of that name stays in the session, says so: `The other “Bridge
@@ -3627,7 +3632,8 @@ window only says where the shown part starts. Nothing stores or moves the window
 caret change, it is read again from them:
 
 - The part starts at the first heading of any level whose words are `What happened`: its text as the Reader
-  shows it (`headings::heading_words`). Marks and blanks around the text do not count, inline marks are no
+  shows it (`Heading::words`, collected once from the parse's own events inside the heading; names compare as
+  `HeadingKey`s, made only by `HeadingKey::of`). Marks and blanks around the text do not count, inline marks are no
   words, a run of blanks (a no-break space too) is one space, and case does not count, as Obsidian resolves a
   heading link: `## What happened `, `### what happened`, `## **What happened**` and `## WHAT HAPPENED` match
   and `## What happened later` does not. A Reader jump to a heading names it by the same rule. With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
@@ -3639,7 +3645,11 @@ caret change, it is read again from them:
   takes both ranges from that one call and does not search the words again. Every reader of a session note's
   lines (the plan, the recap's fallback, carry-over, Read's embeds) takes them from the same parse
   (`Headings::blocks`): a line in a code block is never a heading, a task, a link or an embed, and carry-over
-  copies a code block whole. A draft reads its headings once per change of its words (`NoteBody::headings`).
+  copies a code block whole. The plan's links come once from those blocks, each with its place in the note
+  (`PlanLink`); the plan's rows, Remove from tonight, road days, the fights still to come and carry-over all
+  take that one list. A link in a heading inside the plan is a row. A draft reads its headings once per change
+  of its words (`NoteBody::headings`), and every reader that a frame reaches keeps its answer for the words, so
+  a frame where nothing changed reads no headings and walks no blocks.
 - The window starts at the part, or at the caret's block when that is higher. So the caret is never outside
   the window, and a change of the window never moves the caret.
 - While the DM types in the heading and it stops matching, the panel shows the whole note, and the letters

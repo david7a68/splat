@@ -8,8 +8,8 @@ use crate::{
     encounter_run::RunGroup,
     encounters::PlanFight,
     sessions::{
-        ActFault, Headings, Kind, Note, NoteUndo, body_of, each_linked_name, headings,
-        list_recordings, properties_yaml, section_text, split_note, task_parts, ticked,
+        ActFault, Headings, Kind, Note, NoteUndo, body_of, headings, list_recordings,
+        properties_yaml, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
 };
@@ -66,9 +66,10 @@ fn carried(text: &str) -> Carried {
 }
 
 /// The units of `body` that start in `range`, as Carry over copies and compares them
-/// (`Headings::blocks`): each line of words and each heading line that is not blank, without
-/// the blanks at its end; and each code block whole, with its fences and its blank lines,
-/// without the line ending of its last line. A line in a code block is never a unit of its own.
+/// (`Headings::blocks`): each line of words and each heading line that is not blank, as the
+/// note holds it; and each code block whole, with its fences and its blank lines, without the
+/// line ending of its last line. A line in a code block is never a unit of its own. Line
+/// endings read as `\n`, so a block from a `\r\n` note is the same block.
 fn units<'a>(
     body: &'a str,
     found: &'a Headings,
@@ -76,13 +77,21 @@ fn units<'a>(
 ) -> impl Iterator<Item = Unit<'a>> + 'a {
     found.blocks(body, range).flat_map(move |block| {
         let lines: Vec<Unit<'a>> = match block.kind {
-            Kind::Words(line) => vec![Unit::Line(line.trim_end())],
+            Kind::Words(line) => vec![Unit::Line(line.into())],
             Kind::Heading => body[block.lines]
                 .lines()
-                .map(str::trim_end)
-                .map(Unit::Line)
+                .map(|line| Unit::Line(line.into()))
                 .collect(),
-            Kind::Code => vec![Unit::Code(body[block.lines].trim_end_matches(['\n', '\r']))],
+            Kind::Code { .. } => {
+                let text = &body[block.lines];
+                let text = text.strip_suffix('\n').unwrap_or(text);
+                let text = text.strip_suffix('\r').unwrap_or(text);
+                vec![Unit::Code(if text.contains('\r') {
+                    text.replace("\r\n", "\n").into()
+                } else {
+                    text.into()
+                })]
+            }
         };
         lines
             .into_iter()
@@ -91,16 +100,16 @@ fn units<'a>(
 }
 
 /// One unit of a section that Carry over copies (`units`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Unit<'a> {
     /// A line of words or of a heading.
-    Line(&'a str),
+    Line(std::borrow::Cow<'a, str>),
     /// A whole code block.
-    Code(&'a str),
+    Code(std::borrow::Cow<'a, str>),
 }
 
-impl<'a> Unit<'a> {
-    fn text(self) -> &'a str {
+impl Unit<'_> {
+    fn text(&self) -> &str {
         match self {
             Self::Line(text) | Self::Code(text) => text,
         }
@@ -117,6 +126,15 @@ fn section_units<'a>(
         .section(body, heading)
         .map_or(0..0, |section| section.words);
     units(body, found, words)
+}
+
+/// Whether a part's words hold a code block that they do not close (`Kind::Code`): copied, it
+/// would turn what follows it in this note into code. Such a part is not carried.
+fn holds_open_code(words: &str) -> bool {
+    let found = headings(words);
+    found
+        .blocks(words, 0..words.len())
+        .any(|block| block.kind == Kind::Code { closed: false })
 }
 
 /// What the last session left, as its note and its recordings hold it when read.
@@ -203,7 +221,9 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
 
 /// The lines of a plan that are still to come, as the plan pane counts them: a scene that is
 /// not done, a line that links a fight that was not played (also one with a paused run), and a
-/// line that links a group. Copied with links kept and boxes empty.
+/// line that links a group. Copied as the note holds them, links kept and boxes empty. The
+/// plan's lines and links are the one list every plan reader takes (`plan_entries_in`), and a
+/// play takes the plan's links by the plan's one rule (`plan::take_played`).
 fn to_come(
     body: &str,
     found: &Headings,
@@ -212,13 +232,16 @@ fn to_come(
     mut played: BTreeMap<String, usize>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    // The plan's lines of words, as the plan's reader lists them: never a line in a code block.
-    for unit in section_units(body, found, PLAN) {
-        let Unit::Line(line) = unit else {
-            continue;
+    for entry in crate::sessions::plan_entries_in(body, found) {
+        let (line, task) = match &entry.line {
+            crate::sessions::PlanLine::Task(task) => (task.line.as_str(), Some(task.done)),
+            // A line that is no task is carried only for its links.
+            crate::sessions::PlanLine::Links(_) => match entry.links.first() {
+                Some(link) => (link.words.as_str(), None),
+                None => continue,
+            },
         };
-        let names = each_linked_name(line);
-        let task = task_parts(line);
+        let names: Vec<String> = entry.links.iter().map(|link| link.name.clone()).collect();
         let keep = if super::plan::links_fight_or_group(&names, fights, groups) {
             let mut waiting = false;
             for name in &names {
@@ -226,9 +249,7 @@ fn to_come(
                     .iter()
                     .find(|fight| fight.name.eq_ignore_ascii_case(name))
                 {
-                    let done = played.entry(fight.name.to_lowercase()).or_default();
-                    waiting |= *done == 0;
-                    *done = done.saturating_sub(1);
+                    waiting |= super::plan::take_played(&mut played, &fight.name);
                 } else {
                     waiting |= groups
                         .iter()
@@ -237,7 +258,7 @@ fn to_come(
             }
             waiting
         } else {
-            task.is_some_and(|(done, _)| !done)
+            task.is_some_and(|done| !done)
         };
         if keep {
             lines.push(if task.is_some() {
@@ -265,6 +286,8 @@ enum Recap {
     Draft,
     /// The embed takes the place of a draft that is still the processed recap.
     Swap,
+    /// The processed recap holds a code block it does not close: not carried (`holds_open_code`).
+    Unclosed,
 }
 
 /// What `Carry over` adds to this note now.
@@ -273,6 +296,9 @@ pub(super) struct Offer {
     recap: Recap,
     plan: Vec<String>,
     threads: Vec<String>,
+    /// The parts not carried because their words hold a code block they do not close
+    /// (`holds_open_code`): the act carries the others, and says which and why.
+    unclosed: Vec<Part>,
 }
 
 /// A line without its list mark or task box, as two lines compare.
@@ -329,9 +355,8 @@ impl Offer {
         // What this note holds, by the same units (`units`): a line in a code block is not a
         // line of the note, and a code block compares whole.
         let found = headings(body);
-        let has: Vec<&str> = units(body, &found, 0..body.len())
-            .map(|unit| bare(unit.text()))
-            .collect();
+        let held: Vec<Unit<'_>> = units(body, &found, 0..body.len()).collect();
+        let has: Vec<&str> = held.iter().map(|unit| bare(unit.text())).collect();
         let fresh = |part, lines: &[String]| -> Vec<String> {
             if done(part) {
                 return Vec::new();
@@ -342,15 +367,61 @@ impl Offer {
                 .cloned()
                 .collect()
         };
-        let offer = Self {
+        let mut offer = Self {
             recap,
             plan: fresh(Part::Plan, &source.plan),
             threads: fresh(Part::Threads, &source.threads),
+            unclosed: Vec::new(),
         };
-        let adds = matches!(offer.recap, Recap::Embed | Recap::Draft | Recap::Swap)
-            || !offer.plan.is_empty()
-            || !offer.threads.is_empty();
-        adds.then_some(offer)
+        // A part whose words hold a code block they do not close is not carried: copied, it
+        // would turn what follows it in this note into code.
+        if offer.recap == Recap::Draft
+            && holds_open_code(&draft_block(
+                source.processed.as_deref().unwrap_or_default(),
+            ))
+        {
+            offer.recap = Recap::Unclosed;
+            offer.unclosed.push(Part::Recap);
+        }
+        for (part, lines) in [
+            (Part::Plan, &mut offer.plan),
+            (Part::Threads, &mut offer.threads),
+        ] {
+            if !lines.is_empty() && holds_open_code(&lines.join("\n")) {
+                lines.clear();
+                offer.unclosed.push(part);
+            }
+        }
+        (offer.adds() || !offer.unclosed.is_empty()).then_some(offer)
+    }
+
+    /// Whether the act adds words to the note.
+    fn adds(&self) -> bool {
+        matches!(self.recap, Recap::Embed | Recap::Draft | Recap::Swap)
+            || !self.plan.is_empty()
+            || !self.threads.is_empty()
+    }
+
+    /// `Not carried: the open threads. A code block there is not closed.`, for the parts not
+    /// carried (`Offer::unclosed`); empty when every part carries.
+    fn unclosed_words(&self) -> String {
+        let parts: Vec<&str> = self
+            .unclosed
+            .iter()
+            .map(|part| match part {
+                Part::Recap => "the recap",
+                Part::Plan => "the plan lines",
+                Part::Threads | Part::Other => "the open threads",
+            })
+            .collect();
+        match parts.as_slice() {
+            [] => String::new(),
+            [one] => format!("Not carried: {one}. A code block there is not closed."),
+            [rest @ .., last] => format!(
+                "Not carried: {} and {last}. A code block there is not closed.",
+                rest.join(", ")
+            ),
+        }
     }
 
     /// `the recap, 2 plan lines and 2 open threads`: only what the act adds.
@@ -389,6 +460,13 @@ impl Offer {
             }
             words.push_str("Put a link to the last session’s notes in place of the draft recap.");
         }
+        let unclosed = self.unclosed_words();
+        if !unclosed.is_empty() {
+            if !words.is_empty() {
+                words.push(' ');
+            }
+            words.push_str(&unclosed);
+        }
         words
     }
 
@@ -404,13 +482,15 @@ impl Offer {
             Recap::Kept => "Your recap was kept.",
             Recap::Later => "The recap is still to come.",
             Recap::Swap => "The recap now follows your notes.",
-            Recap::Done | Recap::Embed | Recap::Draft => "",
+            Recap::Done | Recap::Embed | Recap::Draft | Recap::Unclosed => "",
         };
-        if !after.is_empty() {
-            if !words.is_empty() {
-                words.push(' ');
+        for after in [after.to_owned(), self.unclosed_words()] {
+            if !after.is_empty() {
+                if !words.is_empty() {
+                    words.push(' ');
+                }
+                words.push_str(&after);
             }
-            words.push_str(after);
         }
         words
     }
@@ -425,40 +505,68 @@ fn section_span(body: &str, heading: &str) -> Option<(usize, usize)> {
 /// and where the carried block is in them.
 type Put = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
 
-/// Put `block` below what a heading holds, or add the heading at the end of the note.
+/// Put `block` below what a heading holds, or add the heading at the end of the note. The
+/// words go in at a block boundary (`Headings::blocks`): after the section's last block, or,
+/// in a section with no words, before the heading that ends it. Nothing else changes: every
+/// byte of the note before and after the inserted words stays as it was.
 fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
     let found = headings(body);
-    match found.section(body, heading).map(|section| section.words) {
+    let (at, before, after) = match found.section(body, heading).map(|section| section.words) {
         Some(std::ops::Range { start, end }) => {
-            let kept = start + body[start..end].trim_end().len();
-            // The section ends with a list line: its last unit (`units`) is a line with a mark.
-            let list = units(body, &found, start..kept)
-                .last()
-                .is_some_and(|unit| matches!(unit, Unit::Line(line) if bare(line) != line.trim()));
-            let gap = if kept > start && !list { "\n\n" } else { "\n" };
-            let tail = if end < body.len() { "\n\n" } else { "\n" };
-            // A heading on the last line, with no line end, ends its line first.
-            let start_gap = if body[..start].ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            let new = format!("{start_gap}{gap}{block}{tail}");
-            let at = kept + start_gap.len() + gap.len();
-            body.replace_range(kept..end, &new);
-            (kept..end, new.len(), at..at + block.len())
+            // The section's last block that holds words.
+            let last = found
+                .blocks(body, start..end)
+                .filter(|block| match block.kind {
+                    Kind::Words(line) => !line.trim().is_empty(),
+                    Kind::Heading | Kind::Code { .. } => true,
+                })
+                .last();
+            match last {
+                Some(last) => {
+                    let at = last.lines.end;
+                    // After a list line, the new lines go on with the list.
+                    let list = matches!(last.kind, Kind::Words(line) if bare(line) != line.trim());
+                    // The note's last line, with no line ending, ends first.
+                    let ending = if body[..at].ends_with('\n') { "" } else { "\n" };
+                    let gap = if list { "" } else { "\n" };
+                    (at, format!("{ending}{gap}"), "\n".to_owned())
+                }
+                None => {
+                    let ending = if body[..end].ends_with('\n') {
+                        ""
+                    } else {
+                        "\n"
+                    };
+                    // A blank line after the heading, and before the heading that follows.
+                    let gap = if body[start..end].is_empty() {
+                        "\n"
+                    } else {
+                        ""
+                    };
+                    let tail = if end < body.len() { "\n" } else { "" };
+                    (end, format!("{ending}{gap}"), format!("\n{tail}"))
+                }
+            }
         }
         None => {
-            let (kept, old) = (body.trim_end().len(), body.len());
-            body.truncate(kept);
-            let gap = if kept == 0 { "" } else { "\n\n" };
-            let head = format!("{gap}## {heading}\n\n");
-            let new = format!("{head}{block}\n");
-            body.push_str(&new);
-            let at = kept + head.len();
-            (kept..old, new.len(), at..at + block.len())
+            let gap = if body.is_empty() || body.ends_with("\n\n") {
+                ""
+            } else if body.ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            };
+            (
+                body.len(),
+                format!("{gap}## {heading}\n\n"),
+                "\n".to_owned(),
+            )
         }
-    }
+    };
+    let new = format!("{before}{block}{after}");
+    let words = at + before.len();
+    body.insert_str(at, &new);
+    (at..at, new.len(), words..words + block.len())
 }
 
 /// The carried blocks placed so far, by section, after one more write `put` of a block into
@@ -485,6 +593,8 @@ pub(super) enum Uncarried {
     Nothing,
     /// Read back, a carried line would not show in its section (`inserted_in`).
     NotShown(crate::sessions::NotShown),
+    /// Every part left to carry holds a code block it does not close (`Offer::unclosed`).
+    Unclosed,
 }
 
 /// This note's whole text with what is left to carry from `source`, and what the act added.
@@ -493,6 +603,9 @@ pub(super) enum Uncarried {
 /// written and no part is marked carried.
 pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Uncarried> {
     let offer = Offer::of(text, source).ok_or(Uncarried::Nothing)?;
+    if !offer.adds() {
+        return Err(Uncarried::Unclosed);
+    }
     let (prefix, body) = split_note(text).unwrap_or(("", text));
     let mut body = body.to_owned();
     let mut placed = Vec::new();
@@ -518,7 +631,7 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
                 (start..end, new.len(), start + 1..start + 1 + embed.len()),
             );
         }
-        Recap::Done | Recap::Kept | Recap::Later => {}
+        Recap::Done | Recap::Kept | Recap::Later | Recap::Unclosed => {}
     }
     if !offer.plan.is_empty() {
         let put = add_below(&mut body, PLAN, &offer.plan.join("\n"));
@@ -537,7 +650,7 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
     for (part, now) in [
         (
             Part::Recap,
-            offer.recap != Recap::Later && offer.recap != Recap::Done,
+            !matches!(offer.recap, Recap::Later | Recap::Done | Recap::Unclosed),
         ),
         (Part::Plan, !offer.plan.is_empty()),
         (Part::Threads, !offer.threads.is_empty()),
@@ -646,6 +759,8 @@ pub(super) struct Carries {
     /// Read's words, for what they were made from. A folder scan prepares them again, as the
     /// notes that embeds show can change.
     read: Option<(ReadKey, Arc<Prepared>)>,
+    /// Whether Read has words to offer (`offers_read`), for what it was worked out from.
+    offers: Option<(ReadKey, bool)>,
     /// How often a frame asked for Read's words, and how often they were made.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) read_counts: crate::test_support::Counts,
@@ -856,6 +971,7 @@ impl Sessions {
         };
         let mut offer = None;
         let mut not_shown = None;
+        let mut unclosed = false;
         let result = draft.apply_with_properties(session, |text| match carry(text, &source) {
             Ok((text, done)) => {
                 offer = Some(done);
@@ -865,8 +981,24 @@ impl Sessions {
                 not_shown = Some(why);
                 None
             }
+            Err(Uncarried::Unclosed) => {
+                unclosed = true;
+                None
+            }
             Err(Uncarried::Nothing) => None,
         });
+        if unclosed {
+            // Every part left holds a code block it does not close: nothing is written.
+            let refusal = Refusal::new(
+                FailedAct::NotCarried { from, into },
+                Cause::CodeNotClosed(File::LastSessionNote),
+                Recovery::First(Step::CloseCode(File::LastSessionNote)),
+            );
+            let seen = draft.revision();
+            self.carries
+                .record(session, Outcome::Refused { refusal, seen });
+            return;
+        }
         let result = crate::sessions::with_shown(result, not_shown);
         let seen = draft.revision();
         let outcome = match result {
@@ -1199,6 +1331,41 @@ impl Sessions {
         embeds
     }
 
+    /// Whether the open note's Read view has written words, kept while nothing it is worked
+    /// out from changed: a frame asks it, and a quiet frame reads no headings.
+    pub(super) fn offers_read(
+        &mut self,
+        index: Option<&crate::lookup::ContentIndex>,
+        model: &Arc<super::plan::PlanModel>,
+        plan: &Plan<'_>,
+        beside: bool,
+    ) -> bool {
+        let Some(draft) = &self.draft else {
+            self.carries.offers = None;
+            return false;
+        };
+        let key = (
+            draft.revision(),
+            index.map(crate::lookup::ContentIndex::generation),
+            Arc::as_ptr(model) as usize,
+            beside,
+        );
+        if let Some((seen, offers)) = self.carries.offers
+            && seen == key
+        {
+            return offers;
+        }
+        let offers = super::has_written_text(&super::compact_plan_for_reading(
+            &self.note_body(),
+            plan.fights,
+            plan.groups,
+            &model.scene_lines(),
+            beside,
+        ));
+        self.carries.offers = Some((key, offers));
+        offers
+    }
+
     /// Read's words of the open note, from the cache while nothing they are made from changed.
     pub(super) fn prepared_read(
         &mut self,
@@ -1246,7 +1413,7 @@ impl Sessions {
                         Kind::Words(line) => embeds
                             .iter()
                             .position(|embed| embed.line == line.trim_end()),
-                        Kind::Heading | Kind::Code => None,
+                        Kind::Heading | Kind::Code { .. } => None,
                     };
                     match embed {
                         Some(at) => format!("{EMBED_MARK}{at}{EMBED_MARK}\n"),
@@ -1659,7 +1826,7 @@ mod tests {
         let found = headings(body_of(&written));
         assert_eq!(
             section_units(body_of(&written), &found, THREADS).collect::<Vec<_>>(),
-            [Unit::Code(example)],
+            [Unit::Code(example.into())],
             "the carried block's bytes are the source block's"
         );
         assert_eq!(
@@ -1678,15 +1845,85 @@ mod tests {
             lake_bytes,
             "the source note keeps its bytes"
         );
+        // The same note on `\r\n` line endings: its code block carries with `\n` endings, and
+        // tonight's note gets the same words.
+        let lake_crlf = note(dir.path(), 11, "Lake again", "");
+        fs::write(
+            &lake_crlf.path,
+            String::from_utf8(lake_bytes.clone())
+                .unwrap()
+                .replace('\n', "\r\n"),
+        )
+        .unwrap();
+        let from_crlf = with_plan(&[], |plan| {
+            Source::read(&lake_crlf, dir.path(), plan, &Book::default()).unwrap()
+        });
+        let (crlf_written, _) = carry(&shore_text, &from_crlf).expect("the CRLF thread carries");
+        assert_eq!(
+            body_of(&crlf_written),
+            body_of(&written),
+            "a block compares and carries with its line endings read as \\n"
+        );
+        // A part is carried only when it closes its own code blocks. Tonight's open threads come
+        // before its plan, and a closed block stands in the middle of the note; the last
+        // session's threads open a fence they never close. The plan line carries, as a plan
+        // row, at a block boundary: every byte of tonight's note before and after it stays.
+        // The threads are not carried, and the offer says why.
+        let marsh = note(
+            dir.path(),
+            12,
+            "Marsh",
+            &format!("{template}```\nWest gate\n").replace(
+                "## Plan for tonight\n",
+                "## Plan for tonight\n\n- [ ] Ring the bell\n",
+            ),
+        );
+        let fen = note(
+            dir.path(),
+            13,
+            "Fen",
+            "## Open threads\n\n- Old oath\n\n## Plan for tonight\n\n## What happened\n\n```\nTide table\n```\n\nWe rode.\n",
+        );
+        let fen_text = fs::read_to_string(&fen.path).unwrap();
+        let from_marsh = with_plan(&[], |plan| {
+            Source::read(&marsh, dir.path(), plan, &Book::default()).unwrap()
+        });
+        let (written_fen, added) = carry(&fen_text, &from_marsh).expect("the plan line carries");
+        assert_eq!(added.plan, ["- [ ] Ring the bell"]);
+        assert!(added.threads.is_empty(), "{:?}", added.threads);
+        assert_eq!(
+            added.unclosed_words(),
+            "Not carried: the open threads. A code block there is not closed."
+        );
+        let body = body_of(&fen_text);
+        let at = body.find("## What happened").unwrap();
+        assert_eq!(
+            body_of(&written_fen),
+            format!("{}- [ ] Ring the bell\n\n{}", &body[..at], &body[at..]),
+            "only the carried line goes in, at a block boundary"
+        );
+        assert!(
+            crate::sessions::plan_lines(body_of(&written_fen))
+                .iter()
+                .any(|row| matches!(
+                    row,
+                    crate::sessions::PlanLine::Task(task) if task.line == "- [ ] Ring the bell"
+                )),
+            "the carried line is a plan row"
+        );
+        // Nothing else is left to carry: the act is refused, and says why.
+        assert!(matches!(
+            carry(&written_fen, &from_marsh),
+            Err(Uncarried::Unclosed)
+        ));
         // A plan heading of another level: each carried line is in Plan, by its words.
         let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
         let (written, added) = carry(&lower, &source).expect("carry into the custom plan");
         assert!(!added.plan.is_empty());
         let listed = crate::sessions::plan_lines(body_of(&written));
         let found = headings(body_of(&written));
-        let texts: Vec<&str> = section_units(body_of(&written), &found, PLAN)
-            .map(Unit::text)
-            .collect();
+        let units_now: Vec<Unit<'_>> = section_units(body_of(&written), &found, PLAN).collect();
+        let texts: Vec<&str> = units_now.iter().map(Unit::text).collect();
         for line in &added.plan {
             let names = crate::sessions::each_linked_name(line);
             // The line's whole text is in the plan, and the plan's reader lists it.

@@ -814,7 +814,7 @@ pub struct Sessions {
     pub wants_group: Option<String>,
     group_search: String,
     /// What tonight's note links, kept while another session's note is open.
-    tonight_links: Option<(Uuid, Vec<String>)>,
+    tonight_links: Option<(Uuid, u64, Vec<String>)>,
     pub wants_back_to_run: bool,
     /// A saved run to open, to read in full.
     pub wants_saved_run: Option<PathBuf>,
@@ -1088,7 +1088,7 @@ fn words_in<'a>(
         .blocks(body, range)
         .filter_map(|block| match block.kind {
             super::Kind::Words(line) => Some(line),
-            super::Kind::Heading | super::Kind::Code => None,
+            super::Kind::Heading | super::Kind::Code { .. } => None,
         })
 }
 
@@ -1114,18 +1114,23 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
     if let Some(words) = processed() {
         return Some(words);
     }
-    // Skipped: every section under the recap's and the plan's headings.
-    let skipped: Vec<_> = ["Recap of last time", super::PLAN]
+    // Skipped: every section under the recap's and the plan's headings, walked once in the
+    // note's order beside the blocks.
+    let mut skipped: Vec<_> = ["Recap of last time", super::PLAN]
         .into_iter()
         .flat_map(|name| found.sections(body, name))
         .map(|section| section.words)
         .collect();
+    skipped.sort_by_key(|range| range.start);
+    let mut skipped = skipped.into_iter().peekable();
     found
         .blocks(body, 0..body.len())
         .filter(|block| {
-            !skipped
-                .iter()
-                .any(|range| range.contains(&block.lines.start))
+            let at = block.lines.start;
+            while skipped.peek().is_some_and(|range| range.end <= at) {
+                skipped.next();
+            }
+            !skipped.peek().is_some_and(|range| range.contains(&at))
         })
         .find_map(|block| {
             let super::Kind::Words(line) = block.kind else {
@@ -1172,7 +1177,7 @@ pub(super) fn compact_plan(
         .blocks(body, found.words.clone())
         .filter_map(|block| match block.kind {
             super::Kind::Words(line) => Some(line),
-            super::Kind::Heading | super::Kind::Code => {
+            super::Kind::Heading | super::Kind::Code { .. } => {
                 own = true;
                 None
             }
@@ -1275,7 +1280,7 @@ fn has_written_text(body: &str) -> bool {
                 let line = line.trim();
                 !line.is_empty() && !matches!(line, "-" | "*" | "---")
             }
-            super::Kind::Code => true,
+            super::Kind::Code { .. } => true,
             super::Kind::Heading => false,
         })
 }
@@ -3988,7 +3993,7 @@ impl Sessions {
                     .insert(session, timeline::referenced_ids(&draft.body));
             }
         }
-        if let Some((_, names)) = &mut self.tonight_links {
+        if let Some((.., names)) = &mut self.tonight_links {
             for name in names
                 .iter_mut()
                 .filter(|name| name.eq_ignore_ascii_case(old))
@@ -4017,13 +4022,20 @@ impl Sessions {
         let tonight = self.current();
         if self.selected == tonight
             && let (Some(id), Some(draft)) = (tonight, &self.draft)
+            && self
+                .tonight_links
+                .as_ref()
+                .is_none_or(|(kept, seen, _)| (*kept, *seen) != (id, draft.revision()))
         {
-            self.tonight_links = Some((id, linked_names(&draft.body)));
+            // Read once per change of the words, outside code blocks (`linked_names_in`): a
+            // fenced example plans no group.
+            let names = super::linked_names_in(draft.body.as_str(), &draft.body.headings());
+            self.tonight_links = Some((id, draft.revision(), names));
         }
         self.tonight_links
             .as_ref()
-            .filter(|(id, _)| Some(*id) == tonight)
-            .map_or_else(Vec::new, |(_, names)| names.clone())
+            .filter(|(id, ..)| Some(*id) == tonight)
+            .map_or_else(Vec::new, |(.., names)| names.clone())
     }
 
     /// Everything the DM wrote, for Lookup. The open note gives the words not yet saved.
