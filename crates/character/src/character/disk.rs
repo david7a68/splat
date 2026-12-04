@@ -110,7 +110,7 @@ struct Net {
 /// often Apply wrote it. A page keeps one record (the last Apply's), and the next Apply's
 /// replaces it.
 #[derive(Clone, Default, PartialEq, Eq)]
-#[must_use = "an Apply's record is its Undo"]
+#[must_use = "an Apply’s record is its Undo"]
 pub struct Writes {
     files: BTreeMap<PathBuf, Net>,
     /// A write whose outside file could not go back (`Written::NotRestored`): what is at that
