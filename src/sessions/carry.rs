@@ -1120,10 +1120,43 @@ impl Sessions {
     }
 }
 
-/// The mark that stands for an embed line while Read prepares the note's words.
-const EMBED_MARK: char = '\u{E000}';
-/// The mark that stands for the plan's summary while Read prepares the note's words.
-const SUMMARY_MARK: &str = "\u{E000}\u{E000}";
+/// The mark that stands for what Read draws on its own while it prepares the note's words: an
+/// embed line (the mark, the embed's place in the list, the mark) and the plan's summary (the
+/// mark twice). It is a private-use letter the note's words do not hold, so no letter of the
+/// DM's is read as a mark or taken out. Made only from the words (`Mark::absent_from`); the
+/// steps after it add counts and links, never such a letter.
+#[derive(Clone, Copy, Debug)]
+struct Mark(char);
+
+impl Mark {
+    /// The first private-use letter (`U+E000` to `U+F8FF`) that `words` do not hold. None when
+    /// they hold every one: then Read shows the words with no embed or summary of its own.
+    fn absent_from(words: &str) -> Option<Self> {
+        const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
+        let held: std::collections::HashSet<char> =
+            words.chars().filter(|letter| PRIVATE.contains(letter)).collect();
+        PRIVATE.clone().find(|letter| !held.contains(letter)).map(Self)
+    }
+
+    /// The line that stands for the embed with this place in the list.
+    fn embed(self, at: usize) -> String {
+        format!("{0}{at}{0}\n", self.0)
+    }
+
+    /// The place in the list of the embed this line stands for.
+    fn embed_at(self, line: &str) -> Option<usize> {
+        line.trim_end()
+            .strip_prefix(self.0)?
+            .strip_suffix(self.0)?
+            .parse()
+            .ok()
+    }
+
+    /// What stands for the plan's summary.
+    fn summary(self) -> String {
+        format!("{0}{0}", self.0)
+    }
+}
 
 /// One line of the open note that is an embed of a session note's heading, as Read draws it.
 #[derive(Clone, Debug)]
@@ -1215,17 +1248,12 @@ pub(super) struct Prepared {
 /// plan model it used, and whether the plan stands beside the note.
 pub(super) type ReadKey = (u64, Option<u64>, usize, bool);
 
-/// The parts of `text`, split at its marked embed lines.
-fn chunks(text: &str) -> Vec<Chunk> {
+/// The parts of `text`, split at its embed lines marked by `mark`.
+fn chunks(text: &str, mark: Option<Mark>) -> Vec<Chunk> {
     let mut out = Vec::new();
     let mut part = String::new();
     for line in text.split_inclusive('\n') {
-        match line
-            .trim_end()
-            .strip_prefix(EMBED_MARK)
-            .and_then(|rest| rest.strip_suffix(EMBED_MARK))
-            .and_then(|at| at.parse::<usize>().ok())
-        {
+        match mark.and_then(|mark| mark.embed_at(line)) {
             Some(at) => {
                 if !part.trim().is_empty() {
                     out.push(Chunk::Words(std::mem::take(&mut part)));
@@ -1398,13 +1426,16 @@ impl Sessions {
         {
             self.carries.read_counts.work += 1;
         }
-        // The note's own marks out: the marks below stand for what Read draws on its own.
-        let body = self.note_body().replace(EMBED_MARK, "");
+        // A mark the note's words do not hold stands for what Read draws on its own.
+        let body = self.note_body();
+        let mark = Mark::absent_from(&body);
         let found = crate::sessions::headings(&body);
-        let embeds = self.embeds(&body, &found, index, book);
-        let marked = if embeds.is_empty() {
-            body
-        } else {
+        let embeds = match mark {
+            Some(_) => self.embeds(&body, &found, index, book),
+            None => Vec::new(),
+        };
+        let marked = match mark {
+            Some(mark) if !embeds.is_empty() => {
             // The same blocks as `embeds` read: a line in a code block stays as it is.
             found
                 .blocks(&body, 0..body.len())
@@ -1416,11 +1447,13 @@ impl Sessions {
                         Kind::Heading | Kind::Code { .. } => None,
                     };
                     match embed {
-                        Some(at) => format!("{EMBED_MARK}{at}{EMBED_MARK}\n"),
+                        Some(at) => mark.embed(at),
                         None => body[block.lines].to_owned(),
                     }
                 })
                 .collect()
+            }
+            _ => body,
         };
         let (mut compact, summary_at) = super::compact_plan(
             &marked,
@@ -1430,18 +1463,25 @@ impl Sessions {
             beside,
         );
         let written = super::has_written_text(&compact);
-        // The summary's place, from the range the compacting gave: a mark stands there while the
-        // words are prepared, and Read splits at it. The note's own marks were taken out first,
-        // so the text holds this mark once.
-        let summary = summary_at.map(|range| {
+        // The summary's place, from the range the compacting gave: the mark stands there while
+        // the words are prepared, and Read splits at it. The note's words do not hold the mark,
+        // so the text holds this summary mark once.
+        let summary = mark.zip(summary_at).map(|(mark, range)| {
             let words = compact[range.clone()].trim().to_owned();
-            compact.replace_range(range, SUMMARY_MARK);
-            words
+            compact.replace_range(range, &mark.summary());
+            (mark, words)
         });
         let text = super::words_to_read(&compact, book);
-        let (before, after, summary) = match text.split_once(SUMMARY_MARK) {
-            Some((before, after)) if summary.is_some() => (chunks(before), chunks(after), summary),
-            _ => (chunks(&text), Vec::new(), None),
+        let (before, after, summary) = match summary {
+            Some((mark, words)) => match text.split_once(&mark.summary()) {
+                Some((before, after)) => (
+                    chunks(before, Some(mark)),
+                    chunks(after, Some(mark)),
+                    Some(words),
+                ),
+                None => (chunks(&text, Some(mark)), Vec::new(), None),
+            },
+            None => (chunks(&text, mark), Vec::new(), None),
         };
         let prepared = Arc::new(Prepared {
             written,
@@ -1599,7 +1639,7 @@ mod tests {
     /// shows that note and never another note of the same file name; a part of a path and a name
     /// two notes share stay links, not gone; a path no note has, a missing heading and the DM's own
     /// recap that names nothing are gone, and say how to mend it; a renamed source is then gone,
-    /// and the note's file never changes.
+    /// and the note's file never changes. The note's own private-use letters stay its words.
     #[test]
     fn read_draws_a_session_embed_by_its_target() {
         use super::super::gpui_facade::ReadPart;
@@ -1639,7 +1679,8 @@ mod tests {
             2,
             "The Crossing",
             &format!(
-                "{own}## Notes\n\n![[{}#What happened]]\n\n![[Sessions/Archive/Same#What happened]]\n\n\
+                "{own}## Notes\n\nRune \u{E000} here.\n\n\u{E000}0\u{E000}\n\n\
+                 ![[{}#What happened]]\n\n![[Sessions/Archive/Same#What happened]]\n\n\
                  ![[Archive/Same#What happened]]\n\n![[Same#What happened]]\n\n\
                  ![[Sessions/Deleted/Same#What happened]]\n\n![[Recent/Same#No such part]]\n\n\
                  ```md\n![[Sessions/Deleted/Same#What happened]]\n```\n\n",
@@ -1709,6 +1750,12 @@ mod tests {
         }
         assert!(shown.contains("Session 1: The Road"), "{shown}");
         assert!(shown.contains("Wolves at the ford."));
+        // The DM's own private-use letters are words, not marks: Read shows them, and a line of
+        // them that looks like an embed's mark is a line of words.
+        assert!(
+            shown.contains("Rune \u{E000} here.") && shown.contains("\u{E000}0\u{E000}"),
+            "{shown:?}"
+        );
         assert!(shown.contains("The correct first session."));
         assert!(!shown.contains("The WRONG second session."));
         assert!(!shown.contains("The recap’s source is gone: Archive/Same "));
