@@ -287,22 +287,17 @@ impl Source {
         }
     }
 
-    /// The note's headings' words, in order.
+    /// The note's headings' words as the Reader shows them (`Heading::words`), in order.
     fn headings(&self) -> Vec<String> {
         match self {
-            Self::Draft {
-                snapshot, headings, ..
-            } => headings
+            Self::Draft { headings, .. } => headings
                 .iter()
-                .map(|heading| snapshot.words[heading.text.clone()].to_owned())
+                .map(|heading| heading.words.clone())
                 .collect(),
-            Self::Read { index, at, .. } => {
-                let body = &index.items[*at].entry.body;
-                crate::sessions::headings(body)
-                    .iter()
-                    .map(|heading| body[heading.text.clone()].to_owned())
-                    .collect()
-            }
+            Self::Read { index, at, .. } => crate::sessions::headings(&index.items[*at].entry.body)
+                .iter()
+                .map(|heading| heading.words.clone())
+                .collect(),
             Self::Stop(_) => Vec::new(),
         }
     }
@@ -1433,7 +1428,10 @@ pub(super) fn settings_form(
         );
     }
     for name in offered {
-        let checked = name.trim().eq_ignore_ascii_case(heading.trim());
+        // The key the note's reading finds the section by (`HeadingKey`): the shown words chosen
+        // here are the words saved, and they find this heading and no other.
+        let checked =
+            crate::sessions::HeadingKey::of(&name) == crate::sessions::HeadingKey::of(&heading);
         choices = choices.item(kit::MenuItem::new(name.clone()).checked(checked).on_click(
             super::super::settings::on_draft(cx, move |draft, _| {
                 if let super::Draft::Section(settings) = draft {
