@@ -358,7 +358,8 @@ impl RenderOnce for NoteEditor {
                     input.clone(),
                     rules,
                     super::markdown::SECTION_RULE_GAP + crate::gui::theme::HAIRLINE_WIDTH,
-                ));
+                ))
+                .child(field::caret_mark(field::area_caret(input.clone())));
             // Every left press here is the note's, before the text area acts on it: the editor owns
             // every drag (the text area's own drag starts only from its own press). A press with
             // the key that adds a caret or starts a column selection: one caret. A second or

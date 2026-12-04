@@ -408,6 +408,9 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   stays off digits. Placeholders use faint `Body` words.
 - A field, an editor and the note editor have one frame with and without the keyboard (`field::frame`):
   a hairline edge, and the 2 px focus edge drawn over it, taking no room. Focus moves nothing on the page.
+- The caret is 2 px wide (`field::CARET_WIDTH`) in the focus colour, in every field the kit draws, so the
+  DM finds it on an empty line from a seat. gpui-base draws a 1 px caret that cannot be changed, so the
+  kit draws its own over it (`field::caret_mark`); a part that shows a text area adds the mark.
 - A one-line field is `CONTROL_HEIGHT` (30 px) high, a button's default height, so a field and the button
   beside it share a top and a bottom. Its words start `S` inside the edge, where a drop-down's do
   (`XS` in a `tight` field: an amount, dice).
