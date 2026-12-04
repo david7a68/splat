@@ -8,7 +8,7 @@ use crate::gui::harness::Shell;
 use gpui::{px, size};
 
 /// The fixture's run in progress, opened as Resume opens it.
-fn open_saved(shell: &mut Shell, name: &str) {
+pub(crate) fn open_saved(shell: &mut Shell, name: &str) {
     shell.update(|root, _, cx| {
         let campaign = root
             .app

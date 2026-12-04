@@ -85,8 +85,13 @@ pub(super) fn menu_has_keyboard(root: &SplatRoot, window: &Window, cx: &App) -> 
 /// Whether the note's editor in this view has the keyboard and was drawn in the last frame (a
 /// focus kept by an editor that is no longer drawn is not the note's).
 pub(super) fn has_keyboard(root: &SplatRoot, view: &NoteView, window: &Window, cx: &App) -> bool {
+    // The focused element's key contexts are those of the last frame: a note editor's only
+    // while it was drawn.
     handle(root, view).is_some_and(|handle| handle.focused(window, cx))
-        && root.focus.contains_focused(window, cx)
+        && window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("NoteEditor"))
 }
 
 /// The note's keys that are not the `/` menu's (`slash::init`'s interceptor): beside the Notes
@@ -102,7 +107,7 @@ pub(super) fn keys(
     let panel_drawn = root.app.sessions.notes_open && root.app.page != crate::Page::Sessions;
     let on_nothing = window
         .focused(cx)
-        .is_none_or(|focused| root.page_focus.holds_no_control(&focused));
+        .is_none_or(|focused| focused == root.focus);
     if !panel_drawn || !on_nothing || root.modal_open(cx) {
         return;
     }

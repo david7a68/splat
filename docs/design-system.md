@@ -3674,7 +3674,10 @@ Tab indents inside it and cannot reach Next turn.
 
 Run buttons keep working and return focus to notes after each step, except a field being typed in. Clicking a
 row or Amount takes focus to Amount for one number. Letters there go to notes with preceding digits. Typing
-and pasting with nothing focused still go to notes. Mark automatically written words as a draft, make second-pass changes
+and pasting with nothing focused still go to notes. Nothing focused is the same on every page: the shell's page
+area holds the keyboard (a press on the page's or the rail's blank room, Escape out of a field, a closed menu or
+panel), and no page has a focusable element of its own around its content, so a press on blank page room never
+takes the DM's next words away from the note. Mark automatically written words as a draft, make second-pass changes
 readable, and offer Add for transcript markers rather than placing them automatically.
 
 ## The DM screen
