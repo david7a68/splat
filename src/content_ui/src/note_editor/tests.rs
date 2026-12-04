@@ -47,9 +47,11 @@ impl Doc {
 
     /// The view holds `text`: its input replaced the bytes `typed` gives (`input_range`).
     pub fn take(&mut self, text: &str, selection: ViewSelection) -> Taken {
+        // As the text area: a caret move reports no replacement.
         let replaced = self
             .model
             .view()
+            .filter(|view| view.text != text)
             .map(|view| input_range(view.text, text, view.selection.range().start));
         let taken = self.model.take_view(text, selection, replaced);
         self.hand(taken)

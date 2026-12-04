@@ -1242,16 +1242,17 @@ impl NoteModel {
 
     /// The view reports its text and selection, and `replaced`: the bytes of the seat's words
     /// (as the model holds them) that its input replaced, as the input reported them, never
-    /// found by comparing words. When they equal what the model holds, nothing happens; a change
-    /// of the text is the DM's edit of the seat: that range, with the words the view holds in
-    /// its place (so a typed letter over a selection is that replacement, which the draft can
-    /// carry to newer words with its meaning). It comes back for the draft to take
-    /// (`Taken::Edited`). A change of the selection alone is a caret move. At rest there is no
-    /// view. During a hold, the view that holds the hold's part in the seat (`view`) is the
-    /// same; anything else it holds is a move or an edit, which ends the hold.
+    /// found by comparing words. A reported replacement is always the DM's edit of the seat, even
+    /// when the words it puts in are the ones it replaced (a paste of the selected word): that
+    /// range, with the words the view holds in its place, so the draft carries it to newer words
+    /// with its meaning. It comes back for the draft to take (`Taken::Edited`). With no report,
+    /// a view that holds the model's words is a caret move (or nothing), and other words are
+    /// an edit of the whole seat. At rest there is no view. During a hold, the view that holds
+    /// the hold's part in the seat (`view`) with no report is the same; anything else it holds
+    /// is a move or an edit, which ends the hold.
     ///
     /// A range that does not account for the view's words (the bytes before it and after it
-    /// are not the model's) is no report of this change: the edit is then the whole seat, so no
+    /// are not the model's) is no report of these words: the edit is then the whole seat, so no
     /// word the view holds is lost.
     pub fn take_view(
         &mut self,
@@ -1278,35 +1279,38 @@ impl NoteModel {
         };
         let text = text.as_ref();
         let old = &self.source[seat.range()];
-        if held && old == text && selection == seat.clip(before) {
-            return Taken::Same;
-        }
-        if old == text {
-            let now = self.clip(seat.selection(selection));
-            if now == before {
-                return Taken::Same;
+        let (prefix, suffix) = match replaced {
+            // No report: the same words are a caret move, or nothing.
+            None if old == text => {
+                if held && selection == seat.clip(before) {
+                    return Taken::Same;
+                }
+                let now = self.clip(seat.selection(selection));
+                if now == before {
+                    return Taken::Same;
+                }
+                self.since = Since::Move;
+                self.go(ModeMove::Track(now, seat.end));
+                return Taken::Moved;
             }
-            self.since = Since::Move;
-            self.go(ModeMove::Track(now, seat.end));
-            return Taken::Moved;
-        }
-        // The reported range, while the bytes before it and after it are the model's.
-        let reported = replaced.clone().filter(|range| {
-            range.start <= range.end
-                && range.end <= old.len()
-                && old.is_char_boundary(range.start)
-                && old.is_char_boundary(range.end)
-                && range.start + (old.len() - range.end) <= text.len()
-                && text.as_bytes()[..range.start] == old.as_bytes()[..range.start]
-                && text.as_bytes()[text.len() - (old.len() - range.end)..]
-                    == old.as_bytes()[range.end..]
-        });
-        debug_assert!(
-            reported.is_some(),
-            "a changed view comes with the range its input replaced: {replaced:?}"
-        );
-        let (prefix, suffix) =
-            reported.map_or((0, 0), |range| (range.start, old.len() - range.end));
+            None => (0, 0),
+            // The reported range, while the bytes before it and after it are the model's.
+            Some(range) => {
+                let kept = range.start <= range.end
+                    && range.end <= old.len()
+                    && old.is_char_boundary(range.start)
+                    && old.is_char_boundary(range.end)
+                    && range.start + (old.len() - range.end) <= text.len()
+                    && text.as_bytes()[..range.start] == old.as_bytes()[..range.start]
+                    && text.as_bytes()[text.len() - (old.len() - range.end)..]
+                        == old.as_bytes()[range.end..];
+                if kept {
+                    (range.start, old.len() - range.end)
+                } else {
+                    (0, 0)
+                }
+            }
+        };
         let at = seat.start.0 + prefix;
         let old_part = old[prefix..old.len() - suffix].to_owned();
         // A seat of no bytes at the place of a part with no line (`PartAt::Empty`): the words

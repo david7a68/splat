@@ -6739,7 +6739,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
- "similar",
  "splat-campaign",
  "splat-character",
  "splat-content",

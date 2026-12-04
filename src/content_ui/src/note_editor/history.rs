@@ -101,15 +101,10 @@ pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
         (lines, starts)
     }
     let ((old_lines, old_starts), (new_lines, new_starts)) = (lines(old), lines(new));
-    let ops = similar::capture_diff_slices(similar::Algorithm::Myers, &old_lines, &new_lines);
     let mut changes = Vec::new();
     // How much longer the words are after the changes made so far.
     let mut moved = 0isize;
-    let mut hunk: Option<(Range<usize>, Range<usize>)> = None;
-    let mut close = |hunk: &mut Option<(Range<usize>, Range<usize>)>, changes: &mut Vec<Change>| {
-        let Some((old_lines, new_lines)) = hunk.take() else {
-            return;
-        };
+    for (old_lines, new_lines) in line_hunks(&old_lines, &new_lines).ranges() {
         let was = old_starts[old_lines.start]..old_starts[old_lines.end];
         let now = new_starts[new_lines.start]..new_starts[new_lines.end];
         let (prefix, suffix) = common(&old[was.clone()], &new[now.clone()], usize::MAX);
@@ -122,25 +117,131 @@ pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
             moved += change.new as isize - change.old as isize;
             changes.push(change);
         }
-    };
-    // Where each op starts, counted from the ops' lengths in order (every line of both words
-    // is in exactly one op).
-    let (mut old_at, mut new_at) = (0, 0);
-    for op in ops {
-        let (old_lines, new_lines) = (op.old_range().len(), op.new_range().len());
-        let (was, now) = (old_at..old_at + old_lines, new_at..new_at + new_lines);
-        (old_at, new_at) = (was.end, now.end);
-        if let similar::DiffOp::Equal { .. } = op {
-            close(&mut hunk, &mut changes);
-            continue;
-        }
-        hunk = Some(match hunk.take() {
-            Some((before, after)) => (before.start..was.end, after.start..now.end),
-            None => (was, now),
-        });
     }
-    close(&mut hunk, &mut changes);
     changes
+}
+
+/// The most steps the line comparison takes (`line_hunks`): a rewrite of most lines of a long
+/// note would cost about the square of its lines, so past this the comparison stops.
+const LINE_STEPS: usize = 1_000_000;
+
+/// The runs of lines two words differ in (`line_hunks`).
+#[derive(Debug, PartialEq)]
+pub(crate) enum LineHunks {
+    /// Each run, in order: the lines `old` of the old words became the lines `new` of the new.
+    Found(Vec<(Range<usize>, Range<usize>)>),
+    /// The comparison stopped at its limit (`LINE_STEPS`): everything between the lines both
+    /// words start and end with is one run. Correct, only less exact.
+    OverLimit {
+        old: Range<usize>,
+        new: Range<usize>,
+    },
+}
+
+impl LineHunks {
+    /// The runs, each as old lines and new lines.
+    fn ranges(self) -> Vec<(Range<usize>, Range<usize>)> {
+        match self {
+            Self::Found(hunks) => hunks,
+            Self::OverLimit { old, new } => vec![(old, new)],
+        }
+    }
+}
+
+/// The runs of lines `old` and `new` differ in: the shortest edit (Myers' comparison, after the
+/// lines both start and end with), within `LINE_STEPS` steps; past them, one run.
+pub(crate) fn line_hunks(old: &[&str], new: &[&str]) -> LineHunks {
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let tail = old[head..]
+        .iter()
+        .rev()
+        .zip(new[head..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (a, b) = (&old[head..old.len() - tail], &new[head..new.len() - tail]);
+    let (n, m) = (a.len() as isize, b.len() as isize);
+    let shift = |(was, now): (Range<usize>, Range<usize>)| {
+        (
+            was.start + head..was.end + head,
+            now.start + head..now.end + head,
+        )
+    };
+    if n == 0 || m == 0 {
+        let hunks = (n + m > 0).then(|| shift((0..a.len(), 0..b.len())));
+        return LineHunks::Found(hunks.into_iter().collect());
+    }
+    // `furthest[k]`: the furthest old line reached on diagonal `k` (old line minus new line),
+    // kept for each number of edits `d` (`trace[d]`, diagonals `-d..=d`) to walk back.
+    let reach = (n + m) as usize;
+    let mut furthest = vec![0isize; 2 * reach + 3];
+    let at = |k: isize| (k + reach as isize + 1) as usize;
+    let mut trace: Vec<Vec<isize>> = Vec::new();
+    let mut steps = 0usize;
+    let mut end = None;
+    'edits: for d in 0..=reach as isize {
+        for k in (-d..=d).step_by(2) {
+            let mut x = if k == -d || (k != d && furthest[at(k - 1)] < furthest[at(k + 1)]) {
+                furthest[at(k + 1)]
+            } else {
+                furthest[at(k - 1)] + 1
+            };
+            let mut y = x - k;
+            steps += 1;
+            while x < n && y < m && a[x as usize] == b[y as usize] {
+                x += 1;
+                y += 1;
+                steps += 1;
+            }
+            furthest[at(k)] = x;
+            if steps > LINE_STEPS {
+                return LineHunks::OverLimit {
+                    old: head..old.len() - tail,
+                    new: head..new.len() - tail,
+                };
+            }
+            if x >= n && y >= m {
+                end = Some(d);
+                break 'edits;
+            }
+        }
+        trace.push(furthest[at(-d)..=at(d)].to_vec());
+    }
+    let Some(edits) = end else {
+        unreachable!("n + m edits always reach the end");
+    };
+    // Walk back from the end: each edit is one old line gone or one new line in.
+    let mut ops: Vec<(isize, isize, bool)> = Vec::with_capacity(edits as usize);
+    let (mut x, mut y) = (n, m);
+    for d in (1..=edits).rev() {
+        let before = &trace[(d - 1) as usize];
+        let read = |k: isize| before[(k + d - 1) as usize];
+        let k = x - y;
+        let inserted = k == -d || (k != d && read(k - 1) < read(k + 1));
+        let from = if inserted { k + 1 } else { k - 1 };
+        let (px, py) = (read(from), read(from) - from);
+        ops.push((px, py, inserted));
+        (x, y) = (px, py);
+    }
+    ops.reverse();
+    let mut hunks: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    for (x, y, inserted) in ops {
+        let (x, y) = (x as usize, y as usize);
+        match hunks.last_mut() {
+            Some((was, now)) if was.end == x && now.end == y => {
+                if inserted {
+                    now.end += 1;
+                } else {
+                    was.end += 1;
+                }
+            }
+            _ => hunks.push(if inserted {
+                (x..x, y..y + 1)
+            } else {
+                (x..x + 1, y..y)
+            }),
+        }
+    }
+    LineHunks::Found(hunks.into_iter().map(shift).collect())
 }
 
 /// One write in the log: from revision `from` to `to`, the changes it made (one for an edit or

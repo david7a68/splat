@@ -109,12 +109,35 @@ proptest! {
     }
 
     /// An outside change is read line by line (`changes_between`): its changes, applied in
-    /// order, make the newer words from the older, whatever lines repeat or move.
+    /// order, make the newer words from the older, whatever lines repeat or move. The runs of
+    /// lines are the shortest edit: as many lines gone and come as the longest run of lines
+    /// both words hold in order leaves.
     #[test]
     fn the_changes_between_two_words_make_the_newer(
         old in "[ab\n]{0,16}",
         new in "[ab\n]{0,16}",
     ) {
+        let (old_lines, new_lines): (Vec<&str>, Vec<&str>) =
+            (old.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
+        let mut longest = vec![vec![0usize; new_lines.len() + 1]; old_lines.len() + 1];
+        for x in (0..old_lines.len()).rev() {
+            for y in (0..new_lines.len()).rev() {
+                longest[x][y] = if old_lines[x] == new_lines[y] {
+                    longest[x + 1][y + 1] + 1
+                } else {
+                    longest[x + 1][y].max(longest[x][y + 1])
+                };
+            }
+        }
+        let LineHunks::Found(hunks) = line_hunks(&old_lines, &new_lines) else {
+            panic!("a short note is compared whole");
+        };
+        let edited: usize = hunks.iter().map(|(was, now)| was.len() + now.len()).sum();
+        prop_assert_eq!(
+            edited,
+            old_lines.len() + new_lines.len() - 2 * longest[0][0],
+            "the shortest edit: {:?}", hunks
+        );
         let changes = changes_between(&old, &new);
         let mut words = old.clone();
         for change in &changes {
@@ -229,6 +252,24 @@ fn a_view_behind_catches_up_by_changes() {
     let base = synced.at;
     synced.reset("reAd");
     synced.versions.edit(&mut synced.words, base, edit);
+    // A paste of the selected word over itself is still the input's replacement: the bytes
+    // are the same, and it goes to the draft. A sync that rewrote the word keeps its words, and
+    // the pasted word lands at the change's end.
+    let mut pasted = NoteModel::new("A red kite.");
+    pasted.set_selection(pasted.select(2..5, false));
+    let Taken::Edited(edit) =
+        pasted.take_view("A red kite.", ViewSelection::of(5..5, false), Some(2..5))
+    else {
+        panic!("a reported replacement is an edit, whatever its bytes");
+    };
+    let mut rewritten = Doc::new("A red kite.");
+    let base = rewritten.at;
+    rewritten.reset("A blue kite.");
+    rewritten.versions.edit(&mut rewritten.words, base, edit);
+    assert_eq!(
+        rewritten.words, "A bluered kite.",
+        "the synced word, and the pasted one after it"
+    );
     assert_eq!(
         synced.words, "reAdd",
         "the synced words, and the typed letter"
@@ -316,6 +357,23 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     assert!(
         changes[0].0.at + changes[0].0.new < at_heading(&doc) && changes[1].0.at > at_heading(&doc),
         "neither change takes in the heading: {changes:?}"
+    );
+    // A write that changes every line of a long note: the line comparison stops at its limit
+    // (it would cost the square of the lines), and the lines between the same first and last
+    // line are one change.
+    let long: Vec<String> = (0..3_000).map(|line| format!("Day {line}\n")).collect();
+    let rewritten: Vec<String> = (0..3_000).map(|line| format!("Night {line}\n")).collect();
+    let (long, rewritten): (Vec<&str>, Vec<&str>) = (
+        long.iter().map(String::as_str).collect(),
+        rewritten.iter().map(String::as_str).collect(),
+    );
+    assert_eq!(
+        line_hunks(&long, &rewritten),
+        LineHunks::OverLimit {
+            old: 0..3_000,
+            new: 0..3_000
+        },
+        "a rewrite of every line of a long note takes the limited comparison"
     );
     assert_eq!(
         doc.model.window().start().get(),

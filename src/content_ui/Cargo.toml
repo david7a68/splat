@@ -20,7 +20,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
 serde_yaml_ng = "0.10"
 pulldown-cmark = "0.13"
-similar = "2"
 tungstenite = "0.29"
 base64 = "0.22"
 rfd = "0.15"
