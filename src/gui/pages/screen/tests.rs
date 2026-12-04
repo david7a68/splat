@@ -2513,6 +2513,36 @@ fn entry_tile_shows_its_pins_as_tabs() {
         ] {
             write_screen(shell, &entries_screen(pins, cols, rows));
             shell.wait_for_index();
+            if name == "05-tall" {
+                // A detail row's value keeps `VALUE_LEAST` beside its label; in the narrow
+                // tile the label stands above it.
+                let entries = tile(shell, "Entries");
+                let texts = shell.texts();
+                let at = |words: &str| {
+                    texts
+                        .iter()
+                        .find(|(shown, bounds)| {
+                            shown == words && entries.contains(&bounds.center())
+                        })
+                        .map(|(_, bounds)| *bounds)
+                        .unwrap_or_else(|| panic!("{words} in the Entries tile"))
+                };
+                let (label, value) = (at("Gear"), at("Chain Shirt, Scimitar, Shield, Shortbow"));
+                let under = (value.left() - label.left()).abs() < px(0.5)
+                    && value.top() >= label.bottom() - px(0.5);
+                let beside = (value.top() - label.top()).abs() < px(0.5)
+                    && value.size.width
+                        >= crate::gui::pages::reader::entry::parts::VALUE_LEAST - px(0.5);
+                assert!(
+                    under || beside,
+                    "Gear {label:?} has its value {value:?} beside it or under it"
+                );
+                assert_eq!(
+                    under,
+                    suffix.starts_with("960x"),
+                    "the value goes under its label in the narrow tile only: {value:?}"
+                );
+            }
             shell.capture(&format!("screen-entries__{name}__{suffix}"));
             if name == "04-least" {
                 least_missing_and_closed(shell, suffix);

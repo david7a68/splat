@@ -1282,7 +1282,10 @@ after the kind line, also before a warning or error that follows it, and one `M`
 plain text.
 
 A stat block has a heavy rule, identity, labelled AC, HP and initiative, then a tight attribute table with
-physical and mental abilities side by side and right-aligned numbers. Detail rows follow. Each detail row's
+physical and mental abilities side by side and right-aligned numbers. Detail rows follow. A detail row's value
+keeps at least `VALUE_LEAST` (160 px) beside its label; in a narrower column (an entry in a narrow DM screen
+tile) the value goes under its label, as AC, HP and initiative stand (the row wraps: the layout decides, and
+no caller passes a width). Each detail row's
 label sits on the baseline of its value's first line, also when the value has dice links and a taller line
 (`Skills`): the label reads where the value's words are painted. Every line of every detail row has the link
 pitch (24 px), whether or not the row holds a link, so no row looks grouped with another; the extra height
