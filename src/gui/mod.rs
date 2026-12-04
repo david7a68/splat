@@ -162,6 +162,9 @@ pub struct SplatRoot {
     /// Tests only: the kit gallery in place of the page.
     #[cfg(test)]
     pub(crate) gallery: Option<gallery::Gallery>,
+    /// Tests only: this window's number for the harness's records (`kit::probe::window`).
+    #[cfg(test)]
+    pub(crate) probe_window: u64,
 }
 
 impl SplatRoot {
@@ -181,6 +184,8 @@ impl SplatRoot {
             _keys: Vec::new(),
             #[cfg(test)]
             gallery: None,
+            #[cfg(test)]
+            probe_window: kit::probe::window(),
         };
         kit::edge::restore_column_widths(saved.column_widths, cx);
         window.focus(&root.focus, cx);
@@ -830,7 +835,7 @@ impl SplatRoot {
 impl Render for SplatRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
-        kit::probe::clear();
+        kit::probe::clear(self.probe_window);
         kit::dialog::begin_frame(cx);
         kit::menu::begin_frame(window, cx);
         self.frame_logic(window, cx);

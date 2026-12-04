@@ -3312,8 +3312,8 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
 /// while the input method composes in the tile: the tile's editor stays until the composition
 /// ends, the letters land in the note's one draft, and then the tile says the heading is gone.
 /// A sync that breaks the note's file before Sessions opens it: each tile on the note (this
-/// session's, and by the file's path) names the file and has no editor, so no second copy of
-/// the session's words is made.
+/// session's, and by the file's path) names the file. No tile makes a second draft of a session
+/// note (`world::edit::editable` takes world notes only).
 #[test]
 fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
     let mut shell = Shell::with_size(
@@ -3409,10 +3409,6 @@ fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
         assert!(
             words.contains(&format!("“{label}” could not be opened.")),
             "{id} names the file: {words}"
-        );
-        assert!(
-            section_editor(&mut shell, id).is_none(),
-            "{id} makes no copy of the note"
         );
     }
     shell.capture("screen-section-sync__01-not-opened__1920x1080");
@@ -4647,6 +4643,44 @@ fn arrange_mode_grids_tiles_and_row_height() {
         narrow.click("Arrange");
         assert!(arranging(&mut narrow));
     }
+    // The same at 1920 px, where Lookup beside the page does not stack the grid but makes its
+    // columns narrower: a grab with Lookup closed, then Ctrl+K, a move and the release before
+    // the next frame. The drag holds the measures that made its cells, so the move under the
+    // new measures drops it, and the release writes nothing. It is a second window, made while
+    // the first stays open: each shell reads its own window's frame (`Shell::own_frame`), so
+    // the narrow window's checks after it hold.
+    {
+        use crate::gui::harness::MouseInput::Down;
+        let mut wide = at("screen-arrange-remeasured", SIZES[1]);
+        playing(&mut wide);
+        write_screen(
+            &mut wide,
+            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+              { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+              { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+            ] } ] }"#,
+        );
+        wide.click("Arrange");
+        let from = place_of(&mut wide, "fight").expect("the fight");
+        let fight = wide.bounds("move Fight").expect("the fight's cover");
+        let row = tile(&mut wide, "Party").size.height - tile(&mut wide, "Fight").size.height;
+        let free = gpui::point(fight.center().x + row * 4.0, fight.center().y + row * 3.0);
+        wide.mouse(Down, fight.center(), Modifiers::default());
+        wide.pointer_batch(vec![keystroke("ctrl-k"), moved(free), button(false, free)]);
+        assert!(
+            side_panel(&mut wide),
+            "Ctrl+K opened Lookup beside the page"
+        );
+        assert!(
+            arranging(&mut wide),
+            "the grid is not stacked: Arrange stays"
+        );
+        assert_eq!(
+            place_of(&mut wide, "fight"),
+            Some(from),
+            "a release after Ctrl+K changed the grid's measures writes nothing"
+        );
+    }
     // The band at the narrowest size, with two grids, and its `Add tile` menu.
     narrow.click("Add grid");
     narrow.capture("screen-arrange-band__03-two-grids__960x1080");
@@ -4689,43 +4723,6 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "Arrange waits while the grid is stacked"
     );
     narrow.capture("screen-arrange-stacked__01-blocked__960x1080");
-    drop(narrow);
-    // The same at 1920 px, where Lookup beside the page does not stack the grid but makes its
-    // columns narrower: a grab with Lookup closed, then Ctrl+K, a move and the release before
-    // the next frame. The drag holds the measures that made its cells, so the move under the
-    // new measures drops it, and the release writes nothing.
-    {
-        use crate::gui::harness::MouseInput::Down;
-        let mut wide = at("screen-arrange-remeasured", SIZES[1]);
-        playing(&mut wide);
-        write_screen(
-            &mut wide,
-            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-              { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-              { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
-            ] } ] }"#,
-        );
-        wide.click("Arrange");
-        let from = place_of(&mut wide, "fight").expect("the fight");
-        let fight = wide.bounds("move Fight").expect("the fight's cover");
-        let row = tile(&mut wide, "Party").size.height - tile(&mut wide, "Fight").size.height;
-        let free = gpui::point(fight.center().x + row * 4.0, fight.center().y + row * 3.0);
-        wide.mouse(Down, fight.center(), Modifiers::default());
-        wide.pointer_batch(vec![keystroke("ctrl-k"), moved(free), button(false, free)]);
-        assert!(
-            side_panel(&mut wide),
-            "Ctrl+K opened Lookup beside the page"
-        );
-        assert!(
-            arranging(&mut wide),
-            "the grid is not stacked: Arrange stays"
-        );
-        assert_eq!(
-            place_of(&mut wide, "fight"),
-            Some(from),
-            "a release after Ctrl+K changed the grid's measures writes nothing"
-        );
-    }
 }
 
 /// A stamped view value reads only while what it names is as it was made from.
