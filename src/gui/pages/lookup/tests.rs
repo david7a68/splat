@@ -273,6 +273,23 @@ fn nothing_found_offers_new_entries() {
     shell.type_text("Zzyzx Qwerty");
     assert_eq!(shell.read(|root| root.app.lookup.match_count()), 0);
     assert!(shell.bounds("New NPC “Zzyzx Qwerty”").is_some());
+    // #979: whether the name is new is worked out with the matches, once for the words; a quiet
+    // frame works out nothing and walks no entry.
+    let checks = || crate::lookup::NEW_NAME_CHECKS.with(std::cell::Cell::get);
+    let before = checks();
+    assert!(before > 0, "the typed words were worked out");
+    shell.frame_cost(3);
+    assert_eq!(checks(), before, "a quiet frame works out no new name");
+    assert!(shell.bounds("New NPC “Zzyzx Qwerty”").is_some());
+    // A name an entry has without its kind tag (`Frightened [Condition]`) is no new name.
+    shell.press("ctrl-a");
+    shell.type_text("frightened");
+    assert!(
+        shell.read(|root| root.app.lookup.new_name()).is_none(),
+        "an entry has the name"
+    );
+    shell.press("ctrl-a");
+    shell.type_text("Zzyzx Qwerty");
     shell.capture("lookup-new__01-nothing-found__1200x800");
 }
 
