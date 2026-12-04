@@ -4030,7 +4030,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
   group. The row with the keyboard is its plan line's, not a place in the list: when a change from outside
   adds or removes lines before it, the keyboard stays on its line; when its line goes, or its line can no
   longer be told apart from another of one name, the keyboard goes back to the tile. The link keeps the
-  keyboard by its line in the same way.
+  keyboard by its line in the same way, and when its name stops being a link (its line now names two
+  files), the tile takes the keyboard. The rows contract owns all of this (Tiles, `tile::rows`).
 - A plan line that names two files (two encounters or groups of one name, an encounter and a group of one
   name, or two encounter files with one id, as a sync conflict leaves them) shows a warning mark, the name without a link and `2 files match:`
   with their paths (whole in hover), and has no action. The Sessions plan shows the same line in the same
