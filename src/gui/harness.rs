@@ -309,9 +309,9 @@ impl Shell {
         });
         assert!(
             !self.read(&took),
-            "the app does not hold {name}'s new bytes before they are written"
+            "the app does not hold the new bytes of {name} before they are written"
         );
-        std::fs::write(folder.join(name), bytes).expect("the campaign's file");
+        std::fs::write(folder.join(name), bytes).expect("the file in the campaign");
         check(self);
         // The check of the files, then the loads it starts (Lookup's, then the content that
         // follows it, as Encounters): each a background thread.
@@ -327,7 +327,7 @@ impl Shell {
         }
         assert!(
             self.read(&took),
-            "the app read {name}'s new bytes through its own check of the files"
+            "the app read the new bytes of {name} through its own check of the files"
         );
     }
 

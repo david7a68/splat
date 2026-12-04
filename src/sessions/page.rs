@@ -652,8 +652,11 @@ pub struct Sessions {
     /// What the plan's closed rows read from their data, kept by its inputs' revisions.
     plan_projection: plan::ProjectionCache,
     /// The plan's fights and groups still to come, for what they were worked out from
-    /// (`gv_coming`).
-    coming: Option<(gpui_facade::ComingKey, std::sync::Arc<gpui_facade::Coming>)>,
+    /// (`gv_coming`), with a new revision each time they are worked out.
+    coming: Option<(
+        gpui_facade::ComingKey,
+        crate::design::memo::Revised<std::sync::Arc<gpui_facade::Coming>>,
+    )>,
     /// The fight behind the open event, read once.
     /// The open played fight's summary, kept with the run's file as last found (or why not):
     /// a different answer from the folder reads it again (R41, round 30 review F2).

@@ -1353,10 +1353,11 @@ impl Splat {
             if asked && !self.encounters.go_to_run {
                 match asker {
                     Some(key) => {
-                        let words = self
-                            .encounters
-                            .take_refusal()
-                            .unwrap_or_else(|| "The fight did not start.".to_owned());
+                        let words = screen::FreeWords::of(
+                            self.encounters
+                                .take_refusal()
+                                .unwrap_or_else(|| "The fight did not start.".to_owned()),
+                        );
                         self.screen.refused(&key, words);
                     }
                     None => self.page = Page::Encounters,

@@ -89,7 +89,7 @@ pub(super) fn view(
 /// The kind's data owner in the tests, one for each tile (by its id): one kept result at a
 /// time, with its Undo.
 #[derive(Clone, PartialEq, Eq)]
-struct Owner(String);
+pub(crate) struct Owner(String);
 
 impl crate::design::results::Owner for Owner {
     type Scope = ();
@@ -99,7 +99,7 @@ impl crate::design::results::Owner for Owner {
 }
 
 /// A result the kind's owner keeps: its tile, and the words of what was done.
-struct Did(String, String);
+pub(crate) struct Did(String, String);
 
 impl crate::design::results::Kept for Did {
     type Owner = Owner;
@@ -113,47 +113,53 @@ impl crate::design::results::Kept for Did {
     }
 }
 
-thread_local! {
-    static RESULTS: RefCell<crate::design::results::Results<Owner, Did>> =
-        RefCell::new(crate::design::results::Results::new());
-}
+/// The kind's owner's kept results, in a plain field of the page's window state
+/// (`screen::State::test_rows`).
+#[derive(Default)]
+pub(crate) struct Kept(crate::design::results::Results<Owner, Did>);
 
 /// The owner of tile `tile` keeps a result of `words` (with its Undo), as a kind's own act
 /// would.
-pub(crate) fn did(tile: &str, words: &str) {
-    RESULTS.with(|results| {
-        results
-            .borrow_mut()
-            .record(Did(tile.to_owned(), words.to_owned()))
-    });
+pub(crate) fn did(root: &mut SplatRoot, tile: &str, words: &str) {
+    root.pages
+        .screen
+        .test_rows
+        .0
+        .record(Did(tile.to_owned(), words.to_owned()));
 }
 
 /// The footer line of tile `tile`: its owner's kept result, with its Undo.
 pub(super) fn footer<'f>(
+    root: &SplatRoot,
     tile: &str,
     frame: &'f crate::design::outcome::PaneFrame,
     lines: &mut tile::TileMessages<'f>,
 ) {
     use crate::design::outcome::{Done, KeptOutcome, Verb};
-    RESULTS.with(|results| {
-        if let Some(shown) = results.borrow().get(&Owner(tile.to_owned())) {
-            lines.kept(shown.outcome(frame, |did| {
-                KeptOutcome::Done(
-                    Done::new(Verb::Change, format!("“{}”", did.1)).undo(tile::TileAct::Undo),
-                )
-            }));
-        }
-    });
+    if let Some(shown) = root.pages.screen.test_rows.0.get(&Owner(tile.to_owned())) {
+        lines.kept(shown.outcome(frame, |did| {
+            KeptOutcome::Done(
+                Done::new(Verb::Change, format!("“{}”", did.1)).undo(tile::TileAct::Undo),
+            )
+        }));
+    }
 }
 
 /// A press of the kind's footer line: its Undo, by its ticket, written down as `undo <words>`.
-pub(super) fn footer_press(press: crate::design::outcome::Press<tile::TileAct>) {
+pub(super) fn footer_press(
+    root: &mut SplatRoot,
+    press: crate::design::outcome::Press<tile::TileAct>,
+) {
     let (tile::TileAct::Undo, Some(ticket)) = (press.id, press.ticket) else {
         return;
     };
-    RESULTS.with(|results| {
-        if let Ok((did, ())) = results.borrow_mut().undo_by(ticket, |_| Ok::<_, ()>(())) {
-            PRESSED.with(|pressed| pressed.borrow_mut().push(format!("undo {}", did.1)));
-        }
-    });
+    let undone = root
+        .pages
+        .screen
+        .test_rows
+        .0
+        .undo_by(ticket, |_| Ok::<_, ()>(()));
+    if let Ok((did, ())) = undone {
+        PRESSED.with(|pressed| pressed.borrow_mut().push(format!("undo {}", did.1)));
+    }
 }
