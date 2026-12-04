@@ -1067,7 +1067,7 @@ mod tests {
         }
         assert_eq!(loaded.shared_paths(), fresh.shared_paths());
         let said = |l: &Loaded| {
-            l.diagnostics
+            l.diagnostics()
                 .iter()
                 .map(|d| (d.file.clone(), d.text.clone()))
                 .collect::<Vec<_>>()

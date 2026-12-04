@@ -1177,7 +1177,10 @@ pub struct Loaded {
     /// Problems that kept content from loading. The notes cannot show these again.
     /// Each keyed by its package or campaign id, so two packages with one name count twice.
     load_errors: Vec<(FileId, String)>,
-    pub diagnostics: Vec<Diagnostic>,
+    /// The problems the header counts ([`Loaded::diagnostics`]), and the files they are of.
+    /// `refresh_diagnostics` makes both at once.
+    diagnostics: Vec<Diagnostic>,
+    problem_files: std::collections::HashSet<FileId>,
     /// Files the header counts that have no message of their own: each file of a duplicate
     /// identity or key, whose row says `Same entry in two files`. The check names one side only.
     duplicate_files: Vec<FileId>,
@@ -1741,6 +1744,7 @@ impl Loaded {
                 && note.error.is_some()
                 && note.error.as_deref() != Some(crate::content_workspace::DELETED_MANIFEST)
         });
+        self.problem_files = diagnostics.iter().map(|d| d.file.clone()).collect();
         self.diagnostics = diagnostics;
         // A row marks each file the header counts, so the rows follow the new problems.
         self.subtitles.take();
@@ -1795,9 +1799,12 @@ impl Loaded {
 
     /// True when the header counts a problem in this note's file.
     pub fn has_problem(&self, note: &Note) -> bool {
-        self.diagnostics
-            .iter()
-            .any(|d| d.file.0 == note.owner.key() && d.file.1 == note.path)
+        self.problem_files.contains(&Self::file_key(note))
+    }
+
+    /// The problems the header counts.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
     }
 
     /// How many files the header counts: each file once, by owner and path, for a problem, a

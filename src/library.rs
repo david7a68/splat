@@ -2714,7 +2714,7 @@ mod tests {
         );
         // The check's problem goes to Ember Coast's file only, and its row names the owner.
         let unresolved: Vec<_> = loaded
-            .diagnostics
+            .diagnostics()
             .iter()
             .filter(|d| d.text.contains("nowhere:items/gone"))
             .collect();
@@ -3587,7 +3587,7 @@ mod tests {
         // marked, though the check names one side.
         let wolf_files: Vec<FileId> = wolves.iter().map(|(_, n)| Loaded::file_key(n)).collect();
         let named = loaded
-            .diagnostics
+            .diagnostics()
             .iter()
             .filter(|d| wolf_files.contains(&d.file))
             .map(|d| &d.file)
@@ -3595,7 +3595,7 @@ mod tests {
             .len();
         assert!(named < 2, "fixture: the check names one Wolf file only");
         let counted: std::collections::HashSet<&FileId> = loaded
-            .diagnostics
+            .diagnostics()
             .iter()
             .map(|d| &d.file)
             .chain(&wolf_files)
