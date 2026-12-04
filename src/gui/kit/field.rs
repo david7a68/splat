@@ -999,7 +999,7 @@ pub(super) fn follow_link(
             }
             window.refresh();
         }
-        LinkTarget::Missing | LinkTarget::Lookup(_) | LinkTarget::Roll(_) => {}
+        LinkTarget::Missing(_) | LinkTarget::Lookup(_) | LinkTarget::Roll(_) => {}
     }
 }
 

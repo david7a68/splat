@@ -20,6 +20,8 @@
 //! art or its width change: a quiet frame parses and measures nothing. The document places its
 //! rows itself (`rows::Row`: the blocks of one segment of the note): it knows each row's height,
 //! and builds only the rows near the visible part (`placed`).
+mod keys;
+pub(crate) use keys::KeyReader;
 mod parse;
 mod placed;
 mod rows;
@@ -952,7 +954,9 @@ impl RenderOnce for Markdown {
                             LinkTarget::Lookup(words) => {
                                 on_named.as_ref().map(|take| (take, words))
                             }
-                            LinkTarget::Missing | LinkTarget::Url(_) | LinkTarget::Roll(_) => None,
+                            LinkTarget::Missing(_) | LinkTarget::Url(_) | LinkTarget::Roll(_) => {
+                                None
+                            }
                         };
                         if let Some((take, words)) = taken {
                             take(words, window, cx);
@@ -1395,6 +1399,8 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                     fill: None,
                     slant: false,
                     icon: false,
+                    strong: false,
+                    emphasis: false,
                 },
                 |(_, look)| *look,
             );
@@ -1412,7 +1418,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
         };
         for index in (0..paragraph.links.len()).rev() {
             let range = paragraph.links[index].range.clone();
-            if matches!(paragraph.links[index].target, LinkTarget::Missing) {
+            if matches!(paragraph.links[index].target, LinkTarget::Missing(_)) {
                 continue;
             }
             let spare = XL - width(&paragraph.words, range.clone());
@@ -1987,7 +1993,7 @@ impl Draw {
                     .links
                     .iter()
                     .enumerate()
-                    .filter(|(_, link)| !matches!(link.target, LinkTarget::Missing))
+                    .filter(|(_, link)| !matches!(link.target, LinkTarget::Missing(_)))
                     .map(|(index, link)| (index, link.range.clone()))
                     .unzip();
                 let words = ranges
@@ -2614,7 +2620,7 @@ fn follow(
             LinkTarget::Note(note) => Some(format!("{}{note}", crate::markdown_view::NOTE_LINK)),
             LinkTarget::Url(url) => Some(url.clone()),
             LinkTarget::Lookup(words) => Some(words.clone()),
-            LinkTarget::Roll(_) | LinkTarget::Missing => None,
+            LinkTarget::Roll(_) | LinkTarget::Missing(_) => None,
         };
         if let Some(destination) = destination {
             on_link(&destination, window, cx);
@@ -2622,7 +2628,7 @@ fn follow(
         }
     }
     match target {
-        LinkTarget::Missing => return,
+        LinkTarget::Missing(_) => return,
         LinkTarget::Url(url) => {
             cx.open_url(url);
             return;
@@ -2677,7 +2683,7 @@ fn hint(
     from: Option<uuid::Uuid>,
 ) -> Option<String> {
     match target {
-        LinkTarget::Missing => Some("Not found in this campaign".to_owned()),
+        LinkTarget::Missing(_) => Some("Not found in this campaign".to_owned()),
         LinkTarget::Url(url) => Some(url.clone()),
         LinkTarget::Roll(link) => Some(crate::rolls::hint(link)),
         LinkTarget::Lookup(_) => None,
