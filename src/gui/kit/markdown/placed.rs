@@ -118,10 +118,16 @@ pub(super) struct Heights {
     /// (`Draw::figures` asks the image cache, as the image does): their height is this frame's
     /// only, and they stay in the flow until the size is known.
     loading: std::collections::HashSet<usize>,
-    /// The heights the last measure pass gave the rows whose figure loads (in row order), and
-    /// the tops of the rows with them in place of the kept ones: kept until a height changes
+    /// What the last measure pass gave the rows whose figure loads: kept until a height changes
     /// (`changed`), so a redraw while an image loads sums no rows.
-    provisional: Option<(Vec<(usize, Pixels)>, Rc<Vec<Pixels>>)>,
+    provisional: Option<Provisional>,
+}
+
+/// The heights a measure pass gave the rows whose figure loads (in row order), and the tops of
+/// the rows with them in place of the kept ones.
+struct Provisional {
+    heights: Vec<(usize, Pixels)>,
+    sums: Rc<Vec<Pixels>>,
 }
 
 /// The tops of `rows` (a row not known counts as no height), with the `provisional` heights (in
@@ -287,13 +293,18 @@ impl Heights {
         if this_frame.is_empty() {
             return Measured { sums: self.sums() };
         }
-        if let Some((kept, sums)) = &self.provisional
-            && *kept == this_frame
+        if let Some(kept) = &self.provisional
+            && kept.heights == this_frame
         {
-            return Measured { sums: sums.clone() };
+            return Measured {
+                sums: kept.sums.clone(),
+            };
         }
         let sums = tops(&self.rows, &this_frame);
-        self.provisional = Some((this_frame, sums.clone()));
+        self.provisional = Some(Provisional {
+            heights: this_frame,
+            sums: sums.clone(),
+        });
         Measured { sums }
     }
 
