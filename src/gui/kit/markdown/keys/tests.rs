@@ -1000,15 +1000,16 @@ fn the_reader_refuses_what_its_rule_does_not_declare() {
         );
     }
     // An edit no rule makes, declared as a style: words the Reader does not show (a link's
-    // title) are no style, and a destination never changes, though the words styled do.
+    // title) are no style, and a destination never changes, though the words styled do. The
+    // guard refuses both; the oracle, by its own reading of the looks, refuses the first.
     let ask = |words: &str, range: Range<usize>, text: &str, styled: Range<usize>| {
-        let mut after = words.to_owned();
-        after.replace_range(range.clone(), text);
+        let mut edited = words.to_owned();
+        edited.replace_range(range.clone(), text);
         let at = |words: &str, part: &str| words.find(part).expect("in the words");
         let declared = Declared::Style {
             before: styled.clone(),
-            after: at(&after, &words[styled.clone()])
-                ..at(&after, &words[styled.clone()]) + styled.len(),
+            after: at(&edited, &words[styled.clone()])
+                ..at(&edited, &words[styled.clone()]) + styled.len(),
             strong: true,
             on: true,
         };
@@ -1030,17 +1031,22 @@ fn the_reader_refuses_what_its_rule_does_not_declare() {
             },
             declared,
         };
-        INDEX.with(|index| accepts(words, &proposal, Some(index), None, &art, None))
+        (
+            INDEX.with(|index| accepts(words, &proposal, Some(index), None, &art, None)),
+            reader_oracle(words, &proposal, &edited),
+        )
     };
     let titled = "[the ford](ferry.md \"the old ford\")";
     let title = titled.find("old").expect("a title");
+    let (accepted, oracle) = ask(titled, title..title + 3, "**old**", title..title + 3);
+    assert!(!accepted, "a link's title is no word the Reader shows");
     assert!(
-        !ask(titled, title..title + 3, "**old**", title..title + 3),
-        "a link's title is no word the Reader shows"
+        oracle.is_err(),
+        "the oracle sees that no shown word changed its look"
     );
     let linked = "[the ford](ferry.md)";
     assert!(
-        !ask(linked, 1..15, "**the ford**](**ferry", 1..9),
+        !ask(linked, 1..15, "**the ford**](**ferry", 1..9).0,
         "a destination keeps its words"
     );
     // A mark key's second press puts back what the first took away, a hard break after the

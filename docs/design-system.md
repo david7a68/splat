@@ -1232,7 +1232,10 @@ a note's words (`note_editor::parse`, with `[[links]]` read as links), and the R
 it: the note model's segments, the headings and the Markdown keys read the same parse, so they cannot
 disagree with what is drawn. The Reader resolves each wiki link at its own link in that parse
 (`ContentIndex::wiki_link`), never by a rewrite of the words, so the index cannot change a block: a `|`
-inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). A link that
+inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). The read views
+(World, Lookup, a session's Read) get the words with links the index wrote when it loaded
+(`world::with_named_links`): it writes only the links that parse finds, and keeps a link whose `|` holds its
+line apart from a table's head, so every view draws the blocks and cells the note editor draws. A link that
 runs over a line break, and every link in a reader with no campaign, shows its source. In
 `[old](splat-note:Gone) and [[Lost]]` both links are marked missing (each wiki link is marked by its own
 target). Hidden SRD provenance does not count as broken links; SRD page targets count as
@@ -3037,11 +3040,17 @@ moves the blocks below it.
   and the selection (`markdown_keys`), and both editors call it. The rule proposes its edit and
   declares what it changes; the editor's guard (`kit::markdown::keys`) prepares the Reader's own
   blocks before and after the edit, with the campaign's index and art, and the key acts only where
-  **what the Reader draws changes by what the rule declares and by nothing else**: every block that
+  **what the Reader draws changes by what the rule declares, the declared change happens, and
+  nothing else changes**: every link and image keeps its destination as written; every block that
   does not hold the edit is drawn the same (the next items of the list may count one more or one
   less); the links of the blocks that hold it go to the same targets, and their figures, captions,
   tables, headings and rules are the same; their words, with their looks, are the same but for the
-  declared change. The parse decides what a line's marks are, never a text pattern. Enter with the
+  declared change. A figure written in the words (`[image](url)`) is a figure to the guard while its
+  art loads. The guard runs on a key press, never on a frame: the one parse of the words before and
+  after says that the top-level blocks outside the edit are the same, and the Reader prepares only
+  the blocks that hold the edit and one on each side (the whole note where the note has reference
+  definitions or a block outside changed), so a press stays within a frame on a note of 100 KB. The
+  parse decides what a line's marks are, never a text pattern. Enter with the
   caret after the marks of a list item or quote, on a line with words, splits the line at the caret
   (a selection on the line goes first), and the new line starts with the same blanks and marks: the
   same bullet, the next number, an empty task box; it declares one new item in the same list at the
@@ -3056,7 +3065,9 @@ moves the blocks below it.
   words with the one style on or off, and a bold name the campaign knows may become or stop being a
   link to Lookup; marks that would change a link's target, a figure's caption, a heading, or words
   the Reader shows another way (`&amp;`) do nothing. `*` and `**` are not confused: Ctrl+I on
-  `**word**` gives `***word***`. Blanks at the selection's ends and a line's marks stay outside the
+  `**word**` gives `***word***`. The style must happen on words the Reader shows: every selected word has
+  the mark after the key (or loses it, but where a mark of its own holds it), so marks in a link's
+  destination or title do nothing. Blanks at the selection's ends and a line's marks stay outside the
   marks, and the selection stays on its words. With no selection the key puts in a pair, the caret
   between; between an empty pair, it takes the pair away. The pair's own stars, and a rule or a
   paragraph of stars alone that it makes on a blank line, are its declared change; anything else it

@@ -188,6 +188,15 @@ pub(crate) fn accepts_by(
     let mut first = 0;
     while first < a.len().min(b.len()) {
         let (Some(x), Some(y)) = (span(old_sources, first), span(new_sources, first)) else {
+            // A block with no source bytes (a gap the parse adds) holds no edit: it matches
+            // when both sides draw it the same.
+            if span(old_sources, first).is_none()
+                && span(new_sources, first).is_none()
+                && a[first].drawn_eq(&b[first])
+            {
+                first += 1;
+                continue;
+            }
             break;
         };
         if x.end > cut.start || x != y || !same_but_gap(&a[first], &b[first]) {
@@ -203,6 +212,13 @@ pub(crate) fn accepts_by(
     while last < (a.len() - first).min(b.len() - first) {
         let (i, j) = (a.len() - 1 - last, b.len() - 1 - last);
         let (Some(x), Some(y)) = (span(old_sources, i), span(new_sources, j)) else {
+            if span(old_sources, i).is_none()
+                && span(new_sources, j).is_none()
+                && a[i].drawn_eq(&b[j])
+            {
+                last += 1;
+                continue;
+            }
             break;
         };
         let shifted = |at: usize| (at as isize + moved) as usize;
