@@ -851,7 +851,8 @@ impl RenderOnce for Markdown {
                     &prepared.spans,
                     |moves| {
                         if let Some(ctx) = &ctx {
-                            let table = |control: Control| reader.table(control.source().0);
+                            let table =
+                                |(at, act): (usize, controls::Act)| reader.table(at, act.number());
                             crate::roll_table::carry_in(
                                 ctx,
                                 moves
@@ -953,7 +954,7 @@ impl RenderOnce for Markdown {
             entry: self.entry.clone(),
             kept: kept.clone(),
             reader,
-            ids: kept.read(cx).controls.ids(),
+            known: kept.read(cx).controls.known(),
             column: self.jump.clone(),
             presses: presses.clone(),
             blocks: blocks.clone(),
@@ -1069,7 +1070,7 @@ impl RenderOnce for Markdown {
         });
         let measured = kept.clone();
         let placed = placed::PlacedRows {
-            id: draw.child_id("rows".to_owned()),
+            id: draw.part(Part::Rows),
             draw: draw.clone(),
             rows: rows.clone(),
             heights: kept.read(cx).heights.clone(),
@@ -1176,7 +1177,7 @@ impl RenderOnce for Markdown {
                 window.focus(&opener, cx);
                 window.refresh();
             });
-            let id = draw.child_id("viewer".to_owned());
+            let id = draw.part(Part::Viewer);
             document = document.child(viewer::viewer(id, &viewing, (close, dismiss), window, cx));
         }
         document
@@ -1542,9 +1543,9 @@ struct Draw {
     /// The reader's key in the state context, where a roll table keeps its state: this
     /// Markdown's id and its document.
     reader: crate::roll_table::Reader,
-    /// Each control's identity (`controls::Controls`): its element ids and its state are kept
-    /// under it.
-    ids: Rc<HashMap<Control, ControlId>>,
+    /// What the view keeps for each control (`controls::Controls`): its identity, under which
+    /// its element ids and its state are kept, its act and its name.
+    known: Rc<HashMap<Control, controls::Known>>,
     /// The scroll column the document is in (`Markdown::jump_in`).
     column: Option<ScrollHandle>,
     presses: Option<Rc<source::Presses>>,
@@ -1587,19 +1588,29 @@ impl Draw {
         StopRow(format!("{:?}", self.id), rows::row_of(&self.rows, at).0)
     }
 
-    fn child_id(&self, name: String) -> ElementId {
-        ElementId::NamedChild(Arc::new(self.id.clone()), name.into())
+    /// The element id of one part of this view (`part_id`).
+    fn part(&self, part: Part) -> ElementId {
+        part_id(&Arc::new(self.id.clone()), part)
     }
 
     fn source_of(&self, at: usize) -> Option<&source::BlockSource> {
         self.source.as_ref()?.get(at)?.as_ref()
     }
 
+    /// What the view keeps for a control (`controls::Controls`).
+    fn known_of(&self, control: Control) -> Option<&controls::Known> {
+        let known = self.known.get(&control);
+        debug_assert!(
+            known.is_some(),
+            "every control of the blocks has an identity"
+        );
+        known
+    }
+
     /// A control's identity in its document (`controls::Controls`).
     fn id_of(&self, control: Control) -> ControlId {
-        let id = self.ids.get(&control).copied();
-        debug_assert!(id.is_some(), "every control of the blocks has an identity");
-        id.unwrap_or(ControlId::UNKNOWN)
+        self.known_of(control)
+            .map_or(ControlId::UNKNOWN, |known| known.id)
     }
 
     /// The focus handle of a control, kept with its other state (`controls::Controls`). While
@@ -1617,7 +1628,7 @@ impl Draw {
     /// is now. Kept under the control's element while it is drawn: a control that was not
     /// drawn shows its ring anew, and comes into view as it takes the keyboard.
     fn shown(&self, id: ControlId, ring: bool, window: &mut Window, cx: &mut App) -> bool {
-        let shown = window.use_keyed_state(self.child_id(format!("shown-{id}")), cx, |_, _| false);
+        let shown = window.use_keyed_state(self.part(Part::Shown(id)), cx, |_, _| false);
         let was = *shown.read(cx);
         if was != ring {
             shown.update(cx, |shown, _| *shown = ring);
@@ -1819,9 +1830,13 @@ impl Draw {
         let id = self.id_of(task);
         let focus = self.focus_of(id, window, cx);
         self.report_stop_row(at);
-        let name = task_name(done, &paragraph.words.text);
+        // Made once with the preparation (`controls::Controls::carry`).
+        let name = self
+            .known_of(task)
+            .and_then(|known| known.name.clone())
+            .unwrap_or_default();
         let control = div()
-            .id(self.child_id(format!("task-{id}")))
+            .id(self.part(Part::Task(id)))
             .absolute()
             .right_0()
             .top((line - MIN_TARGET) / 2.0)
@@ -1919,8 +1934,7 @@ impl Draw {
         let words = &paragraph.words;
         let text = SharedString::from(words.text.clone());
         let styled = StyledText::new(text.clone()).with_runs(runs(words));
-        let mut words_part =
-            words::Words::new(self.child_id(format!("words-{at}")), text.clone(), styled);
+        let mut words_part = words::Words::new(self.part(Part::Words(at)), text.clone(), styled);
         if !hidden && let Some((presses, block)) = self.recorder(at).zip(self.source_of(at)) {
             words_part = words_part.source(presses, block.range.clone(), words.source.clone());
         }
@@ -2069,7 +2083,7 @@ impl Draw {
         #[cfg(test)]
         let stop_row = self.stop_row(at);
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
-        let id = Arc::new(self.id.clone());
+        let view = Arc::new(self.id.clone());
         let words = words.clone();
         Rc::new(move |lines: &[Bounds<Pixels>]| {
             lines
@@ -2083,10 +2097,7 @@ impl Draw {
                     // by side never share a press. The ring is drawn apart from it, `XS / 2` outside
                     // the words, and takes no press.
                     let element = div()
-                        .id(ElementId::NamedChild(
-                            id.clone(),
-                            format!("link-{id}-{line}").into(),
-                        ))
+                        .id(part_id(&view, Part::Link(id, line)))
                         .absolute()
                         .left(bounds.left())
                         .top(bounds.top() - (height - bounds.size.height) / 2.0)
@@ -2202,7 +2213,7 @@ impl Draw {
                 };
                 super::target(
                     div()
-                        .id(self.child_id(format!("figure-{id}")))
+                        .id(self.part(Part::Figure(id)))
                         .max_w_full()
                         .rounded(RADIUS_CONTROL)
                         .relative()
@@ -2289,7 +2300,7 @@ impl Draw {
             });
         let recorder = self.recorder(at);
         let mut block = div().flex().flex_col().w_full().child(table::draw(
-            self.child_id(format!("table-{at}")),
+            self.part(Part::Table(at)),
             table,
             laid,
             matched,
@@ -2310,7 +2321,8 @@ impl Draw {
     /// The key a roll table's state has in the state context: this reader's and the table's
     /// control's (moved with it by `controls::Controls::carry`).
     fn roll_reader(&self, control: Control) -> crate::roll_table::TableKey {
-        self.reader.table(control.source().0)
+        let act = self.known_of(control).map_or(0, |known| known.act.number());
+        self.reader.table(control.source().0, act)
     }
 
     /// **Roll** and a box for a typed result under a marked table, its result line, and its
@@ -2414,7 +2426,7 @@ impl Draw {
                         })
                         .child(
                             super::Button::secondary(
-                                self.child_id(format!("roll-{id}")),
+                                self.part(Part::Roll(id)),
                                 format!("Roll {}", marker.dice),
                             )
                             .track(&roll_focus)
@@ -2429,7 +2441,7 @@ impl Draw {
                         .map(|button| source::control(button, self.presses.as_ref()))
                     })
                     .child(
-                        super::TextField::new(self.child_id(format!("typed-{id}")), typed)
+                        super::TextField::new(self.part(Part::Typed(id)), typed)
                             .on_focused(typed_focused)
                             .placeholder("Typed roll")
                             .name(format!(
@@ -2466,25 +2478,78 @@ impl Draw {
 /// A task box's name, for a screen reader and the harness: its state and the words of its own
 /// line, cut to a short name, so two boxes of one note have two names.
 pub(crate) fn task_name(done: bool, words: &str) -> String {
-    /// How long the line's words in the name may be.
+    /// How many characters of the line's words the name may hold.
     const LONGEST: usize = 48;
     let state = if done { "Done task" } else { "Open task" };
     let mut name = String::new();
+    let mut length = 0;
     for word in words.split_whitespace() {
-        if !name.is_empty() && name.len() + 1 + word.len() > LONGEST {
+        let more = word.chars().count() + usize::from(length > 0);
+        if length + more > LONGEST {
+            if length == 0 {
+                // A first word longer than the cut (a pasted address): its start.
+                name.extend(word.chars().take(LONGEST));
+            }
             name.push('…');
             break;
         }
-        if !name.is_empty() {
+        if length > 0 {
             name.push(' ');
         }
         name.push_str(word);
+        length += more;
     }
     if name.is_empty() {
         state.to_owned()
     } else {
         format!("{state}: {name}")
     }
+}
+
+/// Each element of a Markdown view that has an id, by what it is: a control's elements by its
+/// identity (a link's boxes also by their wrapped line), a block's by its block.
+#[derive(Clone, Copy, Debug)]
+enum Part {
+    Rows,
+    Viewer,
+    Words(usize),
+    Table(usize),
+    Task(ControlId),
+    /// A link's target over one wrapped line of its words.
+    Link(ControlId, usize),
+    Figure(ControlId),
+    Roll(ControlId),
+    Typed(ControlId),
+    /// A control's "ring shown" state.
+    Shown(ControlId),
+}
+
+/// The element id of `part` in the view `view`: the one maker of a Markdown view's element ids,
+/// so no two elements of one view share an id.
+fn part_id(view: &Arc<ElementId>, part: Part) -> ElementId {
+    let name = match part {
+        Part::Rows => "rows".to_owned(),
+        Part::Viewer => "viewer".to_owned(),
+        Part::Words(block) => format!("words-{block}"),
+        Part::Table(block) => format!("table-{block}"),
+        Part::Task(id) => format!("task-{id}"),
+        Part::Link(id, line) => format!("link-{id}-{line}"),
+        Part::Figure(id) => format!("figure-{id}"),
+        Part::Roll(id) => format!("roll-{id}"),
+        Part::Typed(id) => format!("typed-{id}"),
+        Part::Shown(id) => format!("shown-{id}"),
+    };
+    let id = ElementId::NamedChild(view.clone(), name.into());
+    #[cfg(test)]
+    PART_IDS.with(|ids| ids.borrow_mut().push(id.clone()));
+    id
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: every element id the Markdown views made (`part_id`), in order.
+    pub(crate) static PART_IDS: std::cell::RefCell<Vec<ElementId>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The harness's name before a link's words while it shows the focus ring.

@@ -1528,7 +1528,12 @@ fn tab_reaches_links_far_from_the_view() {
 /// in one frame (the link keeps the keyboard and its ring, and Tab in that frame goes on from
 /// it); a new index that turns a bold name before the focused link into a link; a sync that adds
 /// words before the focused link; a sync that rewrites it; new art above a roll table with a
-/// typed roll; words added above a rolled table; a sync that rewrites the table.
+/// typed roll; words added above a rolled table; a sync that rewrites the table. And a control is
+/// the same one only at a certain place with the same act (the review of #1018): a task inserted
+/// above the focused one, the first of two tasks deleted, a third equal link beside the focused
+/// one, a changed reference definition, and new art that turns the focused link into a figure
+/// leave no control with the keyboard, so Space ticks no other box and Enter opens no other
+/// target. The view's element ids are all distinct (two links on one line, one link over two).
 #[test]
 fn control_state_follows_its_control_through_a_change() {
     use std::cell::RefCell;
@@ -1536,22 +1541,33 @@ fn control_state_follows_its_control_through_a_change() {
     with_index(&mut shell);
     let art_root = tempfile::tempdir().unwrap();
     std::fs::create_dir(art_root.path().join("Figures")).unwrap();
-    image::DynamicImage::new_rgb8(40, 20)
-        .save(art_root.path().join("Figures/map.png"))
+    for figure in ["map", "plan"] {
+        image::DynamicImage::new_rgb8(40, 20)
+            .save(art_root.path().join(format!("Figures/{figure}.png")))
+            .unwrap();
+    }
+    let art_of = |links: &str| {
+        std::fs::write(
+            art_root.path().join(splat::content::art::ART_FILE),
+            format!("```json\n{{\"splat_art\":1,\"links\":{{{links}}}}}\n```\n"),
+        )
         .unwrap();
-    std::fs::write(
-        art_root.path().join(splat::content::art::ART_FILE),
-        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
-    )
-    .unwrap();
-    let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([art_root.path()]));
+        std::sync::Arc::new(splat::content::art::ArtIndex::load([art_root.path()]))
+    };
+    let map = r#""https://a/map.png":"Figures/map.png""#;
+    let art = art_of(map);
+    let more_art = art_of(&format!(r#"{map},"https://a/plan.png":"Figures/plan.png""#));
     // No art yet: the paragraph at the top is a link, not a figure.
     shell.update(|root, _, _| crate::art::use_index(&root.ctx, std::sync::Arc::default()));
     let source = Rc::new(RefCell::new(
         "*The keep* ([image](https://a/map.png))\n\n- [ ] Shut the gate\n\n\
          **Old Mirelock** waits by [Ford](https://example.com/ford) and [Mill](https://example.com/mill).\n\n\
+         [The long road north runs past the old mill and the ferry landing, then on through the \
+         reeds to the far grey hills where the beacon stands](https://example.com/road)\n\n\
          <!-- splat:rolls key=ferry_toll dice=1d20 -->\n\n| d20 | Toll |\n| --- | --- |\n\
-         | 1-10 | One copper. |\n| 11-20 | One silver. |\n"
+         | 1-10 | One copper. |\n| 11-20 | One silver. |\n\n\
+         See [the ferry][f] and *the plan* ([plan](https://a/plan.png)).\n\n\
+         [f]: https://example.com/ferry\n"
             .to_owned(),
     ));
     let opened = Rc::new(RefCell::new(Vec::new()));
@@ -1584,14 +1600,48 @@ fn control_state_follows_its_control_through_a_change() {
             .find_map(|name| name.strip_prefix(kit::markdown::FOCUSED).map(str::to_owned))
     };
     let tab_to = |shell: &mut Shell, name: &str| {
-        for _ in 0..20 {
+        for _ in 0..40 {
             if ring().as_deref() == Some(name) {
                 return;
             }
             shell.press("tab");
         }
-        panic!("Tab reaches {name}");
+        panic!("Tab reaches {name}: {:?}", crate::gui::kit::probe::names());
     };
+    // One quiet frame makes each element id of the view once: two links on one line and the
+    // two lines of a wrapped link have their own ids.
+    kit::markdown::PART_IDS.with(|ids| ids.borrow_mut().clear());
+    shell.update(|_, _, cx| cx.notify());
+    let ids: Vec<String> = kit::markdown::PART_IDS.with(|ids| {
+        ids.take()
+            .into_iter()
+            .map(|id| match id {
+                gpui::ElementId::NamedChild(_, name) => name.to_string(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    });
+    let links = |line: usize| {
+        ids.iter()
+            .filter(|id| id.starts_with("link-") && id.ends_with(&format!("-{line}")))
+            .count()
+    };
+    assert!(
+        links(0) >= 4 && links(1) >= 1,
+        "the frame built every link's target, and a wrapped link's second line: {ids:?}"
+    );
+    // One notice can draw several frames: each starts with the view's rows.
+    let frames = ids
+        .split(|id| id == "rows")
+        .filter(|frame| !frame.is_empty());
+    for frame in frames {
+        let distinct: std::collections::HashSet<_> = frame.iter().collect();
+        assert_eq!(
+            distinct.len(),
+            frame.len(),
+            "no two elements of the view share an id in one frame: {frame:?}"
+        );
+    }
     // The box's own write keeps its keyboard: Space works twice.
     tab_to(&mut shell, "image");
     shell.press("tab");
@@ -1604,6 +1654,39 @@ fn control_state_follows_its_control_through_a_change() {
     assert!(
         source.borrow().contains("- [ ] Shut"),
         "the box kept the keyboard through its own write: Space took the tick back"
+    );
+    // A sync inserts a task above the focused box: which box is which is not certain from the
+    // bytes, so no box keeps the keyboard, and Space ticks neither.
+    let both = "- [ ] Pay the toll\n- [ ] Shut the gate\n";
+    rewrite(&mut shell, &|words| {
+        *words = words.replace("- [ ] Shut the gate\n", both);
+    });
+    shell.press("space");
+    assert!(
+        source.borrow().contains(both),
+        "Space after a task inserted above ticks no box: {}",
+        source.borrow()
+    );
+    // The second box takes the keyboard; a sync deletes the first: Space ticks neither.
+    tab_to(&mut shell, "image");
+    shell.press("tab");
+    shell.press("tab");
+    shell.press("space");
+    assert!(
+        source
+            .borrow()
+            .contains("- [ ] Pay the toll\n- [x] Shut the gate\n"),
+        "Space ticked the second box"
+    );
+    shell.press("space");
+    rewrite(&mut shell, &|words| {
+        *words = words.replace("- [ ] Pay the toll\n", "");
+    });
+    shell.press("space");
+    assert!(
+        source.borrow().contains("\n- [ ] Shut the gate\n") && !source.borrow().contains("Pay"),
+        "Space after the first task was deleted ticks no box: {}",
+        source.borrow()
     );
     // A new index in one frame: the link keeps the keyboard and its ring in that frame, and a
     // Tab pressed in that frame goes on from it.
@@ -1715,6 +1798,52 @@ fn control_state_follows_its_control_through_a_change() {
         *words = words.replace("One copper.", "Two coppers.");
     });
     assert_eq!(result(), None, "a rewritten table shows no old result");
+    // A sync puts a third equal link beside the focused one: the change could lie on either side
+    // of it, so it is not certainly the same link, and Enter opens nothing.
+    tab_to(&mut shell, "Ford");
+    rewrite(&mut shell, &|words| {
+        *words = words.replace(
+            "[Ford](https://example.com/ford)",
+            "[Ford](https://example.com/ford) [Ford](https://example.com/ford)",
+        );
+    });
+    assert_eq!(
+        ring(),
+        None,
+        "an equal link beside it leaves no link with the keyboard"
+    );
+    let before = opened.borrow().len();
+    shell.press("enter");
+    assert_eq!(opened.borrow().len(), before, "Enter opens no link");
+    // A sync changes the focused link's reference definition: its words are the same, its
+    // target is not, so Enter does not open the new destination.
+    tab_to(&mut shell, "the ferry");
+    rewrite(&mut shell, &|words| {
+        *words = words.replace("https://example.com/ferry", "https://example.com/barge");
+    });
+    assert_eq!(
+        ring(),
+        None,
+        "a link with a new target does not keep the keyboard"
+    );
+    shell.press("enter");
+    assert!(
+        !opened.borrow().iter().any(|url| url.ends_with("barge")),
+        "Enter does not open the new destination: {:?}",
+        opened.borrow()
+    );
+    // New art turns the focused link into a figure: another control, so Enter opens nothing.
+    tab_to(&mut shell, "plan");
+    shell.update(|root, _, cx| {
+        crate::art::use_index(&root.ctx, more_art);
+        cx.notify();
+    });
+    shell.settle();
+    assert!(shell.bounds("plan").is_none(), "the new art drew a figure");
+    assert_eq!(ring(), None, "a link that became a figure leaves no ring");
+    let before = opened.borrow().len();
+    shell.press("enter");
+    assert_eq!(opened.borrow().len(), before, "Enter opens nothing");
 }
 
 /// Issue 982: a long document builds only the rows near its view, yet a control keeps the

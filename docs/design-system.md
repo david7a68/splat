@@ -1049,10 +1049,15 @@ under the pointer, which keeps nothing from the press under an element id: it ac
 words are the held ones, even when a new index or new art adds or takes away other controls; else nothing acts.
 What a control keeps (its element ids, its keyboard focus, a roll table's typed roll, result and pending roll)
 follows the control, never a count: one function (`controls::Controls::carry`) carries it through each new
-preparation. A new index or new art keeps the words, so every control keeps its state. New words keep the
-state of a control whose own words the change did not touch (a task box's own words are its `[`, so its own
-tick keeps its keyboard), moved with the words around it; a control whose words the change touched starts
-again with nothing, and its result and pending roll go.
+preparation. A control is the same one only when both hold: its place is certain (the change did not touch
+its own words, no equal text around the change could put the change on its other side, and no other old
+control comes to the same place), and it acts on the same thing (a link's resolved target, a figure's file, a
+task box's line without its mark, a roll table's marker and rows). A task box's own words are its `[`, so its
+own tick keeps its keyboard. Any other control starts again with nothing: no control keeps the keyboard, and
+its result and pending roll go. A new index or new art keeps the words, so a control keeps its state while
+it acts on the same thing. A roll table's kept state is keyed by its place and its act, so a table that a
+sync replaced while its note was closed finds none of the old one's state. Every element id of the view
+comes from one maker (`part_id`), from the control's identity and, for a link, its wrapped line.
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note

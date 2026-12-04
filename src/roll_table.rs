@@ -34,10 +34,13 @@ impl Reader {
         Self(reader.with(document))
     }
 
-    /// The table whose Roll control starts at source byte `at` of the reader's words. A change
-    /// of the words moves it with its control (`carry_in`).
-    pub fn table(self, at: usize) -> TableKey {
-        TableKey(self.0.with(at))
+    /// The table whose Roll control starts at source byte `at` of the reader's words and that
+    /// is made of `made_of` (its marker and rows, as the reader fingerprints them). A change of
+    /// the words moves it with its control (`carry_in`). A table made of other words at the
+    /// same byte (a sync replaced it while its note was closed) is another table: it finds none
+    /// of the old one's typed roll, result or pending roll.
+    pub fn table(self, at: usize, made_of: u64) -> TableKey {
+        TableKey(self.0.with((at, made_of)))
     }
 }
 
@@ -244,7 +247,11 @@ mod tests {
             row("1", "A copper"),
             row("2", "A silver"),
         ];
-        let (at, moved, other) = (reader.table(10), reader.table(25), reader.table(40));
+        let (at, moved, other) = (
+            reader.table(10, 1),
+            reader.table(25, 1),
+            reader.table(40, 1),
+        );
         // A roll asked for, then the words move the table: the result lands at its new place.
         ask_in(&ctx, at, &marker, &table, Some(2)).unwrap();
         carry_in(&ctx, [(at, Some(moved))]);
@@ -263,8 +270,20 @@ mod tests {
         // A typed roll moves with its table.
         set_typed_in(&ctx, moved, "12".to_owned());
         carry_in(&ctx, [(moved, Some(at))]);
-        assert_eq!(typed_in(&ctx, at), "12", "the typed roll moved with its table");
+        assert_eq!(
+            typed_in(&ctx, at),
+            "12",
+            "the typed roll moved with its table"
+        );
         assert_eq!(typed_in(&ctx, moved), "");
+        // Another table at the same byte (a sync replaced it while its note was closed): none
+        // of the old table's typed roll or result.
+        let replaced = reader.table(10, 2);
+        assert_eq!(
+            (typed_in(&ctx, replaced), result_in(&ctx, replaced, "toll")),
+            (String::new(), None),
+            "a replaced table finds none of the old one's state"
+        );
         // A rewritten table: its result and its pending roll go.
         ask_in(&ctx, other, &marker, &table, Some(1)).unwrap();
         carry_in(&ctx, [(other, None)]);
@@ -354,8 +373,8 @@ mod tests {
             vec!["2".to_owned(), "A net".to_owned()],
         ];
         let reader = Key::new("reader");
-        let first = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(1))).table(0);
-        let second = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(2))).table(0);
+        let first = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(1))).table(0, 1);
+        let second = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(2))).table(0, 1);
         ask_in(&ctx, first, &marker, &table, Some(2)).unwrap();
         take_roll(&ctx).expect("the roll");
         settle_roll(&ctx, "1d2 2 A net".to_owned());
