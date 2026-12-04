@@ -4239,6 +4239,11 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         assert_ne!(swapped, twice, "the edit swaps them");
         tournament_changed(&mut shell, swapped.as_bytes());
+        assert!(
+            shell.bounds("id:screen-quick-table-none-0").is_some(),
+            "after the swap the reference names one action: {}",
+            words_in(&mut shell, "none")
+        );
         shell.click("id:screen-quick-table-none-0");
         assert_eq!(race_clock(&mut shell), clock + 20, "the second: +20");
         assert!(
