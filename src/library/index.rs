@@ -1316,18 +1316,14 @@ mod tests {
                 "a count reads no note"
             );
             // A change of one note reads and splits into words only that note (its old and
-            // new words), and the list finds it under its new name.
+            // new words), and the next search finds it under its new name, reading only it: the
+            // index followed the change, and nothing is built again.
             let at = loaded.notes.len() - 1;
             NOTES_READ.with(|read| read.set(0));
             crate::matching::DOCUMENTS_TOKENISED.with(|count| count.set(0));
             loaded.edit(at, |note| {
                 note.entry.as_mut().expect("a creature").name = "Zephyr Runner".into();
             });
-            asked.push((
-                NOTES_READ.with(|read| read.replace(0)),
-                crate::matching::DOCUMENTS_TOKENISED.with(|count| count.replace(0)),
-                0,
-            ));
             let found = loaded.index().find(
                 &loaded,
                 (Scope::All, Section::All, None),
@@ -1335,11 +1331,16 @@ mod tests {
                 &Filter::default(),
             );
             assert_eq!(found.notes(), [at]);
-            assert_eq!(
-                asked.last().map(|&(read, tokenised, _)| (read, tokenised)),
-                Some((1, 2)),
-                "one change reads one note, and splits its old and new words"
+            let work = (
+                NOTES_READ.with(|read| read.replace(0)),
+                crate::matching::DOCUMENTS_TOKENISED.with(|count| count.replace(0)),
             );
+            assert_eq!(
+                work,
+                (2, 2),
+                "one change reads one note and splits its old and new words; the search reads it"
+            );
+            asked.push((work.0, work.1, found.len()));
             reads.push(asked);
         }
         assert_eq!(
