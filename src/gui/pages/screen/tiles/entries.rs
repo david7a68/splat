@@ -1121,6 +1121,7 @@ fn reader(
                 at_top: true,
             },
         )
+        .in_tile()
         .into_any_element()
     } else {
         EntryView::of_item(
@@ -1135,6 +1136,7 @@ fn reader(
         .on_note(move |note, window, cx| follow(note, window, cx))
         .on_named(move |words, window, cx| bold(words, window, cx))
         .jump_in(scroll)
+        .wide_tables()
         .into_any_element()
     };
     div()

@@ -18,6 +18,11 @@ pub const LABEL_WIDTH: Pixels = px(112.0);
 /// About 70 characters of a fact's value, in stat type.
 pub const DETAIL_MEASURE: Pixels = px(330.0);
 
+/// The least width a detail row's value keeps beside its label, about 30 characters in stat
+/// type: in a narrower column (an entry in a narrow DM screen tile) the label stands above its
+/// value, as Armor Class, Hit Points and Initiative do.
+pub const VALUE_LEAST: Pixels = px(160.0);
+
 /// An item of a column: `content`, then the gap after an item (`LINE_GAP`).
 pub fn item(content: impl IntoElement) -> Div {
     div().flex().flex_col().pb(LINE_GAP).child(content)
@@ -87,8 +92,10 @@ fn width(text: &str, role: Type, window: &Window) -> Pixels {
 }
 
 /// One detail row: a `StatLabel` label in its own column, then `value` wrapped at the detail
-/// measure. A label too long for its column takes its own line; a label is never cut. `line` is
-/// the value's line height, which the label shares so the two stand on one baseline.
+/// measure. A label too long for its column takes its own line; a label is never cut. In a
+/// column with less than `VALUE_LEAST` for the value beside the label, the value goes under its
+/// label (the row wraps: the layout decides, so no caller passes a width). `line` is the value's
+/// line height, which the label shares so the two stand on one baseline.
 pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &Window) -> Div {
     let c = colors();
     let label = human_label(label);
@@ -115,10 +122,19 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
     div()
         .flex()
         .flex_row()
-        .gap(S)
+        .flex_wrap()
+        .gap_x(S)
         .pb(px(2.0))
         .child(div().w(LABEL_WIDTH).flex_none().child(words()))
-        .child(div().flex_1().min_w_0().max_w(DETAIL_MEASURE).child(value))
+        .child(
+            div()
+                .flex_grow(1.0)
+                .flex_shrink(1.0)
+                .flex_basis(VALUE_LEAST)
+                .min_w_0()
+                .max_w(DETAIL_MEASURE)
+                .child(value),
+        )
 }
 
 /// One row of a reference table: a label column, then a wrapped `Stat` value.

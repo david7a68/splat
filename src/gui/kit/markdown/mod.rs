@@ -126,6 +126,8 @@ pub struct Markdown {
     sections: Option<parse::Sections>,
     measure: Option<Pixels>,
     wide_tables: bool,
+    /// A heading draws its rule (`unruled_headings` leaves it out).
+    heading_rules: bool,
     document: Option<uuid::Uuid>,
     /// The note whose roll tables these are, when links do not resolve from it (`rolls_of`).
     rolls: Option<uuid::Uuid>,
@@ -302,7 +304,7 @@ fn block_rows(block: &Block) -> BlockRows {
         Block::Gap(_) | Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) => BlockRows::None,
         Block::Section { .. } => BlockRows::OneRow,
         Block::Blank | Block::Hidden { .. } => BlockRows::SourceLines(source::Look::Blank),
-        Block::Rule => BlockRows::SourceLines(source::Look::Whole),
+        Block::Rule { .. } => BlockRows::SourceLines(source::Look::Whole),
         // A managed block is drawn as one line, however many lines its source has.
         Block::Figures(..) | Block::Managed(_) => BlockRows::OneRow,
         Block::Paragraph(_) => BlockRows::Words,
@@ -333,6 +335,7 @@ impl Markdown {
             sections: None,
             measure: Some(READER_MEASURE),
             wide_tables: false,
+            heading_rules: true,
             document: None,
             rolls: None,
             on_link: None,
@@ -396,6 +399,14 @@ impl Markdown {
     /// narrow for it.
     pub fn wide_tables(mut self) -> Self {
         self.wide_tables = true;
+        self
+    }
+
+    /// Draw no rule under a heading, in a host whose own title rule is the only rule across it
+    /// (a DM screen tile): a heading's rule there reads as the head of a second box. A thematic
+    /// break keeps its rule, and the heading keeps its room.
+    pub fn unruled_headings(mut self) -> Self {
+        self.heading_rules = false;
         self
     }
 
@@ -1009,6 +1020,7 @@ impl RenderOnce for Markdown {
                 _ => LINE_GAP,
             },
             prose_measure: if self.wide_tables { self.measure } else { None },
+            heading_rules: self.heading_rules,
             table_width,
             document: self.document,
             on_link: self.on_link.clone(),
@@ -1633,6 +1645,9 @@ struct Draw {
     spacing: Pixels,
     /// The measure prose keeps while tables take the whole width (`Markdown::wide_tables`).
     prose_measure: Option<Pixels>,
+    /// A heading draws its rule (`Markdown::unruled_headings`). A left-out rule keeps its room,
+    /// so the rows' heights do not depend on it.
+    heading_rules: bool,
     /// The width tables share, once the document has one.
     table_width: Option<Pixels>,
     document: Option<uuid::Uuid>,
@@ -1791,7 +1806,7 @@ impl Draw {
                             .into_any_element(),
                     ),
                 ),
-                Block::Rule if self.written && !hidden => Some(
+                Block::Rule { .. } if self.written && !hidden => Some(
                     self.source_block(
                         at,
                         block,
@@ -1805,12 +1820,22 @@ impl Draw {
                             .into_any_element(),
                     ),
                 ),
-                Block::Rule if !hidden => Some(
+                Block::Rule { heading } if !hidden => Some(
                     div()
                         .w_full()
                         .when_some(self.prose_measure, |rule, measure| rule.max_w(measure))
                         .pb(self.spacing)
-                        .child(self.source_block(at, block, super::rule().into_any_element()))
+                        .child(self.source_block(
+                            at,
+                            block,
+                            // A heading's rule that the host leaves out keeps its room, so the
+                            // blocks keep their places.
+                            if *heading && !self.heading_rules {
+                                div().h(HAIRLINE_WIDTH).into_any_element()
+                            } else {
+                                super::rule().into_any_element()
+                            },
+                        ))
                         .into_any_element(),
                 ),
                 // A typed jump to a heading lands by the rows' heights (`placed::Jump`).
@@ -1835,7 +1860,7 @@ impl Draw {
                             let lines = source.map_or(1, |block| block.line_count);
                             block.min_h(paragraph.words.line * lines as f32)
                         })
-                        .when(paragraph.section_rule, |block| {
+                        .when(paragraph.section_rule && self.heading_rules, |block| {
                             block.relative().child(section_rule())
                         });
                     Some(if hidden {
@@ -2425,12 +2450,15 @@ impl Draw {
                 })
             });
         let recorder = self.recorder(at);
-        let mut block = div().flex().flex_col().w_full().child(table::draw(
-            self.part(Part::Table(at)),
-            table,
-            laid,
-            matched,
-            recorder.as_ref().zip(self.source_of(at)),
+        let mut block = div().flex().flex_col().w_full().child(super::target(
+            div().child(table::draw(
+                self.part(Part::Table(at)),
+                table,
+                laid,
+                matched,
+                recorder.as_ref().zip(self.source_of(at)),
+            )),
+            TABLE,
         ));
         // A marked table has its Roll unless the preparation refused its control
         // (`parse::Controls::at`).
@@ -2557,7 +2585,6 @@ impl Draw {
                             )
                             .track(&roll_focus)
                             .icon(icons::DICE)
-                            .density(crate::gui::theme::Density::Read)
                             .on_click(move |event, window, _| {
                                 if not_by_mouse(event) {
                                     ask(None, window);
@@ -2569,9 +2596,11 @@ impl Draw {
                     .child(
                         super::TextField::new(self.part(Part::Typed(id)), typed)
                             .on_focused(typed_focused)
-                            .placeholder("Typed roll")
+                            // The DM's own dice: the words say whose roll it is, and the field
+                            // shows the row it lands on.
+                            .placeholder(YOUR_ROLL)
                             .name(format!(
-                                "Typed roll for {}",
+                                "{YOUR_ROLL} for {}",
                                 crate::design::reader::human_label(&marker.key)
                             ))
                             .width(crate::gui::theme::XXL * 3.0)
@@ -2579,9 +2608,11 @@ impl Draw {
                             .on_enter(on_enter),
                     ),
             )
-            // One line under the Roll row is kept for the result, so a roll moves nothing.
+            // One line under the Roll row, the paragraph gap `S` under it, is kept for the
+            // result, so a roll moves nothing.
             .child(
                 div()
+                    .mt(S)
                     .h(Type::Body.line())
                     .w_full()
                     .overflow_hidden()
@@ -2681,8 +2712,15 @@ thread_local! {
 /// The harness's name before a link's words while it shows the focus ring.
 pub(crate) const FOCUSED: &str = "Focus: ";
 
+/// The words of a roll table's field for a roll the DM made with their own dice, and the start
+/// of its accessible name (`Your roll for <table>`).
+pub(crate) const YOUR_ROLL: &str = "Your roll";
+
 /// The harness's name for a roll table's result line.
 pub(crate) const ROLL_RESULT: &str = "Roll result";
+
+/// A table's name in tests: the rows and their rules, without the controls under them.
+pub(crate) const TABLE: &str = "Markdown table";
 
 /// A warning under a table, in its parser's words.
 fn warning(words: &str) -> AnyElement {

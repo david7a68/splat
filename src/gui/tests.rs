@@ -774,17 +774,27 @@ fn a_focused_field_shows_its_caret() {
     let caret = gpui::Rgba::from(super::theme::colors().focus);
     let caret = [caret.r, caret.g, caret.b].map(|channel| (channel * 255.0).round() as i32);
     // Inside the field's border, away from its focus ring: the caret's pixels.
-    let inside = (f32::from(field.left()) as u32 + 4..f32::from(field.left()) as u32 + 40)
-        .flat_map(|x| {
-            (f32::from(field.top()) as u32 + 5..f32::from(field.bottom()) as u32 - 5)
-                .map(move |y| (x, y))
-        })
-        .filter(|(x, y)| {
-            let pixel = picture.get_pixel(*x, *y);
-            (0..3).all(|at| (i32::from(pixel[at]) - caret[at]).abs() <= 24)
-        })
-        .count();
+    let rows = f32::from(field.top()) as u32 + 5..f32::from(field.bottom()) as u32 - 5;
+    let caret_in = |x: u32| {
+        rows.clone()
+            .filter(|y| {
+                let pixel = picture.get_pixel(x, *y);
+                (0..3).all(|at| (i32::from(pixel[at]) - caret[at]).abs() <= 24)
+            })
+            .count()
+    };
+    let columns = (f32::from(field.left()) as u32 + 4..f32::from(field.left()) as u32 + 40)
+        .map(caret_in)
+        .collect::<Vec<_>>();
+    let inside: usize = columns.iter().sum();
     assert!(inside >= 6, "the caret is drawn: {inside} caret pixels");
+    // The kit's caret is `CARET_WIDTH` wide (2 px at this scale), not gpui-base's 1 px stroke.
+    let wide = columns.iter().filter(|count| **count >= 6).count();
+    assert_eq!(
+        wide,
+        f32::from(super::kit::field::CARET_WIDTH) as usize,
+        "the caret's width in columns: {columns:?}"
+    );
 }
 
 /// Ctrl+S has one owner (`SplatRoot::save`): with drafts open on two pages, it saves only the

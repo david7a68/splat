@@ -2513,6 +2513,36 @@ fn entry_tile_shows_its_pins_as_tabs() {
         ] {
             write_screen(shell, &entries_screen(pins, cols, rows));
             shell.wait_for_index();
+            if name == "05-tall" {
+                // A detail row's value keeps `VALUE_LEAST` beside its label; in the narrow
+                // tile the label stands above it.
+                let entries = tile(shell, "Entries");
+                let texts = shell.texts();
+                let at = |words: &str| {
+                    texts
+                        .iter()
+                        .find(|(shown, bounds)| {
+                            shown == words && entries.contains(&bounds.center())
+                        })
+                        .map(|(_, bounds)| *bounds)
+                        .unwrap_or_else(|| panic!("{words} in the Entries tile"))
+                };
+                let (label, value) = (at("Gear"), at("Chain Shirt, Scimitar, Shield, Shortbow"));
+                let under = (value.left() - label.left()).abs() < px(0.5)
+                    && value.top() >= label.bottom() - px(0.5);
+                let beside = (value.top() - label.top()).abs() < px(0.5)
+                    && value.size.width
+                        >= crate::gui::pages::reader::entry::parts::VALUE_LEAST - px(0.5);
+                assert!(
+                    under || beside,
+                    "Gear {label:?} has its value {value:?} beside it or under it"
+                );
+                assert_eq!(
+                    under,
+                    suffix.starts_with("960x"),
+                    "the value goes under its label in the narrow tile only: {value:?}"
+                );
+            }
             shell.capture(&format!("screen-entries__{name}__{suffix}"));
             if name == "04-least" {
                 least_missing_and_closed(shell, suffix);
@@ -2717,14 +2747,14 @@ fn entry_tile_links_open_in_lookup() {
             .find(|name| name.starts_with(&format!("{}: ", crate::gui::kit::markdown::ROLL_RESULT)))
     };
     shell.click("tab Trip A");
-    shell.click("Typed roll for Trip");
+    shell.click("Your roll for Trip");
     shell.type_text("17");
     shell.click("tab Trip B");
-    shell.click("Typed roll for Trip");
+    shell.click("Your roll for Trip");
     shell.press("enter");
     assert_eq!(result(), None, "Trip B's field has none of Trip A's roll");
     shell.click("tab Trip A");
-    shell.click("Typed roll for Trip");
+    shell.click("Your roll for Trip");
     shell.press("enter");
     let rolled = result().expect("Trip A keeps its own typed roll");
     assert!(rolled.contains("17"), "{rolled}");
@@ -3528,7 +3558,37 @@ fn a_section_tile_is_a_window_with_two_edges() {
         fs::read_to_string(&path).unwrap().contains("## Later"),
         "Ctrl+S saves the note"
     );
-    shell.capture("screen-section-edges__02-typed-heading__1920x1080");
+    let path = shell.capture("screen-section-edges__02-typed-heading__1920x1080");
+    // In a tile a heading draws no rule: the tile's title rule is the only rule across it, and
+    // a rule of the heading's would end short of it, as the head of a second tile.
+    let happened = tile(&mut shell, "What happened");
+    let later = shell
+        .texts()
+        .into_iter()
+        .find(|(words, bounds)| words == "Later" && happened.contains(&bounds.center()))
+        .map(|(_, bounds)| bounds)
+        .expect("the typed heading is drawn");
+    let picture = image::open(&path).expect("the capture").to_rgba8();
+    let hairline = gpui::Rgba::from(crate::gui::theme::colors().hairline);
+    let hairline = [hairline.r, hairline.g, hairline.b].map(|at| (at * 255.0).round() as i32);
+    let left = f32::from(later.left()) as u32;
+    let right = f32::from(happened.right() - crate::gui::theme::SCROLL_BAR_WIDTH) as u32;
+    let top = f32::from(later.bottom()) as u32;
+    let ruled = (top..top + f32::from(crate::gui::theme::L) as u32)
+        .filter(|y| {
+            (left..right)
+                .filter(|x| {
+                    let pixel = picture.get_pixel(*x, *y);
+                    (0..3).all(|at| (i32::from(pixel[at]) - hairline[at]).abs() <= 6)
+                })
+                .count()
+                > ((right - left) / 2) as usize
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        ruled.is_empty(),
+        "no rule under the heading {later:?} in the tile {happened:?}: rows {ruled:?}"
+    );
     shell.press("ctrl-home");
     let left = format!(
         "{}\n{}",
@@ -4039,6 +4099,18 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
     assert_eq!(results.len(), 1, "one result, in the tile rolled");
     let trips = crate::gui::kit::probe::find_all("tile Forced trips");
     assert_eq!(trips.len(), 2);
+    // In a tile a table runs to the text width: the tile less its scroll lane.
+    let tables = crate::gui::kit::probe::find_all(crate::gui::kit::markdown::TABLE);
+    for trip in &trips {
+        let table = tables
+            .iter()
+            .find(|table| trip.contains(&table.center()))
+            .expect("the tile's table");
+        assert!(
+            (table.right() - (trip.right() - crate::gui::theme::SCROLL_BAR_WIDTH)).abs() < px(1.0),
+            "the table {table:?} ends at the lane of {trip:?}"
+        );
+    }
     assert!(
         trips[0].contains(&results[0].center()) != trips[1].contains(&results[0].center()),
         "the result is in one tile on the table"
@@ -4050,6 +4122,33 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
         2,
         "two tiles on one table keep two results"
     );
+    // Roll and the field for the DM's own dice share a top and a bottom, and the result line
+    // starts the paragraph gap `S` under them.
+    let field = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with(&format!("{} for ", crate::gui::kit::markdown::YOUR_ROLL)))
+        .expect("the field for the DM's own roll");
+    let fields = crate::gui::kit::probe::find_all(&field);
+    let results = crate::gui::kit::probe::find_all(crate::gui::kit::markdown::ROLL_RESULT);
+    for trip in &trips {
+        let within = |all: &[Bounds<Pixels>]| {
+            *all.iter()
+                .find(|bounds| trip.contains(&bounds.center()))
+                .expect("one in each tile")
+        };
+        let (roll, typed, result) = (within(&rolls), within(&fields), within(&results));
+        assert!(
+            (roll.top() - typed.top()).abs() < px(0.5)
+                && (roll.bottom() - typed.bottom()).abs() < px(0.5),
+            "Roll {roll:?} and the field {typed:?} share a top and a bottom"
+        );
+        // A control's name is on its frame's inside: its edge is a hairline further out.
+        let below = roll.bottom() + crate::gui::theme::HAIRLINE_WIDTH;
+        assert!(
+            (result.top() - below - crate::gui::theme::S).abs() < px(0.5),
+            "the result {result:?} is `S` under Roll {roll:?}"
+        );
+    }
     shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
     assert_eq!(
         fs::read_to_string(&gate).unwrap(),

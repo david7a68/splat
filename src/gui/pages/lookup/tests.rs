@@ -310,6 +310,31 @@ fn nothing_found_offers_new_entries() {
         place.top() >= npc.bottom(),
         "the line wraps at 960 px: {npc:?} {place:?}"
     );
+    // An action wider than a whole line ends at the panel's text edge, where Clear ends, its
+    // words cut with "…"; the whole words are its hover (`kit::Button::fit`).
+    let edge = shell.bounds("Clear").expect("Clear").right();
+    for action in [npc, place] {
+        assert!(
+            action.right() <= edge + gpui::px(0.5),
+            "{action:?} ends at the text edge {edge:?}"
+        );
+    }
+    let whole = format!("New NPC “{name}”");
+    let tipped = |shell: &mut Shell| shell.texts().into_iter().any(|(words, _)| words == whole);
+    assert!(!tipped(&mut shell), "no hover yet");
+    shell.update(|_, window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: npc.center(),
+                pressed_button: None,
+                modifiers: gpui::Modifiers::default(),
+            }),
+            cx,
+        );
+    });
+    shell.wait(std::time::Duration::from_secs(1));
+    shell.settle();
+    assert!(tipped(&mut shell), "the hover shows the whole words");
     shell.capture("lookup-new__02-line-wraps__960x1080");
 }
 
