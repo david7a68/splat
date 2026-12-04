@@ -1137,7 +1137,6 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .find(|name| name.starts_with("Undo") && name.contains(GROUP_GOBLINS))
             .unwrap_or_else(|| panic!("the add's Undo: {:?}", crate::gui::kit::probe::names()));
         shell.capture(&format!("screen-encounters__04-added__{suffix}"));
-        shell.click(&undo);
         let in_fight = |shell: &mut Shell| {
             shell.read(|root| {
                 root.app
@@ -1146,12 +1145,56 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                     .map_or(0, |run| run.state.participants.len())
             })
         };
+        // A sync changes the run's file: the tile's Undo writes first, so the file refuses
+        // it, the group stays in the fight, and the run's typed refusal is said in this tile.
+        let run_file = shell
+            .read(|root| {
+                root.app
+                    .encounters
+                    .run()
+                    .and_then(|run| run.path().map(std::path::Path::to_path_buf))
+            })
+            .expect("the run's file");
+        let saved = fs::read(&run_file).expect("the run's file reads");
+        fs::write(&run_file, b"{\"changed\": \"by a sync tool\"}").expect("a sync writes");
+        let with_group = in_fight(&mut shell);
+        shell.click(&undo);
+        assert_eq!(
+            in_fight(&mut shell),
+            with_group,
+            "the refused Undo keeps the group"
+        );
+        assert!(
+            painted(&mut shell)
+                .contains("The run file changed on disk. Choose how to keep this run first."),
+            "the tile says why the Undo did not happen, typed"
+        );
+        assert_eq!(
+            fs::read(&run_file).expect("the run's file reads"),
+            b"{\"changed\": \"by a sync tool\"}",
+            "the file keeps the sync's bytes"
+        );
+        fs::write(&run_file, &saved).expect("the sync is undone outside");
+        shell.update(|root, _, cx| {
+            root.app
+                .encounters
+                .run_mut()
+                .expect("the run")
+                .disk_conflict = false;
+            cx.notify();
+        });
+        shell.settle();
+        shell.click(&undo);
         assert_eq!(
             in_fight(&mut shell),
             before,
             "the tile's Undo takes the group out of the fight"
         );
         assert!(!painted(&mut shell).contains(&added), "and its line goes");
+        assert!(
+            !painted(&mut shell).contains("Nothing was undone"),
+            "the Undo, once the file is back, ends the refusal"
+        );
         // An unrelated act in the run is its newest step, and its save is a later write of the
         // run's file: the add's line ends, and the run's own Undo of the later step does not
         // bring it back (its file changed since the add).
