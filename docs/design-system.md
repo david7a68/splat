@@ -3819,8 +3819,10 @@ over a change it did not see.
   of the body's rows (a `Read` row, or one row of the tile's list at its height, with its second act's
   line in a narrow tile; `Pane::footer_room`), and a taller footer is cut at its end. A tile with no room
   for one whole footer line beside that row shows no footer: its lines show in the page's footer, with
-  their Undo, which works there. One function says which footer a tile draws (`tile::FooterShape`: all
-  its lines, its first line only, or none), and both the tile and the page's footer read it. In a short
+  their Undo, which works there. One function splits a tile's lines once by its room
+  (`tile::FooterShape::split`: all its lines, its first line only, or none in the tile), and the rest go
+  to the page's footer with the same press handler, whoever owns the line (the file's Undo or a kind's),
+  so no line is in both or in neither. In a short
   tile (less than three `Read` rows of footer room) the footer is its first line only, on one line: the
   words cut with `…`, whole in their hover and accessible name, and its Undo and choices after them (`kit::messages::one_line`). Every
   kind gets it from the contract.
@@ -3853,8 +3855,11 @@ over a change it did not see.
   - **Controls in a row.** The contract makes the focus of every control in a row (its act's button, its
     one link, `RowControls::link`, which takes the link's act, and its second act) and names each element
     of the row by the row's identity, never its place, so a hover, a tooltip or a press in progress stays
-    with its item. A press on the link runs the link's act only, never the row's. A kind never makes a
-    focus handle for something in a row.
+    with its item. Each control owns its press from mouse down (`own_press`): the row does not start a
+    press under it, a release over the control runs the control's act only, and a release anywhere else
+    runs no act. Every part a row declares has its focus target in the row, an empty one when the kind
+    did not draw it, so the keyboard never sits on a handle the tile does not track. A kind never makes
+    a focus handle for something in a row.
   - **Look.** Up and Down move the keyboard to the next or the previous row and bring it into view; Enter
     and a press run that row's act. A row may show its act as words, a quiet button inside its ring (a Due
     notice's `Done`). A row may have one second act (`tile::Aside`): the contract draws it as a quiet

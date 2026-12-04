@@ -90,7 +90,7 @@ fn row_ids(shell: &mut Shell, grid: &str, tile: &str) -> Vec<String> {
                     .find(|(key, _)| key.grid().0 == grid && key.tile().0 == tile)
             })
             .map(|(_, state)| state.row_focus.words())
-            .unwrap_or_default()
+            .unwrap_or_else(|| panic!("the tile {tile} has state"))
     })
 }
 
@@ -2399,10 +2399,42 @@ fn rows_follow_their_items_in_a_tile() {
         ("c", parts(true, false, false)),
     ]);
     write_screen(&mut shell, ROWS_SCREEN);
-    let link_b = "id:screen-row-link-table-wide-b";
+    let link_b = "id:screen-row-link-table-wide-b~1of1";
     // A press on a row's link runs the link only.
-    shell.click("id:screen-row-link-table-wide-a");
+    shell.click("id:screen-row-link-table-wide-a~1of1");
     assert_eq!(pressed(), ["link a"], "only the link's act");
+    // A control owns its press from mouse down: down on it, up on the rest of the row, and
+    // neither the control nor the row acts.
+    let row_a = row_press(&mut shell, "table", "wide", 0);
+    let row_a = shell.bounds(&row_a).expect("row a");
+    let off = gpui::point(row_a.left() + px(6.0), row_a.center().y);
+    for control in [
+        "id:screen-row-link-table-wide-a~1of1",
+        "id:screen-row-act-table-wide-a~1of1",
+        "id:screen-row-aside-table-wide-b~1of1",
+    ] {
+        let at = shell.bounds(control).expect(control).center();
+        shell.mouse(
+            crate::gui::harness::MouseInput::Down,
+            at,
+            gpui::Modifiers::default(),
+        );
+        shell.mouse(
+            crate::gui::harness::MouseInput::Move,
+            off,
+            gpui::Modifiers::default(),
+        );
+        shell.mouse(
+            crate::gui::harness::MouseInput::Up,
+            off,
+            gpui::Modifiers::default(),
+        );
+        assert_eq!(
+            pressed(),
+            Vec::<String>::new(),
+            "a press given up off {control} runs no act"
+        );
+    }
     // The keyboard on b's link; b's name stops being a link: the tile takes the keyboard, and
     // Down moves in the tile.
     shell.press("alt-2 down down tab");
@@ -2454,9 +2486,19 @@ fn rows_follow_their_items_in_a_tile() {
     // The rows go while a row has the keyboard: the tile takes it, and their state goes.
     shell.press("down");
     assert_eq!(row_with_keyboard(&mut shell), Some(0));
+    let cleared = || super::tile::CLEARED.with(|cleared| cleared.get());
+    let before = cleared();
     set_rows(&mut shell, &[]);
     assert!(tile_has_keyboard(&mut shell, "wide"), "the rows went");
     assert!(row_ids(&mut shell, "table", "wide").is_empty());
+    // A second frame with no rows: the state went once, in the first.
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    assert_eq!(
+        cleared() - before,
+        2,
+        "each tile's rows' state goes once across two frames with no rows (narrow and wide)"
+    );
     // Two equal items, the keyboard on the second; the first goes: the one left is new.
     let x = parts(true, false, false);
     set_rows(&mut shell, &[("x", x), ("x", x)]);
@@ -2480,7 +2522,7 @@ fn rows_follow_their_items_in_a_tile() {
         ],
     );
     let drop_d = shell
-        .bounds("id:screen-row-aside-table-narrow-d")
+        .bounds("id:screen-row-aside-table-narrow-d~1of1")
         .expect("d's second act");
     let e = row_press(&mut shell, "table", "narrow", 2);
     let e = shell.bounds(&e).expect("row e");
@@ -2506,12 +2548,75 @@ fn rows_follow_their_items_in_a_tile() {
     shell.settle();
     assert_eq!(grid_shown(&mut shell), "Night");
     let fight = tile_box(&mut shell, "fight");
-    let undo = crate::gui::kit::probe::find_all("Undo change to “Fight”")
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| panic!("its Undo on the page's footer: {}", painted(&mut shell)));
+    let undo = one_target(&mut shell, "Undo change to “Fight”");
     assert!(!fight.contains(&undo.center()), "not in the tile");
     shell.capture(&format!("screen-rows__02-page-footer__{}", dims(window)));
     shell.click_at(undo.center());
     assert_eq!(grid_shown(&mut shell), "Table", "its Undo works there");
+    // A short tile (its narrow row keeps its second act's line, so its footer has room for one
+    // line) with two lines, newest first: the first stays in it, the second (the kind's, with its
+    // Undo) is on the page's footer, where its Undo runs the kind's handler. A tile with no room:
+    // its kind's line is on the page's footer too.
+    set_rows(&mut shell, &[("r", parts(false, false, true))]);
+    write_screen(&mut shell, FOOTER_SCREEN);
+    let renamed = FOOTER_SCREEN.replace("\"Table\"", "\"Night\"");
+    shell.update(move |root, _, cx| {
+        super::tiles::test_rows::did("short", "Wolf");
+        super::tiles::test_rows::did("tiny", "Bell");
+        let grid = root.app.screen.screen().unwrap().grids()[0].id.clone();
+        root.app.screen.test_tile_act(
+            crate::screen::Footer::Tile {
+                grid,
+                tile: crate::screen::TileId("short".into()),
+            },
+            "Short",
+            renamed.into_bytes(),
+        );
+        cx.notify();
+    });
+    shell.settle();
+    let (short, tiny) = (tile_box(&mut shell, "short"), tile_box(&mut shell, "tiny"));
+    let first = one_target(&mut shell, "Undo change to “Short”");
+    assert!(
+        short.contains(&first.center()),
+        "the first line stays in the tile"
+    );
+    let second = one_target(&mut shell, "Undo change to “Wolf”");
+    assert!(
+        !short.contains(&second.center()),
+        "the second line is on the page's footer"
+    );
+    let bell = one_target(&mut shell, "Undo change to “Bell”");
+    assert!(
+        !tiny.contains(&bell.center()),
+        "a tile with no room: on the page's footer"
+    );
+    shell.capture(&format!("screen-rows__03-split-footer__{}", dims(window)));
+    shell.click_at(second.center());
+    assert_eq!(pressed(), ["undo Wolf"], "the kind's handler runs its Undo");
+    shell.click_at(bell.center());
+    assert_eq!(pressed(), ["undo Bell"], "the kind's handler runs its Undo");
+}
+
+/// A short tile and a tile with no room for a footer line, both of the test kind.
+const FOOTER_SCREEN: &str = r#"{
+  "version": 1,
+  "grids": [
+    { "id": "table", "name": "Table", "tiles": [
+      { "id": "short", "col": 0, "row": 0, "cols": 3, "rows": 2, "kind": "test-rows" },
+      { "id": "tiny", "col": 4, "row": 0, "cols": 2, "rows": 1, "kind": "test-rows" }
+    ] }
+  ]
+}"#;
+
+/// The one target named `name` (two would make a press on the first prove nothing).
+fn one_target(shell: &mut Shell, name: &str) -> Bounds<Pixels> {
+    let found = crate::gui::kit::probe::find_all(name);
+    assert_eq!(
+        found.len(),
+        1,
+        "one target named {name}: {found:?} in {}",
+        painted(shell)
+    );
+    found[0]
 }

@@ -81,6 +81,10 @@ pub(super) fn footer<'f>(
     _lines: &mut super::tile::TileMessages<'f>,
 ) {
     match &tile.kind {
+        #[cfg(test)]
+        Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
+            test_rows::footer(&_key.tile().0, _frame, _lines);
+        }
         Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
     }
 }
@@ -94,6 +98,10 @@ pub(super) fn press(
     _cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
+        #[cfg(test)]
+        Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
+            test_rows::footer_press(_press);
+        }
         Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
     }
 }

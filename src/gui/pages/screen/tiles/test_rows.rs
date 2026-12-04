@@ -85,3 +85,75 @@ pub(super) fn view(
         cx,
     ))
 }
+
+/// The kind's data owner in the tests, one for each tile (by its id): one kept result at a
+/// time, with its Undo.
+#[derive(Clone, PartialEq, Eq)]
+struct Owner(String);
+
+impl crate::design::results::Owner for Owner {
+    type Scope = ();
+    fn scope(&self) -> &() {
+        &()
+    }
+}
+
+/// A result the kind's owner keeps: its tile, and the words of what was done.
+struct Did(String, String);
+
+impl crate::design::results::Kept for Did {
+    type Owner = Owner;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        disk_changed: crate::design::results::DiskChanged::Stays,
+        press: crate::design::results::Press::Undo,
+    };
+    fn owner(&self) -> Owner {
+        Owner(self.0.clone())
+    }
+}
+
+thread_local! {
+    static RESULTS: RefCell<crate::design::results::Results<Owner, Did>> =
+        RefCell::new(crate::design::results::Results::new());
+}
+
+/// The owner of tile `tile` keeps a result of `words` (with its Undo), as a kind's own act
+/// would.
+pub(crate) fn did(tile: &str, words: &str) {
+    RESULTS.with(|results| {
+        results
+            .borrow_mut()
+            .record(Did(tile.to_owned(), words.to_owned()))
+    });
+}
+
+/// The footer line of tile `tile`: its owner's kept result, with its Undo.
+pub(super) fn footer<'f>(
+    tile: &str,
+    frame: &'f crate::design::outcome::PaneFrame,
+    lines: &mut tile::TileMessages<'f>,
+) {
+    use crate::design::outcome::{Done, KeptOutcome, Verb};
+    RESULTS.with(|results| {
+        if let Some(shown) = results.borrow().get(&Owner(tile.to_owned())) {
+            lines.kept(shown.outcome(frame, |did| {
+                KeptOutcome::Done(
+                    Done::new(Verb::Change, format!("“{}”", did.1)).undo(tile::TileAct::Undo),
+                )
+            }));
+        }
+    });
+}
+
+/// A press of the kind's footer line: its Undo, by its ticket, written down as `undo <words>`.
+pub(super) fn footer_press(press: crate::design::outcome::Press<tile::TileAct>) {
+    let (tile::TileAct::Undo, Some(ticket)) = (press.id, press.ticket) else {
+        return;
+    };
+    RESULTS.with(|results| {
+        if let Ok((did, ())) = results.borrow_mut().undo_by(ticket, |_| Ok::<_, ()>(())) {
+            PRESSED.with(|pressed| pressed.borrow_mut().push(format!("undo {}", did.1)));
+        }
+    });
+}
