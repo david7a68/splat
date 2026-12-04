@@ -917,12 +917,31 @@ pub(crate) fn assert_quiet_frame(shell: &mut crate::gui::harness::Shell, host: &
 }
 
 /// As `assert_quiet_frame`, with the fault as the result, so a test of several hosts collects
-/// each host's before it asserts.
+/// each host's before it asserts. A background result (a Library load that ends, and so sets
+/// the draft again) can land in the first measured frame: that frame's work is a change, not a
+/// quiet frame's. So when the first frame did work, a second one must do none; work done on
+/// every frame shows in both.
 #[cfg(test)]
 pub(crate) fn quiet_frame(
     shell: &mut crate::gui::harness::Shell,
     host: &str,
 ) -> Result<(), String> {
+    let first = frame_work(shell);
+    if first.is_none() {
+        return Ok(());
+    }
+    let Some(second) = frame_work(shell) else {
+        return Ok(());
+    };
+    Err(format!(
+        "{host}: a frame where nothing changed did work over an entry's words, in two frames: \
+         {first:?} and {second:?} ([parse, reading, text, resolve, compare], documents compared)"
+    ))
+}
+
+/// Tests: the work over an entry's words that one frame did, when it did any.
+#[cfg(test)]
+fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<(Vec<usize>, usize)> {
     let counts = || {
         (
             crate::library::view::entry_work_done(),
@@ -940,11 +959,5 @@ pub(crate) fn quiet_frame(
         .map(|(before, after)| after - before)
         .collect();
     let compared = after.1 - before.1;
-    if work.iter().all(|n| *n == 0) && compared == 0 {
-        return Ok(());
-    }
-    Err(format!(
-        "{host}: a frame where nothing changed did work over an entry's words: \
-         [parse, reading, text, resolve, compare] = {work:?}, documents compared = {compared}"
-    ))
+    (work.iter().any(|n| *n > 0) || compared > 0).then_some((work, compared))
 }
