@@ -8,6 +8,8 @@ pub mod creature;
 pub mod presentation;
 #[path = "reader.rs"]
 pub mod reader;
+#[path = "index.rs"]
+pub mod index;
 #[path = "spells.rs"]
 pub mod spells;
 #[path = "view.rs"]
@@ -741,7 +743,7 @@ pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
 pub const SEARCH_EVERYTHING: &str = "Search Everything";
 
 /// What the catalogue shows. The default is what the active campaign can use.
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub enum Scope {
     #[default]
     Uses,
@@ -981,6 +983,9 @@ pub struct Loaded {
     pub duplicates: std::sync::OnceLock<DuplicateIndex>,
     /// Each note's creature facts, for search and the creature filter.
     pub facets: std::sync::OnceLock<Vec<Option<Facets>>>,
+    /// The list's index of these notes (`index::LibraryIndex`): made at its first read, and
+    /// again after `invalidate`.
+    index: std::sync::OnceLock<index::LibraryIndex>,
     /// Listed entries with a broken link, found against this link index. A new index, an edited
     /// note (`invalidate`) or a reload (a new `Loaded`) finds them again.
     broken_links: std::sync::Mutex<Option<BrokenLinks>>,
@@ -1001,6 +1006,12 @@ impl Loaded {
             notes,
             ..Self::default()
         }
+    }
+
+    /// The list's index of these notes: a search, a filter, a count and a frame read it, not
+    /// the notes. Made once for these notes; `invalidate` drops it at a change.
+    pub fn index(&self) -> &index::LibraryIndex {
+        self.index.get_or_init(|| index::LibraryIndex::new(self))
     }
 
     pub fn facets(&self) -> &[Option<Facets>] {
@@ -1621,6 +1632,7 @@ impl Loaded {
         self.duplicates.take();
         self.facets.take();
         self.shared_paths.take();
+        self.index.take();
     }
     pub fn build_subtitles(&self) -> Vec<String> {
         let mut subtitles: Vec<_> = self
