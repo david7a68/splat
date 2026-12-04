@@ -446,6 +446,9 @@ struct Run {
     selection: Selection,
     /// The input that made it (`NoteState::inputs`).
     input: u64,
+    /// The run's last step: the byte it started from, the way it went, and whether it was
+    /// clamped. A step the other way comes back to that byte (rule V6). It ends with the run.
+    back: Option<(NoteByte, Toward, bool)>,
 }
 
 /// Every input to the note (`NoteState::input`): the one function every handler of the kit's
@@ -1914,6 +1917,7 @@ impl NoteState {
                 return hard_line(model, toward, shift);
             }
             let up = toward == Toward::Start;
+            let started = selection.head;
             let range = view.selection.range();
             // V1: the move starts from the head where it is drawn, with a selection too; a plain
             // move from a selection starts a run (its own x) and leaves a caret.
@@ -1967,6 +1971,13 @@ impl NoteState {
                 .filter(|_| drawn_row.is_some_and(|row| display_row(map, &text, from - 1) == row))
                 .and_then(|len| input.range_to_bounds(&(from - len..from)))
                 .map(|letter| letter.right());
+            // Rule V6: a step the other way, with no clamp on either step, comes back to the byte
+            // the last step started from, where it is a stop of the row (`pick`).
+            let back = kept
+                .filter(|_| !collapse)
+                .and_then(|run| run.back)
+                .filter(|(_, last, clamped)| *last != toward && !clamped)
+                .map(|(from, _, _)| from);
             let x = match kept {
                 Some(run) if !collapse => Some(run.x),
                 _ => after_letter
@@ -1983,9 +1994,12 @@ impl NoteState {
             } else {
                 Some(row + 1).filter(|row| *row < rows)
             };
+            let mut clamped = true;
             let (target, landed) = match next {
                 Some(next) => {
-                    let (at, _) = closest_on_row(input, map, &text, next, x);
+                    let back = back.and_then(|back| seat.seat(back)).map(SeatByte::get);
+                    let (at, _, edge) = closest_on_row(input, map, &text, next, x, back);
+                    clamped = edge;
                     (seat.note(SeatByte::new(at)), Some(next))
                 }
                 None => match model.neighbour(toward).cloned() {
@@ -2009,7 +2023,11 @@ impl NoteState {
                         let drawn = laid
                             .then(|| probe.row_beside(edge, !up, seat.range()))
                             .flatten()
-                            .and_then(|row| nearest_stop(model, &row, x));
+                            .and_then(|row| nearest_stop(model, &row, x, back))
+                            .map(|(at, edge)| {
+                                clamped = edge;
+                                at
+                            });
                         let at = drawn.unwrap_or_else(|| match (beside.kind, up) {
                             (BlockKind::Blank, true) => {
                                 let source = model.source();
@@ -2048,6 +2066,7 @@ impl NoteState {
                 landed,
                 selection,
                 input: inputs,
+                back: Some((started, toward, clamped)),
             })))
         });
         match moved {
@@ -2358,20 +2377,42 @@ fn at_edge(model: &NoteModel, edge: Edge) -> bool {
     }
 }
 
-/// Rule V3 on a drawn row: of its stops that are positions the model allows (`NoteModel::byte`),
-/// the one nearest `x`; of two as near, the first.
-fn nearest_stop(model: &NoteModel, row: &DrawnRow, x: Pixels) -> Option<usize> {
-    row.stops
+/// The stop a vertical step takes on a drawn row: of its stops that are positions the model
+/// allows (`NoteModel::byte`), the one `pick` takes, and whether the step was clamped.
+fn nearest_stop(
+    model: &NoteModel,
+    row: &DrawnRow,
+    x: Pixels,
+    back: Option<NoteByte>,
+) -> Option<(usize, bool)> {
+    let stops: Vec<(usize, Pixels)> = row
+        .stops
         .iter()
+        .copied()
         .filter(|(at, _)| model.byte(*at).get() == *at)
-        .fold(None, |best: Option<(usize, f32)>, (at, stop)| {
-            let far = (f32::from(*stop) - f32::from(x)).abs();
-            match best {
-                Some((_, near)) if near <= far => best,
-                _ => Some((*at, far)),
-            }
-        })
-        .map(|(at, _)| at)
+        .collect();
+    pick(&stops, x, back.map(NoteByte::get))
+}
+
+/// The one choice of a vertical step's stop on a row, the open block's or a drawn one: the
+/// byte the run's last step started from (`back`), where it is one of the row's `stops` and
+/// this step is not clamped (rule V6, which wins over V3 on a row a block drew anew between
+/// the two steps); else the stop nearest `x` (rule V3; of two as near, the first). With it,
+/// whether the step is clamped: every stop lies on one side of `x`, or the row has one stop.
+fn pick(stops: &[(usize, Pixels)], x: Pixels, back: Option<usize>) -> Option<(usize, bool)> {
+    let clamped = stops.len() < 2
+        || stops.iter().all(|stop| stop.1 < x - px(0.5))
+        || stops.iter().all(|stop| stop.1 > x + px(0.5));
+    let far = |stop: &&(usize, Pixels)| f32::from((stop.1 - x).abs());
+    let at = back
+        .filter(|back| !clamped && stops.iter().any(|stop| stop.0 == *back))
+        .or_else(|| {
+            stops
+                .iter()
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .map(|stop| stop.0)
+        })?;
+    Some((at, clamped))
 }
 
 /// The display row of byte `at` of `text` (a caret on a soft wrap boundary is on the row that
@@ -2416,15 +2457,17 @@ fn byte_x(input: &TextareaState, text: &str, at: usize) -> Option<Pixels> {
 }
 
 /// The byte on display row `row` whose caret place is closest to `x`, as the text area places a
-/// caret on a row: before the first glyph whose middle lies past `x`, else the row's end. True
-/// when it is the row's end at a soft wrap (the caret belongs to this row there).
+/// caret on a row: before the first glyph whose middle lies past `x`, else the row's end; or the
+/// run's `back` byte (`pick`). True when it is the row's end at a soft wrap (the caret belongs to
+/// this row there); then true when the step is clamped (`pick`).
 pub(super) fn closest_on_row(
     input: &TextareaState,
     map: &library::DisplayMap,
     text: &str,
     row: usize,
     x: Pixels,
-) -> (usize, bool) {
+    back: Option<usize>,
+) -> (usize, bool, bool) {
     let start_point = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row, 0));
     let start = point_byte(text, start_point.line, start_point.col);
     let line_end = text[start..]
@@ -2474,14 +2517,8 @@ pub(super) fn closest_on_row(
     if !wrapped || stops.is_empty() {
         stops.extend(end_x.map(|end_x| (end, end_x)));
     }
-    let nearest = stops
-        .into_iter()
-        .min_by(|a, b| {
-            let far = |stop: &(usize, Pixels)| f32::from((stop.1 - x).abs());
-            far(a).total_cmp(&far(b))
-        })
-        .map_or(end, |(at, _)| at);
-    (nearest, false)
+    let (at, clamped) = pick(&stops, x, back).unwrap_or((end, true));
+    (at, false, clamped)
 }
 
 /// The first byte of display row `row` of `text` and its end: the next row's first byte at a

@@ -3001,7 +3001,7 @@ moves the blocks below it.
   rows and every drawn block's rows. Every drawn block gives at least one row (`block_rows`, with no
   wildcard arm): words and a table give their own rows, a blank run, a hidden block and a rule give one
   row per source line, and a figure gives one row. V3: on that row the caret takes the stop nearest the
-  run's x (a row shorter than it takes its end). A row's stops are the bytes the caret is drawn at on
+  run's x (a row shorter than it takes its end), but where V6 brings it back. A row's stops are the bytes the caret is drawn at on
   it, and the row's end is one of them. On a drawn row they are the bytes
   the Reader draws a caret at (`DrawnRow`): a byte on a soft wrap is a stop of both rows, a byte the
   Reader does not draw (a line's hidden blanks, a list item's mark) is none, and a row with no words has
@@ -3012,7 +3012,10 @@ moves the blocks below it.
   Up then Down) with no clamp between returns to the same byte when the run started on a stop of its
   drawn row; otherwise it returns to the stop of that row nearest the run's x (a byte inside an open
   block's hidden marks, such as a list item's `- [ ] ` or a heading's `# `, is no stop once that block
-  is drawn again). A plain Up or Down with a selection
+  is drawn again). V6 wins over V3 when a block that opened or closed between the two keys drew that
+  row anew and put another stop nearer the run's x: the caret comes back to the byte the DM left. One
+  function picks the stop on every row, the open block's and a drawn one (`moves::pick`); the run
+  keeps the byte its last step started from until the run ends. A plain Up or Down with a selection
   starts from its head too, and leaves a caret. A run keeps the x of its first key
   until another input, an edit or a press. No move waits for a paint: when the frame on screen is not of
   the current words, seat, selection and window (another key or a write since the paint), the move takes
