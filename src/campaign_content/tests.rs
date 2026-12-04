@@ -340,17 +340,9 @@ fn closure_follows_a_selection_change() {
     let active = campaign(temp.path());
     let catalogue = Catalogue::load(&[], None).unwrap();
     let document = CampaignDocument::load(&active).unwrap();
-    let closure = catalogue.closure(&document.selections, active.id);
     let mut content = CampaignContent {
         active: Some(active.clone()),
-        snapshot: Some(Snapshot {
-            closure: (document.selections.clone(), closure),
-            document,
-            subtitles: crate::library::catalogue_subtitles(&catalogue),
-            catalogue,
-            issues: None,
-            entry_ids: None,
-        }),
+        snapshot: Some(Snapshot::new(document, catalogue)),
         ..Default::default()
     };
     // The page's save row reads the closure again when the selections changed (`save_bar`).
@@ -375,6 +367,76 @@ fn closure_follows_a_selection_change() {
     snapshot.document.selections.clear();
     frame(&mut content);
     assert_eq!(direct(&content), 0);
+
+    // Issue #979: "Find an entry…" reads the names its words can be in, not every entry of the
+    // package. The same package at 1,000 and at 100,000 entries (the Library's design size)
+    // reads the same names for each search, and finds what reading every name finds.
+    let catalogue = &content.snapshot.as_ref().unwrap().catalogue;
+    let package = catalogue.modules[0].id;
+    let model = catalogue.modules[0]
+        .entries
+        .iter()
+        .find(|id| catalogue.selectable(**id))
+        .map(|id| catalogue.entries[id].clone())
+        .expect("an entry to copy");
+    let names_read = || view::NAMES_READ.with(std::cell::Cell::get);
+    let mut counts = Vec::new();
+    for size in [1_000_u128, 100_000] {
+        let Snapshot {
+            document,
+            mut catalogue,
+            ..
+        } = content.snapshot.take().unwrap();
+        // Each entry has its own id, key, name and file, as in a converted book.
+        let named = ["Smugglers Den", "Old Mill", "Mill Pond"]
+            .into_iter()
+            .map(str::to_owned)
+            .chain((0..size).map(|at| format!("Grey Stone Marker {at}")));
+        let mut ids = Vec::new();
+        for (at, name) in named.enumerate() {
+            let id = Uuid::from_u128((1 << 100) + at as u128);
+            let mut entry = model.clone();
+            entry.entry.id = id;
+            entry.entry.key = Some(format!("entry-{at}"));
+            entry.entry.path = format!("Entries/Entry {at}.md");
+            entry.entry.name = name;
+            catalogue.entries.insert(id, entry);
+            ids.push(id);
+        }
+        catalogue.modules[0].entries = ids;
+        // A reload: the snapshot, and its index of each package, made once in the load.
+        content.snapshot = Some(Snapshot::new(document, catalogue));
+        content.module = Some(package);
+        let mut row = Vec::new();
+        for words in ["mill", "MILL P", "smugglers d", "stone", "ill", "Mile"] {
+            content.set_search(words);
+            let before = names_read();
+            let found = content.entry_ids();
+            let read = names_read() - before;
+            let snapshot = content.snapshot.as_ref().unwrap();
+            let names: Vec<&str> = found
+                .iter()
+                .map(|id| snapshot.catalogue.entries[id].entry.name.as_str())
+                .collect();
+            let mut every: Vec<&str> = snapshot.catalogue.modules[0]
+                .entries
+                .iter()
+                .map(|id| snapshot.catalogue.entries[id].entry.name.as_str())
+                .filter(|name| name.to_lowercase().contains(&words.to_lowercase()))
+                .collect();
+            every.sort_by_key(|name| name.to_lowercase());
+            assert_eq!(names, every, "{words:?} finds what every name finds");
+            if words != "stone" {
+                row.push((words, read, names.len()));
+                assert!(read <= 2, "{words:?} reads its matches only: {read}");
+            }
+        }
+        counts.push(row);
+    }
+    assert_eq!(
+        counts[0], counts[1],
+        "the reads do not grow with the package"
+    );
 }
 
 #[test]
