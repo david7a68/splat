@@ -6185,7 +6185,13 @@ fn rows_follow_their_items_in_a_tile() {
     let label = {
         let words = tall_undo.clone();
         shell.update(move |_, window, _| {
-            crate::gui::kit::messages::undo_label(window, tall.size.width, false, &words)
+            crate::gui::kit::messages::undo_label(
+                window,
+                &mut crate::gui::kit::messages::UndoWidths::default(),
+                tall.size.width,
+                false,
+                &words,
+            )
         })
     };
     assert_eq!(label, crate::gui::kit::messages::UndoLabel::Short);
@@ -6199,6 +6205,12 @@ fn rows_follow_their_items_in_a_tile() {
         "the whole footer's Undo is whole in the tile: {long:?} in {tall:?}"
     );
     shell.capture(&format!("screen-rows__03-split-footer__{}", dims(window)));
+    // The tiles keep their Undos' widths: a frame where nothing changed measures none.
+    let measured = || crate::gui::kit::messages::MEASURED.with(std::cell::Cell::get);
+    let before = measured();
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    assert_eq!(measured(), before, "a quiet frame measures no Undo");
     shell.click_at(second.center());
     assert_eq!(pressed(), ["undo Wolf"], "the kind's handler runs its Undo");
     shell.click_at(bell.center());

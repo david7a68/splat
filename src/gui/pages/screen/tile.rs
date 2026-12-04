@@ -156,7 +156,7 @@ pub(super) struct Room {
     pub height: Pixels,
     /// The width the title line leaves for the kind's actions.
     pub actions: Pixels,
-    /// The least width of a one-line footer with its Undo whole (`kit::messages::one_line_least`).
+    /// The least width of a one-line footer with its Undo whole (`UndoWidths::least`).
     footer_least: Pixels,
 }
 
@@ -185,7 +185,7 @@ impl Room {
 
     /// The footer the tile draws beside a body that keeps a row of `keep`: none when one whole
     /// line has no room, or the tile is too narrow for a line's Undo whole beside its least words
-    /// (`kit::messages::one_line_least`); its first line only in a short tile, else all its lines
+    /// (`UndoWidths::least`); its first line only in a short tile, else all its lines
     /// ([`FooterShape::split`] gives the rest to the page's footer).
     fn footer_shape(&self, keep: Pixels) -> FooterShape {
         // Too low for one line, or too narrow for its Undo whole beside its least words.
@@ -686,6 +686,9 @@ pub(super) fn render(
 ) -> Drawn {
     let c = colors();
     let state = root.pages.screen.tile(key, cx);
+    // A new frame of the tile's footer: the widths of Undos it no longer shows go.
+    state.undo_widths.frame();
+    let footer_least = state.undo_widths.least(window);
     let (focus, scroll) = (state.focus.clone(), state.body.clone());
     let focused = focus.contains_focused(window, cx);
     let title = tile.kind.title();
@@ -702,7 +705,7 @@ pub(super) fn render(
         width,
         height: px(rect.height),
         actions: (width - title_width - S).max(px(0.0)),
-        footer_least: kit::messages::one_line_least(window),
+        footer_least,
     };
     // In Arrange the kind's view is not built: the contract draws a stand-in, so nothing of the
     // kind can take a press, a key or the keyboard.
@@ -835,6 +838,7 @@ pub(super) fn render(
             id.clone(),
             in_tile,
             room.width,
+            &mut root.pages.screen.tile(key, cx).undo_widths,
             window,
             move |pressed, window, cx| on_press(pressed, window, cx),
         ) {
@@ -851,6 +855,7 @@ pub(super) fn render(
                     id.clone(),
                     in_tile,
                     room.width,
+                    &mut root.pages.screen.tile(key, cx).undo_widths,
                     window,
                     move |pressed, window, cx| on_press(pressed, window, cx),
                 ))

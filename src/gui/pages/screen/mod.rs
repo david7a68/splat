@@ -32,13 +32,15 @@ pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 mod tests;
 
 /// A tile's own window state: its keyboard focus, its body's scroll place, its rows' scroll and
-/// their keyboard focus (the chosen row is the row with the keyboard; `tile::rows`), and what its
-/// kind keeps from frame to frame. A change of grid keeps it.
+/// their keyboard focus (the chosen row is the row with the keyboard; `tile::rows`), the widths
+/// of its footer's Undos, and what its kind keeps from frame to frame. A change of grid keeps it.
 pub(crate) struct TileState {
     pub(crate) focus: FocusHandle,
     pub(crate) body: ScrollHandle,
     pub(crate) rows: UniformListScrollHandle,
     pub(crate) row_focus: tile::RowFocus,
+    /// The widths its footer's Undo labels read (`kit::messages::UndoWidths`).
+    pub(crate) undo_widths: crate::gui::kit::messages::UndoWidths,
     pub(crate) kind: tiles::Kept,
 }
 
@@ -151,6 +153,7 @@ impl State {
                 body: ScrollHandle::new(),
                 rows: UniformListScrollHandle::new(),
                 row_focus: tile::RowFocus::default(),
+                undo_widths: crate::gui::kit::messages::UndoWidths::default(),
                 kind: tiles::Kept::default(),
             })
     }
