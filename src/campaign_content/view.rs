@@ -171,7 +171,8 @@ pub const APPLY_HINT: &str = "Sheets follow the change. Package notes get the D&
 thread_local! {
     /// How often `entry_ids` filtered and sorted a package's entries (tests).
     pub static ENTRY_SORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Entry names a package search read on this thread: only those its words can match.
+    /// Entry names read on this thread: by a package search with words, counted as the index
+    /// gives them (only those its words can match), and by the making of a package's index.
     pub static NAMES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -713,26 +714,21 @@ impl CampaignContent {
         let catalogue = &snapshot.catalogue;
         let ids = match catalogue.modules.iter().find(|m| m.id == module) {
             Some(package) => {
-                // The entries whose names the words can be in, in the package's order: with no
-                // words, all of them (the list).
-                let candidates = snapshot
-                    .entry_words
-                    .entry(module)
-                    .or_insert_with(|| {
-                        splat_content::matching::WordIndex::new(package.entries.len(), |at, add| {
-                            if let Some(entry) = catalogue.entries.get(&package.entries[at]) {
-                                add(&entry.entry.name.to_lowercase());
-                            }
-                        })
-                    })
-                    .holding_phrase(&key.1);
+                // The entries whose names the words can be in, in the package's order (the
+                // snapshot's index of this package); with no words, all of them: the list.
+                let candidates: Vec<usize> = match snapshot.entry_words.get(&module) {
+                    Some(names) if !key.1.is_empty() => names.holding_phrase(&key.1),
+                    _ => (0..package.entries.len()).collect(),
+                };
+                #[cfg(any(test, feature = "test-support"))]
+                if !key.1.is_empty() {
+                    NAMES_READ.with(|read| read.set(read.get() + candidates.len()));
+                }
                 let mut ids: Vec<Uuid> = candidates
                     .into_iter()
                     .map(|at| package.entries[at])
                     .filter(|id| catalogue.selectable(*id))
                     .filter(|id| {
-                        #[cfg(any(test, feature = "test-support"))]
-                        NAMES_READ.with(|read| read.set(read.get() + 1));
                         catalogue.entries[id]
                             .entry
                             .name

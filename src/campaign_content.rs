@@ -37,9 +37,46 @@ pub struct Snapshot {
     /// new snapshot, which drops them.
     entry_ids: Option<KeptIds>,
     /// Each package's entry names, in its entry order, for the search (`view::entry_ids`): made
-    /// the first time the DM searches that package, so a search reads the entries its words can
-    /// match and not every entry. A reload makes a new snapshot, which drops them.
+    /// with the snapshot, in the background load, so a search reads only the entries its words
+    /// can match and a draw makes nothing. A reload makes a new snapshot, and them with it.
     entry_words: std::collections::HashMap<Uuid, splat_content::matching::WordIndex>,
+}
+
+impl Snapshot {
+    /// The one way to make a snapshot: the closure of the document's selections, the
+    /// subtitles, and each package's name index, worked out from `catalogue` once.
+    fn new(document: CampaignDocument, catalogue: Catalogue) -> Self {
+        let closure = catalogue.closure(&document.selections, document.campaign.id);
+        let entry_words = catalogue
+            .modules
+            .iter()
+            .map(|package| (package.id, entry_words(&catalogue, package)))
+            .collect();
+        Self {
+            closure: (document.selections.clone(), closure),
+            document,
+            subtitles: crate::library::catalogue_subtitles(&catalogue),
+            catalogue,
+            issues: None,
+            entry_ids: None,
+            entry_words,
+        }
+    }
+}
+
+/// The index of `package`'s entry names, in its entry order. Each name it reads counts in
+/// `view::NAMES_READ`, so a test sees a search that makes it.
+fn entry_words(
+    catalogue: &Catalogue,
+    package: &crate::content_workspace::ModuleIndex,
+) -> splat_content::matching::WordIndex {
+    splat_content::matching::WordIndex::new(package.entries.len(), |at, add| {
+        if let Some(entry) = catalogue.entries.get(&package.entries[at]) {
+            #[cfg(any(test, feature = "test-support"))]
+            view::NAMES_READ.with(|read| read.set(read.get() + 1));
+            add(&entry.entry.name.to_lowercase());
+        }
+    })
 }
 
 /// Sorted entry ids, with the package and search words they were worked out for.
@@ -2178,16 +2215,7 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
         .unwrap_or_default();
     let result = CampaignDocument::load_with_modules(campaign, modules).and_then(|document| {
         let catalogue = Catalogue::load(modules, Some(campaign))?;
-        let closure = catalogue.closure(&document.selections, document.campaign.id);
-        Ok(Snapshot {
-            closure: (document.selections.clone(), closure),
-            document,
-            subtitles: crate::library::catalogue_subtitles(&catalogue),
-            catalogue,
-            issues: None,
-            entry_ids: None,
-            entry_words: Default::default(),
-        })
+        Ok(Snapshot::new(document, catalogue))
     });
     (repairs, result)
 }
