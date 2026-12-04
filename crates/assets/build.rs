@@ -15,6 +15,10 @@ fn main() {
 
 /// Embed a copy of a large JSON file without the layout whitespace. Startup reads it
 /// byte by byte, and most of the pretty-printed file is indentation.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a build script writes only into Cargo's OUT_DIR"
+)]
 fn compact_json(source: &str, name: &str) {
     let text = std::fs::read(source).expect("built-in JSON is readable");
     let mut out = Vec::with_capacity(text.len());

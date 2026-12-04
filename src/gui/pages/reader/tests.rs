@@ -1,5 +1,9 @@
 //! The Reader's screenshots and interaction tests: the Markdown view and the entry views, drawn
 //! in place of the page (`State::preview`) at the widths the scenarios show them.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use super::Preview;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;

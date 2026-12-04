@@ -16,7 +16,6 @@
 //! A reading that the DM asks for, such as Refresh party or a force read, still saves.
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -94,7 +93,7 @@ fn parse(text: &str) -> Option<Holder> {
     })
 }
 
-fn text(holder: &Holder) -> String {
+fn text_of(holder: &Holder) -> String {
     let name = serde_yaml_ng::to_string(&holder.name).unwrap_or_default();
     format!(
         "---\n{KEY}\n  device: {}\n  name: {}\n  since: {}\n  until: {}\n---\n\n\
@@ -111,31 +110,84 @@ fn text(holder: &Holder) -> String {
     )
 }
 
-fn write(campaign: &Path, holder: &Holder) -> Result<(), String> {
-    let target = path(campaign);
-    let parent = target.parent().unwrap_or(campaign);
-    let written = (|| -> std::io::Result<()> {
-        fs::create_dir_all(parent)?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        temp.write_all(text(holder).as_bytes())?;
-        temp.as_file().sync_all()?;
-        temp.persist(&target).map_err(|e| e.error)?;
-        Ok(())
-    })();
-    written.map_err(|e| {
-        format!("Splat could not write {FILE} ({e}), so it does not save sheets automatically.")
+/// The note as Splat read it: its exact bytes (the baseline of a write), and its holder.
+struct Note {
+    bytes: Vec<u8>,
+    holder: Option<Holder>,
+}
+
+/// Whether every line of `text` is one Splat writes in the note: the front matter's markers,
+/// its key and fields, a blank line, and the sentence of `text` for any name. A merge by
+/// Obsidian Sync repeats such lines; a line the DM added is none of them.
+fn only_splats(text: &str) -> bool {
+    const MARK: &str = "\u{0}";
+    let sentence = text_of(&Holder {
+        device: Uuid::nil(),
+        name: MARK.to_owned(),
+        since: 0,
+        until: 0,
+    });
+    let sentence = sentence
+        .lines()
+        .find(|line| line.contains(MARK))
+        .unwrap_or_default();
+    let (start, end) = sentence.split_once(MARK).unwrap_or_default();
+    text.lines().all(|line| {
+        let field = line.trim_start();
+        line.trim().is_empty()
+            || line == "---"
+            || line.trim_end() == KEY
+            || ["device:", "name:", "since:", "until:"]
+                .iter()
+                .any(|name| line.starts_with(' ') && field.starts_with(name))
+            || (line.starts_with(start) && line.ends_with(end))
     })
 }
 
-/// The note, if it exists. A note that is not Splat's, or a path that cannot be read, is an
-/// error: Splat never replaces it.
-fn existing(campaign: &Path) -> Result<Option<Holder>, String> {
-    match fs::read_to_string(path(campaign)) {
-        Ok(text) if text.lines().any(|line| line.trim_end() == KEY) => Ok(parse(&text)),
-        Ok(_) => Err(format!(
-            "{FILE} is not Splat’s sheet writer note, so Splat does not save sheets \
-             automatically. Move or rename that note."
+/// Puts the holder in the note, only while it holds the bytes Splat read (`None`: no note):
+/// `file_batch::write`. `Ok(false)`: the note changed since the read (a sync carried another
+/// claim). That is no fault: it stays, and the next renewal reads it again.
+fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, String> {
+    use splat_campaign::file_batch::{Refusal, Written};
+    let path = path(campaign);
+    let fault = |e: &dyn std::fmt::Display| {
+        format!("Splat could not write {FILE} ({e}), so it does not save sheets automatically.")
+    };
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).map_err(|e| fault(&e))?;
+    }
+    match splat_campaign::file_batch::write(&path, read, Some(text_of(holder).as_bytes())) {
+        Written::Done(()) | Written::Unsynced((), _) => Ok(true),
+        Written::Refused(Refusal::Changed | Refusal::Exists) => Ok(false),
+        Written::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => Err(fault(&e)),
+        Written::NotRestored { kept, error } => Err(format!(
+            "{} So Splat does not save sheets automatically.",
+            splat_campaign::file_batch::not_restored_words(&path, &kept, &error)
         )),
+    }
+}
+
+/// The note, if it exists. A note that is not Splat's, one with words Splat did not write, or
+/// a path that cannot be read, is an error: Splat never replaces it.
+fn existing(campaign: &Path) -> Result<Option<Note>, String> {
+    match fs::read(path(campaign)) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            if !text.lines().any(|line| line.trim_end() == KEY) {
+                Err(format!(
+                    "{FILE} is not Splat’s sheet writer note, so Splat does not save sheets \
+                     automatically. Move or rename that note."
+                ))
+            } else if !only_splats(&text) {
+                Err(format!(
+                    "{FILE} has words that Splat did not write, so Splat does not save sheets \
+                     automatically. Move your words to another note."
+                ))
+            } else {
+                let holder = parse(&text);
+                Ok(Some(Note { bytes, holder }))
+            }
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!(
             "Splat could not read {FILE} ({e}), so it does not save sheets automatically."
@@ -152,10 +204,15 @@ fn held(holder: &Holder, now: u64) -> bool {
 /// Takes or renews the turn when it is free, run out or this computer's. Otherwise names the
 /// computer that has it.
 pub fn take(campaign: &Path, device: Uuid, name: &str, now: u64) -> Turn {
-    let holder = match existing(campaign) {
-        Ok(holder) => holder,
+    let note = match existing(campaign) {
+        Ok(note) => note,
         Err(message) => return Turn::Unavailable(message),
     };
+    let (read, holder) = match note {
+        Some(note) => (Some(note.bytes), note.holder),
+        None => (None, None),
+    };
+    let read = read.as_deref();
     match holder {
         Some(holder) if holder.device != device && held(&holder, now) => {
             Turn::Elsewhere(holder.name)
@@ -167,7 +224,8 @@ pub fn take(campaign: &Path, device: Uuid, name: &str, now: u64) -> Turn {
                     until: now + TURN,
                     ..holder.clone()
                 };
-                if let Err(message) = write(campaign, &renewed) {
+                // A note that changed since the read is read again at the next renewal.
+                if let Err(message) = write(campaign, read, &renewed) {
                     return Turn::Unavailable(message);
                 }
             }
@@ -184,8 +242,10 @@ pub fn take(campaign: &Path, device: Uuid, name: &str, now: u64) -> Turn {
                 since: now,
                 until: now + TURN,
             };
-            match write(campaign, &claim) {
-                Ok(()) => Turn::Settling,
+            // A claim that meets a changed note saves nothing yet: the next renewal reads the
+            // note again and decides.
+            match write(campaign, read, &claim) {
+                Ok(_) => Turn::Settling,
                 Err(message) => Turn::Unavailable(message),
             }
         }
@@ -195,11 +255,13 @@ pub fn take(campaign: &Path, device: Uuid, name: &str, now: u64) -> Turn {
 /// Ends this computer's turn at once, so that another computer can take it. A computer whose
 /// sheet saves fail calls this, so that it does not hold the turn while it saves nothing.
 pub fn release(campaign: &Path, device: Uuid, now: u64) {
-    if let Ok(Some(holder)) = existing(campaign)
+    if let Ok(Some(note)) = existing(campaign)
+        && let Some(holder) = note.holder.clone()
         && holder.device == device
     {
         let _ = write(
             campaign,
+            Some(&note.bytes),
             &Holder {
                 until: now,
                 ..holder
@@ -211,18 +273,23 @@ pub fn release(campaign: &Path, device: Uuid, now: u64) {
 /// Writes a note for a test that needs a turn already settled.
 #[cfg(any(test, feature = "test-support"))]
 pub fn hold(campaign: &Path, holder: &Holder) {
-    write(campaign, holder).unwrap();
+    let read = fs::read(path(campaign)).ok();
+    assert!(write(campaign, read.as_deref(), holder).unwrap());
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     const A: Uuid = Uuid::from_u128(1);
     const B: Uuid = Uuid::from_u128(2);
 
     fn read(campaign: &Path) -> Option<Holder> {
-        existing(campaign).unwrap()
+        existing(campaign).unwrap().and_then(|note| note.holder)
     }
 
     #[test]
@@ -297,6 +364,25 @@ mod tests {
         assert_eq!(
             fs::read_to_string(path(root.path())).unwrap(),
             "# My own note\n"
+        );
+        // Splat's note with a line the DM added: the renewal keeps the words and says why it
+        // stops.
+        fs::remove_file(path(root.path())).unwrap();
+        take(root.path(), A, "Desk", 1_000);
+        let added = format!(
+            "{}\nBring the dice bag.\n",
+            fs::read_to_string(path(root.path())).unwrap()
+        );
+        fs::write(path(root.path()), &added).unwrap();
+        let later = 1_000 + TURN - RENEW_BELOW + 1;
+        let Turn::Unavailable(words) = take(root.path(), A, "Desk", later) else {
+            panic!("a note with the DM's words is not renewed");
+        };
+        assert!(words.contains("words that Splat did not write"), "{words}");
+        assert_eq!(
+            fs::read_to_string(path(root.path())).unwrap(),
+            added,
+            "the DM's words stay"
         );
     }
 

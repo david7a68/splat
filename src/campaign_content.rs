@@ -161,10 +161,6 @@ impl Repair {
     /// Save asks its own question again, then writes. A refusal is Invalid with its cause, never
     /// a failed Save: `Not saved.` belongs only to a write that failed on the disk. True when the
     /// draft was written.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "campaign content written by an Apply, not the text of a world note"
-    )]
     fn save(&mut self, campaign: &Campaign) -> bool {
         let (refusal, line) = crate::world::repair::refusal(campaign, &self.path, &self.draft);
         if refusal.is_some() {
@@ -172,12 +168,17 @@ impl Repair {
             self.failure = None;
             return false;
         }
-        match write_note(
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "campaign content written by an Apply, not the text of a world note"
+        )]
+        let result = write_note(
             &campaign.path,
             &self.path,
             Some(&self.baseline),
             &self.draft,
-        ) {
+        );
+        match result {
             Ok(_) => {
                 self.baseline = crate::design::memo::Revised::new(self.draft.as_str().to_owned());
                 self.failure = None;

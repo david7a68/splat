@@ -1,5 +1,9 @@
 //! The note editor against the plain source editor, on one invented note with every kind of
 //! block.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use super::{EditAnswer, NoteEditor, NoteHandle, SET_VALUES};
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;

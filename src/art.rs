@@ -90,6 +90,10 @@ pub fn use_index(ctx: &StateContext, index: Arc<ArtIndex>) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     use std::fs;
 
