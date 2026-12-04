@@ -1843,10 +1843,15 @@ fn lookup_follows_the_grid_and_the_page() {
         .map(|at| format!("Line {at}: the ferry waits at the Quillback ford.\n\n"))
         .collect();
     load_session(&mut shell, &format!("# Session\n\n{long}"));
+    // The tile reads the found notes again when it comes into view.
+    shell.press("ctrl-2");
     shell.press("ctrl-1");
     assert_eq!(lookup_place(&mut shell), Place::Tile);
-    shell.press("ctrl-k");
-    shell.type_text("quillback");
+    shell.update(|root, _, cx| {
+        root.app.lookup.set_query("quillback");
+        cx.notify();
+    });
+    shell.settle();
     let written = |shell: &mut Shell| {
         shell.read(|root| {
             matches!(
