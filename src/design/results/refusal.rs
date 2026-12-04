@@ -258,6 +258,8 @@ pub enum Kind {
     Scene,
     /// A creature from a stat block: `creature Cinder Wolf`.
     Creature,
+    /// An encounter group: `group Goblin Wave`.
+    Group,
     /// An NPC: `NPC Rook Ambry`.
     Npc,
     /// An entry of a tracker's history in `Trackers.md`, by its label: `entry “Take seal”`.
@@ -275,6 +277,7 @@ impl Kind {
             Self::Recording => format!("recording for {name}"),
             Self::Scene => format!("scene “{name}”"),
             Self::Creature => format!("creature {name}"),
+            Self::Group => format!("group {name}"),
             Self::Npc => format!("NPC {name}"),
             Self::Entry => format!("entry “{name}”"),
             Self::Run => format!("run of {name}"),
@@ -523,7 +526,8 @@ pub enum FailedAct {
     NotRecorded { act: Name },
     /// A tracker's roll: `Nothing was rolled on Wandering.`
     NotRolled { table: Name },
-    /// The Undo of a tracker's act: `Nothing was undone for Take seal.`
+    /// The Undo of a tracker's act or of a run's step: `Nothing was undone for Take seal.`,
+    /// `Nothing was undone for 7 damage to Cinder Wolf.`
     NotUndone { act: Name },
     /// The Undo of a change of a file Splat writes whole (`DM screen.json`): `Nothing was put
     /// back.`
@@ -712,6 +716,9 @@ pub enum Step {
     AddLine { tracker: Name, line: Name },
     /// `Type the amount in the action’s field`
     TypeAmount,
+    /// `Choose how to keep this run`: Save as a new run, or Replace the file with this run, in
+    /// the run's footer, after its file changed on disk.
+    KeepRun,
 }
 
 impl Step {
@@ -763,6 +770,7 @@ impl Step {
                 tracker.as_str()
             ),
             Self::TypeAmount => "Type the amount in the action’s field".to_owned(),
+            Self::KeepRun => "Choose how to keep this run".to_owned(),
         }
     }
 }
@@ -1707,6 +1715,20 @@ mod tests {
                 ),
                 "The entry “Take seal” was not put back into Trackers.md. The entry before it \
                  changed on disk. Check Trackers.md first.",
+                Tone::Warning,
+            ),
+            // The encounter tile's Add to fight of a planned group (#1021 review).
+            (
+                Refusal::new(
+                    FailedAct::NotAdded {
+                        what: Thing::new(Kind::Group, name("Goblin Wave")),
+                        to: name("Bridge Ambush"),
+                    },
+                    Cause::Changed(File::RunFile),
+                    Recovery::First(Step::KeepRun),
+                ),
+                "The group Goblin Wave was not added to Bridge Ambush. The run file changed on \
+                 disk. Choose how to keep this run first.",
                 Tone::Warning,
             ),
             // World's and Lookup's Add to fight (W0).

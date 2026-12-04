@@ -704,12 +704,22 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
 }
 
 /// A found note or event (`written_reader`): its title, where it lives with its open action,
-/// the lines that have the words, then its words.
-fn written(root: &SplatRoot, at: usize, query: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// the lines that have the words, then its words. Its scroll and its found lines are kept by the
+/// note (`State::written_view`), so the note keeps its place across a change of host.
+fn written(
+    root: &mut SplatRoot,
+    at: usize,
+    query: &str,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
-    let Some(note) = root.app.lookup.written_at(at) else {
+    let SplatRoot { app, pages, .. } = root;
+    let Some(note) = app.lookup.written_at(at) else {
         return div().into_any_element();
     };
+    let (view, found) = pages
+        .lookup
+        .written_view(note, app.lookup.written_revision(), query);
     let place = match note.place {
         crate::lookup::WrittenIn::Session(_) => "Open this session",
         crate::lookup::WrittenIn::Event(_) => "Open on the timeline",
@@ -730,25 +740,20 @@ fn written(root: &SplatRoot, at: usize, query: &str, cx: &mut Context<SplatRoot>
                 })),
         )
         .child(kit::gap(L));
-    let found: Vec<&str> = note
-        .text
-        .lines()
-        .filter(|line| !query.is_empty() && line.to_lowercase().contains(query))
-        .take(3)
-        .collect();
-    if !found.is_empty() && note.text.lines().count() > 12 {
+    if !found.lines.is_empty() && found.long {
         column = column.child(kit::label("Found here", 0));
-        for line in found {
-            column = column.child(kit::text(
-                Type::Body,
-                c.text,
-                line.trim_start_matches(['#', '-', '*', ' ']).to_owned(),
-            ));
+        for line in found.lines.iter() {
+            column = column.child(kit::text(Type::Body, c.text, line.clone()));
         }
         column = column.child(kit::rule());
     }
+    // The note's words, shared: the same string on each frame until the notes are read again.
     let text = SharedString::from(note.text.clone());
     column =
         column.child(kit::markdown::Markdown::new(("lookup-written-text", at), text).compact());
-    kit::scroll_column(("lookup-written", at), column.pr(S)).into_any_element()
+    kit::Pane::new(("lookup-written", at))
+        .flush()
+        .scroll_ruled(&view.scroll)
+        .child(column.pr(S))
+        .into_any_element()
 }

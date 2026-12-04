@@ -871,6 +871,7 @@ impl Texts {
                     super::file_fault::FileFault::read(relative, &error).message()
                 }
                 Refusal::Io(error) => super::file_fault::write_error(relative)(error),
+                Refusal::NotRestored(words) => words,
             })
     }
 
