@@ -4556,11 +4556,13 @@ impl Encounters {
         if let Some(landed) = landed {
             self.land(landed);
         }
+        // A held page still asks: the read starts and waits, as a test that holds reads expects
+        // after a save. The run list is read on this thread, so it waits for the hold's end.
+        if let Some(inputs) = inputs {
+            self.follow_reads(inputs);
+        }
         if !held {
             self.follow_run_folder();
-            if let Some(inputs) = inputs {
-                self.follow_reads(inputs);
-            }
         }
         // Only a dropped key can leave a dead result. Ending a result can drop the last copy of
         // another draft (a removed group's Undo holds that group), so it looks again.
