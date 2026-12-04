@@ -18,7 +18,7 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::trackers::view::{Act, AskedIn, DueRow, LineWords, RULES_ROUTE, TrackerPress};
+use crate::trackers::view::{Act, AskedIn, Asker, DueRow, LineWords, RULES_ROUTE, TrackerPress};
 use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -437,9 +437,9 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
                 if let Some(press) = pressed.take()
                     && let Some(ticket) = &press.ticket
                 {
-                    root.app
-                        .trackers
-                        .press_footer(press.id, ticket, AskedIn::Trackers);
+                    // The ticket says the line is the one drawn; the press carries its owner.
+                    let asker = root.app.trackers.asker(AskedIn::Trackers);
+                    root.app.trackers.press_footer(press.id, ticket, asker);
                     cx.notify();
                 }
             },
@@ -469,7 +469,8 @@ fn body(
             kit::Button::quiet("trackers-read-again", "Try again")
                 .density(Density::Read)
                 .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.trackers.read_again(AskedIn::Trackers);
+                    let asker = root.app.trackers.asker(AskedIn::Trackers);
+                    root.app.trackers.read_again(asker);
                     cx.notify();
                 })),
         );
@@ -524,6 +525,8 @@ fn body(
     let asking = trackers
         .asking(&AskedIn::Trackers)
         .map(|asking| (asking.action.clone(), asking.typed.to_owned()));
+    // Each action's press carries the owner the lines were drawn for (`trackers::view::Asker`).
+    let asker = trackers.asker(AskedIn::Trackers);
     let pinned: Vec<&TrackerView> = laid.trackers.iter().filter(|t| t.pin).collect();
     if !pinned.is_empty() {
         column = column.child(kit::heading(
@@ -539,7 +542,7 @@ fn body(
                 tracker,
                 &asking,
                 focus,
-                (&state.hold, &state.scroll),
+                (&state.hold, &state.scroll, &asker),
                 window,
                 cx,
             ));
@@ -565,7 +568,7 @@ fn body(
                     tracker,
                     &asking,
                     focus,
-                    (&state.hold, &state.scroll),
+                    (&state.hold, &state.scroll, &asker),
                     window,
                     cx,
                 ));
@@ -623,6 +626,8 @@ pub(crate) fn section_heading(
 /// each proposed change, then `Done` and the row's menu (`Dismiss`, `Dismiss all`) at its end.
 fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
+    // Each press carries the owner the row was drawn for (`trackers::view::Asker`).
+    let asker = trackers.asker(AskedIn::Trackers);
     let parts = &row.parts;
     // By the notice, not the row's place: a control keeps its id (and its focus) when a row
     // above it goes.
@@ -632,17 +637,18 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
     };
     let id = |part: &str| ElementId::Name(format!("trackers-due-{notice}-{part}").into());
     let finish = {
-        let (done_notice, ticks) = (row.notice.clone(), parts.ticks.clone());
+        let (done_notice, ticks, done_by) =
+            (row.notice.clone(), parts.ticks.clone(), asker.clone());
         let done = kit::Button::quiet(id("done"), parts.finish.clone())
             .name(parts.done_name.clone())
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, _, cx| {
                 root.app
                     .trackers
-                    .press_done(&done_notice, &ticks, AskedIn::Trackers);
+                    .press_done(&done_notice, &ticks, done_by.clone());
                 cx.notify();
             }));
-        let dismiss_notice = row.notice.clone();
+        let (dismiss_notice, dismissed_by) = (row.notice.clone(), asker.clone());
         let mut menu = kit::MenuButton::new(
             id("menu"),
             kit::Button::quiet(id("more"), "")
@@ -654,17 +660,17 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
             move |root, _, _, cx| {
                 root.app
                     .trackers
-                    .press_dismiss(&dismiss_notice, AskedIn::Trackers);
+                    .press_dismiss(&dismiss_notice, dismissed_by.clone());
                 cx.notify();
             },
         )));
         if row.notice.days.len() > 1 {
-            let all = row.notice.clone();
+            let (all, all_by) = (row.notice.clone(), asker.clone());
             menu = menu.item(kit::MenuItem::new("Dismiss all").on_click(cx.listener(
                 move |root, _, _, cx| {
                     root.app
                         .trackers
-                        .press_in_view(Act::DismissAll(all.clone()), AskedIn::Trackers);
+                        .press_in_view(Act::DismissAll(all.clone()), all_by.clone());
                     cx.notify();
                 },
             )));
@@ -694,7 +700,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
     }
     block = block.child(words);
     for (slot, ((label, reason), table)) in parts.rolls.iter().zip(&row.tables).enumerate() {
-        let (notice, table) = (row.notice.clone(), table.clone());
+        let (notice, table, rolled_by) = (row.notice.clone(), table.clone(), asker.clone());
         block = block.child(
             div()
                 .flex()
@@ -710,7 +716,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
                         .on_click(cx.listener(move |root, _, _, cx| {
                             root.app.trackers.press_in_view(
                                 Act::Roll(notice.clone(), table.clone()),
-                                AskedIn::Trackers,
+                                rolled_by.clone(),
                             );
                             cx.notify();
                         })),
@@ -752,12 +758,12 @@ fn tracker_lines(
     tracker: &TrackerView,
     asking: &Option<(crate::trackers::ActionRef, String)>,
     focus: bool,
-    held: (&Rc<Hold>, &ScrollHandle),
+    held: (&Rc<Hold>, &ScrollHandle, &Asker),
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let (hold, scroll) = held;
+    let (hold, scroll, asker) = held;
     let indent = if tracker.title.is_some() { L } else { px(0.0) };
     let mut block = div().flex().flex_col().pb(XS);
     if let Some(title) = &tracker.title {
@@ -840,13 +846,13 @@ fn tracker_lines(
                     }));
                 return amount_in_place(&label, field);
             }
-            let pressed = held_name.clone();
+            let (pressed, by) = (held_name.clone(), asker.clone());
             let button = kit::Button::secondary(id, label)
                 .name(named.clone())
                 .density(Density::Read)
                 .on_click(cx.listener(move |root, _, _, cx| {
                     root.pages.trackers.hold.press(&pressed);
-                    root.app.trackers.press_quick(&action, AskedIn::Trackers);
+                    root.app.trackers.press_quick(&action, by.clone());
                     cx.notify();
                 }));
             // Where the action is in each frame, for the hold.

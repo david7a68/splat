@@ -16,7 +16,7 @@ use crate::design::memo::{Memo, Revision};
 use crate::gui::theme::{S, Type, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::ledger::NoticeRef;
-use crate::trackers::view::{ActOn, AskedIn, DueRow};
+use crate::trackers::view::{ActOn, Asker, DueRow};
 use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window, div};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -116,7 +116,8 @@ pub(super) fn view(
         });
     }
     let rows = list.list.clone();
-    let from = super::asked_in(&room.key);
+    // Each press carries the owner the rows were drawn for (`trackers::view::Asker`).
+    let from = root.app.trackers.asker(super::asked_in(&room.key));
     View::body(tile::rows(
         root,
         room,
@@ -130,7 +131,7 @@ pub(super) fn view(
 
 /// One notice: its words over its proposed changes, `Done` as the row's act and `Dismiss` as its
 /// second, each pressed in this tile (`from`).
-fn row(rows: &[DueRow], at: usize, from: &AskedIn) -> RowContent {
+fn row(rows: &[DueRow], at: usize, from: &Asker) -> RowContent {
     let c = colors();
     let Some(due) = rows.get(at) else {
         return RowContent {

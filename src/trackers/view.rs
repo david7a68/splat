@@ -25,10 +25,11 @@ pub(crate) struct ViewState {
     /// Proposed changes the DM unticked, by notice and the change's own key. Ticked is the
     /// default.
     unticked: HashSet<Tick>,
-    /// The act pressed in this frame, with the view it was pressed in. The shell applies it
-    /// after Lookup drew, once it has read the day count again, so an act uses the day at the
-    /// click; why it recorded nothing goes to that view alone (`reason`).
-    pressed: Option<(Act, AskedIn)>,
+    /// The act pressed in this frame, with the view it was pressed in and its owner at the press
+    /// ([`Asker`]). The shell applies it after Lookup drew, once it has read the day count again,
+    /// so an act uses the day at the click; why it recorded nothing goes to that view alone
+    /// (`reason`).
+    pressed: Option<(Act, Asker)>,
     /// Every quick action, worked out once for each revision of the trackers
     /// (`Trackers::quick_actions`).
     quick:
@@ -63,13 +64,33 @@ pub enum AskedIn {
     Tile { grid: String, tile: String },
 }
 
+/// What a press carries from the DM's event to its write: the view it was pressed in, and its
+/// owner, the campaign and the session played at that event. It is made when the DM presses
+/// (`Trackers::press_in_view`) or when an amount field opens (`Trackers::ask`), never at the
+/// write: the write takes the session it records under from it alone, and records nothing when
+/// it is no longer the one played (`Cause::SessionChanged`), so a press for one session never
+/// lands in another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asker {
+    pub(super) from: AskedIn,
+    pub(super) owner: Option<super::Played>,
+}
+
+impl Asker {
+    /// The view it was pressed in.
+    pub fn view(&self) -> &AskedIn {
+        &self.from
+    }
+}
+
 /// The amount field open: its action by its reference (`ActionRef`, never its place), the words
-/// typed so far, and the view it is open in. Enter presses that reference, so the write finds
-/// the action again (`find_quick`) and refuses one that changed since.
+/// typed so far, and its view and owner from its opening ([`Asker`]). Enter presses that
+/// reference, so the write finds the action again (`find_quick`) and refuses one that changed
+/// since, or one for a session no longer played.
 struct Asking {
     action: super::ActionRef,
     typed: String,
-    from: AskedIn,
+    asker: Asker,
 }
 
 /// The amount field as its own view draws it (`Trackers::asking`).
@@ -79,13 +100,13 @@ pub struct AskingView<'a> {
 }
 
 impl ViewState {
-    /// The amount field again in view `from`, with the number typed for an act that recorded
+    /// The amount field again for `asker`, with the number typed for an act that recorded
     /// nothing.
-    pub(super) fn ask_again(&mut self, action: super::ActionRef, amount: i64, from: AskedIn) {
+    pub(super) fn ask_again(&mut self, action: super::ActionRef, amount: i64, asker: Asker) {
         self.asking = Some(Asking {
             action,
             typed: amount.to_string(),
-            from,
+            asker,
         });
         self.focus_asking = true;
     }
@@ -156,7 +177,7 @@ impl Trackers {
         self.view
             .asking
             .as_ref()
-            .is_some_and(|asking| asking.from == *from)
+            .is_some_and(|asking| asking.asker.from == *from)
     }
 
     /// Is an amount field open in any view? Then no tile's digit presses an action.
@@ -172,15 +193,15 @@ impl Trackers {
     /// Apply the act pressed in a view. The shell calls it after `follow_clock`, so an act
     /// on a day notice reads the day count's one answer, also when it is not known.
     pub fn apply_pressed(&mut self) {
-        if let Some((act, from)) = self.view.pressed.take() {
-            apply(self, act, from);
+        if let Some((act, asker)) = self.view.pressed.take() {
+            apply(self, act, asker);
         }
     }
 
-    /// An act pressed in view `from`: the shell applies it (`apply_pressed`) after it has read
-    /// the day count again.
-    pub fn press_in_view(&mut self, act: Act, from: AskedIn) {
-        self.view.pressed = Some((act, from));
+    /// An act pressed by `asker` (its view and the owner the view was drawn for): the shell
+    /// applies it (`apply_pressed`) after it has read the day count again.
+    pub fn press_in_view(&mut self, act: Act, asker: Asker) {
+        self.view.pressed = Some((act, asker));
     }
 
     /// The amount field, to the view it is open in (`from`) and to no other.
@@ -188,27 +209,27 @@ impl Trackers {
         self.view
             .asking
             .as_ref()
-            .filter(|asking| asking.from == *from)
+            .filter(|asking| asking.asker.from == *from)
             .map(|asking| AskingView {
                 action: &asking.action,
                 typed: &asking.typed,
             })
     }
 
-    /// An action that asks for an amount was pressed in view `from`: its field opens in its
-    /// place there, with focus.
-    fn ask(&mut self, action: super::ActionRef, from: AskedIn) {
+    /// An action that asks for an amount was pressed by `asker`: its field opens in its place in
+    /// that view, with focus, and keeps the owner it opened for ([`Asker`]).
+    fn ask(&mut self, action: super::ActionRef, asker: Asker) {
         self.view.asking = Some(Asking {
             action,
             typed: String::new(),
-            from,
+            asker,
         });
         self.view.focus_asking = true;
     }
 
     /// The words typed in the amount field of view `from`.
     pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
-        if let Some(asking) = self.view.asking.as_mut().filter(|a| a.from == *from) {
+        if let Some(asking) = self.view.asking.as_mut().filter(|a| a.asker.from == *from) {
             words.clone_into(&mut asking.typed);
         }
     }
@@ -239,26 +260,29 @@ impl Trackers {
                 action: asking.action,
                 amount: Some(amount),
             },
-            asking.from,
+            asking.asker,
         ));
     }
 
-    /// The DM screen's tiles are hidden (another grid shows, Arrange begins, another page
-    /// shows): an amount field open in a tile ends there, and presses nothing; why a tile's act
-    /// recorded nothing ends too, so it does not show again when the tile does. Both are this
-    /// object's, so they end here, at the event that hides the tiles, and no later key of the
-    /// same batch types into the field or presses its action.
-    pub fn tiles_hidden(&mut self) {
+    /// DM screen tiles are hidden (another grid shows, Arrange begins, another page shows, the
+    /// file no longer holds a tile): an amount field open in one of them (`left`, by its grid and
+    /// tile ids) ends there, and presses nothing; why its act recorded nothing ends too, so it
+    /// does not show again when the tile does. Both are this object's, so they end here, at the
+    /// event that hides the tiles, and no later key of the same batch types into the field or
+    /// presses its action.
+    pub fn tiles_hidden(&mut self, left: &dyn Fn(&str, &str) -> bool) {
+        let gone =
+            |from: &AskedIn| matches!(from, AskedIn::Tile { grid, tile } if left(grid, tile));
         if self
             .view
             .asking
             .as_ref()
-            .is_some_and(|asking| matches!(asking.from, AskedIn::Tile { .. }))
+            .is_some_and(|asking| gone(&asking.asker.from))
         {
             self.view.asking = None;
             self.view.focus_asking = false;
         }
-        if matches!(self.reason, Some((AskedIn::Tile { .. }, _))) {
+        if self.reason.as_ref().is_some_and(|(from, _)| gone(from)) {
             self.reason = None;
         }
     }
@@ -293,15 +317,16 @@ impl Trackers {
         self.path()
     }
 
-    /// `Try again` on a ledger that cannot be read, in view `from`: read it again now.
-    pub fn read_again(&mut self, from: AskedIn) {
-        self.press_in_view(Act::ReadAgain, from);
+    /// `Try again` on a ledger that cannot be read, pressed by `asker`: read it again now.
+    pub fn read_again(&mut self, asker: Asker) {
+        self.press_in_view(Act::ReadAgain, asker);
     }
 
     /// `Done` pressed on this row of Trackers, as a click in the view leaves it for the shell.
     #[cfg(feature = "test-support")]
     pub fn press_done_in_view(&mut self, notice: &super::Notice, ticked: Vec<bool>) {
-        self.press_in_view(Act::Done(notice.clone(), ticked), AskedIn::Trackers);
+        let asker = self.asker(AskedIn::Trackers);
+        self.press_in_view(Act::Done(notice.clone(), ticked), asker);
     }
 }
 
@@ -337,8 +362,9 @@ impl TrackerPress {
     }
 }
 
-/// Apply `act`, pressed in view `from`: why it records nothing is that view's answer.
-fn apply(trackers: &mut Trackers, act: Act, from: AskedIn) {
+/// Apply `act`, pressed by `asker`: why it records nothing is its view's answer.
+fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
+    let from = &asker;
     match act {
         Act::Press { action, amount } => {
             trackers.press_at(
@@ -346,12 +372,14 @@ fn apply(trackers: &mut Trackers, act: Act, from: AskedIn) {
                 action.line.as_deref(),
                 action.quick(),
                 amount,
-                &from,
+                from,
             );
             match amount {
-                // A typed number of an act that recorded nothing stays in its field.
+                // A typed number of an act that recorded nothing stays in its field, which opens
+                // now, for the owner shown now.
                 Some(amount) if trackers.reason.is_some() => {
-                    trackers.view.ask_again(action, amount, from);
+                    let again = trackers.asker(asker.from);
+                    trackers.view.ask_again(action, amount, again);
                 }
                 _ if trackers.reason.is_none() => {
                     let made = trackers.newest.iter().map(|e| e.id.clone()).collect();
@@ -360,16 +388,16 @@ fn apply(trackers: &mut Trackers, act: Act, from: AskedIn) {
                 _ => {}
             }
         }
-        Act::Roll(notice, table) => trackers.roll_notice(&notice, &table, &from),
+        Act::Roll(notice, table) => trackers.roll_notice(&notice, &table, from),
         Act::Done(notice, ticked) => {
-            trackers.done(&notice, &ticked, &from);
+            trackers.done(&notice, &ticked, from);
             if trackers.reason.is_none() {
                 trackers.view.unticked.retain(|(id, _)| *id != notice.id);
             }
         }
-        Act::Dismiss(notice) => trackers.dismiss(&notice, &from),
-        Act::DismissAll(notice) => trackers.dismiss_all(&notice, &from),
-        Act::Undo(entries) => trackers.undo(&entries, &from),
+        Act::Dismiss(notice) => trackers.dismiss(&notice, from),
+        Act::DismissAll(notice) => trackers.dismiss_all(&notice, from),
+        Act::Undo(entries) => trackers.undo(&entries, from),
         Act::AddToTimeline(entry, label) => trackers.wants_timeline = Some((entry, label)),
         Act::UndoAdd(event) => {
             trackers.added = None;
@@ -595,11 +623,11 @@ impl Trackers {
         })
     }
 
-    /// A quick action pressed in view `from`, by its reference: an action that asks opens its
-    /// amount field there, any other is pressed (`press_in_view`); one the reference no longer
-    /// names is pressed too, and the write refuses it with its reason. Every view's press passes
-    /// here.
-    pub fn press_quick(&mut self, action: &super::ActionRef, from: AskedIn) {
+    /// A quick action pressed by `asker` (the view, and the owner it was drawn for), by its
+    /// reference: an action that asks opens its amount field there, any other is pressed
+    /// (`press_in_view`); one the reference no longer names is pressed too, and the write refuses
+    /// it with its reason. Every view's press passes here.
+    pub fn press_quick(&mut self, action: &super::ActionRef, from: Asker) {
         let asks = self
             .rules
             .def(&action.tracker)
@@ -619,7 +647,7 @@ impl Trackers {
         }
     }
 
-    /// A press in a footer line of the trackers' kept result, in view `from`, with the ticket of
+    /// A press in a footer line of the trackers' kept result, by `from`, with the ticket of
     /// the line it was made on. It acts only while that line is the newest act's; a line
     /// replaced since (another act, a read of the file, another campaign or session) does
     /// nothing.
@@ -627,7 +655,7 @@ impl Trackers {
         &mut self,
         press: TrackerPress,
         ticket: &crate::design::results::Ticket,
-        from: AskedIn,
+        from: Asker,
     ) {
         let Some(owner) = self.played_owner() else {
             return;
@@ -649,15 +677,15 @@ impl Trackers {
         }
     }
 
-    /// `Done` pressed on a Due row's notice as drawn, in view `from`, with its proposed changes'
+    /// `Done` pressed on a Due row's notice as drawn, by `from`, with its proposed changes'
     /// `ticks` (`DueParts::ticks`): each as the DM ticked it.
-    pub fn press_done(&mut self, notice: &super::Notice, ticks: &[Tick], from: AskedIn) {
+    pub fn press_done(&mut self, notice: &super::Notice, ticks: &[Tick], from: Asker) {
         let ticked = ticks.iter().map(|tick| self.ticked(tick)).collect();
         self.press_in_view(Act::Done(notice.clone(), ticked), from);
     }
 
-    /// `Dismiss` pressed on a Due row as drawn, in view `from`.
-    pub fn press_dismiss(&mut self, notice: &super::Notice, from: AskedIn) {
+    /// `Dismiss` pressed on a Due row as drawn, by `from`.
+    pub fn press_dismiss(&mut self, notice: &super::Notice, from: Asker) {
         self.press_in_view(Act::Dismiss(notice.clone()), from);
     }
 }

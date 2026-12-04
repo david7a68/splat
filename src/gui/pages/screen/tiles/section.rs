@@ -204,6 +204,54 @@ pub(crate) struct Kept {
     scroll: Option<Stamped<(NoteId, String), ()>>,
 }
 
+/// A section tile's editor while the input method holds a composition in it: the tile, and the
+/// draft and heading the editor is of. The one guard of a composition: while it holds, no event
+/// replaces that editor or its draft (a heading gone, a change of the session played, an outside
+/// edit of the tile's note or heading in the DM screen file, the session note's file moved). The
+/// tile keeps its editor on its draft and heading ([`body_state`]), and Sessions keeps that note
+/// open (`Sessions::gv_composing`). When the composition ends, its letters reach the draft
+/// through the editor, and only then does the tile follow.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Composing {
+    key: TileKey,
+    draft: NoteDraft,
+    heading: String,
+}
+
+impl Composing {
+    /// The session whose note it composes in.
+    pub(crate) fn session(&self) -> Option<Uuid> {
+        match self.draft {
+            NoteDraft::Session(session) => Some(session),
+            NoteDraft::World { .. } => None,
+        }
+    }
+}
+
+/// The section tile whose editor holds a composition now: at most one editor has the keyboard.
+/// Read once per frame (`screen::poll`), over the tiles' kept editors.
+pub(crate) fn composing(
+    root: &SplatRoot,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> Option<Composing> {
+    let loaded = root.pages.screen.loaded.as_ref()?;
+    for (key, state) in &loaded.tiles {
+        let Some(editor) = state.kind.section.editor.as_ref() else {
+            continue;
+        };
+        let ((draft, heading), handle) = editor.parts();
+        if handle.focused(window, cx) && handle.composing(window, cx) {
+            return Some(Composing {
+                key: key.clone(),
+                draft: *draft,
+                heading: heading.clone(),
+            });
+        }
+    }
+    None
+}
+
 /// Tile `key`'s editor of this session's note, while the tile shows it: the note's view
 /// `NoteView::Tile`, where the `/` menu reads its caret and draws.
 pub(crate) fn session_editor(root: &SplatRoot, key: &TileKey) -> Option<kit::NoteHandle> {
@@ -351,33 +399,37 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
             },
         },
         Target::Note(path) => {
-            let (Some(index), Some(campaign)) = (
-                root.app.lookup.index(),
-                root.app.campaigns.active_campaign(),
-            ) else {
+            let Some(campaign) = root.app.campaigns.active_campaign() else {
                 return Source::Stop(Stop::NoFile(path.clone()));
             };
-            let Some(at) = index.at_path(path) else {
-                return Source::Stop(Stop::NoFile(path.clone()));
-            };
-            let item = &index.items[at];
-            let name = item.entry.name.clone();
-            // The note open on Sessions, by its file: its one draft, as in a tile on this
-            // session's note. Sessions owns that file: when it could not open it, the tile says
-            // so, and reads no other copy of the session's words.
-            let file = campaign.path.join(&item.entry.path);
+            let index = root.app.lookup.index();
+            let at = index.as_ref().and_then(|index| index.at_path(path));
+            // The note open on Sessions, by its file, before the index: its one draft, as in a
+            // tile on this session's note. Sessions owns that file: when it could not open it,
+            // the tile says so, and reads no other copy of the session's words. The index need
+            // not hold it (a file whose properties cannot be read is not in it).
+            let file = campaign.path.join(path);
             if let Some(session) = root.app.sessions.gv_selected()
-                && root
+                && let Some(note) = root
                     .app
                     .sessions
                     .gv_note_of(session)
-                    .is_some_and(|note| note.path == file)
+                    .filter(|note| note.path == file)
             {
+                let name = match (&index, at) {
+                    (Some(index), Some(at)) => index.items[at].entry.name.clone(),
+                    _ => note.label(),
+                };
                 return match root.app.sessions.gv_note_snapshot() {
                     Some(_) => session_source(root, session, Some(name)),
                     None => Source::Stop(not_opened(root, session)),
                 };
             }
+            let (Some(index), Some(at)) = (index, at) else {
+                return Source::Stop(Stop::NoFile(path.clone()));
+            };
+            let item = &index.items[at];
+            let name = item.entry.name.clone();
             if !crate::world::edit::editable(item, &index) {
                 return Source::Read {
                     id: item.entry.id,
@@ -639,6 +691,8 @@ enum BodyState {
         draft: NoteDraft,
         snapshot: Snapshot,
         name: Option<String>,
+        /// The heading the editor is of: the tile's, or the one a composition holds.
+        heading: String,
     },
     /// A note with no draft, read: its words in the index, and the bytes under the heading.
     Read {
@@ -660,7 +714,33 @@ fn body_state(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> BodyState {
-    let (draft, snapshot, name, found) = match source(root, &section.target) {
+    let source = source(root, &section.target);
+    // A composition in this tile's editor holds it on its draft and heading, whatever the
+    // source or the settings now name ([`Composing`]), while that draft answers.
+    if let Some(held) = root
+        .pages
+        .screen
+        .composing
+        .clone()
+        .filter(|held| held.key == *key)
+    {
+        let same = matches!(&source, Source::Draft { draft, .. } if *draft == held.draft);
+        if !(same && held.heading == section.heading)
+            && let Some((snapshot, _)) = held.draft.words(root)
+        {
+            let name = match &source {
+                Source::Draft { name, .. } if same => name.clone(),
+                _ => None,
+            };
+            return BodyState::Editing {
+                draft: held.draft,
+                snapshot,
+                name,
+                heading: held.heading,
+            };
+        }
+    }
+    let (draft, snapshot, name, found) = match source {
         Source::Stop(stop) => return BodyState::Stop(stop),
         Source::Read {
             id,
@@ -711,21 +791,25 @@ fn body_state(
         && editor
             .as_ref()
             .is_some_and(|handle| handle.composing(window, cx));
+    let heading = section.heading.clone();
     match found {
         Resolved::Words(_) | Resolved::Empty { .. } if writing => BodyState::Editing {
             draft,
             snapshot,
             name,
+            heading,
         },
         Resolved::Missing { .. } if composing => BodyState::Editing {
             draft,
             snapshot,
             name,
+            heading,
         },
         Resolved::Words(_) => BodyState::Editing {
             draft,
             snapshot,
             name,
+            heading,
         },
         Resolved::Missing { add } => BodyState::Missing {
             draft: true,
@@ -919,12 +1003,12 @@ pub(super) fn view(
             draft,
             snapshot,
             name,
+            heading,
         } => editing(
             root,
             tile,
-            section,
             room,
-            (draft, snapshot, name),
+            (draft, snapshot, name, heading),
             window,
             cx,
         ),
@@ -944,20 +1028,19 @@ fn named(name: Option<String>, room: &Room, window: &mut Window) -> Vec<gpui::An
 fn editing(
     root: &mut SplatRoot,
     tile: &Tile,
-    section: &Section,
     room: &Room,
-    (draft, snapshot, name): (NoteDraft, Snapshot, Option<String>),
+    (draft, snapshot, name, heading): (NoteDraft, Snapshot, Option<String>, String),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
     let actions = named(name.clone(), room, window);
-    let handle = editor(root, &room.key, draft, &section.heading, window, cx);
+    let handle = editor(root, &room.key, draft, &heading, window, cx);
     handle.follow(&snapshot, window, cx);
     let focused = handle.focused(window, cx);
     if let (true, NoteDraft::World { campaign, id }) = (focused, draft) {
         world_texts(root).writing(campaign, id);
     }
-    let scroll = scroll_for(root, &room.key, NoteId::Draft(draft), &section.heading, cx);
+    let scroll = scroll_for(root, &room.key, NoteId::Draft(draft), &heading, cx);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let edits = room.key.clone();
     let mut editor = kit::NoteEditor::new(element(&room.key, "note"), snapshot)

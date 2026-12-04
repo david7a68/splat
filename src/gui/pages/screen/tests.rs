@@ -3749,6 +3749,25 @@ fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
         );
     }
     shell.capture("screen-section-sync__01-not-opened__1920x1080");
+    // The index reads the campaign again and leaves the broken file out: the tile on its path
+    // still names it, by Sessions' note, not by the index.
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    let held = relative.clone();
+    assert!(
+        shell.read(move |root| root
+            .app
+            .lookup
+            .index()
+            .is_some_and(|index| index.at_path(&held).is_none())),
+        "the index does not hold the broken file"
+    );
+    let words = painted_in(&mut shell, "Open threads");
+    assert!(
+        words.contains(&format!("“{label}” could not be opened.")),
+        "the tile on its path names the file: {words}"
+    );
 }
 
 /// A, an unrelated B, and Undo of A across two tiles on two notes (this session's, and a world
@@ -4027,6 +4046,82 @@ fn a_missing_heading_and_the_next_session() {
         "the new session's note is open"
     );
     shell.capture("screen-section-missing__03-next-session__1920x1080");
+    // A sync brings a newer session while the DM composes in the tile, after words not saved
+    // yet. The tile stays on the note it composes in, and Sessions keeps that draft open, until
+    // the composition ends (`tiles::Composing`); the letters land where they were composed, the
+    // note is saved with them, and only then does the tile follow to the newer note. Each file
+    // holds exactly its own words.
+    load_session(&mut shell, SESSION_WORDS);
+    let first = session_file(&mut shell);
+    let first_session = shell.read(|root| root.app.sessions.gv_selected());
+    let saved = fs::read_to_string(&first).unwrap();
+    let prefix = saved
+        .strip_suffix(SESSION_WORDS)
+        .expect("the file holds the words")
+        .to_owned();
+    shell.press("alt-2");
+    shell.press("enter");
+    shell.type_text("Rain");
+    let typed = session_words(&mut shell);
+    assert!(
+        typed.contains("Rain"),
+        "the DM writes in the tile: {typed:?}"
+    );
+    let note = section_note(&mut shell, "happened");
+    shell.update(move |_, window, cx| note.compose("か", window, cx));
+    let newer = uuid::Uuid::from_u128(0x5e55_0999);
+    let synced: String = saved
+        .split_inclusive('\n')
+        .map(|line| {
+            if line.starts_with("session_id:") {
+                format!("session_id: {newer}\n")
+            } else if line.starts_with("session_number:") {
+                "session_number: 99\n".to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    assert_ne!(synced, saved);
+    let newer_file = first.with_file_name("99 Synced.md");
+    fs::write(&newer_file, &synced).unwrap();
+    shell.update(|root, _, cx| {
+        root.app.sessions.scan_folder_now();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(
+        shell.update(|root, _, _| root.app.sessions.played_session()),
+        crate::sessions::page::Played::Session(newer),
+        "the synced session is the one played"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_selected()),
+        first_session,
+        "the note composed in stays open"
+    );
+    let note = section_note(&mut shell, "happened");
+    shell.update(move |_, window, cx| note.commit("楓", window, cx));
+    shell.settle();
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_selected()),
+        Some(newer),
+        "after the composition, the tile follows to the newer note"
+    );
+    assert_eq!(
+        fs::read_to_string(&first).unwrap(),
+        format!("{prefix}{}", typed.replacen("Rain", "Rain楓", 1)),
+        "the note composed in holds the words and the letters, saved"
+    );
+    assert_eq!(
+        fs::read_to_string(&newer_file).unwrap(),
+        synced,
+        "the newer note holds its own words only"
+    );
+    assert!(
+        !painted_in(&mut shell, "What happened").contains("Rain"),
+        "the tile shows the newer note"
+    );
 }
 
 /// Each state of the section tile at each size: words in a wide and in a narrow tall span, a
@@ -5670,11 +5765,13 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.capture(&format!("screen-trackers__05-several-chosen__{suffix}"));
         shell.update(|root, _, cx| {
             let first = crate::trackers::view::due_rows(&root.app.trackers).remove(0);
-            root.app.trackers.press_done(
-                &first.notice,
-                &first.parts.ticks,
-                crate::trackers::view::AskedIn::Trackers,
-            );
+            let asker = root
+                .app
+                .trackers
+                .asker(crate::trackers::view::AskedIn::Trackers);
+            root.app
+                .trackers
+                .press_done(&first.notice, &first.parts.ticks, asker);
             cx.notify();
         });
         assert_eq!(notices(&mut shell), both[1..], "the first is done");
@@ -5692,11 +5789,13 @@ fn the_due_tile_is_the_trackers_due_list() {
         );
         shell.update(|root, _, cx| {
             let last = crate::trackers::view::due_rows(&root.app.trackers).remove(0);
-            root.app.trackers.press_done(
-                &last.notice,
-                &last.parts.ticks,
-                crate::trackers::view::AskedIn::Trackers,
-            );
+            let asker = root
+                .app
+                .trackers
+                .asker(crate::trackers::view::AskedIn::Trackers);
+            root.app
+                .trackers
+                .press_done(&last.notice, &last.parts.ticks, asker);
             cx.notify();
         });
         assert!(notices(&mut shell).is_empty(), "its own is done");
@@ -5879,6 +5978,63 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         shell.capture(&format!("screen-quick__06-amount-refused__{suffix}"));
         shell.press("escape");
+        // The amount field opens while tonight's session is played, and a sync makes a newer
+        // one the session played before Enter. The press is for the session its field opened
+        // in (`trackers::view::Asker`): it records under neither, and the tile says why.
+        shell.press("alt-1 3");
+        shell.type_text("6");
+        assert_eq!(
+            shell.read(|root| root.app.trackers.test_typed().map(str::to_owned)),
+            Some("6".to_owned()),
+            "the field is open with the number"
+        );
+        let ledger = shell
+            .read(|root| root.app.trackers.ledger_path())
+            .expect("Trackers.md");
+        let ledger_before = fs::read(&ledger).ok();
+        let tonight = session_file(&mut shell);
+        let tonight_text = fs::read_to_string(&tonight).unwrap();
+        let newer: String = tonight_text
+            .split_inclusive('\n')
+            .map(|line| {
+                if line.starts_with("session_id:") {
+                    format!("session_id: {}\n", uuid::Uuid::from_u128(0x5e55_0998))
+                } else if line.starts_with("session_number:") {
+                    "session_number: 98\n".to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+        let newer_file = tonight.with_file_name("98 Synced.md");
+        fs::write(&newer_file, &newer).unwrap();
+        let rescan = |shell: &mut Shell| {
+            shell.update(|root, _, cx| {
+                root.app.sessions.scan_folder_now();
+                cx.notify();
+            });
+            shell.settle();
+        };
+        rescan(&mut shell);
+        assert_eq!(
+            shell.update(|root, _, _| root.app.sessions.played_session()),
+            crate::sessions::page::Played::Session(uuid::Uuid::from_u128(0x5e55_0998)),
+            "the synced session is the one played"
+        );
+        shell.press("enter");
+        assert_eq!(
+            fs::read(&ledger).ok(),
+            ledger_before,
+            "neither session receives the press"
+        );
+        assert!(
+            words_in(&mut shell, "quick").contains("The session being played changed."),
+            "the tile says why: {}",
+            words_in(&mut shell, "quick")
+        );
+        shell.press("escape");
+        fs::remove_file(&newer_file).unwrap();
+        rescan(&mut shell);
         // The rule changes while the amount field is open: Enter presses the action the field
         // was opened for, so the write finds no such action, says why in the tile's footer, and
         // the number stays in the field.
@@ -5928,6 +6084,28 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "Trackers shows no reason of a tile's act"
         );
         shell.press("ctrl-t");
+        // A sync that takes the tile out of the file: it leaves the screen, and its answer ends
+        // with it (`screen::tiles_hidden`); the same tile back does not bring the answer back.
+        write_screen(
+            &mut shell,
+            &tracker_tiles().replacen(r#""id": "quick""#, r#""id": "elsewhere""#, 1),
+        );
+        assert_eq!(
+            painted(&mut shell).matches(reason).count(),
+            0,
+            "the tile left"
+        );
+        write_screen(&mut shell, &tracker_tiles());
+        assert!(
+            in_tile(&mut shell, "quick", "Enter room"),
+            "the tile is back: {}",
+            words_in(&mut shell, "quick")
+        );
+        assert_eq!(
+            painted(&mut shell).matches(reason).count(),
+            0,
+            "its answer does not come back with it"
+        );
         // An outside edit of the house rule note takes the second action out of play, read as
         // the app reads it: its slot names it, muted, and the later actions keep their slots and
         // digits.
@@ -6072,6 +6250,84 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             shell.click("Done");
             continue;
         }
+        shell.click("Done");
+        // Nine at most. An outside edit names ten in the tile with none: `Enter room`, then nine
+        // that are not in play. The tile holds the first nine and says how many more the file
+        // names; its settings block a tenth box, say that the rest stay in the file, and Save
+        // writes them back after the nine, as they are.
+        let gone = |n: u32| {
+            format!(
+                r#"{{ "tracker": "race_clock", "label": "Gone {n}", "does": {{ "add": {n} }} }}"#
+            )
+        };
+        let enter = r#"{ "tracker": "race_clock", "label": "Enter room", "does": { "add": 10 } }"#;
+        let ten: Vec<String> = std::iter::once(enter.to_owned())
+            .chain((1..=9).map(gone))
+            .collect();
+        write_screen(
+            &mut shell,
+            &tracker_tiles().replace(
+                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }"#,
+                &format!(
+                    r#"{{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 5, "kind": "quick-actions", "actions": [{}] }}"#,
+                    ten.join(", ")
+                ),
+            ),
+        );
+        let words = words_in(&mut shell, "none");
+        assert!(
+            words.contains("Gone 8 (not in play)")
+                && !words.contains("Gone 9")
+                && words.contains("1 more chosen in DM screen.json."),
+            "the tile holds nine and names the rest: {words}"
+        );
+        shell.capture(&format!("screen-quick__09-nine-and-more__{suffix}"));
+        let actions_of_none = || {
+            let written: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            written["grids"][0]["tiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tile| tile["id"] == "none")
+                .unwrap()["actions"]
+                .clone()
+        };
+        let listed = |actions: &[String]| -> serde_json::Value {
+            serde_json::from_str(&format!("[{}]", actions.join(", "))).unwrap()
+        };
+        shell.click("Arrange");
+        shell.click("id:screen-settings-table-none");
+        assert!(
+            painted(&mut shell).contains(
+                "1 more chosen in DM screen.json. They stay in the file as they are, after these."
+            ),
+            "the settings say what the save does with the rest"
+        );
+        shell.capture(&format!("screen-quick__10-settings-nine__{suffix}"));
+        // A tenth box is blocked: a press ticks nothing.
+        shell.click("Reach Kitchens seal · Elapsed race time");
+        shell.click("Save");
+        assert_eq!(
+            actions_of_none(),
+            listed(&ten),
+            "no tenth, and the file's tenth entry stays where it was"
+        );
+        // With room, a tick goes last of the nine, and the rest follow it, as they are.
+        shell.click("id:screen-settings-table-none");
+        shell.click("Enter room · Elapsed race time");
+        shell.click("Reach Kitchens seal · Elapsed race time");
+        shell.click("Save");
+        let reach =
+            r#"{ "tracker": "race_clock", "label": "Reach Kitchens seal", "does": { "add": 10 } }"#;
+        let mut moved: Vec<String> = (1..=8).map(gone).collect();
+        moved.push(reach.to_owned());
+        moved.push(gone(9));
+        assert_eq!(
+            actions_of_none(),
+            listed(&moved),
+            "the nine as ticked, then the file's rest"
+        );
         shell.click("Done");
         write_screen(&mut shell, &tracker_tiles());
         // Two equal actions: an edit makes `Cistern or Sands` an `Enter room` that adds 10 too.

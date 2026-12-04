@@ -777,11 +777,30 @@ impl Trackers {
         })
     }
 
-    /// An act built from the values and notices of the file on disk, asked for in view `from`.
-    /// Why it wrote nothing shows on that view's result line, and on no other.
-    fn act(&mut self, act: Act<'_>, from: &view::AskedIn) {
+    /// The press `from` made for its owner ([`view::Asker`]): the session it records under, while
+    /// its campaign and session are the ones played now; else why it records nothing. The one
+    /// reader of a write's session: no write reads the session played by itself.
+    fn session_of(
+        &self,
+        from: &view::Asker,
+        failed: &crate::design::results::FailedAct,
+    ) -> Result<Option<Uuid>, Unrecorded> {
+        match (&from.owner, self.played_owner()) {
+            (Some(owner), Some(now)) if *owner == now => Ok(owner.session),
+            // No campaign: the write finds no file, and says nothing (`commit`).
+            (None, None) => Ok(None),
+            _ => Err(Unrecorded::Refused(crate::design::results::Refusal::new(
+                failed.clone(),
+                crate::design::results::Cause::SessionChanged,
+                crate::design::results::Recovery::PressAgain,
+            ))),
+        }
+    }
+
+    /// An act built from the values and notices of the file on disk, pressed by `from` (its view
+    /// and its owner). Why it wrote nothing shows on that view's result line, and on no other.
+    fn act(&mut self, act: Act<'_>, from: &view::Asker) {
         let today = self.today.clone();
-        let session = self.played;
         let next_id = self.next_id.unwrap_or(Uuid::new_v4);
         // What the act was, for its refusal: the action, the table, or the notice pressed.
         let failed = match &act {
@@ -797,10 +816,17 @@ impl Trackers {
                 }
             }
         };
+        let session = match self.session_of(from, &failed) {
+            Ok(session) => session,
+            Err(reason) => {
+                self.reason = Some((from.from.clone(), reason));
+                return;
+            }
+        };
         if let Err(Some(reason)) = self.commit(failed, |rules, ledger| {
             act.build(rules, ledger, &today, session, next_id)
         }) {
-            self.reason = Some((from.clone(), reason));
+            self.reason = Some((from.from.clone(), reason));
         }
     }
 
@@ -890,7 +916,7 @@ impl Trackers {
     /// amount is typed on Trackers, so a failed act opens Trackers' field again with it.
     #[cfg(feature = "test-support")]
     pub fn press(&mut self, key: &str, instance: Option<&str>, label: &str, asked: Option<i64>) {
-        let from = view::AskedIn::Trackers;
+        let from = self.asker(view::AskedIn::Trackers);
         self.press_at(key, instance, label.into(), asked, &from);
         if let Some(amount) = asked
             && self.reason.is_some()
@@ -913,7 +939,7 @@ impl Trackers {
         instance: Option<&str>,
         action: QuickRef<'_>,
         asked: Option<i64>,
-        from: &view::AskedIn,
+        from: &view::Asker,
     ) {
         self.act(
             Act::Press {
@@ -927,38 +953,53 @@ impl Trackers {
     }
 
     /// A notice's `Roll <table>`: for the next name when the table names its rolls.
-    pub fn roll_notice(&mut self, drawn: &Notice, table: &str, from: &view::AskedIn) {
+    pub fn roll_notice(&mut self, drawn: &Notice, table: &str, from: &view::Asker) {
         self.act(Act::Roll { drawn, table }, from);
     }
 
     /// `Done`: the ticked proposed changes and the notice's end, as one act.
-    pub fn done(&mut self, drawn: &Notice, ticked: &[bool], from: &view::AskedIn) {
+    pub fn done(&mut self, drawn: &Notice, ticked: &[bool], from: &view::Asker) {
         self.act(Act::Done { drawn, ticked }, from);
     }
 
     /// `Dismiss`: the notice ends, and nothing is applied.
-    pub fn dismiss(&mut self, drawn: &Notice, from: &view::AskedIn) {
+    pub fn dismiss(&mut self, drawn: &Notice, from: &view::Asker) {
         self.act(Act::Dismiss { drawn }, from);
     }
 
     /// `Dismiss all` on a day mark's row: each of its open days ends, as one act, and nothing is
     /// applied. The days must be the ones the row showed.
-    pub fn dismiss_all(&mut self, drawn: &Notice, from: &view::AskedIn) {
+    pub fn dismiss_all(&mut self, drawn: &Notice, from: &view::Asker) {
         self.act(Act::DismissAll { drawn }, from);
     }
 
     /// `Undo: <label>`: these entries, exactly as the line named them, leave the ledger. When a
     /// later entry about a notice would then count for nothing, it writes nothing and names it.
-    pub fn undo(&mut self, expected: &[Entry], from: &view::AskedIn) {
-        let session = self.played;
+    pub fn undo(&mut self, expected: &[Entry], from: &view::Asker) {
         let today = self.today.clone();
         let failed = crate::design::results::FailedAct::NotUndone {
             act: named(&label(&self.rules, &self.ledger, expected)),
         };
+        let session = match self.session_of(from, &failed) {
+            Ok(session) => session,
+            Err(reason) => {
+                self.reason = Some((from.from.clone(), reason));
+                return;
+            }
+        };
         if let Err(Some(reason)) = self.commit(failed, |rules, ledger| {
             undo_op(rules, &today, ledger, session, expected)
         }) {
-            self.reason = Some((from.clone(), reason));
+            self.reason = Some((from.from.clone(), reason));
+        }
+    }
+
+    /// What a press in view `from` carries now, at the DM's event: the view, and the campaign
+    /// and session played ([`view::Asker`]).
+    pub fn asker(&self, from: view::AskedIn) -> view::Asker {
+        view::Asker {
+            from,
+            owner: self.played_owner(),
         }
     }
 }

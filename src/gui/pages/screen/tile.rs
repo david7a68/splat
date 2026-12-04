@@ -118,6 +118,12 @@ impl<S: PartialEq, T> Stamped<S, T> {
         (self.stamp == *now).then_some(&self.value)
     }
 
+    /// What it was made from, and the value: for a reader that must find a value whatever it
+    /// was made from (a composition in an editor, `tiles::composing`).
+    pub fn parts(&self) -> (&S, &T) {
+        (&self.stamp, &self.value)
+    }
+
     /// The value to change, while `now` is what it was made from.
     pub fn get_mut(&mut self, now: &S) -> Option<&mut T> {
         (self.stamp == *now).then_some(&mut self.value)

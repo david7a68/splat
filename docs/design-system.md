@@ -1479,7 +1479,10 @@ message's icon column), which names the act, and `Add to Timeline` (a bordered `
 or on its own line under it, at the words, when both do not fit. `Add to Timeline` makes a Major event
 whose title is the act's label with the line it changed (`Take seal: Old Guard`). After `Add to Timeline` it says `Added to the Timeline.` with `Undo add` for 30 seconds; while the Timeline cannot save that event, it says the Timeline's own words as an error (`The timeline was not saved. <reason>`) with `Undo add`, and the event waits in the Timeline's draft. Why an act pressed in Trackers recorded nothing shows on
 the result line too, above the last act, until the next act or until the ledger is read again: a refusal as a
-warning, and a failed save as the error `Trackers.md was not saved: <reason>. Nothing was recorded.` The result line
+warning, and a failed save as the error `Trackers.md was not saved: <reason>. Nothing was recorded.` A press is
+for the session its view was drawn for (an amount, for the session its field opened in: `trackers::view::Asker`);
+when another session is played by the time it is written, it records nothing and says `Nothing was recorded for
+<action>. The session being played changed. Press it again to record it for this session.` The result line
 is drawn before anything else of the view, so these words stay in view when the row pressed went away. Nothing
 waits after a failed save: the DM presses again, and a number typed for `add: ask` stays in its field. When
 `Campaign.md` or a house rule note in play cannot be read, the view names the file and shows no tracker (`PagePlaceholder`; for `Trackers.md`, with `Try again` and the link `Show file` on one line under the words). At the end of the scroll area each problem is a `row_fault` in the warning tone (`Severity::NeedsFixing`: it reads, but the DM must fix it): a note in play that is missing
@@ -3999,9 +4002,13 @@ Each kind has a least span, below which a resize stops, and a default span for a
   the words or the heading. While the DM writes in the tile (the keyboard in its editor or in the editor's
   `/` menu), the editor stays, whatever the words now give the heading, until the keyboard leaves the tile
   or the heading is gone. An input method's composition open in the editor keeps it until the
-  composition ends, also when a sync took the heading away: the editor is the composition's one owner (a
-  reload keeps it, by its note and heading), so the composed letters land in the note's one draft where the
-  DM composed them, never in another view, and are saved.
+  composition ends, whatever event would replace the editor or its draft: a sync that takes the heading
+  away, a change of the session being played, an outside edit of the tile's note or heading in
+  `DM screen.json`, a move of the session note's file. The editor is the composition's one owner
+  (`tiles::Composing`, found once per frame): the tile stays on its note and heading, and Sessions keeps
+  that note's draft open, so the composed letters land in the note's one draft where the DM composed them,
+  never in another view. When the composition ends its letters are in the draft; the draft is saved
+  (with any words not saved yet) before the tile follows to another note.
 - With no such heading, the tile says `No “NPCs” heading in this session’s note` (or the note's name), with
   `Add the heading`, which appends it to the note as a text step, only when the note's own reading then
   finds it there; else the tile says `Splat cannot add it at the note’s end. Add it in the note by hand.`
@@ -4159,6 +4166,12 @@ Each kind has a least span, below which a resize stops, and a default span for a
   nothing; the later actions keep their digits. One whose label now names two actions says
   `(more than one action has this name)` and presses neither. With none chosen: `No quick actions chosen`
   and, in Arrange mode, its settings; the stand-in says how many are chosen (`3 actions chosen`).
+  A tile holds nine actions at most, one for each digit key (`screen::Nine`: only the first nine of the
+  file's list and a tick with room fill it), so its buttons are a list that stays small by this rule. With
+  nine ticked, the settings block every other box (`A tile holds nine quick actions.`). A file that names
+  more (an edit by hand, a sync) keeps them as it has them: the tile shows the first nine and one muted
+  `Small` line (`3 more chosen in DM screen.json.`), the settings say the same and that the rest stay in the
+  file, and Save writes them back after the nine. The saved format does not change.
 - **Due.** The Due list by the trackers' own rules (`trackers::view::due_rows`), each notice a row by its
   reference: its words on up to three lines over its proposed changes in muted `Small`, and `Done`, a quiet
   button inside the row's ring. Enter and a press are `Done` (with the changes as ticked on Trackers);
@@ -4173,7 +4186,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
   in the view the DM pressed it in (`trackers::view::AskedIn`, named at the press: the tile, by its grid
   and tile, or Trackers), so one tile's reason is never in another tile, in Trackers, or twice in the
   page's footer. It ends at the next act in any view, when `Trackers.md` changes on disk, and, for a tile's,
-  when the tiles are hidden (another grid, Arrange, another page: `Trackers::tiles_hidden`). The tile works out its actions and the result's owner once for each change of the
+  when its tile leaves the screen (another grid, Arrange, another page, or a read of `DM screen.json` that no longer holds the tile: `screen::tiles_hidden`, the one event of a tile that leaves), so it does not come back with a tile of the same id. The tile works out its actions and the result's owner once for each change of the
   trackers or of `DM screen.json`.
 
 ### Order of work

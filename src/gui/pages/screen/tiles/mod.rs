@@ -20,7 +20,7 @@ pub(crate) mod test_rows;
 
 #[cfg(test)]
 pub(super) use section::editor_of;
-pub(crate) use section::{Offered, session_editor};
+pub(crate) use section::{Composing, Offered, composing, session_editor};
 pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]
@@ -124,7 +124,7 @@ pub(super) fn footer<'f>(
 ) {
     match &tile.kind {
         Kind::Encounters => encounters::footer(root, frame, lines),
-        Kind::QuickActions(quick) if !quick.actions.is_empty() => {
+        Kind::QuickActions(quick) if !quick.is_empty() => {
             let owns = quick::owns_newest(root, quick, key, cx);
             trackers_footer(root, key, frame, lines, owns);
         }
@@ -211,9 +211,9 @@ pub(super) fn press(
                 return;
             };
             if let Some(pressed) = TrackerPress::ALL.get(at).copied() {
-                root.app
-                    .trackers
-                    .press_footer(pressed, ticket, asked_in(key));
+                // The ticket says the line is the one drawn; the press carries its owner.
+                let asker = root.app.trackers.asker(asked_in(key));
+                root.app.trackers.press_footer(pressed, ticket, asker);
             }
         }
         #[cfg(test)]

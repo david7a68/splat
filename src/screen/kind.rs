@@ -105,16 +105,96 @@ impl Unknown {
     }
 }
 
+/// The most actions a quick-action tile holds: one for each digit key 1 to 9.
+pub const QUICK_MOST: usize = 9;
+
+/// Why a tile takes no tenth action (`Nine::push`).
+pub const QUICK_FULL: &str = "A tile holds nine quick actions.";
+
+/// At most [`QUICK_MOST`] actions, in order: the actions a quick-action tile holds. Only
+/// [`QuickActions::from_list`] (the first nine of a file's list) and [`Nine::push`] (which
+/// refuses a tenth) fill one, so a tile never builds more than nine buttons.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Nine(Vec<crate::trackers::ActionRef>);
+
+/// A tenth action, which a tile does not take ([`QUICK_FULL`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Full;
+
+impl Nine {
+    /// `action` last, while there is room for it.
+    pub fn push(&mut self, action: crate::trackers::ActionRef) -> Result<(), Full> {
+        if self.is_full() {
+            return Err(Full);
+        }
+        self.0.push(action);
+        Ok(())
+    }
+
+    /// Take `action` out; whether it was there.
+    pub fn remove(&mut self, action: &crate::trackers::ActionRef) -> bool {
+        let before = self.0.len();
+        self.0.retain(|held| held != action);
+        self.0.len() != before
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.0.len() >= QUICK_MOST
+    }
+
+    pub fn as_slice(&self) -> &[crate::trackers::ActionRef] {
+        &self.0
+    }
+}
+
 /// A quick-action tile's settings: the quick actions chosen, in the order the DM ticked them,
 /// each by its reference (`trackers::ActionRef`). The file keeps a reference whose action is no
-/// longer in play; the tile shows it as missing.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// longer in play; the tile shows it as missing. The tile holds the first nine the file names
+/// ([`Nine`]); Splat keeps the entries past them as the file has them (`beyond`), shows how many
+/// there are, and writes them back after the nine.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuickActions {
-    #[serde(default)]
-    pub actions: Vec<crate::trackers::ActionRef>,
+    held: Nine,
+    beyond: Vec<crate::trackers::ActionRef>,
 }
 
 impl QuickActions {
+    /// The settings of a file's list, in its order: its first nine held, the rest kept.
+    pub fn from_list(mut list: Vec<crate::trackers::ActionRef>) -> Self {
+        let beyond = list.split_off(list.len().min(QUICK_MOST));
+        Self {
+            held: Nine(list),
+            beyond,
+        }
+    }
+
+    /// The settings a form made: the nine it holds, then the file's entries past them that it
+    /// kept, less those the nine now hold (an entry the DM ticked into the nine moves there).
+    pub fn new(held: Nine, mut beyond: Vec<crate::trackers::ActionRef>) -> Self {
+        beyond.retain(|kept| !held.0.contains(kept));
+        Self { held, beyond }
+    }
+
+    /// The actions the tile holds: at most nine.
+    pub fn held(&self) -> &Nine {
+        &self.held
+    }
+
+    /// The file's entries past the ninth, as it has them.
+    pub fn beyond(&self) -> &[crate::trackers::ActionRef] {
+        &self.beyond
+    }
+
+    /// No action chosen (the file names none).
+    pub fn is_empty(&self) -> bool {
+        self.held.0.is_empty() && self.beyond.is_empty()
+    }
+
+    /// The whole list as the file keeps it: the nine, then the rest.
+    fn list(&self) -> Vec<&crate::trackers::ActionRef> {
+        self.held.0.iter().chain(&self.beyond).collect()
+    }
+
     /// What the chosen action `reference` names among all the trackers' quick actions
     /// (`Trackers::quick_actions`, before any view leaves one out): those whose reference is
     /// its own, by tracker, line, label and what it does. Two equal actions are `Many`, and the
@@ -322,7 +402,7 @@ impl Kind {
     pub fn summary(&self) -> Option<String> {
         match self {
             Self::Party | Self::Encounters | Self::Run | Self::Due | Self::Lookup => None,
-            Self::QuickActions(quick) => Some(match quick.actions.len() {
+            Self::QuickActions(quick) => Some(match quick.held().as_slice().len() {
                 0 => "None chosen".to_owned(),
                 1 => "1 action chosen".to_owned(),
                 n => format!("{n} actions chosen"),
@@ -361,9 +441,9 @@ impl Kind {
                 .map(|actions| serde_json::from_value(actions.clone()))
                 .transpose()
             {
-                Ok(actions) => Self::QuickActions(QuickActions {
-                    actions: actions.unwrap_or_default(),
-                }),
+                Ok(actions) => {
+                    Self::QuickActions(QuickActions::from_list(actions.unwrap_or_default()))
+                }
                 Err(reason) => {
                     let why = CannotShow::Unreadable(sentence(&reason.to_string()));
                     return (Self::kept(tile, why), Map::new());
@@ -419,7 +499,7 @@ impl Kind {
                 let mut fields = word(QUICK_ACTIONS);
                 fields.insert(
                     "actions".to_owned(),
-                    serde_json::to_value(&quick.actions).expect("references are plain data"),
+                    serde_json::to_value(quick.list()).expect("references are plain data"),
                 );
                 fields
             }

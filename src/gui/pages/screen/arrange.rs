@@ -216,7 +216,7 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
     // The move into Arrange ends the Play view: the tiles' states that live only while they
     // show end here (`tiles_hidden`).
     if super::mode(root, window, cx).arranging() {
-        super::tiles_hidden(root);
+        super::tiles_hidden(root, &super::Left::All);
     }
     cx.notify();
 }

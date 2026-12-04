@@ -368,7 +368,7 @@ impl SplatRoot {
         app.route_rolls(ctx);
         app.route(ctx);
         if app.follow_page_change() == Some(Page::Screen) {
-            pages::screen::tiles_hidden(self);
+            pages::screen::tiles_hidden(self, &pages::screen::Left::All);
         }
         // After the routing above, which can change what a reader shows.
         pages::end_heading_asks(self);

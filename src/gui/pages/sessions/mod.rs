@@ -25,8 +25,8 @@ pub(crate) use slash::render as slash_menu;
 
 /// The DM screen's tiles left the screen: the `/` menu opened in a section tile ends
 /// (`screen::tiles_hidden`).
-pub(crate) fn tiles_hidden(root: &mut SplatRoot) {
-    root.pages.sessions.note.slash.tiles_hidden();
+pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &dyn Fn(&crate::screen::TileKey) -> bool) {
+    root.pages.sessions.note.slash.tiles_hidden(left);
 }
 #[cfg(test)]
 pub(crate) mod tests;
