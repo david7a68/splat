@@ -4215,7 +4215,11 @@ mod tests {
         // longer be a cell's bar) leaves the words as they are; the Reader reads each link at
         // its own place. With the `|` escaped, the table stays a table and the link is written.
         let table = "| [[Kaun|the East]] | Cost |\n| --- | --- |\n| Ace | two |\n";
-        assert_eq!(with_links(table, &images), table);
+        assert_eq!(
+            with_links(table, &images),
+            table,
+            "a rewrite that changes a block leaves the words"
+        );
         let escaped = table.replacen("Kaun|", "Kaun\\|", 1);
         assert!(with_links(&escaped, &images).contains("<splat-note:Kaun>"));
         assert_eq!(

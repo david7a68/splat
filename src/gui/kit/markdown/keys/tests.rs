@@ -984,7 +984,10 @@ fn a_key_leaves_its_selection_on_characters() {
                     for reversed in [true, false] {
                         if let Some((after, proposal)) = apply(key, words, a..b, reversed) {
                             let range = proposal.edit.after().expect("a selection").range();
-                            assert!(after.get(range).is_some(), "{words:?} {a}..{b} {key:?}");
+                            assert!(
+                                after.get(range).is_some(),
+                                "the selection after the key is on characters: {words:?} {a}..{b} {key:?}"
+                            );
                         }
                     }
                 }

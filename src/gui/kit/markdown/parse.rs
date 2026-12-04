@@ -2210,7 +2210,11 @@ mod tests {
         }
         // A link over a line break is no link: its source shows, as with no index.
         let split = "Cast [[Fireball|the\nblast]] now.";
-        assert_eq!(links_of(&indexed(split)), []);
+        assert_eq!(
+            links_of(&indexed(split)),
+            [],
+            "a link over a line break is no link"
+        );
         assert_eq!(shape(&indexed(split)), shape(&plain(split)));
         // The Markdown keys keep every link's target as the Reader reads it (`markdown_keys`):
         // marks inside a link's words are fine; a key that would change a target does nothing.
