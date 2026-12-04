@@ -568,15 +568,22 @@ impl ContentIndex {
                 )
                 .is_ok()
         };
+        // The ids two files claim and each claiming file's paths, by id, made in one pass: one
+        // look for each item.
+        let mut claimed: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for entry in catalogue.duplicate_world() {
+            claimed
+                .entry(entry.entry.id)
+                .or_default()
+                .push(entry.entry.path.clone());
+        }
         let mut items: Vec<Item> = catalogue
             .entries
             .values()
             .chain(catalogue.duplicate_world())
             .filter(|e| !["package", "campaign", "reference"].contains(&e.entry.kind.as_str()))
             .map(|e| {
-                let duplicate_identity = catalogue
-                    .duplicate_world()
-                    .any(|other| other.entry.id == e.entry.id);
+                let duplicate_identity = claimed.contains_key(&e.entry.id);
                 Item {
                     duplicate_identity,
                     lower: e.entry.name.to_lowercase(),
@@ -619,9 +626,9 @@ impl ContentIndex {
                         let mut entry = e.entry.clone();
                         if e.private
                             && entry.kind == "world"
-                            && catalogue
-                                .duplicate_world()
-                                .any(|other| other.entry.path == entry.path)
+                            && claimed
+                                .get(&entry.id)
+                                .is_some_and(|paths| paths.contains(&entry.path))
                         {
                             entry.id = world::note_id(&entry.path);
                         }
@@ -687,11 +694,7 @@ impl ContentIndex {
                 .map(|entry| {
                     (
                         entry.entry.path.clone(),
-                        catalogue
-                            .duplicate_world()
-                            .filter(|other| other.entry.id == entry.entry.id)
-                            .map(|other| other.entry.path.clone())
-                            .collect(),
+                        claimed.get(&entry.entry.id).cloned().unwrap_or_default(),
                     )
                 })
                 .collect(),
