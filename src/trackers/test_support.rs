@@ -22,6 +22,16 @@ impl Trackers {
         &self.history
     }
 
+    /// Why the last act wrote nothing, whichever view asked for it.
+    pub fn unrecorded(&self) -> Option<Unrecorded> {
+        self.reason.as_ref().map(|(_, why)| why.clone())
+    }
+
+    /// The view that asked for the last act that wrote nothing.
+    pub fn answered_in(&self) -> Option<view::AskedIn> {
+        self.reason.as_ref().map(|(from, _)| from.clone())
+    }
+
     pub fn test_history_reason(&self) -> Option<(Uuid, Unrecorded)> {
         self.history_reason.clone()
     }
