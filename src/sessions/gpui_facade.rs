@@ -2450,7 +2450,11 @@ impl Sessions {
         let key = ComingKey {
             session,
             read: (!selected)
-                .then(|| self.played_plan.as_ref().map(super::plan::PlayedPlan::revision))
+                .then(|| {
+                    self.played_plan
+                        .as_ref()
+                        .map(super::plan::PlayedPlan::revision)
+                })
                 .flatten(),
             projection: revision,
             saved_runs: plan.saved_runs_revision,

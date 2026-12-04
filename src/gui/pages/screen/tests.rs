@@ -1601,7 +1601,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "",
         )
         .expect("the copy's text");
-        assert!(copied.contains("splat_encounter"), "the copy is one encounter's");
+        assert!(
+            copied.contains("splat_encounter"),
+            "the copy is one encounter's"
+        );
         shell.outside_change_of(
             &copy,
             copied.as_bytes(),
@@ -1705,7 +1708,11 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             shell.display_frame(std::time::Duration::from_millis(16));
             crate::sessions::page::gpui_facade::COMING_WORK.with(std::cell::Cell::get)
         };
-        assert_eq!(quiet(&mut shell), 0, "an unchanged frame reads the played note none");
+        assert_eq!(
+            quiet(&mut shell),
+            0,
+            "an unchanged frame reads the played note none"
+        );
         // A sync leaves a second file of tonight's note: the tile names both files and offers
         // no act, and the old rows do not stay as if they were tonight's.
         let rescan = |shell: &mut Shell| {
@@ -1729,7 +1736,11 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.capture(&format!("screen-encounters__09c-two-note-files__{suffix}"));
         fs::remove_file(&second).expect("the second file goes");
         rescan(&mut shell);
-        assert_eq!(encounter_rows(&mut shell), rows, "one file again: tonight's rows");
+        assert_eq!(
+            encounter_rows(&mut shell),
+            rows,
+            "one file again: tonight's rows"
+        );
         // Tonight's plan changes on Sessions and is saved; with the older session chosen again,
         // the tile reads the new plan, not the one it read before.
         shell.update(|root, _, cx| {

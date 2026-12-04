@@ -1617,7 +1617,8 @@ impl Run {
         history.push(self.before_step(staged));
         let mut labels = self.history_labels[from(self.history_labels.len())..].to_vec();
         labels.push(staged.named.0.clone());
-        let mut from_sheet = self.history_from_sheet[from(self.history_from_sheet.len())..].to_vec();
+        let mut from_sheet =
+            self.history_from_sheet[from(self.history_from_sheet.len())..].to_vec();
         from_sheet.push(false);
         file_bytes(self.saved_form_of(
             campaign,
@@ -6497,7 +6498,11 @@ mod tests {
             (roster, steps),
             "the refused add left the roster and the Undo steps"
         );
-        assert_eq!(fs::read(&path).unwrap(), synced, "the file keeps the sync's bytes");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            synced,
+            "the file keeps the sync's bytes"
+        );
         assert!(run.plan_join_result().is_none(), "no result says Added");
         // The sync's change goes back: the file holds the run's own bytes again.
         fs::write(&path, &compact).unwrap();

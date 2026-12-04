@@ -1068,7 +1068,10 @@ pub(super) fn load(
 /// out once per read: every file of each id is resolved first, over the campaign's groups and
 /// each claimed file (`claimed`), and only then does `offered` take what the plan may link. So
 /// a filter can never leave one copy of an id that two files claim: it sees resolved values only.
-pub(super) fn plan_offer(groups: &[Arc<RunGroup>], claimed: &[Arc<RunGroup>]) -> Vec<Arc<RunGroup>> {
+pub(super) fn plan_offer(
+    groups: &[Arc<RunGroup>],
+    claimed: &[Arc<RunGroup>],
+) -> Vec<Arc<RunGroup>> {
     let mut at: std::collections::HashMap<Uuid, usize> = std::collections::HashMap::new();
     let mut copies: Vec<Vec<Arc<RunGroup>>> = Vec::new();
     for group in groups.iter().chain(claimed) {

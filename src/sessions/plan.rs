@@ -670,7 +670,10 @@ impl PlayedFault {
                 format!("Splat cannot read the properties of tonight’s session note, {file}.")
             }
             Self::TwoFiles(files) => {
-                format!("Two files claim tonight’s session note: {}.", files.join(" and "))
+                format!(
+                    "Two files claim tonight’s session note: {}.",
+                    files.join(" and ")
+                )
             }
         }
     }
@@ -682,7 +685,11 @@ impl PlayedPlan {
     pub(super) fn read(
         session: Uuid,
         notes: design::memo::Revision,
-        (path, also, root): (&std::path::Path, &[std::path::PathBuf], Option<std::path::PathBuf>),
+        (path, also, root): (
+            &std::path::Path,
+            &[std::path::PathBuf],
+            Option<std::path::PathBuf>,
+        ),
         revision: u64,
     ) -> Self {
         Self {
