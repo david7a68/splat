@@ -281,6 +281,7 @@ fn nothing_found_offers_new_entries() {
     shell.frame_cost(3);
     assert_eq!(checks(), before, "a quiet frame works out no new name");
     assert!(shell.bounds("New NPC “Zzyzx Qwerty”").is_some());
+    shell.capture("lookup-new__01-nothing-found__1200x800");
     // A name an entry has without its kind tag (`Frightened [Condition]`) is no new name.
     shell.press("ctrl-a");
     shell.type_text("frightened");
@@ -288,9 +289,6 @@ fn nothing_found_offers_new_entries() {
         shell.read(|root| root.app.lookup.new_name()).is_none(),
         "an entry has the name"
     );
-    shell.press("ctrl-a");
-    shell.type_text("Zzyzx Qwerty");
-    shell.capture("lookup-new__01-nothing-found__1200x800");
 }
 
 /// A World entry of `kind` at `path` in the open campaign.
