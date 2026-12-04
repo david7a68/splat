@@ -796,56 +796,90 @@ fn search(
         .name(name)
         .on_change(cx.listener(|root, words: &str, _, cx| {
             root.app.campaign_content.set_search(words);
+            root.pages.campaigns.needed.reset();
             cx.notify();
         }))
         .into_any_element()
 }
+
+/// The needed list's greatest height, in rows.
+const NEEDED_ROWS: usize = 14;
 
 fn needed_column(
     root: &mut SplatRoot,
     active: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .gap(XS)
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "Needed by your entries",
-                count: root.app.campaign_content.needed_count(),
-            },
-            true,
-        ))
-        .child(search(
-            root,
-            id("needed_entry_search", active.id),
-            "Find a needed entry",
-            cx,
-        ));
-    for row in root.app.campaign_content.needed_rows() {
-        let entry = row.id;
-        column = column.child(
-            Row::new(
-                id("content-needed-row", entry),
-                format!("{} · {}", row.name, row.detail),
-            )
-            .height(Density::Glance.row() + XS)
-            .on_click(cx.listener(move |root, _, _, cx| {
-                root.app.campaign_content.open_in_lookup(entry);
+    let mut column = div().flex().flex_col().gap(XS).child(kit::heading(
+        kit::Heading::Group {
+            title: "Needed by your entries",
+            count: root.app.campaign_content.needed_count(),
+        },
+        true,
+    ));
+    // The needed entries that hold the search's words, as a key list: a frame makes only the
+    // rows in view (`needed_found` keeps the matches for the words); a press on a row and Enter
+    // on the active row open it alike.
+    let found = root.app.campaign_content.needed_found();
+    let count = found.len();
+    let row_height = Density::Glance.row() + XS;
+    let act_found = found.clone();
+    let keys = kit::Keys::new(
+        count,
+        NEEDED_ROWS,
+        |root: &mut SplatRoot| &mut root.pages.campaigns.needed,
+        move |root: &mut SplatRoot, row, _, cx| {
+            if let Some(entry) = root.app.campaign_content.needed_row(&act_found, row) {
+                root.app.campaign_content.open_in_lookup(entry.id);
                 cx.notify();
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(kit::text::one_line(Type::Body, c.text, row.name))
-                    .child(kit::text::one_line(Type::Small, c.muted, row.detail)),
-            ),
-        );
-    }
+            }
+        },
+    );
+    let field = search(
+        root,
+        id("needed_entry_search", active.id),
+        "Find a needed entry",
+        cx,
+    );
+    column = column.child(keys.field(field, cx));
+    let row_keys = keys.clone();
+    let list = keys.list(
+        ElementId::Name(SharedString::from(format!("needed_entries-{}", active.id))),
+        "Needed entries",
+        root,
+        row_height,
+        cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
+            let c = colors();
+            let active = row_keys.active(root);
+            range
+                .filter_map(|at| Some((at, root.app.campaign_content.needed_row(&found, at)?)))
+                .map(|(at, row)| {
+                    let press = row_keys.clone();
+                    Row::new(
+                        id("content-needed-row", row.id),
+                        format!("{} · {}", row.name, row.detail),
+                    )
+                    .listed()
+                    .height(row_height)
+                    .selected(active == Some(at))
+                    .on_click(cx.listener(move |root, _, window, cx| {
+                        press.act(root, at, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(kit::text::one_line(Type::Body, c.text, row.name))
+                            .child(kit::text::one_line(Type::Small, c.muted, row.detail)),
+                    )
+                    .into_any_element()
+                })
+                .collect()
+        }),
+        cx,
+    );
+    column = column.child(list);
     column.into_any_element()
 }
 

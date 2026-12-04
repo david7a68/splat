@@ -113,6 +113,9 @@ impl WrittenSearch {
 struct WrittenSearches {
     notes: Vec<WrittenSearch>,
     words: matching::WordIndex,
+    /// Each note's title without regard to ASCII case: whether a typed name is a note's is one
+    /// look-up.
+    titles: HashSet<String>,
 }
 
 impl WrittenSearches {
@@ -122,7 +125,21 @@ impl WrittenSearches {
             add(&notes[at].title);
             add(&notes[at].text);
         });
-        Self { notes, words }
+        let titles = written
+            .iter()
+            .map(|note| note.title.to_ascii_lowercase())
+            .collect();
+        Self {
+            notes,
+            words,
+            titles,
+        }
+    }
+
+    /// Whether a note has the title `query` (trimmed, in lower case).
+    fn has_title(&self, query: &str) -> bool {
+        name_looked_up();
+        self.titles.contains(query)
     }
 }
 
@@ -356,6 +373,9 @@ pub struct ContentIndex {
     /// The world notes' words, made from the World list itself (`world`: a document is a place
     /// in it), so the World list's search reads only world notes (`world_groups`).
     world_words: matching::WordIndex,
+    /// Every item's exact names (`exact_names`), made with the search's index: whether a typed
+    /// name is new is one look-up, not a walk of the items.
+    exact_names: HashSet<String>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -943,6 +963,10 @@ impl ContentIndex {
             add(&item.lower);
             add(&item.lower_body);
         });
+        self.exact_names = items
+            .iter()
+            .flat_map(|item| exact_names(&item.entry.name))
+            .collect();
         self.sections.clear();
         for (at, item) in items.iter().enumerate() {
             if item.searched() {
@@ -950,6 +974,12 @@ impl ContentIndex {
                 self.sections.entry(label).or_default().push(at);
             }
         }
+    }
+
+    /// Whether an item has the name `query` (trimmed, in lower case; `exact_names`).
+    pub(crate) fn names_exactly(&self, query: &str) -> bool {
+        name_looked_up();
+        self.exact_names.contains(query)
     }
 
     /// The rule of an official condition (`Poisoned`, `Exhaustion (2)`), to open beside a run.
@@ -2031,15 +2061,16 @@ impl view::Links for ContentIndex {
     }
 }
 
-/// Whether an entry's name is the typed words: the whole name, or the name without its kind
-/// tag (`Frightened [Condition]` for `frightened`). Such a typed word names that entry, so
-/// Lookup offers no `New NPC` or `New location` of it (FK9).
-fn names_the_query(name: &str, query: &str) -> bool {
+/// The typed words (in lower case) that name an entry: the whole name, and the name without
+/// its kind tag (`Frightened [Condition]` for `frightened`), each without regard to ASCII case.
+/// Such a typed word names that entry, so Lookup offers no `New NPC` or `New location` of it
+/// (FK9). The index keeps them for every item (`ContentIndex::names_exactly`).
+fn exact_names(name: &str) -> [String; 2] {
     let bare = KIND_TAGS
         .iter()
         .find_map(|tag| name.trim_end().strip_suffix(tag))
         .map_or(name, str::trim_end);
-    name.eq_ignore_ascii_case(query) || bare.eq_ignore_ascii_case(query)
+    [name.to_ascii_lowercase(), bare.to_ascii_lowercase()]
 }
 
 /// The kind tags that rule glossaries put after a name. Only these: `Mara [North]` is a name
@@ -2132,7 +2163,7 @@ pub struct Lookup {
     pending: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
     error: Option<String>,
     scope: Option<(Option<Uuid>, Vec<Uuid>)>,
-    matches: Option<(String, Vec<Hit>)>,
+    matches: Option<Matches>,
     current: Option<usize>,
     /// What the DM wrote, read once each time the panel opens. Each reading is a new revision,
     /// which a view of a found note keys what it makes from the words by.
@@ -2185,6 +2216,30 @@ pub struct Lookup {
     trackers_closes: bool,
     /// Trackers just came into view: it shows from its top, where the Due rows are.
     trackers_from_top: bool,
+}
+
+/// The answers to one search text, worked out together when the text, the index or the found
+/// notes change (`Lookup::refresh_matches`), and read by every frame and action until then.
+struct Matches {
+    /// The text, trimmed and in lower case.
+    query: String,
+    hits: Vec<Hit>,
+    /// No entry and no note has the typed name: `New NPC “…”` and `New location “…”`.
+    new_name: bool,
+}
+
+// How many times an index was asked whether it has a typed name (`ContentIndex::names_exactly`,
+// `WrittenSearches::has_title`), on this thread: a test counts the work of a frame where it is
+// done, not where it is asked for.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static NAMES_LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one exact-name look-up (`NAMES_LOOKED_UP`).
+fn name_looked_up() {
+    #[cfg(any(test, feature = "test-support"))]
+    NAMES_LOOKED_UP.with(|looked| looked.set(looked.get() + 1));
 }
 
 /// Include registered packages even when there is no active campaign.
@@ -2326,7 +2381,8 @@ impl Lookup {
         });
     }
 
-    fn current_id(&self) -> Option<Uuid> {
+    /// The entry on screen.
+    pub fn current_id(&self) -> Option<Uuid> {
         let index = self.index.as_ref()?;
         Some(index.items.get(self.current?)?.entry.id)
     }
@@ -3159,6 +3215,16 @@ mod tests {
             OnScreen::Written(0),
             "the found note opened"
         );
+        // #979: the found note's title and the entry's name, in another case, are no new name;
+        // a name nothing has is one.
+        let campaign_was = lookup.campaign.replace(campaign.clone());
+        assert_eq!(lookup.new_name(), None, "the found note has the name");
+        lookup.set_query("Qorvax");
+        assert_eq!(lookup.new_name(), None, "the entry has the name");
+        lookup.set_query("Qorvax Pier");
+        assert_eq!(lookup.new_name().as_deref(), Some("Qorvax Pier"));
+        lookup.set_query("qorvax landing");
+        lookup.campaign = campaign_was;
         lookup.step(Step::Back);
         assert_eq!(
             lookup.on_screen(),
@@ -3931,7 +3997,7 @@ mod tests {
             ("Cloud [Area of Effect]", "cloud", true),
         ] {
             assert_eq!(
-                names_the_query(name, typed),
+                exact_names(name).iter().any(|exact| exact == typed),
                 names,
                 "{name:?} for {typed:?}"
             );

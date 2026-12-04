@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 /// Each fact's values among the creatures the filter counts, with how many have each
 /// (`creature_filter::choices`).
-pub type Choices = BTreeMap<Facet, Vec<(String, usize)>>;
+pub use splat_content::content::creature_filter::Choices;
 
 type OnChange = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
 

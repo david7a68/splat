@@ -28,8 +28,13 @@ const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 pub struct Snapshot {
     document: CampaignDocument,
     catalogue: Catalogue,
-    /// The closure of these selections. It is too slow to calculate on every frame.
+    /// The closure of these selections. It is too slow to calculate on every frame. Only
+    /// `Snapshot::close` sets it, and the needed entries' index with it.
     closure: (Vec<PackageSelection>, Closure),
+    /// The entries the closure needs, by name, with their words (`Needed`).
+    needed: Needed,
+    /// What the page shows on each frame from the catalogue and the closure (`Counted`).
+    counted: Counted,
     subtitles: std::collections::HashMap<Uuid, String>,
     /// The issue list's error lines (`issue_errors`), worked out once for this catalogue and
     /// closure: a reload makes a new snapshot, and a new closure drops them (`selection_bar`).
@@ -48,21 +53,145 @@ impl Snapshot {
     /// The one way to make a snapshot: the closure of the document's selections, the
     /// subtitles, and each package's name index, worked out from `catalogue` once.
     fn new(document: CampaignDocument, catalogue: Catalogue) -> Self {
-        let closure = catalogue.closure(&document.selections, document.campaign.id);
         let entry_words = catalogue
             .modules
             .iter()
             .map(|package| (package.id, entry_words(&catalogue, package)))
             .collect();
-        Self {
-            closure: (document.selections.clone(), closure),
-            document,
+        let mut snapshot = Self {
+            closure: (Vec::new(), Closure::default()),
+            needed: Needed::default(),
+            counted: Counted::default(),
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             catalogue,
             issues: None,
             entry_ids: None,
             entry_words,
+            document,
+        };
+        let selections = snapshot.document.selections.clone();
+        let closure = snapshot
+            .catalogue
+            .closure(&selections, snapshot.document.campaign.id);
+        snapshot.close(selections, closure);
+        snapshot
+    }
+
+    /// `closure` is the closure of `selections`: the one place the closure changes, and the
+    /// needed entries' index, the page's counts and the issue lines with it.
+    fn close(&mut self, selections: Vec<PackageSelection>, closure: Closure) {
+        self.needed = Needed::new(&self.catalogue, &closure);
+        self.counted = Counted::new(&self.catalogue, &closure);
+        self.closure = (selections, closure);
+        self.issues = None;
+    }
+}
+
+/// What Campaign → Packages shows on each frame from the catalogue and the closure, worked out
+/// where they change (`Snapshot::close`), so a frame reads no catalogue: the campaign's
+/// encounters with a reference that does not resolve, and each package's counts.
+#[derive(Default)]
+struct Counted {
+    /// The affected encounters: id and name.
+    affected: Vec<(Uuid, String)>,
+    packages: std::collections::HashMap<Uuid, PackageCounts>,
+}
+
+/// One package's counts (`view::package_rows`).
+#[derive(Default)]
+struct PackageCounts {
+    /// Its entries a campaign can choose.
+    total: usize,
+    /// Those the closure needs and the DM did not choose.
+    required: usize,
+    /// `<names> use its creatures.`, for a package turned off that the campaign needs: worked
+    /// out the first time a frame shows it.
+    users: std::sync::OnceLock<Option<String>>,
+}
+
+impl Counted {
+    fn new(catalogue: &Catalogue, closure: &Closure) -> Self {
+        let mut read = 0;
+        let affected = catalogue
+            .entries
+            .values()
+            .inspect(|_| read += 1)
+            .filter(|entry| entry.private && entry.entry.kind == "encounter")
+            .filter(|entry| {
+                splat::content::required_references(&entry.entry).is_ok_and(|references| {
+                    references.iter().any(|r| catalogue.resolve(r).is_err())
+                })
+            })
+            .map(|entry| (entry.entry.id, entry.entry.name.clone()))
+            .collect();
+        let packages = catalogue
+            .modules
+            .iter()
+            .filter(|module| !module.private)
+            .map(|module| {
+                read += module.entries.len();
+                let selectable = || {
+                    module
+                        .entries
+                        .iter()
+                        .filter(|id| catalogue.selectable(**id))
+                };
+                let counts = PackageCounts {
+                    total: selectable().count(),
+                    required: selectable()
+                        .filter(|id| {
+                            closure.required.contains_key(id) && !closure.direct.contains(id)
+                        })
+                        .count(),
+                    users: std::sync::OnceLock::new(),
+                };
+                (module.id, counts)
+            })
+            .collect();
+        #[cfg(any(test, feature = "test-support"))]
+        view::CATALOGUE_READ.with(|count| count.set(count.get() + read));
+        let _ = read;
+        Self { affected, packages }
+    }
+}
+
+/// `Needed by your entries`: the entries the closure needs, sorted by name, with their names'
+/// words (`matching::NameList`). Made with each closure (`Snapshot::close`), so `Find a needed
+/// entry` reads only the names its words can be in, and keeps its matches for one search.
+#[derive(Default)]
+struct Needed {
+    ids: Vec<Uuid>,
+    names: splat_content::matching::NameList,
+    /// The matches of the last search words (in lower case).
+    kept: Option<(String, splat_content::matching::Shown)>,
+}
+
+impl Needed {
+    fn new(catalogue: &Catalogue, closure: &Closure) -> Self {
+        let mut ids: Vec<Uuid> = closure.required.keys().copied().collect();
+        ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
+        let names = splat_content::matching::NameList::new(
+            ids.iter()
+                .map(|id| catalogue.entries[id].entry.name.as_str()),
+        );
+        Self {
+            ids,
+            names,
+            kept: None,
         }
+    }
+
+    /// The needed entries whose names hold `words` (in lower case), in name order: kept for
+    /// these words.
+    fn holding(&mut self, words: String) -> splat_content::matching::Shown {
+        if let Some((kept, shown)) = &self.kept
+            && *kept == words
+        {
+            return shown.clone();
+        }
+        let shown = self.names.holding(&words);
+        self.kept = Some((words, shown.clone()));
+        shown
     }
 }
 

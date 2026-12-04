@@ -2,7 +2,15 @@
 //! small typo allowed. "healing potion" and "potoin of healng" both find Potion of Healing.
 
 mod index;
+mod names;
+mod postings;
 pub use index::WordIndex;
+#[cfg(any(test, feature = "test-support"))]
+pub use names::NAMES_TESTED;
+pub use names::{NameList, Shown};
+#[cfg(any(test, feature = "test-support"))]
+pub use postings::POSTINGS_READ;
+pub use postings::Postings;
 
 /// Small words a search can leave out, so that word order does not matter.
 const FILLER: [&str; 5] = ["a", "an", "and", "of", "the"];

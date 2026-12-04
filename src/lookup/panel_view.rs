@@ -2,7 +2,7 @@
 //! (`src/gui/pages/lookup/`).
 #![warn(deprecated)]
 use super::{
-    Hit, Landing, Lookup, OnScreen, RESULTS_LISTED, merge_hits, names_the_query, rows_shown,
+    Hit, Landing, Lookup, Matches, OnScreen, RESULTS_LISTED, merge_hits, rows_shown,
     search_written, typed_name,
 };
 use crate::history::Step;
@@ -65,7 +65,7 @@ impl Lookup {
         let matches = self
             .matches
             .as_ref()
-            .map(|(_, m)| m.clone())
+            .map(|found| found.hits.clone())
             .unwrap_or_default();
         self.results_open = matches.len() != 1;
         match matches.first() {
@@ -89,14 +89,17 @@ impl Lookup {
         self.typed_shown = false;
     }
 
-    /// The matches of the words now (worked out once per query), and the trimmed lowercase
-    /// query.
+    /// The matches of the words now, and whether they are a new name (worked out once per
+    /// query, index and reading of the found notes), and the trimmed lowercase query.
     pub fn refresh_matches(&mut self) -> String {
         let query = self.query.trim().to_lowercase();
         if let Some(index) = self.index.clone()
-            && self.matches.as_ref().is_none_or(|(q, _)| *q != query)
+            && self
+                .matches
+                .as_ref()
+                .is_none_or(|found| found.query != query)
         {
-            let found = if query.is_empty() {
+            let hits = if query.is_empty() {
                 Vec::new()
             } else {
                 merge_hits(
@@ -104,7 +107,14 @@ impl Lookup {
                     &search_written(&self.written_search, &query),
                 )
             };
-            self.matches = Some((query.clone(), found));
+            let new_name = !query.is_empty()
+                && !index.names_exactly(&query)
+                && !self.written_search.has_title(&query);
+            self.matches = Some(Matches {
+                query: query.clone(),
+                hits,
+                new_name,
+            });
             self.highlight = 0;
             self.show_all = false;
         }
@@ -112,7 +122,7 @@ impl Lookup {
     }
 
     fn hits(&self) -> &[Hit] {
-        self.matches.as_ref().map_or(&[], |(_, hits)| hits)
+        self.matches.as_ref().map_or(&[], |found| &found.hits)
     }
 
     /// How many matches the words found.
@@ -300,20 +310,12 @@ impl Lookup {
     }
 
     /// The typed name, when no entry or note has it: `New NPC “…”` and `New location “…”`.
+    /// The answer `refresh_matches` worked out for the words now; none before it did.
     pub fn new_name(&self) -> Option<String> {
         self.campaign.as_ref()?;
-        let index = self.index.as_ref()?;
-        let query = self.query.trim().to_lowercase();
-        (!query.is_empty()
-            && !index
-                .items
-                .iter()
-                .any(|item| names_the_query(&item.entry.name, &query))
-            && !self
-                .written
-                .iter()
-                .any(|item| item.title.eq_ignore_ascii_case(&query)))
-        .then(|| typed_name(&self.query))
+        let found = self.matches.as_ref()?;
+        (found.new_name && found.query == self.query.trim().to_lowercase())
+            .then(|| typed_name(&self.query))
     }
 
     /// `Generate NPC` is offered: nothing typed, open or held.

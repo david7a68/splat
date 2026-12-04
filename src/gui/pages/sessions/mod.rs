@@ -65,6 +65,9 @@ pub struct State {
     /// The plan's Add menus (Fight, Group) were open last frame: a search takes the keyboard
     /// as its menu opens.
     pub(super) add_menu_open: [bool; 2],
+    /// Each Add menu's list of names (Fight, Group): its scroll and its active row. A new
+    /// search or a new opening clears the row.
+    pub(super) add_menu: [crate::gui::kit::KeyList; 2],
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
     /// facts stay the same (`with_plan`).
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
