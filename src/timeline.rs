@@ -2388,7 +2388,9 @@ mod tests {
         let days = day_numbers(&book.events);
         let link = reference(&book.events[1], days[1]);
         assert_eq!(link, format!("[[Timeline#^{id}|Bridge Ambush]]"));
-        let note = format!("We fought at {link}, on [[Timeline#^{day}]]. Then [[Timeline#^gone]].");
+        let note = format!(
+            "We fought at {link}, on [[Timeline#^{day}]]. Then [[Timeline#^gone]], and {link} again."
+        );
         assert_eq!(
             referenced_ids(&note),
             [id.clone(), day.clone(), "gone".into()]
