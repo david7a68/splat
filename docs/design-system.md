@@ -1105,7 +1105,7 @@ still loading counts as complete: when the image comes, the heading moves down b
 | `.on_press_source(f)` | In Reader prose, a left press outside a control gives the caller the nearest character boundary in the source |
 | `.hole(range, element)` | Replace the rows that start in the source range with an element at their left edge, as one row |
 | `.written()` | Keep source line breaks and blank lines for the note editor |
-| `.on_task_press(f)` | A task box takes the press and gives the caller the source byte of its opening bracket |
+| `.on_task_press(f)` | A task box takes the press and, at the next draw, gives the caller what it does (`TaskAct`: the source byte of its opening bracket in the words shown then, and the state the DM saw), only while the box is the same item in the state it was painted in (`Controls::task`) |
 | `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window). It works alone; a hole wholly above the start draws nothing |
 | `.end(at)` | Draws only the blocks whose source starts before byte `at` (a section tile's window); an end at the source's end draws to the end. A hole wholly below the end draws nothing |
 | `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point and the drawn rows (`DrawnRow`) can be asked outside a mouse event (the note editor's Up and Down) |
@@ -3028,7 +3028,8 @@ moves the blocks below it.
   function picks the stop on every row, the open block's and a drawn one (`moves::pick`); the run
   keeps the byte its last step started from until the run ends. A plain Up or Down with a selection
   starts from its head too, and leaves a caret. A run keeps the x of its first key
-  until another input, an edit or a press. No move waits for a paint: when the frame on screen is not of
+  until another input, an edit or a press; a scroll (the wheel, the scroll bar) is no input of the
+  note, so the run goes on across it. No move waits for a paint: when the frame on screen is not of
   the current words, seat, selection and window (another key or a write since the paint), the move takes
   the model's hard lines at once: the line above or below in the source, at the same column in characters,
   clipped to that line's end; on the first or last line the caret stays (Shift: the start or end). That
@@ -3038,6 +3039,20 @@ moves the blocks below it.
   note's own input has the keyboard: a control inside a drawn block (a typed roll) keeps its own. Every key
   the note handles is one row of its key table, and each acts as the DM's move: an input method's
   composition ends first, its text kept where it was typed, and the model takes the text area's words.
+  The DM's edit is what the text area's input reported, the bytes it replaced and the words in their place
+  (a letter typed over a selection is a replacement, not a deletion; a paste of the selected word over
+  itself is still an edit, and goes to the draft), never a comparison of the words before and after. Each
+  report is taken with the words it came with, never with the text area's words at a later moment (a key
+  may change them before the report arrives). While the input method holds marked text the editor follows
+  no outside change: the composition ends as the DM's edit of the bytes it began over, and the draft
+  carries that edit into the newer words line by line (a comparison of lines with a step limit; past it,
+  the lines between the same first and last lines are one change). Whether a composition is open is the
+  text area's marked text (`NoteHandle::composing`, which the DM screen's tiles and Sessions read). Every
+  move of the DM's takes one order (`NoteState::dm`): a composition ends where it is, those letters go to
+  the draft and the editor takes the draft's answer, and only then the move acts, on those words. A write
+  of the app's into the editor (a placed caret, a reset) ends a composition first too: its letters are
+  kept. Where its place is not certain the synced words stay, and the composed letters land at the nearest
+  certain place, with the caret after them.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
 - Markdown keys, in the session note and in a template alike: each rule is one function of the words
   and the selection (`markdown_keys`), and both editors call it. The rule proposes its edit and
@@ -3113,8 +3128,11 @@ moves the blocks below it.
   release. A load in between (even one that a sync makes, or a composition's end), a key, a move past 3 px
   (a drag), or a press that ends without its release (the window is no longer the active one, or the note
   loses the keyboard during a drag) lets go of it, and its release does nothing. A press held long is
-  still a click. A task box sets the box to the state it was drawn with flipped (ticked or not, one Undo
-  step), and does nothing when the box is already so. The pointer is the text pointer over the words and
+  still a click. A task box acts at the next draw, and only while it is the same item (`Controls::control`)
+  in the state it was painted in (`Controls::task`, the one rule for the Reader's boxes and the note
+  editor's): it flips the box (ticked or not, one Undo step). A box whose item is gone, or whose state
+  changed after its paint (a sync ticked it), does nothing; a press made on older words than the draft's is
+  not carried to newer ones. The pointer is the text pointer over the words and
   the hand over links and task boxes.
 - A drag selects as in any text editor, across blocks: the editor owns every drag, in the drawn blocks and in
   the open source alike (the text area never starts its own). Every press, on words or on a control, takes

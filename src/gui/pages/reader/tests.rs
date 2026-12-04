@@ -638,7 +638,7 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
             .written()
             .start(rendered.get())
             .source_probe(&drawn)
-            .on_task_press(move |at, _, _, _| ticked.set(Some(at)))
+            .on_task_press(move |act, _, _| ticked.set(Some(act.at())))
             .on_press_source(move |at, _, _, _| clicked.set(at))
             .into_any_element()
     });
@@ -808,7 +808,7 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         let on_words = on_words.clone();
         kit::markdown("tasks", SOURCE)
             .compact()
-            .on_task_press(move |at, _, _, _| on_task.borrow_mut().push(at))
+            .on_task_press(move |act, _, _| on_task.borrow_mut().push(act.at()))
             .on_press_source(move |at, event, _, _| {
                 on_words.borrow_mut().push((at, event.click_count))
             })
@@ -875,7 +875,7 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
             let (on_task, on_link) = (on_task.clone(), on_link.clone());
             let document = kit::markdown("held-controls", shown.borrow().clone())
                 .start(ABOVE.len())
-                .on_task_press(move |_, _, _, _| on_task.set(on_task.get() + 1))
+                .on_task_press(move |_, _, _| on_task.set(on_task.get() + 1))
                 .on_target(move |_, _, _| on_link.set(on_link.get() + 1));
             if jump {
                 document.jump_in(column).into_any_element()
@@ -1586,8 +1586,8 @@ fn control_state_follows_its_control_through_a_change() {
         kit::markdown("follow", shown.borrow().clone())
             .jump_in(column)
             // The box writes its own byte, as the note editor does.
-            .on_task_press(move |at, done, window, _| {
-                let mark = if done { " " } else { "x" };
+            .on_task_press(move |act, window, _| {
+                let (at, mark) = (act.at(), if act.done() { " " } else { "x" });
                 written.borrow_mut().replace_range(at + 1..at + 2, mark);
                 window.refresh();
             })
@@ -2278,7 +2278,7 @@ fn kept_heights_carry_over_block_changes() {
             .start(from.get())
             .written()
             .jump_in(handle)
-            .on_task_press(|_, _, _, _| {})
+            .on_task_press(|_, _, _| {})
             .into_any_element()
     });
     CHECK_EVERY_ROW.with(|x| x.set(true));
@@ -2518,7 +2518,7 @@ fn every_control_row_is_a_tab_row() {
             show_scrolled(&mut shell, 420., move |handle| {
                 let mut m = kit::markdown("mixed-control-stops", body.clone()).written();
                 if tasks {
-                    m = m.on_task_press(|_, _, _, _| {});
+                    m = m.on_task_press(|_, _, _| {});
                 }
                 if linked {
                     m = m.jump_in(handle);
