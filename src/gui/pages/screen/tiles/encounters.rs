@@ -380,7 +380,7 @@ fn row(
             aside: None,
         };
     };
-    let chosen = root.pages.screen.tile(key, cx).row_focus.held(window) == Some(at);
+    let chosen = root.pages.screen.tile(key, cx).row_focus.held(window, cx) == Some(at);
     let Line {
         second,
         act,

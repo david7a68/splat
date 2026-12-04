@@ -538,6 +538,8 @@ fn stand_in_target(handle: &gpui::FocusHandle) -> gpui::Div {
 thread_local! {
     /// How many times the rows' state went (`RowFocus::clear` past its early return).
     pub(crate) static CLEARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many rows a look for the row with the keyboard read (`RowFocus::held`).
+    pub(crate) static HELD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The rows' keyboard focus in a tile's window state: the handles of each row's identity, in
@@ -549,6 +551,15 @@ pub(crate) struct RowFocus {
     /// The rows' room (their height as last laid out), which [`Reveal::at`] compares with the
     /// room now. The rows' element sets it at its prepaint, where the room is known.
     room: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
+    /// The row that had the keyboard at the last look, with the window's focus then
+    /// ([`RowFocus::held`]). It is of these handles: a new list ends it ([`RowFocus::follow`]).
+    seen: std::cell::RefCell<Option<Seen>>,
+}
+
+/// The row with the keyboard as a look found it, and the window's focus it was found under.
+struct Seen {
+    focus: Option<gpui::WeakFocusHandle>,
+    held: Option<usize>,
 }
 
 /// Which row the rows bring whole into view, decided once for each frame in one function
@@ -576,13 +587,13 @@ impl RowFocus {
     /// No rows now (the kind shows its empty state, or Arrange its stand-in): the rows' state goes
     /// once, and returns whether a row had the keyboard, which then goes back to the tile. A
     /// later frame with no rows does nothing.
-    fn clear(&mut self, window: &Window) -> bool {
+    fn clear(&mut self, window: &Window, cx: &gpui::App) -> bool {
         if self.list.is_none() {
             return false;
         }
         #[cfg(test)]
         CLEARED.with(|cleared| cleared.set(cleared.get() + 1));
-        let held = self.held(window).is_some();
+        let held = self.held(window, cx).is_some();
         *self = Self::default();
         held
     }
@@ -596,11 +607,32 @@ impl RowFocus {
             .collect()
     }
 
-    /// The row that has the keyboard (the row, or a control in it), by its place now.
-    pub(crate) fn held(&self, window: &Window) -> Option<usize> {
-        self.handles
+    /// The row that has the keyboard (the row, or a control in it), by its place now. The rows
+    /// are read only when the window's focus moved or the rows changed since the last look, so
+    /// a frame where neither changed reads one focus, whatever the rows' count.
+    pub(crate) fn held(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
+        let focus = window.focused(cx);
+        if let Some(seen) = &*self.seen.borrow() {
+            let same = match (&seen.focus, &focus) {
+                (Some(seen), Some(now)) => seen == now,
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return seen.held;
+            }
+        }
+        #[cfg(test)]
+        HELD_READS.with(|reads| reads.set(reads.get() + self.handles.len()));
+        let held = self
+            .handles
             .iter()
-            .position(|row| row.held_part(window).is_some())
+            .position(|row| row.held_part(window).is_some());
+        *self.seen.borrow_mut() = Some(Seen {
+            focus: focus.map(|focus| focus.downgrade()),
+            held,
+        });
+        held
     }
 
     /// Follow the kind's rows `list`, before they are drawn: a row keeps its handles by its
@@ -630,6 +662,8 @@ impl RowFocus {
             .map(|id| kept.remove(id).unwrap_or_else(|| RowHandles::new(cx)))
             .collect();
         self.list = Some(list.clone());
+        // The rows moved: the last look's place is of the old order.
+        self.seen.replace(None);
         match held {
             None => Follow::Stays,
             Some((held, part)) => match list.ids.iter().position(|id| *id == held) {
@@ -691,7 +725,7 @@ pub(super) fn render(
     // A kind with no rows now: a row that had the keyboard is gone, and the tile takes it.
     if !matches!(view.body, Body::Rows(_)) {
         let state = root.pages.screen.tile(key, cx);
-        if state.row_focus.clear(window) {
+        if state.row_focus.clear(window, cx) {
             let tile = state.focus.clone();
             window.focus(&tile, cx);
         }
@@ -1084,7 +1118,7 @@ pub(super) fn rows(
     let state = root.pages.screen.tile(&key, cx);
     let reveal = match state.row_focus.follow(&list, window, cx) {
         Follow::Stays => Reveal {
-            held: state.row_focus.held(window),
+            held: state.row_focus.held(window, cx),
             moved: false,
         },
         Follow::Moved(at) => Reveal {
@@ -1387,7 +1421,7 @@ pub(super) fn step_rows(
     if count == 0 {
         return false;
     }
-    let next = match state.row_focus.held(window) {
+    let next = match state.row_focus.held(window, cx) {
         Some(at) => (at as isize + step).clamp(0, count as isize - 1) as usize,
         None if step > 0 => 0,
         None => count - 1,
@@ -1497,7 +1531,7 @@ mod tests {
             assert_eq!(rows.follow(&first, window, cx), Follow::Stays);
             let b = rows.handles[1].clone();
             window.focus(&b.link, cx);
-            assert_eq!(rows.held(window), Some(1));
+            assert_eq!(rows.held(window, cx), Some(1));
             // The same list: nothing is made again.
             assert_eq!(rows.follow(&first, window, cx), Follow::Stays);
             assert_eq!(rows.handles[1].link, b.link);
@@ -1505,7 +1539,7 @@ mod tests {
             let moved = list(&[("b", LINKED), ("c", ROW)]);
             assert_eq!(rows.follow(&moved, window, cx), Follow::Moved(0));
             assert_eq!(rows.handles[0].link, b.link, "the item keeps its handles");
-            assert_eq!(rows.held(window), Some(0));
+            assert_eq!(rows.held(window, cx), Some(0));
             // `b` is there, but its name is no longer a link: the tile takes the keyboard.
             let plain = list(&[("b", ROW), ("c", ROW)]);
             assert_eq!(rows.follow(&plain, window, cx), Follow::ToTile);
@@ -1524,13 +1558,29 @@ mod tests {
                 rows.follow(&list(&[("x", ROW)]), window, cx),
                 Follow::ToTile
             );
+            // A long list: a look reads the rows once for each move of the focus, and a look
+            // with no change reads none.
+            let long = RowList::new((0..5_000).map(|n| (format!("r{n}"), ROW)));
+            assert_eq!(rows.follow(&long, window, cx), Follow::Stays);
+            window.focus(&rows.handles[4_999].row, cx);
+            let reads = || HELD_READS.with(std::cell::Cell::get);
+            let before = reads();
+            assert_eq!(rows.held(window, cx), Some(4_999));
+            assert_eq!(reads() - before, 5_000, "the focus moved: one look");
+            let before = reads();
+            for _ in 0..3 {
+                assert_eq!(rows.held(window, cx), Some(4_999));
+            }
+            assert_eq!(reads() - before, 0, "no change: no row is read");
+            window.focus(&rows.handles[7].act, cx);
+            assert_eq!(rows.held(window, cx), Some(7), "a move of the focus is seen");
             // No rows, with a row holding the keyboard: the state goes once.
             window.focus(&rows.handles[0].row, cx);
             let before = CLEARED.with(|cleared| cleared.get());
-            assert!(rows.clear(window), "a row had the keyboard");
+            assert!(rows.clear(window, cx), "a row had the keyboard");
             assert!(rows.handles.is_empty() && rows.list.is_none());
             assert!(
-                !rows.clear(window),
+                !rows.clear(window, cx),
                 "a second frame with no rows does nothing"
             );
             assert_eq!(

@@ -109,14 +109,14 @@ fn row_press(shell: &mut Shell, grid: &str, tile: &str, at: usize) -> String {
 
 /// The party tile's row that has the keyboard, in the grid shown.
 fn row_with_keyboard(shell: &mut Shell) -> Option<usize> {
-    shell.update(|root, window, _| {
+    shell.update(|root, window, cx| {
         root.pages
             .screen
             .loaded
             .as_ref()?
             .tiles
             .values()
-            .find_map(|state| state.row_focus.held(window))
+            .find_map(|state| state.row_focus.held(window, cx))
     })
 }
 
@@ -6042,6 +6042,12 @@ fn rows_follow_their_items_in_a_tile() {
     assert_eq!(row_with_keyboard(&mut shell), Some(2), "with its item");
     shell.press("enter");
     assert_eq!(pressed(), ["act a"], "Enter acts on its item");
+    // A frame where nothing changed reads no row to find the one with the keyboard.
+    let reads = || super::tile::HELD_READS.with(std::cell::Cell::get);
+    let before = reads();
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    assert_eq!(reads(), before, "a quiet frame reads no row");
     // Its item goes: the tile takes the keyboard.
     set_rows(
         &mut shell,
