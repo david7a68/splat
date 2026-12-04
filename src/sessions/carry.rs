@@ -1633,7 +1633,8 @@ mod tests {
         );
         // #991: a fenced example in Open threads is one thread, copied whole: its blank line
         // and the checked line in it stay, and a fence in tonight's note with the same closing
-        // delimiter hides none of it. A task line in a code block in the plan is no plan line.
+        // delimiter hides none of it. A task line in a code block in the plan is no plan line,
+        // and a line in tonight's code block is not a line tonight's note already has.
         // Carry over changes only tonight's note, and only by the carried part.
         let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
         let lake = note(
@@ -1649,7 +1650,7 @@ mod tests {
         let shore = note(dir.path(), 10, "Shore", template);
         let shore_text = fs::read_to_string(&shore.path).unwrap().replace(
             "## What happened\n",
-            "## What happened\n\n```\nTide table\n```\n",
+            "## What happened\n\n```\nTide table\n- [ ] Ring the bell\n```\n",
         );
         let from_lake = with_plan(&[], |plan| {
             Source::read(&lake, dir.path(), plan, &Book::default()).unwrap()
