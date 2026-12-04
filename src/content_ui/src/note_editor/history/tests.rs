@@ -107,6 +107,23 @@ proptest! {
             prop_assert_eq!(doc.at, doc.versions.revision());
         }
     }
+
+    /// An outside change is read line by line (`changes_between`): its changes, applied in
+    /// order, make the newer words from the older, whatever lines repeat or move.
+    #[test]
+    fn the_changes_between_two_words_make_the_newer(
+        old in "[ab\n]{0,16}",
+        new in "[ab\n]{0,16}",
+    ) {
+        let changes = changes_between(&old, &new);
+        let mut words = old.clone();
+        for change in &changes {
+            prop_assert!(change.old + change.new > 0, "{:?}", changes);
+            prop_assert!(change.at + change.old <= words.len(), "{:?}", changes);
+            words.replace_range(change.at..change.at + change.old, &new[change.at..change.at + change.new]);
+        }
+        prop_assert_eq!(words, new);
+    }
 }
 
 /// A second view of the same note, drawn later (the Notes panel after the page): it catches up
@@ -198,6 +215,21 @@ fn a_view_behind_catches_up_by_changes() {
         suffix.words, "The tall fir.",
         "the surviving selection was replaced"
     );
+    // Issue 988: a letter typed over a selection is the input's replacement, never a reading
+    // of the words before and after (here they share the letter, so a reading would say the
+    // letters before it were deleted). A sync that changed the selected bytes keeps its words,
+    // and the typed letter lands at the change's end.
+    let mut typed = NoteModel::new("red");
+    typed.set_selection(typed.select(0..3, false));
+    let Taken::Edited(edit) = typed.take_view("d", ViewSelection::of(1..1, false), Some(0..3))
+    else {
+        panic!("the text area replaced its selection");
+    };
+    let mut synced = Doc::new("red");
+    let base = synced.at;
+    synced.reset("reAd");
+    synced.versions.edit(&mut synced.words, base, edit);
+    assert_eq!(synced.words, "reAdd", "the synced words, and the typed letter");
     // Further behind than the log: no way, so the words come whole.
     let old = doc.at;
     for _ in 0..=LOG {
@@ -266,21 +298,23 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     assert_eq!(doc.model.caret(0).head, doc.model.window().start());
     let all = doc.model.select(0..usize::MAX, false);
     assert_eq!(all.range(), at_heading(&doc)..doc.words.len());
-    // One replacement across the heading (a rename above and below it): the window is where
-    // the heading is now, not past it.
+    // One write that renames above and below the heading: the draft reads it line by line
+    // (`changes_between`), one change on each renamed line, and the heading's line between
+    // them is the same line. The window is where the heading is now, not past it.
     let renamed = doc.words.replace("Oar crew", "Reed crew");
-    // The draft logs it as one change, from the first name to the last.
     let at = doc.at;
     doc.own(&renamed, None);
     let changes = path(&doc.snapshot(), at, None).unwrap();
-    assert_eq!(changes.len(), 1);
+    assert_eq!(changes.len(), 2, "one change for each renamed line: {changes:?}");
     assert!(
-        changes[0].0.at < at_heading(&doc) && changes[0].0.at + changes[0].0.new > at_heading(&doc)
+        changes[0].0.at + changes[0].0.new < at_heading(&doc)
+            && changes[1].0.at > at_heading(&doc),
+        "neither change takes in the heading: {changes:?}"
     );
     assert_eq!(
         doc.model.window().start().get(),
         at_heading(&doc),
-        "the window is the heading after one change across it"
+        "the window is the heading after a write that changed both sides of it"
     );
     // The whole note deleted, then put back (a view at rest, as a closed panel): the window
     // is the heading again.

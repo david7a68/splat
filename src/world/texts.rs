@@ -434,7 +434,6 @@ impl Texts {
             .draft
             .body
             .own_words(words, Some((caret..caret, false)))
-            .is_some()
         {
             text.draft.edited();
             text.dropped = None;

@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 9c6f8ce7af01c8759e4a2f264914db7af9a7dc853a9e075fe36fc6de36ef3f17 # shrinks to old = "€\n a é ", put = "€", cut = (59, 51), chosen = (3, 20), reversed = false
+cc 4fb113173e2b5dad8ac61e32351c7ccce6a2a162c2e9b43ca69f3cb2b78bc93d # shrinks to old = "a\na\n é\na €€€ a\n\n€", put = "\n", cut = (58, 44), chosen = (0, 0), reversed = false

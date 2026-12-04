@@ -735,6 +735,43 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
         (quote + 2..quote + 12).contains(&caret),
         "the caret at the pressed word: {caret}"
     );
+    // Issue 988: a sync ticks the box, and a press lands on the frame still on screen, where
+    // the box is drawn open: the press acts only on the box as it was painted, so it does
+    // nothing, and the synced tick stays.
+    let tasks = shell
+        .bounds("Open task: Pay the ferryman")
+        .expect("the open task box");
+    let ticked = NOTE.replacen("- [ ] Pay", "- [x] Pay", 1);
+    let now = pair.write(|TestDraft { words, versions }| versions.reset(words, &ticked));
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| {
+        note.follow(&now, window, cx);
+        let at = tasks.center();
+        for input in [
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+        ] {
+            window.dispatch_event(input, cx);
+        }
+    });
+    shell.settle();
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).0,
+        ticked,
+        "a press on the box as painted before the sync leaves the synced tick"
+    );
+    pair.reset(&mut shell, Which::Note, NOTE, caret..caret, false);
     // A press on a task box.
     let changes = pair.changes.get();
     let tasks = shell

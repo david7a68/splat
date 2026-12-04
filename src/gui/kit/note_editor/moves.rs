@@ -8,7 +8,7 @@
 //! edits to the end of the event (`defer_flush`), since the caller is busy then. The editor's
 //! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
-use super::super::markdown::{DrawnRow, SourceProbe};
+use super::super::markdown::{DrawnRow, SourceProbe, TaskAct};
 use super::super::markdown_source::{ToggleEmphasis, ToggleStrong};
 use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
 use crate::gui::theme::{Type, colors};
@@ -17,7 +17,7 @@ use gpui::{
     Focusable as _, InteractiveElement, Pixels, Point, ScrollHandle, SharedString, Subscription,
     Window, point, prelude::*, px,
 };
-use gpui_component::input::{self as library, InputEvent, TextareaState};
+use gpui_component::input::{self as library, InputEditsEvent, InputEvent, TextareaState};
 use note::Note;
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
@@ -483,9 +483,9 @@ pub(super) enum Input<'a> {
     /// A press inside the open block, any button, before the text area sees it; `true`: a
     /// Ctrl+press on a link (`field::link_press`).
     PressInArea(&'a gpui::MouseDownEvent, bool),
-    /// A drawn task box whose `[` is at this source byte was pressed and released (or Enter or
-    /// Space on it); `true`: it was drawn done.
-    Task(usize, bool),
+    /// A drawn task box was pressed and released (or Enter or Space on it), and is still the
+    /// same item in the state the DM saw (`TaskAct`).
+    Task(TaskAct),
     /// The pointer moved anywhere in the window; `true`: with the left button held.
     PointerMoved(Point<Pixels>, bool),
     /// The left button came up here, anywhere in the window.
@@ -494,6 +494,8 @@ pub(super) enum Input<'a> {
     Resolve,
     /// The window stopped being the active one.
     Cancel,
+    /// The text area's input replaced bytes of its words, in this order (before its `Change`).
+    Reported(&'a InputEditsEvent),
     /// The text area changed (an edit, a caret move, its notify).
     TextArea,
     /// The text area lost the keyboard.
@@ -594,6 +596,14 @@ impl NoteState {
                     _ => {}
                 },
             ),
+            // What the input replaced, before the `Change` it makes (`Note::reported`).
+            cx.subscribe_in(
+                &input,
+                window,
+                |this: &mut Self, _, event: &InputEditsEvent, window, cx| {
+                    this.input(Input::Reported(event), window, cx);
+                },
+            ),
             // A caret move changes no words and sends no event: the text area's notify says so.
             cx.observe_in(&input, window, |this: &mut Self, _, window, cx| {
                 this.input(Input::TextArea, window, cx);
@@ -655,6 +665,7 @@ impl NoteState {
                 | Input::PointerMoved(..)
                 | Input::PointerUp(_)
                 | Input::Resolve
+                | Input::Reported(_)
                 | Input::TextArea
         ) {
             self.inputs += 1;
@@ -696,9 +707,9 @@ impl NoteState {
                     false
                 }
             }
-            Input::Task(at, done) => {
-                if let Some(at) = self.drawn(at) {
-                    self.task(at, done, window, cx);
+            Input::Task(act) => {
+                if let Some(at) = self.drawn(act.at()) {
+                    self.task(at, window, cx);
                 }
                 true
             }
@@ -708,6 +719,10 @@ impl NoteState {
             Input::PointerUp(position) => self.pointer(Step::Up(position), window, cx),
             Input::Resolve => self.pointer(Step::Resolve, window, cx),
             Input::Cancel => self.pointer(Step::Cancel, window, cx),
+            Input::Reported(event) => {
+                self.note.reported(event, window, cx);
+                false
+            }
             Input::TextArea => {
                 self.note.take(window, cx);
                 false
@@ -904,17 +919,16 @@ impl NoteState {
             self.defer_flush(window, cx);
             return;
         }
+        // While the input method holds marked text the view keeps the words the composition
+        // began in (`Typing::Composing`): it ends as the DM's edit of those words, which the
+        // draft carries to the words now (never dropped), and the view follows then (`flush`).
+        if self.cache.is_some() && self.note.composing(window, cx) {
+            return;
+        }
         let asked = self.asked.take();
         let path = self
             .cache
             .and_then(|cache| history::path(now, cache, asked));
-        // Words taken whole (a load, or a view too far behind) while the input method holds
-        // marked text would move the composition off the words it was made in: wait. Its commit
-        // is the DM's edit, which the draft carries to the words now (never dropped), and the
-        // view follows then (`flush`).
-        if path.is_none() && self.cache.is_some() && self.note.composing(window, cx) {
-            return;
-        }
         let taken_whole = path.is_none();
         self.note.program(window, cx, |model| match &path {
             Some(changes) => model.follow(&now.words, Follow::Changes(changes)),
@@ -1738,26 +1752,15 @@ impl NoteState {
         cx.notify();
     }
 
-    /// A press on a drawn task box whose `[` is at the drawn byte `at`, drawn `done` or not: one
-    /// byte changes, one Undo step, the selection stays, and the keyboard comes back to the note
-    /// (the box is the note's own control, so Ctrl+Z after it is the note's). The box goes to the
-    /// state the DM pressed for: nothing changes when it is there already (a sync ticked it
-    /// between the press and its release).
-    fn task(
-        &mut self,
-        at: Stamped<NoteByte>,
-        done: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let edit = self.note.dm(window, cx, |model, _, _| {
-            let at = model.carry(&at)?;
-            let shown = matches!(
-                model.source().get(at.get()..at.get() + 3),
-                Some("[x]" | "[X]")
-            );
-            (shown == done).then(|| model.toggle_task(at)).flatten()
-        });
+    /// A press on a drawn task box whose `[` is at the drawn byte `at`: one byte changes, one
+    /// Undo step, the selection stays, and the keyboard comes back to the note (the box is the
+    /// note's own control, so Ctrl+Z after it is the note's). The drawn words hold the box in the
+    /// state the DM saw (`Controls::task` refused it otherwise, as after a sync that ticked it
+    /// between its paint and the press).
+    fn task(&mut self, at: Stamped<NoteByte>, window: &mut Window, cx: &mut Context<Self>) {
+        // The drawn words are the ones `Controls::task` found the box in, in the state the DM
+        // saw: the box flips, at its byte carried into the words now.
+        let edit = self.note.dm(window, cx, |model, _, _| model.toggle_task(model.carry(&at)?));
         if let Some(edit) = edit {
             self.note.edited(edit);
         }

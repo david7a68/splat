@@ -1240,12 +1240,25 @@ impl NoteModel {
         }
     }
 
-    /// The view reports its text and selection. When they equal what the model holds, nothing
-    /// happens; a change of the text is an edit of the seat, which comes back for the draft to
-    /// take (`Taken::Edited`); a change of the selection alone is a caret move. At rest there is
-    /// no view. During a hold, the view that holds the hold's part in the seat (`view`) is the
+    /// The view reports its text and selection, and `replaced`: the bytes of the seat's words
+    /// (as the model holds them) that its input replaced, as the input reported them, never
+    /// found by comparing words. When they equal what the model holds, nothing happens; a change
+    /// of the text is the DM's edit of the seat: that range, with the words the view holds in
+    /// its place (so a typed letter over a selection is that replacement, which the draft can
+    /// carry to newer words with its meaning). It comes back for the draft to take
+    /// (`Taken::Edited`). A change of the selection alone is a caret move. At rest there is no
+    /// view. During a hold, the view that holds the hold's part in the seat (`view`) is the
     /// same; anything else it holds is a move or an edit, which ends the hold.
-    pub fn take_view(&mut self, text: &str, selection: ViewSelection) -> Taken {
+    ///
+    /// A range that does not account for the view's words (the bytes before it and after it
+    /// are not the model's) is no report of this change: the edit is then the whole seat, so no
+    /// word the view holds is lost.
+    pub fn take_view(
+        &mut self,
+        text: &str,
+        selection: ViewSelection,
+        replaced: Option<Range<usize>>,
+    ) -> Taken {
         let original = text;
         let (before, seat, held) = match self.mode {
             Mode::AtRest | Mode::Holding { seat: None, .. } => return Taken::Same,
@@ -1277,12 +1290,22 @@ impl NoteModel {
             self.go(ModeMove::Track(now, seat.end));
             return Taken::Moved;
         }
-        // The change is found inside the seat; it starts no later than either selection.
-        let start = seat
-            .seat(before.anchor.min(before.head))
-            .map_or(0, SeatByte::get)
-            .min(selection.range().start);
-        let (prefix, suffix) = common(old, text, start);
+        // The reported range, while the bytes before it and after it are the model's.
+        let reported = replaced.clone().filter(|range| {
+            range.start <= range.end
+                && range.end <= old.len()
+                && old.is_char_boundary(range.start)
+                && old.is_char_boundary(range.end)
+                && range.start + (old.len() - range.end) <= text.len()
+                && text.as_bytes()[..range.start] == old.as_bytes()[..range.start]
+                && text.as_bytes()[text.len() - (old.len() - range.end)..]
+                    == old.as_bytes()[range.end..]
+        });
+        debug_assert!(
+            reported.is_some(),
+            "a changed view comes with the range its input replaced: {replaced:?}"
+        );
+        let (prefix, suffix) = reported.map_or((0, 0), |range| (range.start, old.len() - range.end));
         let at = seat.start.0 + prefix;
         let old_part = old[prefix..old.len() - suffix].to_owned();
         // A seat of no bytes at the place of a part with no line (`PartAt::Empty`): the words

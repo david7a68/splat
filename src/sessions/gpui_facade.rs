@@ -1404,7 +1404,6 @@ impl Sessions {
         if draft
             .body
             .own_words(words, Some((caret..caret, false)))
-            .is_some()
         {
             draft.edited();
             if let Some(session) = self.selected {
@@ -1422,7 +1421,7 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        if draft.body.own_words(words, None).is_some() {
+        if draft.body.own_words(words, None) {
             draft.edited();
             if let Some(session) = self.selected {
                 self.mentions
@@ -1495,7 +1494,6 @@ impl Sessions {
         if draft
             .body
             .own_words(words, Some((byte..byte, false)))
-            .is_some()
         {
             draft.edited();
         }
@@ -1542,7 +1540,6 @@ impl Sessions {
         if draft
             .body
             .own_words(text, Some((caret..caret, false)))
-            .is_some()
         {
             draft.edited();
             if let Some(session) = self.selected {

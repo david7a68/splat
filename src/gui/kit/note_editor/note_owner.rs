@@ -6,9 +6,9 @@
 //!   settles; then the move runs on the model; then the text area shows what the model holds.
 //! - [`Note::hold`]: a drag's move while the left button is held: the selection runs, and the
 //!   seat stays (`Mode::Holding`). No settle, so the hold goes on; the DM's next move ends it.
-//! - [`Note::program`]: a write of the program's (words from the caller, a placed caret). The text
-//!   area's words go to the model first (while the input method has marked text, the words
-//!   around it); then the write runs and wins over the marked text.
+//! - [`Note::program`]: a write of the program's (words from the caller, a placed caret). A
+//!   composition ends first, as at a move of the DM's; the text area's words go to the model;
+//!   then the write runs.
 //! - [`Note::read`]: the model, to read. A caller's words and selection come from it, never from
 //!   the text area.
 //!
@@ -16,15 +16,22 @@
 //! after the model took what it held (`sync` can never overwrite words it has not seen). One
 //! function sets the text area's words, and it sets their styles with them ([`Note::show_text`]).
 //!
+//! What the text area did that the model has not taken yet is one state (`Typing`), moved by one
+//! function (`Note::typing`): the replacements its input reported, or a composition with the
+//! place it began. The DM's edit is made from that state only: the range the input replaced and
+//! the words in its place, never a comparison of the words before and after (which cannot tell
+//! a typed letter over a selection from a deletion, and so cannot carry it to newer words).
+//!
 //! Each of the DM's edits the model hands over waits here ([`Note::take_edits`]) for the draft,
 //! which owns the words: `NoteState::flush` sends it, in order, before anything else reads them.
 use super::NoteState;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
-use gpui_component::input::TextareaState;
+use gpui_component::input::{InputEditsEvent, TextareaState};
 use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::{
-    NoteModel, PartRule, Revision, Seat, Selection, Taken, ViewSelection,
+    NoteModel, PartRule, Revision, Seat, Selection, Stamped, Taken, ViewSelection,
 };
+use std::ops::Range;
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -56,8 +63,60 @@ fn not_painting() {
     );
 }
 
+/// What the text area did that the model has not taken yet: the one state of the input
+/// (`Note::typing` is its one function of moves).
+#[derive(Clone, Debug, PartialEq)]
+enum Typing {
+    /// The text area's words are the model's, or differ by the replacements its input reported
+    /// since the model took them (`Some`): the bytes of the model's seat words they replaced,
+    /// taken together. The next take makes them the DM's edit.
+    Plain(Option<Replaced>),
+    /// The input method holds marked text. The bytes of the seat's words it replaces, read when
+    /// it began, in the words of the stamp: nothing of it is taken until it ends, and then the
+    /// edit is those bytes with the words it ended with (a sync meanwhile waits, `follow`).
+    Composing(Stamped<Range<usize>>),
+}
+
+/// Replacements the input reported, taken together: in the seat's words before the first,
+/// the bytes `start..old_end` became the bytes `start..new_end` of the words after the last.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Replaced {
+    start: usize,
+    old_end: usize,
+    new_end: usize,
+}
+
+impl Replaced {
+    /// These, then the input's replacement of `start..old_end` of the words they left by
+    /// `start..new_end`: one replacement over both, the bytes between them taken in.
+    fn then(self, start: usize, old_end: usize, new_end: usize) -> Self {
+        // The end of both, in the words these left.
+        let reach = self.new_end.max(old_end);
+        Self {
+            start: self.start.min(start),
+            old_end: self.old_end + (reach - self.new_end),
+            new_end: (reach as isize + new_end as isize - old_end as isize) as usize,
+        }
+    }
+}
+
+/// One move of the input's state (`Note::typing`).
+enum TypingStep<'a> {
+    /// The input reported replacements of its words, in order (`InputEditsEvent`).
+    Reported(&'a InputEditsEvent),
+    /// The text area changed (its `Change` or its notify): whether the model may take it now. A
+    /// composition that begins or goes on waits, and so does a change whose report has not come
+    /// yet. Nothing is taken here: the take that follows is the DM's move (`Note::dm`).
+    Notified,
+    /// The model takes what the text area holds now (a move or a write starts from the words
+    /// the DM sees).
+    Take,
+}
+
 pub(super) struct Note {
     model: NoteModel,
+    /// What the text area did that the model has not taken yet (`Typing`).
+    typing: Typing,
     input: Entity<TextareaState>,
     /// Faint words in the text area while the whole note is empty.
     placeholder: SharedString,
@@ -92,6 +151,7 @@ impl Note {
                 Some(rule) => model.with_part(rule),
                 None => model,
             },
+            typing: Typing::Plain(None),
             input,
             placeholder,
             placeholder_shown: false,
@@ -158,16 +218,28 @@ impl Note {
         })
     }
 
+    /// The input reported replacements of its words (`InputEditsEvent`): kept for the take
+    /// that follows (its `Change`).
+    pub(super) fn reported(
+        &mut self,
+        event: &InputEditsEvent,
+        window: &mut Window,
+        cx: &mut Context<NoteState>,
+    ) {
+        self.typing(TypingStep::Reported(event), window, cx);
+    }
+
     /// The text area changed (an edit, a caret move, its notify): the model takes it. Nothing
-    /// while the input method has marked text: the end of the composition comes back here.
-    /// During a hold, a text area that shows the hold's part (its own notify after `sync`) is
-    /// no move, and the hold goes on.
+    /// while the input method has marked text (its start is kept): the end of the composition
+    /// comes back here. A change whose report has not come yet waits for it. During a hold, a
+    /// text area that shows the hold's part (its own notify after `sync`) is no move, and the
+    /// hold goes on.
     pub(super) fn take(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
-        if self.composing(window, cx) {
+        if !self.typing(TypingStep::Notified, window, cx) {
             return;
         }
         if self.model.holding() {
-            self.take_view(cx);
+            self.take_view(window, cx);
             if self.model.holding() {
                 return;
             }
@@ -187,7 +259,7 @@ impl Note {
     ) -> R {
         not_painting();
         let before = (self.model.revision(), self.model.selection());
-        self.take_view(cx);
+        self.take_view(window, cx);
         let result = act(&mut self.model);
         self.after(before, window, cx);
         result
@@ -203,12 +275,9 @@ impl Note {
         act: impl FnOnce(&mut NoteModel, &mut Window, &mut Context<NoteState>) -> R,
     ) -> R {
         not_painting();
-        if self.composing(window, cx) {
-            self.input
-                .update(cx, |input, cx| input.unmark_text(window, cx));
-        }
+        self.end_composition(window, cx);
         let before = (self.model.revision(), self.model.selection());
-        self.take_view(cx);
+        self.take_view(window, cx);
         // A hold ends here: the DM made its selection with the pointer.
         let held = self.model.holding();
         self.model.settle();
@@ -231,27 +300,29 @@ impl Note {
         act: impl FnOnce(&mut NoteModel) -> R,
     ) -> R {
         not_painting();
+        self.end_composition(window, cx);
         let before = (self.model.revision(), self.model.selection());
-        if self.composing(window, cx) {
-            self.take_unmarked(window, cx);
-        } else {
-            self.take_view(cx);
-        }
+        self.take_view(window, cx);
         self.model.settle();
         let result = act(&mut self.model);
         self.after(before, window, cx);
         result
     }
 
-    /// The text area's words go to the model (while the input method has marked text, the
-    /// words around it), and nothing more: no move, no write to the text area. A changed text
-    /// is the DM's edit, which waits for the draft (`edits`).
+    /// The text area's words go to the model, and nothing more: no move, no write to the text
+    /// area. A changed text is the DM's edit, which waits for the draft (`edits`). Nothing of a
+    /// composition that goes on.
     pub(super) fn take_only(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
         not_painting();
+        self.take_view(window, cx);
+    }
+
+    /// The input method's marked letters become plain where they are (a move or a write of the
+    /// program's comes): the composition ends, and the next take makes it the DM's edit.
+    fn end_composition(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
         if self.composing(window, cx) {
-            self.take_unmarked(window, cx);
-        } else {
-            self.take_view(cx);
+            self.input
+                .update(cx, |input, cx| input.unmark_text(window, cx));
         }
     }
 
@@ -286,47 +357,104 @@ impl Note {
     /// The one path that reads the text area: its words and selection go to the model, which
     /// does nothing when they are what it holds. A changed text is the DM's edit, which waits
     /// for the draft (`edits`).
-    fn take_view(&mut self, cx: &mut Context<NoteState>) {
-        let (text, selection) = self.view_of(cx);
-        self.take_text(&text, selection, cx);
+    fn take_view(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
+        self.typing(TypingStep::Take, window, cx);
     }
 
-    fn take_text(&mut self, text: &str, selection: ViewSelection, cx: &mut Context<NoteState>) {
-        if let Taken::Edited(edit) = self.model.take_view(text, selection) {
+    /// The one function of the input's moves (`Typing`): every pair of state and step is named
+    /// here. True when the model took the text area, or may take it (`Notified`); false: it
+    /// waits, for a report or for a composition's end.
+    fn typing(
+        &mut self,
+        step: TypingStep<'_>,
+        window: &mut Window,
+        cx: &mut Context<NoteState>,
+    ) -> bool {
+        let marked = self
+            .input
+            .update(cx, |input, cx| input.marked_text_range(window, cx));
+        let was = std::mem::replace(&mut self.typing, Typing::Plain(None));
+        let (next, took) = match (was, step) {
+            // A composition reports nothing until it ends: its start says what it replaced.
+            (Typing::Composing(began), TypingStep::Reported(_)) => (Typing::Composing(began), false),
+            (Typing::Plain(replaced), TypingStep::Reported(event)) => {
+                let replaced = event.edits().iter().fold(replaced, |replaced, (edit, _)| {
+                    let (start, old_end, new_end) =
+                        (edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+                    Some(match replaced {
+                        Some(replaced) => replaced.then(start, old_end, new_end),
+                        None => Replaced {
+                            start,
+                            old_end,
+                            new_end,
+                        },
+                    })
+                });
+                (Typing::Plain(replaced), false)
+            }
+            // The input method holds marked text: it goes on, or it begins here.
+            (Typing::Composing(began), TypingStep::Notified | TypingStep::Take)
+                if marked.is_some() =>
+            {
+                (Typing::Composing(began), false)
+            }
+            (Typing::Plain(_), TypingStep::Notified | TypingStep::Take)
+                if let Some(marked) = marked =>
+            {
+                (Typing::Composing(self.began(marked, cx)), false)
+            }
+            // The composition ended: the take that follows makes it the DM's edit.
+            (Typing::Composing(began), TypingStep::Notified) => (Typing::Composing(began), true),
+            // The bytes it began over, with the words it left there.
+            (Typing::Composing(began), TypingStep::Take) => {
+                let replaced = self.model.read(&began).cloned();
+                self.take_text(replaced, cx);
+                (Typing::Plain(None), true)
+            }
+            (Typing::Plain(replaced), TypingStep::Notified) => {
+                let (text, _) = self.view_of(cx);
+                let changed = self.model.view().is_some_and(|view| view.text != text.as_ref());
+                // A change waits for its report, which comes next.
+                let ready = !changed || replaced.is_some();
+                (Typing::Plain(replaced), ready)
+            }
+            (Typing::Plain(replaced), TypingStep::Take) => {
+                self.take_text(replaced.map(|replaced| replaced.start..replaced.old_end), cx);
+                (Typing::Plain(None), true)
+            }
+        };
+        self.typing = next;
+        took
+    }
+
+    /// The bytes of the model's seat words a composition that just began replaces: from where
+    /// its marked letters start, to where the words after them start in the model's words.
+    /// The whole seat when the words around the marked letters are not the model's.
+    fn began(&self, marked: Range<usize>, cx: &mut Context<NoteState>) -> Stamped<Range<usize>> {
+        let (text, _) = self.view_of(cx);
+        let old = self.model.view().map_or("", |view| view.text);
+        let (start, end) = (byte_of_unit(&text, marked.start), byte_of_unit(&text, marked.end));
+        let after = text.len() - end;
+        let range = (after <= old.len()
+            && start <= old.len() - after
+            && text.as_bytes()[..start] == old.as_bytes()[..start]
+            && text.as_bytes()[end..] == old.as_bytes()[old.len() - after..])
+            .then(|| start..old.len() - after)
+            .unwrap_or(0..old.len());
+        self.model.stamp(range)
+    }
+
+    /// The text area's words and selection go to the model, `replaced` the bytes of the seat's
+    /// words its input replaced (`Typing`).
+    fn take_text(&mut self, replaced: Option<Range<usize>>, cx: &mut Context<NoteState>) {
+        let (text, selection) = self.view_of(cx);
+        if let Taken::Edited(edit) = self.model.take_view(&text, selection, replaced) {
             // The text area holds the model's words now; their styles follow in `sync`.
             self.seated = self.model.seat().map(|seat| (seat, self.model.revision()));
             self.words = SharedString::from(self.model.source().to_owned());
             cx.notify();
             self.edits.push(edit);
         }
-    }
-
-    /// While the input method has marked text, a program write still wins; first the model
-    /// takes what the text area holds around the marked letters (a change it has not taken).
-    fn take_unmarked(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
-        let marked = self
-            .input
-            .update(cx, |input, cx| input.marked_text_range(window, cx));
-        let (text, selection) = self.view_of(cx);
-        let Some(marked) = marked else {
-            return self.take_text(&text, selection, cx);
-        };
-        let bytes = |unit: usize| byte_of_unit(&text, unit);
-        let (start, end) = (bytes(marked.start), bytes(marked.end));
-        let around = format!("{}{}", &text[..start], &text[end..]);
-        let place = |at: usize| {
-            if at <= start {
-                at
-            } else if at >= end {
-                at - (end - start)
-            } else {
-                start
-            }
-        };
-        let range = selection.range();
-        let selection =
-            ViewSelection::of(place(range.start)..place(range.end), selection.reversed());
-        self.take_text(&around, selection, cx);
     }
 
     /// The one path that writes the text area: what the model says it must show, written only

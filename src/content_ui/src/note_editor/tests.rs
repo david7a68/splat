@@ -45,8 +45,13 @@ impl Doc {
         taken
     }
 
+    /// The view holds `text`: its input replaced the bytes `typed` gives (`input_range`).
     pub fn take(&mut self, text: &str, selection: ViewSelection) -> Taken {
-        let taken = self.model.take_view(text, selection);
+        let replaced = self
+            .model
+            .view()
+            .map(|view| input_range(view.text, text, view.selection.range().start));
+        let taken = self.model.take_view(text, selection, replaced);
         self.hand(taken)
     }
 
@@ -103,6 +108,14 @@ impl Doc {
     pub fn steps(&self) -> (usize, usize) {
         self.versions.steps()
     }
+}
+
+/// The bytes of `old` a test's input replaced to give `new`, as a text area reports a typed
+/// key: the replacement starts no later than `start` (the selection's start before it), and
+/// the bytes around it are the same. The tests' own record of what they typed.
+pub(super) fn input_range(old: &str, new: &str, start: usize) -> Range<usize> {
+    let (prefix, suffix) = common(old, new, start);
+    prefix..old.len() - suffix
 }
 
 /// Markdown pieces a note is made of, among them the awkward ones: an unclosed fence and an
@@ -437,7 +450,7 @@ proptest! {
         let (low, high) = (a.min(b), a.max(b));
         let edited = format!("{}{}{}", &view[..low], words, &view[high..]);
         let caret = SeatByte::new(low + words.len());
-        model.take_view(&edited, ViewSelection { anchor: caret, head: caret });
+        model.take_view(&edited, ViewSelection { anchor: caret, head: caret }, Some(low..high));
         let now = model.source();
         prop_assert_eq!(&now[..seat.start().get()], &source[..seat.start().get()]);
         let tail = source.len() - seat.end().get();
@@ -760,6 +773,18 @@ fn a_task_box_changes_one_byte() {
         selection,
         "Undo leaves the selection too"
     );
+    // Issue 988: a press made on older words than the draft's is not carried: the box the DM
+    // saw may be gone (here its item was taken out, and the next item's box is at its byte).
+    let old = "- [ ] Alder\n- [ ] Birch";
+    let mut view = NoteModel::new(old);
+    let press = view.toggle_task(view.byte(2)).unwrap();
+    let mut versions = history::Versions::new();
+    let before = versions.revision();
+    let mut words = old.to_owned();
+    versions.reset(&mut words, "- [ ] Birch");
+    versions.edit(&mut words, before, press);
+    assert_eq!(words, "- [ ] Birch", "the press ticks no other item");
+    assert_eq!(versions.steps(), (0, 0));
 }
 
 proptest! {
