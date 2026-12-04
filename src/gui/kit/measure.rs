@@ -25,13 +25,7 @@ fn shaped(window: &Window, ty: Type, family: &'static str, words: &str) -> Pixel
     if words.is_empty() {
         return px(0.0);
     }
-    let font = gpui::Font {
-        family: SharedString::new_static(family),
-        features: gpui::FontFeatures::default(),
-        fallbacks: None,
-        weight: ty.weight(),
-        style: ty.style(),
-    };
+    let font = crate::gui::theme::font(family, ty.weight(), ty.style());
     let run = gpui::TextRun {
         len: words.len(),
         font,

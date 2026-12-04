@@ -85,6 +85,14 @@ fn violations(line: &str) -> Vec<&'static str> {
             found.push("raw-symbol");
         }
     }
+    // A font made by hand has no fallbacks, so its symbols (`× ½`) and icons shape apart from
+    // the drawn text's: every font comes from `theme::font` (docs/design-system.md, Type).
+    if ["fallbacks: None", "gpui::font(", "fallbacks: Default"]
+        .iter()
+        .any(|pattern| code.contains(pattern))
+    {
+        found.push("font-without-fallbacks");
+    }
     for pattern in [".size(", ".text_size(px(", ".line_height(px("] {
         if code
             .match_indices(pattern)
@@ -1079,6 +1087,15 @@ fn the_lint_finds_what_it_should() {
     assert_eq!(violations("div().line_height(px(22.0))"), ["raw-size"]);
     assert_eq!(violations("font.size(13.0)"), ["raw-size"]);
     assert_eq!(violations("kit::button(\"⋯\", add)"), ["raw-symbol"]);
+    assert_eq!(
+        violations("let font = gpui::font(Type::Body.family());"),
+        ["font-without-fallbacks"]
+    );
+    assert_eq!(
+        violations("        fallbacks: None,"),
+        ["font-without-fallbacks"]
+    );
+    assert!(violations("let font = Type::Body.font();").is_empty());
     assert!(violations("kit::row_menu(name, add)").is_empty());
     assert!(violations("Type::Body.size()").is_empty());
     assert!(violations("div().text_size(Type::Body.size())").is_empty());

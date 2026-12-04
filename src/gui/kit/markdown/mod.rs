@@ -1511,21 +1511,23 @@ pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
         .looks
         .iter()
         .map(|(range, look)| {
-            let mut font = gpui::font(if look.icon {
-                icons::FAMILY
-            } else {
-                look.role.family()
-            });
-            font.weight = if look.icon {
-                FontWeight::NORMAL
-            } else {
-                look.role.weight()
-            };
-            font.style = if look.slant || look.role.style() == FontStyle::Italic {
-                FontStyle::Italic
-            } else {
-                FontStyle::Normal
-            };
+            let font = crate::gui::theme::font(
+                if look.icon {
+                    icons::FAMILY
+                } else {
+                    look.role.family()
+                },
+                if look.icon {
+                    FontWeight::NORMAL
+                } else {
+                    look.role.weight()
+                },
+                if look.slant || look.role.style() == FontStyle::Italic {
+                    FontStyle::Italic
+                } else {
+                    FontStyle::Normal
+                },
+            );
             TextRun {
                 len: range.len(),
                 font,

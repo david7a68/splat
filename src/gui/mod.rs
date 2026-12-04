@@ -938,7 +938,13 @@ impl Render for SplatRoot {
             .size_full()
             .bg(c.page)
             .text_color(c.text)
-            .font_family(theme::family::UI)
+            // The fallbacks every element inherits (a field's words too); `theme::font` gives
+            // measured text the same ones.
+            .font(theme::font(
+                theme::family::UI,
+                gpui::FontWeight::NORMAL,
+                gpui::FontStyle::Normal,
+            ))
             .text_size(theme::Type::Body.size())
             // First, so a touchpad's scroll is at the chosen speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))

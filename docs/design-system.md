@@ -45,7 +45,9 @@ for each weight and cut. `gui::theme::install` loads them, and the test harness 
 one width. Do not paint digits in fixed cells.
 
 **Fallback.** Every UI family falls back to Source Serif 4 for symbols such as `× – — ½ ¼ ¾ ⅓ ⅔`, then
-Phosphor.
+Phosphor. One owner gives them: the window's root sets them for every element, and a font that code
+makes to measure or to draw runs comes from `theme::font` (or `Type::font`), so measured words shape as
+drawn words do. The design lint finds a font made without them (`font-without-fallbacks`).
 
 **Scale.** Each role is one `design::Type` value. Do not add sizes outside it.
 

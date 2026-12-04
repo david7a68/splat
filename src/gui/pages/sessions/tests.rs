@@ -4961,17 +4961,15 @@ fn drawn_width(window: &mut gpui::Window, words: &str) -> gpui::Pixels {
     let icon = crate::gui::icons::WARN;
     let run = |len: usize, family: &'static str| gpui::TextRun {
         len,
-        font: gpui::Font {
-            family: family.into(),
-            features: gpui::FontFeatures::default(),
-            fallbacks: None,
-            weight: if family == crate::gui::icons::FAMILY {
+        font: crate::gui::theme::font(
+            family,
+            if family == crate::gui::icons::FAMILY {
                 gpui::FontWeight::NORMAL
             } else {
                 Type::Prose.weight()
             },
-            style: gpui::FontStyle::Normal,
-        },
+            gpui::FontStyle::Normal,
+        ),
         color: gpui::black(),
         background_color: None,
         underline: None,

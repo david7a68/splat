@@ -320,7 +320,11 @@ fn a_note_link_opens_its_note_in_lookup() {
                 role.size(),
                 &[gpui::TextRun {
                     len: 2,
-                    font: gpui::font(role.family()),
+                    font: crate::gui::theme::font(
+                        role.family(),
+                        gpui::FontWeight::NORMAL,
+                        gpui::FontStyle::Normal,
+                    ),
                     color: colors().text,
                     background_color: None,
                     underline: None,

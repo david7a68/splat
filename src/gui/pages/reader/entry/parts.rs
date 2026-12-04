@@ -75,8 +75,7 @@ pub fn help(text: impl Into<SharedString>) -> Div {
 
 /// The width `text` takes on one line in `role`.
 fn width(text: &str, role: Type, window: &Window) -> Pixels {
-    let mut font = gpui::font(role.family());
-    font.weight = role.weight();
+    let font = crate::gui::theme::font(role.family(), role.weight(), gpui::FontStyle::Normal);
     window
         .text_system()
         .shape_line(

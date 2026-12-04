@@ -373,6 +373,29 @@ impl RunScale {
     }
 }
 
+/// The fallback order of every family (docs/design-system.md, Type: Fallback): Source Serif 4
+/// for symbols such as `× – ½`, then Phosphor.
+static FALLBACKS: LazyLock<gpui::FontFallbacks> = LazyLock::new(|| {
+    gpui::FontFallbacks::from_fonts(vec![family::SERIF.to_owned(), family::ICONS.to_owned()])
+});
+
+/// The fallbacks every font has (`FALLBACKS`).
+pub fn fallbacks() -> gpui::FontFallbacks {
+    FALLBACKS.clone()
+}
+
+/// A font of `family` with the fallbacks: the one way Splat makes a `gpui::Font`, so text that
+/// is measured is shaped as the text that is drawn (the window's root sets the same fallbacks).
+pub fn font(family: &'static str, weight: FontWeight, style: FontStyle) -> gpui::Font {
+    gpui::Font {
+        family: SharedString::new_static(family),
+        features: gpui::FontFeatures::default(),
+        fallbacks: Some(fallbacks()),
+        weight,
+        style,
+    }
+}
+
 /// The font families Splat ships (`assets/fonts/`).
 pub mod family {
     /// IBM Plex Sans: the working UI.
@@ -500,6 +523,16 @@ impl Type {
             Self::ProseStrong | Self::StatLabel => FontWeight::SEMIBOLD,
             _ => FontWeight::NORMAL,
         }
+    }
+
+    /// This role's font (`theme::font`).
+    pub fn font(self) -> gpui::Font {
+        font(self.family(), self.weight(), self.style())
+    }
+
+    /// The icon font (`family::ICONS`) at its one weight (`theme::font`).
+    pub fn icons() -> gpui::Font {
+        font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
     }
 
     /// Italic or upright.

@@ -179,6 +179,14 @@ pub(crate) fn render(
             "The timeline could not be read.",
         ))
         .child(kit::Message::new(kit::Tone::Info, "Sync is off.").small())
+        // Symbols the UI face lacks: drawn in its first fallback, Source Serif 4 (#967).
+        .child(
+            div().flex().child(
+                div()
+                    .flex_none()
+                    .child(kit::text(Type::Body, colors().text, "▲☑")),
+            ),
+        )
         // Too narrow for both choices on one line: the one that loses data wraps to the text.
         .child(
             div().w(px(320.0)).child(

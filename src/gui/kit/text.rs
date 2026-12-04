@@ -143,13 +143,7 @@ pub fn width(window: &mut gpui::Window, ty: Type, words: &str) -> Pixels {
     if words.is_empty() {
         return px(0.0);
     }
-    let font = gpui::Font {
-        family: SharedString::new_static(ty.family()),
-        features: gpui::FontFeatures::default(),
-        fallbacks: None,
-        weight: ty.weight(),
-        style: ty.style(),
-    };
+    let font = ty.font();
     let run = gpui::TextRun {
         len: words.len(),
         font,
