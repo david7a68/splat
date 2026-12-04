@@ -544,27 +544,7 @@ struct Posted {
     creatures: Vec<u32>,
 }
 
-/// The creatures some postings of a [`FactIndex`] name: [`Postings::bound`] counts them
-/// (a creature in two postings twice) before any is read, so a caller can choose the
-/// narrowest; [`Postings::sorted`] gives them.
-pub struct Postings<'a> {
-    lists: Vec<&'a [u32]>,
-}
-
-impl Postings<'_> {
-    /// At least as many as the creatures, read from the postings' lengths only.
-    pub fn bound(&self) -> usize {
-        self.lists.iter().map(|list| list.len()).sum()
-    }
-
-    /// The creatures, sorted, each once.
-    pub fn sorted(&self) -> Vec<u32> {
-        let mut all: Vec<u32> = self.lists.concat();
-        all.sort_unstable();
-        all.dedup();
-        all
-    }
-}
+pub use crate::matching::Postings;
 
 /// A challenge value as the index sorts it: `-0` and `0` are one value, as `>=` and `<=` see
 /// them.
@@ -632,9 +612,7 @@ impl FactIndex {
             self.challenges
                 .partition_point(|value| value.total_cmp(&challenge_key(high)).is_le())
         });
-        Some(Postings {
-            lists: vec![&self.by_challenge[from..to.max(from)]],
-        })
+        Some(Postings::unordered(&self.by_challenge[from..to.max(from)]))
     }
 
     /// The values of `facet` that `keep` takes, with Any for a habitat: a creature of any
@@ -657,12 +635,12 @@ impl FactIndex {
         filter
             .chosen
             .iter()
-            .map(|(facet, chosen)| Postings {
-                lists: self.of_fact(*facet, |posted| {
+            .map(|(facet, chosen)| {
+                Postings::new(self.of_fact(*facet, |posted| {
                     chosen
                         .iter()
                         .any(|value| posted.value.eq_ignore_ascii_case(value))
-                }),
+                }))
             })
             .chain(self.in_challenge(filter.challenge))
             .min_by_key(Postings::bound)
@@ -685,7 +663,7 @@ impl FactIndex {
                             .map(|posted| posted.creatures.as_slice()),
                     );
                 }
-                Postings { lists }
+                Postings::new(lists)
             })
             .chain(self.in_challenge(query.challenge))
             .min_by_key(Postings::bound)

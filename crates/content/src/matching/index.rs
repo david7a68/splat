@@ -17,7 +17,7 @@
 //!
 //! What the index gives is a superset of the documents that match: the caller ranks each with
 //! its own rule, so the results and their order are the rule's.
-use super::{Typed, typos_allowed, words};
+use super::{Postings, Typed, typos_allowed, words};
 use std::collections::HashMap;
 
 /// See the module's words. The one way to make one is [`WordIndex::new`]: an empty index is
@@ -124,40 +124,55 @@ impl WordIndex {
     /// documents whose name or text `Typed::name_with_words`, `Typed::creature` or
     /// `Typed::with_text` ranks. An empty search can match every document.
     pub fn candidates(&self, typed: &Typed) -> Vec<usize> {
-        if typed.phrase.is_empty() {
-            return (0..self.len).collect();
+        match self.candidate_postings(typed) {
+            None => (0..self.len).collect(),
+            Some(postings) => postings.read().iter().map(|&doc| doc as usize).collect(),
         }
-        let mut found: Vec<u32> = Vec::new();
-        self.phrase_documents(&typed.phrase, &mut found);
-        self.word_documents(typed, &mut found);
-        found.sort_unstable();
-        found.dedup();
-        found.into_iter().map(|doc| doc as usize).collect()
+    }
+
+    /// The postings of [`WordIndex::candidates`], not read yet, so a caller can compare their
+    /// size with another index's; None for an empty search, which can match every document.
+    pub fn candidate_postings(&self, typed: &Typed) -> Option<Postings<'_>> {
+        if typed.phrase.is_empty() {
+            return None;
+        }
+        let mut lists = Vec::new();
+        self.phrase_documents(&typed.phrase, &mut lists);
+        self.word_documents(typed, &mut lists);
+        Some(Postings::new(lists))
     }
 
     /// The documents with a text that can hold `phrase` (`text.contains(phrase)`), sorted, each
     /// once: a superset of those that do. An empty phrase is in every document.
     pub fn holding_phrase(&self, phrase: &str) -> Vec<usize> {
-        if phrase.is_empty() {
-            return (0..self.len).collect();
+        match self.phrase_postings(phrase) {
+            None => (0..self.len).collect(),
+            Some(postings) => postings.read().iter().map(|&doc| doc as usize).collect(),
         }
-        let mut found = Vec::new();
-        self.phrase_documents(phrase, &mut found);
-        found.sort_unstable();
-        found.dedup();
-        found.into_iter().map(|doc| doc as usize).collect()
+    }
+
+    /// The postings of [`WordIndex::holding_phrase`], not read yet: those of the words that hold
+    /// the phrase's rarest run, so their size is bounded by the run's smallest posting. None for
+    /// an empty phrase, which is in every document.
+    pub fn phrase_postings(&self, phrase: &str) -> Option<Postings<'_>> {
+        if phrase.is_empty() {
+            return None;
+        }
+        let mut lists = Vec::new();
+        self.phrase_documents(phrase, &mut lists);
+        Some(Postings::new(lists))
     }
 
     /// The documents whose name or text can hold `phrase` as typed: those of the words that hold
     /// its rarest run of letters and digits, or, with none, those that have its rarest mark.
-    fn phrase_documents(&self, phrase: &str, found: &mut Vec<u32>) {
+    fn phrase_documents<'a>(&'a self, phrase: &str, found: &mut Vec<&'a [u32]>) {
         let runs: Vec<Vec<u32>> = words(phrase).map(|run| self.holding(run)).collect();
         if let Some(words) = runs
             .iter()
             .min_by_key(|words| self.documents_of(words.iter().copied()))
         {
             for &word in words {
-                found.extend_from_slice(&self.docs[word as usize]);
+                found.push(&self.docs[word as usize]);
             }
             return;
         }
@@ -170,13 +185,13 @@ impl WordIndex {
             && count > 0
         {
             let mark = phrase.chars().nth(at).expect("a mark of the phrase");
-            found.extend_from_slice(&self.marks[&mark]);
+            found.push(&self.marks[&mark]);
         }
     }
 
     /// The documents that have, for the typed word that finds the fewest, a word it fits: a
     /// word it starts, or one within its typo limit (`fit`).
-    fn word_documents(&self, typed: &Typed, found: &mut Vec<u32>) {
+    fn word_documents<'a>(&'a self, typed: &Typed, found: &mut Vec<&'a [u32]>) {
         let fitting = typed.words.iter().map(|word| {
             let prefix = self.prefix_range(word);
             let mut typos = Vec::new();
@@ -190,7 +205,7 @@ impl WordIndex {
         });
         if let Some((_, prefix, typos)) = fitting.min_by_key(|(count, ..)| *count) {
             for word in prefix.chain(typos.into_iter().map(|word| word as usize)) {
-                found.extend_from_slice(&self.docs[word]);
+                found.push(&self.docs[word]);
             }
         }
     }
