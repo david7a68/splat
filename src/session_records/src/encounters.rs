@@ -3,7 +3,11 @@ use uuid::Uuid;
 
 /// One encounter, as a session's plan offers it.
 pub struct PlanFight {
+    /// Its unfinished run, by the encounter the run's save names.
     pub saved: Option<crate::encounter_run::SavedRunInfo>,
+    /// With no `saved`: the unfinished run of a save that names no encounter, saved under this
+    /// fight's name, while no other fight of the plan has that name (`planned_saved_run`).
+    pub unsourced: Option<crate::encounter_run::SavedRunInfo>,
     /// The encounter's ID, which `Edit encounter` opens it by.
     pub id: uuid::Uuid,
     pub name: String,
@@ -15,6 +19,34 @@ pub struct PlanFight {
     pub revision: Option<splat_design::ownership::Revision>,
     pub difficulty: crate::difficulty::Difficulty,
 }
+/// The plan's name fallback, resolved once for each change of the runs: a fight with no run by
+/// its id takes the unfinished run of a save that names no encounter, saved under its name,
+/// while no other fight has that name (issue #1041). The names are counted once and each run is
+/// looked up, so this costs O(fights).
+pub fn resolve_unsourced(fights: &mut [PlanFight], runs: &crate::saved_runs::RunsNow<'_>) {
+    let mut named: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for fight in fights.iter() {
+        *named.entry(fight.name.clone()).or_default() += 1;
+    }
+    for fight in fights.iter_mut() {
+        fight.unsourced = (fight.saved.is_none() && named[&fight.name] == 1)
+            .then(|| runs.unsourced_unfinished(&fight.name).cloned())
+            .flatten();
+    }
+}
+
+/// Each fight by its saved run's id, as its position (the first fight with it): a played
+/// event's row looks its fight up (issue #1041).
+pub fn fight_of_run(fights: &[PlanFight]) -> std::collections::HashMap<Uuid, usize> {
+    let mut by_run = std::collections::HashMap::new();
+    for (at, fight) in fights.iter().enumerate() {
+        if let Some(run) = fight.saved.as_ref().and_then(|saved| saved.id) {
+            by_run.entry(run).or_insert(at);
+        }
+    }
+    by_run
+}
+
 /// One encounter note, as the page lists it.
 pub struct Template {
     pub path: String,

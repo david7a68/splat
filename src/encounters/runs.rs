@@ -1,95 +1,23 @@
-//! The saved runs as they stand. A read of the run folder finds the rows ([`Rows`]); the open
-//! run is the truth of its own file while it is open, so it stands over the row of its file
-//! ([`RunsNow`]). The rows are private here: every reader of them on the page (the
-//! ledger, the editor's Resume, the Session plan, the paused count) goes through
-//! `Encounters::runs_now`, so none can list a fight that contradicts the one on screen.
-use super::history;
-use crate::encounter_run::{SavedRunInfo, Standing};
-use std::path::Path;
-
-/// The rows one read of the run folder found, newest first.
-#[derive(Default)]
-pub(super) struct Rows(Vec<SavedRunInfo>);
-
-impl Rows {
-    pub fn read(runs: Vec<SavedRunInfo>) -> Self {
-        Self(runs)
-    }
-
-    /// The read found no run file (a file of any standing, readable or not).
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The row read from the file at `path`, as the read found it: what a delete of that file
-    /// checks against.
-    pub fn at(&self, path: &Path) -> Option<&SavedRunInfo> {
-        self.0.iter().find(|run| run.path == path)
-    }
-}
-
-/// Whether `row` is the open run's own: the row of its file, read as its fight. Another fight
-/// that a sync put at its file stays listed until the run replaces it (Replace is news to the
-/// list: `changes`), and a second file with the run's id (a conflict copy) stays listed with
-/// the listing's words for it.
-pub(super) fn covers(open: &SavedRunInfo, row: &SavedRunInfo) -> bool {
-    row.path == open.path && row.id.is_some() && row.id == open.id
-}
-
-/// The saved runs with the open run over its own row.
-pub(super) struct RunsNow<'a> {
-    open: Option<SavedRunInfo>,
-    rows: &'a [SavedRunInfo],
-}
-
-impl<'a> RunsNow<'a> {
-    /// The open run as it is now, if one is open and has a file.
-    pub fn open(&self) -> Option<&SavedRunInfo> {
-        self.open.as_ref()
-    }
-
-    /// The rows the open run does not stand over: the other fights, as their files have them.
-    pub fn beside(&self) -> impl Iterator<Item = &'a SavedRunInfo> + 'a {
-        let open: Option<SavedRunInfo> = self.open.clone();
-        self.rows
-            .iter()
-            .filter(move |row| open.as_ref().is_none_or(|open| !covers(open, row)))
-    }
-
-    /// Every run as it stands: the open run first, then the others.
-    pub fn all(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        self.open.iter().chain(self.beside())
-    }
-
-    /// The unfinished runs as they stand.
-    pub fn unfinished(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        self.all()
-            .filter(|run| run.standing == Standing::Unfinished)
-    }
-
-    /// The ledger's lists (In progress, Ready to run, History) of these runs.
-    pub fn arrange<'b>(
-        &'b self,
-        templates: &'b [super::Template],
-        events: &[crate::timeline::Event],
-        sessions: &'b [crate::timeline::SessionLink],
-    ) -> history::Arranged<'b> {
-        history::arrange(templates, self.rows, self.open.as_ref(), events, sessions)
-    }
-}
+//! The saved runs as they stand on the Encounters page. A read of the run folder finds the rows
+//! with their index (`saved_runs::SavedRuns`, issue #1041); the open run is the truth of its own
+//! file while it is open, so it stands over the row of its file (`saved_runs::RunsNow`). Every
+//! reader of them on the page (the ledger, the editor's Resume, the Session plan, the paused
+//! count) goes through `Encounters::runs_now`, so none can list a fight that contradicts the one
+//! on screen.
+#[cfg(any(test, feature = "test-support"))]
+pub use splat_session_records::saved_runs::rows_walked;
+pub(super) use splat_session_records::saved_runs::{RunsNow, SavedRuns as Rows, covers};
 
 impl super::Encounters {
     /// The saved runs as they stand now: the open run over its own row.
     pub(super) fn runs_now(&self) -> RunsNow<'_> {
-        RunsNow {
-            open: self
-                .run
+        RunsNow::new(
+            self.run
                 .as_ref()
                 .and_then(crate::encounter_run::Run::live_info),
-            rows: self
-                .snapshot
+            self.snapshot
                 .as_ref()
-                .map_or(&[][..], |snapshot| snapshot.runs.0.as_slice()),
-        }
+                .map_or(Rows::none(), |snapshot| &snapshot.runs),
+        )
     }
 }

@@ -7,7 +7,6 @@
 pub mod checks;
 
 use crate::design::icons;
-use crate::encounter_run::{SavedRunInfo, Standing};
 use crate::state_context::StateContext;
 pub use splat_campaign::timeline::*;
 use std::{
@@ -31,19 +30,15 @@ pub struct SessionLink {
 pub fn fights_that_keep_hp(
     events: &[Event],
     session: Option<Uuid>,
-    saved_runs: &[SavedRunInfo],
+    saved_runs: &crate::saved_runs::SavedRuns,
 ) -> Vec<String> {
-    let runs: Vec<_> = saved_runs
-        .iter()
-        .filter(|run| run.standing == Standing::Unfinished && !run.setup)
-        .filter_map(|run| run.id)
-        .collect();
+    // Each event's run is looked up, not searched for (issue #1041).
     events
         .iter()
         .filter(|event| {
             event.kind == Kind::Encounter
                 && event.is_in(session)
-                && event.run.is_some_and(|id| runs.contains(&id))
+                && event.run.is_some_and(|id| saved_runs.keeps_hp(id))
         })
         .map(|event| event.title.clone())
         .collect()
@@ -2094,6 +2089,8 @@ mod tests {
             assert_ne!(before, after);
         }
     }
+    use crate::encounter_run::{SavedRunInfo, Standing};
+
     fn hp_fight(label: &str, standing: Standing) -> (Event, SavedRunInfo) {
         let mut fight = event(Kind::Encounter, "");
         fight.title = "Bridge Ambush".into();
@@ -2118,7 +2115,14 @@ mod tests {
     #[test]
     fn fights_that_keep_hp_with_no_saved_runs() {
         let (fight, _) = hp_fight("Round 2 · Paused", Standing::Unfinished);
-        assert!(fights_that_keep_hp(std::slice::from_ref(&fight), fight.session, &[]).is_empty());
+        assert!(
+            fights_that_keep_hp(
+                std::slice::from_ref(&fight),
+                fight.session,
+                crate::saved_runs::SavedRuns::none()
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -2132,7 +2136,12 @@ mod tests {
         ] {
             let (fight, run) = hp_fight(label, Standing::Unfinished);
             assert!(
-                fights_that_keep_hp(std::slice::from_ref(&fight), fight.session, &[run]).is_empty(),
+                fights_that_keep_hp(
+                    std::slice::from_ref(&fight),
+                    fight.session,
+                    &crate::saved_runs::SavedRuns::new(vec![run])
+                )
+                .is_empty(),
                 "{label}"
             );
         }
@@ -2142,7 +2151,7 @@ mod tests {
     fn fights_that_keep_hp_includes_paused_round_two_in_its_session() {
         let (fight, run) = hp_fight("Round 2 · Paused", Standing::Unfinished);
         let events = std::slice::from_ref(&fight);
-        let runs = std::slice::from_ref(&run);
+        let runs = &crate::saved_runs::SavedRuns::new(vec![run]);
         assert_eq!(
             fights_that_keep_hp(events, fight.session, runs),
             ["Bridge Ambush"]
@@ -2161,7 +2170,12 @@ mod tests {
     fn fights_that_keep_hp_excludes_ended() {
         let (fight, run) = hp_fight("Ended · Round 1", Standing::Ended);
         assert!(
-            fights_that_keep_hp(std::slice::from_ref(&fight), fight.session, &[run]).is_empty()
+            fights_that_keep_hp(
+                std::slice::from_ref(&fight),
+                fight.session,
+                &crate::saved_runs::SavedRuns::new(vec![run])
+            )
+            .is_empty()
         );
     }
 
@@ -2169,7 +2183,11 @@ mod tests {
     fn fights_that_keep_hp_includes_the_open_run() {
         let (fight, run) = hp_fight("Round 2", Standing::Unfinished);
         assert_eq!(
-            fights_that_keep_hp(std::slice::from_ref(&fight), fight.session, &[run]),
+            fights_that_keep_hp(
+                std::slice::from_ref(&fight),
+                fight.session,
+                &crate::saved_runs::SavedRuns::new(vec![run])
+            ),
             ["Bridge Ambush"]
         );
     }
