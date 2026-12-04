@@ -3024,7 +3024,8 @@ moves the blocks below it.
   (a letter typed over a selection is a replacement, not a deletion), never a comparison of the words
   before and after. While the input method holds marked text the editor follows no outside change: the
   composition ends as the DM's edit of the bytes it began over, and the draft carries that edit into the
-  newer words line by line. Where its place is not certain the synced words stay, and the composed letters
+  newer words line by line. A write of the app's into the editor (a placed caret, a reset) ends a
+  composition first, as a move of the DM's does: its letters are kept. Where its place is not certain the synced words stay, and the composed letters
   land at the nearest certain place, with the caret after them.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
 - Markdown keys, in the session note and in a template alike: each rule is one function of the words

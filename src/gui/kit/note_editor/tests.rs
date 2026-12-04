@@ -7078,6 +7078,18 @@ fn a_composition_ends_where_it_is_before_a_move() {
     let start = NOTE.find("Pay").unwrap() - 6;
     let end = NOTE.find("ferryman").unwrap() + "ferryman".len();
     let compose = |shell: &mut Shell, at: usize| {
+        // A composition the step before left open ends empty first, as Esc ends it: a write
+        // during a composition keeps its letters (issue 988), and this reset is not the DM's.
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            use gpui::EntityInputHandler as _;
+            let input = note.input(cx);
+            if input.update(cx, |input, cx| {
+                input.marked_text_range(window, cx).is_some()
+            }) {
+                note.commit("", window, cx);
+            }
+        });
         pair.reset(shell, Which::Note, NOTE, at..at, false);
         let note = pair.note.clone();
         shell.update(move |_, window, cx| note.compose("か", window, cx));

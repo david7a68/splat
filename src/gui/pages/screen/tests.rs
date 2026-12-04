@@ -3135,9 +3135,9 @@ fn a_section_tile_is_a_window_with_two_edges() {
         "Ctrl+J opens the Notes panel on a grid without a section tile"
     );
     // Issue 988: the DM composes after `cut.` under the heading, with the Notes panel open on
-    // the same draft. One sync renames the heading and changes a line under the next heading,
-    // and leaves the composed sentence as it is: the composed letters are saved after `cut.`,
-    // and every other word of the note is the sync's.
+    // the same draft. One sync changes a line above it in the section and a line under the next
+    // heading, and leaves the composed sentence as it is: the tile keeps its editor, the
+    // composed letters are saved after `cut.`, and every other word of the note is the sync's.
     shell.press("ctrl-pageup");
     assert_eq!(grid_shown(&mut shell), "Notes");
     load_session(&mut shell, SESSION_WORDS);
@@ -3155,7 +3155,7 @@ fn a_section_tile_is_a_window_with_two_edges() {
         handle.compose("か", window, cx);
     });
     let synced = SESSION_WORDS
-        .replace("## What happened", "## What we saw")
+        .replace("Wolves at the ford.", "Crows at the ford.")
         .replace("- Who cut the ropes?", "- Who paid Hobb?");
     load_session(&mut shell, &synced);
     shell.update(move |_, window, cx| note.commit("楓", window, cx));
