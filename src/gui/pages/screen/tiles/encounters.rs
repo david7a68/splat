@@ -151,14 +151,15 @@ fn linked(row: &ComingRow) -> bool {
     }
 }
 
-/// The plan's fights and groups still to come, and why no fight can start now; `None` while no
-/// session's note is played (or Sessions holds unsaved words of another note).
+/// The played session's fights and groups still to come, and why no fight can start now; `None`
+/// while no session's note is played. It reads the plan without a change to the Sessions
+/// selection (`Sessions::gv_coming`).
 fn coming(root: &mut SplatRoot) -> Option<(Arc<Coming>, Option<String>)> {
-    root.app.sessions.gv_open_played()?;
+    let played = root.app.sessions.gv_played()?;
     let index = root.app.lookup.index();
     with_plan(root, |sessions, _, book, plan| {
         (
-            sessions.gv_coming(book, plan, index.as_deref()),
+            sessions.gv_coming(played, book, plan, index.as_deref()),
             plan.blocked.map(str::to_owned),
         )
     })
@@ -261,6 +262,11 @@ fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -
             let Some(campaign) = root.app.campaigns.active_campaign() else {
                 return Outcome::Refused("No campaign is open.".to_owned());
             };
+            // The press shows the played session's plan on Sessions: that session is the one
+            // selected there, as the DM goes to it (the tile's rows read it with no selection).
+            if root.app.sessions.gv_open_played().is_none() {
+                return Outcome::Shows(crate::Page::Sessions);
+            }
             match root.app.encounters.open_group_in_plan(path, &campaign) {
                 crate::encounters::PlanOpen::Opened => {
                     root.app.sessions.gv_group_opened();

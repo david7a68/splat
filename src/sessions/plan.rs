@@ -546,6 +546,168 @@ impl ProjectionCache {
     pub(super) fn revision(&self) -> Option<design::memo::Revision> {
         self.inputs.as_ref().map(design::memo::Revised::revision)
     }
+
+    /// The projection of `note`'s plan, with its model from `models`: built again only when
+    /// what it reads changes (`ProjectionInputs`). Each cache keeps one note's: the selected
+    /// session's, or the played session's while another is selected (`PlayedNote`).
+    pub(super) fn project(
+        &mut self,
+        models: &mut PlanModelCache,
+        note: &NoteWords<'_>,
+        book: &Book,
+        plan: &Plan<'_>,
+        index: Option<&ContentIndex>,
+    ) -> Arc<PlanProjection> {
+        let model = models.model(note, index, plan);
+        let inputs = ProjectionInputs {
+            session: note.session,
+            draft: note.revision,
+            book: book.revision(),
+            fights: plan.fights_revision,
+            index: index.map(ContentIndex::generation),
+        };
+        self.reached += 1;
+        let revision = match &mut self.inputs {
+            Some(kept) => {
+                kept.set(inputs);
+                kept.revision()
+            }
+            None => self
+                .inputs
+                .insert(design::memo::Revised::new(inputs))
+                .revision(),
+        };
+        let body = note.as_str();
+        let builds = &mut self.builds;
+        Arc::clone(self.kept.get_or(revision, || {
+            *builds += 1;
+            Arc::new(PlanProjection::build(model, body, book, note.session, plan))
+        }))
+    }
+}
+
+/// The selected session's note, as its draft holds it (`session` names it in the projection's
+/// inputs).
+fn selected_words(draft: Option<&crate::sessions::Draft>, session: Option<Uuid>) -> NoteWords<'_> {
+    NoteWords {
+        session,
+        words: draft.map(|draft| &draft.body),
+        text: "",
+        revision: draft.map_or(0, crate::sessions::Draft::revision),
+    }
+}
+
+/// A session note's words that a plan is worked out from, with their revision: the selected
+/// session's draft (`words`), or the played session's file while another session is selected
+/// (`text`, from `PlayedNote`).
+pub(super) struct NoteWords<'a> {
+    pub(super) session: Option<Uuid>,
+    pub(super) words: Option<&'a splat_content_ui::note_draft::NoteBody>,
+    pub(super) text: &'a str,
+    pub(super) revision: u64,
+}
+
+impl NoteWords<'_> {
+    pub(super) fn as_str(&self) -> &str {
+        self.words.map_or(self.text, |words| words.as_str())
+    }
+}
+
+/// The note of the session being played, read from its file, for a view that shows its plan
+/// while another session is selected on Sessions (the DM screen's encounter tile): the
+/// selection, its draft, its results and its Undo stay as they are. Its owner is `Sessions`.
+/// It holds the note's words only, and nothing edits them. It ends at a change of the played
+/// session and at each select (the draft that was open may have saved it); a change of its file
+/// is read at the page's disk check (`follow_disk`), as an open note's is.
+pub(super) struct PlayedNote {
+    session: Uuid,
+    path: std::path::PathBuf,
+    /// The file's text as last read, and the note's words in it.
+    text: String,
+    /// One more for each read that found other words.
+    revision: u64,
+}
+
+impl PlayedNote {
+    /// `session`'s note at `path`, read now; `None` when the file cannot be read.
+    pub(super) fn read(session: Uuid, path: &std::path::Path) -> Option<Self> {
+        Some(Self {
+            session,
+            path: path.to_path_buf(),
+            text: std::fs::read_to_string(path).ok()?,
+            revision: 1,
+        })
+    }
+
+    /// Whether this is `session`'s note at `path`.
+    pub(super) fn is(&self, session: Uuid, path: &std::path::Path) -> bool {
+        self.session == session && self.path == path
+    }
+
+    /// The file is read again; other words give a new revision. A file that cannot be read now
+    /// keeps the words last read.
+    pub(super) fn follow_disk(&mut self) {
+        if let Ok(text) = std::fs::read_to_string(&self.path)
+            && text != self.text
+        {
+            self.text = text;
+            self.revision += 1;
+        }
+    }
+
+    /// The file's text as last read.
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub(super) fn words(&self) -> NoteWords<'_> {
+        NoteWords {
+            session: Some(self.session),
+            words: None,
+            text: crate::sessions::body_of(&self.text),
+            revision: self.revision,
+        }
+    }
+}
+
+impl PlanModelCache {
+    /// The plan model of `note`, built again only when what it reads changes: the session,
+    /// the note's words (their revision), the campaign's content (the index's generation), or
+    /// the names of the campaign's encounters and groups.
+    pub(super) fn model(
+        &mut self,
+        note: &NoteWords<'_>,
+        index: Option<&ContentIndex>,
+        plan: &Plan<'_>,
+    ) -> Arc<PlanModel> {
+        // The fights' and groups' names come from the Encounters snapshot: its revision
+        // (`Plan::fights_revision`) keys them, so a quiet frame hashes no name (layout 11c A2a).
+        let key = (
+            note.session,
+            note.revision,
+            index.map(ContentIndex::generation),
+            plan.fights_revision,
+        );
+        self.reached += 1;
+        if self.key != Some(key) || self.model.is_none() {
+            self.builds += 1;
+            let mut model = match note.words {
+                // The draft's headings, read once for its words (`NoteBody::headings`).
+                Some(words) => PlanModel::build_in(
+                    words.as_str(),
+                    &words.headings(),
+                    plan.fights,
+                    plan.groups,
+                    index,
+                ),
+                None => PlanModel::build(note.text, plan.fights, plan.groups, index),
+            };
+            model.place_not_found(&mut self.seen);
+            self.model = Some(Arc::new(model));
+            self.key = Some(key);
+        }
+        Arc::clone(self.model.as_ref().expect("the model was just built"))
+    }
 }
 
 /// What the plan's closed rows read from their data (layout 11c A2a, the v2 review's item 5),
@@ -3203,35 +3365,9 @@ impl Sessions {
         plan: &Plan<'_>,
         index: Option<&ContentIndex>,
     ) -> Arc<PlanProjection> {
-        let model = self.plan_model(index, plan);
-        let inputs = ProjectionInputs {
-            session,
-            draft: self
-                .draft
-                .as_ref()
-                .map_or(0, crate::sessions::Draft::revision),
-            book: book.revision(),
-            fights: plan.fights_revision,
-            index: index.map(ContentIndex::generation),
-        };
-        let cache = &mut self.plan_projection;
-        cache.reached += 1;
-        let revision = match &mut cache.inputs {
-            Some(kept) => {
-                kept.set(inputs);
-                kept.revision()
-            }
-            None => cache
-                .inputs
-                .insert(design::memo::Revised::new(inputs))
-                .revision(),
-        };
-        let body = self.draft.as_ref().map_or("", |draft| draft.body.as_str());
-        let builds = &mut cache.builds;
-        Arc::clone(cache.kept.get_or(revision, || {
-            *builds += 1;
-            Arc::new(PlanProjection::build(model, body, book, session, plan))
-        }))
+        let note = selected_words(self.draft.as_ref(), session);
+        self.plan_projection
+            .project(&mut self.plan_model, &note, book, plan, index)
     }
 
     pub(super) fn plan_model(
@@ -3239,36 +3375,8 @@ impl Sessions {
         index: Option<&ContentIndex>,
         plan: &Plan<'_>,
     ) -> Arc<PlanModel> {
-        // The fights' and groups' names come from the Encounters snapshot: its revision
-        // (`Plan::fights_revision`) keys them, so a quiet frame hashes no name (layout 11c A2a).
-        let key = (
-            self.selected,
-            self.draft
-                .as_ref()
-                .map_or(0, crate::sessions::Draft::revision),
-            index.map(ContentIndex::generation),
-            plan.fights_revision,
-        );
-        let cache = &mut self.plan_model;
-        cache.reached += 1;
-        if cache.key != Some(key) || cache.model.is_none() {
-            cache.builds += 1;
-            let mut model = match &self.draft {
-                // The draft's headings, read once for its words (`NoteBody::headings`).
-                Some(draft) => PlanModel::build_in(
-                    draft.body.as_str(),
-                    &draft.body.headings(),
-                    plan.fights,
-                    plan.groups,
-                    index,
-                ),
-                None => PlanModel::build("", plan.fights, plan.groups, index),
-            };
-            model.place_not_found(&mut cache.seen);
-            cache.model = Some(Arc::new(model));
-            cache.key = Some(key);
-        }
-        Arc::clone(cache.model.as_ref().expect("the model was just built"))
+        let note = selected_words(self.draft.as_ref(), self.selected);
+        self.plan_model.model(&note, index, plan)
     }
 
     /// The scenes' results shown in the plan's message footer (`Shown`). The Undo stays the

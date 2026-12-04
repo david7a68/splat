@@ -1622,6 +1622,69 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the copy and the first file: {paths:?}"
         );
         shell.capture(&format!("screen-encounters__09b-two-group-files__{suffix}"));
+        // #1021: the tile reads the played session's plan by itself. An older session that the
+        // DM chose on the Sessions page stays chosen, with its scene's result and Undo (which a
+        // select ends), while the DM screen shows tonight's rows.
+        let played = shell.read(|root| root.app.sessions.gv_selected());
+        let older = uuid::Uuid::from_u128(0x5eed_0006);
+        fs::write(
+            session_file(&mut shell).with_file_name("Session 0.md"),
+            format!(
+                "---\nsession_id: {older}\nsession_number: 0\nsession_title: The Old Road\n\
+                 session_date: 2025-12-01\n---\n\nNotes.\n"
+            ),
+        )
+        .expect("an older session's note");
+        shell.update(|root, _, cx| {
+            root.app.sessions.scan_folder_now();
+            root.app.sessions.check_disk_now();
+            cx.notify();
+        });
+        shell.settle();
+        shell.click("Session");
+        let row = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Session 0: The Old Road"))
+            .expect("the older session's row");
+        shell.click(&row);
+        if shell.bounds("id:plan-add-more-button").is_none() {
+            shell.click("id:session-tabs-Plan");
+        }
+        shell.click("id:plan-add-more-button");
+        shell.click("Scene");
+        shell.click("Plan a scene: words, a person or a place");
+        shell.type_text("Meet the ferryman");
+        shell.press("enter");
+        let chosen = |shell: &mut Shell| {
+            (
+                shell.read(|root| root.app.sessions.gv_selected()),
+                shell.bounds("Undo add scene").is_some(),
+            )
+        };
+        assert_eq!(chosen(&mut shell), (Some(older), true), "the older session's scene");
+        shell.click("DM screen");
+        assert_eq!(
+            encounter_rows(&mut shell),
+            rows,
+            "the tile shows the played session's plan"
+        );
+        assert_eq!(
+            shell.read(|root| root.app.sessions.gv_selected()),
+            Some(older),
+            "the DM screen changes no selection"
+        );
+        shell.click("Session");
+        assert_eq!(
+            chosen(&mut shell),
+            (Some(older), true),
+            "back on Sessions: the older session, with its result and Undo"
+        );
+        shell.update(|root, _, cx| {
+            root.app.sessions.select(played);
+            cx.notify();
+        });
+        shell.settle();
+        shell.click("DM screen");
         // A group's name shows its target where the DM looks: the Sessions page with that
         // group's editor open, as the plan's own link does; while another draft is unsaved,
         // the DM screen stays and this tile's footer says why.

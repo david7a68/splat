@@ -651,6 +651,12 @@ pub struct Sessions {
     plan_model: plan::PlanModelCache,
     /// What the plan's closed rows read from their data, kept by its inputs' revisions.
     plan_projection: plan::ProjectionCache,
+    /// The played session's note from its file, its model and its projection, while another
+    /// session is selected (`gv_coming`): the plan of the session being played, with no change
+    /// to the selection (`plan::PlayedNote`).
+    played_note: Option<plan::PlayedNote>,
+    played_model: plan::PlanModelCache,
+    played_projection: plan::ProjectionCache,
     /// The plan's fights and groups still to come, for what they were worked out from
     /// (`gv_coming`).
     coming: Option<(gpui_facade::ComingKey, std::sync::Arc<gpui_facade::Coming>)>,
@@ -1635,6 +1641,9 @@ impl Sessions {
             {
                 draft.follow_disk();
             }
+            if let Some(note) = &mut self.played_note {
+                note.follow_disk();
+            }
         }
         // Round 30 re-check N1 of PR 400: a kept `Recording saved: …` must end when its file goes
         // also with no input, so while one is kept the app wakes for the next disk check. Only
@@ -2189,6 +2198,8 @@ impl Sessions {
         }
         // The plan's Add result is the session's open plan's: a select ends it.
         self.end_plan_add();
+        // The draft that was open may have saved the played note: it is read again.
+        self.played_note = None;
         self.selected = session;
         self.caret_to_show = None;
         self.note_scroll_to_top = true;

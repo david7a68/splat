@@ -1993,6 +1993,7 @@ pub struct ContinueRow {
 /// What `Coming` is worked out from.
 #[derive(Clone, PartialEq)]
 pub(super) struct ComingKey {
+    session: Option<Uuid>,
     projection: Option<crate::design::memo::Revision>,
     saved_runs: crate::design::memo::Revision,
     open_run: Option<Uuid>,
@@ -2222,7 +2223,7 @@ impl Sessions {
             .unwrap_or_default();
         for (position, planned) in projection.planned.iter().enumerate() {
             scene_rows(&mut rows, position);
-            rows.extend(self.planned_line(position, planned, plan, &road));
+            rows.extend(self.planned_line(position, planned, plan, &road, session));
         }
         scene_rows(&mut rows, projection.planned.len());
         for (position, planned) in projection.planned_groups.iter().enumerate() {
@@ -2231,6 +2232,7 @@ impl Sessions {
                     position,
                     &plan.groups[*at],
                     plan,
+                    session,
                 ))),
                 Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, true))),
                 Resolved::One(Target::Fight(_)) | Resolved::None => None,
@@ -2274,6 +2276,7 @@ impl Sessions {
         planned: &super::plan::Planned,
         plan: &Plan<'_>,
         road: &[(String, Option<String>)],
+        session: Option<Uuid>,
     ) -> Option<PlanRow> {
         match &planned.found {
             Resolved::One(Target::Fight(at)) => Some(PlanRow::Fight(self.fight_row(
@@ -2281,6 +2284,7 @@ impl Sessions {
                 &plan.fights[*at],
                 plan,
                 road,
+                session,
             ))),
             Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, false))),
             Resolved::One(Target::Group(_)) | Resolved::None => None,
@@ -2290,12 +2294,14 @@ impl Sessions {
     /// A planned fight's row, `position` among the fights still to come: the one rule for its
     /// words, its run and its state, which the plan and the DM screen's encounter tile both
     /// read (`gv_plan`, `gv_coming`).
+    /// `session`: the session whose plan it is; only the selected session's plan has an open row.
     fn fight_row(
         &self,
         position: usize,
         fight: &crate::encounters::PlanFight,
         plan: &Plan<'_>,
         road: &[(String, Option<String>)],
+        session: Option<Uuid>,
     ) -> FightRow {
         let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
         let saved = super::plan::planned_saved_run(fight, plan.fights, plan.saved_runs).cloned();
@@ -2314,7 +2320,7 @@ impl Sessions {
             difficulty: fight.difficulty.parts().unwrap_or_default(),
             running,
             saved,
-            open: self.open_planned.as_ref() == Some(&fight.path),
+            open: session == self.selected && self.open_planned.as_ref() == Some(&fight.path),
             day: road
                 .iter()
                 .find(|(name, _)| *name == fight.name.to_lowercase())
@@ -2324,15 +2330,17 @@ impl Sessions {
 
     /// A planned group's row, `position` among the groups the plan links (`gv_plan`,
     /// `gv_coming`).
+    /// `session`: the session whose plan it is; a refusal shows only in the plan it answered.
     fn group_row(
         &self,
         position: usize,
         group: &crate::encounter_run::RunGroup,
         plan: &Plan<'_>,
+        session: Option<Uuid>,
     ) -> GroupRow {
         let refused = plan
             .group_blocked
-            .filter(|_| self.plan_group_refused == Some((self.selected, group.id)))
+            .filter(|_| self.plan_group_refused == Some((session, group.id)))
             .map(str::to_owned);
         GroupRow {
             position,
@@ -2363,28 +2371,67 @@ impl Sessions {
         }
     }
 
-    /// The fights and groups of the selected session's plan that are still to come, in the
-    /// plan's order (the DM screen's encounter tile): first the fight played last while it may
-    /// continue (`PlanProjection::continues`), then the planned fights still to come
+    /// The session being played, by its id, with no change to the selection (the DM screen's
+    /// encounter tile reads its plan by it, `gv_coming`). `None` while no session's note is
+    /// played.
+    pub fn gv_played(&mut self) -> Option<Uuid> {
+        match self.played_session() {
+            super::Played::Session(played) => Some(played),
+            _ => None,
+        }
+    }
+
+    /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
+    /// DM screen's encounter tile): first the fight played last while it may continue
+    /// (`PlanProjection::continues`), then the planned fights still to come
     /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
-    /// by the plan's own builder. Worked out once for each change of what it reads (the plan's
-    /// projection, the saved runs, the open run, Arrivals, the plan's open row and its group
-    /// refusal), so a frame with no change copies nothing.
+    /// by the plan's own builder. The plan is the selected session's draft while `played` is
+    /// selected, else its file (`PlayedNote`): the selection does not change. Worked out once
+    /// for each change of what it reads (the session, the plan's projection, the saved runs,
+    /// the open run, Arrivals, the plan's open row and its group refusal), so a frame with no
+    /// change copies nothing. A note whose file cannot be read has nothing to come.
     pub fn gv_coming(
         &mut self,
+        played: Uuid,
         book: &mut Book,
         plan: &Plan<'_>,
         index: Option<&crate::lookup::ContentIndex>,
     ) -> std::sync::Arc<Coming> {
-        let session = self.selected;
-        let projection = self.plan_projection(book, session, plan, index);
+        let session = Some(played);
+        let selected = self.selected == session && self.draft.is_some();
+        let (projection, revision) = if selected {
+            let projection = self.plan_projection(book, session, plan, index);
+            (projection, self.plan_projection.revision())
+        } else {
+            let path = self
+                .notes
+                .iter()
+                .find(|note| note.id == played)
+                .map(|note| note.path.clone());
+            if !self
+                .played_note
+                .as_ref()
+                .zip(path.as_ref())
+                .is_some_and(|(note, path)| note.is(played, path))
+            {
+                self.played_note = path.and_then(|path| super::plan::PlayedNote::read(played, &path));
+            }
+            let Some(note) = &self.played_note else {
+                return std::sync::Arc::new(Coming { rows: Vec::new() });
+            };
+            let projection =
+                self.played_projection
+                    .project(&mut self.played_model, &note.words(), book, plan, index);
+            (projection, self.played_projection.revision())
+        };
         let key = ComingKey {
-            projection: self.plan_projection.revision(),
+            session,
+            projection: revision,
             saved_runs: plan.saved_runs_revision,
             open_run: plan.open_run,
             arrivals_open: plan.arrivals_open,
-            open_planned: self.open_planned.clone(),
-            refused: self.plan_group_refused,
+            open_planned: self.open_planned.clone().filter(|_| selected),
+            refused: self.plan_group_refused.filter(|(at, _)| *at == session),
         };
         if let Some((kept, coming)) = &self.coming
             && *kept == key
@@ -2439,16 +2486,20 @@ impl Sessions {
                 });
             }
         }
-        let road = self
-            .draft
-            .as_ref()
-            .map(|draft| {
-                super::plan::road_days(draft.body.as_str(), &book.events, session, plan.fights)
-            })
+        // The note's words: the selected draft's, or the played note's file.
+        let body = if selected {
+            self.draft.as_ref().map(|draft| draft.body.as_str())
+        } else {
+            self.played_note
+                .as_ref()
+                .map(|note| crate::sessions::body_of(note.text()))
+        };
+        let road = body
+            .map(|body| super::plan::road_days(body, &book.events, session, plan.fights))
             .unwrap_or_default();
         // Each plan line as the projection resolved it, by the plan's own row builders.
         for (position, planned) in projection.planned.iter().enumerate() {
-            let Some(row) = self.planned_line(position, planned, plan, &road) else {
+            let Some(row) = self.planned_line(position, planned, plan, &road, session) else {
                 continue;
             };
             rows.push(ComingItem {
@@ -2464,7 +2515,10 @@ impl Sessions {
             let row = match &planned.found {
                 Resolved::One(Target::Group(at)) => {
                     let group = &plan.groups[*at];
-                    ComingRow::Group(self.group_row(position, group, plan), group.clone())
+                    ComingRow::Group(
+                        self.group_row(position, group, plan, session),
+                        group.clone(),
+                    )
                 }
                 Resolved::Many(_) => ComingRow::Many(many_row(position, planned, plan, true)),
                 Resolved::One(Target::Fight(_)) | Resolved::None => continue,

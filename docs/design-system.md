@@ -4043,6 +4043,9 @@ Each kind has a least span, below which a resize stops, and a default span for a
   rows: the name, then the plan row's second line. A group's second line starts with `Group ·`, on the tile
   and on the Sessions plan alike (one function makes it). A fight that may still go on does not say `Ended`
   on either: its line reads like `Party won · Round 3`.
+- The rows are those of the session being played, read from its note's file while the Sessions page shows
+  another session. The tile changes no selection: the Sessions page keeps its session, with its results and
+  their Undo. Only a group's name, which opens the group in the played session's plan, selects that session.
 - A fight's row has `Start fight`, `Resume` for its paused run, or `Open the fight` while its run is open;
   the fight played last that may still go on has a row of its own with `Continue fight`. Each is the plan's
   own action and opens the Run page. While the plan cannot start a fight, these words are in the disabled
