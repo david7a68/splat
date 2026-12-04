@@ -271,7 +271,7 @@ fn compare_then_move(
 ) -> Result<(), Refusal> {
     holds(path, Some(expected))?;
     #[cfg(test)]
-    tests::before_move(path);
+    tests::at(tests::Moment::BeforeMove, path);
     match staged {
         Some(temp) => temp
             .persist(path)
@@ -292,7 +292,7 @@ mod swap {
     /// is `None`). The one place that decides between the swap and `compare_then_move`.
     pub(super) fn take(path: &Path, staged: Option<tempfile::NamedTempFile>) -> Taken<'_> {
         #[cfg(test)]
-        super::tests::before_move(path);
+        super::tests::at(super::tests::Moment::BeforeMove, path);
         match staged {
             Some(temp) => match renameat_with(CWD, temp.path(), CWD, path, RenameFlags::EXCHANGE) {
                 Ok(()) => {
@@ -352,6 +352,8 @@ mod swap {
         /// Compares the displaced file with `expected`. The same bytes go, and the write is
         /// done. Other bytes go back to the destination, and the write is refused.
         pub(super) fn settle(self, expected: &[u8]) -> Result<(), Refusal> {
+            #[cfg(test)]
+            super::tests::at(super::tests::Moment::Displaced, self.path);
             let refusal = match fs::read(&self.aside) {
                 Ok(held) if held == expected => {
                     // The write is done. A spare copy of the read bytes left here loses nothing.
@@ -454,25 +456,35 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    thread_local! {
-        /// Runs at the moment a write moves a file it read: between the old compare and its
-        /// rename (`compare_then_move`), and just before the swap (`swap::take`).
-        static BEFORE_MOVE: RefCell<Option<Box<dyn FnMut(&Path)>>> = RefCell::new(None);
+    /// The moments a test can act at.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum Moment {
+        /// A write is about to move a file it read: between the old compare and its rename
+        /// (`compare_then_move`), and just before the swap (`swap::take`).
+        BeforeMove,
+        /// The swap is done and the displaced file is not checked yet (`Displaced::settle`).
+        Displaced,
     }
 
-    pub(super) fn before_move(path: &Path) {
-        BEFORE_MOVE.with(|hook| {
+    type Hook = Box<dyn FnMut(Moment, &Path)>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Hook>> = RefCell::new(None);
+    }
+
+    pub(super) fn at(moment: Moment, path: &Path) {
+        HOOK.with(|hook| {
             if let Some(hook) = hook.borrow_mut().as_mut() {
-                hook(path);
+                hook(moment, path);
             }
         });
     }
 
-    /// Runs `body` with `hook` at the move point, on this thread.
-    fn with_hook<T>(hook: impl FnMut(&Path) + 'static, body: impl FnOnce() -> T) -> T {
-        BEFORE_MOVE.with(|cell| *cell.borrow_mut() = Some(Box::new(hook)));
+    /// Runs `body` with `hook` at each moment, on this thread.
+    fn with_hook<T>(hook: impl FnMut(Moment, &Path) + 'static, body: impl FnOnce() -> T) -> T {
+        HOOK.with(|cell| *cell.borrow_mut() = Some(Box::new(hook)));
         let result = body();
-        BEFORE_MOVE.with(|cell| *cell.borrow_mut() = None);
+        HOOK.with(|cell| *cell.borrow_mut() = None);
         result
     }
 
@@ -507,8 +519,8 @@ mod tests {
         let target = second.clone();
         let mut done = false;
         let error = with_hook(
-            move |path| {
-                if path == target && !done {
+            move |moment, path| {
+                if moment == Moment::BeforeMove && path == target && !done {
                     done = true;
                     sync_installs(path, "DM's edit");
                 }
@@ -532,7 +544,11 @@ mod tests {
             let note = dir.path().join("Note.md");
             fs::write(&note, "read").unwrap();
             let refusal = with_hook(
-                |path| sync_installs(path, "synced words"),
+                |moment, path| {
+                    if moment == Moment::BeforeMove {
+                        sync_installs(path, "synced words");
+                    }
+                },
                 || write(&note, Some(b"read"), after.map(str::as_bytes)),
             )
             .unwrap_err();
@@ -546,6 +562,36 @@ mod tests {
                 "{after:?}"
             );
             assert_eq!(names(dir.path()), ["Note.md"], "{after:?}");
+        }
+    }
+
+    /// A second outside file that lands after the swap, before the displaced file goes back:
+    /// both outside files stay. The first goes back to the path; the later one stays beside it,
+    /// under a name a person sees, and no hidden file is left.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn integrity_a_second_sync_after_the_swap_stays_beside() {
+        for after in [Some("Splat's words"), None] {
+            let dir = tempfile::tempdir().unwrap();
+            let note = dir.path().join("Note.md");
+            fs::write(&note, "read").unwrap();
+            let refusal = with_hook(
+                |moment, path| match moment {
+                    Moment::BeforeMove => sync_installs(path, "synced words"),
+                    Moment::Displaced => sync_installs(path, "later words"),
+                },
+                || write(&note, Some(b"read"), after.map(str::as_bytes)),
+            )
+            .unwrap_err();
+            assert!(matches!(refusal, Refusal::Changed), "{after:?}: {refusal:?}");
+            let names = names(dir.path());
+            assert_eq!(names.len(), 2, "{after:?}: {names:?}");
+            let kept = dir.path().join(&names[0]);
+            assert!(names[0].starts_with("Note (kept ") && names[0].ends_with(").md"), "{names:?}");
+            assert_eq!(names[1], "Note.md");
+            let mut words = [fs::read_to_string(&note).unwrap(), fs::read_to_string(kept).unwrap()];
+            words.sort();
+            assert_eq!(words, ["later words", "synced words"], "{after:?}");
         }
     }
 
