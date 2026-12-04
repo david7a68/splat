@@ -6453,6 +6453,18 @@ mod tests {
             !held.page.busy(),
             "the open run's own save holds no read back"
         );
+        // Its file is held by the window's run alone: its next save reads no run list again.
+        held.settle();
+        let listed = held.page.saved_runs_revision();
+        let run = held.page.run.as_mut().unwrap();
+        run.apply(Command::Damage(0, 1)).unwrap();
+        run.autosave();
+        held.poll();
+        assert_eq!(
+            held.page.saved_runs_revision(),
+            listed,
+            "the open run's own save does not read the runs again"
+        );
 
         // 2d (R1). A write the list does not read drops no read: a session note saved in the
         // campaign folder while a read is in flight.
