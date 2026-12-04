@@ -4328,8 +4328,10 @@ mod tests {
             let escaped = table.replacen("Kaun|", "Kaun\\|", 1);
             assert!(with_links(&escaped, &images).contains("[the East](<splat-note:Kaun>)"));
         }
-        // A link whose `|` keeps its line from being a table's head stays as written.
-        let head = "[[Kaun|the East]] | Cost\n| --- | --- |\n";
+        // A link whose `|` keeps its line from being a table's head stays as written: with its
+        // `|` the line has two cells and the delimiter row one, so there is no table; without
+        // it there would be one.
+        let head = "[[Kaun|the East]]\n| --- |\n";
         assert_eq!(
             with_links(head, &images),
             head,
