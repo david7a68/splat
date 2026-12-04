@@ -68,6 +68,7 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
     }));
     View {
         actions: vec![open.into_any_element()],
+        warning: None,
         body: Body::Content(column.into_any_element()),
     }
 }

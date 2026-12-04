@@ -1,20 +1,14 @@
 //! Text widths in the theme's type, for columns that line up whatever their words are (the
 //! trackers' name and value columns) and for words cut at a whole word with `…`.
 use crate::gui::theme::{HAIRLINE_WIDTH, ICON_SLOT, M, Type};
-use gpui::{Font, FontFeatures, Pixels, SharedString, TextRun, Window, px};
+use gpui::{Pixels, SharedString, TextRun, Window, px};
 
 /// The width of `words` in `ty`, on one line.
 pub(crate) fn width(window: &Window, ty: Type, words: &str) -> Pixels {
     if words.is_empty() {
         return px(0.0);
     }
-    let font = Font {
-        family: SharedString::new_static(ty.family()),
-        features: FontFeatures::default(),
-        fallbacks: None,
-        weight: ty.weight(),
-        style: ty.style(),
-    };
+    let font = ty.font();
     let run = TextRun {
         len: words.len(),
         font,
@@ -42,13 +36,7 @@ pub(crate) fn lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usi
     }
     let run = TextRun {
         len: words.len(),
-        font: Font {
-            family: SharedString::new_static(ty.family()),
-            features: FontFeatures::default(),
-            fallbacks: None,
-            weight: ty.weight(),
-            style: ty.style(),
-        },
+        font: ty.font(),
         color: gpui::black(),
         background_color: None,
         underline: None,
@@ -79,13 +67,7 @@ pub(crate) fn breaks(window: &Window, ty: Type, words: &str, room: Pixels) -> Ve
     }
     let run = TextRun {
         len: words.len(),
-        font: Font {
-            family: SharedString::new_static(ty.family()),
-            features: FontFeatures::default(),
-            fallbacks: None,
-            weight: ty.weight(),
-            style: ty.style(),
-        },
+        font: ty.font(),
         color: gpui::black(),
         background_color: None,
         underline: None,

@@ -287,6 +287,10 @@ pub const TOOLTIP_WIDTH: Pixels = px(320.0);
 /// A dialog's distance from the window's top and sides.
 pub const DIALOG_INSET: Pixels = XXL;
 
+/// The height of a one-line control at rest and with the keyboard: a button's default and every
+/// one-line text field, so a field and the button beside it share a top and a bottom.
+pub const CONTROL_HEIGHT: Pixels = Density::Scan.control();
+
 /// How dense a control is, by what it is for (`docs/design-system.md`, Space, shape and density).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Density {
@@ -370,6 +374,29 @@ impl RunScale {
             .into_iter()
             .find(|scale| each >= scale.row && width >= scale.max_width - 120.0)
             .unwrap_or(RUN_COMPACT)
+    }
+}
+
+/// The fallback order of every family (docs/design-system.md, Type: Fallback): Source Serif 4
+/// for symbols such as `× – ½`, then Phosphor.
+static FALLBACKS: LazyLock<gpui::FontFallbacks> = LazyLock::new(|| {
+    gpui::FontFallbacks::from_fonts(vec![family::SERIF.to_owned(), family::ICONS.to_owned()])
+});
+
+/// The fallbacks every font has (`FALLBACKS`).
+pub fn fallbacks() -> gpui::FontFallbacks {
+    FALLBACKS.clone()
+}
+
+/// A font of `family` with the fallbacks: the one way Splat makes a `gpui::Font`, so text that
+/// is measured is shaped as the text that is drawn (the window's root sets the same fallbacks).
+pub fn font(family: &'static str, weight: FontWeight, style: FontStyle) -> gpui::Font {
+    gpui::Font {
+        family: SharedString::new_static(family),
+        features: gpui::FontFeatures::default(),
+        fallbacks: Some(fallbacks()),
+        weight,
+        style,
     }
 }
 
@@ -502,6 +529,16 @@ impl Type {
         }
     }
 
+    /// This role's font (`theme::font`).
+    pub fn font(self) -> gpui::Font {
+        self::font(self.family(), self.weight(), self.style())
+    }
+
+    /// The icon font (`family::ICONS`) at its one weight (`theme::font`).
+    pub fn icons() -> gpui::Font {
+        self::font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
+    }
+
     /// Italic or upright.
     pub const fn style(self) -> FontStyle {
         match self {
@@ -520,23 +557,19 @@ impl Type {
 
 /// Text styles on any GPUI element.
 pub trait TypeExt: Styled + Sized {
-    /// Set this element's text in a role of the type ramp.
+    /// Set this element's text in a role of the type ramp: its whole font with the fallbacks
+    /// (`Type::font`), so every element that sets a role, at any root (the window, a hover tip,
+    /// a drag preview), shapes its symbols and icons alike.
     fn ty(self, ty: Type) -> Self {
-        let mut this = self
-            .font_family(SharedString::new_static(ty.family()))
-            .font_weight(ty.weight())
+        self.font(ty.font())
             .text_size(ty.size())
-            .line_height(ty.line());
-        if ty.style() == FontStyle::Italic {
-            this = this.italic();
-        }
-        this
+            .line_height(ty.line())
     }
 
-    /// Icon glyphs (`gui::icons`) at a role's size and line.
+    /// Icon glyphs (`gui::icons`) at a role's size and line, with the fallbacks
+    /// (`Type::icons`).
     fn icon_font(self, ty: Type) -> Self {
-        self.font_family(SharedString::new_static(family::ICONS))
-            .font_weight(FontWeight::NORMAL)
+        self.font(Type::icons())
             .text_size(ty.size())
             .line_height(ty.line())
     }
@@ -582,7 +615,9 @@ pub fn install(cx: &mut App) {
         t.caret = k.focus;
         t.selection = k.selection;
         t.muted = k.raised;
-        t.muted_foreground = k.muted;
+        // gpui-component draws a field's placeholder in this colour (in the parts Splat uses it
+        // is read for nothing else): placeholders are faint (docs/design-system.md, Text fields).
+        t.muted_foreground = k.faint;
         t.accent = k.hover;
         t.accent_foreground = k.text;
         t.primary = k.accent_fill;
@@ -692,6 +727,30 @@ mod tests {
             .zip(expected)
             .all(|(a, b)| (a - b).abs() <= 1);
         assert!(close, "{name}: {channels:?} != {expected:?}");
+    }
+
+    /// Every role's font, the icon font and the style an element gets from them carry the
+    /// fallbacks in their order: Source Serif 4 for symbols, then Phosphor. The check reads the
+    /// fonts asked for, not the fonts this machine has.
+    #[test]
+    fn every_font_has_the_fallbacks_in_order() {
+        let order = Some(gpui::FontFallbacks::from_fonts(vec![
+            "Source Serif 4".to_owned(),
+            crate::gui::icons::FAMILY.to_owned(),
+        ]));
+        for ty in Type::ALL {
+            assert_eq!(ty.font().fallbacks, order, "{ty:?}");
+            let mut styled = gpui::div().ty(ty);
+            assert_eq!(styled.text_style().font_fallbacks, order, "{ty:?} by `ty`");
+            assert_eq!(
+                styled.text_style().font_family.as_deref(),
+                Some(ty.family()),
+                "{ty:?} by `ty`"
+            );
+            let mut icons = gpui::div().icon_font(ty);
+            assert_eq!(icons.text_style().font_fallbacks, order, "icons at {ty:?}");
+        }
+        assert_eq!(Type::icons().fallbacks, order, "the icon font");
     }
 
     /// The GPUI theme and the design tokens are one design: the colours arrive whole, and the

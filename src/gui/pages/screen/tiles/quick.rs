@@ -249,6 +249,9 @@ pub(super) fn view(
         .asking(&from)
         .map(|asking| (asking.action.clone(), asking.typed.to_owned()));
     let mut buttons: Vec<AnyElement> = Vec::with_capacity(chosen.slots.len());
+    // The chosen actions that name no one action: wrong references, under the title line's
+    // warning mark (`View::warning`) and in their place, unpressable.
+    let mut wrong: Vec<String> = Vec::new();
     for (n, slot) in chosen.slots.iter().enumerate() {
         let words = slot.words.clone();
         let id = ElementId::Name(format!("screen-quick-{name}-{n}").into());
@@ -306,12 +309,14 @@ pub(super) fn view(
         match &slot.resolved {
             Resolved::One(_) => {}
             Resolved::Many(_) => {
+                wrong.push(format!("More than one action is named “{words}”."));
                 buttons.push(not_a_button(format!(
                     "{words} (more than one action has this name)"
                 )));
                 continue;
             }
             Resolved::None => {
+                wrong.push(format!("“{words}” is not in play."));
                 buttons.push(not_a_button(format!("{words} (not in play)")));
                 continue;
             }
@@ -340,7 +345,15 @@ pub(super) fn view(
     }
     let more = more_line(quick.beyond().len())
         .map(|words| kit::text(Type::Small, colors().muted, words).into_any_element());
-    View::body(Body::Content(
+    let warning = match wrong.len() {
+        0 => None,
+        1 => wrong.pop(),
+        n => Some(format!(
+            "{} cannot be pressed.",
+            crate::design::count(n, "chosen action", "chosen actions")
+        )),
+    };
+    let view = View::body(Body::Content(
         div()
             .flex()
             .flex_col()
@@ -358,7 +371,11 @@ pub(super) fn view(
             )
             .children(more)
             .into_any_element(),
-    ))
+    ));
+    match warning {
+        Some(words) => view.warning(words),
+        None => view,
+    }
 }
 
 /// A digit 1 to 9 presses chosen action N while the tile has the keyboard. One that is no button

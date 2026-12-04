@@ -807,22 +807,23 @@ fn tile_icon(link: &splat::content::dice_text::RollLink) -> &'static str {
 /// Under the armed tile: what a click on a row does now, and the armed action's choices.
 fn armed_line(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
-    let mut actions = div().flex().flex_row().flex_wrap().gap(theme::XS);
-    for (at, (words, action)) in view.actions.iter().enumerate() {
-        let action: ArmedAction = *action;
-        let id = ElementId::Name(format!("run-armed-{at}").into());
-        // FI9: the step that continues the task is framed; the others stay quiet.
-        let button = if action.continues() {
-            kit::Button::secondary(id, *words)
-        } else {
-            kit::Button::quiet(id, *words)
-        };
-        actions = actions.child(
+    // One line of actions: a quiet one that starts it, or a line it wraps to (`Stop` alone),
+    // keeps its words at the text edge (`kit::button::line`).
+    let actions = kit::button::line(view.actions.iter().enumerate().map(
+        |(at, (words, action))| {
+            let action: ArmedAction = *action;
+            let id = ElementId::Name(format!("run-armed-{at}").into());
+            // FI9: the step that continues the task is framed; the others stay quiet.
+            let button = if action.continues() {
+                kit::Button::secondary(id, *words)
+            } else {
+                kit::Button::quiet(id, *words)
+            };
             button
                 .density(Density::Read)
-                .on_click(on_run(cx, move |run| run.armed_action(action))),
-        );
-    }
+                .on_click(on_run(cx, move |run| run.armed_action(action)))
+        },
+    ));
     div()
         .flex()
         .flex_col()

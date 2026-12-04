@@ -14,8 +14,8 @@
 //! place in the layout.
 use super::{button::element_name, target};
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, L, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS,
-    colors,
+    CONTROL_HEIGHT, FOCUS_WIDTH, HAIRLINE_WIDTH, L, RADIUS_CONTROL, READER_MEASURE, S, Type,
+    TypeExt, XS, colors,
 };
 use gpui::Focusable as _;
 use gpui::{
@@ -222,7 +222,7 @@ impl TextField {
         self
     }
 
-    /// Only the frame's own padding round the words: a narrow field (an amount, dice, an initiative
+    /// The words `XS` in from the edge, not `S`: a narrow field (an amount, dice, an initiative
     /// total) shows its whole placeholder and number.
     pub fn tight(mut self) -> Self {
         self.tight = true;
@@ -368,32 +368,32 @@ impl RenderOnce for TextField {
             .name
             .clone()
             .unwrap_or_else(|| self.placeholder.clone());
-        let (ty, height) = match self.text_type {
-            Some(ty) if ty != Type::Body => (ty, Density::Scan.control()),
-            _ => (Type::Body, Density::Read.control()),
-        };
-        // gpui-component sets a smaller size of its own; the field's words and placeholder are
-        // the field's type.
+        let ty = self.text_type.unwrap_or(Type::Body);
+        // gpui-component sets a smaller size and padding of its own; the field's words and
+        // placeholder are the field's type, and their inset is the frame's.
         let mut element = Input::new(&input)
             .appearance(false)
             .aria_label(name.clone())
             .disabled(self.disabled)
-            .text_size(ty.size());
-        if self.tight {
-            element = element.px_0();
-        }
+            .text_size(ty.size())
+            .px_0();
         if self.masked {
             element = element.mask_toggle();
         }
         let enter = self.on_enter.clone();
-        let mut frame = frame(focused, height)
+        // One line, one control high (the button beside it is too); the words start where a
+        // drop-down's do, `S` in, or `XS` in a narrow field.
+        let inset = if self.tight { XS } else { S };
+        let mut frame = frame(focused, CONTROL_HEIGHT)
+            .h(CONTROL_HEIGHT)
+            .px(inset)
             .ty(ty)
             .text_color(colors().text)
             .when(self.search, |frame| {
                 frame.child(
                     div()
                         .flex_none()
-                        .pl(S - XS)
+                        .pr(S)
                         .icon_font(ty)
                         .text_color(colors().muted)
                         .child(SharedString::new_static(crate::gui::icons::SEARCH)),
@@ -405,16 +405,11 @@ impl RenderOnce for TextField {
                 .child(trailing),
             None => frame.child(element),
         };
-        // For tests: the words' own room, inside the frame's padding and the input's (its default
-        // `Medium` size), under `<name> words` (a narrow field's placeholder must fit it whole).
+        // For tests: the words' own room, inside the frame's edge and padding, under
+        // `<name> words` (a narrow field's placeholder must fit it whole).
         #[cfg(test)]
         {
-            let inset = XS
-                + if self.tight {
-                    gpui::px(0.0)
-                } else {
-                    gpui_component::Size::Medium.input_px()
-                };
+            let inset = HAIRLINE_WIDTH + inset;
             frame = frame.relative().child(target(
                 div().absolute().top_0().bottom_0().left(inset).right(inset),
                 format!("{name} words"),
@@ -807,9 +802,9 @@ impl RenderOnce for TextEditor {
                     });
                 // gpui-component sets its own small size and line; the editor's type replaces
                 // them always.
-                area.text_size(ty.size())
+                area.font(ty.font())
+                    .text_size(ty.size())
                     .line_height(ty.line())
-                    .font_family(ty.family())
             });
         if self.fill {
             frame = frame.h_full();
@@ -1053,8 +1048,6 @@ pub(super) fn section_rules(
     .size_full()
 }
 
-/// The well and edge every input shows: the well colour, a 3:1 field edge, and the focus colour
-/// at 2 px while it has the keyboard.
 /// The key context of every field the kit draws (`frame`), which tells a page's keys that the
 /// keyboard is typing ([`typing`]).
 const TYPING: &str = "SplatTextField";
@@ -1069,30 +1062,37 @@ pub fn typing(window: &Window) -> bool {
         .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
 }
 
+/// The well and edge every input shows (a text field, an editor, the note editor): the well
+/// colour, a 3:1 field edge, and the focus colour at 2 px while it has the keyboard. The focus
+/// edge is drawn over the field edge and takes no room, so the frame's size and the words' place
+/// are one with or without the keyboard: focus moves nothing on the page, and nothing under a
+/// held pointer moves when a press gives it the keyboard.
 pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
     let c = colors();
     div()
         .key_context(TYPING)
+        .relative()
         .flex()
         .items_center()
         .min_h(height)
         .px(XS)
         .rounded(RADIUS_CONTROL)
         .bg(c.well)
-        .border(if focused { FOCUS_WIDTH } else { HAIRLINE_WIDTH })
-        .border_color(if focused { c.focus } else { c.field_border })
-}
-
-/// `frame`, with the words in one place whether or not it has the keyboard: the edge's extra
-/// width at focus is room the frame keeps without it. The note editor's frame: a press on a note
-/// at rest gives it the keyboard, and nothing under a held pointer may move.
-pub(super) fn steady_frame(focused: bool, height: gpui::Pixels) -> Div {
-    let room = if focused {
-        gpui::px(0.0)
-    } else {
-        FOCUS_WIDTH - HAIRLINE_WIDTH
-    };
-    frame(focused, height).px(XS + room).py(room)
+        .border(HAIRLINE_WIDTH)
+        .border_color(c.field_border)
+        .when(focused, |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top(-HAIRLINE_WIDTH)
+                    .bottom(-HAIRLINE_WIDTH)
+                    .left(-HAIRLINE_WIDTH)
+                    .right(-HAIRLINE_WIDTH)
+                    .rounded(RADIUS_CONTROL)
+                    .border(FOCUS_WIDTH)
+                    .border_color(c.focus),
+            )
+        })
 }
 
 /// A form field: its caption, its control, its help and its error, then `L`.

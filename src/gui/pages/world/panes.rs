@@ -186,36 +186,44 @@ fn new_form(
         root.app.world_page.set_new_name(words)
     }))
     .on_enter(enter);
-    let field_line = |field: AnyElement, create: Option<kit::Button>| {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(theme::S)
-            .child(div().w(theme::FORM_WIDTH).flex_shrink(1.0).child(field))
-            .when_some(create, |line, create| line.child(create))
+    // A field and its form's Create are one row, one control high: the button stands beside the
+    // field itself, not beside its caption and help.
+    let field_line = |caption: &'static str,
+                      help: Option<gpui::SharedString>,
+                      field: kit::TextField,
+                      create: Option<kit::Button>| {
+        kit::field(
+            caption,
+            help,
+            None,
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme::S)
+                .child(div().w(theme::FORM_WIDTH).flex_shrink(1.0).child(field))
+                .when_some(create, |line, create| line.child(create)),
+        )
     };
     let mut form = div()
         .flex()
         .flex_col()
         .child(kit::heading(kit::Heading::Group { title, count: 0 }, true));
-    let named = kit::field("Name", None, None, name_field).into_any_element();
     if kind == "note" {
-        form = form.child(field_line(named, None));
-        let type_field = kit::field(
+        form = form.child(field_line("Name", None, name_field, None));
+        let type_field = kit::TextField::new("world-new-type", note_type)
+            .name("Type (optional)")
+            .on_change(on_words(cx, |root, words| {
+                root.app.world_page.set_note_type(words)
+            }));
+        form = form.child(field_line(
             "Type (optional)",
             Some("Leave empty for a plain note. For example: faction or quest.".into()),
-            None,
-            kit::TextField::new("world-new-type", note_type)
-                .name("Type (optional)")
-                .on_change(on_words(cx, |root, words| {
-                    root.app.world_page.set_note_type(words)
-                })),
-        )
-        .into_any_element();
-        form = form.child(field_line(type_field, Some(create)));
+            type_field,
+            Some(create),
+        ));
     } else {
-        form = form.child(field_line(named, Some(create)));
+        form = form.child(field_line("Name", None, name_field, Some(create)));
     }
     let detail = match (reason, kind) {
         (Some(reason), _) => Some(reason.to_owned()),
@@ -363,29 +371,19 @@ fn card_view(
             c.muted,
             format!("Will save {}", card.save_path),
         ))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(theme::S)
-                .child(
-                    save.density(theme::Density::Read)
-                        .on_click(act_on(cx, CardAct::Save)),
-                )
-                .child(
-                    kit::Button::secondary("world-card-again", "Reroll")
-                        .icon(icons::DICE)
-                        .density(theme::Density::Read)
-                        .on_click(act_on(cx, CardAct::Again)),
-                )
-                .child(
-                    kit::Button::quiet("world-card-discard", "Discard")
-                        .density(theme::Density::Read)
-                        .on_click(act_on(cx, CardAct::Discard)),
-                ),
-        )
+        // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
+        // (`kit::button::line`).
+        .child(kit::button::line([
+            save.density(theme::Density::Read)
+                .on_click(act_on(cx, CardAct::Save)),
+            kit::Button::secondary("world-card-again", "Reroll")
+                .icon(icons::DICE)
+                .density(theme::Density::Read)
+                .on_click(act_on(cx, CardAct::Again)),
+            kit::Button::quiet("world-card-discard", "Discard")
+                .density(theme::Density::Read)
+                .on_click(act_on(cx, CardAct::Discard)),
+        ]))
         .into_any_element()
 }
 

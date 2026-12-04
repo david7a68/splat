@@ -55,6 +55,10 @@ use gpui::{
 pub(super) struct View {
     /// Its own actions at the title line's end: 24 px icon buttons or a short status.
     pub actions: Vec<AnyElement>,
+    /// A wrong reference beside a body that still shows (a section's heading gone, a quick
+    /// action not in play, a pinned entry no package gives): what is wrong, by name. The title
+    /// line draws its warning mark, as it does for [`Body::Missing`]'s words.
+    pub warning: Option<SharedString>,
     pub body: Body,
 }
 
@@ -62,8 +66,15 @@ impl View {
     pub fn body(body: Body) -> Self {
         Self {
             actions: Vec::new(),
+            warning: None,
             body,
         }
+    }
+
+    /// With the warning mark of a wrong reference ([`View::warning`]).
+    pub fn warning(mut self, words: impl Into<SharedString>) -> Self {
+        self.warning = Some(words.into());
+        self
     }
 }
 
@@ -710,7 +721,7 @@ pub(super) fn render(
         key: key.clone(),
         width,
         height: px(rect.height),
-        actions: (width - title_width - S).max(px(0.0)),
+        actions: (width - theme::SCROLL_BAR_WIDTH - title_width - S).max(px(0.0)),
         footer_least,
     };
     // In Arrange the kind's view is not built: the contract draws a stand-in, so nothing of the
@@ -727,6 +738,7 @@ pub(super) fn render(
     let view = match arranged {
         Some(stand_in) => View {
             actions,
+            warning: None,
             body: Body::Content(stand_in),
         },
         None => tiles::view(root, tile, &room, window, cx),
@@ -741,6 +753,13 @@ pub(super) fn render(
     }
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
     let part = |part: &str| ElementId::Name(format!("{name}-{part}").into());
+    // A wrong reference's warning mark is the title line's first status, from the view's
+    // warning or the missing body's words: one mark, drawn here only.
+    let warning = view.warning.clone().or_else(|| match &view.body {
+        Body::Missing { words, .. } => Some(words.clone()),
+        _ => None,
+    });
+    let mark = warning.map(|words| missing_status(part("missing"), words));
     let title_line = div()
         .flex()
         .flex_row()
@@ -748,6 +767,9 @@ pub(super) fn render(
         .gap(S)
         .h(Density::Read.row())
         .flex_none()
+        // Its end is where the body's words may end: the scroll lane is no status's or
+        // action's room (`Room::content_width`).
+        .pr(theme::SCROLL_BAR_WIDTH)
         .child(
             div()
                 .id(part("title-words"))
@@ -756,15 +778,19 @@ pub(super) fn render(
                 .child(title_words(&title, if focused { c.text } else { c.muted }))
                 .with_tooltip(title.to_string()),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(XS)
-                .children(view.actions),
-        );
+        .children(mark)
+        // No box for no actions: a status that ends the line ends at its end, not a gap before.
+        .when(!view.actions.is_empty(), |line| {
+            line.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(XS)
+                    .children(view.actions),
+            )
+        });
     // The rule under the title line: a hairline, or the accent while the tile holds the
     // keyboard, in one slot of the accent's width.
     let rule = div()
@@ -936,40 +962,40 @@ fn body(body: Body) -> AnyElement {
             .child(kit::text(Type::Body, c.muted, words))
             .children(action)
             .into_any_element(),
+        // The warning mark is the title line's status (`render`): the words start at the text
+        // edge, as every other state's do.
         Body::Missing { words, next } => div()
+            .min_w_0()
             .flex()
-            .flex_row()
-            .items_start()
-            .gap(XS)
-            .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(kit::text(Type::Body, c.text, words))
-                    .children(next.map(|next| kit::text(Type::Body, c.muted, next))),
-            )
+            .flex_col()
+            .child(missing_words(words))
+            .children(next.map(|next| kit::text(Type::Body, c.muted, next)))
             .into_any_element(),
     }
 }
 
-/// What is missing, by name, at the empty state's place: the wrong-reference look, also for a
-/// part of a tile (an entry tile's tab whose entry no package gives).
-pub(super) fn missing(words: impl Into<SharedString>) -> AnyElement {
-    let c = colors();
+/// What is missing, by name, at the empty state's place, its words at the text edge: the body of
+/// a wrong reference, also for a part of a tile (an entry tile's tab whose entry no package
+/// gives). Its warning mark is the title line's ([`View::warning`]).
+pub(super) fn missing_words(words: impl Into<SharedString>) -> AnyElement {
     div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap(XS)
-        .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
-        .child(
-            div()
-                .min_w_0()
-                .child(kit::text(Type::Body, c.text, words.into())),
-        )
+        .min_w_0()
+        .child(kit::text(Type::Body, colors().text, words.into()))
         .into_any_element()
+}
+
+/// The warning mark of a wrong reference at the title line's end: the warning icon, named by
+/// what is missing (its accessible name and its hover), so it never stands for an icon alone.
+fn missing_status(id: ElementId, words: SharedString) -> AnyElement {
+    let c = colors();
+    let status = div()
+        .id(id)
+        .flex_none()
+        .role(gpui::Role::Status)
+        .aria_label(words.clone())
+        .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
+        .with_tooltip(words.clone());
+    kit::target(status, format!("Warning: {words}")).into_any_element()
 }
 
 /// A tile's rows, made only by [`rows`].

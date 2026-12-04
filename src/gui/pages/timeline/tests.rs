@@ -729,9 +729,9 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         "opened again, the form is at its top"
     );
     // Review of #817 (`m-p0-search-keeps-form`): a search that hides the open event's row
-    // changes the list only; its form keeps its place. The place is read with the search
-    // field's keyboard already on it: a focused field is 2 px taller (the kit's focus border),
-    // which moves the page under the filters, a fault of the kit's and not the search's.
+    // changes the list only; its form keeps its place. #967: the field is one height with and
+    // without the keyboard (the kit's frame keeps the focus edge's room), so focus moves nothing
+    // on the page; and its placeholder is faint.
     shell.update(|root, _, cx| {
         root.pages
             .timeline
@@ -739,8 +739,42 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             .set_offset(gpui::point(px(0.0), px(-40.0)));
         cx.notify();
     });
-    shell.click("Search the timeline");
+    let placeholder = shell.update(|_, _, cx| {
+        use gpui_component::ActiveTheme;
+        cx.theme().muted_foreground
+    });
+    assert_eq!(
+        placeholder,
+        crate::gui::theme::colors().faint,
+        "a field's placeholder is faint"
+    );
     let kind = shell.bounds("Kind of event").expect("the form’s Kind");
+    // A target lies inside its element's edge: the frame is the target and the hairline edge
+    // around it (the focus edge is drawn over it).
+    use crate::gui::theme::{CONTROL_HEIGHT, HAIRLINE_WIDTH};
+    let field = shell
+        .bounds("Search the timeline")
+        .expect("the search field")
+        .dilate(HAIRLINE_WIDTH);
+    assert_eq!(
+        field.size.height, CONTROL_HEIGHT,
+        "the search field is one control high, a button's height"
+    );
+    shell.capture("timeline-long__01-search-at-rest__1200x640");
+    shell.click("Search the timeline");
+    shell.capture("timeline-long__02-search-focused__1200x640");
+    assert_eq!(
+        shell
+            .bounds("Search the timeline")
+            .map(|focused| focused.dilate(HAIRLINE_WIDTH)),
+        Some(field),
+        "the focused search field keeps its frame"
+    );
+    assert_eq!(
+        shell.bounds("Kind of event"),
+        Some(kind),
+        "focus on the search moves nothing on the page"
+    );
     shell.type_text("Stop 1");
     assert_eq!(
         shell.read(|root| root.app.timeline_page.search.clone()),
