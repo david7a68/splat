@@ -765,7 +765,7 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
             | Block::Hidden { .. }
             | Block::QuoteStart
             | Block::QuoteEnd => {}
-            Block::Rule => shown.blocks.push("rule".into()),
+            Block::Rule { .. } => shown.blocks.push("rule".into()),
             Block::Heading(words) => shown.blocks.push(format!("heading {words}")),
             Block::Section { title, .. } => shown.blocks.push(format!("section {title}")),
             Block::Managed(name) => shown.blocks.push(format!("managed {name}")),

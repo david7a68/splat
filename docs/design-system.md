@@ -3938,6 +3938,11 @@ a change it did not see.
   hover and its accessible name.
 - **Focus.** The tile that holds the keyboard has its title in the text colour and a 2 px accent rule under the
   title line in place of the hairline; the others have a muted title. Nothing changes size.
+- **A note in a tile.** Its tables run to the text width, the tile less its scroll lane
+  (`Markdown::wide_tables`), so a table makes no second right edge. Its headings draw no rule, open or drawn
+  (`Markdown::unruled_headings`, `NoteEditor::unruled_headings`; the heading keeps its room): the title rule is
+  the only rule across a tile, and a heading's own would read as the head of a second tile. A thematic break
+  keeps its rule. The section tile and a note in the entries tile do this.
 - **Body and footer.** A tile is a `Pane`: its body scrolls inside it beside a lane kept for its scroll bar,
   and its results, reasons and notices are in its own footer, by the rules of [Panes and
   footers](#panes-and-footers). A tile's Undo is the tile's, and no tile shows another tile's message.

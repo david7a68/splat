@@ -3528,7 +3528,37 @@ fn a_section_tile_is_a_window_with_two_edges() {
         fs::read_to_string(&path).unwrap().contains("## Later"),
         "Ctrl+S saves the note"
     );
-    shell.capture("screen-section-edges__02-typed-heading__1920x1080");
+    let path = shell.capture("screen-section-edges__02-typed-heading__1920x1080");
+    // In a tile a heading draws no rule: the tile's title rule is the only rule across it, and
+    // a rule of the heading's would end short of it, as the head of a second tile.
+    let happened = tile(&mut shell, "What happened");
+    let later = shell
+        .texts()
+        .into_iter()
+        .find(|(words, bounds)| words == "Later" && happened.contains(&bounds.center()))
+        .map(|(_, bounds)| bounds)
+        .expect("the typed heading is drawn");
+    let picture = image::open(&path).expect("the capture").to_rgba8();
+    let hairline = gpui::Rgba::from(crate::gui::theme::colors().hairline);
+    let hairline = [hairline.r, hairline.g, hairline.b].map(|at| (at * 255.0).round() as i32);
+    let left = f32::from(later.left()) as u32;
+    let right = f32::from(happened.right() - crate::gui::theme::SCROLL_BAR_WIDTH) as u32;
+    let top = f32::from(later.bottom()) as u32;
+    let ruled = (top..top + f32::from(crate::gui::theme::L) as u32)
+        .filter(|y| {
+            (left..right)
+                .filter(|x| {
+                    let pixel = picture.get_pixel(*x, *y);
+                    (0..3).all(|at| (i32::from(pixel[at]) - hairline[at]).abs() <= 6)
+                })
+                .count()
+                > ((right - left) / 2) as usize
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        ruled.is_empty(),
+        "no rule under the heading {later:?} in the tile {happened:?}: rows {ruled:?}"
+    );
     shell.press("ctrl-home");
     let left = format!(
         "{}\n{}",
@@ -4030,6 +4060,18 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
     assert_eq!(results.len(), 1, "one result, in the tile rolled");
     let trips = crate::gui::kit::probe::find_all("tile Forced trips");
     assert_eq!(trips.len(), 2);
+    // In a tile a table runs to the text width: the tile less its scroll lane.
+    let tables = crate::gui::kit::probe::find_all(crate::gui::kit::markdown::TABLE);
+    for trip in &trips {
+        let table = tables
+            .iter()
+            .find(|table| trip.contains(&table.center()))
+            .expect("the tile's table");
+        assert!(
+            (table.right() - (trip.right() - crate::gui::theme::SCROLL_BAR_WIDTH)).abs() < px(1.0),
+            "the table {table:?} ends at the lane of {trip:?}"
+        );
+    }
     assert!(
         trips[0].contains(&results[0].center()) != trips[1].contains(&results[0].center()),
         "the result is in one tile on the table"
