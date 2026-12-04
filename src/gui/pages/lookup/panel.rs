@@ -531,36 +531,34 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     if name.is_none() && !generate {
         return None;
     }
-    let mut row = div().flex().flex_row().flex_wrap().items_center().gap(S);
+    let mut actions = Vec::new();
     if let Some(name) = name {
         for (at, (word, kind)) in [("New NPC", "npc"), ("New location", "location")]
             .into_iter()
             .enumerate()
         {
-            let mut action = Button::quiet(("lookup-new", at), format!("{word} “{name}”"))
-                .density(Density::Read)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    root.app.lookup.create_named(kind);
-                    cx.notify();
-                }));
-            if at == 0 {
-                action = action.line_start();
-            }
-            row = row.child(action);
+            actions.push(
+                Button::quiet(("lookup-new", at), format!("{word} “{name}”"))
+                    .density(Density::Read)
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        root.app.lookup.create_named(kind);
+                        cx.notify();
+                    })),
+            );
         }
     }
     if generate {
-        row = row.child(
+        actions.push(
             Button::quiet("lookup-generate", "Generate NPC")
                 .density(Density::Read)
-                .line_start()
                 .on_click(cx.listener(|root, _, _, cx| {
                     root.app.lookup.generate();
                     cx.notify();
                 })),
         );
     }
-    Some(row.into_any_element())
+    // A wrapped action starts its line at the text edge, as the first does.
+    Some(kit::button::line(actions).into_any_element())
 }
 
 /// The held NPC's card (`generator_card`, Lookup's form: a link to use your own names).

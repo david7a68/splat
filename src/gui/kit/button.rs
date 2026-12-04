@@ -411,6 +411,45 @@ impl RenderOnce for Button {
     }
 }
 
+/// Actions on one line that wraps (Lookup's `New NPC “…”` and `New location “…”`, World's
+/// `Make NPC` and `Make location`). Every action that starts a line, the first line or one it
+/// wrapped to, stands at the text edge: a quiet one is `line_start` (its words at the edge, its
+/// padding and icon in the gutter), a bordered one has its frame there. On a line the actions
+/// stand at least `S` apart (exactly `S` between actions that hang alike). Where a line wraps is
+/// the layout's: no action's place in the list says that it starts a line.
+pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
+    let actions: Vec<Button> = actions
+        .into_iter()
+        .map(|action| {
+            if action.kind == Kind::Quiet && !action.full_width {
+                action.line_start()
+            } else {
+                action
+            }
+        })
+        .collect();
+    // The line reaches `reach` into the gutter, and each action takes it back less its own
+    // hang: at a line's start the action stands where `line_start` puts it, and after another
+    // it stands `reach - hang` (at least `S`) after that one's frame.
+    let reach = actions
+        .iter()
+        .map(Button::hang)
+        .fold(px(0.0), Pixels::max)
+        + S;
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_y(S)
+        .ml(-reach)
+        .children(
+            actions
+                .into_iter()
+                .map(|action| div().flex_none().ml(reach).child(action)),
+        )
+}
+
 /// A disabled control is drawn at this opacity.
 pub const DISABLED_OPACITY: f32 = 0.6;
 

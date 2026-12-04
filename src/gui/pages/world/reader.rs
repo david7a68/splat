@@ -1407,27 +1407,20 @@ pub(super) fn picker(
             ),
         );
     }
-    let mut actions = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(theme::S);
+    let mut actions = Vec::new();
     if view.key != "part_of" {
-        actions = actions.child(
+        actions.push(
             kit::Button::quiet(host.id("world-pick-clear"), "Clear value")
-                .line_start()
                 .on_click(pick(cx, PickAct::Clear)),
         );
     }
-    let cancel = kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
-        .on_click(pick(cx, PickAct::Cancel));
-    actions = actions.child(if view.key == "part_of" {
-        cancel.line_start()
-    } else {
-        cancel
-    });
-    column.child(actions).into_any_element()
+    actions.push(
+        kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
+            .on_click(pick(cx, PickAct::Cancel)),
+    );
+    column
+        .child(kit::button::line(actions))
+        .into_any_element()
 }
 
 /// The Status field while it is open: its words, and while they differ from the note's, the
@@ -1957,24 +1950,14 @@ fn make_type(
         "Give this note a type",
     )
     .child(kit::help(crate::world::TYPE_HELP))
-    .child(
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(theme::S)
-            .child(
-                kit::Button::quiet(host.id("world-make-npc"), "Make NPC")
-                    .density(theme::Density::Read)
-                    .line_start()
-                    .on_click(make(cx, "npc".to_owned())),
-            )
-            .child(
-                kit::Button::quiet(host.id("world-make-location"), "Make location")
-                    .density(theme::Density::Read)
-                    .on_click(make(cx, "location".to_owned())),
-            ),
-    )
+    .child(kit::button::line([
+        kit::Button::quiet(host.id("world-make-npc"), "Make NPC")
+            .density(theme::Density::Read)
+            .on_click(make(cx, "npc".to_owned())),
+        kit::Button::quiet(host.id("world-make-location"), "Make location")
+            .density(theme::Density::Read)
+            .on_click(make(cx, "location".to_owned())),
+    ]))
     .child(
         div().max_w(theme::FORM_WIDTH).child(kit::field(
             "Another type",
