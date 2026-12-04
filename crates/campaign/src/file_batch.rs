@@ -425,7 +425,7 @@ fn commit(pending: Pending<'_>) -> Committed {
     use crate::changes::{Change, Side, changed};
     let (path, creates) = (pending.path, pending.expected.is_none());
     let after = match &pending.staged {
-        Some((_, bytes)) => Side::Bytes(*bytes),
+        Some((_, bytes)) => Side::Bytes(bytes),
         None => Side::Absent,
     };
     let committed = commit_once(pending);
