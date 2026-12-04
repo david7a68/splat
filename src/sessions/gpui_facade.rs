@@ -1415,11 +1415,7 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        if draft
-            .body
-            .own_words(words, Some((caret..caret, false)))
-            .is_some()
-        {
+        if draft.body.own_words(words, Some((caret..caret, false))) {
             draft.edited();
             if let Some(session) = self.selected {
                 self.mentions
@@ -1436,7 +1432,7 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        if draft.body.own_words(words, None).is_some() {
+        if draft.body.own_words(words, None) {
             draft.edited();
             if let Some(session) = self.selected {
                 self.mentions
@@ -1506,11 +1502,7 @@ impl Sessions {
             .char_indices()
             .nth(caret)
             .map_or(words.len(), |(byte, _)| byte);
-        if draft
-            .body
-            .own_words(words, Some((byte..byte, false)))
-            .is_some()
-        {
+        if draft.body.own_words(words, Some((byte..byte, false))) {
             draft.edited();
         }
         Some(byte)
@@ -1558,11 +1550,7 @@ impl Sessions {
         let mut text = words.to_owned();
         text.insert_str(at, &added);
         let caret = at + added.len();
-        if draft
-            .body
-            .own_words(text, Some((caret..caret, false)))
-            .is_some()
-        {
+        if draft.body.own_words(text, Some((caret..caret, false))) {
             draft.edited();
             if let Some(session) = self.selected {
                 self.mentions
@@ -2146,16 +2134,10 @@ impl Sessions {
             let running = event.run.is_some() && event.run == plan.open_run;
             let saved = super::plan::planned_event_run(event, plan, running).cloned();
             let ended = event.run.filter(|_| !running && saved.is_none());
-            let saved_fight = plan
-                .fights
-                .iter()
-                .find(|fight| {
-                    fight
-                        .saved
-                        .as_ref()
-                        .is_some_and(|s| s.id == event.run && event.run.is_some())
-                })
-                .map(|fight| fight.path.clone());
+            let saved_fight = event
+                .run
+                .and_then(|run| plan.fight_of_run.get(&run))
+                .map(|&at| plan.fights[at].path.clone());
             let summary = if running {
                 plan.open_state.clone()
             } else if let Some(saved) = &saved {
@@ -2309,7 +2291,7 @@ impl Sessions {
         session: Option<Uuid>,
     ) -> FightRow {
         let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
-        let saved = super::plan::planned_saved_run(fight, plan.fights, plan.saved_runs).cloned();
+        let saved = super::plan::planned_saved_run(fight).cloned();
         FightRow {
             position,
             name: fight.name.clone(),
@@ -2485,9 +2467,7 @@ impl Sessions {
             && let Some(run) = event.run
             && event.run != plan.open_run
         {
-            let saved = Resolved::from_matches(
-                plan.saved_runs.iter().filter(|saved| saved.id == Some(run)),
-            );
+            let saved = Resolved::from_matches(plan.saved_runs.with_id(run));
             let row = match saved {
                 Resolved::One(saved) => (saved.standing == crate::encounter_run::Standing::Ended)
                     .then(|| {
@@ -2814,7 +2794,7 @@ impl Sessions {
             PlanAct::Resume(path) => self.wants_saved_run = Some(path),
             PlanAct::ContinueFight(path) => self.wants_continue = Some(path),
             PlanAct::DeleteRun(id) => {
-                if let Some(saved) = plan.saved_runs.iter().find(|saved| saved.id == Some(id)) {
+                if let Some(saved) = plan.saved_runs.with_id(id).next() {
                     self.delete_plan_run(&saved.clone(), book);
                 }
             }

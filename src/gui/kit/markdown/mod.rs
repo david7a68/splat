@@ -61,8 +61,30 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A task box's `[` byte and whether it is drawn done.
-type OnTaskPress = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
+type OnTaskPress = Rc<dyn Fn(TaskAct, &mut Window, &mut App)>;
+
+/// What a press on a task box does: the source byte of the box's `[` in the words the document
+/// shows now, and the state the DM saw it in (so it acts to the other one). Made only by
+/// `controls::Controls::task`, at the first preparation after the press, and only while the
+/// box is the same item (`Controls::control`) in the same state it was painted in: a box whose
+/// item is gone, or whose state changed after its paint, does nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskAct {
+    at: usize,
+    done: bool,
+}
+
+impl TaskAct {
+    /// The source byte of the box's `[`, in the words the document shows now.
+    pub fn at(self) -> usize {
+        self.at
+    }
+
+    /// The box was shown done when the DM pressed it.
+    pub fn done(self) -> bool {
+        self.done
+    }
+}
 type OnPressSource = Rc<dyn Fn(Option<usize>, &gpui::MouseDownEvent, &mut Window, &mut App)>;
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
@@ -485,11 +507,12 @@ impl Markdown {
         self
     }
 
-    /// A press and release on a list item's task box (or Enter or Space on it) reports the source
-    /// byte of its `[` and whether the box was drawn done, and does nothing else.
+    /// A press and release on a list item's task box (or Enter or Space on it) reports what it
+    /// does (`TaskAct`), and does nothing else. It is reported at the next draw, against the
+    /// words the document shows then: a box that is gone or changed reports nothing.
     pub fn on_task_press(
         mut self,
-        handler: impl Fn(usize, bool, &mut Window, &mut App) + 'static,
+        handler: impl Fn(TaskAct, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_task_press = Some(Rc::new(handler));
         self
@@ -762,6 +785,9 @@ struct Prepared {
     viewing: Option<viewer::Viewing>,
     /// The control a held left press is on (`hold`, `release`).
     held: Option<Held>,
+    /// A task box the DM pressed, as it was painted: the next draw acts on it, or drops it
+    /// (`controls::Controls::task`).
+    pressed: Option<controls::TaskPress>,
     /// Each link's hover words and accessible name, by its paragraph and its place: a note
     /// link's are found in the link index, so they are kept with the blocks (made again with
     /// them, when the words, the document or the index change), not found on each frame.
@@ -906,6 +932,14 @@ impl RenderOnce for Markdown {
                 kept.words.clear();
                 kept.targets.clear();
             });
+        }
+        // A pressed task box acts against the words prepared now, after the frame it was
+        // painted in: only while it is the same item, in the state it was painted in.
+        if let Some(press) = kept.update(cx, |kept, _| kept.pressed.take()) {
+            let act = kept.read(cx).controls.task(press, &kept.read(cx).blocks);
+            if let (Some(act), Some(handler)) = (act, self.on_task_press.clone()) {
+                window.defer(cx, move |window, cx| handler(act, window, cx));
+            }
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
@@ -1856,9 +1890,8 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<impl IntoElement> {
-        let handler = self.on_task_press.as_ref()?.clone();
+        self.on_task_press.as_ref()?;
         let task = paragraph.task_source?;
-        let source = task.source().0;
         let done = paragraph.task?;
         let id = self.id_of(task);
         let focus = self.focus_of(id, window, cx);
@@ -1884,10 +1917,12 @@ impl Draw {
             .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
             .map(|control| source::control(control, self.presses.as_ref()));
         // At the release, as a link acts: a press that becomes a drag over the note selects, and
-        // the box does not change. It acts only in the generation of the words it was pressed
-        // in, so `done` is the state the DM pressed.
+        // the box does not change. The press is the box as painted (its identity and state);
+        // the next draw acts on it only if both still hold (`Controls::task`).
+        let (kept, press) = (self.kept.clone(), controls::TaskPress::painted(id, done));
         let control = acts_at_release(control, &self.kept, task, move |window, cx| {
-            handler(source, done, window, cx)
+            kept.update(cx, |kept, _| kept.pressed = Some(press));
+            window.refresh();
         });
         Some(super::target(control, name))
     }

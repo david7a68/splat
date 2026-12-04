@@ -274,7 +274,11 @@ pub type GroupDiscardLine<'a> = dyn for<'f> Fn(&'f design::outcome::PaneFrame) -
 /// What the rest of the app tells this page about fights.
 pub struct Plan<'a> {
     pub fights: &'a [PlanFight],
-    pub saved_runs: &'a [crate::encounter_run::SavedRunInfo],
+    /// Each fight of `fights` by its saved run's id, as its position (the first fight with it):
+    /// made once for each change of the fights (`Encounters::plan_kept`, issue #1041).
+    pub fight_of_run: &'a std::collections::HashMap<uuid::Uuid, usize>,
+    /// The saved runs as they stand, with their index: looked up, never searched (issue #1041).
+    pub saved_runs: &'a crate::saved_runs::SavedRuns,
     /// The revision of the saved runs' facts (`Encounters::saved_runs_revision`): the plan's Add
     /// result names the fights that keep their HP by them.
     pub saved_runs_revision: design::memo::Revision,
@@ -6060,6 +6064,7 @@ mod tests {
     #[test]
     fn read_plan_summary_keeps_mixed_notes_and_repeated_fights_in_the_file() {
         let fights = [PlanFight {
+            unsourced: None,
             saved: None,
             id: uuid::Uuid::nil(),
             name: "Bridge Ambush".into(),
@@ -6152,6 +6157,7 @@ mod tests {
             warnings: vec![],
         })];
         let fights = [PlanFight {
+            unsourced: None,
             saved: None,
             id: uuid::Uuid::nil(),
             name: "Bridge Ambush".into(),

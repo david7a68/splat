@@ -626,9 +626,9 @@ fn document(
                 state.input(moves::Input::Press(press, event), window, cx)
             });
         })
-        .on_task_press(move |at, done, window, cx| {
+        .on_task_press(move |act, window, cx| {
             ticked.update(cx, |state, cx| {
-                state.input(moves::Input::Task(at, done), window, cx)
+                state.input(moves::Input::Task(act), window, cx)
             });
         });
     if let Some(entry) = entry {

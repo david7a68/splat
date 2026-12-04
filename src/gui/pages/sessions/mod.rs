@@ -67,7 +67,7 @@ pub struct State {
     pub(super) add_menu_open: [bool; 2],
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
     /// facts stay the same (`with_plan`).
-    saved_runs: Option<(SavedRunsKey, std::rc::Rc<Vec<SavedRunInfo>>)>,
+    saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
 }
 
 /// What the plan's copy of the saved runs follows: the run list's revision, and the open run's
@@ -139,7 +139,7 @@ pub(crate) fn with_plan<R>(
     let app = &mut root.app;
     let campaign = app.campaigns.active_campaign()?.clone();
     let kept = app.encounters.plan_kept();
-    let (fights, groups) = (&kept.fights, &kept.groups);
+    let (fights, groups, fight_of_run) = (&kept.fights, &kept.groups, &kept.fight_of_run);
     let fights_revision = app.encounters.plan_fights_revision();
     let saved_runs_revision = app.encounters.saved_runs_revision();
     let encounters = &app.encounters;
@@ -179,6 +179,7 @@ pub(crate) fn with_plan<R>(
         party: &party,
         tables: sources.as_ref().map_or(&[], |sources| &sources.tables),
         fights,
+        fight_of_run,
         fights_revision,
         saved_runs: &saved_runs,
         saved_runs_revision,

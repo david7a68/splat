@@ -82,10 +82,9 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     }
     app.timeline_page.open_run = app.run_fact.as_ref().map(|fact| fact.id);
     app.timeline.run_open = app.encounters.has_run();
-    app.timeline_page.set_saved_runs(
-        app.encounters.saved_runs(),
-        app.encounters.saved_runs_revision(),
-    );
+    let encounters = &app.encounters;
+    app.timeline_page
+        .set_saved_runs(encounters.saved_runs_revision(), || encounters.saved_runs());
     app.timeline_page.dated = app.sessions.current_dated();
     app.timeline_page.tables = app.lookup.index().map(|index| index.loot_sources());
     // Row 123: what a check result can offer to its session's plan, copied once for each read
