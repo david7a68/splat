@@ -4046,13 +4046,16 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - The rows are those of the session being played, read from its note's file while the Sessions page shows
   another session. The tile changes no selection: the Sessions page keeps its session, with its results and
   their Undo. Only a group's name, which opens the group in the played session's plan, selects that session.
+  When that file cannot be read, or two files claim the session, the tile names the file or the files in
+  place of rows and offers no action.
 - A fight's row has `Start fight`, `Resume` for its paused run, or `Open the fight` while its run is open;
   the fight played last that may still go on has a row of its own with `Continue fight`. Each is the plan's
   own action and opens the Run page. While the plan cannot start a fight, these words are in the disabled
   colour with no play icon, and hover gives the plan's reason; Enter or a press on such a row puts the
   reason in this tile's footer, and the next action clears it. `Open the fight` stays. A group's row has
   `Add to fight` while a run is open: it adds the group to the run, stays here, and leaves `Added “Wolf
-  pack” to the fight.` with `Undo` in the tile's footer. That Undo first checks the run's file: when it
+  pack” to the fight.` with `Undo` in the tile's footer. The add is written to the run's file before the
+  roster shows it: when the file changed on disk, nothing is added, and the footer says why. That Undo first checks the run's file: when it
   holds the add's own save, the bytes from before the add go back, and only then does the group go out;
   when it holds anything else, Undo changes nothing and says why in the footer. A later save of the run
   (a later step, a revised Prep, `Save as a new run`) ends the add's line and its Undo.
