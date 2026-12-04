@@ -917,7 +917,7 @@ fn plans_file(root: &crate::gui::SplatRoot, path: &str) -> bool {
 /// span (`screen-encounters__*` captures at each size).
 #[test]
 fn the_encounter_tile_lists_what_the_plan_has_left() {
-    use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
+    use crate::fixtures::{GROUP_GOBLINS, GROUP_LOST, GROUP_RIVALS, RUN};
     for window in SIZES {
         let suffix = dims(window);
         let mut shell = Shell::with_size(
@@ -1572,8 +1572,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the encounter and the group: {paths:?}"
         );
         shell.capture(&format!("screen-encounters__09-fight-and-group__{suffix}"));
-        // #1021: a sync conflict's copy of a group, renamed, with the group's id: the group's
-        // line names both files, on the tile and in the plan, and acts on neither.
+        // #1021: a sync conflict's copy of a group, renamed, with the group's id, and made the
+        // group of one encounter (the long one): the group's line names both files, on the
+        // tile and in the plan, and acts on neither. The copy that belongs to an encounter is
+        // one of the two files the id names, not a file the plan may leave out.
         shell.update(|root, _, cx| {
             root.app.sessions.add_to_plan(GROUP_GOBLINS);
             cx.notify();
@@ -1587,13 +1589,22 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .join(format!("{GROUP_GOBLINS} (conflict).md"))
             .to_string_lossy()
             .into_owned();
+        // The copy in the form Splat writes, with the group's id, for the long encounter.
+        let copied = splat::content::formats::fixture(
+            &copy,
+            &format!(
+                "splat_id: {id}\nsplat_kind: encounter_group\nsplat_name: {GROUP_GOBLINS} at the \
+                 ford\nsplat_encounter_group:\n  side: enemies\n  encounter: {{id: {}}}\n  \
+                 members:\n  - creature: {{key: 'dnd2024:creatures/goblin_warrior'}}\n    count: 3\n",
+                uuid::Uuid::from_u128(0x5eed_0005)
+            ),
+            "",
+        )
+        .expect("the copy's text");
+        assert!(copied.contains("splat_encounter"), "the copy is one encounter's");
         shell.outside_change_of(
             &copy,
-            text.replace(
-                &format!("splat_name: {GROUP_GOBLINS}\n"),
-                &format!("splat_name: {GROUP_GOBLINS} at the ford\n"),
-            )
-            .as_bytes(),
+            copied.as_bytes(),
             // The campaign's groups lost the group that two files now claim.
             |root| {
                 !root
@@ -1626,7 +1637,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         // DM chose on the Sessions page stays chosen, with its scene's result and Undo (which a
         // select ends), while the DM screen shows tonight's rows.
         let played = shell.read(|root| root.app.sessions.gv_selected());
-        let older = uuid::Uuid::from_u128(0x5eed_0006);
+        let tonight = session_file(&mut shell);
+        let older = uuid::Uuid::from_u128(0x5eed_0007);
         fs::write(
             session_file(&mut shell).with_file_name("Session 0.md"),
             format!(
@@ -1682,6 +1694,56 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             chosen(&mut shell),
             (Some(older), true),
             "back on Sessions: the older session, with its result and Undo"
+        );
+        // A frame with no change, while another session is chosen, searches no list of notes
+        // and reads no note.
+        shell.click("DM screen");
+        let quiet = |shell: &mut Shell| {
+            shell.display_frame(std::time::Duration::from_millis(16));
+            crate::sessions::page::gpui_facade::COMING_WORK.with(|work| work.set(0));
+            shell.display_frame(std::time::Duration::from_millis(16));
+            shell.display_frame(std::time::Duration::from_millis(16));
+            crate::sessions::page::gpui_facade::COMING_WORK.with(std::cell::Cell::get)
+        };
+        assert_eq!(quiet(&mut shell), 0, "an unchanged frame reads the played note none");
+        // A sync leaves a second file of tonight's note: the tile names both files and offers
+        // no act, and the old rows do not stay as if they were tonight's.
+        let rescan = |shell: &mut Shell| {
+            shell.update(|root, _, cx| {
+                root.app.sessions.scan_folder_now();
+                root.app.sessions.check_disk_now();
+                cx.notify();
+            });
+            shell.settle();
+        };
+        let second = tonight.with_file_name("Tonight (conflict).md");
+        fs::copy(&tonight, &second).expect("a second file of tonight's note");
+        rescan(&mut shell);
+        assert!(
+            encounter_rows(&mut shell).is_empty()
+                && painted(&mut shell).contains("Two files claim tonight’s session note: ")
+                && painted(&mut shell).contains(" and Sessions/Tonight (conflict).md."),
+            "two files of tonight's note: {}",
+            painted(&mut shell)
+        );
+        shell.capture(&format!("screen-encounters__09c-two-note-files__{suffix}"));
+        fs::remove_file(&second).expect("the second file goes");
+        rescan(&mut shell);
+        assert_eq!(encounter_rows(&mut shell), rows, "one file again: tonight's rows");
+        // Tonight's plan changes on Sessions and is saved; with the older session chosen again,
+        // the tile reads the new plan, not the one it read before.
+        shell.update(|root, _, cx| {
+            root.app.sessions.select(played);
+            root.app.sessions.add_to_plan(GROUP_LOST);
+            root.app.sessions.flush();
+            root.app.sessions.select(Some(older));
+            cx.notify();
+        });
+        shell.settle();
+        assert!(
+            bare(&encounter_rows(&mut shell)).contains(&GROUP_LOST.to_owned()),
+            "the tile reads tonight's plan as saved: {:?}",
+            encounter_rows(&mut shell)
         );
         shell.update(|root, _, cx| {
             root.app.sessions.select(played);

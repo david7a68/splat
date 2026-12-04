@@ -1888,9 +1888,15 @@ thread_local! {
 }
 
 /// The fights and groups of the plan still to come (`Sessions::gv_coming`).
+#[derive(Default)]
 pub struct Coming {
     pub rows: Vec<ComingItem>,
+    /// Why the played session's plan cannot be read (its file, or the two files that claim
+    /// it): the tile names it in place of rows and offers no act.
+    pub fault: Option<PlayedFault>,
 }
+
+pub use super::plan::PlayedFault;
 
 /// One row of [`Coming`], with the plain key of its plan line.
 pub struct ComingItem {
@@ -1994,6 +2000,8 @@ pub struct ContinueRow {
 #[derive(Clone, PartialEq)]
 pub(super) struct ComingKey {
     session: Option<Uuid>,
+    /// The played note's read (`PlayedPlan::revision`) while another session is selected.
+    read: Option<u64>,
     projection: Option<crate::design::memo::Revision>,
     saved_runs: crate::design::memo::Revision,
     open_run: Option<Uuid>,
@@ -2386,10 +2394,12 @@ impl Sessions {
     /// (`PlanProjection::continues`), then the planned fights still to come
     /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
     /// by the plan's own builder. The plan is the selected session's draft while `played` is
-    /// selected, else its file (`PlayedNote`): the selection does not change. Worked out once
-    /// for each change of what it reads (the session, the plan's projection, the saved runs,
-    /// the open run, Arrivals, the plan's open row and its group refusal), so a frame with no
-    /// change copies nothing. A note whose file cannot be read has nothing to come.
+    /// selected, else its file (`PlayedPlan`): the selection does not change. A file that
+    /// cannot be read, or that two files claim, gives no rows and its fault, which the tile
+    /// names. Worked out once for each change of what it reads (the session, the played note's
+    /// read, the plan's projection, the saved runs, the open run, Arrivals, the plan's open row
+    /// and its group refusal), so a frame with no change copies nothing, searches no list and
+    /// reads no note.
     pub fn gv_coming(
         &mut self,
         played: Uuid,
@@ -2399,38 +2409,49 @@ impl Sessions {
     ) -> std::sync::Arc<Coming> {
         let session = Some(played);
         let selected = self.selected == session && self.draft.is_some();
-        let (projection, revision) = if selected {
-            let projection = self.plan_projection(book, session, plan, index);
-            (projection, self.plan_projection.revision())
-        } else {
-            let path = self
-                .notes
-                .iter()
-                .find(|note| note.id == played)
-                .map(|note| note.path.clone());
+        if !selected {
+            // The played note's files are found, and the note read, only when the played
+            // session or the notes list changed.
+            let notes = self.notes.revision();
             if !self
-                .played_note
+                .played_plan
                 .as_ref()
-                .zip(path.as_ref())
-                .is_some_and(|(note, path)| note.is(played, path))
+                .is_some_and(|read| read.is(played, notes))
             {
-                self.played_note =
-                    path.and_then(|path| super::plan::PlayedNote::read(played, &path));
+                #[cfg(any(test, feature = "test-support"))]
+                COMING_WORK.with(|work| work.set(work.get() + 1));
+                let files = self
+                    .notes
+                    .iter()
+                    .find(|note| note.id == played)
+                    .map(|note| (note.path.clone(), note.also.clone()));
+                self.played_reads += 1;
+                let reads = self.played_reads;
+                let root = self.campaign_root();
+                self.played_plan = files.map(|(path, also)| {
+                    super::plan::PlayedPlan::read(played, notes, (&path, &also, root), reads)
+                });
             }
-            let Some(note) = &self.played_note else {
-                return std::sync::Arc::new(Coming { rows: Vec::new() });
-            };
-            let projection = self.played_projection.project(
-                &mut self.played_model,
-                &note.words(),
-                book,
-                plan,
-                index,
-            );
-            (projection, self.played_projection.revision())
+        }
+        let (source, revision) = if selected {
+            let projection = self.plan_projection(book, session, plan, index);
+            (Ok(Some(projection)), self.plan_projection.revision())
+        } else {
+            match self
+                .played_plan
+                .as_mut()
+                .map(|read| read.project(book, plan, index))
+            {
+                Some(Ok((projection, revision))) => (Ok(Some(projection)), revision),
+                Some(Err(fault)) => (Err(fault), None),
+                None => (Ok(None), None),
+            }
         };
         let key = ComingKey {
             session,
+            read: (!selected)
+                .then(|| self.played_plan.as_ref().map(super::plan::PlayedPlan::revision))
+                .flatten(),
             projection: revision,
             saved_runs: plan.saved_runs_revision,
             open_run: plan.open_run,
@@ -2445,6 +2466,19 @@ impl Sessions {
         }
         #[cfg(any(test, feature = "test-support"))]
         COMING_WORK.with(|work| work.set(work.get() + 1));
+        let projection = match source {
+            Ok(Some(projection)) => projection,
+            Ok(None) => return self.keep_coming(key, Coming::default()),
+            Err(fault) => {
+                return self.keep_coming(
+                    key,
+                    Coming {
+                        rows: Vec::new(),
+                        fault: Some(fault),
+                    },
+                );
+            }
+        };
         let mut rows = Vec::new();
         // The fight played last: its saved run, by the run's id, resolved as a whole (a sync
         // conflict's copy is a second file with that id). One run may continue only while it
@@ -2495,9 +2529,7 @@ impl Sessions {
         let body = if selected {
             self.draft.as_ref().map(|draft| draft.body.as_str())
         } else {
-            self.played_note
-                .as_ref()
-                .map(|note| crate::sessions::body_of(note.text()))
+            self.played_plan.as_ref().and_then(|read| read.body().ok())
         };
         let road = body
             .map(|body| super::plan::road_days(body, &book.events, session, plan.fights))
@@ -2533,7 +2565,12 @@ impl Sessions {
                 row,
             });
         }
-        let coming = std::sync::Arc::new(Coming { rows });
+        self.keep_coming(key, Coming { rows, fault: None })
+    }
+
+    /// `coming` kept for `key`, the inputs it was worked out from.
+    fn keep_coming(&mut self, key: ComingKey, coming: Coming) -> std::sync::Arc<Coming> {
+        let coming = std::sync::Arc::new(coming);
         self.coming = Some((key, coming.clone()));
         coming
     }

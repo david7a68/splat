@@ -75,11 +75,23 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let Some((coming, blocked)) = coming(root).filter(|(coming, _)| !coming.rows.is_empty()) else {
-        // No plan, or nothing left in it: the rows' list goes once (the contract lets the rows'
-        // state go when the body is not rows).
+    let found = coming(root);
+    let Some((coming, blocked)) = found
+        .as_ref()
+        .filter(|(coming, _)| !coming.rows.is_empty())
+        .cloned()
+    else {
+        // No plan, nothing left in it, or a plan that cannot be read (its fault, with no act):
+        // the rows' list goes once (the contract lets the rows' state go when the body is not
+        // rows).
         root.pages.screen.tile(&room.key, cx).kind.encounters.list = None;
-        return empty();
+        return match found.and_then(|(coming, _)| coming.fault.clone()) {
+            Some(fault) => View::body(Body::Empty {
+                words: fault.words().into(),
+                action: None,
+            }),
+            None => empty(),
+        };
     };
     let list = rows_of(root, &room.key, &coming, cx);
     let key = room.key.clone();

@@ -549,7 +549,7 @@ impl ProjectionCache {
 
     /// The projection of `note`'s plan, with its model from `models`: built again only when
     /// what it reads changes (`ProjectionInputs`). Each cache keeps one note's: the selected
-    /// session's, or the played session's while another is selected (`PlayedNote`).
+    /// session's, or the played session's while another is selected (`PlayedPlan`).
     pub(super) fn project(
         &mut self,
         models: &mut PlanModelCache,
@@ -599,7 +599,7 @@ fn selected_words(draft: Option<&crate::sessions::Draft>, session: Option<Uuid>)
 
 /// A session note's words that a plan is worked out from, with their revision: the selected
 /// session's draft (`words`), or the played session's file while another session is selected
-/// (`text`, from `PlayedNote`).
+/// (`text`, from `PlayedPlan`).
 pub(super) struct NoteWords<'a> {
     pub(super) session: Option<Uuid>,
     pub(super) words: Option<&'a splat_content_ui::note_draft::NoteBody>,
@@ -613,60 +613,191 @@ impl NoteWords<'_> {
     }
 }
 
-/// The note of the session being played, read from its file, for a view that shows its plan
-/// while another session is selected on Sessions (the DM screen's encounter tile): the
-/// selection, its draft, its results and its Undo stay as they are. Its owner is `Sessions`.
-/// It holds the note's words only, and nothing edits them. It ends at a change of the played
-/// session and at each select (the draft that was open may have saved it); a change of its file
-/// is read at the page's disk check (`follow_disk`), as an open note's is.
-pub(super) struct PlayedNote {
+/// The plan of the session being played while another session is selected on Sessions (the
+/// DM screen's encounter tile, `Sessions::gv_coming`): the selection, its draft, its results
+/// and its Undo stay as they are. One owner holds the checked read of the note's file AND the
+/// model and the projection made from it, so none of them outlives the read it came from: when
+/// this goes, all go. Its owner is `Sessions` (`played`); it ends at a change of the played
+/// session or of the notes list, and at each select (the draft that was open may have saved the
+/// note). A change of the file is read at the page's disk check (`follow_disk`), as an open
+/// note's is. Each read takes a revision from `Sessions::played_reads`, which never repeats, so
+/// no cache can take a new read for an old one.
+pub(super) struct PlayedPlan {
     session: Uuid,
+    /// The notes list's revision when the note's files were found.
+    notes: design::memo::Revision,
+    /// The note's file, and each other file that claims the session; and the campaign's
+    /// folder, which the words name them from.
     path: std::path::PathBuf,
-    /// The file's text as last read, and the note's words in it.
-    text: String,
-    /// One more for each read that found other words.
+    also: Vec<std::path::PathBuf>,
+    root: Option<std::path::PathBuf>,
+    read: PlayedRead,
     revision: u64,
+    model: PlanModelCache,
+    projection: ProjectionCache,
 }
 
-impl PlayedNote {
-    /// `session`'s note at `path`, read now; `None` when the file cannot be read.
-    pub(super) fn read(session: Uuid, path: &std::path::Path) -> Option<Self> {
-        Some(Self {
+/// What one read of the played session's note found.
+pub(super) enum PlayedRead {
+    /// The note, with `\n` line endings, and where its words start after the properties.
+    Note { text: String, body: usize },
+    /// The file cannot be read, or it is not this session's note now.
+    Unreadable(PlayedFault),
+    /// Two files claim the session (a sync conflict's copy): each file, as the campaign names
+    /// it.
+    TwoFiles(Vec<String>),
+}
+
+/// Why the played session's plan cannot be read: the tile names it and offers no act.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayedFault {
+    /// The file could not be read: the file, and the system's words.
+    File { file: String, reason: String },
+    /// The file reads, but its properties are not this session's note.
+    Properties { file: String },
+    /// Two files claim the session: each file.
+    TwoFiles(Vec<String>),
+}
+
+impl PlayedFault {
+    /// The words the tile shows in place of the plan.
+    pub fn words(&self) -> String {
+        match self {
+            Self::File { file, reason } => {
+                format!("Splat cannot read tonight’s session note, {file}: {reason}")
+            }
+            Self::Properties { file } => {
+                format!("Splat cannot read the properties of tonight’s session note, {file}.")
+            }
+            Self::TwoFiles(files) => {
+                format!("Two files claim tonight’s session note: {}.", files.join(" and "))
+            }
+        }
+    }
+}
+
+impl PlayedPlan {
+    /// `session`'s note at `path` (with the other files that claim it, in the campaign's folder
+    /// `root`), read now with a new `revision`.
+    pub(super) fn read(
+        session: Uuid,
+        notes: design::memo::Revision,
+        (path, also, root): (&std::path::Path, &[std::path::PathBuf], Option<std::path::PathBuf>),
+        revision: u64,
+    ) -> Self {
+        Self {
             session,
+            notes,
+            read: Self::look(session, path, also, root.as_deref()),
             path: path.to_path_buf(),
-            text: std::fs::read_to_string(path).ok()?,
-            revision: 1,
-        })
-    }
-
-    /// Whether this is `session`'s note at `path`.
-    pub(super) fn is(&self, session: Uuid, path: &std::path::Path) -> bool {
-        self.session == session && self.path == path
-    }
-
-    /// The file is read again; other words give a new revision. A file that cannot be read now
-    /// keeps the words last read.
-    pub(super) fn follow_disk(&mut self) {
-        if let Ok(text) = std::fs::read_to_string(&self.path)
-            && text != self.text
-        {
-            self.text = text;
-            self.revision += 1;
+            also: also.to_vec(),
+            root,
+            revision,
+            model: PlanModelCache::default(),
+            projection: ProjectionCache::default(),
         }
     }
 
-    /// The file's text as last read.
-    pub(super) fn text(&self) -> &str {
-        &self.text
+    /// One read of the note's file: the note, a fault, or the files that claim it.
+    fn look(
+        session: Uuid,
+        path: &std::path::Path,
+        also: &[std::path::PathBuf],
+        root: Option<&std::path::Path>,
+    ) -> PlayedRead {
+        // A file as the campaign names it: its path in the campaign's folder.
+        let shown = |path: &std::path::Path| {
+            root.and_then(|root| path.strip_prefix(root).ok())
+                .unwrap_or(path)
+                .to_string_lossy()
+                .into_owned()
+        };
+        if !also.is_empty() {
+            return PlayedRead::TwoFiles(
+                std::iter::once(path)
+                    .chain(also.iter().map(std::path::PathBuf::as_path))
+                    .map(shown)
+                    .collect(),
+            );
+        }
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => splat_content_ui::note_editor::normalise_line_endings(&text).into_owned(),
+            Err(error) => {
+                return PlayedRead::Unreadable(PlayedFault::File {
+                    file: shown(path),
+                    reason: error.to_string(),
+                });
+            }
+        };
+        if splat_content_ui::session_notes::parse_note(path, &text)
+            .is_none_or(|note| note.id != session)
+        {
+            return PlayedRead::Unreadable(PlayedFault::Properties { file: shown(path) });
+        }
+        let body = text.len() - crate::sessions::body_of(&text).len();
+        PlayedRead::Note { text, body }
     }
 
-    pub(super) fn words(&self) -> NoteWords<'_> {
-        NoteWords {
+    /// This read's revision, which no other read of any note has.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether this is `session`'s note as the notes list at `notes` finds it.
+    pub(super) fn is(&self, session: Uuid, notes: design::memo::Revision) -> bool {
+        self.session == session && self.notes == notes
+    }
+
+    /// The file is read again. A read that finds anything else (other words, a fault, the words
+    /// again after a fault) is a new read with a new `revision` from `reads`, and the caches
+    /// made from the last read go: no old words stay on screen as if they were current.
+    pub(super) fn follow_disk(&mut self, reads: &mut u64) {
+        let read = Self::look(self.session, &self.path, &self.also, self.root.as_deref());
+        let same = match (&read, &self.read) {
+            (PlayedRead::Note { text, .. }, PlayedRead::Note { text: kept, .. }) => text == kept,
+            (PlayedRead::Unreadable(fault), PlayedRead::Unreadable(kept)) => fault == kept,
+            (PlayedRead::TwoFiles(files), PlayedRead::TwoFiles(kept)) => files == kept,
+            _ => false,
+        };
+        if !same {
+            *reads += 1;
+            self.read = read;
+            self.revision = *reads;
+            self.model = PlanModelCache::default();
+            self.projection = ProjectionCache::default();
+        }
+    }
+
+    /// The note's words after its properties, or why the plan cannot be read.
+    pub(super) fn body(&self) -> Result<&str, PlayedFault> {
+        match &self.read {
+            PlayedRead::Note { text, body } => Ok(&text[*body..]),
+            PlayedRead::Unreadable(fault) => Err(fault.clone()),
+            PlayedRead::TwoFiles(files) => Err(PlayedFault::TwoFiles(files.clone())),
+        }
+    }
+
+    /// The plan's projection of this read, and its revision, from this read's own caches; or
+    /// why the plan cannot be read.
+    pub(super) fn project(
+        &mut self,
+        book: &Book,
+        plan: &Plan<'_>,
+        index: Option<&ContentIndex>,
+    ) -> Result<(Arc<PlanProjection>, Option<design::memo::Revision>), PlayedFault> {
+        let PlayedRead::Note { text, body } = &self.read else {
+            return Err(self.body().expect_err("a read with no note is a fault"));
+        };
+        let words = NoteWords {
             session: Some(self.session),
             words: None,
-            text: crate::sessions::body_of(&self.text),
+            text: &text[*body..],
             revision: self.revision,
-        }
+        };
+        let projection = self
+            .projection
+            .project(&mut self.model, &words, book, plan, index);
+        Ok((projection, self.projection.revision()))
     }
 }
 
