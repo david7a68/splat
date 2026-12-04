@@ -175,7 +175,7 @@ fn lookup_place(shell: &mut Shell) -> crate::lookup::Place {
 
 /// Whether the side panel is beside the page.
 fn side_panel(shell: &mut Shell) -> bool {
-    shell.read(|root| root.side_width().is_some())
+    shell.update(|root, window, cx| root.side_width(window, cx).is_some())
 }
 
 /// The name of the entry Lookup reads.
@@ -255,6 +255,24 @@ fn play_shows_the_party_and_the_fight() {
                 "Open the fight shows the Run page"
             );
             shell.click("DM screen");
+            // `Arrange`, then a press on `Open the fight` as the last frame painted it, before
+            // the next frame: a tile's control acts only while the page plays at the event
+            // (`tile::on`), so the page stays.
+            let arrange = shell.bounds("Arrange").expect("the band's Arrange");
+            let open = shell.bounds("Open the fight").expect("the fight's Open");
+            shell.pointer_batch(vec![
+                button(true, arrange.center()),
+                button(false, arrange.center()),
+                button(true, open.center()),
+                button(false, open.center()),
+            ]);
+            assert!(arranging(&mut shell), "Arrange began at the first press");
+            assert_eq!(
+                shell.read(|root| root.app.page),
+                Page::Screen,
+                "a tile's control painted in Play does nothing once Arrange began"
+            );
+            shell.click("Done");
             let first = shell.read(|root| root.app.party.reader.members[0].name.clone());
             let row = shell
                 .texts()
@@ -641,8 +659,9 @@ fn an_outside_change_is_read_when_it_lands() {
         "Night",
         "read at the page's own wake"
     );
-    let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
-    fs::write(&path, TWO_GRIDS.replace("\"Table\"", "\"Dawn\"")).unwrap();
+    shell.read(|root| {
+        Shell::unread_screen_change(root, TWO_GRIDS.replace("\"Table\"", "\"Dawn\"").as_bytes());
+    });
     shell.focus_window_again();
     assert_eq!(
         grid_shown(&mut shell),
@@ -3967,7 +3986,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             .unwrap()
             .replace("Table", "Night");
         shell.update(|root, _, cx| {
-            fs::write(&path, &outside).unwrap();
+            Shell::unread_screen_change(root, outside.as_bytes());
             use crate::design::outcome::{Messages, PaneFrame};
             let frame = PaneFrame::new();
             let mut messages = Messages::new();
@@ -4153,7 +4172,7 @@ fn arrange_mode_by_the_keys() {
     let path = shell.read(|root| root.app.screen.path().unwrap());
     let outside = fs::read_to_string(&path).unwrap().replace("Table", "Night");
     shell.update(|root, _, cx| {
-        fs::write(&path, &outside).unwrap();
+        Shell::unread_screen_change(root, outside.as_bytes());
         let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
             panic!("a grid");
         };
@@ -4175,23 +4194,20 @@ fn arrange_mode_by_the_keys() {
         "the page says the change was not saved"
     );
     shell.capture("screen-arrange-keys__01-conflict__1920x1080");
-    // The file turns unreadable just before an act: the page shows the file's fault, and the
-    // answer to the act is still in the page's result area.
-    shell.update(|root, _, cx| {
-        fs::write(&path, "{ broken").unwrap();
-        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
-            panic!("a grid");
-        };
-        let held = root
-            .app
-            .screen
-            .hold(shown.screen_key())
-            .expect("the screen");
-        let _ = root.app.screen.commit(
-            held,
-            crate::screen::OnScreen::AddGrid(crate::screen::GridId("later".into())),
-        );
-        cx.notify();
+    // The file turns unreadable just before an act, the rename's Save: the page shows the
+    // file's fault, and the answer to the act is still in the page's result area. Arrange waits
+    // with its form: the rename's words stay, unseen and unwritten, until the file reads again.
+    assert_eq!(
+        grid_shown(&mut shell),
+        "Night",
+        "the outside change was read"
+    );
+    shell.click("More for grid “Night”");
+    shell.click("Rename");
+    shell.type_text("Dawn");
+    shell.update(|root, window, cx| {
+        Shell::unread_screen_change(root, b"{ broken");
+        super::arrange::save_rename(root, window, cx);
     });
     let words = painted(&mut shell);
     assert!(
@@ -4201,7 +4217,46 @@ fn arrange_mode_by_the_keys() {
         "the answer shows beside the file's fault: {words}"
     );
     shell.capture("screen-arrange-keys__02-unreadable-answer__1920x1080");
+    let waiting = |shell: &mut Shell| {
+        shell.read(|root| match root.pages.screen.mode.last().waiting() {
+            Some(Some(super::Form::Rename(open))) => Some(open.pending.draft().clone()),
+            _ => None,
+        })
+    };
+    assert!(
+        !arranging(&mut shell),
+        "no grid to arrange while the file cannot be read"
+    );
+    assert_eq!(
+        waiting(&mut shell).as_deref(),
+        Some("Dawn"),
+        "the rename waits with its words"
+    );
+    shell.press("enter");
+    assert!(
+        shell.bounds("screen-rename-name").is_none(),
+        "the form is not drawn while it waits"
+    );
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        b"{ broken",
+        "and nothing writes its words"
+    );
     shell.outside_change(outside.as_bytes());
+    assert!(
+        arranging(&mut shell),
+        "Arrange comes back as the file reads again"
+    );
+    assert!(
+        shell.bounds("screen-rename-name").is_some(),
+        "with the rename dialog"
+    );
+    shell.press("enter");
+    assert_eq!(
+        grid_shown(&mut shell),
+        "Dawn",
+        "and its words, not typed again, are written"
+    );
     shell.press("escape");
     assert!(!arranging(&mut shell), "Escape ends Arrange mode");
     shell.click("Arrange");
@@ -4367,6 +4422,38 @@ fn arrange_mode_grids_tiles_and_row_height() {
     );
     narrow.click("Arrange");
     assert!(arranging(&mut narrow));
+    // A drag, then Ctrl+K and the release before the next frame: Lookup opens beside the page
+    // and stacks the grid at the key, so Arrange ends there, with the drag, and the release
+    // writes nothing (the room is the panels' as they are at the event, not as last drawn).
+    {
+        use crate::gui::harness::MouseInput::{Down, Move};
+        let none = Modifiers::default();
+        let from = place_of(&mut narrow, "fight").expect("the fight");
+        let fight = narrow.bounds("move Fight").expect("the fight's cover");
+        let row = tile(&mut narrow, "Party").size.height - tile(&mut narrow, "Fight").size.height;
+        let free = gpui::point(fight.center().x, fight.center().y + row * 3.0);
+        narrow.mouse(Down, fight.center(), none);
+        narrow.mouse(Move, free, none);
+        assert!(
+            narrow.bounds("drag outline").is_some(),
+            "a drag over free cells"
+        );
+        narrow.pointer_batch(vec![keystroke("ctrl-k"), button(false, free)]);
+        assert!(
+            side_panel(&mut narrow),
+            "Ctrl+K opened Lookup beside the page"
+        );
+        assert_eq!(
+            place_of(&mut narrow, "fight"),
+            Some(from),
+            "a release after Ctrl+K stacked the grid writes nothing"
+        );
+        assert!(!arranging(&mut narrow), "the stacked grid ended Arrange");
+        narrow.press("ctrl-k");
+        assert!(!side_panel(&mut narrow), "Ctrl+K closed Lookup");
+        narrow.click("Arrange");
+        assert!(arranging(&mut narrow));
+    }
     // The band at the narrowest size, with two grids, and its `Add tile` menu.
     narrow.click("Add grid");
     narrow.capture("screen-arrange-band__03-two-grids__960x1080");
@@ -4423,24 +4510,34 @@ fn a_stamped_value_reads_only_while_its_stamp_holds() {
 /// The rule of the tile kinds' kept state, as a source check: a kind keeps only view state in
 /// its tile's state (`tiles::Kept` and each kind's `Kept`): handles that live while the tile
 /// lives, caches keyed by revisions, and `Stamped` values. An index, a reference into the
-/// tile's data, a result, an Undo, a draft or a message of its own does not pass.
+/// tile's data, a result, an Undo, a draft or a message of its own does not pass. The list names
+/// each type whole, with what its value holds, not only its wrapper: a cache or a stamp of a
+/// chosen index (`Option<Revised<usize>>`) is not on it. Each entry is in use.
 #[test]
 fn a_tile_kind_keeps_only_view_state() {
     const ALLOWED: &[&str] = &[
-        "Stamped<",
-        "Option<Stamped<",
-        "Memo<",
-        "Option<Revised<",
+        // The party's inputs of its last projection, and the projection by their revisions.
+        "Option<Revised<Inputs>>",
+        "Memo<(Revision, Revision, Revision), Arc<Projection>>",
+        // The quick actions and the Due list as they resolve, by revision.
+        "Memo<(Revision, Revision), Arc<Chosen>>",
+        "Memo<Revision, Arc<DueList>>",
+        // The encounters' rows, stamped with the plan they were laid from.
+        "Option<Stamped<Laid, RowList>>",
+        // The entry tile's tab strip scroll, the tab it brought into view at its width, the
+        // Reader's scroll place by its pin, and the `+` search by the pins.
         "ScrollHandle",
-        "UniformListScrollHandle",
-        "FocusHandle",
-        "Vec<FocusHandle>",
-        "Option<FocusHandle>",
-        "NoteHandle",
-        "EditorHandle",
-        "Option<NoteHandle>",
-        "Option<EditorHandle>",
+        "Stamped<Pins, Option<(PinRef, i32)>>",
+        "Stamped<Option<PinRef>, ScrollHandle>",
+        "Stamped<Pins, Option<Search>>",
+        // A section tile's editor by its draft and heading, what the heading finds, a read
+        // note's words by their load, and the note and heading its scroll place belongs to.
+        "Option<Stamped<(NoteDraft, String), kit::NoteHandle>>",
+        "Option<Stamped<Of, Resolved>>",
+        "Option<Stamped<(Uuid, u64), SharedString>>",
+        "Option<Stamped<(NoteId, String), ()>>",
     ];
+    let mut used = std::collections::HashSet::new();
     let folder =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/pages/screen/tiles");
     let mut faults = Vec::new();
@@ -4462,17 +4559,218 @@ fn a_tile_kind_keeps_only_view_state() {
                 continue;
             };
             let ty = ty.trim_end_matches(',');
-            let kind_kept = ty.ends_with("::Kept");
-            if !kind_kept && !ALLOWED.iter().any(|allowed| ty.starts_with(allowed)) {
-                faults.push(format!("{}: `{line}`", path.display()));
+            if ty.ends_with("::Kept") {
+                continue;
+            }
+            match ALLOWED.iter().find(|allowed| **allowed == ty) {
+                Some(allowed) => {
+                    used.insert(*allowed);
+                }
+                None => faults.push(format!("{}: `{line}`", path.display())),
             }
         }
     }
     assert!(seen >= 2, "the check reads the kinds' kept state");
+    let unused: Vec<_> = ALLOWED.iter().filter(|ty| !used.contains(*ty)).collect();
+    assert!(
+        unused.is_empty(),
+        "the list names only types a kind keeps: {unused:?}"
+    );
     assert!(
         faults.is_empty(),
         "a tile kind keeps only view state (see `tile::Stamped`):\n{}",
         faults.join("\n")
+    );
+}
+
+/// The tile contract's handlers, as a source check: a kind's control gets its handler only from
+/// the contract (`tile::on`, `tile::on_act`, a row's act, `settings::on_draft`), which acts only
+/// while the page plays the tile's grid at the event. So a kind's source makes no listener and
+/// takes no way to the root of its own: none of the ways below, and no page's helper that makes
+/// one. The one exception is listed with its reason and count.
+#[test]
+fn a_tile_kind_makes_no_handler_of_its_own() {
+    /// The ways to a handler on the root that go around the contract.
+    const BANNED: &[&str] = &[
+        ".listener(",
+        ".processor(",
+        ".entity()",
+        ".weak_entity()",
+        "on_mouse_event(",
+        "settings::act",
+        "trackers::act",
+        "world::act",
+    ];
+    /// (file, way, count, why).
+    const EXCEPTIONS: &[(&str, &str, usize, &str)] = &[(
+        "section.rs",
+        ".weak_entity()",
+        2,
+        "the editor's typed edits and its steps land in the note's draft in any mode: the \
+         editor holds them already, and a gate would part it from its draft",
+    )];
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/pages/screen/tiles");
+    let mut faults = Vec::new();
+    let mut read = 0;
+    for item in fs::read_dir(&folder).expect("the kinds' folder") {
+        let path = item.expect("a file").path();
+        let name = path
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+            .to_string();
+        let text = fs::read_to_string(&path).expect("a kind's source");
+        read += 1;
+        // The code only: a comment may name a way.
+        let code: String = text
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for way in BANNED {
+            let found = code.matches(way).count();
+            let allowed = EXCEPTIONS
+                .iter()
+                .find(|(file, allowed, ..)| *file == name && allowed == way)
+                .map_or(0, |(_, _, count, _)| *count);
+            if found != allowed {
+                faults.push(format!("{name}: `{way}` {found} times, {allowed} allowed"));
+            }
+        }
+    }
+    assert!(read >= 8, "the check reads the kinds' sources: {read}");
+    assert!(
+        faults.is_empty(),
+        "a kind's control gets its handler from the tile contract (`tile::on`):\n{}",
+        faults.join("\n")
+    );
+}
+
+/// A test lands a change of `DM screen.json` only through the harness, as a source check: a
+/// function of the GUI's code that writes a file (`fs::write`) and names the DM screen's file
+/// (`screen.path()`, `screen::FILE`) is one of the harness's two ways, `Shell::outside_change`
+/// (read at the page's own wake) and `Shell::unread_screen_change` (read by a commit, an Undo or
+/// the window's return). A third direct write fails here.
+#[test]
+fn only_the_harness_writes_the_dm_screen_file() {
+    use syn::visit::{self, Visit};
+    const WRITERS: &[&str] = &[
+        "src/gui/harness.rs: outside_change",
+        "src/gui/harness.rs: unread_screen_change",
+    ];
+    /// Each function by its name, with whether it writes a file and names the DM screen's.
+    #[derive(Default)]
+    struct Scan {
+        within: Vec<(String, bool, bool)>,
+        found: Vec<String>,
+    }
+    impl Scan {
+        fn function(&mut self, name: String, visit: impl FnOnce(&mut Self)) {
+            self.within.push((name, false, false));
+            visit(self);
+            if let Some((name, true, true)) = self.within.pop() {
+                self.found.push(name);
+            }
+        }
+        fn mark(&mut self, writes: bool) {
+            if let Some((_, write, names)) = self.within.last_mut() {
+                if writes {
+                    *write = true;
+                } else {
+                    *names = true;
+                }
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for Scan {
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            self.function(item.sig.ident.to_string(), |scan| {
+                visit::visit_item_fn(scan, item);
+            });
+        }
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            self.function(item.sig.ident.to_string(), |scan| {
+                visit::visit_impl_item_fn(scan, item);
+            });
+        }
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(called) = &*call.func {
+                let names: Vec<String> = called
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                if names.ends_with(&["fs".to_owned(), "write".to_owned()]) {
+                    self.mark(true);
+                }
+            }
+            visit::visit_expr_call(self, call);
+        }
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            // `root.app.screen.path()`, or `screen.path()` on a binding of it.
+            let screen = match &*call.receiver {
+                syn::Expr::Field(field) => {
+                    matches!(&field.member, syn::Member::Named(name) if name == "screen")
+                }
+                syn::Expr::Path(path) => path.path.is_ident("screen"),
+                _ => false,
+            };
+            if call.method == "path" && screen {
+                self.mark(false);
+            }
+            visit::visit_expr_method_call(self, call);
+        }
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            let names: Vec<String> = path
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect();
+            if names.ends_with(&["screen".to_owned(), "FILE".to_owned()]) {
+                self.mark(false);
+            }
+            visit::visit_path(self, path);
+        }
+    }
+    let gui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui");
+    let mut folders = vec![gui];
+    let mut writers = Vec::new();
+    let mut read = 0;
+    while let Some(folder) = folders.pop() {
+        for item in fs::read_dir(&folder).expect("a folder of the GUI") {
+            let path = item.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).expect("a source file");
+            let file = syn::parse_file(&text).expect("the source parses");
+            let mut scan = Scan::default();
+            scan.visit_file(&file);
+            read += 1;
+            let shown = path
+                .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                .expect("inside the crate")
+                .display()
+                .to_string();
+            writers.extend(
+                scan.found
+                    .into_iter()
+                    .map(|name| format!("{shown}: {name}")),
+            );
+        }
+    }
+    assert!(read > 50, "the check reads the GUI's sources: {read}");
+    writers.sort();
+    assert_eq!(
+        writers, WRITERS,
+        "only the harness writes DM screen.json (`Shell::outside_change`, \
+         `Shell::unread_screen_change`)"
     );
 }
 

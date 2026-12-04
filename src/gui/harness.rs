@@ -259,6 +259,17 @@ impl Shell {
         self.closed_after_a_frame();
     }
 
+    /// The other way a test lands a change of the active campaign's `DM screen.json`: `bytes` go
+    /// into the file and nothing reads them yet, as a sync that lands between the page's looks.
+    /// The page holds the bytes it read until a commit or an Undo finds the change, or the window
+    /// comes back. Call it inside one update with the act that must meet the change, so no frame
+    /// and no look reads the file first. Only this and [`Self::outside_change`] write the file
+    /// (`only_the_harness_writes_the_dm_screen_file`).
+    pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
+        let path = root.app.screen.path().expect("a campaign is open");
+        std::fs::write(&path, bytes).expect("the DM screen file");
+    }
+
     /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read
     /// the way the app reads it, with no flag set by the test: `bytes` go into the file, the
     /// window gets the focus back (`focus_window_again`), the app's check of the files finds the
