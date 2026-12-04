@@ -7,6 +7,7 @@ use splat_execution::execution;
 pub mod encounter_run;
 pub mod encounters;
 pub mod rewards;
+pub mod saved_runs;
 
 #[path = "../../difficulty.rs"]
 pub mod difficulty;

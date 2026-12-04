@@ -67,14 +67,14 @@ const NO_SESSION: &str = "No session";
 /// its own file's row, and it may have no file in the list yet.
 pub(super) fn arrange<'a>(
     templates: &'a [Template],
-    runs: &'a [SavedRunInfo],
+    runs: impl IntoIterator<Item = &'a SavedRunInfo>,
     open: Option<&'a SavedRunInfo>,
     events: &[Event],
     sessions: &'a [SessionLink],
 ) -> Arranged<'a> {
     // The open run stands over its own row: its id, or its file (`runs::covers`).
     let on_disk = runs
-        .iter()
+        .into_iter()
         .filter(|run| open.is_none_or(|open| !super::runs::covers(open, run)));
     let mut page = Arranged::default();
     page.in_progress
