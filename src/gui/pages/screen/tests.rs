@@ -4624,8 +4624,8 @@ fn a_tile_kind_keeps_only_view_state() {
         // The quick actions and the Due list as they resolve, by revision.
         "Memo<(Revision, Revision), Arc<Chosen>>",
         "Memo<Revision, Arc<DueList>>",
-        // The encounters' rows, stamped with the plan they were laid from.
-        "Option<Stamped<Laid, RowList>>",
+        // The encounters' rows, by the revision of what they were laid from.
+        "Memo<Revision, RowList>",
         // The entry tile's tab strip scroll, the tab it brought into view at its width, the
         // Reader's scroll place by its pin, and the `+` search by the pins.
         "ScrollHandle",
