@@ -1218,14 +1218,6 @@ fn data_integrity() {
     .unwrap();
     fs::write(&path, &source).unwrap();
     shell.click("id:nav-Encounters");
-    for _ in 0..100 {
-        if shell.read(|root| root.app.encounters.loaded() && !root.app.encounters.busy()) {
-            break;
-        }
-        shell.update(|root, _, _| root.app.encounters.wait_for_load());
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
     let edit = crate::gui::kit::probe::names()
         .into_iter()
         .find(|name| name.starts_with("id:edit:") && name.contains("Shrine of Cinders"))
