@@ -1834,9 +1834,15 @@ impl NoteState {
             }
             Key::Swallow => true,
             Key::Markdown(key) => {
-                let edit = self
-                    .note
-                    .dm(window, cx, |model, _, _| model.markdown_key(key));
+                // The Reader decides whether the rule's edit is what it declares
+                // (`kit::markdown::keys`).
+                let reader = crate::gui::kit::markdown::KeyReader::of(cx);
+                let (from, managed) = (self.links.from, self.managed);
+                let edit = self.note.dm(window, cx, |model, _, _| {
+                    model.markdown_key(key, |words, proposal| {
+                        reader.accepts(words, proposal, from, managed)
+                    })
+                });
                 match edit {
                     Some(edit) => {
                         self.note.edited(edit);
