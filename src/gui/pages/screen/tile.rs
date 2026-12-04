@@ -696,6 +696,12 @@ pub(super) fn render(
     }
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
     let part = |part: &str| ElementId::Name(format!("{name}-{part}").into());
+    // A wrong reference's warning mark is the title line's first status (`missing_status`).
+    let mut view = view;
+    if let Body::Missing { words, .. } = &view.body {
+        view.actions
+            .insert(0, missing_status(part("missing"), words.clone()));
+    }
     let title_line = div()
         .flex()
         .flex_row()
@@ -889,40 +895,56 @@ fn body(body: Body) -> AnyElement {
             .child(kit::text(Type::Body, c.muted, words))
             .children(action)
             .into_any_element(),
+        // The warning mark is the title line's status (`render`): the words start at the text
+        // edge, as every other state's do.
         Body::Missing { words, next } => div()
+            .min_w_0()
             .flex()
-            .flex_row()
-            .items_start()
-            .gap(XS)
-            .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(kit::text(Type::Body, c.text, words))
-                    .children(next.map(|next| kit::text(Type::Body, c.muted, next))),
-            )
+            .flex_col()
+            .child(kit::text(Type::Body, c.text, words))
+            .children(next.map(|next| kit::text(Type::Body, c.muted, next)))
             .into_any_element(),
     }
 }
 
-/// What is missing, by name, at the empty state's place: the wrong-reference look, also for a
-/// part of a tile (an entry tile's tab whose entry no package gives).
-pub(super) fn missing(words: impl Into<SharedString>) -> AnyElement {
-    let c = colors();
-    div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap(XS)
-        .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
-        .child(
+/// The wrong-reference look, also for a part of a tile (an entry tile's tab whose entry no
+/// package gives): what is missing, by name, at the empty state's place, its words at the text
+/// edge; and the warning mark, a status at the title line's end, named by those words. The
+/// caller places both parts (`Missing::parts`): the body and the title line's first action.
+pub(super) struct Missing(SharedString);
+
+/// What is missing, by name ([`Missing`]).
+pub(super) fn missing(words: impl Into<SharedString>) -> Missing {
+    Missing(words.into())
+}
+
+impl Missing {
+    /// The status for the title line's actions (first), under the element id `id`, and the
+    /// words for the body.
+    pub fn parts(self, id: ElementId) -> (AnyElement, AnyElement) {
+        let c = colors();
+        (
+            missing_status(id, self.0.clone()),
             div()
                 .min_w_0()
-                .child(kit::text(Type::Body, c.text, words.into())),
+                .child(kit::text(Type::Body, c.text, self.0))
+                .into_any_element(),
         )
-        .into_any_element()
+    }
+}
+
+/// The warning mark of a wrong reference at the title line's end: the warning icon, named by
+/// what is missing (its accessible name and its hover), so it never stands for an icon alone.
+fn missing_status(id: ElementId, words: SharedString) -> AnyElement {
+    let c = colors();
+    let status = div()
+        .id(id)
+        .flex_none()
+        .role(gpui::Role::Status)
+        .aria_label(words.clone())
+        .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
+        .with_tooltip(words.clone());
+    kit::target(status, format!("Warning: {words}")).into_any_element()
 }
 
 /// A tile's rows, made only by [`rows`].

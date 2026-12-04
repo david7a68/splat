@@ -1918,6 +1918,20 @@ fn the_lookup_tile_is_the_windows_lookup() {
         );
         let goblin = lookup_entry(&mut shell).expect("the best match opens in the tile");
         assert_eq!(lookup_place(&mut shell), Place::Tile);
+        // #1013: each creation action that starts a line stands at the text edge, also one that
+        // wrapped there (`kit::button::line`); on one line they stand `S` apart.
+        let npc = shell.bounds("New NPC “Goblin”").expect("New NPC");
+        let location = shell.bounds("New location “Goblin”").expect("New location");
+        if location.top() > npc.top() {
+            assert_eq!(
+                location.left(),
+                npc.left(),
+                "a wrapped action starts its line where the first does"
+            );
+        } else {
+            assert_eq!(location.left(), npc.right() + crate::gui::theme::S);
+            assert!(window.0 > 960.0, "at 960 × 1080 the line wraps");
+        }
         shell.capture(&format!("screen-lookup__02-entry-focused__{suffix}"));
         // A second entry: the title line holds Back, with its word, and Back goes back.
         let other = shell.read(|root| {
@@ -2370,6 +2384,13 @@ fn entry_tile_shows_its_pins_as_tabs() {
             painted(&mut shell).contains("No package gives “Lost Lantern”."),
             "a missing entry's tab says so by name"
         );
+        let entries = tile(&mut shell, "Entries");
+        wrong_reference(
+            &mut shell,
+            entries,
+            "No package gives “Lost Lantern”.",
+            &["Pin an entry"],
+        );
         shell.capture(&format!("screen-entries__02-missing__{suffix}"));
         shell.press("alt-1");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("pins"));
@@ -2440,6 +2461,15 @@ fn entry_tile_shows_its_pins_as_tabs() {
         shell.press("alt-1");
         shell.press("ctrl-tab");
         assert_eq!(tab_shown(&mut shell).as_deref(), Some("Lost Lantern"));
+        // At the least width the missing tab's mark stands beside `+`, inside the title line.
+        let narrow = tile(&mut shell, "Entries");
+        wrong_reference(
+            &mut shell,
+            narrow,
+            "No package gives “Lost Lantern”.",
+            &["Pin an entry"],
+        );
+        shell.capture(&format!("screen-entries__07-missing-narrow__{suffix}"));
         shell.click("Close tab");
         let path = shell.read(|root| root.app.screen.path().expect("a campaign"));
         assert_eq!(
@@ -2456,7 +2486,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
             entries.contains(&undo.origin) && entries.contains(&undo.bottom_right()),
             "the Undo fits the narrow tile's footer: {undo:?} in {entries:?}"
         );
-        shell.capture(&format!("screen-entries__07-closed-narrow__{suffix}"));
+        shell.capture(&format!("screen-entries__08-closed-narrow__{suffix}"));
     }
     /// The tile at its least span, at its tallest, and with no pin.
     fn spans(shell: &mut Shell, pins: &[serde_json::Value], suffix: &str) {
@@ -4036,6 +4066,8 @@ fn section_tile_states() {
         ] {
             assert!(words.contains(state), "{state}: {words}");
         }
+        let ships = tile(&mut shell, "Ships");
+        wrong_reference(&mut shell, ships, "No note at “World/Gone.md”.", &[]);
         let suffix = dims(window);
         shell.capture(&format!("screen-section-states__01-states__{suffix}"));
         shell.press("ctrl-j");
@@ -6399,6 +6431,34 @@ const FOOTER_SCREEN: &str = r#"{
 const TALL: &str = "Bell of the Long Night at the North Gate of the Old Harbour Town";
 
 /// The one target named `name` (two would make a press on the first prove nothing).
+/// #1013: a wrong reference in the tile `tile`: its words start at the tile's text edge, as
+/// every other state's do, and its warning mark is a status at the title line's end, named by
+/// the words, inside the title line, clear of the scroll lane and of the title's `actions`.
+fn wrong_reference(shell: &mut Shell, tile: Bounds<Pixels>, words: &str, actions: &[&str]) {
+    let mark = one_target(shell, &format!("Warning: {words}"));
+    let line = shell
+        .texts()
+        .into_iter()
+        .find(|(text, bounds)| text == words && tile.contains(&bounds.center()))
+        .map(|(_, bounds)| bounds)
+        .unwrap_or_else(|| panic!("the words {words} in the tile"));
+    assert_eq!(line.left(), tile.left(), "{words}: the words at the text edge");
+    assert!(
+        mark.left() >= tile.left()
+            && mark.top() >= tile.top()
+            && mark.bottom() <= tile.top() + crate::gui::theme::Density::Read.row()
+            && mark.right() <= tile.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+        "{words}: the mark {mark:?} is in the title line of {tile:?}, clear of the lane"
+    );
+    for action in actions {
+        let action = one_target(shell, action);
+        assert!(
+            mark.right() + XS <= action.left() || action.right() + XS <= mark.left(),
+            "{words}: the mark {mark:?} is clear of the action {action:?}"
+        );
+    }
+}
+
 fn one_target(shell: &mut Shell, name: &str) -> Bounds<Pixels> {
     let found = crate::gui::kit::probe::find_all(name);
     assert_eq!(

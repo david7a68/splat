@@ -242,7 +242,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Part | Call | Use |
 | --- | --- | --- |
 | Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::lines(Type, Hsla, words, n)` (at most `n` lines, the last cut with `…`), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)` | One primary in a view. `key_before` shows a key that presses it among buttons pressed by number (a quick-action tile's digit), `Small` before its words, muted while that key presses it and faint at other times, so nothing moves; `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)`; `button::line(buttons)` | One primary in a view. `button::line` for actions on one line that wraps: each action that starts a line stands at the text edge. `key_before` shows a key that presses it among buttons pressed by number (a quick-action tile's digit), `Small` before its words, muted while that key presses it and faint at other times, so nothing moves; `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).disabled(bool).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. `disabled` draws it at the disabled opacity and ignores its press |
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row) |
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor (one `Scan` control high). Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
@@ -356,6 +356,11 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
 - A button is never wider than the room it is given. A `line_start` button may also hang its padding and
   icon in the gutter. In less room it gives up its keyboard hint, then its words (its icon alone,
   centred), then its icon. Nothing it holds paints outside its rect.
+- Actions on one line that may wrap (Lookup's `New NPC “…”` and `New location “…”`, World's `Make NPC`
+  and `Make location`) are one `button::line`. Every action that starts a line, the first line or one it
+  wrapped to, stands at the text edge (a quiet one with its words there, its padding in the gutter), and
+  actions on one line stand at least `S` apart. Where a line wraps is the layout's: no caller marks an
+  action `line_start` by its place in the list.
 - An action whose words must all show (a repair that names a file, World's
   `Make <file> a separate note`) wraps its words in its room and grows taller, with its own padding,
   border and target. Words that fit stay on one line.
@@ -394,6 +399,9 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
 
 - A field has an accessible name and at least a 24 px target. Numbers are left-aligned, so the caret
   stays off digits. Placeholders use faint `Body` words.
+- A field, an editor and the note editor have one frame with and without the keyboard: the focus edge's
+  extra width is room the frame keeps at rest (`field::frame`), so a field is one control high in both
+  states and its words keep their place. Focus moves nothing on the page.
 - A field's id says whose text it edits. The kit keeps a field's caret, selection and text Undo under its
   id, so the id comes from the object the field edits: its `Uuid`, or a run's participant by the run's id
   and the participant's key (two runs never share a participant's field). Never a bare text, a path, a
@@ -3885,7 +3893,12 @@ a change it did not see.
 - **A wrong reference stops only its tile.** A note that is gone, a heading that is gone, an entry that no
   package gives, a quick action that is no longer in play: that tile says what is missing by name, at the
   empty state's place, with where the DM can mend it on a second muted line when there is such a place
-  (`Choose another note in Arrange.`), and every other tile works.
+  (`Choose another note in Arrange.`), and every other tile works. Its words start at the text edge, as
+  every other state's do; its warning icon is a status at the title line's end, before the tile's own
+  actions (where the Party tile's source status stands), named by those words (its accessible name and
+  its hover). An icon hung in the margin would lie on the rail's splitter or the next tile's scroll lane.
+  One part gives both (`tile::missing(..).parts(id)`, and `Body::Missing` through the contract). A
+  footer's `kit::Message` keeps its bar and icon before its words.
 - **Keys.** F6 and Shift+F6 move the keyboard to the next and the previous tile in reading order, and wrap.
   Alt+1 to Alt+9 go to tile N. The page's keys work wherever the keyboard is while the page is shown (a rail
   item just pressed, Lookup beside it), but a character typed while a field has the keyboard is the field's

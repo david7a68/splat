@@ -224,7 +224,9 @@ pub(super) fn view(
     };
     let index = root.app.lookup.index();
     let shown = pins.shown(place.kept(root).as_ref());
-    // `Edit in Lookup` names the entry by its id: the index can change before the press.
+    // `Edit in Lookup` names the entry by its id: the index can change before the press. It
+    // opens the entry elsewhere (the tile is read only), so it has the icon of Lookup's own
+    // title action that opens elsewhere, not a pencil.
     let shown_entry = shown.and_then(|at| pins.get(at)).and_then(|pin| {
         pin.entry
             .resolve(index.as_deref()?)
@@ -234,7 +236,7 @@ pub(super) fn view(
     let mut actions = Vec::new();
     if let Some(entry) = shown_entry {
         actions.push(
-            kit::IconButton::new(id(&room.key, "edit"), icons::EDIT, "Edit in Lookup")
+            kit::IconButton::new(id(&room.key, "edit"), icons::OPEN_OUT, "Edit in Lookup")
                 .on_click(super::super::tile::on(
                     &room.key,
                     cx,
@@ -291,15 +293,19 @@ pub(super) fn view(
         .and_then(|at| pins.get(at))
         .map(|pin| pin.entry.clone());
     let scroll = reader_scroll(root, &room.key, shown_pin, cx);
-    // A tab that shows nothing says why, with `Close tab` at the line start under it.
-    let missing = |words: String, pin: &Pin, cx: &mut Context<SplatRoot>| {
+    // A tab that shows nothing says why, with `Close tab` at the line start under it; its
+    // warning mark is the title line's first status.
+    let mut status = None;
+    let mut missing = |words: String, pin: &Pin, cx: &mut Context<SplatRoot>| {
         let (tile_id, entry) = (room.key.clone(), pin.entry.clone());
+        let (mark, words) = tile::missing(words).parts(id(&room.key, "missing"));
+        status = Some(mark);
         div()
             .flex()
             .flex_col()
             .items_start()
             .gap(S)
-            .child(tile::missing(words))
+            .child(words)
             .child(
                 kit::Button::quiet(id(&room.key, "close-missing"), "Close tab")
                     .line_start()
@@ -351,6 +357,9 @@ pub(super) fn view(
                 .children(results),
         );
     let _ = window;
+    if let Some(mark) = status {
+        actions.insert(0, mark);
+    }
     View {
         actions,
         body: Body::Fills(body.into_any_element()),
