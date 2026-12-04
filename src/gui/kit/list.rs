@@ -18,6 +18,7 @@ pub struct Row {
     height: Pixels,
     selected: bool,
     grows: bool,
+    steady: bool,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
     focus: Option<gpui::FocusHandle>,
@@ -31,6 +32,7 @@ impl Row {
             height: Density::Scan.row(),
             selected: false,
             grows: false,
+            steady: false,
             children: Vec::new(),
             on_click: None,
             focus: None,
@@ -54,6 +56,15 @@ impl Row {
     /// that must stay whole).
     pub fn grows(mut self) -> Self {
         self.grows = true;
+        self
+    }
+
+    /// Its ring takes no room from its content: the ring's width is kept clear at its edge
+    /// whether or not it shows, so the content does not move when the keyboard comes (a DM screen
+    /// tile's rows, where Up and Down move the ring from row to row). Its content then starts
+    /// [`STEADY_INSET`] in from its edge.
+    pub fn steady(mut self) -> Self {
+        self.steady = true;
         self
     }
 
@@ -92,6 +103,11 @@ impl RenderOnce for Row {
             .px(S)
             .gap(S)
             .rounded(RADIUS_CONTROL)
+            .when(self.steady, |row| {
+                row.px(S - FOCUS_WIDTH)
+                    .border(FOCUS_WIDTH)
+                    .border_color(gpui::transparent_black())
+            })
             .when(self.selected, |row| row.bg(c.selected))
             .aria_label(self.name.clone())
             .aria_selected(self.selected)
@@ -113,6 +129,10 @@ impl RenderOnce for Row {
         target(row, element_name(&self.id))
     }
 }
+
+/// How far a [`Row::steady`] row's content starts in from its edge: its padding, with its ring's
+/// room in it.
+pub const STEADY_INSET: Pixels = S;
 
 /// A row of a title (`Strong` when chosen) over a muted `Small` detail, both cut to one line.
 pub fn two_line_row(

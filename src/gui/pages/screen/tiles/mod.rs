@@ -12,6 +12,8 @@ pub(super) mod lookup;
 mod party;
 mod run;
 mod section;
+#[cfg(test)]
+pub(crate) mod test_rows;
 
 #[cfg(test)]
 pub(super) use section::editor_of;
@@ -93,6 +95,10 @@ pub(super) fn footer<'f>(
     _lines: &mut super::tile::TileMessages<'f>,
 ) {
     match &tile.kind {
+        #[cfg(test)]
+        Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
+            test_rows::footer(&_key.tile().0, _frame, _lines);
+        }
         // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
         Kind::Party
         | Kind::Run
@@ -112,6 +118,10 @@ pub(super) fn press(
     _cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
+        #[cfg(test)]
+        Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
+            test_rows::footer_press(_press);
+        }
         // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
         Kind::Party
         | Kind::Run
@@ -136,6 +146,10 @@ pub(super) fn view(
         Kind::Section(section) => section::view(root, tile, section, room, window, cx),
         Kind::Lookup => lookup::view(root, room, window, cx),
         Kind::Entries(pins) => entries::view(root, pins, room, window, cx),
+        #[cfg(test)]
+        Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
+            test_rows::view(root, room, window, cx)
+        }
         Kind::Unknown(unknown) => View::body(Body::Missing {
             words: unknown.words().into(),
             next: None,

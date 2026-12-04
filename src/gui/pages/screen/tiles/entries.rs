@@ -779,6 +779,8 @@ fn results(
                     pin_entry(root, &key, entry, window, cx);
                     cx.notify();
                 }),
+                act_words: None,
+                aside: None,
             }
         },
         cx,

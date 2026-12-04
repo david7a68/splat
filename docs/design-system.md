@@ -242,7 +242,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Part | Call | Use |
 | --- | --- | --- |
 | Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.on_click(f)` | One primary in a view. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.on_click(f)` | One primary in a view. `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).disabled(bool).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. `disabled` draws it at the disabled opacity and ignores its press |
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there |
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor (one `Scan` control high). Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
@@ -271,7 +271,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(element).destructive(element).after(element)` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one; `after` is a line under the actions at the words (a blocked Undo’s reason) |
+| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(element).destructive(element).after(element).hang(px).one_line()` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one; `after` is a line under the actions at the words (a blocked Undo’s reason). `hang`: the first action is a `line_start` Undo, so a band that wraps under the words starts its words at the text edge, and beside the words it still stands `L` after them. `one_line`: the words cut on one line with the actions after them, whole (a short DM screen tile's footer, `kit::messages::one_line`, whose Undo shows `Undo` with its whole words in its hover and name; `one_line_least` is the least width) |
 | Footer messages (`messages`) | `kit::messages::lines(id, lines, cx.listener(\|root, pressed: &kit::messages::Pressed<A>, window, cx\| { if let Some(press) = pressed.take() { … } }))`, `kit::messages::message(id, line, on_press, small)`, `kit::messages::tone(design::Tone)` | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
@@ -280,7 +280,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Page header (`title`) | `page_header(title, Option<context>, Vec<AnyElement>)`, `page_header_with(title, Option<AnyElement>, Vec<AnyElement>)`, `title::actions(items)` | A page's first line, rule and `L`. `_with` for a context that is an element (a status). See [Title lines](#title-lines) |
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, cx.processor(\|root, range, window, cx\| Vec<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (World's headings and notes; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state |
-| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().footer_room(px).scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `footer_room(px)`: the footer takes at most that room, and a taller footer is cut at its end, so the body keeps the rest (a DM screen tile). `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
 | Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the note beside the plan (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
@@ -935,7 +935,8 @@ file line below its title is not a message action and keeps its place.
 A pane that can hold such an action at its text edge keeps a gutter at least `L` wide, so the target never
 reaches a column splitter. The World page's centre has an `L` left gutter for this.
 Other message actions use a secondary border. An Undo is a quiet action with the undo icon on the message
-line, or below only when it is wider than the room after the words (the line is measured
+line, or below only when it is wider than the room after the words, where its words start at the message's
+text edge (`line_start`) (the line is measured
 as it is drawn: the inset, the words, one gap and the action). An Undo never stands alone: its result is a short message
 that it follows (`Links now say “<name>”.` with `Undo link update`, after the offer `Change links from “<old>” to
 “<new>”.` with `Update N links`, `The first heading now says <name>.` with
@@ -3814,6 +3815,19 @@ over a change it did not see.
 - **Body and footer.** A tile is a `Pane`: its body scrolls inside it beside a lane kept for its scroll bar,
   and its results, reasons and notices are in its own footer, by the rules of [Panes and
   footers](#panes-and-footers). A tile's Undo is the tile's, and no tile shows another tile's message.
+  The footer never takes the body's last row: it takes at most the room under the title line less one
+  of the body's rows (a `Read` row, or one row of the tile's list at its height, with its second act's
+  line in a narrow tile; `Pane::footer_room`), and a taller footer is cut at its end. A tile with no room
+  for one whole footer line beside that row shows no footer: its lines show in the page's footer, with
+  their Undo, which works there. One function splits a tile's lines once by its room
+  (`tile::FooterShape::split`: all its lines, its first line only, or none in the tile), and the rest go
+  to the page's footer with the same press handler, whoever owns the line (the file's Undo or a kind's),
+  so no line is in both or in neither. In a short tile (less than three `Read` rows of footer room) the
+  footer is its first line only, on one line: the words cut with `…`, whole in their hover and accessible
+  name, then its Undo with the short label `Undo` (its whole words in its hover and accessible name),
+  always whole, and its choices (`kit::messages::one_line`): the words give way first. A tile too narrow
+  for that Undo beside the words' least width (`kit::messages::one_line_least`) shows no footer, and
+  its lines go to the page's footer. Every kind gets it from the contract.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
   (a footer has its hairline always). The contract draws it for a body and for rows; a kind whose content
   scrolls inside itself (Lookup, the entry tile's Reader) draws it with the same part
@@ -3824,16 +3838,43 @@ over a change it did not see.
   (`Choose another note in Arrange.`), and every other tile works.
 - **Keys.** F6 and Shift+F6 move the keyboard to the next and the previous tile in reading order, and wrap.
   Alt+1 to Alt+9 go to tile N. The page's keys work wherever the keyboard is while the page is shown (a rail
-  item just pressed, Lookup beside it). In a tile, Tab reaches each control. The keys below act while their tile has
+  item just pressed, Lookup beside it), but a character typed while a field has the keyboard is the field's
+  (`kit::field::typing`). In a tile, Tab reaches each control. The keys below act while their tile has
   the keyboard; no key hint is drawn.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
-- **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper: a kind gives each row's
-  content, name and act, and the contract makes the row (its focus, its chosen look, its press). A row a kind
-  builds by hand is a review fault. Only the rows in view are
-  built, and the chosen row is the row with the keyboard. Up and Down move the keyboard to the next or the
-  previous row and bring it into view; Enter and a press run that row's act. No tile keeps a chosen index of
-  its own.
+- **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper. A kind declares its
+  rows before they are drawn, as one `tile::RowList` made from each item's key (a player's id, a notice's
+  reference) and the row's parts (`tile::RowParts`: its act as words, a link, a second act); it keeps the
+  list while what it shows does not change. The list makes each row's identity (`tile::RowId`): equal keys
+  get their place among their equals and their count, so no two rows share one, and when the count changes
+  all of them are new. No kind writes a count into a key. The kind gives each row's content, name and act
+  when it is drawn, and the contract makes the row (its focus, its chosen look, its press) and draws only
+  the parts the row declared. A row a kind builds by hand is a review fault. Only the rows in view are
+  built, and the chosen row is the row with the keyboard.
+  - **The keyboard goes with the item.** At a change of the list, before it is drawn
+    (`RowFocus::follow`), the keyboard stays on its part of its item wherever the item moved, and the
+    row comes into view. When the item is gone, or no longer has that part (a link that became plain
+    words), the tile takes it, and Up and Down go on in the tile; after a change that leaves an item
+    uncertain (one of two equal items went), Enter acts on nothing. When the kind gives no rows, the
+    rows' state goes once.
+  - **Controls in a row.** The contract makes the focus of every control in a row (its act's button, its
+    one link, `RowControls::link`, which takes the link's act, and its second act) and names each element
+    of the row by the row's identity, never its place, so a hover, a tooltip or a press in progress stays
+    with its item. Each control owns its press from mouse down (`own_press`): the row does not start a
+    press under it, a release over the control runs the control's act only, and a release anywhere else
+    runs no act. Every part a row declares has its focus target in the row, an empty one when the kind
+    did not draw it, so the keyboard never sits on a handle the tile does not track. A kind never makes
+    a focus handle for something in a row.
+  - **Look.** Up and Down move the keyboard to the next or the previous row and bring it into view; Enter
+    and a press run that row's act. A row may show its act as words, a quiet button inside its ring (a Due
+    notice's `Done`). A row may have one second act (`tile::Aside`): the contract draws it as a quiet
+    button outside the row's ring, so each ring holds one act, at the row's end, or under the row's words
+    at their edge in a tile narrower than 320 px; Tab reaches it, its press is its own, and it has a key
+    while the row has the keyboard. Every row of a tile has one height: in a narrow tile where any row has
+    a second act, every row keeps that act's line, so none draws over the next. A row's words start at the
+    tile's text edge: the row hangs its padding left of it. No tile keeps a chosen index of its own.
+  - **Cost.** A frame where nothing changed does no work that grows with the rows.
 - **Kept state.** A tile kind keeps no act state: a result, an Undo, a refusal or a draft belongs to its
   data's owner (the DM screen's file, a note's draft, the run, the trackers), and the tile's footer takes
   only lines that owner issued (a kept result of its store, or its typed answer; `tile::TileMessages`). The
