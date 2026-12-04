@@ -263,7 +263,7 @@ mod tests {
         // A typed roll moves with its table.
         set_typed_in(&ctx, moved, "12".to_owned());
         carry_in(&ctx, [(moved, Some(at))]);
-        assert_eq!(typed_in(&ctx, at), "12");
+        assert_eq!(typed_in(&ctx, at), "12", "the typed roll moved with its table");
         assert_eq!(typed_in(&ctx, moved), "");
         // A rewritten table: its result and its pending roll go.
         ask_in(&ctx, other, &marker, &table, Some(1)).unwrap();
