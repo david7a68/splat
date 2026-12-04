@@ -817,9 +817,9 @@ impl RenderOnce for TextEditor {
                     });
                 // gpui-component sets its own small size and line; the editor's type replaces
                 // them always.
-                area.text_size(ty.size())
+                area.font(ty.font())
+                    .text_size(ty.size())
                     .line_height(ty.line())
-                    .font_family(ty.family())
             });
         if self.fill {
             frame = frame.h_full();

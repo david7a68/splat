@@ -60,6 +60,59 @@ fn straight_apostrophe(words: &str) -> bool {
         .any(|w| w[1] == '\'' && (w[0].is_alphanumeric() || w[0] == '}') && w[2].is_alphabetic())
 }
 
+/// A font made by hand on one line of code: it has no fallbacks, so its symbols (`× ½`) and
+/// icons shape apart from the drawn text's. Every font comes from `theme::font`, through
+/// `Type::font`, `Type::icons` or `TypeExt` (docs/design-system.md, Type: Fallback); only that
+/// owner function writes a `gpui::Font`.
+fn font_by_hand(line: &str) -> bool {
+    let code = line.split("//").next().unwrap_or("");
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    // A family set on its own keeps the fallbacks of the parent, or has none at a root (a hover
+    // tip, a drag preview).
+    let family = code.contains(".font_family(");
+    // A literal of a font or a text style; a return type (`-> gpui::Font {`) makes none.
+    let literal = ["Font {", "TextStyle {"].iter().any(|pattern| {
+        code.match_indices(pattern)
+            .any(|(at, _)| !code[..at].ends_with(ident) && !code[..at].contains("->"))
+    });
+    // `gpui::font`, or a bare `font(` (a `use` of it); not a method, a definition or the
+    // theme's own function (`theme::font`, `self::font` inside the theme).
+    let call = code.match_indices("font(").any(|(at, _)| {
+        let before = &code[..at];
+        !before.ends_with(|c: char| ident(c) || c == '.')
+            && !before.ends_with("fn ")
+            && !before.ends_with("theme::")
+            && !before.ends_with("self::")
+    });
+    let empty = ["fallbacks: None", "fallbacks: Default"]
+        .iter()
+        .any(|pattern| code.contains(pattern));
+    family || literal || call || empty
+}
+
+/// The lines of the one function that writes a `gpui::Font` (`theme::font`), from its signature
+/// to its closing brace; no lines in another file.
+fn font_owner(key: &str, code: &str) -> std::ops::Range<usize> {
+    let lines: Vec<&str> = code.lines().collect();
+    let start = (key == "src/gui/theme.rs")
+        .then(|| {
+            lines
+                .iter()
+                .position(|line| line.starts_with("pub fn font(family: &'static str"))
+        })
+        .flatten();
+    match start {
+        Some(start) => {
+            let end = lines[start..]
+                .iter()
+                .position(|line| *line == "}")
+                .map_or(start, |end| start + end);
+            start..end + 1
+        }
+        None => 0..0,
+    }
+}
+
 /// Every raw visual value on one line of code, by the rule it breaks.
 fn violations(line: &str) -> Vec<&'static str> {
     let mut found = Vec::new();
@@ -84,14 +137,6 @@ fn violations(line: &str) -> Vec<&'static str> {
         if code.contains(symbol) && !code.contains(".name(") {
             found.push("raw-symbol");
         }
-    }
-    // A font made by hand has no fallbacks, so its symbols (`× ½`) and icons shape apart from
-    // the drawn text's: every font comes from `theme::font` (docs/design-system.md, Type).
-    if ["fallbacks: None", "gpui::font(", "fallbacks: Default"]
-        .iter()
-        .any(|pattern| code.contains(pattern))
-    {
-        found.push("font-without-fallbacks");
     }
     for pattern in [".size(", ".text_size(px(", ".line_height(px("] {
         if code
@@ -1060,6 +1105,18 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
                     *counts.entry(format!("{key} {rule}")).or_default() += 1;
                 }
             }
+            // Every file, the theme too, makes its fonts through the theme's one owner.
+            let owner = font_owner(key, code);
+            let by_hand = code
+                .lines()
+                .enumerate()
+                .filter(|(at, line)| !owner.contains(at) && font_by_hand(line))
+                .count();
+            if by_hand > 0 {
+                *counts
+                    .entry(format!("{key} font-without-fallbacks"))
+                    .or_default() += by_hand;
+            }
             let focus: usize = code.lines().map(|line| page_focus(key, line)).sum();
             if focus > 0 {
                 *counts.entry(format!("{key} page-focus")).or_default() += focus;
@@ -1274,15 +1331,30 @@ fn the_lint_finds_what_it_should() {
     assert_eq!(violations("div().line_height(px(22.0))"), ["raw-size"]);
     assert_eq!(violations("font.size(13.0)"), ["raw-size"]);
     assert_eq!(violations("kit::button(\"⋯\", add)"), ["raw-symbol"]);
-    assert_eq!(
-        violations("let font = gpui::font(Type::Body.family());"),
-        ["font-without-fallbacks"]
-    );
-    assert_eq!(
-        violations("        fallbacks: None,"),
-        ["font-without-fallbacks"]
-    );
-    assert!(violations("let font = Type::Body.font();").is_empty());
+    for by_hand in [
+        "let font = gpui::font(Type::Body.family());",
+        "let font = font(Type::Body.family());",
+        "        fallbacks: None,",
+        "        .font_family(theme::family::UI)",
+        "let font = gpui::Font { family, ..Type::Body.font() };",
+        "let style = TextStyle { font_family: family::UI.into(), ..Default::default() };",
+    ] {
+        assert!(font_by_hand(by_hand), "{by_hand}");
+    }
+    for owned in [
+        "let font = Type::Body.font();",
+        "div().font(theme::font(theme::family::UI, weight, style))",
+        "        self::font(self.family(), self.weight(), self.style())",
+        "    pub fn font(self) -> gpui::Font {",
+        "    pub(super) fn font(&self) -> Type {",
+        "        theme.font_family = SharedString::new_static(family::UI);",
+    ] {
+        assert!(!font_by_hand(owned), "{owned}");
+    }
+    let theme =
+        "pub fn font(family: &'static str) -> gpui::Font {\n    gpui::Font {\n    }\n}\nfn x() {}";
+    assert_eq!(font_owner("src/gui/theme.rs", theme), 0..4);
+    assert_eq!(font_owner("src/gui/kit/text.rs", theme), 0..0);
     assert!(violations("kit::row_menu(name, add)").is_empty());
     assert!(violations("Type::Body.size()").is_empty());
     assert!(violations("div().text_size(Type::Body.size())").is_empty());

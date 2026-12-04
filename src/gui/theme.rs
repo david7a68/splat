@@ -527,12 +527,12 @@ impl Type {
 
     /// This role's font (`theme::font`).
     pub fn font(self) -> gpui::Font {
-        font(self.family(), self.weight(), self.style())
+        self::font(self.family(), self.weight(), self.style())
     }
 
     /// The icon font (`family::ICONS`) at its one weight (`theme::font`).
     pub fn icons() -> gpui::Font {
-        font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
+        self::font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
     }
 
     /// Italic or upright.
@@ -553,23 +553,19 @@ impl Type {
 
 /// Text styles on any GPUI element.
 pub trait TypeExt: Styled + Sized {
-    /// Set this element's text in a role of the type ramp.
+    /// Set this element's text in a role of the type ramp: its whole font with the fallbacks
+    /// (`Type::font`), so every element that sets a role, at any root (the window, a hover tip,
+    /// a drag preview), shapes its symbols and icons alike.
     fn ty(self, ty: Type) -> Self {
-        let mut this = self
-            .font_family(SharedString::new_static(ty.family()))
-            .font_weight(ty.weight())
+        self.font(ty.font())
             .text_size(ty.size())
-            .line_height(ty.line());
-        if ty.style() == FontStyle::Italic {
-            this = this.italic();
-        }
-        this
+            .line_height(ty.line())
     }
 
-    /// Icon glyphs (`gui::icons`) at a role's size and line.
+    /// Icon glyphs (`gui::icons`) at a role's size and line, with the fallbacks
+    /// (`Type::icons`).
     fn icon_font(self, ty: Type) -> Self {
-        self.font_family(SharedString::new_static(family::ICONS))
-            .font_weight(FontWeight::NORMAL)
+        self.font(Type::icons())
             .text_size(ty.size())
             .line_height(ty.line())
     }
@@ -727,6 +723,30 @@ mod tests {
             .zip(expected)
             .all(|(a, b)| (a - b).abs() <= 1);
         assert!(close, "{name}: {channels:?} != {expected:?}");
+    }
+
+    /// Every role's font, the icon font and the style an element gets from them carry the
+    /// fallbacks in their order: Source Serif 4 for symbols, then Phosphor. The check reads the
+    /// fonts asked for, not the fonts this machine has.
+    #[test]
+    fn every_font_has_the_fallbacks_in_order() {
+        let order = Some(gpui::FontFallbacks::from_fonts(vec![
+            "Source Serif 4".to_owned(),
+            crate::gui::icons::FAMILY.to_owned(),
+        ]));
+        for ty in Type::ALL {
+            assert_eq!(ty.font().fallbacks, order, "{ty:?}");
+            let mut styled = gpui::div().ty(ty);
+            assert_eq!(styled.text_style().font_fallbacks, order, "{ty:?} by `ty`");
+            assert_eq!(
+                styled.text_style().font_family.as_deref(),
+                Some(ty.family()),
+                "{ty:?} by `ty`"
+            );
+            let mut icons = gpui::div().icon_font(ty);
+            assert_eq!(icons.text_style().font_fallbacks, order, "icons at {ty:?}");
+        }
+        assert_eq!(Type::icons().fallbacks, order, "the icon font");
     }
 
     /// The GPUI theme and the design tokens are one design: the colours arrive whole, and the

@@ -45,9 +45,13 @@ for each weight and cut. `gui::theme::install` loads them, and the test harness 
 one width. Do not paint digits in fixed cells.
 
 **Fallback.** Every UI family falls back to Source Serif 4 for symbols such as `× – — ½ ¼ ¾ ⅓ ⅔`, then
-Phosphor. One owner gives them: the window's root sets them for every element, and a font that code
-makes to measure or to draw runs comes from `theme::font` (or `Type::font`), so measured words shape as
-drawn words do. The design lint finds a font made without them (`font-without-fallbacks`).
+Phosphor. One owner gives them: `theme::font` is the only code that makes a `gpui::Font`. Every text
+style comes from it: `TypeExt::ty` and `icon_font` set a role's whole font (`Type::font`, `Type::icons`),
+so an element at any root (the window, a hover tip, a drag preview) has them, and a font that code makes
+to measure or to draw runs is `Type::font`, so measured words shape as drawn words do. A theme unit test
+checks every role's font in its order; the design lint finds a font made by hand anywhere else
+(`.font_family(`, a `Font` or `TextStyle` literal, `gpui::font`, empty fallbacks:
+`font-without-fallbacks`).
 
 **Scale.** Each role is one `design::Type` value. Do not add sizes outside it.
 

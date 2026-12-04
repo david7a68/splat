@@ -333,9 +333,9 @@ impl RenderOnce for NoteEditor {
                 .aria_label(name.clone())
                 .with_size(gpui_component::Size::XSmall)
                 .w_full()
+                .font(ty.font())
                 .text_size(ty.size())
-                .line_height(ty.line())
-                .font_family(ty.family());
+                .line_height(ty.line());
             let side = gpui_component::Size::XSmall.input_px();
             let area = div()
                 .relative()
