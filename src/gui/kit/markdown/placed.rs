@@ -65,6 +65,9 @@ thread_local! {
     /// How many rows the measure pass laid out on this thread (a test reads it: a quiet frame
     /// measures none, a typed key a few).
     pub(crate) static ROWS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many rows the tops of the rows were summed over on this thread (`tops`): a redraw
+    /// where no height changed sums none, also while an image loads.
+    pub(crate) static ROWS_SUMMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The rows that built a Tab stop, by document, since its last placement (a test reads
     /// it through `PlacedReport::silent`).
     pub(crate) static STOP_ROWS: RefCell<HashMap<String, std::collections::HashSet<usize>>> =
@@ -115,6 +118,35 @@ pub(super) struct Heights {
     /// (`Draw::figures` asks the image cache, as the image does): their height is this frame's
     /// only, and they stay in the flow until the size is known.
     loading: std::collections::HashSet<usize>,
+    /// What the last measure pass gave the rows whose figure loads: kept until a height changes
+    /// (`changed`), so a redraw while an image loads sums no rows.
+    provisional: Option<Provisional>,
+}
+
+/// The heights a measure pass gave the rows whose figure loads (in row order), and the tops of
+/// the rows with them in place of the kept ones.
+struct Provisional {
+    heights: Vec<(usize, Pixels)>,
+    sums: Rc<Vec<Pixels>>,
+}
+
+/// The tops of `rows` (a row not known counts as no height), with the `provisional` heights (in
+/// row order) in place of the kept ones: the one place that sums the rows.
+fn tops(rows: &[Option<Pixels>], provisional: &[(usize, Pixels)]) -> Rc<Vec<Pixels>> {
+    #[cfg(test)]
+    ROWS_SUMMED.with(|count| count.set(count.get() + rows.len()));
+    let mut provisional = provisional.iter().peekable();
+    let mut sums = Vec::with_capacity(rows.len() + 1);
+    let mut top = px(0.0);
+    sums.push(top);
+    for (at, height) in rows.iter().enumerate() {
+        top += match provisional.next_if(|(row, _)| *row == at) {
+            Some((_, height)) => *height,
+            None => height.unwrap_or_default(),
+        };
+        sums.push(top);
+    }
+    Rc::new(sums)
 }
 
 /// Every drawn row's height known at one measure key, as the tops of the rows: only the measure
@@ -155,21 +187,19 @@ impl Heights {
         rows[len - tail..].copy_from_slice(&old[old.len() - tail..]);
         self.unknown = (0..len).filter(|at| rows[*at].is_none()).collect();
         self.rows = rows;
+        self.changed();
+    }
+
+    /// A kept height changed: the tops made from them are old, with and without the provisional
+    /// heights.
+    fn changed(&mut self) {
         self.sums = None;
+        self.provisional = None;
     }
 
     fn sums(&mut self) -> Rc<Vec<Pixels>> {
         self.sums
-            .get_or_insert_with(|| {
-                let mut sums = Vec::with_capacity(self.rows.len() + 1);
-                let mut top = px(0.0);
-                sums.push(top);
-                for height in &self.rows {
-                    top += height.unwrap_or_default();
-                    sums.push(top);
-                }
-                Rc::new(sums)
-            })
+            .get_or_insert_with(|| tops(&self.rows, &[]))
             .clone()
     }
 
@@ -187,7 +217,7 @@ impl Heights {
             self.key = Some(key);
             self.rows.fill(None);
             self.unknown = (0..self.rows.len()).collect();
-            self.sums = None;
+            self.changed();
         }
         self.loading.clear();
         let sums = self.sums();
@@ -244,12 +274,12 @@ impl Heights {
         });
         let mut measured = 0;
         // A row whose figure is still loading keeps its height for this frame only.
-        let mut this_frame = HashMap::new();
+        let mut this_frame = Vec::new();
         for (at, height) in rows.zip(readings) {
             #[cfg(test)]
             ROWS_MEASURED.with(|count| count.set(count.get() + 1));
             if self.loading.contains(&at) {
-                this_frame.insert(at, *height);
+                this_frame.push((at, *height));
                 continue;
             }
             self.rows[at] = Some(*height);
@@ -258,26 +288,39 @@ impl Heights {
         if measured > 0 {
             let rows = &self.rows;
             self.unknown.retain(|at| rows[*at].is_none());
-            self.sums = None;
+            self.changed();
         }
         if this_frame.is_empty() {
             return Measured { sums: self.sums() };
         }
-        let mut sums = Vec::with_capacity(self.rows.len() + 1);
-        let mut top = px(0.0);
-        sums.push(top);
-        for (at, height) in self.rows.iter().enumerate() {
-            top += this_frame.get(&at).copied().or(*height).unwrap_or_default();
-            sums.push(top);
+        if let Some(kept) = &self.provisional
+            && kept.heights == this_frame
+        {
+            return Measured {
+                sums: kept.sums.clone(),
+            };
         }
-        Measured {
-            sums: Rc::new(sums),
-        }
+        let sums = tops(&self.rows, &this_frame);
+        self.provisional = Some(Provisional {
+            heights: this_frame,
+            sums: sums.clone(),
+        });
+        Measured { sums }
     }
 
     /// Row `at`, built in this frame, holds a figure whose image size is not known yet.
     pub fn loading(&mut self, at: usize) {
         self.loading.insert(at);
+    }
+
+    /// No row built in this frame above row `row` (every row, for `None`) holds a figure whose
+    /// size is not known yet: nothing there can still grow. A row whose figure loads is never
+    /// known, so it is built in each frame that draws its document (`plan`).
+    pub fn settled_above(&self, row: Option<usize>) -> bool {
+        !self
+            .loading
+            .iter()
+            .any(|at| row.is_none_or(|row| *at < row))
     }
 
     /// A placed row laid out at the key's width came out at another height than the one kept
@@ -286,7 +329,7 @@ impl Heights {
         let changed = self.rows[at].is_none_or(|kept| (kept - height).abs() > px(0.5));
         if changed {
             self.rows[at] = Some(height);
-            self.sums = None;
+            self.changed();
         }
         changed
     }
@@ -569,16 +612,15 @@ pub(super) struct HoleRow {
     pub element: AnyElement,
 }
 
-/// A heading a typed jump asks for: the column to scroll, the heading's row, how far below the
-/// row's top it lands, and the wanted words, taken only once the heights are complete.
+/// A heading the pane's typed jump asks for: the heading's row, how far below the row's top it
+/// lands, and its key, landed only from complete heights (`super::jump`).
 pub(super) struct Jump {
-    pub column: gpui::ScrollHandle,
     pub row: usize,
     pub below: Pixels,
-    pub wanted: String,
-    /// The note the document is (`Markdown::document`): a request is landed only by its note.
+    pub key: splat_content_ui::note_draft::headings::HeadingKey,
+    /// The note the document is (`Markdown::document`): a jump is landed only by its note.
     pub document: Option<uuid::Uuid>,
-    pub ctx: crate::state_context::StateContext,
+    pub landing: super::Landing,
 }
 
 /// Keeps the document's true width for the next frame (`PlacedRows::width`).
@@ -610,9 +652,9 @@ pub(super) struct PlacedRows {
     pub viewing: Option<usize>,
     /// The document's true width, kept for the next frame (it asks for one when it changed).
     pub width: OnWidth,
-    /// The state context and the note the document is: each frame it reports to a heading
-    /// request for its note whether its heights were complete (`markdown_view::painted`).
-    pub request: Option<(crate::state_context::StateContext, Option<uuid::Uuid>)>,
+    /// The pane's side of its typed jump, and the note the document is: each frame it reports
+    /// to the jump whether its heights were complete and its sizes known (`Landing::painted`).
+    pub landing: Option<(super::Landing, Option<uuid::Uuid>)>,
 }
 
 /// A space's width in a font at a size, for a selected line break's cell (`source::tint`): a
@@ -807,23 +849,25 @@ impl Element for PlacedRows {
         } else {
             px(0.0)..px(0.0)
         };
-        if complete && let Some(jump) = &self.jump {
-            // Taken only from complete heights: until then it stays wanted.
-            if crate::markdown_view::wanted_heading(&jump.ctx, jump.document, &jump.wanted) {
-                let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
-                super::scroll_to(&jump.column, top, window);
-            }
-        }
-        if let Some((ctx, document)) = &self.request {
+        // The readers drawn above this one in the pane knew every size they hold, or not.
+        let settled_above = self
+            .landing
+            .as_ref()
+            .is_none_or(|(landing, _)| landing.settled_so_far());
+        if let Some((landing, document)) = &self.landing {
             #[cfg(test)]
-            if !complete && crate::markdown_view::wanted_in(ctx, *document).is_some() {
+            if !complete && landing.wanted(*document).is_some() {
                 super::INCOMPLETE_PAINTS.with(|n| n.set(n.get() + 1));
             }
-            // The frame's end runs once, deferred until the window's draw is over: after the
-            // prepaint of every reader of this frame.
-            crate::markdown_view::painted(ctx, *document, complete, |frame_end| {
-                window.defer(cx, move |_, _| frame_end());
-            });
+            let settled = self.heights.borrow().settled_above(None);
+            landing.painted(*document, complete, settled, window, cx);
+        }
+        if complete && let Some(jump) = &self.jump {
+            // Landed only from complete heights: until then it stays asked.
+            let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
+            let settled = settled_above && self.heights.borrow().settled_above(Some(jump.row));
+            jump.landing
+                .found(jump.document, &jump.key, top, settled, window, cx);
         }
         let mut stops = self.tab_rows.reach(
             self.first..self.end,
