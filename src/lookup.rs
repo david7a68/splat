@@ -324,6 +324,9 @@ pub struct ContentIndex {
     /// The items of each section, by its label in lower case: a search for a section's name
     /// finds its items (`search`).
     sections: HashMap<String, Vec<usize>>,
+    /// The world notes' words, made from the World list itself (`world`: a document is a place
+    /// in it), so the World list's search reads only world notes (`world_groups`).
+    world_words: matching::WordIndex,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -878,6 +881,12 @@ impl ContentIndex {
                 add(&item.lower);
                 add(&item.lower_body);
             }
+        });
+        let world = &self.world;
+        self.world_words = matching::WordIndex::new(world.len(), |doc, add| {
+            let item = &items[world[doc]];
+            add(&item.lower);
+            add(&item.lower_body);
         });
         self.sections.clear();
         for (at, item) in items.iter().enumerate() {
@@ -1739,14 +1748,21 @@ impl ContentIndex {
 
     /// NPCs, locations as a tree, other types, then notes by folder: those whose name or words
     /// hold the lower-case `search`. It reads only the world notes the search's words can match
-    /// (`matching::WordIndex::holding_phrase`), not every one.
+    /// (`world_words`, the World list's own index), and no other item.
     pub fn world_groups(&self, search: &str) -> WorldGroups {
-        let world = self
-            .words
-            .holding_phrase(search)
-            .into_iter()
-            .filter(|&at| self.items[at].in_world());
-        self.world_groups_of(search, world)
+        // The notes read, counted as the index gives them, before any other test.
+        let read = |count: usize| {
+            #[cfg(any(test, feature = "test-support"))]
+            RANKED.with(|ranked| ranked.set(ranked.get() + count));
+            let _ = count;
+        };
+        if search.is_empty() {
+            read(self.world.len());
+            return self.world_groups_of(search, self.world.iter().copied());
+        }
+        let docs = self.world_words.holding_phrase(search);
+        read(docs.len());
+        self.world_groups_of(search, docs.into_iter().map(|doc| self.world[doc]))
     }
 
     /// `world_groups` as it read every world note: the oracle the indexed one is held to.
@@ -1761,8 +1777,6 @@ impl ContentIndex {
         let mut locations = Vec::new();
         for at in world {
             let item = &self.items[at];
-            #[cfg(any(test, feature = "test-support"))]
-            RANKED.with(|ranked| ranked.set(ranked.get() + 1));
             if !item.lower.contains(search) && !item.lower_body.contains(search) {
                 continue;
             }
@@ -1925,12 +1939,12 @@ impl ContentIndex {
         let mut found: Vec<(Rank, Origin, usize)> = candidates
             .into_iter()
             .filter_map(|index| {
+                #[cfg(any(test, feature = "test-support"))]
+                RANKED.with(|ranked| ranked.set(ranked.get() + 1));
                 let item = &self.items[index];
                 if !item.searched() {
                     return None;
                 }
-                #[cfg(any(test, feature = "test-support"))]
-                RANKED.with(|ranked| ranked.set(ranked.get() + 1));
                 let name = item.name_rank(typed);
                 let section = || item.section.label().to_lowercase() == query;
                 let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
@@ -3190,6 +3204,22 @@ mod tests {
             assert!(lookup.open && lookup.results_open);
             assert_eq!(lookup.query, words);
         }
+        // A missing name searches at once in a Lookup that has read no found notes yet (a
+        // World link followed before Lookup opened): the found notes' empty index is made as
+        // any other and finds nothing.
+        for (words, least) in [("Twin", 2), ("Unknown name", 0)] {
+            let mut fresh = Lookup {
+                index: Some(index.clone()),
+                ..Default::default()
+            };
+            fresh.open_words(words);
+            assert_eq!(fresh.refresh_matches(), words.to_lowercase());
+            assert!(
+                fresh.match_count() >= least,
+                "{words:?} finds its notes: {}",
+                fresh.match_count()
+            );
+        }
     }
 
     #[test]
@@ -4150,6 +4180,15 @@ mod tests {
         }
     }
 
+    /// A package's entry in memory: an item of Lookup, not of the World list.
+    fn entry_item(name: &str, body: &str) -> Item {
+        let mut item = note_item(name, body);
+        item.source = Source::Entry;
+        item.entry.kind = "creature".into();
+        item.private = false;
+        item
+    }
+
     /// An index of `items` alone, with the search's index made as a load makes it.
     fn index_of(items: Vec<Item>) -> ContentIndex {
         let mut index = ContentIndex {
@@ -4343,9 +4382,13 @@ mod tests {
                     seed.pick(&OTHER)
                 )
             };
+            // The World list stays at ten notes; only the package entries grow, and every one
+            // has a word the World search below also has (`wheel`).
             let mut items: Vec<Item> = (0..notes)
-                .map(|_| note_item(&other(&mut seed), &other(&mut seed)))
+                .map(|_| entry_item(&format!("{} wheel", other(&mut seed)), &other(&mut seed)))
                 .collect();
+            items.extend((0..6).map(|_| note_item(&other(&mut seed), &other(&mut seed))));
+            items.push(note_item("Wheelwright Yard", "Spokes."));
             items.push(note_item("Harbor of Smugglers", "Salt and rope."));
             items.push(note_item("Old Mill", "The smugglers hide here."));
             items.push(note_item("Market", "Smuglers sell here."));
@@ -4393,6 +4436,17 @@ mod tests {
                     written_results,
                     groups,
                 ));
+            }
+            // The World list reads the World notes only: an empty search reads its ten, and a
+            // word that every package entry has reads the one World note that has it.
+            for (search, most) in [("", 10), ("wheel", 1)] {
+                let (listed, _) = ranked(search, &|search| {
+                    index.world_groups(search).values().map(Vec::len).sum()
+                });
+                assert_eq!(
+                    listed, most,
+                    "{search:?}: the World list reads World notes only"
+                );
             }
             counts.push(row);
         }
