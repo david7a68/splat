@@ -6,7 +6,7 @@ use crate::gui::icons;
 use crate::gui::theme::{L, M, S, Type, XL, XS, colors};
 use crate::markdown_view::{FILE_LINK, LinkTarget};
 use gpui::{Hsla, Pixels};
-use pulldown_cmark::{CowStr, Event, HeadingLevel, Parser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, HeadingLevel, Tag, TagEnd};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -29,6 +29,11 @@ pub(crate) struct Look {
     pub slant: bool,
     /// Set in the icon font (a task's box, a missing link's warning).
     pub icon: bool,
+    /// Inside strong marks (`**`) and inside emphasis marks (`*`), as the words say: a
+    /// heading's words show no bold of their own and a quote's no slant of their own, but they
+    /// hold the marks all the same (the Markdown keys' guard reads them).
+    pub strong: bool,
+    pub emphasis: bool,
 }
 
 impl Look {
@@ -41,6 +46,8 @@ impl Look {
             fill: None,
             slant: false,
             icon: false,
+            strong: false,
+            emphasis: false,
         }
     }
 }
@@ -334,7 +341,7 @@ impl Words {
 }
 
 impl Paragraph {
-    fn drawn_eq(&self, other: &Self) -> bool {
+    pub(super) fn drawn_eq(&self, other: &Self) -> bool {
         let Self {
             words,
             links,
@@ -585,39 +592,235 @@ fn figures_block(
     }
 }
 
-/// Notes write a captioned image as `*caption* ([image](url))`. Where the image will show in
-/// place, the brackets around the link have nothing left to enclose.
-fn local_figure_links<'a>(
-    markdown: &'a str,
-    local: impl Fn(&str) -> bool,
-    mut removed: impl FnMut(usize),
-) -> Cow<'a, str> {
-    const OPEN: &str = "([image](";
-    if !markdown.contains(OPEN) {
-        return Cow::Borrowed(markdown);
+/// How the Reader draws the `[[link]]` being read (`ReaderEvents`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wiki {
+    /// As its source: `[[`, the target and `|` before its own words, `]]` after (no index, or a
+    /// link over a line break, which Obsidian does not read as one).
+    Plain,
+    /// A link whose own words are drawn.
+    Link,
+    /// A link whose words the index gave, drawn at its start: its own events are skipped.
+    Named,
+    /// Plain words the index gave, drawn at its start: its own events are skipped.
+    Words,
+}
+
+/// The Reader's events: the one parse of a note's words (`note_editor::parse`), with each
+/// `[[link]]` drawn as the index resolves it (`ContentIndex::wiki_link`), a `splat-note:`
+/// destination to nothing marked missing, and the brackets of a captioned figure
+/// (`*caption* ([image](url))`, where the image shows in place) taken away. Every event it
+/// changes, drops or adds is inline (words, a link's start and end, or one in a `[[link]]`):
+/// each block event passes as the parse gives it, so the blocks, the tables, the headings and
+/// the code are the parse's with any index and any art, and every event's range is a range of
+/// the words themselves.
+struct ReaderEvents<'a, 'i> {
+    events: std::iter::Peekable<
+        pulldown_cmark::OffsetIter<'a, pulldown_cmark::DefaultBrokenLinkCallback>,
+    >,
+    words: &'a str,
+    index: Option<&'i crate::lookup::ContentIndex>,
+    from: Option<uuid::Uuid>,
+    art: &'i dyn Fn(&str) -> Option<PathBuf>,
+    /// Events made for one of the parse's, to give before the parse's next.
+    queued: std::collections::VecDeque<(Event<'a>, Range<usize>)>,
+    /// The `[[link]]` being read: its bytes, and how it is drawn.
+    wiki: Option<(Range<usize>, Wiki)>,
+    /// Where the closing bracket of a figure's brackets is.
+    figure_close: Option<usize>,
+}
+
+impl<'a, 'i> ReaderEvents<'a, 'i> {
+    fn new(words: &'a str, inputs: &'i Inputs<'i>) -> Self {
+        Self {
+            events: splat_content_ui::note_editor::parse(words).peekable(),
+            words,
+            index: inputs.index,
+            from: inputs.from,
+            art: inputs.art,
+            queued: std::collections::VecDeque::new(),
+            wiki: None,
+            figure_close: None,
+        }
     }
-    let mut output = String::with_capacity(markdown.len());
-    let mut rest = markdown;
-    while let Some(start) = rest.find(OPEN) {
-        let after = &rest[start + OPEN.len()..];
-        match after.find("))") {
-            Some(end) if local(&after[..end]) => {
-                let offset = markdown.len() - rest.len();
-                removed(offset + start);
-                removed(offset + start + OPEN.len() + end + 1);
-                output.push_str(&rest[..start]);
-                output.push_str("[image](");
-                output.push_str(&after[..=end]);
-                rest = &after[end + 2..];
+
+    /// Whether the link that starts at `range` with `destination` is a captioned figure's:
+    /// `([image](url))` where the image shows in place.
+    fn figure_brackets(
+        words: &str,
+        art: &dyn Fn(&str) -> Option<PathBuf>,
+        range: &Range<usize>,
+        destination: &str,
+    ) -> bool {
+        let bytes = words.as_bytes();
+        range.start > 0
+            && bytes[range.start - 1] == b'('
+            && bytes.get(range.end) == Some(&b')')
+            && words[range.clone()].starts_with("[image](")
+            && art(destination).is_some()
+    }
+
+    /// The `[[link]]` that starts at `range`: the events that draw its start.
+    fn wiki_start(&mut self, range: Range<usize>, target: &str, embed: bool, pothole: bool) {
+        let resolved = self
+            .index
+            .filter(|_| !self.words[range.clone()].contains('\n'))
+            .map(|index| index.wiki_link(target, embed, self.from));
+        let text = |words: String, at: Range<usize>| (Event::Text(CowStr::from(words)), at);
+        match resolved {
+            None => {
+                let words = if pothole {
+                    self.words[range.clone()]
+                        .find('|')
+                        .map_or(range.start + 2, |at| range.start + at + 1)
+                } else {
+                    range.start + 2
+                };
+                let source = &self.words[range.start..words];
+                self.queued
+                    .push_back((Event::Text(CowStr::Borrowed(source)), range.start..words));
+                self.wiki = Some((range, Wiki::Plain));
             }
-            _ => {
-                output.push_str(&rest[..start + OPEN.len()]);
-                rest = after;
+            Some(crate::lookup::WikiLink::Words(words)) => {
+                self.queued.push_back(text(words, range.clone()));
+                self.wiki = Some((range, Wiki::Words));
+            }
+            Some(crate::lookup::WikiLink::Link { destination, words }) => {
+                self.queued.push_back((
+                    Event::Start(Tag::Link {
+                        link_type: pulldown_cmark::LinkType::Inline,
+                        dest_url: CowStr::from(destination),
+                        title: CowStr::Borrowed(""),
+                        id: CowStr::Borrowed(""),
+                    }),
+                    range.clone(),
+                ));
+                if pothole {
+                    self.wiki = Some((range, Wiki::Link));
+                } else {
+                    // The shown words map to their own bytes where the link holds them.
+                    let at = self.words[range.clone()]
+                        .rfind(words.as_str())
+                        .filter(|_| !words.is_empty())
+                        .map_or(range.clone(), |at| {
+                            range.start + at..range.start + at + words.len()
+                        });
+                    self.queued.push_back(text(words, at));
+                    self.wiki = Some((range, Wiki::Named));
+                }
             }
         }
     }
-    output.push_str(rest);
-    Cow::Owned(output)
+}
+
+impl<'a> Iterator for ReaderEvents<'a, '_> {
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(event) = self.queued.pop_front() {
+                return Some(event);
+            }
+            let (event, range) = self.events.next()?;
+            if let Some((link, how)) = self.wiki.clone() {
+                if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) && range == link {
+                    self.wiki = None;
+                    return match how {
+                        Wiki::Plain => Some((
+                            Event::Text(CowStr::Borrowed(&self.words[link.end - 2..link.end])),
+                            link.end - 2..link.end,
+                        )),
+                        Wiki::Link | Wiki::Named => Some((Event::End(TagEnd::Link), range)),
+                        Wiki::Words => continue,
+                    };
+                }
+                if matches!(how, Wiki::Named | Wiki::Words) {
+                    continue;
+                }
+            }
+            match event {
+                Event::Start(
+                    Tag::Link {
+                        link_type: pulldown_cmark::LinkType::WikiLink { has_pothole },
+                        ref dest_url,
+                        ..
+                    }
+                    | Tag::Image {
+                        link_type: pulldown_cmark::LinkType::WikiLink { has_pothole },
+                        ref dest_url,
+                        ..
+                    },
+                ) => {
+                    let embed = matches!(event, Event::Start(Tag::Image { .. }));
+                    self.wiki_start(range, dest_url, embed, has_pothole);
+                }
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    title,
+                    id,
+                }) => {
+                    let dest_url = match self.index {
+                        Some(index) => match index.reader_destination(&dest_url, self.from) {
+                            Cow::Owned(marked) => CowStr::from(marked),
+                            Cow::Borrowed(_) => dest_url,
+                        },
+                        None => dest_url,
+                    };
+                    if Self::figure_brackets(self.words, self.art, &range, &dest_url) {
+                        self.figure_close = Some(range.end);
+                    }
+                    return Some((
+                        Event::Start(Tag::Link {
+                            link_type,
+                            dest_url,
+                            title,
+                            id,
+                        }),
+                        range,
+                    ));
+                }
+                Event::Text(text) => {
+                    let mut range = range;
+                    let mut text = text;
+                    if self.figure_close == Some(range.start) && text.starts_with(')') {
+                        self.figure_close = None;
+                        range.start += 1;
+                        text = without_bracket(text, true);
+                    }
+                    // The opening bracket is the last byte before a figure's link.
+                    if text.ends_with('(')
+                        && let Some((Event::Start(Tag::Link { dest_url, .. }), link)) =
+                            self.events.peek()
+                        && link.start == range.end
+                        && Self::figure_brackets(self.words, self.art, link, dest_url)
+                    {
+                        range.end -= 1;
+                        text = without_bracket(text, false);
+                    }
+                    if !text.is_empty() {
+                        return Some((Event::Text(text), range));
+                    }
+                }
+                event => return Some((event, range)),
+            }
+        }
+    }
+}
+
+/// `text` without its first byte (`first`) or its last: an ASCII bracket.
+fn without_bracket(text: CowStr<'_>, first: bool) -> CowStr<'_> {
+    let part = |words: &str| -> Range<usize> {
+        if first {
+            1..words.len()
+        } else {
+            0..words.len() - 1
+        }
+    };
+    match text {
+        CowStr::Borrowed(words) => CowStr::Borrowed(&words[part(words)]),
+        owned => CowStr::from(owned[part(&owned)].to_owned()),
+    }
 }
 
 #[cfg(test)]
@@ -801,32 +1004,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut in_figure = false;
     // The size of the words of the paragraph being read: a heading's own, else the prose's.
     let mut size = prose.size();
-    // The rewrite of wiki links, with each replacement it made: the map from the parsed text
-    // back to the source is built from those records, never by matching the two texts.
-    let (linked, replaced): (Cow<'_, str>, Vec<(Range<usize>, usize)>) =
-        inputs
-            .index
-            .map_or((Cow::Borrowed(markdown), Vec::new()), |index| {
-                let (text, replaced) = index.reader_markdown_recorded(markdown, inputs.from);
-                (Cow::Owned(text), replaced)
-            });
-    let mut deleted = Vec::new();
-    let parsed = local_figure_links(
-        &linked,
-        |url| (inputs.art)(url).is_some(),
-        |at| deleted.push(at),
-    );
-    // Every document maps its parsed words to its source (each control's identity); one that
-    // keeps its source keeps the same map for its words. Its cost follows the rewrites, not
-    // the words.
-    let anchors = {
-        let map = source::replaced_map(markdown.len(), &replaced);
-        if deleted.is_empty() {
-            map
-        } else {
-            source::without_delimiters(&map, deleted)
-        }
-    };
+    // The words are parsed as they are (`ReaderEvents`): every event's range is a range of
+    // the source, so the map from the parsed words to the source is the same bytes.
+    let parsed: &str = markdown;
+    let anchors = source::identity(markdown.len());
     let offsets = inputs.source.tracked().then(|| anchors.clone());
     let mut blocks = Blocks {
         anchors,
@@ -838,15 +1019,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         },
         offsets,
         lines: inputs.source.tracked().then(|| Lines::new(markdown)),
-        parsed_lines: (!inputs.source.tracked()).then(|| Lines::new(&parsed)),
+        parsed_lines: (!inputs.source.tracked()).then(|| Lines::new(parsed)),
         written: inputs.source.written(),
     };
     let mark_look = Look::plain(prose, c.muted);
     // A managed block's end: the events inside it draw nothing of their own.
     let mut skip_to = 0;
-    for (event, range) in
-        Parser::new_ext(&parsed, splat_content_ui::note_editor::READER_OPTIONS).into_offset_iter()
-    {
+    for (event, range) in ReaderEvents::new(markdown, inputs) {
         if range.start < skip_to {
             continue;
         }
@@ -930,7 +1109,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     COMMENT_MARK,
                     look,
                     line,
-                    &parsed,
+                    parsed,
                     range.start..range.start,
                     blocks.offsets.as_ref(),
                 );
@@ -941,7 +1120,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         "\n",
                         look,
                         line,
-                        &parsed,
+                        parsed,
                         start..end,
                         blocks.offsets.as_ref(),
                     );
@@ -969,7 +1148,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     in_figure = true;
                     continue;
                 }
-                if dest_url.starts_with("splat-missing:") {
+                if let Some(name) = dest_url.strip_prefix(crate::lookup::MISSING_LINK) {
+                    let name = name.to_owned();
                     let icon = Look {
                         icon: true,
                         ..Look::plain(prose, c.result.warning)
@@ -978,7 +1158,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         icons::WARN,
                         icon,
                         line,
-                        &parsed,
+                        parsed,
                         range.start..range.start,
                         blocks.offsets.as_ref(),
                     );
@@ -986,7 +1166,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         " ",
                         Look::plain(prose, c.result.warning),
                         line,
-                        &parsed,
+                        parsed,
                         range.start..range.start,
                         blocks.offsets.as_ref(),
                     );
@@ -995,7 +1175,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     }
                     link = blocks
                         .control(range.clone())
-                        .map(|control| (words.text.len(), LinkTarget::Missing, control));
+                        .map(|control| (words.text.len(), LinkTarget::Missing(name), control));
                     continue;
                 }
                 if let Some(destination) = LinkTarget::from_destination(&dest_url) {
@@ -1172,7 +1352,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         "\n",
                         Look::plain(Type::Mono, text_color),
                         line,
-                        &parsed,
+                        parsed,
                         range.start..end,
                         blocks.offsets.as_ref(),
                     );
@@ -1190,7 +1370,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                                 &"\n".repeat(lines - breaks - 1),
                                 Look::plain(Type::Mono, text_color),
                                 line,
-                                &parsed,
+                                parsed,
                                 end..end,
                                 blocks.offsets.as_ref(),
                             );
@@ -1293,7 +1473,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     &format!("{indent}{marker}"),
                     mark_look,
                     line,
-                    &parsed,
+                    parsed,
                     range.start..range.start,
                     blocks.offsets.as_ref(),
                 );
@@ -1356,7 +1536,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     "\n",
                     Look::plain(prose, text_color),
                     line,
-                    &parsed,
+                    parsed,
                     range,
                     blocks.offsets.as_ref(),
                 );
@@ -1370,7 +1550,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     },
                     Look::plain(if code { Type::Mono } else { prose }, text_color),
                     if code { Type::Mono.line() } else { line },
-                    &parsed,
+                    parsed,
                     range,
                     blocks.offsets.as_ref(),
                 );
@@ -1379,11 +1559,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 &text,
                 Look {
                     fill: Some(c.hover),
+                    strong: strong > 0,
+                    emphasis: italic,
                     ..Look::plain(Type::Mono, text_color)
                 },
                 // Mono's own line puts code on the baseline of the serif beside it.
                 Type::Mono.line(),
-                &parsed,
+                parsed,
                 range,
                 blocks.offsets.as_ref(),
             ),
@@ -1405,7 +1587,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 } else {
                     prose
                 };
-                let missing = matches!(link, Some((_, LinkTarget::Missing, _)));
+                let missing = matches!(link, Some((_, LinkTarget::Missing(_), _)));
                 let color = if missing {
                     c.muted
                 } else if link.is_some() {
@@ -1418,6 +1600,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     struck,
                     // The UI face has no italic of its own: a row's emphasis slants.
                     slant: row.is_some() && italic,
+                    strong: strong > 0,
+                    emphasis: italic,
                     ..Look::plain(role, color)
                 };
                 let line = if heading.is_some() || code {
@@ -1426,9 +1610,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     line
                 };
                 if let Event::Code(text) = event {
-                    words.append_code(&text, look, line, &parsed, range, blocks.offsets.as_ref());
+                    words.append_code(&text, look, line, parsed, range, blocks.offsets.as_ref());
                 } else if let Event::Text(text) = event {
-                    words.append_event(&text, look, line, &parsed, range, blocks.offsets.as_ref());
+                    words.append_event(&text, look, line, parsed, range, blocks.offsets.as_ref());
                 }
             }
             Event::Rule => {
@@ -2085,6 +2269,74 @@ mod tests {
             links_of(&indexed("Cast [[Fireball]].")),
             [("Fireball".into(), LinkTarget::Note("Fireball".into()))]
         );
+        // Issue 994: the Reader draws the one parse of the words (`note_editor::parse`), so the
+        // index changes no block, and the note's model reads the same blocks. A link's `|` in a
+        // table row is a cell's bar, as Obsidian reads it: the lines are a paragraph. With the
+        // `|` escaped they are a table, with the link in its cell.
+        let shape = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .map(std::mem::discriminant)
+                .collect::<Vec<_>>()
+        };
+        let example = "| [[Fireball|Blast]] | Cost |\n| --- | --- |\n| Ace | two |";
+        let escaped = example.replacen("Fireball|", "Fireball\\|", 1);
+        for (source, table) in [(example, false), (escaped.as_str(), true)] {
+            let blocks = indexed(source);
+            assert_eq!(shape(&blocks), shape(&plain(source)), "{source}");
+            let model = splat_content_ui::note_editor::parse(source)
+                .any(|(event, _)| matches!(event, Event::Start(Tag::Table(_))));
+            for drawn in [
+                blocks.iter().any(|block| matches!(block, Block::Table(_))),
+                model,
+            ] {
+                assert_eq!(drawn, table, "{source}");
+            }
+            if let Some(Block::Table(table)) =
+                blocks.iter().find(|block| matches!(block, Block::Table(_)))
+            {
+                assert_eq!(table.cell(0, 0), "Blast");
+            }
+        }
+        // The read views (World, Lookup, a session's Read) draw the words with the links the
+        // index wrote (`world::with_links`): the same blocks and cells as the note editor's
+        // Reader. A row with a link's `|` unescaped has a cell more than the table's head, and
+        // that cell is not drawn; with the `|` escaped the link shows its words in its cell.
+        let cells = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Table(table) => Some(table.rows.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = "| Place | Cost |\n|---|---|\n| [[Fireball|Bridge]] | 2 gp |\n";
+        let row_escaped = row.replacen("Fireball|", "Fireball\\|", 1);
+        for source in [row, row_escaped.as_str(), example, escaped.as_str()] {
+            let written = crate::world::with_links(source, &std::collections::HashMap::new());
+            let (view, editor) = (indexed(&written), indexed(source));
+            assert_eq!(
+                shape(&view),
+                shape(&editor),
+                "the views agree on {source:?}"
+            );
+            assert_eq!(
+                cells(&view),
+                cells(&editor),
+                "the views agree on {source:?}"
+            );
+        }
+        assert_eq!(cells(&indexed(row))[0][1], ["[[Fireball", "Bridge]]"]);
+        assert_eq!(cells(&indexed(&row_escaped))[0][1], ["Bridge", "2 gp"]);
+        // A link over a line break is no link: its source shows, as with no index.
+        let split = "Cast [[Fireball|the\nblast]] now.";
+        assert_eq!(
+            links_of(&indexed(split)),
+            [],
+            "a link over a line break is no link"
+        );
+        assert_eq!(shape(&indexed(split)), shape(&plain(split)));
         // The Markdown keys keep every link's target as the Reader reads it (`markdown_keys`):
         // marks inside a link's words are fine; a key that would change a target does nothing.
         {
@@ -2092,14 +2344,23 @@ mod tests {
             use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
             let press = |source: &str, words: &str, key| {
                 let at = source.find(words).expect("the words");
-                match markdown_key(key, source, at..at + words.len(), false) {
-                    Some(Edit::Replace { range, text, .. }) => {
-                        let mut after = source.to_owned();
-                        after.replace_range(range, &text);
-                        Some(after)
-                    }
-                    _ => None,
+                let proposal = markdown_key(key, source, at..at + words.len(), false)?;
+                if !super::super::keys::accepts(
+                    source,
+                    &proposal,
+                    Some(&index),
+                    None,
+                    &|_| None,
+                    None,
+                ) {
+                    return None;
                 }
+                let Edit::Replace { range, text, .. } = proposal.edit else {
+                    return None;
+                };
+                let mut after = source.to_owned();
+                after.replace_range(range, &text);
+                Some(after)
             };
             let targets = |source: &str| {
                 links_of(&indexed(source))
@@ -2200,15 +2461,22 @@ mod tests {
     /// has a local copy; without one it stays a link in brackets.
     #[test]
     fn a_linked_image_shows_in_place_only_with_a_local_copy() {
-        let text =
-            "*A map* ([image](https://a/map.png)) and *a lost one* ([image](https://a/lost.png)).";
-        assert_eq!(
-            local_figure_links(text, |url| url.ends_with("map.png"), |_| {}),
-            "*A map* [image](https://a/map.png) and *a lost one* ([image](https://a/lost.png))."
-        );
-        assert_eq!(local_figure_links(text, |_| false, |_| {}), text);
         let art =
             |url: &str| (url == "https://a/map.png").then(|| PathBuf::from("Figures/map.png"));
+        // Only the brackets of a figure that shows in place go; a lost one keeps its brackets
+        // and stays a link.
+        let text =
+            "*A map* ([image](https://a/map.png)) and *a lost one* ([image](https://a/lost.png)).";
+        let blocks = read_in(text, Mode::Reader, None, &art);
+        assert!(
+            matches!(&blocks[0], Block::Figures(_, caption)
+                if caption == "A map  and a lost one (image)."),
+            "{blocks:?}"
+        );
+        assert!(
+            matches!(&read_in(text, Mode::Reader, None, &|_| None)[0], Block::Paragraph(words)
+                if words.words.text == "A map (image) and a lost one (image)."),
+        );
         let blocks = read_in(
             "*The keep* ([image](https://a/map.png))",
             Mode::Reader,
@@ -2284,7 +2552,7 @@ mod tests {
             targets,
             [
                 ("+6", LinkTarget::Roll(link)),
-                ("Gone", LinkTarget::Missing)
+                ("Gone", LinkTarget::Missing("Gone".into()))
             ]
         );
         assert!(

@@ -1800,18 +1800,16 @@ impl NoteSections {
     }
 }
 
-/// A note's sections as one document's words (`kit::markdown::push_section`), with its named
-/// links written in.
-fn note_words(item: &Item, index: &ContentIndex) -> SharedString {
+/// A note's sections as one document's words (`kit::markdown::push_section`). The index wrote
+/// the note's links when it loaded (`world::with_named_links`); the Reader draws any other
+/// `[[link]]` where the parse finds it.
+fn note_words(item: &Item) -> SharedString {
     #[cfg(test)]
     crate::gui::pages::reader::entry::ENTRY_TEXTS.with(|n| n.set(n.get() + 1));
-    let body = crate::world::with_named_links(
-        &item.entry.body,
-        &std::collections::HashMap::new(),
-        crate::world::model::session_names(index),
-    );
     let mut words = String::new();
-    for section in crate::library::presentation::reading_sections(&body, &item.entry.name) {
+    for section in
+        crate::library::presentation::reading_sections(&item.entry.body, &item.entry.name)
+    {
         kit::markdown::push_section(&mut words, &section.title, section.body);
     }
     words.into()
@@ -1841,8 +1839,7 @@ impl RenderOnce for NoteSections {
             |_, _| crate::design::memo::Memo::<crate::design::memo::Revision, SharedString>::new(),
         );
         let words = kept.update(cx, |kept, _| {
-            kept.get_or(item.revision(), || note_words(item, &index))
-                .clone()
+            kept.get_or(item.revision(), || note_words(item)).clone()
         });
         // A note with no sections (only its title) draws no document: no reader of it is painted.
         if words.is_empty() {

@@ -49,7 +49,7 @@ impl Stops {
                     .links
                     .iter()
                     .any(|super::parse::Link { target, .. }| {
-                        !matches!(target, crate::markdown_view::LinkTarget::Missing)
+                        !matches!(target, crate::markdown_view::LinkTarget::Missing(_))
                     }),
                 tasks: paragraph.task.is_some() && paragraph.task_source.is_some(),
                 ..Self::default()
