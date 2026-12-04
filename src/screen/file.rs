@@ -78,8 +78,8 @@ struct RawGrid {
 const BUILT_IN: &[fn() -> Kind] = &[
     || Kind::Party,
     || Kind::Encounters,
-    || Kind::Run,
     || Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED)),
+    || Kind::Lookup,
 ];
 
 /// The DM screen of a campaign that has no `DM screen.json`: one grid, `Table`, with the
@@ -105,7 +105,8 @@ pub fn built_in() -> Screen {
 /// a place outside the 12 columns is brought inside them (and up to its kind's least span); a
 /// tile that shares a cell with an earlier one moves down to the first free rows; a second tile
 /// of a grid, or a second grid, with one id gets a new one; a file with no grid has one empty
-/// grid. Two grids may each have a tile of one id (the window keeps their state apart by
+/// grid; a second Lookup tile on one grid is kept whole, as a tile this Splat cannot show, and
+/// says so in its place. Two grids may each have a tile of one id (the window keeps their state apart by
 /// `TileKey`).
 pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     let file: File = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
@@ -119,7 +120,13 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
         let mut laid = Grid::new(GridId(id), grid.name);
         laid.extra = grid.extra;
         for (number, (tile, whole)) in grid.tiles.into_iter().zip(raw.tiles).enumerate() {
-            let (kind, extra) = Kind::read(whole);
+            let (mut kind, mut extra) = Kind::read(whole.clone());
+            if kind.is_lookup() && laid.has_lookup() {
+                (kind, extra) = (
+                    Kind::kept(whole, super::CannotShow::SecondLookup),
+                    Map::new(),
+                );
+            }
             let place = Place::inside(tile.col, tile.row, tile.cols, tile.rows, kind.spec().least);
             let place = laid.free_below(place);
             let id = unique(tile.id, number, |id| {

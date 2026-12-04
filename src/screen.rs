@@ -8,6 +8,8 @@
 //!   [`Kind::spec`], its view in `gui::pages::screen::tiles`). A kind this Splat does not know,
 //!   or has not built yet, keeps its JSON as it was ([`Unknown`]).
 //! - [`file`]: the file's serde types, the lenient load and the built-in DM screen.
+//! - [`Pins`]: the entry tile's pins, which change only through [`Pins::pin`] and
+//!   [`Pins::close`]; the tab shown is a pin's reference ([`PinRef`]) in the UI state.
 //! - [`Mode`]: Play or Arrange, one enum with one function for its moves.
 //! - [`settings`]: the row height (this computer) and the grid shown (this window and campaign).
 //! - [`DmScreen`]: the campaign's DM screen as Splat read it, following its file.
@@ -23,6 +25,7 @@ mod mode;
     reason = "the tiles that resolve a saved reference read it here; the plan's lines in Sessions"
 )]
 pub use splat_sessions_ui::resolved;
+mod pins;
 mod settings;
 mod state;
 mod view;
@@ -30,12 +33,13 @@ mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, SettingsDraft};
-pub use kind::{Kind, Section, Target, Title};
+pub use kind::{CannotShow, Kind, Section, Target, Title};
 pub use mode::{Ground, Mode, Move, PageMode};
+pub use pins::{Found, Fresh, Pin, PinRef, Pins, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};
 pub use state::{DmScreen, FILE, Screen, Unreadable};
 pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
-pub use write::{Footer, FooterAct, Why};
+pub use write::{Footer, FooterAct, Shows, Undone, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;

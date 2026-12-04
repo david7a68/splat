@@ -378,7 +378,7 @@ fn row(
             name: String::new(),
             hover: None,
             content: div().into_any_element(),
-            act: Rc::new(|_, _| {}),
+            act: Rc::new(|_, _, _| {}),
             act_words: None,
             aside: None,
         };
@@ -399,13 +399,15 @@ fn row(
         let key = key.clone();
         controls.link(
             name.clone(),
-            Rc::new(move |root: &mut SplatRoot, _: &mut Context<SplatRoot>| {
-                run_act(root, &key, &target, None)
-            }),
+            Rc::new(
+                move |root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>| {
+                    run_act(root, &key, &target, None)
+                },
+            ),
             cx,
         )
     }) {
-        Some(link) => link.cut().into_any_element(),
+        Some(link) => link,
         None => kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element(),
     };
     // The act: muted; in the text colour on the row with the keyboard, which Enter presses;
@@ -472,7 +474,7 @@ fn row(
         name: accessible,
         hover,
         content,
-        act: Rc::new(move |root, cx| {
+        act: Rc::new(move |root, _, cx| {
             run_act(root, &key, &act, held.as_deref());
             cx.notify();
         }),

@@ -136,6 +136,7 @@ pub struct ScreenUndo {
     file: ScreenFile,
     footer: Footer,
     told: Told,
+    shows: Shows,
     before: Option<Vec<u8>>,
     after: Vec<u8>,
 }
@@ -255,11 +256,24 @@ pub(super) fn write_checked(
     }
 }
 
+/// What the screen shows again when an act's Undo puts its bytes back: the act names it when
+/// it is written (`Target::shows_after_undo`), so the words on screen go back with the data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shows {
+    /// Nothing more than the file's bytes.
+    Nothing,
+    /// The tab of `pin` in the entry tile `tile`: a closed tab comes back shown.
+    Tab {
+        tile: super::TileKey,
+        pin: super::PinRef,
+    },
+}
+
 /// What an Undo did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Undone {
-    /// The bytes from before its act are back.
-    PutBack,
+    /// The bytes from before its act are back, and what the screen shows with them.
+    PutBack(Shows),
     /// The file held other bytes than its act wrote: nothing went back, and the ticket is used
     /// up.
     NothingPutBack,
@@ -280,6 +294,7 @@ impl DmScreen {
         path: PathBuf,
         footer: Footer,
         told: Told,
+        shows: Shows,
         before: Option<Vec<u8>>,
         after: Vec<u8>,
     ) {
@@ -289,6 +304,7 @@ impl DmScreen {
             file,
             footer,
             told,
+            shows,
             before,
             after: after.clone(),
         });
@@ -334,7 +350,14 @@ impl DmScreen {
             write_checked(&path, read.clone(), Some(bytes.clone())),
             Checked::Written
         ));
-        self.wrote(path, footer, Told::of(Verb::Change, name), read, bytes);
+        self.wrote(
+            path,
+            footer,
+            Told::of(Verb::Change, name),
+            Shows::Nothing,
+            read,
+            bytes,
+        );
     }
 
     /// The Undo its line's press names, in this DM screen's file only (a campaign switch drops
@@ -345,7 +368,7 @@ impl DmScreen {
             return Undone::Gone;
         };
         let undo = shown.value();
-        let (path, footer) = (undo.file.0.clone(), undo.footer.clone());
+        let (path, footer, shows) = (undo.file.0.clone(), undo.footer.clone(), undo.shows.clone());
         let (before, after) = (undo.before.clone(), undo.after.clone());
         if self.path().as_deref() != Some(path.as_path()) {
             return Undone::Gone;
@@ -355,18 +378,18 @@ impl DmScreen {
         // went back or the file holds others; a refused write or a file that could not be read
         // keeps it, with its own words.
         let (undone, said) = match checked {
-            Checked::Written => (Undone::PutBack, None),
+            Checked::Written => (Undone::PutBack(shows), None),
             Checked::ChangedSince => (Undone::NothingPutBack, Some(Said::NothingPutBack)),
             Checked::Unread(cause) => (Undone::NotRead, Some(Said::NotRead(cause))),
             Checked::NotSaved(error) => (Undone::NotSaved, Some(Said::NotPutBack(error))),
         };
         let _ = self.undos.undo_by(ticket, |_| match undone {
-            Undone::PutBack | Undone::NothingPutBack => Ok(()),
+            Undone::PutBack(_) | Undone::NothingPutBack => Ok(()),
             Undone::NotSaved | Undone::NotRead | Undone::Gone => Err(()),
         });
         self.answer = said.map(|said| Answer { footer, said });
         match undone {
-            Undone::PutBack => self.take(before),
+            Undone::PutBack(_) => self.take(before),
             Undone::NothingPutBack => self.read_file(),
             Undone::NotSaved | Undone::NotRead | Undone::Gone => {}
         }

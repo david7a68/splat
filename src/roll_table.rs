@@ -10,10 +10,42 @@ struct RollState {
     value: Option<i64>,
 }
 
-/// One table's roll state in one reader. `reader` is the reader's own key, so World and
-/// Lookup showing the same table keep their own typed roll, result and field (round 26 AE1).
-fn roll_state(reader: Key, key: &str) -> Slot<RollState> {
-    Slot::new("roll_table").with((reader, key))
+/// The words a reader shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Document {
+    /// A note or an entry, by its id.
+    Note(uuid::Uuid),
+    /// The reader's own words, which are no note (a host that shows one set of words).
+    HostWords,
+}
+
+/// Whose roll tables these are: one reader (World's, Lookup's, a DM screen tile's) showing one
+/// document. Its only maker takes the document, so two notes with the same table (two notes
+/// from one template) never share a typed roll or a result, also in one reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reader(Key);
+
+impl Reader {
+    /// The roll tables of `document` in the reader `reader`.
+    pub fn new(reader: Key, document: Document) -> Self {
+        Self(reader.with(document))
+    }
+
+    /// The table at part `at` of the reader's words.
+    pub fn table(self, at: usize) -> TableKey {
+        TableKey(self.0.with(at))
+    }
+}
+
+/// One roll table in one reader's document: the one key of its result AND of its typed roll,
+/// so neither can be kept for the table alone or for the reader alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TableKey(Key);
+
+/// One table's roll state. World and Lookup showing the same table keep their own typed roll,
+/// result and field (round 26 AE1).
+fn roll_state(table: TableKey, key: &str) -> Slot<RollState> {
+    Slot::new("roll_table").with((table.0, key))
 }
 
 /// The pending roll.
@@ -44,7 +76,7 @@ pub fn settle_roll(ctx: &StateContext, result: String) {
 /// kept in `ctx` under the reader's key.
 pub fn matched_in(
     ctx: &StateContext,
-    reader: Key,
+    reader: TableKey,
     marker: &Result<Marker, String>,
     table: &[Vec<String>],
 ) -> Option<usize> {
@@ -58,7 +90,7 @@ pub fn matched_in(
 }
 
 /// The last result line of a table in one reader.
-pub fn result_in(ctx: &StateContext, reader: Key, key: &str) -> Option<String> {
+pub fn result_in(ctx: &StateContext, reader: TableKey, key: &str) -> Option<String> {
     ctx.get(roll_state(reader, key))?.result
 }
 
@@ -67,7 +99,7 @@ pub fn result_in(ctx: &StateContext, reader: Key, key: &str) -> Option<String> {
 /// error is the warning a bad table shows under itself.
 pub fn ask_in(
     ctx: &StateContext,
-    reader: Key,
+    reader: TableKey,
     marker: &Result<Marker, String>,
     table: &[Vec<String>],
     typed: Option<i64>,
@@ -87,7 +119,7 @@ pub fn ask_in(
 }
 
 /// A typed roll that is not a whole number, in one reader: its result line says so.
-pub fn typed_not_a_number_in(ctx: &StateContext, reader: Key, key: &str) {
+pub fn typed_not_a_number_in(ctx: &StateContext, reader: TableKey, key: &str) {
     let slot = roll_state(reader, key);
     let mut state = ctx.get(slot).unwrap_or_default();
     state.result = Some(TYPED_NOT_A_NUMBER.to_owned());
@@ -199,6 +231,41 @@ mod tests {
         );
         let plain = &tables_in([("World/Other.md", note)])[0];
         assert_eq!((plain.heading.as_deref(), plain.name()), (None, "Other"));
+    }
+
+    /// Two notes with one table (two notes from one template) in one reader keep their own
+    /// results: the reader's key holds the document.
+    #[test]
+    fn two_notes_with_one_table_keep_their_own_results() {
+        let ctx = crate::state_context::StateContext::new();
+        let marker = rolls_marker("<!-- splat:rolls key=gifts dice=1d2 -->\n").unwrap();
+        let table = vec![
+            vec!["d2".to_owned(), "Gift".to_owned()],
+            vec!["1".to_owned(), "A knife".to_owned()],
+            vec!["2".to_owned(), "A net".to_owned()],
+        ];
+        let reader = Key::new("reader");
+        let first = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(1))).table(0);
+        let second = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(2))).table(0);
+        ask_in(&ctx, first, &marker, &table, Some(2)).unwrap();
+        take_roll(&ctx).expect("the roll");
+        settle_roll(&ctx, "1d2 2 A net".to_owned());
+        assert_eq!(
+            (
+                matched_in(&ctx, first, &marker, &table),
+                result_in(&ctx, first, "gifts")
+            ),
+            (Some(2), Some("1d2 2 A net".to_owned())),
+            "the note that rolled has its result"
+        );
+        assert_eq!(
+            (
+                matched_in(&ctx, second, &marker, &table),
+                result_in(&ctx, second, "gifts")
+            ),
+            (None, None),
+            "the other note's table has no result"
+        );
     }
 
     #[test]

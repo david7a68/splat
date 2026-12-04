@@ -943,6 +943,11 @@ fn editing(
                 .ok()
                 .flatten()
         });
+    // This session's note: its rolls are the session's, so the next session's note starts with
+    // none (its links resolve from no note).
+    if let NoteDraft::Session(session) = draft {
+        editor = editor.rolls_of(session);
+    }
     if let (NoteDraft::World { id, .. }, Some(name)) = (draft, name) {
         editor = editor
             .document(id)

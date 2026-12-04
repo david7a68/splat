@@ -34,7 +34,7 @@ impl Lookup {
     }
 
     /// The search field asked for the keyboard (once).
-    pub fn take_focus_search(&mut self) -> bool {
+    pub fn take_focus_search(&mut self) -> super::SearchFocus {
         std::mem::take(&mut self.focus_search)
     }
 

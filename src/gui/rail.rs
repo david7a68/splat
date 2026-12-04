@@ -499,13 +499,10 @@ fn lower_group(
                 icons::SEARCH,
                 "Lookup",
                 "Ctrl+K",
-                app.lookup.open,
+                app.lookup.drawn(),
             )
             .hint("Search everything, beside this page (Ctrl+K)")
-            .on_click(cx.listener(|root, _, _, cx| {
-                root.app.toggle_lookup();
-                cx.notify();
-            })),
+            .on_click(cx.listener(|root, _, window, cx| root.lookup_key(window, cx))),
         )
         .child(
             kit::NavToggle::new(

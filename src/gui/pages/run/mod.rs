@@ -93,7 +93,8 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     }
     // When Lookup or Notes closes, the keyboard comes back to the run, so its letters work
     // again (the closed panel's field no longer holds it); a hidden editor keeps no key.
-    let side_open = root.app.lookup.open || root.app.sessions.notes_open;
+    let side_open =
+        root.app.lookup.place() == crate::lookup::Place::Panel || root.app.sessions.notes_open;
     let closed = std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open;
     if let Some(focus) = root.page_focus.of(Page::Run)
         && (closed

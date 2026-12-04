@@ -44,7 +44,12 @@ const ADDABLE: &[fn() -> Kind] = &[
             crate::sessions::WHAT_HAPPENED,
         ))
     },
+    || Kind::Lookup,
+    || Kind::Entries(crate::screen::Pins::default()),
 ];
+
+/// Why `Add tile` blocks a Lookup tile: the grid holds at most one.
+const ONE_LOOKUP: &str = "This grid has the Lookup tile.";
 
 /// Where the grid lies in the window in the last frame, and its measures: a pointer's cell is
 /// worked out from it.
@@ -168,6 +173,10 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
     if let Some(release) = released {
         let _ = root.app.screen.commit(release.held, release.act);
     }
+    // The move into Arrange ends the Play view: what lives only in it ends here.
+    if super::mode(root, window).arranging() {
+        root.pages.screen.end_play();
+    }
     cx.notify();
 }
 
@@ -274,14 +283,18 @@ pub(super) fn band(
             .density(Density::Read),
     )
     .match_width();
+    let has_lookup = shown.tiles().iter().any(|(_, tile)| tile.kind.is_lookup());
     for make in ADDABLE {
-        let title = make().spec().title;
+        let kind = make();
+        let blocked = (kind.is_lookup() && has_lookup).then_some(ONE_LOOKUP);
         let grid = grid.clone();
-        add_tile = add_tile.item(kit::MenuItem::new(title).on_click(cx.listener(
-            move |root, _, window, cx| {
-                add(root, &grid, make(), window, cx);
-            },
-        )));
+        add_tile = add_tile.item(
+            kit::MenuItem::new(kind.spec().title)
+                .blocked(blocked)
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    add(root, &grid, make(), window, cx);
+                })),
+        );
     }
     let height = screen::settings(&root.app.screen_kept).row_height;
     let row_height = kit::Stepper::new(

@@ -5,10 +5,10 @@
 //!
 //! Use `scroll_column` for a pane's body; give it a `ScrollHandle` you keep (in the page's GPUI
 //! state) with `scroll_column_with` when the page scrolls it itself (a reveal, a jump to a row).
-use crate::gui::theme::SCROLL_BAR_WIDTH;
+use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH, colors};
 use gpui::{
-    ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
-    StatefulInteractiveElement, Styled, div,
+    Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use gpui_component::scroll::ScrollableElement;
 
@@ -37,6 +37,40 @@ pub fn scroll_column_with(
         .track_scroll(handle)
         .child(lane(content))
         .vertical_scrollbar(handle)
+}
+
+/// A hairline at the foot of the scroll `handle` follows, while it can scroll further down; none
+/// once the content ends there. Its parent is `relative` and ends where the scroll ends. It reads
+/// the handle's last layout, and asks for one more frame when a layout changed the answer, so a
+/// frame where nothing changed costs nothing more.
+pub fn foot_rule(handle: &ScrollHandle) -> gpui::AnyElement {
+    let shown = more_below(handle);
+    let check = handle.clone();
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(HAIRLINE_WIDTH)
+        .when(shown, |rule| rule.bg(colors().hairline))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |_: Bounds<Pixels>, (), window: &mut Window, _: &mut gpui::App| {
+                    if more_below(&check) != shown {
+                        window.request_animation_frame();
+                    }
+                },
+            )
+            .size_0(),
+        )
+        .into_any_element()
+}
+
+/// Whether the scroll's last layout left content below its view.
+fn more_below(handle: &ScrollHandle) -> bool {
+    let most = handle.max_offset().y;
+    most > px(0.5) && -handle.offset().y < most - px(0.5)
 }
 
 /// The content, one bar's lane narrower than the column.

@@ -27,6 +27,8 @@ pub const DAY: &str = "\u{E10A}";
 pub const DOWN: &str = "\u{E136}";
 /// Phosphor `CARET_RIGHT`.
 pub const NEXT: &str = "\u{E13A}";
+/// Phosphor `CARET_LEFT`.
+pub const PREVIOUS: &str = "\u{E138}";
 /// Phosphor `CARET_UP`.
 pub const UP: &str = "\u{E13C}";
 /// Phosphor `CHECK`.
