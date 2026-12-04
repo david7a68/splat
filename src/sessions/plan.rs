@@ -6637,7 +6637,8 @@ mod tests {
             let read = crate::design::memo::Revised::new(()).revision();
             let plan = Plan {
                 fights: &fights,
-                saved_runs: &[],
+                fight_of_run: &Default::default(),
+                saved_runs: crate::saved_runs::SavedRuns::none(),
                 saved_runs_revision: read,
                 fights_revision: read,
                 groups: &groups,
