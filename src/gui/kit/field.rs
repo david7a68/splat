@@ -405,6 +405,7 @@ impl RenderOnce for TextField {
                 .child(trailing),
             None => frame.child(element),
         };
+        frame = frame.child(caret_mark(input_caret(input.clone())));
         // For tests: the words' own room, inside the frame's edge and padding, under
         // `<name> words` (a narrow field's placeholder must fit it whole).
         #[cfg(test)]
@@ -806,6 +807,7 @@ impl RenderOnce for TextEditor {
                     .text_size(ty.size())
                     .line_height(ty.line())
             });
+        frame = frame.child(caret_mark(area_caret(input.clone())));
         if self.fill {
             frame = frame.h_full();
         }
@@ -1039,6 +1041,72 @@ pub(super) fn section_rules(
                         color,
                     ));
                 }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// Where the caret of a text area that has the keyboard was laid out this frame, and the room it
+/// is drawn in. gpui-base paints its caret at this place from this same geometry, after the
+/// layout that the caller's paint follows.
+type CaretAt =
+    Rc<dyn Fn(&Window, &App) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)>>;
+
+/// The caret of a one-line field (`caret_mark`).
+fn input_caret(input: Entity<InputState>) -> CaretAt {
+    Rc::new(move |window, cx| {
+        let input = input.read(cx);
+        if !input.focus_handle(cx).is_focused(window) || input.presentation().is_disabled() {
+            return None;
+        }
+        let at = input.prepaint_caret_geometry()?;
+        Some((at.cursor_bounds(), at.input_bounds()))
+    })
+}
+
+/// The caret of a text area: an editor, a note editor (`caret_mark`).
+pub(super) fn area_caret(input: Entity<TextareaState>) -> CaretAt {
+    Rc::new(move |window, cx| {
+        let input = input.read(cx);
+        if !input.focus_handle(cx).is_focused(window) || input.presentation().is_disabled() {
+            return None;
+        }
+        let at = input.prepaint_caret_geometry()?;
+        Some((at.cursor_bounds(), at.input_bounds()))
+    })
+}
+
+/// How wide the caret is drawn: a 1 px stroke at the text edge of an empty line is hard to find
+/// from a seat at the table.
+pub const CARET_WIDTH: gpui::Pixels = gpui::px(2.0);
+
+/// The caret of every field the kit draws (a text field, an editor, the note editor):
+/// `CARET_WIDTH` in the focus colour, steady, over the text area's own 1 px caret at its place.
+/// gpui-base draws its caret 1 px wide and gives no way to change that, so the kit owns the
+/// caret's width here. It shows while the text area has the keyboard and the window is active,
+/// as gpui-base's does, and only inside the text area's room.
+pub(super) fn caret_mark(caret: CaretAt) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            if !window.is_window_active() {
+                return;
+            }
+            let Some((at, room)) = caret(window, cx) else {
+                return;
+            };
+            let scale = window.scale_factor();
+            let snap = |value: gpui::Pixels| gpui::px((f32::from(value) * scale).round() / scale);
+            let mark = gpui::Bounds::new(
+                gpui::point(snap(at.left()), at.top()),
+                gpui::size(CARET_WIDTH, at.size.height),
+            );
+            window.with_content_mask(Some(gpui::ContentMask { bounds: room }), |window| {
+                window.paint_quad(gpui::fill(mark, colors().focus));
             });
         },
     )

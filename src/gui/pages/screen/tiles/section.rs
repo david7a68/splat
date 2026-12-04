@@ -984,7 +984,11 @@ pub(super) fn view(
             range,
         } => {
             let scroll = scroll_for(root, &room.key, NoteId::Read(id), &section.heading, cx);
+            // In a tile the tile's title rule is the only rule across it, and a table runs to the
+            // text width (docs/design-system.md, The tile).
             let text = kit::markdown::Markdown::new(element(&room.key, "text"), text)
+                .wide_tables()
+                .unruled_headings()
                 .document(id)
                 .start(range.start)
                 .end(range.end)
@@ -1052,6 +1056,7 @@ fn editing(
         .name(tile.kind.title().to_string())
         .scroll_in(&scroll)
         .marked_by_caller()
+        .unruled_headings()
         .on_note_link(super::super::tile::on(
             &room.key,
             cx,

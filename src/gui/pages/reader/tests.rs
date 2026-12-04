@@ -1806,8 +1806,8 @@ fn control_state_follows_its_control_through_a_change() {
     );
     // New art above a roll table with a typed roll: the figure takes the link's place, every
     // block after it moves, and the typed roll keeps its words and the keyboard.
-    shell.scroll_into_view("Typed roll for Ferry toll");
-    shell.click("Typed roll for Ferry toll");
+    shell.scroll_into_view("Your roll for Ferry toll");
+    shell.click("Your roll for Ferry toll");
     shell.type_text("7");
     shell.update(|root, _, cx| {
         crate::art::use_index(&root.ctx, art);
@@ -1942,7 +1942,7 @@ fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
     let near = |shell: &mut Shell| {
         scroll.set_offset(gpui::point(px(0.0), -scroll.max_offset().y / 2.0));
         shell.settle();
-        shell.scroll_into_view("Typed roll for Far ford");
+        shell.scroll_into_view("Your roll for Far ford");
     };
     let result = || {
         crate::gui::kit::probe::names()
@@ -1958,7 +1958,7 @@ fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
     assert!(result().is_some(), "Enter rolled the table from far away");
     // The typed roll keeps the keyboard and its words.
     near(&mut shell);
-    shell.click("Typed roll for Far ford");
+    shell.click("Your roll for Far ford");
     shell.type_text("7");
     far(&mut shell);
     shell.type_text("3");
@@ -1966,7 +1966,7 @@ fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
     shell.click("Before");
     far(&mut shell);
     near(&mut shell);
-    shell.click("Typed roll for Far ford");
+    shell.click("Your roll for Far ford");
     shell.press("end");
     shell.press("enter");
     let rolled = result().expect("Enter rolled the typed number");

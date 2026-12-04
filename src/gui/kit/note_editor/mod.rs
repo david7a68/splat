@@ -157,6 +157,8 @@ pub struct NoteEditor {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The caller marks the keyboard, not the editor's ring (`marked_by_caller`).
     marked_by_caller: bool,
+    /// A heading draws its rule (`unruled_headings` leaves it out).
+    heading_rules: bool,
     /// The pane's side of its typed jump to a heading (`lands`).
     landing: Option<super::markdown::Landing>,
 }
@@ -189,6 +191,7 @@ impl NoteEditor {
             entry: None,
             managed: None,
             marked_by_caller: false,
+            heading_rules: true,
             landing: None,
         }
     }
@@ -285,6 +288,13 @@ impl NoteEditor {
         self
     }
 
+    /// No rule under a heading, drawn or open, in a host whose own title rule is the only rule
+    /// across it (a DM screen tile: `Markdown::unruled_headings`).
+    pub fn unruled_headings(mut self) -> Self {
+        self.heading_rules = false;
+        self
+    }
+
     /// The entry the note is: a pressed dice number's roll names it.
     pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
         self.entry = Some(name.into());
@@ -354,11 +364,14 @@ impl RenderOnce for NoteEditor {
                 .ty(ty)
                 .text_color(colors().text)
                 .child(textarea)
-                .child(field::section_rules(
-                    input.clone(),
-                    rules,
-                    super::markdown::SECTION_RULE_GAP + crate::gui::theme::HAIRLINE_WIDTH,
-                ));
+                .when(self.heading_rules, |area| {
+                    area.child(field::section_rules(
+                        input.clone(),
+                        rules,
+                        super::markdown::SECTION_RULE_GAP + crate::gui::theme::HAIRLINE_WIDTH,
+                    ))
+                })
+                .child(field::caret_mark(field::area_caret(input.clone())));
             // Every left press here is the note's, before the text area acts on it: the editor owns
             // every drag (the text area's own drag starts only from its own press). A press with
             // the key that adds a caret or starts a column selection: one caret. A second or
@@ -414,6 +427,7 @@ impl RenderOnce for NoteEditor {
                     (self.document, self.rolls),
                     self.entry.clone(),
                     self.managed,
+                    self.heading_rules,
                 ),
                 (&state, &probe, &scroll, self.landing.as_ref()),
             )
@@ -606,10 +620,11 @@ fn document(
     (seat, selection): (Option<Range<usize>>, Vec<Range<usize>>),
     area: Option<AnyElement>,
     links: &Links,
-    ((from, rolls), entry, managed): (
+    ((from, rolls), entry, managed, heading_rules): (
         Documents,
         Option<SharedString>,
         Option<splat_content_ui::note_editor::Managed>,
+        bool,
     ),
     (state, probe, scroll, landing): (
         &Entity<NoteState>,
@@ -652,6 +667,9 @@ fn document(
     }
     if let Some(managed) = managed {
         reader = reader.managed(managed);
+    }
+    if !heading_rules {
+        reader = reader.unruled_headings();
     }
     // A note link goes to the caller by the note it names (the Reader's typed routing); every
     // other link keeps the Reader's own.

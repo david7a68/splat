@@ -248,7 +248,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Part | Call | Use |
 | --- | --- | --- |
 | Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::lines(Type, Hsla, words, n)` (at most `n` lines, the last cut with `…`), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)`; `button::line(buttons)` | One primary in a view. `button::line` for actions on one line that wraps: each action that starts a line stands at the text edge. `key_before` shows a key that presses it among buttons pressed by number (a quick-action tile's digit), `Small` before its words, muted while that key presses it and faint at other times, so nothing moves; `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.fit()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)`; `button::line(buttons)` | One primary in a view. `button::line` for actions on one line that wraps: each action that starts a line stands at the text edge, and words wider than a line are cut with `…` (`fit`: the whole words are its name and, once cut, its hover). `key_before` shows a key that presses it among buttons pressed by number (a quick-action tile's digit), `Small` before its words, muted while that key presses it and faint at other times, so nothing moves; `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).disabled(bool).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. `disabled` draws it at the disabled opacity and ignores its press |
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row) |
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
@@ -368,7 +368,9 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   choices) are one `button::line`. Every action that starts a line, the first line or one it
   wrapped to, stands at the text edge (a quiet one with its words there, its padding in the gutter), and
   actions on one line stand at least `S` apart. Where a line wraps is the layout's: no caller marks an
-  action `line_start` by its place in the list.
+  action `line_start` by its place in the list. An action wider than a whole line (a long typed name)
+  ends at the line's end with its words cut by `…` (`Button::fit`, which the line gives every action); its
+  accessible name keeps the whole words, and once a frame has cut them, so does its hover.
 - An action whose words must all show (a repair that names a file, World's
   `Make <file> a separate note`) wraps its words in its room and grows taller, with its own padding,
   border and target. Words that fit stay on one line.
@@ -409,6 +411,9 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   stays off digits. Placeholders use faint `Body` words.
 - A field, an editor and the note editor have one frame with and without the keyboard (`field::frame`):
   a hairline edge, and the 2 px focus edge drawn over it, taking no room. Focus moves nothing on the page.
+- The caret is 2 px wide (`field::CARET_WIDTH`) in the focus colour, in every field the kit draws, so the
+  DM finds it on an empty line from a seat. gpui-base draws a 1 px caret that cannot be changed, so the
+  kit draws its own over it (`field::caret_mark`); a part that shows a text area adds the mark.
 - A one-line field is `CONTROL_HEIGHT` (30 px) high, a button's default height, so a field and the button
   beside it share a top and a bottom. Its words start `S` inside the edge, where a drop-down's do
   (`XS` in a `tight` field: an amount, dice).
@@ -1284,7 +1289,10 @@ after the kind line, also before a warning or error that follows it, and one `M`
 plain text.
 
 A stat block has a heavy rule, identity, labelled AC, HP and initiative, then a tight attribute table with
-physical and mental abilities side by side and right-aligned numbers. Detail rows follow. Each detail row's
+physical and mental abilities side by side and right-aligned numbers. Detail rows follow. A detail row's value
+keeps at least `VALUE_LEAST` (160 px) beside its label; in a narrower column (an entry in a narrow DM screen
+tile) the value goes under its label, as AC, HP and initiative stand (the row wraps: the layout decides, and
+no caller passes a width). Each detail row's
 label sits on the baseline of its value's first line, also when the value has dice links and a taller line
 (`Skills`): the label reads where the value's words are painted. Every line of every detail row has the link
 pitch (24 px), whether or not the row holds a link, so no row looks grouped with another; the extra height
@@ -2146,9 +2154,10 @@ typed choices' shared gap after it (a `PagePlaceholder`; ruling M23: round 18's 
 still broken opens its repair, and a file moved or deleted outside Splat ends the pane. Splat never writes that file.
 Every other World message about a file that the system will not read or write, away from that file's pane, names the
 file and the recovery, never the system's words. A rolled table selects the matching row, marks it with dice and
-states the result below in UI sans, on one line reserved under the Roll row from the start, so a roll moves nothing
-below the table. A longer result ends in `…`; its hover keeps it whole. Typed rolls use well fill, a centred placeholder and dice as the column
-heading. A marker's optional `per` word (`day`, `watch`, or hours such as `4h`) says how often a journey's
+states the result below in UI sans, on one line reserved under the Roll row from the start, the paragraph gap `S`
+under the row, so a roll moves nothing below the table. A longer result ends in `…`; its hover keeps it whole.
+**Roll** and the field for the DM's own dice (`Your roll`, named `Your roll for <table>`) are one control high,
+side by side. Typed rolls use well fill, a centred placeholder and dice as the column heading. A marker's optional `per` word (`day`, `watch`, or hours such as `4h`) says how often a journey's
 encounter checks roll the table; a word that Splat cannot read adds the warning `Splat cannot read how often to
 check (“per fortnight”). It rolls one check each day. Use day, watch or hours such as 4h.` under that table, which
 still rolls. Every warning under a table is a `Body` message, the interval warning and a fault in the rows alike.
@@ -3940,6 +3949,11 @@ a change it did not see.
   hover and its accessible name.
 - **Focus.** The tile that holds the keyboard has its title in the text colour and a 2 px accent rule under the
   title line in place of the hairline; the others have a muted title. Nothing changes size.
+- **A note in a tile.** Its tables run to the text width, the tile less its scroll lane
+  (`Markdown::wide_tables`), so a table makes no second right edge. Its headings draw no rule, open or drawn
+  (`Markdown::unruled_headings`, `NoteEditor::unruled_headings`; the heading keeps its room): the title rule is
+  the only rule across a tile, and a heading's own would read as the head of a second tile. A thematic break
+  keeps its rule. The section tile and a note in the entries tile do this.
 - **Body and footer.** A tile is a `Pane`: its body scrolls inside it beside a lane kept for its scroll bar,
   and its results, reasons and notices are in its own footer, by the rules of [Panes and
   footers](#panes-and-footers). A tile's Undo is the tile's, and no tile shows another tile's message.

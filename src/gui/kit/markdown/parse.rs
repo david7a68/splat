@@ -312,7 +312,11 @@ pub(crate) enum Block {
     },
     /// A block the caller manages (`Markdown::managed`), drawn as one muted line with its name.
     Managed(String),
-    Rule,
+    /// A hairline: a thematic break, or the rule under a heading in the Reader's spacing
+    /// (`heading`), which a host may leave out (`Markdown::unruled_headings`).
+    Rule {
+        heading: bool,
+    },
     /// A heading's words: a typed jump to it lands at the next block.
     Heading(String),
     /// A section's heading in a document that holds a note's or an entry's sections
@@ -376,8 +380,8 @@ impl Block {
     pub(super) fn drawn_eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Block::Gap(a), Block::Gap(b)) => a == b,
+            (Block::Rule { heading: a }, Block::Rule { heading: b }) => a == b,
             (Block::Blank, Block::Blank)
-            | (Block::Rule, Block::Rule)
             | (Block::QuoteStart, Block::QuoteStart)
             | (Block::QuoteEnd, Block::QuoteEnd) => true,
             (Block::Hidden { comment: a }, Block::Hidden { comment: b }) => a == b,
@@ -417,7 +421,7 @@ impl Block {
                 | Block::Blank
                 | Block::Hidden { .. }
                 | Block::Managed(_)
-                | Block::Rule
+                | Block::Rule { .. }
                 | Block::Heading(_)
                 | Block::Section { .. }
                 | Block::Figures(..)
@@ -1334,7 +1338,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
                 paragraph(&mut blocks, &mut words, &mut target, size);
                 if !inputs.source.written() && section_rule(level, dense) {
-                    blocks.push_at(Block::Rule, Some(range.clone()));
+                    blocks.push_at(Block::Rule { heading: true }, Some(range.clone()));
                     blocks.push_at(Block::Gap(XS), Some(range));
                 }
                 heading = None;
@@ -1617,7 +1621,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::Rule => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                blocks.push_at(Block::Rule, Some(range));
+                blocks.push_at(Block::Rule { heading: false }, Some(range));
             }
             _ => {}
         }
@@ -1852,7 +1856,7 @@ mod tests {
                 Block::Blank => "blank".to_owned(),
                 Block::Hidden { .. } => "hidden".to_owned(),
                 Block::Managed(name) => format!("managed {name}"),
-                Block::Rule => "rule".to_owned(),
+                Block::Rule { .. } => "rule".to_owned(),
                 Block::Heading(words) => format!("heading {words}"),
                 Block::Section { title, .. } => format!("section {title}"),
                 Block::Figures(..) => "figures".to_owned(),

@@ -1783,6 +1783,8 @@ pub(crate) struct NoteSections {
     at: usize,
     scroll: gpui::ScrollHandle,
     links: Links,
+    /// Drawn in a DM screen tile (`in_tile`).
+    tile: bool,
 }
 
 impl NoteSections {
@@ -1800,7 +1802,15 @@ impl NoteSections {
             at,
             scroll: scroll.clone(),
             links,
+            tile: false,
         }
+    }
+
+    /// In a DM screen tile: its tables run to the text width, and its headings draw no rule, as
+    /// the tile's title rule is the only rule across it (`Markdown::unruled_headings`).
+    pub(crate) fn in_tile(mut self) -> Self {
+        self.tile = true;
+        self
     }
 }
 
@@ -1833,6 +1843,7 @@ impl RenderOnce for NoteSections {
                     landing,
                     at_top,
                 },
+            tile,
         } = self;
         let Some(item) = index.items.get(at) else {
             return div().into_any_element();
@@ -1857,6 +1868,9 @@ impl RenderOnce for NoteSections {
                 markdown.lands(landing)
             })
             .on_note(move |note, window, cx| on_note(note, window, cx));
+        if tile {
+            markdown = markdown.wide_tables().unruled_headings();
+        }
         if let Some(on_named) = on_named {
             markdown = markdown.on_named(move |words, window, cx| on_named(words, window, cx));
         }
