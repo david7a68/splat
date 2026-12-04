@@ -6327,6 +6327,13 @@ mod tests {
         fs::write(&path, &unfinished).unwrap();
         let mut held = Page::on(&active);
         held.page.restore_run(&path, &active, &[]);
+        // The open run's own save is no news to a read: the read lands while the fight goes on.
+        held.hold_a_read();
+        let run = held.page.run.as_mut().unwrap();
+        run.apply(Command::Damage(0, 1)).unwrap();
+        run.autosave();
+        held.release();
+        assert!(!held.page.busy(), "the open run's own save holds no read back");
         held.hold_a_read();
         fs::write(&path, &ended).unwrap();
         let run = held.page.run.as_mut().unwrap();
