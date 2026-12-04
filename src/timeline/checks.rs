@@ -350,7 +350,7 @@ pub fn apply(
     act: &Act,
     tables: &[Table],
 ) -> Result<Option<Done>, String> {
-    let first = first_table(&book.events(), id, tables);
+    let first = first_table(book.events(), id, tables);
     let event = book
         .events
         .iter_mut()

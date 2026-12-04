@@ -963,8 +963,8 @@ impl PlanProjection {
         plan: &Plan<'_>,
     ) -> Self {
         let lines = Lines::new(plan);
-        let mut played = played_in(&book.events(), session);
-        let starts = timeline::clock(&book.events());
+        let mut played = played_in(book.events(), session);
+        let starts = timeline::clock(book.events());
         let mut planned = Vec::new();
         let mut scenes: Vec<Vec<usize>> = vec![Vec::new()];
         for (at, line) in model.lines.iter().enumerate() {
@@ -983,7 +983,7 @@ impl PlanProjection {
                             planned.push(Planned {
                                 name: link.name.clone(),
                                 found,
-                                day: road_day(link, &book.events(), &starts, session),
+                                day: road_day(link, book.events(), &starts, session),
                                 link: Some(link.clone()),
                             });
                             scenes.push(Vec::new());
@@ -1026,7 +1026,7 @@ impl PlanProjection {
         let last = book
             .unreadable
             .is_none()
-            .then(|| timeline::last_play(&book.events()))
+            .then(|| timeline::last_play(book.events()))
             .flatten();
         let continues = last.and_then(|last| {
             book.events()
@@ -1047,7 +1047,7 @@ impl PlanProjection {
                 .filter(|event| body.contains(&format!("^{}", event.id)))
                 .map(|event| event.id.clone())
                 .collect(),
-            days: timeline::day_numbers(&book.events()),
+            days: timeline::day_numbers(book.events()),
             model,
             planned,
             scenes,
@@ -1666,12 +1666,12 @@ fn write_plan_line(
     let mut already = false;
     let mut not_shown = None;
     let written = draft.apply(note, Apply::Now, |words| {
-        let plan = JourneyPlan::read(words, &book.events(), Some(note), &names, groups);
+        let plan = JourneyPlan::read(words, book.events(), Some(note), &names, groups);
         if plan.get(&chosen.name) == Some(true) {
             already = true;
             return None;
         }
-        plan_first(words, &line, &book.events(), Some(note), fights)
+        plan_first(words, &line, book.events(), Some(note), fights)
             .map_err(|why| not_shown = Some(why))
             .ok()
     });
@@ -1726,7 +1726,7 @@ impl Travel {
 
 /// The label of the journey `id` (`Ford crossing`), for its plan line's told-apart words.
 fn journey_label(book: &Book, id: &str) -> String {
-    let days = timeline::day_numbers(&book.events());
+    let days = timeline::day_numbers(book.events());
     book.events()
         .iter()
         .position(|event| event.id == id)
@@ -2102,7 +2102,7 @@ impl Sessions {
                 };
                 let reference = timeline::reference(
                     &book.events()[at],
-                    timeline::day_numbers(&book.events())[at],
+                    timeline::day_numbers(book.events())[at],
                 );
                 // R41 (round 30): a run folder's cause says itself (missing, unreadable);
                 // `REWARDS_BLOCKED` is for the run's own file.
@@ -2236,7 +2236,7 @@ impl Sessions {
         let at = book.events().iter().position(|event| event.id == open);
         let start = at
             .filter(|at| checks::shown(&book.events()[*at]))
-            .and_then(|at| timeline::clock(&book.events())[at]);
+            .and_then(|at| timeline::clock(book.events())[at]);
         self.travel.start = Some((book.changes(), open.to_owned(), at, start));
         (at, start)
     }
@@ -2272,10 +2272,10 @@ impl Sessions {
     ) -> Option<Result<(checks::RoadMark, timeline::Within), checks::OffRoad>> {
         let disk = book.on_disk();
         // With `Timeline.md` not read, the plan line is the one the Timeline in memory gives.
-        let mark = self.road_mark(session, name, disk.as_deref().unwrap_or(&book.events()))?;
+        let mark = self.road_mark(session, name, disk.as_deref().unwrap_or(book.events()))?;
         let placed = disk.ok_or(checks::OffRoad::NotRead).and_then(|disk| {
             mark.place(&disk, session)?;
-            mark.place(&book.events(), session)
+            mark.place(book.events(), session)
         });
         Some(placed.map(|within| (mark, within)))
     }
@@ -2299,7 +2299,7 @@ impl Sessions {
             .cloned()
             .collect();
         let why = match self.road_mark(session, name, &others) {
-            Some(read) if read == *mark => mark.place(&book.events(), session).err(),
+            Some(read) if read == *mark => mark.place(book.events(), session).err(),
             _ => Some(checks::OffRoad::Changed),
         };
         if why.is_some() {
@@ -2772,7 +2772,7 @@ impl Sessions {
         let plan = Arc::new(body.map_or_else(JourneyPlan::default, |body| {
             JourneyPlan::read(
                 body,
-                &book.events(),
+                book.events(),
                 Some(note),
                 &names.fights,
                 &names.groups,
@@ -3153,7 +3153,7 @@ impl Sessions {
         if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == *id) {
             event.title = event.kind.word().to_owned();
         }
-        let days = timeline::day_numbers(&book.events());
+        let days = timeline::day_numbers(book.events());
         let index = book.events().iter().position(|event| event.id == *id);
         let added = kept::PlanAdded {
             owner: self.of_session(session),
@@ -3807,7 +3807,7 @@ impl Sessions {
                 .events()
                 .iter()
                 .any(|event| event.id == just.id && event.restores)
-                .then(|| timeline::fights_that_keep_hp(&book.events(), session, plan.saved_runs));
+                .then(|| timeline::fights_that_keep_hp(book.events(), session, plan.saved_runs));
             let words = as_sentence(&added_message(&just.label, just.to.as_deref(), restores));
             // M0529 waits for layout 11c: an Add Undo that names its event moves under its words
             // and makes the footer a line taller, which shifts the plan under the DM.
@@ -3820,7 +3820,7 @@ impl Sessions {
         } else if !self.removal_superseded(book)
             && let Some(shown) = book.results.removal.get(&book.file())
         {
-            let days = timeline::day_numbers(&book.events());
+            let days = timeline::day_numbers(book.events());
             let label = shown.value().label().to_owned();
             let words = as_sentence(&removed_event_words(book, session, &days, &label, planned));
             // M-N1.7: the Undo names the event, as Timeline's line of the same removal does.
@@ -4303,7 +4303,7 @@ mod tests {
 
     fn fight_start(b: &Book, run: Uuid) -> Option<u64> {
         let at = b.events().iter().position(|e| e.run == Some(run)).unwrap();
-        timeline::clock(&b.events())[at]
+        timeline::clock(b.events())[at]
     }
 
     /// Review round 2, finding 1: Begin takes the plan line that the played fights on disk give,
@@ -4313,7 +4313,7 @@ mod tests {
         let (dir, sessions, mut b, [_, second], id) = two_marked_lines();
         let session = sessions.selected;
         // A typed journey note waits for its pause, so the Timeline in memory is not read again.
-        let road = second.place(&b.events(), session).unwrap().journey;
+        let road = second.place(b.events(), session).unwrap().journey;
         b.event_mut(&road).unwrap().notes = "Fog on the road.".into();
         b.touch();
         rename_scouts_outside(dir.path(), &id);
@@ -4485,18 +4485,18 @@ mod tests {
             ..Sessions::default()
         };
         assert_eq!(
-            sessions.road_mark(session, "Bridge Ambush", &b.events()),
+            sessions.road_mark(session, "Bridge Ambush", b.events()),
             Some(mark.clone())
         );
         // Obsidian takes the mark off this plan line before Begin combat.
         fs::write(&note.path, text.replace(&mark.comment(), "")).unwrap();
         assert_eq!(
-            sessions.road_mark(session, "Bridge Ambush", &b.events()),
+            sessions.road_mark(session, "Bridge Ambush", b.events()),
             None
         );
         fs::remove_file(&note.path).unwrap();
         assert_eq!(
-            sessions.road_mark(session, "Bridge Ambush", &b.events()),
+            sessions.road_mark(session, "Bridge Ambush", b.events()),
             None,
             "a note that cannot be read says nothing about travel"
         );
@@ -4819,7 +4819,7 @@ mod tests {
         let after = plan_first(
             body,
             "- [[Wolf Pack]]",
-            &book.events(),
+            book.events(),
             Some(session),
             &fights,
         )
@@ -4831,7 +4831,7 @@ mod tests {
                 "- [[Wolf Pack]]\n- [[Bridge Ambush]]"
             )
         );
-        let to_come: Vec<&str> = plan_links(&after, &book.events(), Some(session), &fights)
+        let to_come: Vec<&str> = plan_links(&after, book.events(), Some(session), &fights)
             .into_iter()
             .filter(|(_, _, waiting)| *waiting)
             .map(|(_, fight, _)| fight.name.as_str())
@@ -4861,7 +4861,7 @@ mod tests {
             line.starts_with("- [[Wolf Pack]] <!-- splat:check journey="),
             "{line}"
         );
-        let marked = plan_first(body, &line, &book.events(), Some(session), &fights).unwrap();
+        let marked = plan_first(body, &line, book.events(), Some(session), &fights).unwrap();
         assert_eq!(unlink_planned_fight(&marked, "Wolf Pack", 1), body);
         // With every fight played, the line goes at the plan's end, before the next heading.
         let all = book.add(Kind::Encounter, Some(session));
@@ -4875,7 +4875,7 @@ mod tests {
         let after = plan_first(
             body,
             "- [[Wolf Pack]]",
-            &book.events(),
+            book.events(),
             Some(session),
             &fights,
         )
@@ -4892,7 +4892,7 @@ mod tests {
             plan_first(
                 "## Recap of last time\n\n```\nsignal\n\n## Plan for tonight\n\n- [[Bridge]]\n",
                 "- [[Wolf Pack]]",
-                &book.events(),
+                book.events(),
                 Some(session),
                 &fights,
             )

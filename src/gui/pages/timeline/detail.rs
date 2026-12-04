@@ -71,7 +71,7 @@ pub(crate) fn render(
     let focus_title = std::mem::take(&mut root.app.timeline_page.focus_title);
     let focus_length = std::mem::take(&mut root.app.timeline_page.focus_length);
     let book = &root.app.timeline;
-    let days = day_numbers(&book.events());
+    let days = day_numbers(book.events());
     let event = &book.events()[index];
     let title = event.label(days[index]);
     let link = reference(event, days[index]);
@@ -286,7 +286,7 @@ fn form(
     let sessions = root.app.sessions.links();
     let book = &root.app.timeline;
     let event = &book.events()[index];
-    let starts = clock(&book.events())[index];
+    let starts = clock(book.events())[index];
     let mut form = div()
         .flex()
         .flex_col()
@@ -553,7 +553,7 @@ fn form(
         }
     }
     // Link text, folded.
-    let link = reference(event, day_numbers(&book.events())[index]);
+    let link = reference(event, day_numbers(book.events())[index]);
     let link_open = root.pages.timeline.link_open;
     form = form.child(crate::gui::pages::trackers::section_heading(
         part(id, "link-text"),
@@ -593,7 +593,7 @@ fn form(
             .child(kit::field("Mentioned in", None, None, links));
     }
     // Place after: the event before this one, in a menu of every other event.
-    let labels = event_labels(book, &day_numbers(&book.events()), &sessions);
+    let labels = event_labels(book, &day_numbers(book.events()), &sessions);
     let event_ids: Vec<String> = book.events().iter().map(|event| event.id.clone()).collect();
     let others: Vec<usize> = (0..book.events().len()).filter(|at| *at != index).collect();
     let mut options = vec!["Start of the timeline".to_owned()];

@@ -1058,7 +1058,7 @@ fn words_to_read(body: &str, book: &Book) -> String {
 }
 
 fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
-    let days = timeline::day_numbers(&book.events());
+    let days = timeline::day_numbers(book.events());
     let mut out = String::new();
     let mut copied = 0;
     let mut count = 0;
@@ -2607,7 +2607,7 @@ impl Sessions {
         }
         // Issue #569: the result and a refused Undo name the links' own words (the reference
         // label, never blank), not the event's title, which a rename can leave blank.
-        let days = timeline::day_numbers(&book.events());
+        let days = timeline::day_numbers(book.events());
         let day = book
             .events()
             .iter()
@@ -3118,7 +3118,7 @@ impl Sessions {
         if self.added.is_empty() {
             return;
         }
-        let days = crate::timeline::day_numbers(&book.events());
+        let days = crate::timeline::day_numbers(book.events());
         self.added.disk_changed(|added| {
             added.count == book.events().len()
                 && book
@@ -3357,7 +3357,7 @@ impl Sessions {
             .iter()
             .find(|note| note.id == session)
             .map_or_else(String::new, Note::label);
-        let days = timeline::day_numbers(&book.events());
+        let days = timeline::day_numbers(book.events());
         let events: Vec<String> = book
             .events()
             .iter()
@@ -4142,7 +4142,7 @@ impl Sessions {
                 })
             })
             .collect();
-        let days = timeline::day_numbers(&book.events());
+        let days = timeline::day_numbers(book.events());
         written.extend(book.events().iter().zip(&days).map(|(event, day)| {
             let summary = event.facts();
             Written {
@@ -5106,7 +5106,7 @@ mod tests {
             fight("b", "Held the bridge, round 1"),
         ];
         book.remove("a");
-        let days = timeline::day_numbers(&book.events());
+        let days = timeline::day_numbers(book.events());
         assert_eq!(
             removed_event_words(&book, session, &days, "Bridge Ambush", &[]),
             "Removed “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
@@ -5184,7 +5184,7 @@ mod tests {
             ..Default::default()
         };
         book.remove("a");
-        let days = timeline::day_numbers(&book.events());
+        let days = timeline::day_numbers(book.events());
         let words = removed_event_words(&book, Some(a), &days, "Bridge Ambush", &[]);
         assert_eq!(words, "Removed “Bridge Ambush” (Round 2 · Paused).");
         sessions.end_removal_on_note_edit(&mut book);

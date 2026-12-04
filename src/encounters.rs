@@ -4032,7 +4032,7 @@ impl Encounters {
                 return Some(crate::encounter_run::Run::UNSETTLED);
             }
             crate::encounter_run::continue_blocked(
-                &timeline.events(),
+                timeline.events(),
                 timeline.unreadable.is_none(),
                 id,
             )

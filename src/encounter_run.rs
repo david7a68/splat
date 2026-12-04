@@ -1734,7 +1734,7 @@ impl Run {
         }
         let current = timeline.read_if_changed();
         self.continue_blocked = if current {
-            continue_blocked(&timeline.events(), timeline.unreadable.is_none(), self.id)
+            continue_blocked(timeline.events(), timeline.unreadable.is_none(), self.id)
         } else {
             Some(CONTINUE_DISK_CHANGED)
         };
@@ -9276,7 +9276,7 @@ mod tests {
         // The fight the next one starts from, and the hero's HP there, read as the app reads it.
         let carried = |book: &Book| {
             let mut found = None;
-            for (id, _) in party_state(&book.events(), session).fights {
+            for (id, _) in party_state(book.events(), session).fights {
                 let path = find_run(&dir, campaign, id).unwrap();
                 if let Some(&(hp, _)) = party_at_end(&path, campaign).unwrap().get(&HERO) {
                     found = Some((id, hp));
@@ -9316,21 +9316,21 @@ mod tests {
                 (b.id, b.state.participants[0].hp.unwrap()),
                 "after {result}"
             );
-            assert_eq!(continue_blocked(&book.events(), true, b.id), None);
+            assert_eq!(continue_blocked(book.events(), true, b.id), None);
         };
         b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", false);
 
         // Continue fight is for the fight that was played last. A was not, so A says why.
         assert_eq!(
-            continue_blocked(&book.events(), true, a.id),
+            continue_blocked(book.events(), true, a.id),
             Some(CONTINUE_LATER)
         );
         assert_eq!(
-            continue_blocked(&book.events(), false, b.id),
+            continue_blocked(book.events(), false, b.id),
             Some(CONTINUE_NEEDS_TIMELINE)
         );
         assert_eq!(
-            continue_blocked(&book.events(), true, Uuid::new_v4()),
+            continue_blocked(book.events(), true, Uuid::new_v4()),
             Some(CONTINUE_NO_EVENT)
         );
         // FI1: a deleted encounter cannot start a new run, so its reason keeps only the cause.
@@ -9419,12 +9419,12 @@ mod tests {
         // A long rest is later than B, whatever it restored: the DM can change that ruling.
         let rest = book.add_long_rest(session);
         assert_eq!(
-            continue_blocked(&book.events(), true, b.id),
+            continue_blocked(book.events(), true, b.id),
             Some(CONTINUE_LATER)
         );
         book.set_restores(&rest, false);
         assert_eq!(
-            continue_blocked(&book.events(), true, b.id),
+            continue_blocked(book.events(), true, b.id),
             Some(CONTINUE_LATER)
         );
         // B's ending from its file is not taken back either, while the rest is later.
@@ -9434,10 +9434,10 @@ mod tests {
         assert!(refused.ended());
         assert_eq!(answer(&refused), later("The ending of B was not undone."));
         book.reload();
-        assert_eq!(continue_blocked(&book.events(), true, b.id), None);
+        assert_eq!(continue_blocked(book.events(), true, b.id), None);
         // The answer belongs to its attempt: once the rule gives another reason (none here),
         // the app's next working-out ends it.
-        refused.continue_blocked = continue_blocked(&book.events(), true, b.id);
+        refused.continue_blocked = continue_blocked(book.events(), true, b.id);
         refused.answer_still_stands();
         assert_eq!(answer(&refused), None, "the reason it answered is gone");
 
@@ -9513,7 +9513,7 @@ mod tests {
         };
         b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", false);
         assert_eq!(
-            continue_blocked(&book.events(), true, a.id),
+            continue_blocked(book.events(), true, a.id),
             Some(CONTINUE_LATER)
         );
         // Another copy of Splat rules a long rest after B, and this one has not looked at the

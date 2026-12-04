@@ -81,9 +81,9 @@ impl BookView {
                     .into_iter()
                     .collect(),
             ),
-            days: std::sync::Arc::new(day_numbers(&book.events())),
-            road: std::sync::Arc::new(super::road_days(&book.events())),
-            now: clock_now(&book.events()),
+            days: std::sync::Arc::new(day_numbers(book.events())),
+            road: std::sync::Arc::new(super::road_days(book.events())),
+            now: clock_now(book.events()),
         }
     }
 }
@@ -532,7 +532,7 @@ pub fn ruling_line<'f, A: 'static>(
 /// many notes still link to it.
 fn timeline_removal_words(book: &Book, label: &str, mentions: usize) -> String {
     let session = book.removed_event().and_then(|event| event.session);
-    let days = day_numbers(&book.events());
+    let days = day_numbers(book.events());
     let mut words = super::removed_event_words(book, session, &days, label, &[]);
     if mentions > 0 {
         words.push_str(&format!(
@@ -1039,12 +1039,12 @@ impl TimelinePage {
             .refresh(&self.added, &file, inputs, |shown| {
                 let id = &shown.value().id;
                 let at = book.events().iter().position(|event| event.id == *id);
-                let label = at.map(|at| book.events()[at].label(day_numbers(&book.events())[at]));
+                let label = at.map(|at| book.events()[at].label(day_numbers(book.events())[at]));
                 let restores = at
                     .map(|at| &book.events()[at])
                     .filter(|event| event.kind == Kind::LongRest && event.restores)
                     .map(|event| {
-                        super::fights_that_keep_hp(&book.events(), event.session, saved_runs)
+                        super::fights_that_keep_hp(book.events(), event.session, saved_runs)
                     });
                 // Timeline lists every session, so its result names only the event.
                 let words = as_sentence(&added_message(

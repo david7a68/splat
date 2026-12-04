@@ -3064,7 +3064,7 @@ impl Sessions {
         });
         let primary_at = recovery.or(destination_at);
         let record_again_at = self.record_again_row();
-        let days = crate::timeline::day_numbers(&book.events());
+        let days = crate::timeline::day_numbers(book.events());
         recordings
             .iter()
             .enumerate()
