@@ -1567,12 +1567,14 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 &format!("splat_name: {GROUP_GOBLINS} at the ford\n"),
             )
             .as_bytes(),
+            // The campaign's groups lost the group that two files now claim.
             |root| {
-                root.app
+                !root
+                    .app
                     .encounters
                     .plan_groups()
                     .iter()
-                    .any(|group| group.path.ends_with("(conflict).md"))
+                    .any(|group| group.name == GROUP_GOBLINS && group.problem.is_none())
             },
         );
         let rows = encounter_rows(&mut shell);
