@@ -107,11 +107,9 @@ impl Lookup {
                     &search_written(&self.written_search, &query),
                 )
             };
-            #[cfg(any(test, feature = "test-support"))]
-            super::NEW_NAME_CHECKS.with(|checks| checks.set(checks.get() + 1));
             let new_name = !query.is_empty()
                 && !index.names_exactly(&query)
-                && !self.written_search.titles.contains(&query);
+                && !self.written_search.has_title(&query);
             self.matches = Some(Matches {
                 query: query.clone(),
                 hits,

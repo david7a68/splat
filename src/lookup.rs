@@ -135,6 +135,12 @@ impl WrittenSearches {
             titles,
         }
     }
+
+    /// Whether a note has the title `query` (trimmed, in lower case).
+    fn has_title(&self, query: &str) -> bool {
+        name_looked_up();
+        self.titles.contains(query)
+    }
 }
 
 // Results ranked by a search (`ContentIndex::search`, the found notes' search) on this thread,
@@ -927,6 +933,7 @@ impl ContentIndex {
 
     /// Whether an item has the name `query` (trimmed, in lower case; `exact_names`).
     pub(crate) fn names_exactly(&self, query: &str) -> bool {
+        name_looked_up();
         self.exact_names.contains(query)
     }
 
@@ -2176,11 +2183,18 @@ struct Matches {
     new_name: bool,
 }
 
-// How many times Lookup worked out whether the typed name is new, on this thread: a test counts
-// the work of a frame.
+// How many times an index was asked whether it has a typed name (`ContentIndex::names_exactly`,
+// `WrittenSearches::has_title`), on this thread: a test counts the work of a frame where it is
+// done, not where it is asked for.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    pub static NEW_NAME_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static NAMES_LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one exact-name look-up (`NAMES_LOOKED_UP`).
+fn name_looked_up() {
+    #[cfg(any(test, feature = "test-support"))]
+    NAMES_LOOKED_UP.with(|looked| looked.set(looked.get() + 1));
 }
 
 /// Include registered packages even when there is no active campaign.
@@ -2322,7 +2336,8 @@ impl Lookup {
         });
     }
 
-    fn current_id(&self) -> Option<Uuid> {
+    /// The entry on screen.
+    pub fn current_id(&self) -> Option<Uuid> {
         let index = self.index.as_ref()?;
         Some(index.items.get(self.current?)?.entry.id)
     }
