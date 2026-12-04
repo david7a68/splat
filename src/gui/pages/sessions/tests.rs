@@ -1510,8 +1510,9 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
             .app
             .encounters
             .saved_runs()
-            .into_iter()
+            .iter()
             .find(|run| run.encounter == crate::fixtures::RUN)
+            .cloned()
             .unwrap();
         root.app.encounters.open_saved_run(&run.path, &campaign);
         root.show_page(crate::Page::Run, cx);

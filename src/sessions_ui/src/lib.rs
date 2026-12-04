@@ -9,7 +9,7 @@ use splat_content_ui::{
     auth, content_workspace, design, hermetic, library, lookup, npc_generator, persistence,
     roll_table, world,
 };
-use splat_session_records::{difficulty, encounter_run, encounters};
+use splat_session_records::{difficulty, encounter_run, encounters, saved_runs};
 
 #[cfg(any(test, feature = "test-support"))]
 use splat_content_ui::test_support;

@@ -104,35 +104,11 @@ pub(super) fn searched<'a>(names: impl IntoIterator<Item = &'a str>, search: &st
         .collect()
 }
 
-/// Source-ID matches take priority. Legacy names must identify one planned encounter.
-pub(super) fn planned_saved_run<'a>(
-    fight: &'a PlanFight,
-    fights: &[PlanFight],
-    runs: &'a [crate::encounter_run::SavedRunInfo],
-) -> Option<&'a crate::encounter_run::SavedRunInfo> {
-    fight.saved.as_ref().or_else(|| {
-        let mut named = fights.iter().filter(|other| other.name == fight.name);
-        named.next()?;
-        if named.next().is_some() {
-            return None;
-        }
-        // One row descriptor, not a rebuilt catalogue. The shared helper owns saved-name
-        // suffix handling; no source ID is inferred for a legacy run.
-        let templates = [crate::encounters::Template {
-            path: String::new(),
-            id: Uuid::nil(),
-            name: fight.name.clone(),
-            summary: None,
-            difficulty: Default::default(),
-            repeatable: false,
-            seen: None,
-        }];
-        runs.iter().find(|run| {
-            run.standing == crate::encounter_run::Standing::Unfinished
-                && run.source.is_none()
-                && crate::encounters::template_of(run, &templates).is_some()
-        })
-    })
+/// A planned fight's unfinished run: the one whose save names its encounter, else the one of a
+/// save that names none, by the fight's name while one fight has it. Both are looked up once for
+/// each change of the runs (`Encounters::plan_fights`), so this searches nothing (issue #1041).
+pub(super) fn planned_saved_run(fight: &PlanFight) -> Option<&crate::encounter_run::SavedRunInfo> {
+    fight.saved.as_ref().or(fight.unsourced.as_ref())
 }
 
 /// A fight's players in the party bar's order, so the two read alike side by side. A player the
@@ -198,12 +174,10 @@ pub(super) fn planned_event_run<'a>(
     plan: &Plan<'a>,
     running: bool,
 ) -> Option<&'a crate::encounter_run::SavedRunInfo> {
-    plan.saved_runs.iter().find(|saved| {
-        saved.standing == crate::encounter_run::Standing::Unfinished
-            && saved.id.is_some()
-            && saved.id == event.run
-            && !running
-    })
+    event
+        .run
+        .filter(|_| !running)
+        .and_then(|run| plan.saved_runs.unfinished_with_id(run))
 }
 
 /// Why a played fight's summary cannot show: its run folder's cause (R41, in Encounters' words
@@ -1041,7 +1015,7 @@ impl PlanProjection {
                 let fight = &plan.fights[at];
                 (
                     fight.name.clone(),
-                    planned_saved_run(fight, plan.fights, plan.saved_runs).is_some_and(|saved| {
+                    planned_saved_run(fight).is_some_and(|saved| {
                         saved.standing == crate::encounter_run::Standing::Ended
                     }),
                 )
@@ -1653,6 +1627,7 @@ fn plan_fight_stubs(names: &[String]) -> Vec<PlanFight> {
     names
         .iter()
         .map(|name| PlanFight {
+            unsourced: None,
             saved: None,
             id: Uuid::nil(),
             name: name.clone(),
@@ -4055,6 +4030,7 @@ mod tests {
     fn planned_fight(name: &str, path: &str) -> PlanFight {
         PlanFight {
             saved: None,
+            unsourced: None,
             id: uuid::Uuid::nil(),
             name: name.into(),
             path: path.into(),
@@ -4106,7 +4082,8 @@ mod tests {
         let still = crate::design::memo::Revised::new(()).revision();
         let plan = Plan {
             fights: &fights,
-            saved_runs: &[],
+            fight_of_run: &Default::default(),
+            saved_runs: crate::saved_runs::SavedRuns::none(),
             saved_runs_revision: still,
             fights_revision: still,
             groups: &groups,
@@ -4512,42 +4489,59 @@ mod tests {
         );
     }
 
+    /// The plan's fights with the name fallback resolved over `runs`, as `Encounters::plan_fights`
+    /// resolves it (`encounters::resolve_unsourced`).
+    fn resolved(
+        mut fights: Vec<PlanFight>,
+        runs: Vec<crate::encounter_run::SavedRunInfo>,
+    ) -> Vec<PlanFight> {
+        let runs = crate::saved_runs::SavedRuns::new(runs);
+        crate::encounters::resolve_unsourced(
+            &mut fights,
+            &crate::saved_runs::RunsNow::new(None, &runs),
+        );
+        fights
+    }
+
     #[test]
     fn iter9_c2_legacy_recovery_copy_matches_the_unique_planned_fight() {
-        let fights = [planned_fight("Bridge Ambush", "Bridge.md")];
-        let mut runs = [legacy_plan_run("Bridge Ambush · saved 03:00:00 (2)")];
+        let fights = || vec![planned_fight("Bridge Ambush", "Bridge.md")];
+        let mut run = legacy_plan_run("Bridge Ambush · saved 03:00:00 (2)");
+        let id = run.id;
         assert_eq!(
-            planned_saved_run(&fights[0], &fights, &runs).and_then(|run| run.id),
-            runs[0].id,
+            planned_saved_run(&resolved(fights(), vec![run.clone()])[0]).and_then(|run| run.id),
+            id,
             "FT-1 case A: a legacy recovery copy resumes its unique planned encounter"
         );
         for standing in [
             crate::encounter_run::Standing::Ended,
             crate::encounter_run::Standing::Unreadable,
         ] {
-            runs[0].standing = standing;
-            assert!(planned_saved_run(&fights[0], &fights, &runs).is_none());
+            run.standing = standing;
+            assert!(planned_saved_run(&resolved(fights(), vec![run.clone()])[0]).is_none());
         }
     }
 
     #[test]
     fn iter9_c2_legacy_run_does_not_guess_between_equal_planned_names() {
-        let fights = [
-            planned_fight("New encounter", "First.md"),
-            planned_fight("New encounter", "Second.md"),
-        ];
-        let runs = [legacy_plan_run("New encounter")];
-        for fight in &fights {
+        let fights = || {
+            vec![
+                planned_fight("New encounter", "First.md"),
+                planned_fight("New encounter", "Second.md"),
+            ]
+        };
+        let run = legacy_plan_run("New encounter");
+        for fight in &resolved(fights(), vec![run.clone()]) {
             assert!(
-                planned_saved_run(fight, &fights, &runs).is_none(),
+                planned_saved_run(fight).is_none(),
                 "FT-1 case B: neither equal-named plan row can claim the legacy run"
             );
         }
-        let mut sourced = planned_fight("New encounter", "First.md");
-        sourced.saved = Some(runs[0].clone());
+        let mut sourced = fights();
+        sourced[0].saved = Some(run.clone());
         assert_eq!(
-            planned_saved_run(&sourced, &fights, &runs).and_then(|run| run.id),
-            runs[0].id,
+            planned_saved_run(&resolved(sourced, vec![run.clone()])[0]).and_then(|run| run.id),
+            run.id,
             "An existing source-ID match still takes priority"
         );
     }
@@ -5932,6 +5926,127 @@ mod tests {
             None,
             "the open run is not resumed"
         );
+
+        // Issue #1041, at scale, through the displayed plan: 200 planned fights not yet played,
+        // half with a paused run their save names and half with a paused run of a save that
+        // names none, and 200 played fights whose runs ended. The rows look each run up: a
+        // rebuild walks each run row at most once, and each fight row shows its own run.
+        use crate::sessions::{NewNote, create_note};
+        let dir = tempfile::tempdir().unwrap();
+        let links: String = (0..200).map(|n| format!("- [[Fight {n}]]\n")).collect();
+        let note = create_note(
+            dir.path(),
+            &NewNote {
+                number: 1,
+                title: "One",
+                date: "2026-11-01",
+                campaign: "Marches",
+                template: &format!("## Plan for tonight\n\n{links}"),
+            },
+        )
+        .unwrap();
+        let mut fights: Vec<PlanFight> = (0..200)
+            .map(|n| PlanFight {
+                id: Uuid::new_v4(),
+                ..planned_fight(&format!("Fight {n}"), &format!("Encounters/Fight {n}.md"))
+            })
+            .collect();
+        let mut played = Book::default();
+        let mut listed = Vec::new();
+        for (n, fight) in fights.iter().enumerate() {
+            listed.push(SavedRunInfo {
+                path: PathBuf::from(format!("run-{n}.json")),
+                id: Some(Uuid::new_v4()),
+                source: n.is_multiple_of(2).then_some(fight.id),
+                encounter: fight.name.clone(),
+                ..saved.clone()
+            });
+            let ended = Uuid::new_v4();
+            listed.push(SavedRunInfo {
+                path: PathBuf::from(format!("ended-{n}.json")),
+                id: Some(ended),
+                source: Some(Uuid::new_v4()),
+                encounter: format!("Played {n}"),
+                standing: Standing::Ended,
+                ..saved.clone()
+            });
+            played.add(Kind::Encounter, Some(note.id));
+            let event = played.events.last_mut().unwrap();
+            event.title = format!("Played {n}");
+            event.run = Some(ended);
+        }
+        // The fights' runs as `Encounters::plan_fights` resolves them, once for the change.
+        let listed = crate::saved_runs::SavedRuns::new(listed);
+        let now = crate::saved_runs::RunsNow::new(None, &listed);
+        for fight in &mut fights {
+            fight.saved = now.unfinished_of(fight.id).cloned();
+        }
+        crate::encounters::resolve_unsourced(&mut fights, &now);
+        let still = revisions.revision();
+        let plan = Plan {
+            fights: &fights,
+            fight_of_run: &crate::encounters::fight_of_run(&fights),
+            saved_runs: &listed,
+            saved_runs_revision: still,
+            fights_revision: still,
+            groups: &[],
+            group_blocked: None,
+            group_open: false,
+            group_discard: &|_| None,
+            arrivals_open: false,
+            blocked: None,
+            run_directory: None,
+            open_run: None,
+            open_state: String::new(),
+            open_encounter: None,
+            party: &[],
+            tables: &[],
+        };
+        let mut page = Sessions {
+            selected: Some(note.id),
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
+            folder: Some(dir.path().to_owned()),
+            draft: Some(Draft::open(&note.path, note.id).unwrap()),
+            ..Sessions::default()
+        };
+        let before = crate::saved_runs::rows_walked();
+        let rows = page.gv_plan(&mut played, &plan, None).rows;
+        let walked = crate::saved_runs::rows_walked() - before;
+        let shown: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                PlanRow::Fight(row) => Some(row),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown.len(), 200, "each planned fight is a row");
+        for row in shown {
+            let saved = row
+                .saved
+                .as_ref()
+                .expect("each fight row shows its paused run");
+            let n: usize = row.name["Fight ".len()..].parse().unwrap();
+            if n.is_multiple_of(2) {
+                assert_eq!(
+                    saved.source,
+                    Some(row.id),
+                    "{}: the run its save names",
+                    row.name
+                );
+            } else {
+                assert_eq!(
+                    (saved.source, saved.encounter.as_str()),
+                    (None, row.name.as_str()),
+                    "{}: the run saved under its name",
+                    row.name
+                );
+            }
+        }
+        assert!(
+            walked <= listed.len(),
+            "a rebuild of the plan walks each run row at most once: {walked} for {} rows",
+            listed.len()
+        );
     }
 
     /// `Add rewards` and its Undo are note acts: an edit on disk a moment before stays, each add
@@ -6032,7 +6147,8 @@ mod tests {
         let still = crate::design::memo::Revised::new(()).revision();
         let plan = Plan {
             fights: &[],
-            saved_runs: &[],
+            fight_of_run: &Default::default(),
+            saved_runs: crate::saved_runs::SavedRuns::none(),
             saved_runs_revision: still,
             fights_revision: still,
             groups: &[],
@@ -6450,8 +6566,10 @@ mod tests {
         open_run: Option<Uuid>,
         act: impl FnOnce(&Plan<'_>) -> R,
     ) -> R {
+        let saved_runs = &crate::saved_runs::SavedRuns::new(saved_runs.to_vec());
         let plan = Plan {
             fights: &[],
+            fight_of_run: &Default::default(),
             saved_runs,
             saved_runs_revision: revision,
             fights_revision: revision,
