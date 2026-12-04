@@ -940,10 +940,13 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 ///   cannot change (`design::results::Limit`: a tracker's `min`, every name rolled, the run rule
 ///   after the fight's encounter was deleted). Each production use is a reviewed raise of its
 ///   file's row; the part's own doc test and test hold the rest.
-/// - `screen.refused(`: a DM screen tile's refusal in its owner's free words
-///   (`DmScreen::refused`), not a typed `Refusal`. Its sources (the plan's blocked reason, the
-///   run's add and its Undo, the group editor's refusal, a start that did not happen) give words,
-///   not causes; each moves to a typed `Refusal` as its owner types its causes.
+/// - `FreeWords::of(`: the SOURCES of a DM screen tile's refusal in free words, not the calls of
+///   `DmScreen::refused`. `DmScreen::refused` takes only `screen::FreeWords`, whose one
+///   constructor is this call, made where the words come from: the plan's blocked reason, the
+///   group's blocked reason, the run's add and its Undo, `PlanOpen::Refused`, no fight or no
+///   campaign open (the encounter tile), and a start that did not happen (`src/lib.rs`). A new
+///   free-word source is a new call, with any receiver spelling; each source moves to a typed
+///   `Refusal` as its owner types its causes, and its count shrinks.
 #[cfg(test)]
 pub(crate) type Staged = (&'static str, &'static str, &'static [(&'static str, usize)]);
 
@@ -961,10 +964,10 @@ pub(crate) const STAGED: &[Staged] = &[
         ],
     ),
     (
-        "screen.refused(",
-        "Answer a tile's refused act with a typed `Refusal` (`design::results::refusal`): it names the thing, the cause and a next step. `DmScreen::refused` takes free words and only shrinks.",
+        "FreeWords::of(",
+        "Answer a tile's refused act with a typed `Refusal` (`design::results::refusal`): it names the thing, the cause and a next step. A free-word source of `DmScreen::refused` (`screen::FreeWords`) is one of a list that only shrinks.",
         &[
-            ("src/gui/pages/screen/tiles/encounters.rs", 2),
+            ("src/gui/pages/screen/tiles/encounters.rs", 7),
             ("src/lib.rs", 1),
         ],
     ),

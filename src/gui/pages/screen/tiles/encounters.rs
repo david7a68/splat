@@ -31,7 +31,7 @@ use crate::design::outcome::{PaneFrame, Press, Said, UndoStep};
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::TileKey;
+use crate::screen::{FreeWords, TileKey};
 use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, SecondLine};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -199,8 +199,9 @@ enum Outcome {
     /// A fight's start, asked of the plan with this tile as the asker: the shell then shows the
     /// Run page, or this tile's footer says why the fight did not start (`App::plan_asker`).
     Asked,
-    /// Nothing happened, and this is why: in this tile's footer (`DmScreen::refused`).
-    NotDone(String),
+    /// Nothing happened, and this is why: in this tile's footer (`DmScreen::refused`), in its
+    /// source's words until that source has a typed cause.
+    NotDone(FreeWords),
 }
 
 /// The one way an act leaves the tile (a row's press and Enter, and its name link): an earlier
@@ -217,7 +218,8 @@ fn run_act(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) {
 /// Run `act` (unless `held` refuses it) and say where its result is.
 fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -> Outcome {
     if let Some(reason) = held {
-        return Outcome::NotDone(reason.to_owned());
+        // The plan's blocked reason.
+        return Outcome::NotDone(FreeWords::of(reason));
     }
     match act {
         Act::Plan(_, act) => {
@@ -228,9 +230,9 @@ fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -
         Act::Join(group) => match root.app.encounters.run_mut() {
             Some(run) => match run.join_from_plan(group.clone()) {
                 Ok(()) => Outcome::Here,
-                Err(words) => Outcome::NotDone(words),
+                Err(words) => Outcome::NotDone(FreeWords::of(words)),
             },
-            None => Outcome::NotDone("No fight is open.".to_owned()),
+            None => Outcome::NotDone(FreeWords::of("No fight is open.")),
         },
         Act::Read(id) => {
             root.app.notes_give_way();
@@ -243,17 +245,19 @@ fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -
             let blocked =
                 with_plan(root, |_, _, _, plan| plan.group_blocked.map(str::to_owned)).flatten();
             if let Some(reason) = blocked {
-                return Outcome::NotDone(reason);
+                return Outcome::NotDone(FreeWords::of(reason));
             }
             let Some(campaign) = root.app.campaigns.active_campaign() else {
-                return Outcome::NotDone("No campaign is open.".to_owned());
+                return Outcome::NotDone(FreeWords::of("No campaign is open."));
             };
             match root.app.encounters.open_group_in_plan(path, &campaign) {
                 crate::encounters::PlanOpen::Opened => {
                     root.app.sessions.gv_group_opened();
                     Outcome::Shows(crate::Page::Sessions)
                 }
-                crate::encounters::PlanOpen::Refused(reason) => Outcome::NotDone(reason.to_owned()),
+                crate::encounters::PlanOpen::Refused(reason) => {
+                    Outcome::NotDone(FreeWords::of(reason))
+                }
                 // Encounters says why it cannot read the file.
                 crate::encounters::PlanOpen::Failed => Outcome::Shows(crate::Page::Encounters),
             }
@@ -520,7 +524,7 @@ pub(super) fn press(root: &mut SplatRoot, key: &TileKey, press: Press<TileAct>) 
         let refused = run.undo_plan_join(ticket).err();
         root.app.screen.end_refusal();
         if let Some(words) = refused {
-            root.app.screen.refused(key, words);
+            root.app.screen.refused(key, FreeWords::of(words));
         }
     }
 }
