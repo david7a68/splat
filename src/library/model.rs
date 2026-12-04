@@ -128,10 +128,12 @@ pub struct Issues {
     pub word: String,
     /// A counted file cannot be read: the error tone.
     pub unreadable: bool,
-    /// The faults' words, then a stopped read's.
-    pub lines: Vec<String>,
-    /// Each file with broken links: its note and its words.
-    pub links: Vec<(usize, String)>,
+    /// The faults' words, shared with the kept rows.
+    pub lines: Arc<[String]>,
+    /// A stopped read's words, after the faults'.
+    pub stopped: Option<String>,
+    /// Each file with broken links: its note and its words, shared with the kept rows.
+    pub links: Arc<[(usize, String)]>,
     /// While a draft holds the open entry, no other entry opens: why.
     pub open_lock: Option<String>,
 }
@@ -479,49 +481,33 @@ impl Library {
         let locked = self.page_locked();
         let no_place = Places::of(campaigns).create();
         let stopped_reading = self.stopped_reading();
-        let broken = self
-            .loaded
-            .as_ref()
-            .zip(index)
-            .map(|(loaded, index)| loaded.broken_link_notes(index))
-            .unwrap_or_default();
         let open_lock = match self.draft_reason() {
             Some(_) if self.disk_change.is_none() => Some("Save or discard this entry first."),
             reason => reason,
         };
+        // The rows are kept with the link index's generation: a quiet frame makes none.
         let issues = self
             .loaded
             .as_ref()
-            .filter(|loaded| {
-                !loaded.diagnostics.is_empty() || !broken.is_empty() || stopped_reading.is_some()
+            .map(|loaded| loaded.issue_rows(index))
+            .filter(|rows| {
+                !rows.lines.is_empty() || !rows.links.is_empty() || stopped_reading.is_some()
             })
-            .map(|loaded| Issues {
+            .map(|rows| Issues {
                 word: design::count(
-                    loaded.files_to_fix(&broken, stopped_reading.as_ref().map(|(file, _)| file)),
+                    rows.files_to_fix(stopped_reading.as_ref().map(|(file, _)| file)),
                     "file needs fixing",
                     "files need fixing",
                 ),
-                unreadable: loaded.unreadable_counted || stopped_reading.is_some(),
-                lines: loaded
-                    .diagnostics
-                    .iter()
-                    .map(|message| message.text.clone())
-                    .chain(stopped_reading.as_ref().map(|(_, text)| text.clone()))
-                    .collect(),
-                links: broken
-                    .iter()
-                    .map(|&(at, count)| {
-                        (
-                            at,
-                            format!(
-                                "{}: {}",
-                                loaded.file_label(&loaded.notes[at]),
-                                design::count(count, "broken link", "broken links")
-                            ),
-                        )
-                    })
-                    .collect(),
-                open_lock: (!broken.is_empty())
+                unreadable: self
+                    .loaded
+                    .as_ref()
+                    .is_some_and(|loaded| loaded.unreadable_counted)
+                    || stopped_reading.is_some(),
+                lines: Arc::clone(&rows.lines),
+                stopped: stopped_reading.as_ref().map(|(_, text)| text.clone()),
+                links: Arc::clone(&rows.links),
+                open_lock: (!rows.links.is_empty())
                     .then_some(open_lock)
                     .flatten()
                     .map(str::to_owned),

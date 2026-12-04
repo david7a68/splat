@@ -2589,6 +2589,21 @@ mod tests {
             issues_word(&library, Some(&other)),
             Some("3 files need fixing".to_owned())
         );
+        // A quiet frame makes no row: the header shares the rows kept for the generation.
+        let made = || crate::library::ISSUE_ROWS_MADE.with(std::cell::Cell::get);
+        let before = made();
+        let frame = || {
+            library
+                .header(&Campaigns::default(), Some(&other), true)
+                .issues
+                .expect("the header has issues")
+        };
+        let (first, second) = (frame(), frame());
+        assert!(
+            made() == before && std::sync::Arc::ptr_eq(&first.links, &second.links),
+            "a quiet frame makes no issue row ({} made)",
+            made() - before
+        );
     }
 
     /// The header's issues count (`Library::header`), as the page's title line shows it.

@@ -73,7 +73,7 @@ pub(super) fn render(
             .max_w(READER_MEASURE)
             .max_h(XL * 6.0 + px(32.0))
             .overflow_y_scroll();
-        for line in &issues.lines {
+        for line in issues.lines.iter().chain(&issues.stopped) {
             content = content.child(kit::text(Type::Small, c.muted, line.clone()));
         }
         if !issues.links.is_empty()
@@ -81,7 +81,7 @@ pub(super) fn render(
         {
             content = content.child(kit::text(Type::Small, c.muted, lock.clone()));
         }
-        for (at, words) in &issues.links {
+        for (at, words) in issues.links.iter() {
             let at = *at;
             content = if issues.open_lock.is_some() {
                 content.child(kit::text(Type::Small, c.muted, words.clone()))

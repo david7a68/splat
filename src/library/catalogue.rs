@@ -1004,7 +1004,33 @@ thread_local! {
 
 /// The load of the link index a scan used (`ContentIndex::generation`, never its address),
 /// and each listed entry's position and broken link count.
-type BrokenLinks = (u64, Vec<(usize, usize)>);
+type BrokenLinks = (Option<u64>, std::sync::Arc<IssueRows>);
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times the header's issue rows were made (tests only): a quiet frame makes none.
+    pub static ISSUE_ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The header's issue rows for one link index generation and one set of problems
+/// ([`Loaded::issue_rows`]): made once, so a quiet frame reads them and makes none.
+pub struct IssueRows {
+    /// Each listed note with broken links, and how many it has.
+    pub notes: Vec<(usize, usize)>,
+    /// The problems' words.
+    pub lines: std::sync::Arc<[String]>,
+    /// Each note with broken links, and its row's words.
+    pub links: std::sync::Arc<[(usize, String)]>,
+    /// The files that need fixing: the problems', the broken links' and the duplicates'.
+    files: std::collections::HashSet<FileId>,
+}
+
+impl IssueRows {
+    /// How many files need fixing, with `extra` (an open draft's file that stopped reading).
+    pub fn files_to_fix(&self, extra: Option<&FileId>) -> usize {
+        self.files.len() + usize::from(extra.is_some_and(|file| !self.files.contains(file)))
+    }
+}
 
 /// A problem the Library header counts, and the file it belongs to.
 pub struct Diagnostic {
@@ -1191,6 +1217,7 @@ impl Loaded {
                 .collect()
         })
     }
+
     /// The listed entries whose rows say `broken link`, as (note position, broken link count):
     /// campaign and package entries, not manifests. Scanning every body is the work the cache
     /// keeps out of each frame, the header menu included.
@@ -1198,28 +1225,68 @@ impl Loaded {
         &self,
         index: &std::sync::Arc<crate::lookup::ContentIndex>,
     ) -> Vec<(usize, usize)> {
+        self.issue_rows(Some(index)).notes.clone()
+    }
+
+    /// The header's issue rows: the problems, the notes with broken links against `index`
+    /// (none without one) and the files to fix. Made once for each link index generation and
+    /// each set of notes and problems ([`Loaded::apply`] and `refresh_diagnostics` drop them).
+    pub fn issue_rows(
+        &self,
+        index: Option<&std::sync::Arc<crate::lookup::ContentIndex>>,
+    ) -> std::sync::Arc<IssueRows> {
+        let generation = index.map(|index| index.generation());
         let mut cache = self
             .broken_links
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((known, notes)) = cache.as_ref()
-            && *known == index.generation()
+        if let Some((known, rows)) = cache.as_ref()
+            && *known == generation
         {
-            return notes.clone();
+            return std::sync::Arc::clone(rows);
         }
-        let notes: Vec<(usize, usize)> = self
-            .notes
+        #[cfg(any(test, feature = "test-support"))]
+        ISSUE_ROWS_MADE.with(|made| made.set(made.get() + 1));
+        let notes: Vec<(usize, usize)> = index.map_or_else(Vec::new, |index| {
+            self.notes
+                .iter()
+                .enumerate()
+                .filter(|(_, note)| note.owner != Owner::Builtin && !note.is_manifest())
+                .filter_map(|(at, note)| {
+                    let entry = note.entry.as_ref()?;
+                    let count = index.broken_link_count(&entry.body, entry.id);
+                    (count > 0).then_some((at, count))
+                })
+                .collect()
+        });
+        let links = notes
             .iter()
-            .enumerate()
-            .filter(|(_, note)| note.owner != Owner::Builtin && !note.is_manifest())
-            .filter_map(|(at, note)| {
-                let entry = note.entry.as_ref()?;
-                let count = index.broken_link_count(&entry.body, entry.id);
-                (count > 0).then_some((at, count))
+            .map(|&(at, count)| {
+                (
+                    at,
+                    format!(
+                        "{}: {}",
+                        self.file_label(&self.notes[at]),
+                        crate::design::count(count, "broken link", "broken links")
+                    ),
+                )
             })
             .collect();
-        *cache = Some((index.generation(), notes.clone()));
-        notes
+        let files = self
+            .diagnostics
+            .iter()
+            .map(|d| d.file.clone())
+            .chain(notes.iter().map(|&(at, _)| Self::file_key(&self.notes[at])))
+            .chain(self.duplicate_files.iter().cloned())
+            .collect();
+        let rows = std::sync::Arc::new(IssueRows {
+            lines: self.diagnostics.iter().map(|d| d.text.clone()).collect(),
+            links,
+            files,
+            notes,
+        });
+        *cache = Some((generation, std::sync::Arc::clone(&rows)));
+        rows
     }
 
     /// The offer checked against the disk just before its write: the entry's own file still
@@ -1492,6 +1559,11 @@ impl Loaded {
     /// Checks all the loaded content as one, so that a reference can resolve to built-in
     /// content or to another package. The check of one package alone cannot see those.
     pub fn refresh_diagnostics(&mut self) {
+        // The header's rows name the problems: they are made again.
+        *self
+            .broken_links
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let shared = self.shared_paths();
         // The check names a problem by entry path only. An entry whose path another owner shares
         // is checked under a tag that names its note, so its problems stay with its own file.
