@@ -8,7 +8,8 @@
 //!   holds no target, so nothing here can act on it.
 //! - **The acts take their target.** `Start fight` and `Resume` take the encounter's file,
 //!   `Continue fight` the run's file, `Add to fight` the group, the name link the encounter's id
-//!   (or the group's file): never a name to search again. Each goes through the plan's act
+//!   (a planned fight's, or the encounter of the fight that may continue) or the group's file:
+//!   never a name to search again. Each goes through the plan's act
 //!   (`sessions::plan_act`) or the run's own add (`Run::join_from_plan`), from [`run_act`].
 //! - **A refusal is said where the DM pressed.** [`run_act`] is the one way an act leaves the
 //!   tile: a plan that cannot start a fight now, a start that did not happen and an add the run
@@ -139,10 +140,15 @@ fn rows_of(
     list
 }
 
-/// Whether a row's name is a link: a fight's (Lookup) and a group's (its editor). The run that
-/// may continue and a line that names several files have plain words.
+/// Whether a row's name is a link: a fight's and the fight that may continue (Lookup, while the
+/// campaign has its encounter), and a group's (its editor). A line that names several files has
+/// plain words.
 fn linked(row: &ComingRow) -> bool {
-    matches!(row, ComingRow::Fight(_) | ComingRow::Group(..))
+    match row {
+        ComingRow::Fight(_) | ComingRow::Group(..) => true,
+        ComingRow::Continue(row) => row.encounter.is_some(),
+        ComingRow::Many(_) => false,
+    }
 }
 
 /// The plan's fights and groups still to come, and why no fight can start now; `None` while no
@@ -285,7 +291,7 @@ fn line(row: &ComingRow) -> Line {
         ComingRow::Continue(row) => Line {
             second: small(row.second.clone()),
             act: Act::Plan("Continue fight", PlanAct::ContinueFight(row.run.clone())),
-            link: None,
+            link: row.encounter.map(Act::Read),
             hover: None,
         },
         ComingRow::Fight(row) => {

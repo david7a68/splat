@@ -1985,6 +1985,9 @@ pub struct ContinueRow {
     pub run: PathBuf,
     /// The run's id.
     pub id: Uuid,
+    /// The encounter the run came from, by its id, while the campaign has it: the row's name
+    /// link reads it in Lookup, as a planned fight's does.
+    pub encounter: Option<Uuid>,
 }
 
 /// What `Coming` is worked out from.
@@ -2409,6 +2412,13 @@ impl Sessions {
                             second: crate::timeline::played_fight_line(event, false, true),
                             run: saved.path.clone(),
                             id: run,
+                            encounter: saved.source.filter(|source| {
+                                index.is_some_and(|index| {
+                                    index
+                                        .position(*source)
+                                        .is_some_and(|at| index.items[at].entry.kind == "encounter")
+                                })
+                            }),
                         })
                     }),
                 Resolved::Many(saved) => Some(ComingRow::Many(ManyRow {

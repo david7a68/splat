@@ -978,6 +978,33 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("up");
         assert_eq!(row_with_keyboard(&mut shell), Some(2), "Up moves back");
         shell.capture(&format!("screen-encounters__02-chosen-row__{suffix}"));
+        // The fight that may continue has its encounter's name as a link too: one click reads
+        // the encounter in Lookup, here, and continues nothing.
+        assert_eq!(lookup_entry(&mut shell), None, "Lookup reads nothing yet");
+        let link = link_of(&mut shell, "continue-");
+        shell.click(&link);
+        assert_eq!(
+            (
+                shell.read(|root| root.app.page),
+                shell.read(|root| root.app.encounters.run().is_none()),
+                lookup_entry(&mut shell).as_deref(),
+            ),
+            (Page::Screen, true, Some(SHRINE)),
+            "the continue row's name reads its encounter in Lookup"
+        );
+        // Lookup reads another fight, so the next link's read is its own.
+        shell.update(|root, _, _| {
+            let id = root
+                .app
+                .encounters
+                .plan_fights()
+                .into_iter()
+                .find(|fight| fight.name == RUN)
+                .expect("the other fight")
+                .id;
+            root.app.lookup.open_id(id);
+        });
+        assert_eq!(lookup_entry(&mut shell).as_deref(), Some(RUN));
         // One click on a fight's name reads it in Lookup, here: it starts nothing.
         let link = link_of(&mut shell, &format!("fight-{}", SHRINE.to_lowercase()));
         shell.click(&link);
