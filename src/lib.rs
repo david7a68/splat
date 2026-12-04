@@ -1006,7 +1006,9 @@ impl Splat {
             // Beside a panel, a letter is the next word typed, never a command. A click
             // on Next turn moves the caret, so stray typing must not change the run.
             run.lookup_open = panel;
-            run.notes_open = self.sessions.notes_open;
+            // The run hands Amount's letters to the note only while the Notes panel shows a
+            // note that takes them: no words wait for a note that is not there.
+            run.notes_open = self.sessions.notes_open && self.sessions.gv_panel_takes_words();
             // A wide window has room for both, so the stat block stays.
             // The roster comes first. The stat block stays only with room for both.
             let stat_block = design::side_panel_width(window);

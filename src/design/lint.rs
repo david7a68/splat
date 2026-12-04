@@ -727,6 +727,34 @@ fn format_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> {
     formats.found
 }
 
+/// GPUI's ways to put a focusable element in the tree (`gpui::elements::div`): a new handle, a
+/// handle on an element, an element that makes its own handle (`focusable`, `tab_index`), and a
+/// Tab stop on a handle or an element.
+const FOCUS_MAKERS: [&str; 5] = [
+    "focus_handle()",
+    "track_focus(",
+    ".focusable()",
+    ".tab_index(",
+    ".tab_stop(",
+];
+
+/// The focusable elements a page makes on one line of code (`page-focus`). A page draws only its
+/// content into the shell's page area, the one element that holds the keyboard while no control
+/// has it (`gui::SplatRoot::page_area`): a focusable element around a page's content would take
+/// the keyboard at a press on blank page room, and the Notes panel would not know it. Each page
+/// file's count is reviewed in the allowlist (a field's, a list's, a menu's or a tile's own place
+/// of the keyboard); the kit's parts are outside `src/gui/pages/`.
+fn page_focus(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/pages/") {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    FOCUS_MAKERS
+        .iter()
+        .map(|maker| code.matches(maker).count())
+        .sum()
+}
+
 /// The design system owns raw drawing values.
 fn design_or_capture(path: &str) -> bool {
     path.starts_with("src/design/")
@@ -889,6 +917,10 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
                     *counts.entry(format!("{key} {rule}")).or_default() += 1;
                 }
             }
+            let focus: usize = code.lines().map(|line| page_focus(key, line)).sum();
+            if focus > 0 {
+                *counts.entry(format!("{key} page-focus")).or_default() += focus;
+            }
             for rule in message_rules(key, &text, code.lines().count()) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
             }
@@ -951,6 +983,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                     "Make a sheet's fact with `design::fact::line` and a tile label that holds its number with `fact::tile_label` (M5)"
                 }
                 "arrow-label" => "Give the control its word: a back control says where it goes",
+                "page-focus" => {
+                    "A page draws only its content: the shell's page area holds the keyboard while no control has it, and a page's keys go in `pages::keys`. A field, a list or a menu takes its focus from its kit part. A new focus place inside a page is a decision: raise the file's count with the reason in the PR"
+                }
                 "ban-allow" => {
                     "Call the part that clippy.toml names in the ban's reason. A new suppression of a ban is a decision: raise the file's count with the reason in the PR"
                 }
@@ -1104,6 +1139,33 @@ fn the_lint_finds_what_it_should() {
     assert!(violations("// rgb(0x000000) in a comment").is_empty());
     assert!(violations("div().bg(gpui::transparent_black())").is_empty());
     assert!(violations("font_id.size = prose.size();").is_empty());
+    // A focusable element in a page, by each way GPUI makes one; the kit's parts and a comment
+    // make none.
+    for (line, count) in [
+        ("let focus = cx.focus_handle();", 1),
+        ("div().track_focus(&focus)", 1),
+        ("div().id(\"page\").focusable()", 1),
+        ("div().id(\"page\").tab_index(0)", 1),
+        ("div().id(\"page\").tab_stop(true)", 1),
+        ("cx.focus_handle().tab_stop(true)", 2),
+        ("div().track_focus(&cx.focus_handle())", 2),
+        ("// a page has no track_focus(&focus)", 0),
+        ("kit::Row::new(id, name).focus_handle(&focus)", 0),
+    ] {
+        assert_eq!(
+            page_focus("src/gui/pages/world/mod.rs", line),
+            count,
+            "{line}"
+        );
+    }
+    assert_eq!(
+        page_focus("src/gui/kit/field.rs", "div().track_focus(&focus)"),
+        0
+    );
+    assert_eq!(
+        page_focus("src/gui/mod.rs", "div().track_focus(&self.focus)"),
+        0
+    );
     assert_eq!(
         violations("format!(\"Not in this campaign's packages.\")"),
         ["straight-apostrophe"]

@@ -95,17 +95,8 @@ pub(crate) fn render_group_in_plan(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut editor = div().key_context("Encounters");
-    if let Some(focus) = root.page_focus.of(crate::Page::Encounters).cloned() {
-        if window
-            .focused(cx)
-            .is_none_or(|focused| focused == root.focus)
-        {
-            window.focus(&focus, cx);
-        }
-        editor = editor.track_focus(&focus);
-    }
-    editor
+    div()
+        .key_context("Encounters")
         .size_full()
         .child(group::render(root, window, cx))
         .into_any_element()
@@ -130,15 +121,9 @@ pub(crate) fn render(
         Some(PageShown::Encounter) => editor::render(root, window, cx),
         Some(PageShown::Group) => group::render(root, window, cx),
     };
-    let mut page = div().key_context("Encounters");
-    if let Some(focus) = root.page_focus.of(crate::Page::Encounters).cloned() {
-        let lost = window
-            .focused(cx)
-            .is_none_or(|focused| focused == root.focus);
-        if lost {
-            window.focus(&focus, cx);
-        }
-        page = page.track_focus(&focus);
-    }
-    page.size_full().child(body).into_any_element()
+    div()
+        .key_context("Encounters")
+        .size_full()
+        .child(body)
+        .into_any_element()
 }

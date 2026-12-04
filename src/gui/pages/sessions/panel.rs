@@ -7,11 +7,13 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div,
 use std::rc::Rc;
 use theme::{M, S, Type, colors};
 
+/// The panel, with the `NoteText` of the note it drew when it drew an editable note.
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Option<super::note::NoteText>) {
+    let mut text = None;
     let c = colors();
     let (title, date) = root.app.sessions.gv_panel_title();
     let status = root
@@ -64,7 +66,11 @@ pub(super) fn render(
         PanelState::Note { .. } if root.app.sessions.gv_conflict() => {
             super::note::conflict(root, window, cx)
         }
-        PanelState::Note { .. } => super::note::editor(root, super::note::Frame::Panel, window, cx),
+        PanelState::Note { .. } => {
+            let (editor, drawn) = super::note::panel_editor(root, window, cx);
+            text = drawn;
+            editor
+        }
     };
     let lines = root.app.sessions.gv_panel_footer();
     let footer = footer::lines(
@@ -73,7 +79,7 @@ pub(super) fn render(
         Rc::new(|root, press, _, _| root.app.sessions.gv_panel_press(press)),
         cx,
     );
-    div()
+    let panel = div()
         .flex()
         .flex_col()
         .size_full()
@@ -95,5 +101,6 @@ pub(super) fn render(
                     .children(footer),
             )
         })
-        .into_any_element()
+        .into_any_element();
+    (panel, text)
 }
