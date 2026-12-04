@@ -99,11 +99,16 @@ impl Message {
     /// mark, its icon, the least words (`ONE_LINE_WORDS`), the gap and the actions. A place
     /// narrower than this draws no such message (a DM screen tile gives its lines to the page).
     pub fn one_line_least(window: &Window, actions: gpui::Pixels) -> gpui::Pixels {
+        Self::lead(window) + ONE_LINE_WORDS + L + actions
+    }
+
+    /// The width before a message's text edge: its mark, the room after it and its widest icon.
+    pub fn lead(window: &Window) -> gpui::Pixels {
         let icon = [Tone::Info, Tone::Success, Tone::Warning, Tone::Error]
             .into_iter()
             .map(|tone| super::measure::icon_width(window, Type::Body, tone.parts().0))
             .fold(gpui::px(0.0), gpui::Pixels::max);
-        MARK_WIDTH + (S - MARK_WIDTH + gpui::px(1.0)) + icon + XS + ONE_LINE_WORDS + L + actions
+        MARK_WIDTH + (S - MARK_WIDTH + gpui::px(1.0)) + icon + XS
     }
 
     /// The words are a shorter form of `whole` (a fitted notice): `whole` is their name and
@@ -191,7 +196,9 @@ impl RenderOnce for Message {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(L)
+                    // A `line_start` Undo hangs `hang` left of its place: the gap gives it back,
+                    // so its frame stands `L` after the words.
+                    .gap(L + self.hang)
                     .child(div().flex_1().min_w_0().truncate().child(text))
                     .when_some(band, |line, band| line.child(band.flex_none())),
             )

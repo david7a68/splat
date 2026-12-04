@@ -15,6 +15,13 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   start it, resume it, or continue the fight played last. Select a fight's name
   to read it in Lookup. While a fight is open, **Add to fight** adds a group to
   it and stays on the screen; **Undo** in the tile takes it out again.
+- A **Quick actions** tile shows the house rules' quick actions you chose in its
+  settings, as buttons. Select one, or press its number (1 to 9) while the tile
+  has the keyboard, to make it as Trackers does. Its result and **Undo** show at
+  the tile's foot. An action that is no longer in play shows its name, muted.
+- A **Due** tile lists what Trackers has due. Select a notice, or press Enter on
+  it, for **Done**; select **Dismiss**, or press Delete, to dismiss it. Its
+  result and **Undo** show at the tile's foot, and on Trackers.
 - With more than one grid, select a dot under the grid to show it. Point at a
   dot, or focus it with Tab, to see the grid's outline.
 - Select **Arrange** to change the screen: drag a tile to move it, drag its

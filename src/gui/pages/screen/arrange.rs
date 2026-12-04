@@ -38,6 +38,8 @@ const ADDABLE: &[fn() -> Kind] = &[
     || Kind::Party,
     || Kind::Encounters,
     || Kind::Run,
+    || Kind::QuickActions(crate::screen::QuickActions::default()),
+    || Kind::Due,
     // On this session's `What happened`, until its settings (which open at once) say otherwise.
     || {
         Kind::Section(screen::Section::this_session(

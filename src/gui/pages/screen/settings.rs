@@ -114,41 +114,43 @@ pub(super) fn dialog(
     if let Some(reason) = waits {
         dialog = dialog.child(div().child(kit::text(Type::Small, c.muted, reason)));
     }
-    if let Some(reason) = &refused {
-        dialog = dialog.child(refusal(reason, "tile"));
-    }
-    match refused {
-        Some(Reason::Changed) => {
-            dialog = dialog
-                .action(
-                    kit::Button::secondary("screen-settings-keep", "Keep editing").on_click(
-                        cx.listener(|root, _, window, cx| {
-                            if let Some(Form::Settings(open)) = super::mode(root, window).form_mut()
-                            {
-                                open.refused = None;
-                            }
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .destructive(
-                    kit::Button::destructive("screen-settings-discard", "Discard").on_click(
-                        cx.listener(|root, _, window, cx| {
-                            arrange::close(root, window, cx);
-                        }),
-                    ),
-                );
-        }
-        Some(Reason::Gone) | Some(Reason::Rule(Why::OtherKind)) => {
-            dialog = dialog.destructive(
-                kit::Button::destructive("screen-settings-discard", "Discard").on_click(
-                    cx.listener(|root, _, window, cx| {
-                        arrange::close(root, window, cx);
-                    }),
-                ),
+    let discard = || {
+        kit::Button::destructive("screen-settings-discard", "Discard")
+            .density(crate::gui::theme::Density::Read)
+            .on_click(cx.listener(|root, _, window, cx| {
+                arrange::close(root, window, cx);
+            }))
+    };
+    // A refusal's choices are the message's (`kit::Message`): they start at its text, the safe
+    // one first, then `L` before `Discard`.
+    match &refused {
+        Some(reason @ Reason::Changed) => {
+            let keep = kit::Button::secondary("screen-settings-keep", "Keep editing")
+                .density(crate::gui::theme::Density::Read)
+                .on_click(cx.listener(|root, _, window, cx| {
+                    if let Some(Form::Settings(open)) = super::mode(root, window).form_mut() {
+                        open.refused = None;
+                    }
+                    cx.notify();
+                }));
+            dialog = dialog.child(
+                refusal(reason, "tile")
+                    .actions_under()
+                    .action(keep)
+                    .destructive(discard()),
             );
         }
-        _ => {
+        Some(reason @ (Reason::Gone | Reason::Rule(Why::OtherKind))) => {
+            dialog = dialog.child(
+                refusal(reason, "tile")
+                    .actions_under()
+                    .destructive(discard()),
+            );
+        }
+        other => {
+            if let Some(reason) = other {
+                dialog = dialog.child(refusal(reason, "tile"));
+            }
             dialog = dialog
                 .action(
                     kit::Button::secondary("screen-settings-cancel", "Cancel").on_click(

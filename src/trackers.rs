@@ -727,7 +727,6 @@ impl Trackers {
 
     /// Work the values, the notices, the histories and the newest act out of the ledger again.
     fn settle(&mut self) {
-        self.count_settle();
         self.state = replay(&self.rules, &self.ledger, &self.today);
         self.history = history::rows(&self.rules, &self.ledger, &self.state);
         self.problems = history::problems(&self.rules, &self.state);
@@ -736,6 +735,9 @@ impl Trackers {
 
     /// The newest act of the session being played, and the result line's words for it.
     fn settle_result(&mut self) {
+        // The newest act's owner changes with it, also on a switch of the session played: a view
+        // that keeps what it worked out by the revision works it out again.
+        self.count_settle();
         self.newest = undo_target(&self.ledger, self.played);
         self.result = (!self.newest.is_empty()).then(|| {
             (
@@ -881,13 +883,30 @@ impl Trackers {
         }
     }
 
-    /// A quick action, on the line of `instance`, named by its label alone: the tests' press.
+    /// A quick action, on the line of `instance`, named by its label alone: the tests' press. An
+    /// amount is typed on Trackers, so a failed act opens Trackers' field again with it.
     #[cfg(feature = "test-support")]
     pub fn press(&mut self, key: &str, instance: Option<&str>, label: &str, asked: Option<i64>) {
         self.press_at(key, instance, label.into(), asked);
+        if let Some(amount) = asked
+            && self.reason.is_some()
+            && let Some(quick) = self
+                .rules
+                .def(key)
+                .and_then(|def| def.quick.iter().find(|quick| quick.label == label))
+        {
+            let action = ActionRef::of(key, instance, quick);
+            let asked = view::Asked {
+                amount,
+                from: view::AskedIn::Trackers,
+            };
+            self.view.ask_again(action, &asked);
+        }
     }
 
-    /// A quick action, named by its label and, from a drawn button, its place in `quick`.
+    /// A quick action, named by its label and, from a reference, what it does. A view's
+    /// press comes here through `view::Act::Press`, which opens its amount field again when the
+    /// act recorded nothing.
     pub fn press_at(
         &mut self,
         key: &str,
@@ -895,19 +914,12 @@ impl Trackers {
         action: QuickRef<'_>,
         asked: Option<i64>,
     ) {
-        let label = action.label;
         self.act(Act::Press {
             key,
             instance,
             action,
             asked,
         });
-        // A typed number of an act that recorded nothing stays in its field.
-        if let Some(amount) = asked
-            && self.reason.is_some()
-        {
-            self.view.ask_again(key, instance, label, amount);
-        }
     }
 
     /// A notice's `Roll <table>`: for the next name when the table names its rolls.

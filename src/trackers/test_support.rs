@@ -69,6 +69,13 @@ impl Trackers {
         &self.problems
     }
 
+    /// The ticket of the newest act's footer line, as a view shows it now.
+    pub fn test_newest_ticket(&self) -> Option<crate::design::results::Ticket> {
+        self.played_owner()
+            .and_then(|owner| self.results.get(&owner))
+            .map(|shown| shown.ticket_for_caller_test())
+    }
+
     pub fn test_typed(&self) -> Option<&str> {
         self.view.typed()
     }

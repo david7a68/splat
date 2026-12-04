@@ -40,6 +40,10 @@ pub enum Kind {
     Encounters,
     /// The open fight: its round, whose turn it is and its sides.
     Run,
+    /// The quick actions chosen in its settings, as buttons.
+    QuickActions(QuickActions),
+    /// The Due list of the trackers.
+    Due,
     /// The words under one heading of a note (`Section`).
     Section(Section),
     /// The window's one Lookup, drawn in the grid in place of the side panel. A grid holds at
@@ -98,6 +102,32 @@ impl Unknown {
     /// The whole tile as the file holds it.
     pub fn raw(&self) -> &Map<String, Value> {
         &self.raw
+    }
+}
+
+/// A quick-action tile's settings: the quick actions chosen, in the order the DM ticked them,
+/// each by its reference (`trackers::ActionRef`). The file keeps a reference whose action is no
+/// longer in play; the tile shows it as missing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct QuickActions {
+    #[serde(default)]
+    pub actions: Vec<crate::trackers::ActionRef>,
+}
+
+impl QuickActions {
+    /// What the chosen action `reference` names among all the trackers' quick actions
+    /// (`Trackers::quick_actions`, before any view leaves one out): those whose reference is
+    /// its own, by tracker, line, label and what it does. Two equal actions are `Many`, and the
+    /// tile presses neither: it never guesses, and never takes an action by its place.
+    pub fn resolve<'a>(
+        reference: &crate::trackers::ActionRef,
+        actions: &'a [crate::trackers::view::QuickAction],
+    ) -> super::resolved::Resolved<&'a crate::trackers::view::QuickAction> {
+        super::resolved::Resolved::from_matches(
+            actions
+                .iter()
+                .filter(|action| action.reference == *reference),
+        )
     }
 }
 
@@ -198,6 +228,9 @@ pub struct Spec {
     pub default: Span,
 }
 
+/// A quick-action tile's `kind` in the file.
+const QUICK_ACTIONS: &str = "quick-actions";
+
 const fn span(cols: u16, rows: u32) -> Span {
     Span { cols, rows }
 }
@@ -220,6 +253,18 @@ impl Kind {
                 title: "Fight",
                 least: span(2, 1),
                 default: span(3, 2),
+            },
+            Self::QuickActions(_) => Spec {
+                title: "Quick actions",
+                least: span(2, 1),
+                default: span(3, 2),
+            },
+            Self::Due => Spec {
+                title: "Due",
+                // Three columns: at the least width a notice's words keep room for three words
+                // on their first line beside `Done`.
+                least: span(3, 2),
+                default: span(3, 3),
             },
             Self::Section(_) => Spec {
                 title: "Section",
@@ -263,6 +308,8 @@ impl Kind {
             | Self::Party
             | Self::Encounters
             | Self::Run
+            | Self::QuickActions(_)
+            | Self::Due
             | Self::Lookup
             | Self::Entries(_) => Title::Kind(self.spec().title.to_owned()),
         }
@@ -274,7 +321,12 @@ impl Kind {
     /// (`Party`): its stand-in is its title line only. It never repeats the title.
     pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party | Self::Encounters | Self::Run | Self::Lookup => None,
+            Self::Party | Self::Encounters | Self::Run | Self::Due | Self::Lookup => None,
+            Self::QuickActions(quick) => Some(match quick.actions.len() {
+                0 => "None chosen".to_owned(),
+                1 => "1 action chosen".to_owned(),
+                n => format!("{n} actions chosen"),
+            }),
             Self::Section(section) => Some(section.summary()),
             Self::Entries(pins) => Some(match pins.len() {
                 0 => "No entries".to_owned(),
@@ -302,6 +354,21 @@ impl Kind {
             Some("party") => Self::Party,
             Some("encounters") => Self::Encounters,
             Some("run") => Self::Run,
+            Some("due") => Self::Due,
+            // Settings that do not read keep the whole tile, and say why.
+            Some(QUICK_ACTIONS) => match tile
+                .get("actions")
+                .map(|actions| serde_json::from_value(actions.clone()))
+                .transpose()
+            {
+                Ok(actions) => Self::QuickActions(QuickActions {
+                    actions: actions.unwrap_or_default(),
+                }),
+                Err(reason) => {
+                    let why = CannotShow::Unreadable(sentence(&reason.to_string()));
+                    return (Self::kept(tile, why), Map::new());
+                }
+            },
             Some("lookup") => Self::Lookup,
             Some("entries") => match Pins::read(tile.get("pins")) {
                 Ok(pins) => {
@@ -332,6 +399,10 @@ impl Kind {
         for field in ["id", "col", "row", "cols", "rows", "kind"] {
             tile.remove(field);
         }
+        // A kind's own settings leave what it keeps as unknown.
+        if let Self::QuickActions(_) = known {
+            tile.remove("actions");
+        }
         (known, tile)
     }
 
@@ -343,6 +414,15 @@ impl Kind {
             Self::Party => word("party"),
             Self::Encounters => word("encounters"),
             Self::Run => word("run"),
+            Self::Due => word("due"),
+            Self::QuickActions(quick) => {
+                let mut fields = word(QUICK_ACTIONS);
+                fields.insert(
+                    "actions".to_owned(),
+                    serde_json::to_value(&quick.actions).expect("references are plain data"),
+                );
+                fields
+            }
             Self::Section(section) => section.fields(),
             Self::Lookup => word("lookup"),
             Self::Entries(pins) => {

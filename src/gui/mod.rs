@@ -609,8 +609,12 @@ impl SplatRoot {
         }
         let view_takes_escape = if app.lookup.on_trackers() {
             // Escape ends a typed amount, not Lookup (the field loses focus).
-            if app.trackers.takes_escape() {
-                app.trackers.end_asking(false, 0);
+            if app
+                .trackers
+                .takes_escape(&crate::trackers::view::AskedIn::Trackers)
+            {
+                app.trackers
+                    .end_asking(&crate::trackers::view::AskedIn::Trackers, false);
                 cx.notify();
                 return true;
             }

@@ -4476,11 +4476,102 @@ fn a_tile_kind_keeps_only_view_state() {
     );
 }
 
-/// Tile `id`'s box on the grid `Table`.
+/// The Tournament's quick actions as a quick-action tile chooses them: two from the race clock,
+/// the one that asks for an amount, and one on a line of the seals.
+const RACE_ACTIONS: &str = r#"[
+          { "tracker": "race_clock", "label": "Enter room", "does": { "add": 10 } },
+          { "tracker": "race_clock", "label": "Cistern or Sands", "does": { "add": 20 } },
+          { "tracker": "race_clock", "label": "Fight minute", "does": { "add": "ask" } },
+          { "tracker": "seals", "for": "Party", "label": "Take seal", "does": { "add": 1 } }
+        ]"#;
+
+/// A grid of the trackers' tiles: a quick-action tile with the race's actions (3 rows, so its
+/// buttons and a result line show whole at each size), the same at its least span (2 × 1, so its buttons wrap and scroll), one with none chosen, and two Due tiles,
+/// one at its least span (2 × 2).
+fn tracker_tiles() -> String {
+    format!(
+        r#"{{
+  "version": 1,
+  "grids": [
+    {{ "id": "table", "name": "Table", "tiles": [
+      {{ "id": "quick", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "quick-actions",
+        "actions": {RACE_ACTIONS} }},
+      {{ "id": "due", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "due" }},
+      {{ "id": "narrow", "col": 8, "row": 0, "cols": 2, "rows": 1, "kind": "quick-actions",
+        "actions": {RACE_ACTIONS} }},
+      {{ "id": "small", "col": 9, "row": 2, "cols": 3, "rows": 2, "kind": "due" }},
+      {{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }}
+    ] }}
+  ]
+}}"#
+    )
+}
+
+/// The Tournament's note in play, tonight's session, and the DM screen with the trackers' tiles.
+fn trackers_screen(name: &str, window: (f32, f32)) -> Shell {
+    let mut shell = at(name, window);
+    crate::gui::pages::trackers::tests::race_in_play(&mut shell);
+    crate::gui::pages::trackers::tests::the_race_session(&mut shell);
+    shell.click("DM screen");
+    assert_eq!(shell.read(|root| root.app.page), Page::Screen);
+    write_screen(&mut shell, &tracker_tiles());
+    shell
+}
+
+/// An outside edit of the Tournament's house rule note, read through the app's own check of the
+/// files: it waits until the trackers' definitions are the note's new ones.
+fn tournament_changed(shell: &mut Shell, bytes: &[u8]) {
+    let before = shell.read(|root| format!("{:?}", root.app.trackers.rules.trackers));
+    shell.outside_change_of("Tournament.md", bytes, move |root| {
+        format!("{:?}", root.app.trackers.rules.trackers) != before
+    });
+}
+
+/// The tile `id`'s box on the grid `Table`.
 fn tile_box(shell: &mut Shell, id: &str) -> Bounds<Pixels> {
     shell
         .bounds(&format!("id:screen-tile-table-{id}-box"))
         .unwrap_or_else(|| panic!("the tile {id}"))
+}
+
+/// The words painted in the tile `id`, joined.
+fn words_in(shell: &mut Shell, id: &str) -> String {
+    let tile = tile_box(shell, id);
+    shell
+        .texts()
+        .into_iter()
+        .filter(|(_, at)| tile.contains(&at.center()))
+        .map(|(words, _)| words)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether a target named `name` lies in the tile `id`.
+fn in_tile(shell: &mut Shell, id: &str, name: &str) -> bool {
+    let tile = tile_box(shell, id);
+    crate::gui::kit::probe::find_all(name)
+        .iter()
+        .any(|at| tile.contains(&at.center()))
+}
+
+fn race_clock(shell: &mut Shell) -> i64 {
+    shell.read(|root| {
+        let trackers = &root.app.trackers;
+        trackers.state.value(&trackers.rules, "race_clock", None)
+    })
+}
+
+/// The trackers' newest entries as a press made them, without what tells two presses apart
+/// (ids, the session, the press's own id).
+fn newest_change(shell: &mut Shell) -> Vec<(Option<String>, Option<i64>, Option<String>)> {
+    shell.read(|root| {
+        root.app
+            .trackers
+            .newest()
+            .iter()
+            .map(|entry| (entry.tracker.clone(), entry.add, entry.why.clone()))
+            .collect()
+    })
 }
 
 /// Whether tile `id` itself has the keyboard (not a row or a control in it).
@@ -4494,6 +4585,706 @@ fn tile_has_keyboard(shell: &mut Shell, id: &str) -> bool {
                 .any(|(key, state)| key.tile().0 == id && state.focus.is_focused(window))
         })
     })
+}
+
+/// The Due tile is one more view of the trackers' Due list: after a press that makes a notice
+/// due, its rows are Trackers' notices in their order; Enter on a row is `Done` and the notice is
+/// gone from Trackers; the tile's Undo brings it back in both; Delete is `Dismiss`. Its result is
+/// the trackers' one result: after A (Done in the tile) and an unrelated B on Trackers, Undo is
+/// B's by the trackers' rule (the newest act), B's change stays until then, and the tile offers
+/// no Undo of A while B is newest. The keyboard goes with the notice, not the place: when the
+/// notice before it goes, it stays on its own; when its own goes, the tile takes it. Captures:
+/// empty, a notice with proposed changes, focused, with its result, several notices with a
+/// chosen row.
+#[test]
+fn the_due_tile_is_the_trackers_due_list() {
+    for window in SIZES {
+        let suffix = dims(window);
+        let mut shell = trackers_screen(&sized("screen-due", window), window);
+        // The first Bell proposes a change: the crowd's favor.
+        let note = campaign_file(&mut shell, "Tournament.md");
+        let text = fs::read_to_string(&note).unwrap();
+        let bell = "Roll each rival. Check d6 for wandering.\n";
+        let at = text.find(bell).expect("the first Bell") + bell.len();
+        let mut proposes = text.clone();
+        proposes.insert_str(at, ">       changes:\n>       - {tracker: favor, add: 1}\n");
+        tournament_changed(&mut shell, proposes.as_bytes());
+        assert!(
+            words_in(&mut shell, "due").contains(super::tiles::NOTHING_DUE),
+            "nothing is due yet"
+        );
+        assert!(
+            words_in(&mut shell, "none").contains(super::tiles::NONE_CHOSEN),
+            "a quick-action tile with none chosen says so"
+        );
+        shell.capture(&format!("screen-trackers__01-empty__{suffix}"));
+        // A press that passes a mark: the Bell is due, in the tile as on Trackers.
+        shell.click("id:screen-quick-table-quick-1");
+        let due: Vec<String> = shell.read(|root| {
+            crate::trackers::view::due_rows(&root.app.trackers)
+                .into_iter()
+                .map(|row| row.parts.done_name)
+                .collect()
+        });
+        assert_eq!(due, ["Done: Bell"], "the trackers' Due list");
+        assert!(
+            words_in(&mut shell, "due").contains("Crowd Favor +1"),
+            "the proposed change under its words: {}",
+            words_in(&mut shell, "due")
+        );
+        for (at, name) in due.iter().enumerate() {
+            let row = row_press(&mut shell, "table", "due", at);
+            assert!(
+                shell.bounds(&row).is_some() && in_tile(&mut shell, "due", name),
+                "row {at} of the tile is {name}"
+            );
+        }
+        assert_eq!(
+            row_ids(&mut shell, "table", "due").len(),
+            due.len(),
+            "and no other row"
+        );
+        assert!(
+            in_tile(&mut shell, "quick", "Undo: Cistern or Sands")
+                && !in_tile(&mut shell, "due", "Undo: Cistern or Sands"),
+            "the press's result is in the tile it was made in, not in the Due tile"
+        );
+        shell.capture(&format!("screen-trackers__02-notice-and-result__{suffix}"));
+        // The keyboard on the Due tile's first row; Enter is `Done`.
+        shell.press("alt-2 down");
+        assert_eq!(row_with_keyboard(&mut shell), Some(0));
+        shell.capture(&format!("screen-trackers__03-due-focused__{suffix}"));
+        shell.press("enter");
+        assert_eq!(
+            shell.read(|root| root.app.trackers.due()),
+            0,
+            "Done ended it"
+        );
+        let undo = "Undo: Bell done";
+        assert!(
+            in_tile(&mut shell, "due", undo) && !in_tile(&mut shell, "quick", undo),
+            "Done's result and its Undo are in the Due tile"
+        );
+        // Trackers beside the page: the notice is gone there too, and its footer shows the one
+        // result.
+        shell.press("ctrl-t");
+        assert!(shell.read(|root| root.app.lookup.on_trackers()));
+        assert!(
+            !crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with("id:trackers-due-")),
+            "Trackers has no Due row"
+        );
+        assert_eq!(
+            crate::gui::kit::probe::find_all(undo).len(),
+            3,
+            "the one result: in both Due tiles and on Trackers"
+        );
+        shell.capture(&format!("screen-trackers__04-due-result__{suffix}"));
+        // The tile's Undo brings the notice back in both.
+        let undo_at = crate::gui::kit::probe::find_all(undo)
+            .into_iter()
+            .find(|at| tile_box(&mut shell, "due").contains(&at.center()))
+            .expect("the tile's Undo");
+        shell.click_at(undo_at.center());
+        assert_eq!(shell.read(|root| root.app.trackers.due()), 1, "Undo: back");
+        assert!(
+            {
+                let row = row_press(&mut shell, "table", "due", 0);
+                shell.bounds(&row).is_some()
+            } && crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with("id:trackers-due-") && name.ends_with("-done")),
+            "in the tile and on Trackers"
+        );
+        shell.press("ctrl-t");
+        assert!(shell.read(|root| !root.app.lookup.open), "Lookup closes");
+        // Delete on the row is `Dismiss`.
+        shell.press("alt-2 down delete");
+        assert_eq!(shell.read(|root| root.app.trackers.due()), 0, "dismissed");
+        assert!(
+            in_tile(&mut shell, "due", "Undo: Bell dismissed"),
+            "Dismiss's result is in the tile: {}",
+            words_in(&mut shell, "due")
+        );
+        if window == SIZES[0] {
+            // A chosen row in a tile whose body scrolls: its words on the tile's text edge, its
+            // ring before the scroll lane.
+            shell.click("Undo: Bell dismissed");
+            for _ in 0..3 {
+                shell.click("id:screen-quick-table-quick-1");
+            }
+            assert_eq!(shell.read(|root| root.app.trackers.due()), 4, "four Bells");
+            shell.press("alt-2 down down");
+            assert_eq!(row_with_keyboard(&mut shell), Some(1));
+            let tile = tile_box(&mut shell, "due");
+            let last = row_press(&mut shell, "table", "due", 3);
+            let last = shell.bounds(&last);
+            assert!(
+                last.is_none_or(|last| last.bottom() > tile.bottom()),
+                "the body scrolls: the last row is below the tile"
+            );
+            shell.capture(&format!("screen-trackers__06-chosen-scrolls__{suffix}"));
+        }
+        if window != SIZES[1] {
+            continue;
+        }
+        // A, an unrelated B, and Undo by the trackers' rule.
+        shell.click("Undo: Bell dismissed");
+        assert_eq!(shell.read(|root| root.app.trackers.due()), 1);
+        let first = row_press(&mut shell, "table", "due", 0);
+        shell.click(&first);
+        assert_eq!(shell.read(|root| root.app.trackers.due()), 0, "A: Done");
+        let favor = |shell: &mut Shell| {
+            shell.read(|root| {
+                let trackers = &root.app.trackers;
+                trackers.state.value(&trackers.rules, "favor", None)
+            })
+        };
+        // A's Done applied its proposed change.
+        let after_a = favor(&mut shell);
+        assert_eq!(after_a, 1, "A applied the Bell's change");
+        shell.press("ctrl-t");
+        shell.click("Crowd loves it");
+        assert_eq!(favor(&mut shell), after_a + 1, "B: on Trackers");
+        assert!(
+            !in_tile(&mut shell, "due", undo),
+            "while B is the newest act, the Due tile offers no Undo of A"
+        );
+        assert_eq!(shell.read(|root| root.app.trackers.due()), 0, "A stays");
+        assert_eq!(
+            crate::gui::kit::probe::find_all("Undo: Crowd loves it").len(),
+            1,
+            "B's result is on Trackers only: no tile offers its action"
+        );
+        shell.click("Undo: Crowd loves it");
+        assert_eq!(favor(&mut shell), after_a, "Undo takes the newest act, B");
+        assert_eq!(shell.read(|root| root.app.trackers.due()), 0, "A stays");
+        assert!(
+            in_tile(&mut shell, "due", undo),
+            "A is the newest act again, with its Undo in the Due tile"
+        );
+        // Two notices, the keyboard on the second. When the first goes, the keyboard stays on
+        // its notice, now the first row; when its own goes, the tile takes it.
+        shell.press("ctrl-t");
+        shell.click("id:screen-quick-table-quick-1");
+        shell.click("id:screen-quick-table-quick-1");
+        let notices = |shell: &mut Shell| {
+            shell.read(|root| {
+                crate::trackers::view::due_rows(&root.app.trackers)
+                    .into_iter()
+                    .map(|row| row.notice.id)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let both = notices(&mut shell);
+        assert_eq!(both.len(), 2, "two Bells are due");
+        shell.press("alt-2 down down");
+        assert_eq!(row_with_keyboard(&mut shell), Some(1));
+        shell.capture(&format!("screen-trackers__05-several-chosen__{suffix}"));
+        shell.update(|root, _, cx| {
+            let first = crate::trackers::view::due_rows(&root.app.trackers).remove(0);
+            root.app
+                .trackers
+                .press_done(&first.notice, &first.parts.ticks);
+            cx.notify();
+        });
+        assert_eq!(notices(&mut shell), both[1..], "the first is done");
+        assert_eq!(
+            row_with_keyboard(&mut shell),
+            Some(0),
+            "the keyboard stayed on its notice"
+        );
+        // Tab to a control in the row (`Done`, then `Dismiss`): the row keeps the keyboard. When
+        // its notice goes, the keyboard goes back to the tile from there too.
+        shell.press("tab tab");
+        assert!(
+            row_with_keyboard(&mut shell) == Some(0) && !tile_has_keyboard(&mut shell, "due"),
+            "a control in the row has the keyboard"
+        );
+        shell.update(|root, _, cx| {
+            let last = crate::trackers::view::due_rows(&root.app.trackers).remove(0);
+            root.app
+                .trackers
+                .press_done(&last.notice, &last.parts.ticks);
+            cx.notify();
+        });
+        assert!(notices(&mut shell).is_empty(), "its own is done");
+        assert!(
+            tile_has_keyboard(&mut shell, "due"),
+            "its row is gone: the tile has the keyboard"
+        );
+        shell.press("enter");
+        assert!(
+            tile_has_keyboard(&mut shell, "due") && notices(&mut shell).is_empty(),
+            "Enter acts on nothing"
+        );
+    }
+}
+
+/// The campaign's file `name`.
+fn campaign_file(shell: &mut Shell, name: &str) -> std::path::PathBuf {
+    shell.read(|root| {
+        root.app
+            .campaigns
+            .active_campaign()
+            .expect("a campaign")
+            .path
+            .join(name)
+    })
+}
+
+/// Press the target `name` in the tile `id` (two tiles can show one result).
+fn click_in(shell: &mut Shell, id: &str, name: &str) {
+    let tile = tile_box(shell, id);
+    let at = crate::gui::kit::probe::find_all(name)
+        .into_iter()
+        .find(|at| tile.contains(&at.center()))
+        .unwrap_or_else(|| panic!("{name:?} in the tile {id}"));
+    shell.click_at(at.center());
+}
+
+/// Whether `a` comes before `b` in reading order: a line above, or on one line to its left.
+fn reads_before(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    let (a, b) = (a.center(), b.center());
+    let line = px(12.0);
+    a.y + line < b.y || ((a.y - b.y).abs() < line && a.x < b.x)
+}
+
+/// Where the words `words` were painted in the tile `id`.
+fn words_at(shell: &mut Shell, id: &str, words: &str) -> Bounds<Pixels> {
+    let tile = tile_box(shell, id);
+    shell
+        .texts()
+        .into_iter()
+        .find(|(painted, at)| painted == words && tile.contains(&at.center()))
+        .map(|(_, at)| at)
+        .unwrap_or_else(|| panic!("{words:?} in the tile {id}"))
+}
+
+/// The quick-action tile presses the trackers' own actions: a press and digit N make the change
+/// the Trackers page's own button makes, with the trackers' result and Undo in the tile; a digit
+/// typed in the amount field is the field's, and the field is the tile's alone (Trackers beside it
+/// draws its button, and Trackers' blur does not close it); an action taken out of play by an
+/// outside edit of the note shows as missing in its own slot while the later ones keep their
+/// digits; the settings' Save writes the tile's actions in the order they were ticked, with the
+/// page's Undo, and a Save after an outside change of the tile says so. Two actions with one
+/// label: the tile's reference names both and presses neither, and the settings tell them apart
+/// by what they do (`does`), so a tile presses the one it names, also after an edit swaps the
+/// two, and shows that act's result only. Captures:
+/// content and least span, focused with a footer line, the amount field and its refusal, a
+/// missing action, the settings dialog, and the result of an act that recorded nothing.
+#[test]
+fn the_quick_action_tile_presses_the_trackers_actions() {
+    for window in SIZES {
+        let suffix = dims(window);
+        let mut shell = trackers_screen(&sized("screen-quick", window), window);
+        // A press in the tile, and the same action on Trackers: one change.
+        shell.click("id:screen-quick-table-quick-0");
+        assert_eq!(race_clock(&mut shell), 10);
+        let from_tile = newest_change(&mut shell);
+        assert!(
+            in_tile(&mut shell, "quick", "Undo: Enter room"),
+            "the result and its Undo are in the tile: {}",
+            words_in(&mut shell, "quick")
+        );
+        click_in(&mut shell, "quick", "Undo: Enter room");
+        assert_eq!(race_clock(&mut shell), 0, "the tile's Undo");
+        // At the least span (2 × 1, one grid row) the buttons wrap and scroll, and the body keeps
+        // its row: the footer has no room there, and the result shows in the taller tile.
+        shell.click("id:screen-quick-table-narrow-0");
+        assert_eq!(race_clock(&mut shell), 10);
+        let narrow = tile_box(&mut shell, "narrow");
+        let first = shell
+            .bounds("id:screen-quick-table-narrow-0")
+            .expect("its first button");
+        assert!(
+            narrow.contains(&first.center()),
+            "the body keeps its row in the least span"
+        );
+        assert!(in_tile(&mut shell, "quick", "Undo: Enter room"));
+        shell.capture(&format!("screen-quick__00-result-least-span__{suffix}"));
+        click_in(&mut shell, "quick", "Undo: Enter room");
+        assert_eq!(race_clock(&mut shell), 0, "its Undo");
+        shell.press("ctrl-t");
+        crate::gui::pages::trackers::tests::press_in_view(&mut shell, "Enter room");
+        assert_eq!(race_clock(&mut shell), 10);
+        assert_eq!(
+            newest_change(&mut shell),
+            from_tile,
+            "the tile's press is Trackers' press"
+        );
+        // Digit N presses action N while the tile has the keyboard; each button shows its digit.
+        shell.press("alt-1 1");
+        assert_eq!(race_clock(&mut shell), 20, "1 is Enter room");
+        assert_eq!(newest_change(&mut shell), from_tile, "the same change");
+        // Tab reaches the first button, which draws the focus ring; the digits stay the tile's.
+        shell.press("tab");
+        assert!(
+            !tile_has_keyboard(&mut shell, "quick")
+                && focused_tile(&mut shell).as_deref() == Some("quick"),
+            "Tab moves to a button in the tile"
+        );
+        shell.capture(&format!("screen-quick__01-focused-result__{suffix}"));
+        // Action 3 asks for an amount: its field opens in its place with the keyboard, in this
+        // tile only; Trackers beside it draws its button. A digit typed there is the field's,
+        // never action 2's press.
+        shell.press("3");
+        assert!(
+            shell.read(|root| root.app.trackers.asking_open()),
+            "it asks"
+        );
+        let fields = crate::gui::kit::probe::find_all("Fight minute words");
+        assert!(
+            fields.len() == 1 && tile_box(&mut shell, "quick").contains(&fields[0].center()),
+            "one field, in the tile"
+        );
+        assert!(
+            shell.bounds("id:trackers-action-race_clock--0-4").is_some(),
+            "Trackers draws its button"
+        );
+        // Trackers' own blur closes only a field opened on Trackers.
+        shell.update(|root, _, _| {
+            root.app
+                .trackers
+                .end_asking(&crate::trackers::view::AskedIn::Trackers, false)
+        });
+        assert!(
+            shell.read(|root| root.app.trackers.asking_open()),
+            "it stays"
+        );
+        shell.type_text("2");
+        assert_eq!(race_clock(&mut shell), 20, "the typed 2 pressed nothing");
+        shell.capture(&format!("screen-quick__02-amount__{suffix}"));
+        shell.press("enter");
+        assert_eq!(
+            race_clock(&mut shell),
+            22,
+            "Enter presses it with the amount"
+        );
+        shell.press("ctrl-t");
+        // An act that records nothing: the note changed on disk since the app read it, so the
+        // typed amount is refused. The field opens again in the tile with the number, and the
+        // tile's footer says why.
+        let note = campaign_file(&mut shell, "Tournament.md");
+        let text = fs::read_to_string(&note).unwrap();
+        fs::write(&note, text.replace("goal: 120", "goal: 121")).unwrap();
+        shell.press("alt-1 3");
+        shell.type_text("5");
+        shell.press("enter");
+        assert_eq!(race_clock(&mut shell), 22, "it recorded nothing");
+        assert!(
+            shell.read(|root| root.app.trackers.reason.is_some()),
+            "and says why"
+        );
+        assert_eq!(
+            shell.read(|root| root.app.trackers.test_typed().map(str::to_owned)),
+            Some("5".to_owned()),
+            "the field keeps the number"
+        );
+        assert_eq!(
+            crate::gui::kit::probe::find_all("Fight minute words").len(),
+            1,
+            "in the tile"
+        );
+        shell.capture(&format!("screen-quick__06-amount-refused__{suffix}"));
+        shell.press("escape");
+        // The rule changes while the amount field is open: Enter presses the action the field
+        // was opened for, so the write finds no such action, says why in the tile's footer, and
+        // the number stays in the field.
+        shell.press("alt-1 3");
+        shell.type_text("4");
+        let minus = fs::read_to_string(&note).unwrap().replace(
+            ">     - label: Fight minute\n>       add: ask",
+            ">     - label: Fight minute\n>       add: -ask",
+        );
+        let before = shell.read(|root| format!("{:?}", root.app.trackers.rules.trackers));
+        shell.synced_change_of("Tournament.md", minus.as_bytes(), move |root| {
+            format!("{:?}", root.app.trackers.rules.trackers) != before
+        });
+        let clock = race_clock(&mut shell);
+        shell.press("enter");
+        assert_eq!(
+            (
+                race_clock(&mut shell),
+                shell.read(|root| root.app.trackers.reason.is_some()),
+                shell.read(|root| root.app.trackers.test_typed().map(str::to_owned)),
+            ),
+            (clock, true, Some("4".to_owned())),
+            "a changed action records nothing, says why, and keeps the number"
+        );
+        // Two tiles with no room for it give the page the trackers' one reason: it shows once.
+        assert_eq!(
+            painted(&mut shell)
+                .matches("That action changed in its note.")
+                .count(),
+            3,
+            "the reason in the quick tile, in the Due tile, and once on the page"
+        );
+        shell.capture(&format!("screen-quick__08-action-changed__{suffix}"));
+        shell.press("escape");
+        // An outside edit of the house rule note takes the second action out of play, read as
+        // the app reads it: its slot names it, muted, and the later actions keep their slots and
+        // digits.
+        let without = text.replace(">     - label: Cistern or Sands\n>       add: 20\n", "");
+        assert_ne!(without, text);
+        tournament_changed(&mut shell, without.as_bytes());
+        let missing = "Cistern or Sands (not in play)";
+        assert!(
+            shell.bounds("id:screen-quick-table-quick-1").is_none(),
+            "slot 2 is not a button"
+        );
+        let missing_at = words_at(&mut shell, "quick", missing);
+        let slot = |shell: &mut Shell, n: usize| {
+            shell
+                .bounds(&format!("id:screen-quick-table-quick-{n}"))
+                .unwrap_or_else(|| panic!("slot {n} is a button"))
+        };
+        let (first, third) = (slot(&mut shell, 0), slot(&mut shell, 2));
+        assert!(
+            reads_before(first, missing_at) && reads_before(missing_at, third),
+            "the missing action is in its own slot, the second"
+        );
+        let seals = |shell: &mut Shell| {
+            shell.read(|root| {
+                let trackers = &root.app.trackers;
+                trackers
+                    .state
+                    .value(&trackers.rules, "seals", Some("Party"))
+            })
+        };
+        let clock = race_clock(&mut shell);
+        shell.press("alt-1 2");
+        assert_eq!(race_clock(&mut shell), clock, "its digit does nothing");
+        assert!(
+            !shell.read(|root| root.app.trackers.asking_open()),
+            "and opens nothing"
+        );
+        shell.press("4");
+        assert_eq!(seals(&mut shell), 1, "4 is still Take seal: Party");
+        shell.press("3");
+        assert!(
+            shell.read(|root| root.app.trackers.asking_open()),
+            "3 is still Fight minute"
+        );
+        shell.press("escape");
+        let path = shell.read(|root| root.app.screen.path().unwrap());
+        let kept: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("the DM screen file")).unwrap();
+        let quick = kept["grids"][0]["tiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tile| tile["id"] == "quick")
+            .expect("the tile quick")
+            .clone();
+        assert_eq!(
+            quick["actions"][1],
+            serde_json::json!({ "tracker": "race_clock", "label": "Cistern or Sands", "does": { "add": 20 } }),
+            "the file keeps the reference in its slot"
+        );
+        shell.capture(&format!("screen-quick__03-missing__{suffix}"));
+        // The settings: tick two in the tile with none, the second first; Save writes them in
+        // that order, and the page's Undo puts the file back.
+        shell.click("Arrange");
+        shell.click("id:screen-settings-table-none");
+        shell.capture(&format!("screen-quick__04-settings__{suffix}"));
+        shell.click("Reach Kitchens seal · Elapsed race time");
+        shell.click("Enter room · Elapsed race time");
+        let before = fs::read(&path).expect("the file");
+        shell.click("Save");
+        let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let none = written["grids"][0]["tiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tile| tile["id"] == "none")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            none["actions"],
+            serde_json::json!([
+                { "tracker": "race_clock", "label": "Reach Kitchens seal", "does": { "add": 10 } },
+                { "tracker": "race_clock", "label": "Enter room", "does": { "add": 10 } },
+            ]),
+            "the actions in the order they were ticked"
+        );
+        assert!(
+            painted(&mut shell).contains("Changed “Quick actions”."),
+            "the page's result"
+        );
+        shell.click("Undo change to “Quick actions”");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "Undo: the bytes from before"
+        );
+        // A Save after an outside change of the tile: the dialog stays, and says so.
+        shell.click("id:screen-settings-table-none");
+        shell.click("Enter room · Elapsed race time");
+        write_screen(
+            &mut shell,
+            &tracker_tiles().replace(
+                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }"#,
+                &format!(
+                    r#"{{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions", "actions": {RACE_ACTIONS} }}"#
+                ),
+            ),
+        );
+        shell.click("Save");
+        assert!(
+            painted(&mut shell)
+                .contains("This tile changed in DM screen.json since you opened it."),
+            "the changed tile's state"
+        );
+        shell.capture(&format!("screen-quick__05-settings-changed__{suffix}"));
+        shell.click("Discard");
+        if window != SIZES[1] {
+            shell.click("Done");
+            continue;
+        }
+        shell.click("Done");
+        write_screen(&mut shell, &tracker_tiles());
+        // Two equal actions: an edit makes `Cistern or Sands` an `Enter room` that adds 10 too.
+        // The tile's `Enter room` names both: it says so, and presses neither.
+        let cistern = ">     - label: Cistern or Sands\n>       add: 20";
+        let equal = text.replace(cistern, ">     - label: Enter room\n>       add: 10");
+        assert_ne!(equal, text);
+        tournament_changed(&mut shell, equal.as_bytes());
+        assert!(
+            words_in(&mut shell, "quick")
+                .contains("Enter room (+10) (more than one action has this name)"),
+            "{}",
+            words_in(&mut shell, "quick")
+        );
+        assert!(shell.bounds("id:screen-quick-table-quick-0").is_none());
+        let clock = race_clock(&mut shell);
+        shell.press("alt-1 1");
+        assert_eq!(race_clock(&mut shell), clock, "1 presses neither");
+        // An `Enter room` that asks beside it, which Trackers leaves out, and a sync that puts
+        // it first: the tile's `Enter room` is still the one that adds 10, and its digit opens
+        // no amount field.
+        let asks = text.replace(cistern, ">     - label: Enter room\n>       add: ask");
+        let asks_first = asks.replacen(
+            ">     - label: Enter room\n>       add: 10\n>     - label: Enter room\n>       add: ask",
+            ">     - label: Enter room\n>       add: ask\n>     - label: Enter room\n>       add: 10",
+            1,
+        );
+        assert_ne!(asks_first, asks, "the edit puts the asking one first");
+        tournament_changed(&mut shell, asks_first.as_bytes());
+        shell.press("alt-1 1");
+        assert_eq!(
+            (
+                race_clock(&mut shell),
+                shell.read(|root| root.app.trackers.asking_open())
+            ),
+            (clock + 10, false),
+            "1 is still the Enter room that adds 10, and asks for nothing"
+        );
+        // Two actions with one label that do different things: `Cistern or Sands` (+20) is an
+        // `Enter room` too. The tile's `Enter room` still names the one that adds 10.
+        let twice = text.replace("label: Cistern or Sands", "label: Enter room");
+        tournament_changed(&mut shell, twice.as_bytes());
+        assert!(
+            shell.bounds("Enter room (+10)").is_some(),
+            "the tile's button says which: {}",
+            painted(&mut shell)
+        );
+        let clock = race_clock(&mut shell);
+        // The settings tell them apart: the tile with none takes the second.
+        shell.click("Arrange");
+        // In Arrange each tile gives its lines to the page: two tiles that offer `Enter room`
+        // (+10) give the trackers' one result, and the page shows it once.
+        assert_eq!(
+            crate::gui::kit::probe::find_all("Undo: Enter room").len(),
+            1,
+            "the trackers' one result, once: {}",
+            painted(&mut shell)
+        );
+        shell.click("id:screen-settings-table-none");
+        shell.capture(&format!("screen-quick__07-two-of-one-label__{suffix}"));
+        shell.click("Enter room (+20) · Elapsed race time");
+        shell.click("Save");
+        let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let none = written["grids"][0]["tiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tile| tile["id"] == "none")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            none["actions"],
+            serde_json::json!([{ "tracker": "race_clock", "label": "Enter room", "does": { "add": 20 } }]),
+            "the reference names the second by what it does"
+        );
+        shell.click("Done");
+        // An edit swaps the two: the reference still names the one that adds 20.
+        let swapped = twice.replacen(
+            ">     - label: Enter room\n>       add: 10\n>     - label: Enter room\n>       add: 20",
+            ">     - label: Enter room\n>       add: 20\n>     - label: Enter room\n>       add: 10",
+            1,
+        );
+        assert_ne!(swapped, twice, "the edit swaps them");
+        tournament_changed(&mut shell, swapped.as_bytes());
+        assert!(
+            shell.bounds("id:screen-quick-table-none-0").is_some(),
+            "after the swap the reference names one action: {}",
+            words_in(&mut shell, "none")
+        );
+        shell.click("id:screen-quick-table-none-0");
+        assert_eq!(race_clock(&mut shell), clock + 20, "the second: +20");
+        assert!(
+            in_tile(&mut shell, "none", "Undo: Enter room"),
+            "its result is in the tile that pressed it"
+        );
+        // The other, pressed on Trackers (second now), is not this tile's act.
+        shell.press("ctrl-t");
+        crate::gui::pages::trackers::tests::press_in_view(
+            &mut shell,
+            "id:trackers-action-race_clock--0-1",
+        );
+        assert_eq!(race_clock(&mut shell), clock + 30, "the other: +10");
+        assert!(
+            !in_tile(&mut shell, "none", "Undo: Enter room"),
+            "the tile shows no result of the first"
+        );
+        assert!(
+            in_tile(&mut shell, "quick", "Undo: Enter room"),
+            "the tile that offers it shows it"
+        );
+        // A sync swaps the two back: the result stays with the action it was made on.
+        tournament_changed(&mut shell, twice.as_bytes());
+        assert!(
+            in_tile(&mut shell, "quick", "Undo: Enter room")
+                && !in_tile(&mut shell, "none", "Undo: Enter room"),
+            "after a swap the result stays in the tile of its action"
+        );
+        shell.press("ctrl-t");
+        // A digit typed in a section tile's note editor is the note's: no quick action presses.
+        write_screen(
+            &mut shell,
+            &tracker_tiles().replace(
+                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }"#,
+                r#"{ "id": "happened", "col": 0, "row": 3, "cols": 4, "rows": 3, "kind": "section", "heading": "What happened" }"#,
+            ),
+        );
+        shell.press("ctrl-j");
+        let note = section_note(&mut shell, "happened");
+        assert!(shell.update(move |_, window, cx| note.focused(window, cx)));
+        let (clock, words) = (race_clock(&mut shell), session_words(&mut shell));
+        shell.type_text("1");
+        assert_eq!(
+            race_clock(&mut shell),
+            clock,
+            "a digit in a section tile presses nothing"
+        );
+        assert_eq!(
+            session_words(&mut shell).len(),
+            words.len() + 1,
+            "the digit is the note's"
+        );
+    }
 }
 
 /// The test tile's rows from now, drawn and settled.
@@ -4699,6 +5490,7 @@ fn rows_follow_their_items_in_a_tile() {
     shell.update(move |root, _, cx| {
         super::tiles::test_rows::did("short", "Wolf");
         super::tiles::test_rows::did("tiny", "Bell");
+        super::tiles::test_rows::did("tall", TALL);
         let grid = root.app.screen.screen().unwrap().grids()[0].id.clone();
         root.app.screen.test_tile_act(
             crate::screen::Footer::Tile {
@@ -4724,6 +5516,11 @@ fn rows_follow_their_items_in_a_tile() {
             && first.bottom() <= short.bottom(),
         "the one-line footer's Undo is whole in the tile: {first:?} in {short:?}"
     );
+    let words = one_target(&mut shell, "Changed “Short”.");
+    assert!(
+        first.left() >= words.right() + crate::gui::theme::L,
+        "the one-line footer's Undo stands L after its words: {first:?} after {words:?}"
+    );
     let second = one_target(&mut shell, "Undo change to “Wolf”");
     assert!(
         !short.contains(&second.center()),
@@ -4734,6 +5531,26 @@ fn rows_follow_their_items_in_a_tile() {
         !tiny.contains(&bell.center()),
         "a tile with no room: on the page's footer"
     );
+    // A narrow tile that shows all its lines: its Undo's whole words do not fit, so it shows
+    // `Undo`, whole in the tile, its whole words in its name (the one rule of both shapes).
+    let tall = tile_box(&mut shell, "tall");
+    let tall_undo = format!("Undo change to “{TALL}”");
+    let label = {
+        let words = tall_undo.clone();
+        shell.update(move |_, window, _| {
+            crate::gui::kit::messages::undo_label(window, tall.size.width, false, &words)
+        })
+    };
+    assert_eq!(label, crate::gui::kit::messages::UndoLabel::Short);
+    // Its frame's left hangs to the text edge (`Button::hang`); its end is in the tile.
+    let long = one_target(&mut shell, &tall_undo);
+    assert!(
+        tall.contains(&long.center())
+            && long.right() <= tall.right()
+            && long.top() >= tall.top()
+            && long.bottom() <= tall.bottom(),
+        "the whole footer's Undo is whole in the tile: {long:?} in {tall:?}"
+    );
     shell.capture(&format!("screen-rows__03-split-footer__{}", dims(window)));
     shell.click_at(second.center());
     assert_eq!(pressed(), ["undo Wolf"], "the kind's handler runs its Undo");
@@ -4741,16 +5558,21 @@ fn rows_follow_their_items_in_a_tile() {
     assert_eq!(pressed(), ["undo Bell"], "the kind's handler runs its Undo");
 }
 
-/// A short tile and a tile with no room for a footer line, both of the test kind.
+/// A short tile, a tile with no room for a footer line and a narrow tall tile, all of the test
+/// kind.
 const FOOTER_SCREEN: &str = r#"{
   "version": 1,
   "grids": [
     { "id": "table", "name": "Table", "tiles": [
       { "id": "short", "col": 0, "row": 0, "cols": 3, "rows": 2, "kind": "test-rows" },
-      { "id": "tiny", "col": 4, "row": 0, "cols": 2, "rows": 1, "kind": "test-rows" }
+      { "id": "tiny", "col": 4, "row": 0, "cols": 2, "rows": 1, "kind": "test-rows" },
+      { "id": "tall", "col": 7, "row": 0, "cols": 3, "rows": 5, "kind": "test-rows" }
     ] }
   ]
 }"#;
+
+/// The tall tile's result: words too long for its Undo's whole label.
+const TALL: &str = "Bell of the Long Night at the North Gate of the Old Harbour Town";
 
 /// The one target named `name` (two would make a press on the first prove nothing).
 fn one_target(shell: &mut Shell, name: &str) -> Bounds<Pixels> {

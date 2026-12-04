@@ -45,6 +45,7 @@ pub struct Button {
     hint: Option<SharedString>,
     height: Pixels,
     key: Option<SharedString>,
+    key_before: Option<(SharedString, bool)>,
     selected: bool,
     plain: bool,
     line_start: bool,
@@ -69,6 +70,7 @@ impl Button {
             hint: None,
             height: Density::Scan.control(),
             key: None,
+            key_before: None,
             selected: false,
             plain: false,
             line_start: false,
@@ -159,6 +161,15 @@ impl Button {
         self
     }
 
+    /// The key that presses it among buttons that are pressed by number (a DM screen tile's `1`
+    /// to `9`), before the words in `Small`: muted while that key presses it (`shown`), else
+    /// faint. It is always there, so nothing moves when the keyboard comes or goes (a press gives
+    /// a button the keyboard, and a button that moved under the pointer would miss the release).
+    pub fn key_before(mut self, key: Option<impl Into<SharedString>>, shown: bool) -> Self {
+        self.key_before = key.map(|key| (key.into(), shown));
+        self
+    }
+
     /// Shown as chosen (a toggle that is on): the selected fill and a field edge.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
@@ -210,6 +221,19 @@ impl Button {
 
     fn padding(&self) -> Pixels {
         if self.kind == Kind::Quiet { S } else { M }
+    }
+
+    /// Its frame's width: its padding, its icon's slot and its words, at least its height. Only
+    /// for a button with no key (a message's Undo, `kit::messages::undo_label`).
+    pub fn width(&self, window: &gpui::Window) -> Pixels {
+        let icon = if self.icon.is_some() {
+            ICON_SLOT
+        } else {
+            px(0.0)
+        };
+        let words = super::measure::width(window, self.font(), &self.label);
+        debug_assert!(self.key.is_none() && self.key_before.is_none());
+        (self.padding() * 2.0 + icon + words).max(self.height)
     }
 
     /// How far a `line_start` button hangs left of its frame's place: its padding, and its
@@ -336,6 +360,10 @@ impl RenderOnce for Button {
                     .flex_none()
                     .child(SharedString::new_static(icon)),
             );
+        }
+        if let Some((key, shown)) = self.key_before.clone() {
+            let ink = if shown { c.muted } else { c.faint };
+            button = button.child(div().pr(S).ty(Type::Small).text_color(ink).child(key));
         }
         button = button.child(self.label.clone());
         if let Some(icon) = self.icon_after {

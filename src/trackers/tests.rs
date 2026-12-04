@@ -891,7 +891,7 @@ fn a_linked_change_names_a_line_its_tracker_has() {
         repeat(&def(pay_twice)).as_ref().map(repeat_words),
         Some("Two actions are named “Pay”, and one asks for an amount. Give each action its own name.".into())
     );
-    // Of two actions with one label, a press from the second button makes its own change.
+    // Of two actions with one label, a press of the second's reference makes its own change.
     let tips = Rules {
         notes: vec!["Rules".into()],
         trackers: vec![Tracker {
@@ -903,9 +903,13 @@ fn a_linked_change_names_a_line_its_tracker_has() {
         }],
         ..Rules::default()
     };
+    let adds_one = crate::trackers::Does {
+        add: Some(crate::trackers::Amount::Number(1)),
+        ..Default::default()
+    };
     let second = QuickRef {
         label: "Tip",
-        at: Some(1),
+        does: Some(&adds_one),
     };
     let Ok(Op::Append(entries)) = Act::Press {
         key: "purses",
@@ -2000,4 +2004,23 @@ fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
         "B's own Undo puts B back, and A stays out"
     );
     assert_eq!(t.test_removed(), None);
+    // The newest act's footer line goes by its ticket too, in every view that shows it (Trackers,
+    // a DM screen tile): A's line, pressed after B is the newest act, does nothing; B's own line
+    // undoes B.
+    use super::view::TrackerPress;
+    t.press("favor", None, "Crowd loves it", None);
+    let a_line = t.test_newest_ticket().expect("A's line");
+    t.press("favor", None, "Crowd loves it", None);
+    let kept = t.ledger.clone();
+    t.press_footer(TrackerPress::UndoAct, &a_line);
+    t.apply_pressed();
+    assert_eq!(t.ledger.changes, kept.changes, "A's old line undid B");
+    let b_line = t.test_newest_ticket().expect("B's line");
+    t.press_footer(TrackerPress::UndoAct, &b_line);
+    t.apply_pressed();
+    assert_eq!(
+        t.ledger.changes.len() + 1,
+        kept.changes.len(),
+        "B's own line undoes B"
+    );
 }

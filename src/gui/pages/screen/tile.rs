@@ -76,19 +76,11 @@ pub(super) struct TileMessages<'f> {
 
 impl<'f> TileMessages<'f> {
     /// A kept result its owner's store issued.
-    #[allow(
-        dead_code,
-        reason = "the first kind whose owner keeps results adds them"
-    )]
     pub fn kept(&mut self, line: crate::design::outcome::KeptLine<'f, TileAct>) {
         self.messages.kept(line);
     }
 
     /// A typed answer of its owner (a fault the owner keeps).
-    #[allow(
-        dead_code,
-        reason = "the first kind whose owner keeps faults adds them"
-    )]
     pub fn answer(&mut self, answer: crate::design::outcome::FaultMessage<TileAct>) {
         self.messages.outcome(answer);
     }
@@ -228,7 +220,23 @@ impl FooterShape {
 /// the page's footer (`FooterShape::split`), each with its own press handler.
 pub(super) struct Drawn {
     pub element: AnyElement,
-    pub to_page: Vec<AnyElement>,
+    pub to_page: Vec<PageLine>,
+}
+
+/// A line a tile gives the page's footer: its element, and what it says (`PageKey`). Two tiles
+/// that offer one owner's acts give the same lines (two quick-action tiles: the trackers' one
+/// result, their one reason): the page shows each once (`super::footer`).
+pub(super) struct PageLine {
+    pub key: PageKey,
+    pub element: AnyElement,
+}
+
+/// What a page line says: the kept result it shows, by its order (`PlainLine::ticket_order`;
+/// the app issues each order once), or, for a line with no ticket (an owner's answer), its words.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum PageKey {
+    Kept(crate::design::ResultOrder),
+    Said(String),
 }
 
 /// A tile whose footer has less room than this many `Read` rows is short (`Room::short`).
@@ -760,11 +768,13 @@ pub(super) fn render(
     let id = format!("{name}-footer");
     if shape == FooterShape::FirstLine {
         let on_press = on_press.clone();
-        if let Some(line) =
-            kit::messages::one_line(id.clone(), in_tile, move |pressed, window, cx| {
-                on_press(pressed, window, cx)
-            })
-        {
+        if let Some(line) = kit::messages::one_line(
+            id.clone(),
+            in_tile,
+            room.width,
+            window,
+            move |pressed, window, cx| on_press(pressed, window, cx),
+        ) {
             pane = pane.footer(line);
         }
     } else if !in_tile.is_empty() {
@@ -774,18 +784,32 @@ pub(super) fn render(
                 .flex()
                 .flex_col()
                 .gap(S)
-                .children(kit::messages::lines(
+                .children(kit::messages::lines_in(
                     id.clone(),
                     in_tile,
+                    room.width,
+                    window,
                     move |pressed, window, cx| on_press(pressed, window, cx),
                 ))
                 .into_any_element(),
         );
     }
-    let to_page =
-        kit::messages::lines(format!("{id}-page"), to_page, move |pressed, window, cx| {
-            on_press(pressed, window, cx)
-        });
+    let keys: Vec<_> = to_page
+        .iter()
+        .map(|line| match line.ticket_order() {
+            Some(order) => PageKey::Kept(order),
+            None => PageKey::Said(line.words.clone()),
+        })
+        .collect();
+    let to_page = keys
+        .into_iter()
+        .zip(kit::messages::lines(
+            format!("{id}-page"),
+            to_page,
+            move |pressed, window, cx| on_press(pressed, window, cx),
+        ))
+        .map(|(key, element)| PageLine { key, element })
+        .collect();
     let layer = if arranging {
         super::arrange::tile_layer(root, key, tile, (room.width, room.height), cx)
     } else {
@@ -892,7 +916,6 @@ pub(super) struct RowContent {
 /// (each ring holds one act), at the row's end, or under its words at their edge in a narrow
 /// tile (`Room::narrow`). Tab reaches it after the row, its press is its own (never the row's
 /// act), and a plain key runs it while the row or that button has the keyboard.
-#[allow(dead_code, reason = "the Due tile's `Dismiss` is the first")]
 pub(super) struct Aside {
     pub label: &'static str,
     /// Its accessible name: the label with what it acts on (`Dismiss: Bell`).
@@ -1291,7 +1314,7 @@ fn footer(
         |_, _| true,
         TileAct::Screen,
     );
-    tiles::footer(root, key, tile, &frame, &mut lines);
+    tiles::footer(root, key, tile, &frame, &mut lines, cx);
     let plain = lines.messages.into_plain();
     let (key, tile) = (key.clone(), tile.clone());
     let on_press = cx.listener(

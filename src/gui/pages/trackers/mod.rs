@@ -18,8 +18,8 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::trackers::view::{Act, DueParts, LineWords, RULES_ROUTE, TrackerPress};
-use crate::trackers::{Notice, TrackerFault, Trackers, mark_of};
+use crate::trackers::view::{Act, AskedIn, DueRow, LineWords, RULES_ROUTE, TrackerPress};
+use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -28,6 +28,24 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+/// The placeholder of an amount field (`amount_in_place`).
+pub(crate) const AMOUNT: &str = "Amount";
+
+/// An action's amount field in its button's place, in every view that offers it (Trackers, a DM
+/// screen tile): the action's name, then the field, at a button's height. The name stays while
+/// the DM types, so the DM sees which action gets the amount.
+pub(crate) fn amount_in_place(words: &str, field: kit::TextField) -> gpui::AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(S)
+        .h(Density::Read.control())
+        .child(kit::text(Type::Strong, colors().text, words.to_owned()))
+        .child(field)
+        .into_any_element()
+}
 /// This area's GPUI-only state, kept in `root.pages.trackers`.
 #[derive(Default)]
 pub struct State {
@@ -135,13 +153,6 @@ impl Hold {
     }
 }
 
-/// One Due row as laid: its notice as drawn, its words and its rolls' table keys.
-struct DueRow {
-    notice: Notice,
-    parts: DueParts,
-    tables: Vec<String>,
-}
-
 /// One tracker as laid: its key, its name over its lines (a tracker with `per`), its lines with
 /// their names as the column shows them, and whether its actions stand beside its values.
 struct TrackerView {
@@ -183,18 +194,7 @@ fn lay(state: &mut State, trackers: &Trackers, room: Pixels, window: &Window) {
         return;
     }
     let (rules, values) = (&trackers.rules, &trackers.state);
-    let due = values
-        .due
-        .iter()
-        .filter_map(|notice| {
-            let mark = mark_of(rules, notice)?;
-            Some(DueRow {
-                notice: notice.clone(),
-                parts: crate::trackers::view::due_parts(rules, notice, mark),
-                tables: mark.tables.iter().map(|t| t.key().to_owned()).collect(),
-            })
-        })
-        .collect();
+    let due = crate::trackers::view::due_rows(trackers);
     let keys: Vec<String> = rules.trackers.iter().map(|t| t.key.clone()).collect();
     if keys != state.widest_keys {
         state.widest_keys = keys;
@@ -434,16 +434,10 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
         lines,
         cx.listener(
             |root, pressed: &kit::messages::Pressed<TrackerPress>, _, cx| {
-                if let Some(press) = pressed.take() {
-                    let mut act = None;
-                    crate::trackers::view::footer_press(
-                        &root.app.trackers,
-                        Some(press.id),
-                        &mut act,
-                    );
-                    if let Some(act) = act {
-                        root.app.trackers.press_in_view(act);
-                    }
+                if let Some(press) = pressed.take()
+                    && let Some(ticket) = &press.ticket
+                {
+                    root.app.trackers.press_footer(press.id, ticket);
                     cx.notify();
                 }
             },
@@ -497,7 +491,7 @@ fn body(
             .into_any_element();
     }
     lay(&mut root.pages.trackers, &root.app.trackers, room, window);
-    let focus = root.app.trackers.take_focus_asking();
+    let focus = root.app.trackers.take_focus_asking(&AskedIn::Trackers);
     let trackers = &root.app.trackers;
     let state = &root.pages.trackers;
     let Some(laid) = &state.laid else {
@@ -524,14 +518,10 @@ fn body(
             column = column.child(due_row(trackers, row, cx));
         }
     }
-    let asking = trackers.asking().map(|(key, instance, label, typed)| {
-        (
-            key.to_owned(),
-            instance.map(str::to_owned),
-            label.to_owned(),
-            typed.to_owned(),
-        )
-    });
+    // Only a field opened on Trackers is drawn here; one open in a tile stays the tile's.
+    let asking = trackers
+        .asking(&AskedIn::Trackers)
+        .map(|asking| (asking.action.clone(), asking.typed.to_owned()));
     let pinned: Vec<&TrackerView> = laid.trackers.iter().filter(|t| t.pin).collect();
     if !pinned.is_empty() {
         column = column.child(kit::heading(
@@ -645,13 +635,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
             .name(parts.done_name.clone())
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, _, cx| {
-                let ticked = ticks
-                    .iter()
-                    .map(|tick| root.app.trackers.ticked(tick))
-                    .collect();
-                root.app
-                    .trackers
-                    .press_in_view(Act::Done(done_notice.clone(), ticked));
+                root.app.trackers.press_done(&done_notice, &ticks);
                 cx.notify();
             }));
         let dismiss_notice = row.notice.clone();
@@ -664,9 +648,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
         )
         .item(kit::MenuItem::new("Dismiss").on_click(cx.listener(
             move |root, _, _, cx| {
-                root.app
-                    .trackers
-                    .press_in_view(Act::Dismiss(dismiss_notice.clone()));
+                root.app.trackers.press_dismiss(&dismiss_notice);
                 cx.notify();
             },
         )));
@@ -761,7 +743,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
 fn tracker_lines(
     laid: &Laid,
     tracker: &TrackerView,
-    asking: &Option<(String, Option<String>, String, String)>,
+    asking: &Option<(crate::trackers::ActionRef, String)>,
     focus: bool,
     held: (&Rc<Hold>, &ScrollHandle),
     window: &Window,
@@ -805,11 +787,12 @@ fn tracker_lines(
             .flex()
             .justify_end()
             .child(words.value.clone());
-        let actions = words.actions.iter().map(|(at, named)| {
+        let actions = words.actions.iter().map(|(at, named, action)| {
             let label = tracker.labels.get(*at).cloned().unwrap_or_default();
-            let here = asking
-                .as_ref()
-                .is_some_and(|(k, i, l, _)| *k == key && *i == words.instance && *l == label);
+            let action = action.clone();
+            // A line that `per` names twice draws the field once, on its first line.
+            let here =
+                words.twin == 0 && asking.as_ref().is_some_and(|(asked, _)| *asked == action);
             let id = ElementId::Name(
                 format!(
                     "trackers-action-{key}-{}-{}-{at}",
@@ -823,15 +806,15 @@ fn tracker_lines(
                 _ => String::new(),
             };
             if here {
-                let typed = asking.as_ref().map_or(String::new(), |(.., t)| t.clone());
-                let at = *at;
-                return kit::TextField::new(id, typed)
-                    .placeholder("Amount")
+                let typed = asking.as_ref().map_or(String::new(), |(_, t)| t.clone());
+                let field = kit::TextField::new(id, typed)
+                    .placeholder(AMOUNT)
                     .name(label.clone())
-                    .width(measure::button_width(window, &label, false).max(px(64.0)))
+                    .tight()
+                    .width(measure::amount_width(window))
                     .focus(focus)
                     .on_change(cx.listener(|root, words: &str, _, cx| {
-                        root.app.trackers.set_typed(words);
+                        root.app.trackers.set_typed(&AskedIn::Trackers, words);
                         cx.notify();
                     }))
                     // Enter is the press: the action keeps its place as a click's does.
@@ -839,37 +822,24 @@ fn tracker_lines(
                         let held = held_name.clone();
                         move |root| {
                             root.pages.trackers.hold.press(&held);
-                            root.app.trackers.end_asking(true, at)
+                            root.app.trackers.end_asking(&AskedIn::Trackers, true)
                         }
                     }))
-                    .on_escape(act(cx, move |root| root.app.trackers.end_asking(false, at)))
-                    .on_blur(act(cx, move |root| root.app.trackers.end_asking(false, at)))
-                    .into_any_element();
+                    .on_escape(act(cx, |root| {
+                        root.app.trackers.end_asking(&AskedIn::Trackers, false)
+                    }))
+                    .on_blur(act(cx, |root| {
+                        root.app.trackers.end_asking(&AskedIn::Trackers, false)
+                    }));
+                return amount_in_place(&label, field);
             }
-            let (key, instance, at) = (key.clone(), words.instance.clone(), *at);
             let pressed = held_name.clone();
             let button = kit::Button::secondary(id, label)
                 .name(named.clone())
                 .density(Density::Read)
                 .on_click(cx.listener(move |root, _, _, cx| {
                     root.pages.trackers.hold.press(&pressed);
-                    let trackers = &mut root.app.trackers;
-                    let Some(quick) = trackers.rules.def(&key).and_then(|d| d.quick.get(at)) else {
-                        return;
-                    };
-                    let label = quick.label.clone();
-                    // Read on the click only: a dice amount is parsed to tell it from `ask`.
-                    if quick.asks() {
-                        trackers.ask(&key, instance.as_deref(), &label);
-                    } else {
-                        trackers.press_in_view(Act::Press {
-                            key: key.clone(),
-                            instance: instance.clone(),
-                            label,
-                            at,
-                            asked: None,
-                        });
-                    }
+                    root.app.trackers.press_quick(&action, AskedIn::Trackers);
                     cx.notify();
                 }));
             // Where the action is in each frame, for the hold.

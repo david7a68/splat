@@ -241,8 +241,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 
 | Part | Call | Use |
 | --- | --- | --- |
-| Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.on_click(f)` | One primary in a view. `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
+| Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::lines(Type, Hsla, words, n)` (at most `n` lines, the last cut with `…`), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)` | One primary in a view. `key_before` shows a key that presses it among buttons pressed by number (a quick-action tile's digit), `Small` before its words, muted while that key presses it and faint at other times, so nothing moves; `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).disabled(bool).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. `disabled` draws it at the disabled opacity and ignores its press |
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row) |
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor (one `Scan` control high). Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
@@ -271,8 +271,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(element).destructive(element).after(element).hang(px).one_line()` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one; `after` is a line under the actions at the words (a blocked Undo’s reason). `hang`: the first action is a `line_start` Undo, so a band that wraps under the words starts its words at the text edge, and beside the words it still stands `L` after them. `one_line`: the words cut on one line with the actions after them, whole (a short DM screen tile's footer, `kit::messages::one_line`, whose Undo shows `Undo` with its whole words in its hover and name; `one_line_least` is the least width) |
-| Footer messages (`messages`) | `kit::messages::lines(id, lines, cx.listener(\|root, pressed: &kit::messages::Pressed<A>, window, cx\| { if let Some(press) = pressed.take() { … } }))`, `kit::messages::message(id, line, on_press, small)`, `kit::messages::tone(design::Tone)` | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
+| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(element).destructive(element).after(element).hang(px).one_line()` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one; `after` is a line under the actions at the words (a blocked Undo’s reason). `hang`: the first action is a `line_start` Undo, so a band that wraps under the words starts its words at the text edge, and beside the words it still stands `L` after them. `one_line`: the words cut on one line with the actions after them, whole (a short DM screen tile's footer, `kit::messages::one_line`; `one_line_least` is the least width) |
+| Footer messages (`messages`) | `kit::messages::lines(id, lines, cx.listener(\|root, pressed: &kit::messages::Pressed<A>, window, cx\| { if let Some(press) = pressed.take() { … } }))`, `kit::messages::message(id, line, on_press, small)`, `kit::messages::tone(design::Tone)`; in a narrow place (a DM screen tile) `lines_in(id, lines, width, window, on_press)` and `one_line(id, lines, width, window, on_press)`, whose Undo's label is `undo_label(window, width, one_line, words)` | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size) -> Div` | A round picture, or the name's initial on a quiet disc |
@@ -3824,8 +3824,10 @@ over a change it did not see.
   to the page's footer with the same press handler, whoever owns the line (the file's Undo or a kind's),
   so no line is in both or in neither. In a short tile (less than three `Read` rows of footer room) the
   footer is its first line only, on one line: the words cut with `…`, whole in their hover and accessible
-  name, then its Undo with the short label `Undo` (its whole words in its hover and accessible name),
-  always whole, and its choices (`kit::messages::one_line`): the words give way first. A tile too narrow
+  name, then its Undo, always whole, and its choices (`kit::messages::one_line`): the words give way
+  first. In both shapes one rule gives the Undo's label from the tile's width
+  (`kit::messages::undo_label`): its whole words when they fit, else `Undo` with its whole words in its
+  hover and accessible name. A tile too narrow
   for that Undo beside the words' least width (`kit::messages::one_line_least`) shows no footer, and
   its lines go to the page's footer. Every kind gets it from the contract.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
@@ -3887,9 +3889,9 @@ over a change it did not see.
   dialog titled `<Title> settings` with `Cancel` and `Save`. The draft holds its tile as it was; `Save`
   commits the kind with its new settings as an arrange act (`Changed “NPCs”.` with `Undo` in the page's
   footer) only while the tile is as held. When a sync changed the tile meanwhile, the dialog stays open with
-  `This tile changed in DM screen.json since you opened it.`, `Keep editing` (a second `Save` replaces that
-  change) and `Discard`; when the tile is gone, `This tile is no longer in DM screen.json.` and `Discard`. `Cancel` and Escape leave the
-  file as it was. The form is small, so its words stay unsaved until its own `Save`.
+  `This tile changed in DM screen.json since you opened it.` and its choices under it, from its text: `Keep
+  editing` (a second `Save` replaces that change), then `L`, then `Discard`; when the tile is gone, `This
+  tile is no longer in DM screen.json.` and `Discard`. `Cancel` and Escape leave the file as it was. The form is small, so its words stay unsaved until its own `Save`.
 
 Each kind has a least span, below which a resize stops, and a default span for a new tile:
 
@@ -3902,7 +3904,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | Encounters | `Fights and groups` | 3 × 2 | 4 × 4 |
 | Run | `Fight` | 2 × 1 | 3 × 2 |
 | Quick actions | `Quick actions` | 2 × 1 | 3 × 2 |
-| Due | `Due` | 2 × 2 | 3 × 3 |
+| Due | `Due` | 3 × 2 | 3 × 3 |
 
 ### Section tile
 
@@ -4078,12 +4080,35 @@ Each kind has a least span, below which a resize stops, and a default span for a
 ### Quick-action tile and Due tile
 
 - **Quick actions.** The tile shows the quick actions chosen in its settings (a checkbox for each quick
-  action in play), in the settings' order, as secondary buttons that wrap. A press makes the action's changes
-  through the trackers' own path, and its result line with `Undo` is in the tile's footer. The digits 1 to 9
-  press action N while the tile has the keyboard. With none chosen: `No quick actions chosen` and, in Arrange
-  mode, its settings.
-- **Due.** The Due list by the trackers' own rules, with `Done` and `Dismiss` on each notice. With nothing
-  due: `Nothing is due`.
+  action in play, in the trackers' order; each ticked box shows its key, `Key 1`), in the order they were
+  ticked, as secondary buttons that wrap. Each chosen action resolves by one function
+  (`QuickActions::resolve`) to one action, several, or none, and the settings, a press, a digit and the
+  result's owner all take that one action. Two actions of one tracker with one label are told apart by
+  what they do (`Tip (+2)`), never by their place, so an edit that moves one never makes the tile press
+  the other; one removed or changed shows as missing. A press makes the action's changes through the trackers' own path (an action
+  that asks opens its amount field in the button's place, with the action's name as its placeholder and the
+  buttons' height; only the view that opened it draws it and gives it the keyboard), and its result line
+  with `Undo` is in the tile's footer. The digits 1 to 9 press action N while the tile has the keyboard, and
+  then each button shows its digit, muted, before its words (faint at other times, so no button
+  moves); a digit typed in a field is the field’s, and
+  while an amount field is open in any view no digit presses anything. A chosen action no longer in play
+  keeps its place as its name with `(not in play)`, in muted `Body` and not a button, and its digit does
+  nothing; the later actions keep their digits. One whose label now names two actions says
+  `(more than one action has this name)` and presses neither. With none chosen: `No quick actions chosen`
+  and, in Arrange mode, its settings; the stand-in says how many are chosen (`3 actions chosen`).
+- **Due.** The Due list by the trackers' own rules (`trackers::view::due_rows`), each notice a row by its
+  reference: its words on up to three lines over its proposed changes in muted `Small`, and `Done`, a quiet
+  button inside the row's ring. Enter and a press are `Done` (with the changes as ticked on Trackers);
+  `Dismiss` is the row's second act, outside the ring, which Tab reaches, and Delete while the row has the
+  keyboard. With nothing due: `Nothing is due`.
+- **Their result.** The trackers own one result, their newest act's (`trackers::view::kept`); a tile shows it
+  only while that act is one it offers (a Due tile: a notice's act; a quick-action tile: one of its chosen
+  actions, by the action pressed, or by the one its entries name after a restart), with `Undo` and without
+  `Add to Timeline`, which stays on Trackers so the body keeps its room. Trackers shows it always. A press on
+  it carries the ticket of the line it was pressed on, in every view (`Trackers::press_footer`): a line
+  that is no longer the newest act's does nothing. Why the trackers' last act recorded nothing shows in each
+  of their tiles. The tile works out its actions and the result's owner once for each change of the
+  trackers or of `DM screen.json`.
 
 ### Order of work
 

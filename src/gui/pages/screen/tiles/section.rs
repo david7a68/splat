@@ -1302,6 +1302,7 @@ impl Settings {
 fn settings(root: &SplatRoot) -> Option<&Settings> {
     match super::super::settings::draft(root)? {
         super::Draft::Section(settings) => Some(settings),
+        super::Draft::QuickActions(_) => None,
     }
 }
 
@@ -1309,6 +1310,7 @@ fn settings(root: &SplatRoot) -> Option<&Settings> {
 fn settings_mut<'r>(root: &'r mut SplatRoot, window: &Window) -> Option<&'r mut Settings> {
     match super::super::settings::draft_mut(root, window)? {
         super::Draft::Section(settings) => Some(settings),
+        super::Draft::QuickActions(_) => None,
     }
 }
 
