@@ -35,7 +35,10 @@ impl Default for NameList {
 impl NameList {
     /// The list of `names`, in their order.
     pub fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        let lower: Vec<Box<str>> = names.into_iter().map(|name| name.to_lowercase().into()).collect();
+        let lower: Vec<Box<str>> = names
+            .into_iter()
+            .map(|name| name.to_lowercase().into())
+            .collect();
         tested(lower.len());
         let words = WordIndex::new(lower.len(), |at, add| add(&lower[at]));
         Self { lower, words }

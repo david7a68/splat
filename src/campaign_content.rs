@@ -97,7 +97,8 @@ impl Needed {
         let mut ids: Vec<Uuid> = closure.required.keys().copied().collect();
         ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
         let names = splat_content::matching::NameList::new(
-            ids.iter().map(|id| catalogue.entries[id].entry.name.as_str()),
+            ids.iter()
+                .map(|id| catalogue.entries[id].entry.name.as_str()),
         );
         Self {
             ids,

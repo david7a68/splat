@@ -224,7 +224,11 @@ impl LibraryIndex {
                     .push(position);
             }
             if let super::Owner::Package(module) = &note.owner {
-                if note.entry.as_ref().is_some_and(|entry| entry.kind != "package") {
+                if note
+                    .entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.kind != "package")
+                {
                     filled.insert(module.id);
                 }
                 if note.is_manifest() {
@@ -581,7 +585,11 @@ mod tests {
             ("Habitat", "Any"),
             ("Speed", "40 ft., Swim 40 ft."),
         ],
-        &[("Size", "Medium"), ("Type", "Beast"), ("Challenge", "0 (XP 10)")],
+        &[
+            ("Size", "Medium"),
+            ("Type", "Beast"),
+            ("Challenge", "0 (XP 10)"),
+        ],
     ];
 
     /// `count` notes over five owners, in name order as a load sorts them: creatures, spells
@@ -618,10 +626,17 @@ mod tests {
                 1 => Owner::Campaign(campaign.clone()),
                 n => Owner::Package(packages[n - 2].clone()),
             };
-            let path = format!("{}/{name}.md", ["Creatures", "Spells", "Rules"][seed.next(3)]);
+            let path = format!(
+                "{}/{name}.md",
+                ["Creatures", "Spells", "Rules"][seed.next(3)]
+            );
             let (entry, error, text) = if seed.next(20) == 0 {
                 let kind = ["spell", "creature", "rule", "nothing"][seed.next(4)];
-                (None, Some("Cannot be read".to_owned()), format!("splat_kind: {kind}\n"))
+                (
+                    None,
+                    Some("Cannot be read".to_owned()),
+                    format!("splat_kind: {kind}\n"),
+                )
             } else {
                 let mut entry = templates[seed.next(templates.len())].clone();
                 entry.name = name.clone();
@@ -659,7 +674,9 @@ mod tests {
             loaded
                 .notes
                 .iter()
-                .filter(|note| matches!(&note.owner, Owner::Builtin) || note.owner.is_package(packages[0].id))
+                .filter(|note| {
+                    matches!(&note.owner, Owner::Builtin) || note.owner.is_package(packages[0].id)
+                })
                 .filter_map(|note| Some(note.entry.as_ref()?.id))
                 .collect(),
         );
@@ -672,12 +689,45 @@ mod tests {
         let (loaded, packages) = notes(400, &mut seed);
         let index = loaded.index();
         let queries = [
-            "", "wolf", "wol", "olf", "werewolf", "wlof", "winter wolf", "wolf winter", "the",
-            "of the", "x-ray", "-", "- ray", "(", "creat", "spells", "cannot", "rules/", ".md",
-            "habitat:forest", "env:underdark smug", "type:devil", "type:goblin", "cr:5",
-            "cr:1/4-1", "cr:-1", "cr:0", "cr:5+", "immune:fire", "fire", "darkvision",
-            "lang:infernal", "size:huge ancient", "hover", "telepathy", "zzz", "dire 12",
-            "lantern 3", "smuggler",
+            "",
+            "wolf",
+            "wol",
+            "olf",
+            "werewolf",
+            "wlof",
+            "winter wolf",
+            "wolf winter",
+            "the",
+            "of the",
+            "x-ray",
+            "-",
+            "- ray",
+            "(",
+            "creat",
+            "spells",
+            "cannot",
+            "rules/",
+            ".md",
+            "habitat:forest",
+            "env:underdark smug",
+            "type:devil",
+            "type:goblin",
+            "cr:5",
+            "cr:1/4-1",
+            "cr:-1",
+            "cr:0",
+            "cr:5+",
+            "immune:fire",
+            "fire",
+            "darkvision",
+            "lang:infernal",
+            "size:huge ancient",
+            "hover",
+            "telepathy",
+            "zzz",
+            "dire 12",
+            "lantern 3",
+            "smuggler",
         ];
         let mut filters = vec![Filter::default()];
         let mut forest = Filter::default();
@@ -689,8 +739,10 @@ mod tests {
         let mut two = forest.clone();
         two.toggle(Facet::Size, "large");
         filters.push(two);
-        let mut range = Filter::default();
-        range.challenge = (Some(0.0), Some(0.25));
+        let range = Filter {
+            challenge: (Some(0.0), Some(0.25)),
+            ..Filter::default()
+        };
         filters.push(range);
         let mut huge = Filter::default();
         huge.toggle(Facet::Size, "Huge");
@@ -745,10 +797,14 @@ mod tests {
             (all, "fire", &filters[0]),
             (all, "x-ray", &filters[0]),
             (all, "creat", &filters[0]),
-            ((Scope::All, Section::Unreadable, Some(Section::Spells)), "", &filters[0]),
+            (
+                (Scope::All, Section::Unreadable, Some(Section::Spells)),
+                "",
+                &filters[0],
+            ),
         ] {
             let found = index.find(&loaded, place, query, filter);
-            assert!(found.len() > 0, "{query:?} with {filter:?} finds notes");
+            assert!(!found.is_empty(), "{query:?} with {filter:?} finds notes");
         }
         assert!(index.find(&loaded, all, "wlof", &filters[0]).typo_from() < 20);
         // The counts and the About rows, against a count of every note.
@@ -836,17 +892,37 @@ mod tests {
             coastal.toggle(Facet::Habitat, "Coastal");
             let mut asked = Vec::new();
             for (place, query, filter) in [
-                ((Scope::All, Section::All, None), "saltrun", Filter::default()),
-                ((Scope::All, Section::All, None), "saltrunner 2", Filter::default()),
-                ((Scope::All, Section::All, None), "saltrunnr", Filter::default()),
-                ((Scope::All, Section::All, None), "type:pirate", Filter::default()),
-                ((Scope::Builtin, Section::Creatures, None), "", gargantuan.clone()),
+                (
+                    (Scope::All, Section::All, None),
+                    "saltrun",
+                    Filter::default(),
+                ),
+                (
+                    (Scope::All, Section::All, None),
+                    "saltrunner 2",
+                    Filter::default(),
+                ),
+                (
+                    (Scope::All, Section::All, None),
+                    "saltrunnr",
+                    Filter::default(),
+                ),
+                (
+                    (Scope::All, Section::All, None),
+                    "type:pirate",
+                    Filter::default(),
+                ),
+                (
+                    (Scope::Builtin, Section::Creatures, None),
+                    "",
+                    gargantuan.clone(),
+                ),
                 ((Scope::All, Section::All, None), "salt", coastal.clone()),
             ] {
                 let found = index.find(&loaded, place, query, &filter);
                 let read = NOTES_READ.with(|read| read.replace(0));
                 assert!(
-                    read <= 4 && found.len() >= 1,
+                    read <= 4 && !found.is_empty(),
                     "{query:?}: notes its words and facts do not match cost nothing more \
                      ({read} read at {count})"
                 );
@@ -856,9 +932,16 @@ mod tests {
             let _ = index.total(Scope::All);
             let _ = index.section_counts(Scope::Uses);
             let _ = index.unreadable_counts(Scope::Builtin);
-            assert_eq!(NOTES_READ.with(std::cell::Cell::get), 0, "a count reads no note");
+            assert_eq!(
+                NOTES_READ.with(std::cell::Cell::get),
+                0,
+                "a count reads no note"
+            );
             reads.push(asked);
         }
-        assert_eq!(reads[0], reads[1], "the same reads at 1,000 and at 100,000 notes");
+        assert_eq!(
+            reads[0], reads[1],
+            "the same reads at 1,000 and at 100,000 notes"
+        );
     }
 }

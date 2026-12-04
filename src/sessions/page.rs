@@ -708,7 +708,11 @@ pub struct Sessions {
     add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
     /// Each Add menu's search answer (Fight, Group), kept for the names and the words it was
     /// found for: a frame with the menu open searches nothing.
-    menu_shown: [Option<(design::memo::Revision, String, splat_content::matching::Shown)>; 2],
+    menu_shown: [Option<(
+        design::memo::Revision,
+        String,
+        splat_content::matching::Shown,
+    )>; 2],
     draft: Option<Draft>,
     form: Option<Form>,
     templates: Vec<Template>,

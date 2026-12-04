@@ -663,40 +663,43 @@ fn add_menu(
         id(format!("{}-list", menu.id)),
         &handle,
         count,
-        cx.processor(move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
-            let names = &row_names;
-            let _ = root;
-            range
-                .filter_map(|row| {
-                    let place = shown.at(row)?;
-                    let name = names.names(group).get(place)?.clone();
-                    let chosen = name.clone();
-                    Some(
-                        kit::Button::quiet(
-                            id(format!("{}-name:{name}", menu.id)),
-                            name.clone(),
+        cx.processor(
+            move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
+                let names = &row_names;
+                let _ = root;
+                range
+                    .filter_map(|row| {
+                        let place = shown.at(row)?;
+                        let name = names.names(group).get(place)?.clone();
+                        let chosen = name.clone();
+                        Some(
+                            kit::Button::quiet(
+                                id(format!("{}-name:{name}", menu.id)),
+                                name.clone(),
+                            )
+                            .plain()
+                            .icon("")
+                            .name(format!("Plan {name}"))
+                            .density(Density::Read)
+                            .selected(highlighted == Some(row))
+                            .on_click(cx.listener(
+                                move |root, _, window, cx| {
+                                    root.app.sessions.gv_menu_choose(group, &chosen);
+                                    kit::menu::close_open_popup(window, cx);
+                                    cx.notify();
+                                },
+                            )),
                         )
-                        .plain()
-                        .icon("")
-                        .name(format!("Plan {name}"))
-                        .density(Density::Read)
-                        .selected(highlighted == Some(row))
-                        .on_click(cx.listener(move |root, _, window, cx| {
-                            root.app.sessions.gv_menu_choose(group, &chosen);
-                            kit::menu::close_open_popup(window, cx);
-                            cx.notify();
-                        })),
-                    )
-                })
-                .collect()
-        }),
+                    })
+                    .collect()
+            },
+        ),
     );
     content = content
         .capture_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
             // Up and Down move the highlight from the search, and the row comes into view.
             let key = event.keystroke.key.as_str();
-            if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") || count == 0
-            {
+            if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") || count == 0 {
                 return;
             }
             let state = &mut root.pages.sessions;

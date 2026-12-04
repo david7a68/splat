@@ -644,7 +644,9 @@ impl FactIndex {
             .get(&facet)
             .into_iter()
             .flatten()
-            .filter(|posted| keep(posted) || (facet == Facet::Habitat && posted.value == ANY_HABITAT))
+            .filter(|posted| {
+                keep(posted) || (facet == Facet::Habitat && posted.value == ANY_HABITAT)
+            })
             .map(|posted| posted.creatures.as_slice())
             .collect()
     }

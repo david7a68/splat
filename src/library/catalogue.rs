@@ -4,12 +4,12 @@ use crate::state_context::StateContext;
 pub mod class;
 #[path = "creature.rs"]
 pub mod creature;
+#[path = "index.rs"]
+pub mod index;
 #[path = "presentation.rs"]
 pub mod presentation;
 #[path = "reader.rs"]
 pub mod reader;
-#[path = "index.rs"]
-pub mod index;
 #[path = "spells.rs"]
 pub mod spells;
 #[path = "view.rs"]

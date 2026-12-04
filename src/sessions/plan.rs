@@ -6480,7 +6480,9 @@ mod tests {
     fn add_menus_read_only_the_names_their_words_can_be_in() {
         use splat_content::matching::NAMES_TESTED;
         let tested = || NAMES_TESTED.with(|tested| tested.replace(0));
-        let words = ["Bridge", "Ambush", "Mill", "Pond", "Wolves", "the", "Ash", "Road"];
+        let words = [
+            "Bridge", "Ambush", "Mill", "Pond", "Wolves", "the", "Ash", "Road",
+        ];
         let mut reads = Vec::new();
         for count in [1_000, 10_000] {
             let mut fights: Vec<PlanFight> = (0..count)
@@ -6568,10 +6570,17 @@ mod tests {
                 assert_eq!(listed, every, "{search:?}: the names that hold the words");
                 assert_eq!(field.as_deref(), Some(search), "a long list has a search");
                 if !search.is_empty() {
-                    assert!(read <= 3, "{search:?}: names its words are not in cost nothing ({read} at {count})");
+                    assert!(
+                        read <= 3,
+                        "{search:?}: names its words are not in cost nothing ({read} at {count})"
+                    );
                 }
                 let _ = page.gv_menu_search(group, &view.menus);
-                assert_eq!(tested(), 0, "{search:?}: a frame with the menu open searches nothing");
+                assert_eq!(
+                    tested(),
+                    0,
+                    "{search:?}: a frame with the menu open searches nothing"
+                );
                 asked.push((read, listed.len().min(3)));
             }
             reads.push(asked);

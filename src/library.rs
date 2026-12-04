@@ -21,10 +21,7 @@ use crate::{
 };
 use kept::{KeptKind, LibraryKept};
 use presentation::Section;
-use splat::content::{
-    self, Entry,
-    creature_filter::Filter,
-};
+use splat::content::{self, Entry, creature_filter::Filter};
 pub use splat_content_ui::library::*;
 use std::{
     fs,

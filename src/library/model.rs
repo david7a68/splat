@@ -716,9 +716,9 @@ impl Library {
         let whole_catalogue = self.section == Section::All && query.is_empty();
         let mut select = None;
         if !dirty
-            && self.selected.is_none_or(|i| {
-                matches.row_of(i).is_none() && !loaded.notes[i].is_manifest()
-            })
+            && self
+                .selected
+                .is_none_or(|i| matches.row_of(i).is_none() && !loaded.notes[i].is_manifest())
         {
             // A name found only with a typo is a guess. It does not open by itself.
             select = matches
@@ -744,17 +744,15 @@ impl Library {
             )
         });
         let empty = matches.is_empty().then(|| match scope {
-            Scope::Package(id) if !searching && !notes.has_entries(id) => {
-                EmptyList::Package {
-                    name: campaigns
-                        .modules()
-                        .iter()
-                        .find(|m| m.id == id)
-                        .map_or("this package", |m| m.name.as_str())
-                        .to_owned(),
-                    form: self.new_form,
-                }
-            }
+            Scope::Package(id) if !searching && !notes.has_entries(id) => EmptyList::Package {
+                name: campaigns
+                    .modules()
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map_or("this package", |m| m.name.as_str())
+                    .to_owned(),
+                form: self.new_form,
+            },
             _ => {
                 let filtered =
                     !self.filter.is_empty() && (searching || self.section == Section::Creatures);
