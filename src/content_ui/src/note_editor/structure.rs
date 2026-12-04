@@ -6,12 +6,19 @@ use super::parse;
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::ops::Range;
 
-/// A block of the parse: its kind (with a heading's level, a list's numbering, a quote's kind)
-/// and its bytes in the words.
+/// A block of the parse: its kind and its bytes in the words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
-    pub kind: TagEnd,
+    pub kind: Kind,
     pub range: Range<usize>,
+}
+
+/// A block's kind: a block with words in it (with a heading's level, a list's numbering, a
+/// quote's kind), or a rule (`---`), which holds none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Tag(TagEnd),
+    Rule,
 }
 
 /// A task item's box on its line.
@@ -33,23 +40,24 @@ pub fn block_at(words: &str, at: usize) -> Option<Block> {
         if range.start > at {
             break;
         }
-        if let Event::Start(tag) = &event
-            && block(tag)
-            && at < range.end
-        {
-            found = Some(Block {
-                kind: tag.to_end(),
-                range,
-            });
+        let kind = match &event {
+            Event::Start(tag) if block(tag) => Kind::Tag(tag.to_end()),
+            Event::Rule => Kind::Rule,
+            _ => continue,
+        };
+        if at < range.end {
+            found = Some(Block { kind, range });
         }
     }
     found
 }
 
-/// The task item whose box is on the line that holds byte `at` of `words`.
+/// The task item whose box is on the line that holds byte `at` of `words`. A byte inside a
+/// letter is that letter's line: the line is found by its `\n` bytes, which no letter holds.
 pub fn task_at(words: &str, at: usize) -> Option<Task> {
-    let start = words[..at.min(words.len())]
-        .rfind('\n')
+    let start = words.as_bytes()[..at.min(words.len())]
+        .iter()
+        .rposition(|b| *b == b'\n')
         .map_or(0, |n| n + 1);
     let end = words[start..].find('\n').map_or(words.len(), |n| start + n);
     parse(words).find_map(|(event, range)| match event {
@@ -89,13 +97,19 @@ mod tests {
         let kind = |needle: &str| block_at(words, at(needle)).map(|block| block.kind);
         assert_eq!(
             kind("Camp"),
-            Some(TagEnd::Heading(pulldown_cmark::HeadingLevel::H1))
+            Some(Kind::Tag(TagEnd::Heading(pulldown_cmark::HeadingLevel::H1)))
         );
-        assert_eq!(kind("Fed"), Some(TagEnd::Item));
+        assert_eq!(kind("Fed"), Some(Kind::Tag(TagEnd::Item)));
         assert_eq!(
             kind("Quiet"),
-            Some(TagEnd::Paragraph),
+            Some(Kind::Tag(TagEnd::Paragraph)),
             "a paragraph in a quote"
+        );
+        // A rule holds no words, and is a block all the same.
+        assert_eq!(
+            block_at("---", 1).map(|block| block.kind),
+            Some(Kind::Rule),
+            "a rule is a block"
         );
         assert_eq!(block_at(words, at("\n\n- [x]") + 1), None, "a blank line");
         let fed = task_at(words, at("horses")).expect("a task");
@@ -110,5 +124,11 @@ mod tests {
             "the item's next line has no box"
         );
         assert_eq!(task_at(words, at("Camp")), None);
+        // A byte inside a letter of another script answers for that letter's line.
+        let script = "- [ ] 漢字\n- [x] 道";
+        for at in 0..=script.len() {
+            let task = task_at(script, at).expect("each line has a box");
+            assert_eq!(task.done, at > script.find('\n').unwrap(), "byte {at}");
+        }
     }
 }
