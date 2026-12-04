@@ -3616,8 +3616,14 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
                 let x = middle - origin;
                 if after > before && (after - origin) - x == x - (before - origin) {
                     ties += 1;
-                    let (hit, _) =
-                        super::moves::closest_on_row(input, input.display_map(), words, 0, middle);
+                    let (hit, _, _) = super::moves::closest_on_row(
+                        input,
+                        input.display_map(),
+                        words,
+                        0,
+                        middle,
+                        None,
+                    );
                     assert_eq!(hit, at - 1, "an exact tie goes to the earlier caret stop");
                 }
             }
@@ -5733,7 +5739,10 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
     // V6: Down then Up (or Up then Down) with no clamp between returns to the same byte when the
     // run started on a stop of its drawn row (as that row is drawn when the run comes back: a
     // block that opened or closed between draws its row anew); otherwise it returns to the stop
-    // of that row nearest the run's x, read here from the row's stops.
+    // of that row nearest the run's x, read here from the row's stops. A step that comes back
+    // so is the one step V3's nearest stop does not bind: a row drawn anew can put another stop
+    // nearer the run's x.
+    let mut comes_back = false;
     if let Some((last, last_from, _, last_clamped, last_row)) = current.last
         && last.ends_with("up") != up
         && !last_clamped
@@ -5750,6 +5759,7 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
             .min_by(|a, b| distance_of(a.1).total_cmp(&distance_of(b.1)))
             .map(|stop| stop.0);
         let back = if returnable { Some(last_from) } else { nearest };
+        comes_back = returnable && head == last_from;
         let tie = reachable.iter().any(|stop| {
             stop.0 == head
                 && Some(stop.0) != back
@@ -5777,7 +5787,7 @@ fn check_v(step: &VerticalStep<'_>, run: &mut Option<VerticalRun>) -> Result<(),
             "V3: {key} took byte {head}, which is no reachable stop of row {expected:?}: {row_stops:?}; stops near it {all:?}"
         ));
     };
-    if distance_of(head_x) > best + 0.5 {
+    if !comes_back && distance_of(head_x) > best + 0.5 {
         let mut row_stops: Vec<_> = reachable
             .iter()
             .map(|stop| (stop.0, f32::from(stop.1)))
@@ -6613,6 +6623,7 @@ fn walking_the_note_changes_no_byte() {
             } else {
                 selection.end
             };
+            let selection_before = selection.clone();
             shell.press(key);
             let (now, selection, reversed) = pair.state(shell, Which::Note);
             let head = if reversed {
@@ -6628,7 +6639,7 @@ fn walking_the_note_changes_no_byte() {
                     after: Some(&after),
                     head_before,
                     head,
-                    selection_before: head_before..head_before,
+                    selection_before,
                     words: &words,
                 },
                 run,
@@ -6710,23 +6721,34 @@ fn walking_the_note_changes_no_byte() {
     // row nearest the run's x: the item's line start, the heading's first letter.
     // The heading's case selects over the line end first (Shift+Right), so the heading closes
     // when Shift+Up leaves it.
+    // V6 over V3 on a row drawn anew (drag walk seed 8): a selection over a quote's two blocks
+    // opens both, so a quote line's first letter is drawn after its `> `; Down from there takes
+    // the next line's end, and the first block closes. Shift+Up comes back to that letter,
+    // where the row's next letter is now nearer the run's x.
+    let quote = "# Road\n\n> Tea at noon\n> ";
     for (words, from, back, keys) in [
         (
             "- [ ] Pay the ferryman\n- [x] Feed the horses",
             1..1,
             0,
-            ["down", "up"],
+            &["down", "up"][..],
         ),
         (
             "Quill\n# Ash road\nThe end",
             5..6,
             8,
-            ["shift-up", "shift-down"],
+            &["shift-up", "shift-down"],
+        ),
+        (
+            quote,
+            quote.len() - 1..quote.len(),
+            quote.find("Tea").unwrap(),
+            &["shift-down", "shift-up", "down", "shift-up"],
         ),
     ] {
         pair.reset(&mut shell, Which::Note, words, from.clone(), false);
         let mut run = None;
-        for key in keys {
+        for &key in keys {
             if let (_, _, Err(reason)) = step(&pair, &mut shell, key, &mut run) {
                 wrong.push(format!("{key} in {words:?}: {reason}"));
             }
@@ -8778,16 +8800,11 @@ fn hold_captures(shell: &mut Shell, words: &str, name: &str) {
 /// strong, a strikethrough, a code span: both marks or neither), no table row at its ends and no
 /// HTML block at its ends: a parse of its own, for the walks' check after a letter replaced it.
 fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
-    use pulldown_cmark::{Event, Parser, Tag};
+    use pulldown_cmark::{Event, Tag};
     if range.is_empty() {
         return Ok(());
     }
-    let events: Vec<_> = Parser::new_ext(
-        words,
-        splat_content_ui::note_editor::markdown_keys::OUTLINE_OPTIONS,
-    )
-    .into_offset_iter()
-    .collect();
+    let events: Vec<_> = splat_content_ui::note_editor::parse(words).collect();
     let meets = |part: &Range<usize>| part.start < range.end && range.start < part.end;
     let inside = |at: usize, block: &Range<usize>| block.start < at && at < block.end;
     let trimmed =

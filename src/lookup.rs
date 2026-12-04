@@ -577,6 +577,18 @@ impl Item {
     }
 }
 
+/// Where a link to nothing goes: the Reader draws it with a warning and no target.
+pub const MISSING_LINK: &str = "splat-missing:";
+
+/// How the Reader draws one `[[link]]` (`ContentIndex::wiki_link`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WikiLink {
+    /// Plain words in its place.
+    Words(String),
+    /// A link: its destination, and the words it shows when it has none of its own.
+    Link { destination: String, words: String },
+}
+
 impl ContentIndex {
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
         let catalogue = Catalogue::load(modules, campaign)?;
@@ -1485,66 +1497,45 @@ impl ContentIndex {
         self.generation
     }
 
-    pub fn reader_markdown(&self, body: &str, from: Option<Uuid>) -> String {
-        self.reader_markdown_recorded(body, from).0
+    /// How the Reader draws one `[[link]]` of a note (`target` as the parse gives it, `embed`
+    /// for `![[…]]`): a link to its note, or to `splat-missing:` when it names nothing, with the
+    /// words a link with no words of its own shows (`world::link_words`); an embedded image as
+    /// plain words (the Reader has no file for it). The one place a `[[link]]` meets the index:
+    /// it decides words and a destination, never the blocks around it.
+    pub fn wiki_link(&self, target: &str, embed: bool, from: Option<Uuid>) -> WikiLink {
+        let target = target.trim_end_matches('\\').trim();
+        let file = target.rsplit('/').next().unwrap_or(target).to_lowercase();
+        let image = splat::content::art::FORMATS
+            .iter()
+            .any(|extension| file.ends_with(&format!(".{extension}")));
+        if embed && image {
+            return WikiLink::Words(format!("(Image not found: {target})"));
+        }
+        let target = target.replace(['<', '>'], "");
+        let prefix = if matches!(self.resolve_link(&target, from), Go::Missing(_)) {
+            MISSING_LINK
+        } else {
+            crate::markdown_view::NOTE_LINK
+        };
+        WikiLink::Link {
+            words: world::link_words(&target, &self.session_names),
+            destination: format!("{prefix}{target}"),
+        }
     }
 
-    /// `reader_markdown`, with each replacement it made, in source order: the source bytes and
-    /// the length of what took their place (`world::with_named_links_recorded`). A wiki link
-    /// becomes a Markdown link to its note, or to `splat-missing:` when it names nothing; a
-    /// `splat-note:` destination written in the note itself to nothing is marked the same way.
-    pub fn reader_markdown_recorded(
+    /// A destination written in a note itself: a `splat-note:` one to nothing goes to
+    /// `splat-missing:` (the Reader marks it), any other as it is.
+    pub fn reader_destination<'d>(
         &self,
-        body: &str,
+        destination: &'d str,
         from: Option<Uuid>,
-    ) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
-        const NOTE: &str = "splat-note:";
-        const MISSING: &str = "splat-missing:";
-        let missing = |target: &str| matches!(self.resolve_link(target, from), Go::Missing(_));
-        let (linked, links) = world::with_named_links_recorded(
-            body,
-            &HashMap::new(),
-            &self.session_names,
-            |target| if missing(target) { MISSING } else { NOTE },
-        );
-        // Each link's place in `linked`, and the shift (bytes added) of it and the links before.
-        let mut places = Vec::with_capacity(links.len());
-        let mut shift = 0_isize;
-        for (source, len) in &links {
-            let start = source.start.saturating_add_signed(shift);
-            shift += *len as isize - source.len() as isize;
-            places.push((start..start + len, shift));
-        }
-        // A destination written in the note itself lies outside every link's place, so its
-        // bytes are the source's, shifted by the links before it.
-        let mut output = String::with_capacity(linked.len());
-        let mut replaced = links.clone();
-        let (mut copied, mut scan) = (0, 0);
-        while let Some(found) = linked[scan..].find(NOTE).map(|at| at + scan) {
-            scan = found + NOTE.len();
-            let before = places.partition_point(|(place, _)| place.end <= found);
-            if places
-                .get(before)
-                .is_some_and(|(place, _)| place.start <= found)
-            {
-                continue;
+    ) -> std::borrow::Cow<'d, str> {
+        match destination.strip_prefix(crate::markdown_view::NOTE_LINK) {
+            Some(target) if matches!(self.resolve_link(target, from), Go::Missing(_)) => {
+                std::borrow::Cow::Owned(format!("{MISSING_LINK}{target}"))
             }
-            let end = linked[found..]
-                .find('>')
-                .map_or(linked.len(), |end| found + end);
-            if !missing(&linked[scan..end]) {
-                continue;
-            }
-            output.push_str(&linked[copied..found]);
-            output.push_str(MISSING);
-            copied = scan;
-            let shift = before.checked_sub(1).map_or(0, |last| places[last].1);
-            let at = found.saturating_add_signed(-shift);
-            replaced.push((at..at + NOTE.len(), MISSING.len()));
+            _ => std::borrow::Cow::Borrowed(destination),
         }
-        output.push_str(&linked[copied..]);
-        replaced.sort_by_key(|(source, _)| source.start);
-        (output, replaced)
     }
 
     /// `unused_creatures` for one view, `view`, kept in the state context for that view and
@@ -4577,26 +4568,23 @@ mod tests {
         assert!(
             matches!(index.resolve_link(&rule.id.to_string(), None), Go::Item(position, _) if position == at)
         );
-        let rendered = index.reader_markdown(
-            "[[Gone|my words]] and [[Place#Door|the door]] and `[[Code]]`",
-            None,
-        );
-        assert!(rendered.contains("[my words](<splat-missing:Gone>)"));
-        // Its records line up, a destination written in the note itself included.
-        let body =
-            "[[Gone|my words]] and [[Place#Door|the door]] and [x](<splat-note:Gone>) `[[Code]]`";
-        let (text, replaced) = index.reader_markdown_recorded(body, None);
-        assert!(text.contains("[x](<splat-missing:Gone>)"), "{text}");
-        crate::world::assert_records_line_up(body, &text, &replaced);
-        // A destination written in the note without angle brackets: the rewrite marks the wiki
-        // link after it by its own target (`[[Lost]]` names nothing), not by the bytes up to the
-        // next `>`.
+        // A wiki link to nothing goes to `splat-missing:`, one to a note to the note.
+        let destination = |target: &str| match index.wiki_link(target, false, None) {
+            WikiLink::Link { destination, .. } => destination,
+            WikiLink::Words(words) => panic!("{target} is a link, not {words}"),
+        };
+        assert_eq!(destination("Gone"), "splat-missing:Gone");
+        assert_eq!(destination("Lost"), "splat-missing:Lost");
+        assert_eq!(destination("Place#Door"), "splat-note:Place#Door");
+        // A destination written in the note itself to nothing is marked the same way.
         assert_eq!(
-            index.reader_markdown("[old](splat-note:Gone) and [[Lost]]", None),
-            "[old](splat-missing:Gone) and [Lost](<splat-missing:Lost>)"
+            index.reader_destination("splat-note:Gone", None),
+            "splat-missing:Gone"
         );
-        assert!(rendered.contains("[the door](<splat-note:Place#Door>)"));
-        assert!(rendered.contains("`[[Code]]`"));
+        assert_eq!(
+            index.reader_destination("splat-note:Place", None),
+            "splat-note:Place"
+        );
     }
 
     /// Link names come from a map built with the index. They must find exactly what a search

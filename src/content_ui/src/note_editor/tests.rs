@@ -123,35 +123,7 @@ pub(super) fn input_range(old: &str, new: &str, start: usize) -> Range<usize> {
 /// Markdown pieces a note is made of, among them the awkward ones: an unclosed fence and an
 /// unclosed comment (each runs to the end), characters of several bytes, nested and loose
 /// lists, a quote of two paragraphs.
-const PIECES: &[&str] = &[
-    "# Wolves at the ford",
-    "## Tonight",
-    "### Minor",
-    "#### Small heading",
-    "The party rode east.",
-    "A **strong** word, an *italic* one, a [link](https://example.com) and [[Hobb]].",
-    "- one\n- two\n  - nested",
-    "- [ ] task\n- [x] done",
-    "- loose\n\n  second paragraph",
-    "1. first\n2. second",
-    "> A quote\n> goes on\n>\n> and a second",
-    "| Name | HP |\n| --- | --- |\n| Wolf | 11 |",
-    "```\nlet x = 1;\n\nlet y = 2;\n```",
-    "```\nan unclosed fence",
-    "<!-- splat:check journey=j-1 at=12 sum=9f3a -->",
-    "<!-- an unclosed comment\n\nstill the comment",
-    "---",
-    "![[Other note#Heading]]",
-    "Ünïcödé 漢字 and a die 🎲.",
-    "    indented code\n\n    more code",
-    "<div>\nhtml\n</div>",
-    "Setext\n======",
-    "Maple roots\nand alder bark",
-    "",
-    "   ",
-];
-
-const GAPS: &[&str] = &["\n", "\n\n", "\n\n\n", "\n \n", "\n\n\n\n"];
+use super::markdown_keys::samples::{GAPS, PIECES};
 
 /// A note: leading blank lines, pieces with gaps between, and a last newline or none.
 pub(super) fn note() -> impl Strategy<Value = String> {
@@ -636,7 +608,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     let strong = |doc: &mut Doc| {
         let edit = doc
             .model
-            .markdown_key(markdown_keys::MarkdownKey::Strong)
+            .markdown_key(markdown_keys::MarkdownKey::Strong, |_, _| true)
             .expect("the key acts at the caret");
         doc.hand(Taken::Edited(edit));
     };

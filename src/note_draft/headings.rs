@@ -27,7 +27,7 @@ pub fn heading_of(line: &str) -> Option<(usize, &str)> {
     Some((level, text))
 }
 
-/// One heading of a note, as the Reader's parse finds it (`READER_OPTIONS`): a block of the
+/// One heading of a note, as the Reader's parse finds it (`note_editor::parse`): a block of the
 /// note itself. A `#` line in a code block, a quote, a list item or an HTML block is not one; a
 /// setext heading (`What happened` over `---`) is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,16 +130,14 @@ pub fn headings_read() -> usize {
 pub fn headings(body: &str) -> Headings {
     #[cfg(any(test, feature = "test-support"))]
     READS.with(|reads| reads.set(reads.get() + 1));
-    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+    use pulldown_cmark::{CodeBlockKind, Event, Tag};
     let mut list = Vec::new();
     let mut code = Vec::new();
     let mut closed = Vec::new();
     let mut depth = 0usize;
     // The heading being read at the top level: its level, its range and its words so far.
     let mut open: Option<(u8, Range<usize>, String)> = None;
-    for (event, range) in
-        Parser::new_ext(body, crate::note_editor::READER_OPTIONS).into_offset_iter()
-    {
+    for (event, range) in crate::note_editor::parse(body) {
         match event {
             Event::Start(tag) => {
                 if let Tag::CodeBlock(kind) = &tag {
