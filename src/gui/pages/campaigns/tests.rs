@@ -153,9 +153,17 @@ fn packages_choose_and_discard() {
     // Review 2 P3: the built-in package's thousands of entries are filtered and sorted once,
     // not on each frame; the list builds only the rows it shows.
     let sorts = || crate::campaign_content::view::ENTRY_SORTS.with(std::cell::Cell::get);
-    let before = sorts();
+    // #979: the affected encounters and each package's counts are kept with the snapshot, so a
+    // quiet frame reads no catalogue entry either.
+    let catalogue = || crate::campaign_content::view::CATALOGUE_READ.with(std::cell::Cell::get);
+    let before = (sorts(), catalogue());
     shell.frame_cost(5);
-    assert_eq!(sorts(), before, "a quiet frame sorts no entries");
+    assert_eq!(sorts(), before.0, "a quiet frame sorts no entries");
+    assert_eq!(
+        catalogue(),
+        before.1,
+        "a quiet frame reads no catalogue entry"
+    );
     shell.capture("campaign-content__01-packages-tab__1200x800");
     shell.click(&row("Needed by your entries"));
     assert!(shell.read(|root| root.app.campaign_content.needed_shown()));

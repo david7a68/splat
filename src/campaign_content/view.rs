@@ -174,6 +174,9 @@ thread_local! {
     /// Entry names read on this thread: by a package search with words, counted as the index
     /// gives them (only those its words can match), and by the making of a package's index.
     pub static NAMES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Catalogue entries read on this thread for the page's counts and its affected encounters
+    /// (`Counted::new`, at a change of the closure): a quiet frame reads none.
+    pub static CATALOGUE_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The issues above the package list.
@@ -369,17 +372,7 @@ impl CampaignContent {
         let catalogue = &snapshot.catalogue;
         let document = &snapshot.document;
         let closure = &snapshot.closure.1;
-        let affected: Vec<_> = catalogue
-            .entries
-            .values()
-            .filter(|entry| entry.private && entry.entry.kind == "encounter")
-            .filter(|entry| {
-                splat::content::required_references(&entry.entry).is_ok_and(|references| {
-                    references.iter().any(|r| catalogue.resolve(r).is_err())
-                })
-            })
-            .map(|entry| (entry.entry.id, entry.entry.name.clone()))
-            .collect();
+        let affected: Vec<_> = snapshot.counted.affected.clone();
         let flags: Vec<(String, bool)> = catalogue
             .entries
             .get(&active.id)
@@ -456,7 +449,6 @@ impl CampaignContent {
         };
         let catalogue = &snapshot.catalogue;
         let document = &snapshot.document;
-        let closure = &snapshot.closure.1;
         catalogue
             .modules
             .iter()
@@ -466,24 +458,13 @@ impl CampaignContent {
                     .selections
                     .iter()
                     .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module.id));
-                let total = module
-                    .entries
-                    .iter()
-                    .filter(|id| catalogue.selectable(**id))
-                    .count();
+                let counts = snapshot.counted.packages.get(&module.id);
+                let total = counts.map_or(0, |counts| counts.total);
                 let count = existing.map_or(0, |i| match &document.selections[i].selection {
                     Selection::All => total,
                     Selection::Selected { entries } => entries.len(),
                 });
-                let required = module
-                    .entries
-                    .iter()
-                    .filter(|id| {
-                        catalogue.selectable(**id)
-                            && closure.required.contains_key(id)
-                            && !closure.direct.contains(id)
-                    })
-                    .count();
+                let required = counts.map_or(0, |counts| counts.required);
                 let partial = count + required < total
                     && existing.is_some_and(|i| {
                         matches!(&document.selections[i].selection,
@@ -501,22 +482,28 @@ impl CampaignContent {
                 });
                 let note = (count == 0 && required > 0)
                     .then(|| {
-                        let selection = PackageSelection {
-                            name: Some(module.name.clone()),
-                            package: EntryRef::id(module.id),
-                            selection: Selection::All,
-                        };
-                        let mut users = selection.campaign_users(catalogue);
-                        users.sort_by(|a, b| a.1.cmp(&b.1));
-                        let names: Vec<&str> =
-                            users.iter().map(|(_, name)| name.as_str()).collect();
-                        match names.as_slice() {
-                            [] => None,
-                            [name] => Some(format!("{name} use its creatures.")),
-                            [rest @ .., last] => {
-                                Some(format!("{} and {last} use its creatures.", rest.join(", ")))
-                            }
-                        }
+                        counts?
+                            .users
+                            .get_or_init(|| {
+                                let selection = PackageSelection {
+                                    name: Some(module.name.clone()),
+                                    package: EntryRef::id(module.id),
+                                    selection: Selection::All,
+                                };
+                                let mut users = selection.campaign_users(catalogue);
+                                users.sort_by(|a, b| a.1.cmp(&b.1));
+                                let names: Vec<&str> =
+                                    users.iter().map(|(_, name)| name.as_str()).collect();
+                                match names.as_slice() {
+                                    [] => None,
+                                    [name] => Some(format!("{name} use its creatures.")),
+                                    [rest @ .., last] => Some(format!(
+                                        "{} and {last} use its creatures.",
+                                        rest.join(", ")
+                                    )),
+                                }
+                            })
+                            .clone()
                     })
                     .flatten();
                 PackageRow {
