@@ -745,6 +745,7 @@ fn packages_review_and_apply() {
     });
     checked(&mut shell);
     // Apply: the old note goes to its archive, the footer says so, and the blocked change stays.
+    let old_words = std::fs::read(active.path.join(OLD)).unwrap();
     shell.click("Apply 1 change");
     checked(&mut shell);
     assert!(
@@ -777,6 +778,78 @@ fn packages_review_and_apply() {
         "a newer report ends the failed one"
     );
     shell.capture("campaign-content__20-package-change-applied__1200x800");
+    // #977: the Apply's result keeps its Undo through an act on another object (B: a package
+    // choice saved with Ctrl+S, which writes Campaign.md). The Undo puts the note back and
+    // removes the archive the Apply made; B's change stays, and the Apply's words go with its
+    // data.
+    const APPLIED: &str = "1 change applied. The old note is archived beside its path.";
+    const OLD_ROW: &str = "Old Rod (item): remove; no current entry uses it";
+    let archive = active
+        .path
+        .join("Campaign Package/Items/Old Rod.md.splat-archive");
+    let campaign_md = active.path.join("Campaign.md");
+    let before_b = std::fs::read(&campaign_md).unwrap();
+    shell.update(move |root, _, _| {
+        root.app
+            .campaign_content
+            .toggle_package(active_id(root), package.0, !package.1);
+    });
+    shell.press("ctrl-s");
+    content_loaded(&mut shell);
+    let saved_b = std::fs::read(&campaign_md).unwrap();
+    assert_ne!(saved_b, before_b, "B wrote Campaign.md");
+    assert!(
+        footer(&mut shell).iter().any(|words| words == APPLIED)
+            && shell.bounds("Undo apply").is_some(),
+        "B keeps the Apply's result and its Undo: {:?}",
+        footer(&mut shell)
+    );
+    shell.click("Undo apply");
+    checked(&mut shell);
+    content_loaded(&mut shell);
+    assert_eq!(
+        std::fs::read(active.path.join(OLD)).unwrap(),
+        old_words,
+        "the note's exact bytes"
+    );
+    assert!(!archive.exists(), "the archive the Apply made goes");
+    assert_eq!(
+        std::fs::read(&campaign_md).unwrap(),
+        saved_b,
+        "B's change stays"
+    );
+    let words = footer(&mut shell);
+    assert!(
+        !words.iter().any(|words| words == APPLIED)
+            && words.iter().any(|words| words == "Apply undone.")
+            && shell.bounds("Undo apply").is_none(),
+        "the Apply's words and Undo go with its data: {words:?}"
+    );
+    assert!(
+        review(&mut shell)
+            .0
+            .iter()
+            .any(|(words, ..)| words == OLD_ROW),
+        "the change is there to review again"
+    );
+    shell.capture("campaign-content__20b-package-apply-undone__1200x800");
+    // Campaign.md as it was, and the change applied again: the rest of this test starts from
+    // that Apply.
+    std::fs::write(&campaign_md, &before_b).unwrap();
+    shell.click("Reload from disk");
+    content_loaded(&mut shell);
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    assert!(
+        !active.path.join(OLD).exists() && archive.exists(),
+        "the change applied again: {:?}",
+        footer(&mut shell)
+    );
     // Issue 953: a move that an Apply committed and did not finish is a row of its own, read
     // from the record in the manifest. One waits only for its clean-up; one waits for a sheet
     // that has no saved D&D Beyond data, so it is blocked.

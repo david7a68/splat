@@ -413,6 +413,64 @@ mod tests {
         }
     }
 
+    /// #977: a record holds each file once, from its bytes before the first write to its bytes
+    /// after the last. A file made and removed in one record is not in it. A file that another
+    /// program wrote between two writes goes back to that program's bytes, not further. A
+    /// record inside another adds its writes to the outer one. Its Undo refuses a file that was
+    /// removed since; then it puts back every file.
+    #[test]
+    fn a_record_holds_each_file_from_before_its_first_write_to_after_its_last() {
+        use super::{Undone, Written, recording, write};
+        let dir = tempfile::tempdir().unwrap();
+        let (one, two, gone) = (
+            dir.path().join("one.md"),
+            dir.path().join("two.md"),
+            dir.path().join("gone.md"),
+        );
+        std::fs::write(&one, "A").unwrap();
+        std::fs::write(&two, "B").unwrap();
+        let done = |written: Written| assert!(matches!(written, Written::Done(())));
+        let ((), outer) = recording(|| {
+            done(write(&one, Some(b"A"), Some(b"X")));
+            done(write(&one, Some(b"X"), Some(b"Y")));
+            done(write(&gone, None, Some(b"held")));
+            done(write(&gone, Some(b"held"), None));
+            let ((), inner) = recording(|| {
+                done(write(&two, Some(b"B"), Some(b"P")));
+                // A sync writes two.md between two writes of the record.
+                std::fs::write(&two, "S").unwrap();
+                done(write(&two, Some(b"S"), Some(b"Q")));
+            });
+            assert_eq!(inner.paths().collect::<Vec<_>>(), [two.as_path()]);
+        });
+        assert_eq!(
+            outer.paths().collect::<Vec<_>>(),
+            [one.as_path(), two.as_path()],
+            "a file made and removed is not in the record; the inner record is in the outer"
+        );
+        std::fs::remove_file(&one).unwrap();
+        assert!(matches!(
+            outer.undo(),
+            Undone::Changed { path, refusal: splat_campaign::file_batch::Refusal::Changed } if path == one
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&two).unwrap(),
+            "Q",
+            "nothing changed"
+        );
+        std::fs::write(&one, "Y").unwrap();
+        assert!(
+            matches!(outer.undo(), Undone::Done { kept, faults } if kept.is_empty() && faults.is_empty())
+        );
+        assert_eq!(std::fs::read_to_string(&one).unwrap(), "A");
+        assert_eq!(
+            std::fs::read_to_string(&two).unwrap(),
+            "S",
+            "the sync's words"
+        );
+        assert!(!gone.exists());
+    }
+
     #[test]
     fn every_write_passes_a_fault_point() {
         for (name, source) in [
