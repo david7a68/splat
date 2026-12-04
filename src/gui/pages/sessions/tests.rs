@@ -1652,6 +1652,39 @@ fn plan_add_and_undo() {
         0,
         "a quiet frame copied the saved runs"
     );
+    // A quiet frame reads no note's headings and walks no note's blocks: the plan, its rows'
+    // places and road days, Read's offer and the note's links are kept for the words. The plan
+    // holds a link in a heading, a link line and a code block.
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &words.replace(
+            "## Plan for tonight\n",
+            "## Plan for tonight\n\n### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n\n```\n- [ ] An example\n```\n",
+        ),
+    );
+    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.wait_for_index();
+    for reading in [false, true] {
+        if shell.read(|root| root.app.sessions.gv_reading_note()) != reading {
+            shell.click("id:session-read-toggle");
+        }
+        shell.settle();
+        let counts = || {
+            (
+                splat_content_ui::note_draft::headings::headings_read(),
+                splat_content_ui::note_draft::headings::blocks_walked(),
+            )
+        };
+        let before = counts();
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+        assert_eq!(
+            counts(),
+            before,
+            "a quiet frame (Read: {reading}) reads no headings and walks no blocks"
+        );
+    }
 }
 
 /// A scene typed in the Scene field becomes a plan row; ticking it marks it done in the note.

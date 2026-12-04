@@ -721,7 +721,7 @@ struct Prepared {
     heights: Rc<std::cell::RefCell<placed::Heights>>,
     /// Each heading's row and how far below the row's top a typed jump to it lands, by its
     /// words in lower case: every one of equal ones, in order.
-    headings: Rc<HashMap<String, Vec<(usize, Pixels)>>>,
+    headings: Rc<HashMap<splat_content_ui::note_draft::headings::HeadingKey, Vec<(usize, Pixels)>>>,
     /// The drawn rows that hold a Tab stop, for the stops the document has (its links and
     /// figures, its task boxes): made again with the rows.
     tab_rows: Option<KeptTabRows>,
@@ -1025,7 +1025,9 @@ impl RenderOnce for Markdown {
                 let (row, below) = *kept
                     .read(cx)
                     .headings
-                    .get(&wanted.to_ascii_lowercase())?
+                    .get(&splat_content_ui::note_draft::headings::HeadingKey::of(
+                        &wanted,
+                    ))?
                     .iter()
                     .find(|(row, _)| {
                         #[cfg(test)]
@@ -1282,8 +1284,11 @@ fn scroll_to(handle: &ScrollHandle, top: Pixels, window: &mut Window) {
 }
 
 /// Each heading's row and how far below the row's top its jump lands (the gaps drawn before it
-/// in the row), by its words in lower case; every one of equal ones, in order.
-fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, Vec<(usize, Pixels)>> {
+/// in the row), by its words' key (`headings::HeadingKey`); every one of equal ones, in order.
+fn headings(
+    rows: &[Row],
+    blocks: &[Block],
+) -> HashMap<splat_content_ui::note_draft::headings::HeadingKey, Vec<(usize, Pixels)>> {
     let mut headings = HashMap::new();
     for (at, row) in rows.iter().enumerate() {
         let mut below = px(0.0);
@@ -1292,7 +1297,9 @@ fn headings(rows: &[Row], blocks: &[Block]) -> HashMap<String, Vec<(usize, Pixel
                 Block::Gap(gap) => below += *gap,
                 Block::Heading(words) => {
                     headings
-                        .entry(words.trim().to_ascii_lowercase())
+                        .entry(splat_content_ui::note_draft::headings::HeadingKey::of(
+                            words,
+                        ))
                         .or_insert_with(Vec::new)
                         .push((at, below));
                 }
