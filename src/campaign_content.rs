@@ -11,7 +11,9 @@ use crate::{
     library::{note_path, write_note},
     persistence::{Campaign, Module},
 };
-use splat::character::campaign_package::{self, Applied, Left, Outcome, Proposal, Undone};
+use splat::character::campaign_package::{
+    self, Applied, Left, NotKnown, Outcome, Proposal, Undone,
+};
 use std::{
     collections::BTreeSet,
     fs,
@@ -243,9 +245,8 @@ enum PageResult {
     /// live Undo on the page, repairs' and the page's alike).
     RepairDiscard(u64),
     Saved,
+    /// An Apply, and then its Undo: one result.
     Applied,
-    /// An Apply's Undo is done.
-    ApplyUndone,
 }
 
 /// Who a Campaign page result belongs to: its campaign, and what it is about. One result per
@@ -294,8 +295,13 @@ enum Payload {
     Saved,
     /// What the Apply did, worded once when its result came in, with its record: its Undo.
     Applied(AppliedReport),
-    /// An Apply's Undo is done: its words (the archives it kept).
-    ApplyUndone(design::outcome::Sentence),
+    /// What an Apply's Undo did, in the Apply's place: `done` when it put the files back (with
+    /// the archives it kept), and `fault`, the words of what went wrong. Nothing of it is in the
+    /// page's answer: it ends as a plain result ends.
+    ApplyUndone {
+        done: Option<design::outcome::Sentence>,
+        fault: Option<String>,
+    },
 }
 
 /// An Apply's report: what it did, choice by choice, and its words, made once from those
@@ -308,10 +314,13 @@ pub(crate) struct AppliedReport {
     done: Option<design::outcome::Sentence>,
     /// Every other sentence (an old note that stays, unfinished, stale, not done), in order.
     left: Option<design::outcome::Sentence>,
+    /// The words of the system's refusal of its Undo: nothing changed, and the Undo stays.
+    undo_refused: Option<String>,
 }
 
 impl AppliedReport {
-    /// Whether the Apply wrote anything: then its result has an Undo.
+    /// Whether the Apply wrote and its record knows every file's bytes from before it: then
+    /// its result has an Undo.
     fn undoable(&self) -> bool {
         self.applied.undoable()
     }
@@ -322,8 +331,31 @@ impl AppliedReport {
             applied,
             done,
             left,
+            undo_refused: None,
         }
     }
+
+    /// Why an Apply that wrote has no Undo, by the file: its words follow the Apply's own.
+    fn no_undo(&self) -> Option<design::outcome::Sentence> {
+        let (path, why) = self.applied.not_known()?;
+        let file = file_name(path);
+        Some(match why {
+            NotKnown::Unreadable => crate::sentence!(
+                "This Apply has no Undo: Splat could not read {} before it changed it.",
+                file
+            ),
+            NotKnown::Changed => crate::sentence!(
+                "This Apply has no Undo: another program changed {} while Splat wrote it.",
+                file
+            ),
+        })
+    }
+}
+
+/// A path's file name, for words.
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 impl Payload {
@@ -336,8 +368,7 @@ impl Payload {
             Self::Removed(_) => PageResult::Removed,
             Self::RepairDiscard { stamp, .. } => PageResult::RepairDiscard(*stamp),
             Self::Saved => PageResult::Saved,
-            Self::Applied(_) => PageResult::Applied,
-            Self::ApplyUndone(_) => PageResult::ApplyUndone,
+            Self::Applied(_) | Self::ApplyUndone { .. } => PageResult::Applied,
         }
     }
 
@@ -345,7 +376,7 @@ impl Payload {
     /// that wrote nothing is one; an Apply that wrote keeps its Undo through other acts.
     fn plain(&self) -> bool {
         match self {
-            Self::Saved | Self::ApplyUndone(_) => true,
+            Self::Saved | Self::ApplyUndone { .. } => true,
             Self::Applied(report) => !report.undoable(),
             _ => false,
         }
@@ -1083,19 +1114,32 @@ fn outcome_of(
             let undo = UNDO_APPLY
                 .pressed_as(ContentPress::Undo)
                 .locked_when(writing, crate::sentence!("Wait for the changes to finish."));
+            // An Apply that wrote with no Undo says why, by the file, and shows no Undo.
+            let with_why = |words: design::outcome::Sentence| match report.no_undo() {
+                Some(why) => words.then(why),
+                None => words,
+            };
             match (&report.done, report.undoable()) {
                 (Some(done), true) => Said::new(done.clone()).undo(undo).into(),
-                (Some(done), false) => Said::new(done.clone()).into(),
+                (Some(done), false) => Said::new(with_why(done.clone())).into(),
                 // Nothing counts as applied, but files changed (a move that did not finish):
                 // the warning under it says what is left, and the Undo puts the files back.
                 (None, true) => KeptOutcome::Notice(
                     Notice::new(crate::sentence!("Apply changed some files.")),
                     undo,
                 ),
+                (None, false) if report.applied.wrote() => {
+                    Said::new(with_why(crate::sentence!("Apply changed some files."))).into()
+                }
                 (None, false) => Said::new(crate::sentence!("Nothing was applied.")).into(),
             }
         }
-        Payload::ApplyUndone(words) => Said::new(words.clone()).into(),
+        // The footer draws no line for an Undo that put nothing back: its fault says it all.
+        Payload::ApplyUndone { done, .. } => Said::new(
+            done.clone()
+                .unwrap_or_else(|| crate::sentence!("Apply not undone.")),
+        )
+        .into(),
     }
 }
 
@@ -1332,41 +1376,51 @@ impl CampaignContent {
         }
     }
 
-    /// An Apply's Undo is done (`Act::Undo`). It put the files back: the page reads them again,
-    /// and says which archives stay. A file that changed since the Apply, or a rollback that
-    /// needs repair, ends the Undo with its reason: it would only refuse again. A refusal of the
-    /// system changed nothing, and the Apply's result comes back with its Undo.
-    fn undo_done(&mut self, report: AppliedReport, undone: Undone) {
-        let file = |path: &std::path::Path| {
-            path.file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    /// An Apply's Undo is done (`Act::Undo`). Its outcome is one kept result, in the Apply's
+    /// place, with its fault inside it; nothing of it goes to the page's answer. When it put the
+    /// files back, the page reads them again and says which archives stay. A file that changed
+    /// since the Apply, a note that another note needs, or a rollback that needs repair ends the
+    /// Undo with its reason: it would only refuse again. A refusal of the system changed
+    /// nothing: the Apply's result comes back with its Undo, and the refusal under it.
+    fn undo_done(&mut self, mut report: AppliedReport, undone: Undone) {
+        let failed = |words: String| Payload::ApplyUndone {
+            done: None,
+            fault: Some(undo_failed(&words)),
         };
-        let failed = match undone {
+        let payload = match undone {
             Undone::Done { kept, faults } => {
                 let mut words = crate::sentence!("Apply undone.");
                 for path in &kept {
                     words = words.then(crate::sentence!(
                         "Splat kept {}: it changed since the Apply.",
-                        file(path)
+                        file_name(path)
                     ));
                 }
-                new_result!(self, Payload::ApplyUndone(words));
                 self.refresh_pending = !self.dirty();
-                (!faults.is_empty()).then(|| faults.join(" "))
+                Payload::ApplyUndone {
+                    done: Some(words),
+                    fault: (!faults.is_empty()).then(|| faults.join(" ")),
+                }
             }
-            Undone::Changed { path, refusal } => Some(refusal.words(&path)),
+            Undone::Changed { path, refusal } => failed(refusal.words(&path)),
+            Undone::NotKnown { path, .. } => failed(format!(
+                "Splat does not know what {} held before the Apply.",
+                file_name(&path)
+            )),
+            Undone::Needed { note, user } => failed(format!(
+                "{user} needs {}, which the Undo would remove.",
+                file_name(&note)
+            )),
             Undone::NeedsRepair(words) => {
                 self.refresh_pending = !self.dirty();
-                Some(words)
+                failed(words)
             }
             Undone::Refused(words) => {
-                new_result!(self, Payload::Applied(report));
-                Some(words)
+                report.undo_refused = Some(undo_failed(&words));
+                Payload::Applied(report)
             }
         };
-        if let Some(cause) = failed {
-            self.fail(Cause::Failed, undo_failed(&cause));
-        }
+        new_result!(self, payload);
     }
     /// With `act`, carries out the DM's Apply (the proposals the DM reviewed, which Apply runs
     /// only if a fresh check gives equal ones) or an Apply's Undo first. The check itself
@@ -1468,8 +1522,10 @@ impl CampaignContent {
                         | Payload::RepairDiscard { .. }
                         | Payload::Removed(_)
                         | Payload::CampaignWrite(_)
-                        // An Apply's report is its campaign's: leaving it ends the report.
+                        // An Apply's report is its campaign's: leaving it ends the report,
+                        // and the outcome of its Undo.
                         | Payload::Applied(_)
+                        | Payload::ApplyUndone { .. }
                 )
             });
         }
@@ -1634,9 +1690,14 @@ impl CampaignContent {
             messages.answer(fault);
         }
         for shown in self.results.newest_first(&active.id) {
-            // An Apply that applied and wrote nothing has no line: its warning says it all.
-            if matches!(&shown.value().payload, Payload::Applied(report)
-                if report.done.is_none() && !report.undoable())
+            // An Apply that applied and wrote nothing, and an Undo that put nothing back, have
+            // no line: the warning under it says it all.
+            if matches!(&shown.value().payload,
+                Payload::Applied(report) if report.done.is_none() && !report.applied.wrote())
+                || matches!(
+                    &shown.value().payload,
+                    Payload::ApplyUndone { done: None, .. }
+                )
             {
                 continue;
             }
@@ -1649,6 +1710,22 @@ impl CampaignContent {
             applied_of(&self.results, active.id).and_then(|report| report.left.as_ref())
         {
             messages.outcome(FaultMessage::new(&ContentFault::NotApplied(left)));
+        }
+        // What went wrong in the Apply's Undo: inside the one result of the Apply's slot, and
+        // it ends with that result.
+        if let Some(fault) = self
+            .results
+            .get(&PageOwner {
+                campaign: active.id,
+                kind: PageResult::Applied,
+            })
+            .and_then(|shown| match &shown.value().payload {
+                Payload::Applied(report) => report.undo_refused.as_deref(),
+                Payload::ApplyUndone { fault, .. } => fault.as_deref(),
+                _ => None,
+            })
+        {
+            messages.outcome(FaultMessage::new(&ContentFault::Error(fault)));
         }
         // Round 27 FE5: the encounters a removal leaves without creatures, each a way to open it.
         if let Some((removed, warning)) = self
@@ -1834,7 +1911,7 @@ impl CampaignContent {
                 };
                 self.start_check(ctx, campaigns, active, Some(Act::Undo(report.clone())));
             }
-            Payload::Saved | Payload::ApplyUndone(_) => {}
+            Payload::Saved | Payload::ApplyUndone { .. } => {}
         }
         // The Undo worked: a newer answer than any failure before it, also its own failed try.
         self.answer = None;
@@ -2355,6 +2432,15 @@ impl HeldApply {
         let _ = self.0.send(Checked {
             applied: Some(Ok(applied)),
             undone: None,
+            proposals: Ok(Vec::new()),
+        });
+    }
+
+    /// An Apply's Undo comes in: what it did, for this Apply, nothing to review.
+    pub fn finish_undo(self, applied: Applied, undone: Undone) {
+        let _ = self.0.send(Checked {
+            applied: None,
+            undone: Some((AppliedReport::of(applied), undone)),
             proposals: Ok(Vec::new()),
         });
     }

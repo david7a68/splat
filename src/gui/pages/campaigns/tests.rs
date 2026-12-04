@@ -833,11 +833,30 @@ fn packages_review_and_apply() {
         "the change is there to review again"
     );
     shell.capture("campaign-content__20b-package-apply-undone__1200x800");
-    // Campaign.md as it was, and the change applied again: the rest of this test starts from
-    // that Apply.
-    std::fs::write(&campaign_md, &before_b).unwrap();
-    shell.click("Reload from disk");
+    // #1037: the package B turned off is turned on again and saved, as the DM does it. Its line
+    // stayed in the file, so it is chosen again at that line. Then the change is applied again:
+    // the rest of this test starts from that Apply.
+    shell.update(move |root, _, _| {
+        root.app
+            .campaign_content
+            .toggle_package(active_id(root), package.0, package.1);
+    });
+    shell.press("ctrl-s");
     content_loaded(&mut shell);
+    let ticked = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .filter(|line| line.starts_with("- [x]"))
+            .count()
+    };
+    assert_eq!(
+        (
+            shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned)),
+            ticked(&std::fs::read(&campaign_md).unwrap()),
+        ),
+        (None, ticked(&before_b)),
+        "a package turned off and saved, then on and saved, is saved"
+    );
     shell.update(|root, _, _| {
         let crate::gui::SplatRoot { app, ctx, .. } = root;
         app.campaign_content.check_now(ctx, &app.campaigns);
@@ -992,6 +1011,77 @@ fn packages_review_and_apply() {
             "both are drawn"
         );
         shell.capture("campaign-content__22-package-apply-report__1200x800");
+        // #977 R3: an Undo's outcome is one kept result in the Apply's place, with its warning
+        // inside it. Nothing of it is the page's answer; it ends as a plain result ends.
+        use splat::character::campaign_package::Undone;
+        for (undone, said, warning) in [
+            (
+                Undone::NeedsRepair("Rod.md could not be put back.".into()),
+                None,
+                "Undo did not work: Rod.md could not be put back.",
+            ),
+            (
+                Undone::Done {
+                    kept: Vec::new(),
+                    faults: vec!["The folder Items did not sync.".into()],
+                },
+                Some("Apply undone."),
+                "The folder Items did not sync.",
+            ),
+        ] {
+            let held =
+                shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+            held.finish_undo(Applied::of_lines(Vec::new()), undone);
+            checked(&mut shell);
+            content_loaded(&mut shell);
+            shell.frame_cost(3);
+            assert!(
+                shown(&mut shell, warning)
+                    && said.is_none_or(|said| shown(&mut shell, said))
+                    && !shown(&mut shell, done)
+                    && shell.bounds("Undo apply").is_none(),
+                "the Undo's outcome is drawn in the Apply's place: {:?}",
+                toned(&mut shell)
+            );
+            assert_eq!(
+                shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned)),
+                None,
+                "nothing of the Undo is the page's answer"
+            );
+            if said.is_none() {
+                shell.capture("campaign-content__22b-package-undo-failed__1200x800");
+            }
+            // A newer plain result ends it, warning and all.
+            shell.update(|root, _, _| {
+                root.app
+                    .campaign_content
+                    .show_applied(Applied::of_lines(Vec::new()))
+            });
+            shell.frame_cost(1);
+            assert!(
+                !shown(&mut shell, warning),
+                "the warning ends with its result"
+            );
+        }
+        // #977 R1: an Apply whose record does not know what a file held before it has no Undo.
+        // Its result says so, by the file, and shows no Undo.
+        use splat::character::campaign_package::NotKnown;
+        let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+        held.finish_with(Applied::not_known_for_tests(
+            vec![line("Orb", Outcome::Removed { archived: None })],
+            std::path::Path::new("Items/Orb.md"),
+            NotKnown::Changed,
+        ));
+        checked(&mut shell);
+        content_loaded(&mut shell);
+        shell.frame_cost(3);
+        let why = "1 change applied. This Apply has no Undo: another program changed Orb.md \
+                   while Splat wrote it.";
+        assert!(
+            shown(&mut shell, why) && shell.bounds("Undo apply").is_none(),
+            "the Apply says why it has no Undo, by the file: {:?}",
+            toned(&mut shell)
+        );
     }
     // The journal goes, so the review below holds the Spare Rods and Kept Rod only.
     std::fs::write(&manifest, &kept_manifest).unwrap();
