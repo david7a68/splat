@@ -3897,6 +3897,15 @@ fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
             .is_some_and(|index| index.at_path(&held).is_none())),
         "the index does not hold the broken file"
     );
+    // Sessions' scan of its folder (every five seconds) cannot read the note either: the note
+    // keeps its last read, so the session is still played and the DM screen keeps its tiles.
+    shell.update(|root, _, _| root.app.sessions.scan_folder_now());
+    shell.settle();
+    assert_eq!(
+        shell.update(|root, _, _| root.app.sessions.played_session()),
+        crate::sessions::page::Played::Session(played),
+        "the scan keeps the session whose note it cannot read"
+    );
     let words = painted_in(&mut shell, "Open threads");
     assert!(
         words.contains(&format!("“{label}” could not be opened.")),
