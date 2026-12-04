@@ -20,7 +20,7 @@ pub(crate) mod test_rows;
 
 #[cfg(test)]
 pub(super) use section::editor_of;
-pub(crate) use section::{Offered, session_editor};
+pub(crate) use section::{Composing, Offered, composing, session_editor};
 pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]
@@ -45,9 +45,11 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
-    /// The Play view ends (Arrange starts): what lives only in a kind's view ends with it. A
-    /// section tile keeps nothing of Play only: its editor and scroll place stay for the grid.
-    pub(crate) fn end_play(&mut self) {
+    /// The tile left the screen (`screen::tiles_hidden`: another grid, Arrange, another page):
+    /// what lives only while a kind's view shows ends with it. Each kind is named here, so a new
+    /// one decides. A section tile keeps nothing of that kind: its editor and scroll place stay
+    /// for the grid, and its `/` menu is the Sessions note's, which ends in its owner.
+    pub(crate) fn hidden(&mut self) {
         // The quick-action and Due tiles keep only caches by revision.
         let Self {
             party: _,
@@ -57,7 +59,7 @@ impl Kept {
             section: _,
             entries,
         } = self;
-        entries.end_play();
+        entries.hidden();
     }
 }
 
@@ -122,13 +124,13 @@ pub(super) fn footer<'f>(
 ) {
     match &tile.kind {
         Kind::Encounters => encounters::footer(root, frame, lines),
-        Kind::QuickActions(quick) if !quick.actions.is_empty() => {
+        Kind::QuickActions(quick) if !quick.is_empty() => {
             let owns = quick::owns_newest(root, quick, key, cx);
-            trackers_footer(root, frame, lines, owns);
+            trackers_footer(root, key, frame, lines, owns);
         }
         Kind::Due => {
             let owns = due::owns_newest(root, key, cx);
-            trackers_footer(root, frame, lines, owns);
+            trackers_footer(root, key, frame, lines, owns);
         }
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
@@ -145,20 +147,30 @@ pub(super) fn footer<'f>(
     }
 }
 
-/// The trackers' lines in a tile that offers some of their acts: why their last act recorded
-/// nothing, and their one kept result while its act is one this tile offers (`owns`, from the
-/// kind's kept work). Each line is the trackers' own (`trackers::view::reason`, `kept`), so
-/// Trackers and the tile show one result, and its press comes back to the trackers by its
-/// ticket.
+/// The view of tile `key` as the trackers name it: a press in the tile is asked in it, and only
+/// the tile shows why that act recorded nothing (`trackers::view::reason`).
+fn asked_in(key: &TileKey) -> crate::trackers::view::AskedIn {
+    crate::trackers::view::AskedIn::Tile {
+        grid: key.grid().0.clone(),
+        tile: key.tile().0.clone(),
+    }
+}
+
+/// The trackers' lines in tile `key`, which offers some of their acts: why the act pressed in
+/// this tile recorded nothing, and their one kept result while its act is one this tile offers
+/// (`owns`, from the kind's kept work). Each line is the trackers' own
+/// (`trackers::view::reason`, `kept`), so Trackers and the tile show one result, and its press
+/// comes back to the trackers by its ticket.
 fn trackers_footer<'f>(
     root: &SplatRoot,
+    key: &TileKey,
     frame: &'f crate::design::outcome::PaneFrame,
     lines: &mut super::tile::TileMessages<'f>,
     owns: bool,
 ) {
     use crate::trackers::view;
     let trackers = &root.app.trackers;
-    if let Some(fault) = view::reason(trackers) {
+    if let Some(fault) = view::reason(trackers, &asked_in(key)) {
         lines.answer(crate::design::outcome::FaultMessage::new(&fault));
     }
     if owns && let Some(line) = view::kept(frame, trackers, view::Room::Short) {
@@ -199,7 +211,9 @@ pub(super) fn press(
                 return;
             };
             if let Some(pressed) = TrackerPress::ALL.get(at).copied() {
-                root.app.trackers.press_footer(pressed, ticket);
+                // The ticket says the line is the one drawn; the press carries its owner.
+                let asker = root.app.trackers.asker(asked_in(key));
+                root.app.trackers.press_footer(pressed, ticket, asker);
             }
         }
         #[cfg(test)]

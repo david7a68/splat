@@ -272,7 +272,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
 | Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(element).destructive(element).after(element).hang(px).one_line()` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one; `after` is a line under the actions at the words (a blocked Undo’s reason). `hang`: the first action is a `line_start` Undo, so a band that wraps under the words starts its words at the text edge, and beside the words it still stands `L` after them. `one_line`: the words cut on one line with the actions after them, whole (a short DM screen tile's footer, `kit::messages::one_line`; `one_line_least` is the least width) |
-| Footer messages (`messages`) | `kit::messages::lines(id, lines, cx.listener(\|root, pressed: &kit::messages::Pressed<A>, window, cx\| { if let Some(press) = pressed.take() { … } }))`, `kit::messages::message(id, line, on_press, small)`, `kit::messages::tone(design::Tone)`; in a narrow place (a DM screen tile) `lines_in(id, lines, width, window, on_press)` and `one_line(id, lines, width, window, on_press)`, whose Undo's label is `undo_label(window, width, one_line, words)` | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
+| Footer messages (`messages`) | `kit::messages::lines(id, lines, cx.listener(\|root, pressed: &kit::messages::Pressed<A>, window, cx\| { if let Some(press) = pressed.take() { … } }))`, `kit::messages::message(id, line, on_press, small)`, `kit::messages::tone(design::Tone)`; in a narrow place (a DM screen tile) `lines_in(id, lines, width, widths, window, on_press)` and `one_line(id, lines, width, widths, window, on_press)`, whose Undo's label is `undo_label(window, widths, width, one_line, words)`; `widths` is the place's `UndoWidths`, kept in its window state, so a frame that shows the same Undos measures none | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size) -> Div` | A round picture, or the name's initial on a quiet disc |
@@ -1477,9 +1477,12 @@ under a hairline while the scroll area fills the panel: the last act of the sess
 Guard: Moves one room on.`), then `Undo: <label>` (`line_start`: its words at the message's words, its icon in the
 message's icon column), which names the act, and `Add to Timeline` (a bordered `MessageChoice::Choice`) `L` after it,
 or on its own line under it, at the words, when both do not fit. `Add to Timeline` makes a Major event
-whose title is the act's label with the line it changed (`Take seal: Old Guard`). After `Add to Timeline` it says `Added to the Timeline.` with `Undo add` for 30 seconds; while the Timeline cannot save that event, it says the Timeline's own words as an error (`The timeline was not saved. <reason>`) with `Undo add`, and the event waits in the Timeline's draft. Why an act recorded nothing shows on
+whose title is the act's label with the line it changed (`Take seal: Old Guard`). After `Add to Timeline` it says `Added to the Timeline.` with `Undo add` for 30 seconds; while the Timeline cannot save that event, it says the Timeline's own words as an error (`The timeline was not saved. <reason>`) with `Undo add`, and the event waits in the Timeline's draft. Why an act pressed in Trackers recorded nothing shows on
 the result line too, above the last act, until the next act or until the ledger is read again: a refusal as a
-warning, and a failed save as the error `Trackers.md was not saved: <reason>. Nothing was recorded.` The result line
+warning, and a failed save as the error `Trackers.md was not saved: <reason>. Nothing was recorded.` A press is
+for the session its view was drawn for (an amount, for the session its field opened in: `trackers::view::Asker`);
+when another session is played by the time it is written, it records nothing and says `Nothing was recorded for
+<action>. The session being played changed. Press it again to record it for this session.` The result line
 is drawn before anything else of the view, so these words stay in view when the row pressed went away. Nothing
 waits after a failed save: the DM presses again, and a number typed for `add: ask` stays in its field. When
 `Campaign.md` or a house rule note in play cannot be read, the view names the file and shows no tracker (`PagePlaceholder`; for `Trackers.md`, with `Try again` and the link `Show file` on one line under the words). At the end of the scroll area each problem is a `row_fault` in the warning tone (`Severity::NeedsFixing`: it reads, but the DM must fix it): a note in play that is missing
@@ -3876,7 +3879,7 @@ a change it did not see.
   first. In both shapes one rule gives the Undo's label from the tile's width
   (`kit::messages::undo_label`): its whole words when they fit, else `Undo` with its whole words in its
   hover and accessible name. A tile too narrow
-  for that Undo beside the words' least width (`kit::messages::one_line_least`) shows no footer, and
+  for that Undo beside the words' least width (`kit::messages::UndoWidths::least`) shows no footer, and
   its lines go to the page's footer. Every kind gets it from the contract.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
   (a footer has its hairline always). The contract draws it for a body and for rows; a kind whose content
@@ -3998,7 +4001,14 @@ Each kind has a least span, below which a resize stops, and a default span for a
   under it, the editor, or a read note. What the heading finds in the words is read once per change of
   the words or the heading. While the DM writes in the tile (the keyboard in its editor or in the editor's
   `/` menu), the editor stays, whatever the words now give the heading, until the keyboard leaves the tile
-  or the heading is gone.
+  or the heading is gone. An input method's composition open in the editor keeps it until the
+  composition ends, whatever event would replace the editor or its draft: a sync that takes the heading
+  away, a change of the session being played, an outside edit of the tile's note or heading in
+  `DM screen.json`, a move of the session note's file. The editor is the composition's one owner
+  (`tiles::Composing`, found once per frame): the tile stays on its note and heading, and Sessions keeps
+  that note's draft open, so the composed letters land in the note's one draft where the DM composed them,
+  never in another view. When the composition ends its letters are in the draft; the draft is saved
+  (with any words not saved yet) before the tile follows to another note.
 - With no such heading, the tile says `No “NPCs” heading in this session’s note` (or the note's name), with
   `Add the heading`, which appends it to the note as a text step, only when the note's own reading then
   finds it there; else the tile says `Splat cannot add it at the note’s end. Add it in the note by hand.`
@@ -4013,7 +4023,10 @@ Each kind has a least span, below which a resize stops, and a default span for a
   unsaved words stop only the tile, each with its words. A wrong path says `No note at “World/Gone.md”.`
   with `Choose another note in Arrange.` under it. A change on disk says `“Session 3” changed on disk.` in
   one line, and its link names where the choice is: `Choose in Notes` while the Notes panel is beside the
-  page, else `Choose on Sessions`; `Choose in Lookup` for a world note.
+  page, else `Choose on Sessions`; `Choose in Lookup` for a world note. A session's note that Sessions
+  could not open (its properties cannot be read, its file holds another session) says `“Session 3” could
+  not be opened.` with `Check its file, then open it on Sessions.` under it, also in a tile that names its
+  file by path: Sessions owns that file, so no tile makes or reads another copy of its words.
 - While the shown grid has a section tile on this session's note, Ctrl+J gives the keyboard to the first of
   them in reading order, with the caret where it was (at the window's end the first time), and the Notes
   panel does not open on that grid. On a grid without one, Notes is the side panel, as on every page.
@@ -4153,6 +4166,12 @@ Each kind has a least span, below which a resize stops, and a default span for a
   nothing; the later actions keep their digits. One whose label now names two actions says
   `(more than one action has this name)` and presses neither. With none chosen: `No quick actions chosen`
   and, in Arrange mode, its settings; the stand-in says how many are chosen (`3 actions chosen`).
+  A tile holds nine actions at most, one for each digit key (`screen::Nine`: only the first nine of the
+  file's list and a tick with room fill it), so its buttons are a list that stays small by this rule. With
+  nine ticked, the settings block every other box (`A tile holds nine quick actions.`). A file that names
+  more (an edit by hand, a sync) keeps them as it has them: the tile shows the first nine and one muted
+  `Small` line (`3 more chosen in DM screen.json.`), the settings say the same and that the rest stay in the
+  file, and Save writes them back after the nine. The saved format does not change.
 - **Due.** The Due list by the trackers' own rules (`trackers::view::due_rows`), each notice a row by its
   reference: its words on up to three lines over its proposed changes in muted `Small`, and `Done`, a quiet
   button inside the row's ring. Enter and a press are `Done` (with the changes as ticked on Trackers);
@@ -4163,8 +4182,11 @@ Each kind has a least span, below which a resize stops, and a default span for a
   actions, by the action pressed, or by the one its entries name after a restart), with `Undo` and without
   `Add to Timeline`, which stays on Trackers so the body keeps its room. Trackers shows it always. A press on
   it carries the ticket of the line it was pressed on, in every view (`Trackers::press_footer`): a line
-  that is no longer the newest act's does nothing. Why the trackers' last act recorded nothing shows in each
-  of their tiles. The tile works out its actions and the result's owner once for each change of the
+  that is no longer the newest act's does nothing. Why the trackers' last act recorded nothing shows only
+  in the view the DM pressed it in (`trackers::view::AskedIn`, named at the press: the tile, by its grid
+  and tile, or Trackers), so one tile's reason is never in another tile, in Trackers, or twice in the
+  page's footer. It ends at the next act in any view, when `Trackers.md` changes on disk, and, for a tile's,
+  when its tile leaves the screen (another grid, Arrange, another page, or a read of `DM screen.json` that no longer holds the tile: `screen::tiles_hidden`, the one event of a tile that leaves), so it does not come back with a tile of the same id. The tile works out its actions and the result's owner once for each change of the
   trackers or of `DM screen.json`.
 
 ### Order of work

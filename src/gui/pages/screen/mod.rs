@@ -32,13 +32,15 @@ pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 mod tests;
 
 /// A tile's own window state: its keyboard focus, its body's scroll place, its rows' scroll and
-/// their keyboard focus (the chosen row is the row with the keyboard; `tile::rows`), and what its
-/// kind keeps from frame to frame. A change of grid keeps it.
+/// their keyboard focus (the chosen row is the row with the keyboard; `tile::rows`), the widths
+/// of its footer's Undos, and what its kind keeps from frame to frame. A change of grid keeps it.
 pub(crate) struct TileState {
     pub(crate) focus: FocusHandle,
     pub(crate) body: ScrollHandle,
     pub(crate) rows: UniformListScrollHandle,
     pub(crate) row_focus: tile::RowFocus,
+    /// The widths its footer's Undo labels read (`kit::messages::UndoWidths`).
+    pub(crate) undo_widths: crate::gui::kit::messages::UndoWidths,
     pub(crate) kind: tiles::Kept,
 }
 
@@ -70,6 +72,10 @@ pub struct State {
     pub(crate) arrange: arrange::State,
     /// The note a section settings form's path names, with its headings (view state).
     pub(crate) offered: tiles::Offered,
+    /// The section tile whose editor holds an input method's composition, found once per frame
+    /// ([`poll`]) before any tile or Sessions follows a change: while it holds, nothing replaces
+    /// that editor or its draft (`tiles::Composing`).
+    pub(crate) composing: Option<tiles::Composing>,
     /// The kept results of the rows contract's test kind (`tiles::test_rows`).
     #[cfg(test)]
     pub(crate) test_rows: tiles::test_rows::Kept,
@@ -102,31 +108,40 @@ impl screen::ArrangeForm for Form {
 
 impl State {
     /// Match the window's state to the DM screen as read: another campaign starts afresh; a new
-    /// read retires each tile it no longer holds, and the others keep theirs. Constant time
-    /// while nothing was read again. True when what was read changed since the last frame.
-    pub(crate) fn follow(&mut self, screen: &screen::DmScreen) -> bool {
+    /// read keeps the state of each tile it still holds. Constant time while nothing was read
+    /// again. `Some` when what was read changed since the last frame, with the tiles that left
+    /// the screen by it: the caller ends their state through [`tiles_hidden`], the one event of
+    /// a tile that leaves, whatever the cause.
+    pub(crate) fn follow(&mut self, screen: &screen::DmScreen) -> Option<Left> {
         let Some(file) = screen.path() else {
             self.loaded = None;
-            return false;
+            return None;
         };
         let revision = screen.revision();
         match &mut self.loaded {
             Some(loaded) if loaded.file == file => {
                 if loaded.seen == Some(revision) {
-                    return false;
+                    return None;
                 }
                 loaded.seen = Some(revision);
-                loaded.tiles.retain(|key, _| screen.holds(key));
+                let gone: Vec<TileKey> = loaded
+                    .tiles
+                    .keys()
+                    .filter(|key| !screen.holds(key))
+                    .cloned()
+                    .collect();
+                Some(Left::Tiles(gone))
             }
-            _ => {
-                self.loaded = Some(Loaded {
+            loaded => {
+                let left = loaded.is_some().then_some(Left::All);
+                *loaded = Some(Loaded {
                     file,
                     seen: Some(revision),
                     tiles: HashMap::new(),
                 });
+                Some(left.unwrap_or(Left::Tiles(Vec::new())))
             }
         }
-        true
     }
 
     /// The state of the tile `key` names, made the first time it shows.
@@ -151,18 +166,26 @@ impl State {
                 body: ScrollHandle::new(),
                 rows: UniformListScrollHandle::new(),
                 row_focus: tile::RowFocus::default(),
+                undo_widths: crate::gui::kit::messages::UndoWidths::default(),
                 kind: tiles::Kept::default(),
             })
     }
 
-    /// The Play view ends (Arrange starts): each tile's view state that lives only in Play.
-    fn end_play(&mut self) {
-        for tile in self
-            .loaded
-            .iter_mut()
-            .flat_map(|loaded| loaded.tiles.values_mut())
-        {
-            tile.kind.end_play();
+    /// Tiles left the screen: each one's view state that lives only while it shows ends; a tile
+    /// the file no longer holds loses all of its state.
+    fn tiles_hidden(&mut self, left: &Left) {
+        let Some(loaded) = self.loaded.as_mut() else {
+            return;
+        };
+        for (key, tile) in &mut loaded.tiles {
+            if left.holds(key) {
+                tile.kind.hidden();
+            }
+        }
+        if let Left::Tiles(gone) = left {
+            for key in gone {
+                loaded.tiles.remove(key);
+            }
         }
     }
 
@@ -175,10 +198,20 @@ impl State {
 /// Once, when the root is built.
 pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
 
-/// Once per frame, before anything draws: the window's state follows what was read, and a drag
-/// whose tile changed or went drops (`Move::Read`).
+/// Once per frame, before anything draws: a composition in a section tile is found, the
+/// window's state follows what was read, and a drag whose tile changed or went drops
+/// (`Move::Read`).
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.pages.screen.follow(&root.app.screen) {
+    // A composition in a section tile holds its note and its draft: the tile's own state, and
+    // Sessions' open note for this session's (`Sessions::gv_composing`).
+    let composing = tiles::composing(root, window, cx);
+    root.app
+        .sessions
+        .gv_composing(composing.as_ref().and_then(tiles::Composing::session));
+    root.pages.screen.composing = composing;
+    if let Some(left) = root.pages.screen.follow(&root.app.screen) {
+        // A read that drops a tile (a sync, an edit by hand) is one more way a tile leaves.
+        tiles_hidden(root, &left);
         let ground = ground(root, window, cx);
         let _ = root
             .pages
@@ -236,8 +269,7 @@ pub(crate) fn mode<'r>(
 }
 
 /// Show grid `grid` of `campaign`'s DM screen, with the page's mode (`Kept::show`).
-/// A change of grid hides the tiles of the grid shown before: an amount field open in one ends
-/// (`Trackers::tiles_hidden`).
+/// A change of grid hides the tiles of the grid shown before ([`tiles_hidden`]).
 pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &screen::GridId) {
     let was = match view(root) {
         Some(View::Grid(shown)) => Some(shown.grid.id.clone()),
@@ -247,8 +279,58 @@ pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &scree
     app.screen_kept
         .show(campaign, grid, &mut root.pages.screen.mode, &app.screen);
     if was.as_ref() != Some(grid) {
-        root.app.trackers.tiles_hidden();
+        tiles_hidden(root, &Left::All);
     }
+}
+
+/// Which tiles leave the screen ([`tiles_hidden`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// Every tile: another grid shows, Arrange begins, another page or campaign shows.
+    All,
+    /// These tiles, which a read of the file no longer holds (a sync, an edit by hand).
+    Tiles(Vec<TileKey>),
+}
+
+impl Left {
+    /// Whether tile `key` leaves.
+    pub(crate) fn holds(&self, key: &TileKey) -> bool {
+        match self {
+            Self::All => true,
+            Self::Tiles(gone) => gone.contains(key),
+        }
+    }
+
+    /// Whether the tile with these grid and tile ids leaves (a view the trackers name by them).
+    pub(crate) fn holds_named(&self, grid: &str, tile: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Tiles(gone) => gone
+                .iter()
+                .any(|key| key.grid().0 == grid && key.tile().0 == tile),
+        }
+    }
+}
+
+/// DM screen tiles leave the screen: another grid shows (`show_grid`), Arrange begins
+/// (`arrange::go`), another page shows (`SplatRoot::frame_logic`), or a read of the file no
+/// longer holds a tile (`poll`). The one event for every state a tile holds that lives only
+/// while the tile shows, at the event that hides it, so no later key of the same batch reaches
+/// it and none shows again when the tile does (also when a sync brings back a tile with the same
+/// id): each kind's own (`tiles::Kept::hidden`, the entry tile's `+` search), the `/` menu
+/// opened in a section tile (its owner, the Sessions note's menu), and an amount field opened in
+/// a tile and why a tile's act recorded nothing (their owner, `Trackers::tiles_hidden`). A
+/// section tile's editor, caret and scroll place stay while the file holds the tile: they are
+/// the grid's.
+pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
+    if matches!(left, Left::Tiles(gone) if gone.is_empty()) {
+        return;
+    }
+    root.pages.screen.tiles_hidden(left);
+    crate::gui::pages::sessions::tiles_hidden(root, &|key| left.holds(key));
+    root.app
+        .trackers
+        .tiles_hidden(&|grid, tile| left.holds_named(grid, tile));
 }
 
 /// The width the grid lays out in: the page less the scroll bar's lane, and the grid's gap
