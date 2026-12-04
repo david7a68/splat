@@ -30,7 +30,7 @@ mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, SettingsDraft};
-pub use kind::{CannotShow, Kind, QuickActions, Section, Target, Title};
+pub use kind::{CannotShow, Kind, Nine, QUICK_FULL, QuickActions, Section, Target, Title};
 pub use mode::{ArrangeForm, Gauge, Ground, Mode, Move, PageMode};
 pub use pins::{Found, Fresh, Pin, PinRef, Pins, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};

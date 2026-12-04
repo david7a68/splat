@@ -38,9 +38,10 @@
 //!   kind's control gets its handler from the contract too ([`on`], [`on_act`]; a row's act runs
 //!   through [`rows`] and [`picker`]; a settings form's through `settings::on_draft`), which
 //!   checks [`plays_on`] at the event; a kind makes no handler of its own, and a source check
-//!   holds the kinds to it. A draft that outlives its tile's Play view ends with it, in its
-//!   owner: a tile's amount field in the trackers (`Trackers::tiles_hidden`), at a change of
-//!   grid, at Arrange and at another page.
+//!   holds the kinds to it. What lives only while a tile shows (a menu, a search, a draft, an
+//!   answer) ends in its owner at one event, `screen::tiles_hidden`, at a change of grid, at
+//!   Arrange and at another page: a kind's own (`tiles::Kept::hidden`), the `/` menu opened in a
+//!   section tile, and a tile's amount field and answer in the trackers.
 use super::tiles;
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -117,6 +118,12 @@ impl<S: PartialEq, T> Stamped<S, T> {
         (self.stamp == *now).then_some(&self.value)
     }
 
+    /// What it was made from, and the value: for a reader that must find a value whatever it
+    /// was made from (a composition in an editor, `tiles::composing`).
+    pub fn parts(&self) -> (&S, &T) {
+        (&self.stamp, &self.value)
+    }
+
     /// The value to change, while `now` is what it was made from.
     pub fn get_mut(&mut self, now: &S) -> Option<&mut T> {
         (self.stamp == *now).then_some(&mut self.value)
@@ -155,7 +162,7 @@ pub(super) struct Room {
     pub height: Pixels,
     /// The width the title line leaves for the kind's actions.
     pub actions: Pixels,
-    /// The least width of a one-line footer with its Undo whole (`kit::messages::one_line_least`).
+    /// The least width of a one-line footer with its Undo whole (`UndoWidths::least`).
     footer_least: Pixels,
 }
 
@@ -184,7 +191,7 @@ impl Room {
 
     /// The footer the tile draws beside a body that keeps a row of `keep`: none when one whole
     /// line has no room, or the tile is too narrow for a line's Undo whole beside its least words
-    /// (`kit::messages::one_line_least`); its first line only in a short tile, else all its lines
+    /// (`UndoWidths::least`); its first line only in a short tile, else all its lines
     /// ([`FooterShape::split`] gives the rest to the page's footer).
     fn footer_shape(&self, keep: Pixels) -> FooterShape {
         // Too low for one line, or too narrow for its Undo whole beside its least words.
@@ -237,8 +244,9 @@ pub(super) struct Drawn {
 }
 
 /// A line a tile gives the page's footer: its element, and what it says (`PageKey`). Two tiles
-/// that offer one owner's acts give the same lines (two quick-action tiles: the trackers' one
-/// result, their one reason): the page shows each once (`super::footer`).
+/// that offer one owner's acts can give the same kept line (two quick-action tiles with one
+/// action: the trackers' one result): the page shows each once (`super::footer`). An owner's
+/// answer comes from the one tile that asked (`trackers::view::AskedIn`).
 pub(super) struct PageLine {
     pub key: PageKey,
     pub element: AnyElement,
@@ -536,6 +544,8 @@ fn stand_in_target(handle: &gpui::FocusHandle) -> gpui::Div {
 thread_local! {
     /// How many times the rows' state went (`RowFocus::clear` past its early return).
     pub(crate) static CLEARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many rows a look for the row with the keyboard read (`RowFocus::held`).
+    pub(crate) static HELD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The rows' keyboard focus in a tile's window state: the handles of each row's identity, in
@@ -547,6 +557,15 @@ pub(crate) struct RowFocus {
     /// The rows' room (their height as last laid out), which [`Reveal::at`] compares with the
     /// room now. The rows' element sets it at its prepaint, where the room is known.
     room: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
+    /// The row that had the keyboard at the last look, with the window's focus then
+    /// ([`RowFocus::held`]). It is of these handles: a new list ends it ([`RowFocus::follow`]).
+    seen: std::cell::RefCell<Option<Seen>>,
+}
+
+/// The row with the keyboard as a look found it, and the window's focus it was found under.
+struct Seen {
+    focus: Option<gpui::WeakFocusHandle>,
+    held: Option<usize>,
 }
 
 /// Which row the rows bring whole into view, decided once for each frame in one function
@@ -574,13 +593,13 @@ impl RowFocus {
     /// No rows now (the kind shows its empty state, or Arrange its stand-in): the rows' state goes
     /// once, and returns whether a row had the keyboard, which then goes back to the tile. A
     /// later frame with no rows does nothing.
-    fn clear(&mut self, window: &Window) -> bool {
+    fn clear(&mut self, window: &Window, cx: &gpui::App) -> bool {
         if self.list.is_none() {
             return false;
         }
         #[cfg(test)]
         CLEARED.with(|cleared| cleared.set(cleared.get() + 1));
-        let held = self.held(window).is_some();
+        let held = self.held(window, cx).is_some();
         *self = Self::default();
         held
     }
@@ -594,11 +613,32 @@ impl RowFocus {
             .collect()
     }
 
-    /// The row that has the keyboard (the row, or a control in it), by its place now.
-    pub(crate) fn held(&self, window: &Window) -> Option<usize> {
-        self.handles
+    /// The row that has the keyboard (the row, or a control in it), by its place now. The rows
+    /// are read only when the window's focus moved or the rows changed since the last look, so
+    /// a frame where neither changed reads one focus, whatever the rows' count.
+    pub(crate) fn held(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
+        let focus = window.focused(cx);
+        if let Some(seen) = &*self.seen.borrow() {
+            let same = match (&seen.focus, &focus) {
+                (Some(seen), Some(now)) => seen == now,
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return seen.held;
+            }
+        }
+        #[cfg(test)]
+        HELD_READS.with(|reads| reads.set(reads.get() + self.handles.len()));
+        let held = self
+            .handles
             .iter()
-            .position(|row| row.held_part(window).is_some())
+            .position(|row| row.held_part(window).is_some());
+        *self.seen.borrow_mut() = Some(Seen {
+            focus: focus.map(|focus| focus.downgrade()),
+            held,
+        });
+        held
     }
 
     /// Follow the kind's rows `list`, before they are drawn: a row keeps its handles by its
@@ -628,6 +668,8 @@ impl RowFocus {
             .map(|id| kept.remove(id).unwrap_or_else(|| RowHandles::new(cx)))
             .collect();
         self.list = Some(list.clone());
+        // The rows moved: the last look's place is of the old order.
+        self.seen.replace(None);
         match held {
             None => Follow::Stays,
             Some((held, part)) => match list.ids.iter().position(|id| *id == held) {
@@ -650,6 +692,9 @@ pub(super) fn render(
 ) -> Drawn {
     let c = colors();
     let state = root.pages.screen.tile(key, cx);
+    // A new frame of the tile's footer: the widths of Undos it no longer shows go.
+    state.undo_widths.frame();
+    let footer_least = state.undo_widths.least(window);
     let (focus, scroll) = (state.focus.clone(), state.body.clone());
     let focused = focus.contains_focused(window, cx);
     let title = tile.kind.title();
@@ -666,7 +711,7 @@ pub(super) fn render(
         width,
         height: px(rect.height),
         actions: (width - title_width - S).max(px(0.0)),
-        footer_least: kit::messages::one_line_least(window),
+        footer_least,
     };
     // In Arrange the kind's view is not built: the contract draws a stand-in, so nothing of the
     // kind can take a press, a key or the keyboard.
@@ -689,7 +734,7 @@ pub(super) fn render(
     // A kind with no rows now: a row that had the keyboard is gone, and the tile takes it.
     if !matches!(view.body, Body::Rows(_)) {
         let state = root.pages.screen.tile(key, cx);
-        if state.row_focus.clear(window) {
+        if state.row_focus.clear(window, cx) {
             let tile = state.focus.clone();
             window.focus(&tile, cx);
         }
@@ -805,6 +850,7 @@ pub(super) fn render(
             id.clone(),
             in_tile,
             room.width,
+            &mut root.pages.screen.tile(key, cx).undo_widths,
             window,
             move |pressed, window, cx| on_press(pressed, window, cx),
         ) {
@@ -821,6 +867,7 @@ pub(super) fn render(
                     id.clone(),
                     in_tile,
                     room.width,
+                    &mut root.pages.screen.tile(key, cx).undo_widths,
                     window,
                     move |pressed, window, cx| on_press(pressed, window, cx),
                 ))
@@ -1104,7 +1151,7 @@ pub(super) fn rows(
     let state = root.pages.screen.tile(&key, cx);
     let reveal = match state.row_focus.follow(&list, window, cx) {
         Follow::Stays => Reveal {
-            held: state.row_focus.held(window),
+            held: state.row_focus.held(window, cx),
             moved: false,
         },
         Follow::Moved(at) => Reveal {
@@ -1407,7 +1454,7 @@ pub(super) fn step_rows(
     if count == 0 {
         return false;
     }
-    let next = match state.row_focus.held(window) {
+    let next = match state.row_focus.held(window, cx) {
         Some(at) => (at as isize + step).clamp(0, count as isize - 1) as usize,
         None if step > 0 => 0,
         None => count - 1,
@@ -1517,7 +1564,7 @@ mod tests {
             assert_eq!(rows.follow(&first, window, cx), Follow::Stays);
             let b = rows.handles[1].clone();
             window.focus(&b.link, cx);
-            assert_eq!(rows.held(window), Some(1));
+            assert_eq!(rows.held(window, cx), Some(1));
             // The same list: nothing is made again.
             assert_eq!(rows.follow(&first, window, cx), Follow::Stays);
             assert_eq!(rows.handles[1].link, b.link);
@@ -1525,7 +1572,7 @@ mod tests {
             let moved = list(&[("b", LINKED), ("c", ROW)]);
             assert_eq!(rows.follow(&moved, window, cx), Follow::Moved(0));
             assert_eq!(rows.handles[0].link, b.link, "the item keeps its handles");
-            assert_eq!(rows.held(window), Some(0));
+            assert_eq!(rows.held(window, cx), Some(0));
             // `b` is there, but its name is no longer a link: the tile takes the keyboard.
             let plain = list(&[("b", ROW), ("c", ROW)]);
             assert_eq!(rows.follow(&plain, window, cx), Follow::ToTile);
@@ -1544,13 +1591,33 @@ mod tests {
                 rows.follow(&list(&[("x", ROW)]), window, cx),
                 Follow::ToTile
             );
+            // A long list: a look reads the rows once for each move of the focus, and a look
+            // with no change reads none.
+            let long = RowList::new((0..5_000).map(|n| (format!("r{n}"), ROW)));
+            assert_eq!(rows.follow(&long, window, cx), Follow::Stays);
+            window.focus(&rows.handles[4_999].row, cx);
+            let reads = || HELD_READS.with(std::cell::Cell::get);
+            let before = reads();
+            assert_eq!(rows.held(window, cx), Some(4_999));
+            assert_eq!(reads() - before, 5_000, "the focus moved: one look");
+            let before = reads();
+            for _ in 0..3 {
+                assert_eq!(rows.held(window, cx), Some(4_999));
+            }
+            assert_eq!(reads() - before, 0, "no change: no row is read");
+            window.focus(&rows.handles[7].act, cx);
+            assert_eq!(
+                rows.held(window, cx),
+                Some(7),
+                "a move of the focus is seen"
+            );
             // No rows, with a row holding the keyboard: the state goes once.
             window.focus(&rows.handles[0].row, cx);
             let before = CLEARED.with(|cleared| cleared.get());
-            assert!(rows.clear(window), "a row had the keyboard");
+            assert!(rows.clear(window, cx), "a row had the keyboard");
             assert!(rows.handles.is_empty() && rows.list.is_none());
             assert!(
-                !rows.clear(window),
+                !rows.clear(window, cx),
                 "a second frame with no rows does nothing"
             );
             assert_eq!(

@@ -204,6 +204,54 @@ pub(crate) struct Kept {
     scroll: Option<Stamped<(NoteId, String), ()>>,
 }
 
+/// A section tile's editor while the input method holds a composition in it: the tile, and the
+/// draft and heading the editor is of. The one guard of a composition: while it holds, no event
+/// replaces that editor or its draft (a heading gone, a change of the session played, an outside
+/// edit of the tile's note or heading in the DM screen file, the session note's file moved). The
+/// tile keeps its editor on its draft and heading ([`body_state`]), and Sessions keeps that note
+/// open (`Sessions::gv_composing`). When the composition ends, its letters reach the draft
+/// through the editor, and only then does the tile follow.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Composing {
+    key: TileKey,
+    draft: NoteDraft,
+    heading: String,
+}
+
+impl Composing {
+    /// The session whose note it composes in.
+    pub(crate) fn session(&self) -> Option<Uuid> {
+        match self.draft {
+            NoteDraft::Session(session) => Some(session),
+            NoteDraft::World { .. } => None,
+        }
+    }
+}
+
+/// The section tile whose editor holds a composition now: at most one editor has the keyboard.
+/// Read once per frame (`screen::poll`), over the tiles' kept editors.
+pub(crate) fn composing(
+    root: &SplatRoot,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> Option<Composing> {
+    let loaded = root.pages.screen.loaded.as_ref()?;
+    for (key, state) in &loaded.tiles {
+        let Some(editor) = state.kind.section.editor.as_ref() else {
+            continue;
+        };
+        let ((draft, heading), handle) = editor.parts();
+        if handle.focused(window, cx) && handle.composing(window, cx) {
+            return Some(Composing {
+                key: key.clone(),
+                draft: *draft,
+                heading: heading.clone(),
+            });
+        }
+    }
+    None
+}
+
 /// Tile `key`'s editor of this session's note, while the tile shows it: the note's view
 /// `NoteView::Tile`, where the `/` menu reads its caret and draws.
 pub(crate) fn session_editor(root: &SplatRoot, key: &TileKey) -> Option<kit::NoteHandle> {
@@ -309,6 +357,10 @@ enum Stop {
     NoNote,
     /// The open note on Sessions holds words that could not be saved: they come first.
     Blocked,
+    /// The session's note is the one Sessions opens, and its file could not be opened there (its
+    /// properties cannot be read, it holds another session): Sessions owns the file, so no
+    /// other draft of it is made, and the tile names it.
+    NotOpened(String),
     /// The note's file changed on disk under unsaved words: the choice is where the draft's
     /// comparison is.
     Conflict { name: String, choice: Choice },
@@ -335,40 +387,49 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
     match target {
         Target::ThisSession => match root.app.sessions.gv_open_played() {
             Some(session) => session_source(root, session, None),
-            None if matches!(
-                root.app.sessions.played_session(),
-                crate::sessions::page::Played::Session(_)
-            ) =>
-            {
-                Source::Stop(Stop::Blocked)
-            }
-            None => Source::Stop(Stop::NoNote),
+            None => match root.app.sessions.played_session() {
+                crate::sessions::page::Played::Session(played)
+                    if root.app.sessions.gv_selected() == Some(played) =>
+                {
+                    // Selected and not open: its file could not be opened.
+                    Source::Stop(not_opened(root, played))
+                }
+                crate::sessions::page::Played::Session(_) => Source::Stop(Stop::Blocked),
+                _ => Source::Stop(Stop::NoNote),
+            },
         },
         Target::Note(path) => {
-            let (Some(index), Some(campaign)) = (
-                root.app.lookup.index(),
-                root.app.campaigns.active_campaign(),
-            ) else {
+            let Some(campaign) = root.app.campaigns.active_campaign() else {
                 return Source::Stop(Stop::NoFile(path.clone()));
             };
-            let Some(at) = index.at_path(path) else {
+            let index = root.app.lookup.index();
+            let at = index.as_ref().and_then(|index| index.at_path(path));
+            // The note open on Sessions, by its file, before the index: its one draft, as in a
+            // tile on this session's note. Sessions owns that file: when it could not open it,
+            // the tile says so, and reads no other copy of the session's words. The index need
+            // not hold it (a file whose properties cannot be read is not in it).
+            let file = campaign.path.join(path);
+            if let Some(session) = root.app.sessions.gv_selected()
+                && let Some(note) = root
+                    .app
+                    .sessions
+                    .gv_note_of(session)
+                    .filter(|note| note.path == file)
+            {
+                let name = match (&index, at) {
+                    (Some(index), Some(at)) => index.items[at].entry.name.clone(),
+                    _ => note.label(),
+                };
+                return match root.app.sessions.gv_note_snapshot() {
+                    Some(_) => session_source(root, session, Some(name)),
+                    None => Source::Stop(not_opened(root, session)),
+                };
+            }
+            let (Some(index), Some(at)) = (index, at) else {
                 return Source::Stop(Stop::NoFile(path.clone()));
             };
             let item = &index.items[at];
             let name = item.entry.name.clone();
-            // The note open on Sessions, by its file: its one draft, as in a tile on this
-            // session's note.
-            let file = campaign.path.join(&item.entry.path);
-            if let Some(session) = root.app.sessions.gv_selected()
-                && root
-                    .app
-                    .sessions
-                    .gv_note_of(session)
-                    .is_some_and(|note| note.path == file)
-                && root.app.sessions.gv_note_snapshot().is_some()
-            {
-                return session_source(root, session, Some(name));
-            }
             if !crate::world::edit::editable(item, &index) {
                 return Source::Read {
                     id: item.entry.id,
@@ -403,6 +464,17 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
             }
         }
     }
+}
+
+/// The stop of a tile whose note is `session`'s, which Sessions could not open: the note by its
+/// one label, whichever way the tile names it.
+fn not_opened(root: &mut SplatRoot, session: Uuid) -> Stop {
+    Stop::NotOpened(
+        root.app
+            .sessions
+            .gv_note_of(session)
+            .map_or_else(String::new, crate::sessions::Note::label),
+    )
 }
 
 /// The Sessions draft of `session`'s note, open now.
@@ -619,6 +691,8 @@ enum BodyState {
         draft: NoteDraft,
         snapshot: Snapshot,
         name: Option<String>,
+        /// The heading the editor is of: the tile's, or the one a composition holds.
+        heading: String,
     },
     /// A note with no draft, read: its words in the index, and the bytes under the heading.
     Read {
@@ -631,15 +705,42 @@ enum BodyState {
 
 /// The tile's body state now: the one move of [`BodyState`]. The source and what the heading
 /// finds in it decide it, except while the DM writes in the tile on that draft: then it stays
-/// `Editing` until the keyboard leaves the tile, or the heading is gone.
+/// `Editing` until the keyboard leaves the tile, or the heading is gone and the editor holds no
+/// composition.
 fn body_state(
     root: &mut SplatRoot,
     key: &TileKey,
     section: &Section,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> BodyState {
-    let (draft, snapshot, name, found) = match source(root, &section.target) {
+    let source = source(root, &section.target);
+    // A composition in this tile's editor holds it on its draft and heading, whatever the
+    // source or the settings now name ([`Composing`]), while that draft answers.
+    if let Some(held) = root
+        .pages
+        .screen
+        .composing
+        .clone()
+        .filter(|held| held.key == *key)
+    {
+        let same = matches!(&source, Source::Draft { draft, .. } if *draft == held.draft);
+        if !(same && held.heading == section.heading)
+            && let Some((snapshot, _)) = held.draft.words(root)
+        {
+            let name = match &source {
+                Source::Draft { name, .. } if same => name.clone(),
+                _ => None,
+            };
+            return BodyState::Editing {
+                draft: held.draft,
+                snapshot,
+                name,
+                heading: held.heading,
+            };
+        }
+    }
+    let (draft, snapshot, name, found) = match source {
         Source::Stop(stop) => return BodyState::Stop(stop),
         Source::Read {
             id,
@@ -665,32 +766,50 @@ fn body_state(
     };
     // The DM writes in the tile: its editor of this draft and heading is kept, and the keyboard
     // is inside the tile but not on the tile itself (in the editor, or in the editor's `/` menu).
-    // A heading that is gone ends it: the tile says so.
+    // A heading that is gone ends it (the tile says so), but not while the input method holds a
+    // composition in the editor: the editor is the composition's one owner, and its letters
+    // reach the draft only when it ends, through that editor, where the DM composed them. A
+    // reload never makes the tile a new editor (it is kept by its draft and heading), so the
+    // composition stays in the view it began in.
     let of = (draft, section.heading.clone());
+    let editor = root
+        .pages
+        .screen
+        .tile_if(key)
+        .and_then(|state| state.kind.section.editor.as_ref())
+        .and_then(|editor| editor.get(&of))
+        .cloned();
     // The editor's own focus counts too: an editor given the keyboard before it is drawn is not
     // in the tile's focus tree yet.
-    let writing = root.pages.screen.tile_if(key).is_some_and(|state| {
-        state
-            .kind
-            .section
-            .editor
-            .as_ref()
-            .and_then(|editor| editor.get(&of))
-            .is_some_and(|handle| {
-                handle.focused(window, cx)
-                    || (state.focus.contains_focused(window, cx) && !state.focus.is_focused(window))
+    let writing = editor.as_ref().is_some_and(|handle| {
+        handle.focused(window, cx)
+            || root.pages.screen.tile_if(key).is_some_and(|state| {
+                state.focus.contains_focused(window, cx) && !state.focus.is_focused(window)
             })
     });
+    let composing = writing
+        && editor
+            .as_ref()
+            .is_some_and(|handle| handle.composing(window, cx));
+    let heading = section.heading.clone();
     match found {
         Resolved::Words(_) | Resolved::Empty { .. } if writing => BodyState::Editing {
             draft,
             snapshot,
             name,
+            heading,
+        },
+        Resolved::Missing { .. } if composing => BodyState::Editing {
+            draft,
+            snapshot,
+            name,
+            heading,
         },
         Resolved::Words(_) => BodyState::Editing {
             draft,
             snapshot,
             name,
+            heading,
         },
         Resolved::Missing { add } => BodyState::Missing {
             draft: true,
@@ -884,12 +1003,12 @@ pub(super) fn view(
             draft,
             snapshot,
             name,
+            heading,
         } => editing(
             root,
             tile,
-            section,
             room,
-            (draft, snapshot, name),
+            (draft, snapshot, name, heading),
             window,
             cx,
         ),
@@ -909,20 +1028,19 @@ fn named(name: Option<String>, room: &Room, window: &mut Window) -> Vec<gpui::An
 fn editing(
     root: &mut SplatRoot,
     tile: &Tile,
-    section: &Section,
     room: &Room,
-    (draft, snapshot, name): (NoteDraft, Snapshot, Option<String>),
+    (draft, snapshot, name, heading): (NoteDraft, Snapshot, Option<String>, String),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
     let actions = named(name.clone(), room, window);
-    let handle = editor(root, &room.key, draft, &section.heading, window, cx);
+    let handle = editor(root, &room.key, draft, &heading, window, cx);
     handle.follow(&snapshot, window, cx);
     let focused = handle.focused(window, cx);
     if let (true, NoteDraft::World { campaign, id }) = (focused, draft) {
         world_texts(root).writing(campaign, id);
     }
-    let scroll = scroll_for(root, &room.key, NoteId::Draft(draft), &section.heading, cx);
+    let scroll = scroll_for(root, &room.key, NoteId::Draft(draft), &heading, cx);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let edits = room.key.clone();
     let mut editor = kit::NoteEditor::new(element(&room.key, "note"), snapshot)
@@ -1088,6 +1206,10 @@ fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoo
         Stop::NoFile(path) => Body::Missing {
             words: format!("No note at “{path}”.").into(),
             next: Some("Choose another note in Arrange.".into()),
+        },
+        Stop::NotOpened(name) => Body::Missing {
+            words: format!("“{name}” could not be opened.").into(),
+            next: Some("Check its file, then open it on Sessions.".into()),
         },
         Stop::Unreadable(error) => Body::Missing {
             words: error.into(),
@@ -1349,6 +1471,7 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
         Source::Stop(Stop::Blocked) => {
             "The note open on Sessions has words that are not saved yet.".into()
         }
+        Source::Stop(Stop::NotOpened(name)) => format!("“{name}” could not be opened.").into(),
     };
     let found = NoteHeadings {
         found,
