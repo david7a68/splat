@@ -1,5 +1,9 @@
 //! The shell's screenshots and interaction tests (`docs/development.md`, GUI tests). Captures go to
 //! `artifacts/screenshots/gpui/`, named `<scenario>__<step>__<width>x<height>`.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use super::gallery::Gallery;
 use super::harness::Shell;
 use crate::fixtures::Seed;

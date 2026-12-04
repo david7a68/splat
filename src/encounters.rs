@@ -6153,6 +6153,10 @@ pub use splat_content_ui::content_actions::{blocked_draft_switch_reason, draft_s
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     /// A read made now (after a save, or `refresh_now`) ends the older read still in flight, so
     /// that read's result cannot land later and put back the campaign as it was before.

@@ -258,14 +258,7 @@ impl Options {
             for source in &files {
                 let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
                 let bytes = fs::read(source).map_err(|e| e.to_string())?;
-                let mut staged =
-                    tempfile::NamedTempFile::new_in(&target).map_err(|e| e.to_string())?;
-                use std::io::Write;
-                staged
-                    .write_all(&bytes)
-                    .and_then(|_| staged.as_file().sync_all())
-                    .map_err(|e| e.to_string())?;
-                staged.persist_noclobber(&destination).map_err(|e| {
+                crate::file_batch::create(&destination, &bytes).map_err(|e| {
                     format!("Could not move runs. No existing file was replaced: {e}")
                 })?;
                 copied.push((source.clone(), destination, bytes));
@@ -522,6 +515,10 @@ fn inspiration_rules(
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     fn inspiration_note(root: &Path, name: &str, rule: &str) {
         fs::create_dir_all(root.join("Rules")).unwrap();

@@ -1,6 +1,10 @@
 //! Settings: screenshots of the `settings` and `empty` scenarios' main states, and the
 //! account tab's flows (Connect's reason, Edit details with Discard and its Undo, Remove with
 //! its confirm, Add campaign).
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::settings::Account;

@@ -14,16 +14,16 @@
 //! bytes the same way and agree on one holder. The times are each computer's clock.
 //!
 //! A reading that the DM asks for, such as Refresh party or a force read, still saves.
+use splat_campaign::file_batch::owned::{self, Owned};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
 
 /// The note that names the computer that saves the sheets, from the campaign folder. It is
 /// outside `Characters/D&D Beyond`, where a character's sheet could have the same name.
-pub const FILE: &str = "Characters/Sheet writer.md";
+pub const FILE: &str = splat_campaign::file_batch::owned::SHEET_HOLDER;
 /// The front matter key that marks the note. World skips notes that have it.
 pub const KEY: &str = "sheet_writer:";
 /// How long a turn lasts without a renewal, in seconds. When its computer stops, another
@@ -60,7 +60,7 @@ pub enum Turn {
 }
 
 fn path(campaign: &Path) -> PathBuf {
-    campaign.join(FILE)
+    Owned::SheetHolder { campaign }.path()
 }
 
 /// The holder in the note. A merge by Obsidian Sync can repeat lines, so this reads lines and
@@ -111,17 +111,9 @@ fn text(holder: &Holder) -> String {
     )
 }
 
+/// The note is Splat's own (`Owned::SheetHolder`): written whole, with no compare.
 fn write(campaign: &Path, holder: &Holder) -> Result<(), String> {
-    let target = path(campaign);
-    let parent = target.parent().unwrap_or(campaign);
-    let written = (|| -> std::io::Result<()> {
-        fs::create_dir_all(parent)?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        temp.write_all(text(holder).as_bytes())?;
-        temp.as_file().sync_all()?;
-        temp.persist(&target).map_err(|e| e.error)?;
-        Ok(())
-    })();
+    let written = owned::write(Owned::SheetHolder { campaign }, text(holder).as_bytes());
     written.map_err(|e| {
         format!("Splat could not write {FILE} ({e}), so it does not save sheets automatically.")
     })
@@ -216,6 +208,10 @@ pub fn hold(campaign: &Path, holder: &Holder) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     const A: Uuid = Uuid::from_u128(1);

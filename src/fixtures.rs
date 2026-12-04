@@ -242,7 +242,7 @@ fn module_entry_id(name: &str) -> uuid::Uuid {
 fn write_note(root: &Path, relative: &str, text: &str) -> Result<(), String> {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().ok_or("Missing folder")?).map_err(|e| e.to_string())?;
-    fs::write(path, text).map_err(|e| e.to_string())?;
+    splat_campaign::file_batch::outside::write(path, text).map_err(|e| e.to_string())?;
     Entry::parse(relative, text).map(|_| ())
 }
 
@@ -430,14 +430,16 @@ fn write_art(root: &Path) -> Result<(), String> {
     fs::create_dir_all(&art).map_err(|e| e.to_string())?;
     let wolf = cached_picture_bytes(480, 640, [190, 96, 52])?;
     let humanoid = cached_picture_bytes(320, 320, [84, 118, 170])?;
-    fs::write(art.join("cinder-wolf.png"), wolf).map_err(|e| e.to_string())?;
-    fs::write(art.join("type-humanoid.png"), humanoid).map_err(|e| e.to_string())?;
+    splat_campaign::file_batch::outside::write(art.join("cinder-wolf.png"), wolf)
+        .map_err(|e| e.to_string())?;
+    splat_campaign::file_batch::outside::write(art.join("type-humanoid.png"), humanoid)
+        .map_err(|e| e.to_string())?;
     let index = json!({
         "splat_art": 1,
         "entries": {"ashen_marches:creatures/cinder_wolf": "Art/cinder-wolf.png"},
         "creature_types": {"humanoid": "Art/type-humanoid.png"},
     });
-    fs::write(
+    splat_campaign::file_batch::outside::write(
         root.join(splat::content::art::ART_FILE),
         format!("# Art Index\n\n```json\n{index}\n```\n"),
     )
@@ -467,7 +469,7 @@ fn write_world_notes(root: &Path) -> Result<(), String> {
         let path = root.join(path);
         fs::create_dir_all(path.parent().ok_or("A note needs a folder.")?)
             .map_err(|e| e.to_string())?;
-        fs::write(path, text).map_err(|e| e.to_string())?;
+        splat_campaign::file_batch::outside::write(path, text).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -796,7 +798,7 @@ fn write_groups(
 /// campaign table both roll on.
 fn write_loot(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> Result<(), String> {
     // A plain world note, as Obsidian writes one.
-    fs::write(
+    splat_campaign::file_batch::outside::write(
         campaign.path.join("Treasure.md"),
         "# Treasure\n\n<!-- splat:rolls key=gems dice=1d4 -->\n\n| d4 | Gem |\n| --- | --- |\n| 1 | A cracked garnet (10 gp) |\n| 2 | A river pearl (50 gp) |\n| 3 | A smoky quartz (50 gp) |\n| 4 | A star ruby (100 gp) |\n",
     )
@@ -953,7 +955,7 @@ fn write_history(campaign: &Campaign, module: &Path) -> Result<(), String> {
     // A session note is not a content entry, so `write_note` would refuse it.
     let sessions = crate::sessions::folder(campaign)?;
     fs::create_dir_all(&sessions).map_err(|e| e.to_string())?;
-    fs::write(
+    splat_campaign::file_batch::outside::write(
         sessions.join("Session 7.md"),
         format!(
             "---\nsession_id: {session}\nsession_number: 7\nsession_title: {PAST_SESSION}\nsession_date: 2026-01-01\n---\n\nNotes.\n"
@@ -1005,7 +1007,7 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> 
         )?;
     }
     fs::create_dir_all(root.join("World")).map_err(|e| e.to_string())?;
-    fs::write(
+    splat_campaign::file_batch::outside::write(
         root.join("World/Road Encounters.md"),
         "# Road Encounters\n\n<!-- splat:rolls key=road dice=1d6 -->\n\n| d6 | Encounter |\n| --- | --- |\n\
          | 1-2 | [[Bridge Ambush]] |\n| 3-5 | Nothing on the road. |\n| 6 | A cart stuck in the mud. |\n",
@@ -1130,7 +1132,7 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> 
     fs::create_dir_all(&sessions).map_err(|e| e.to_string())?;
     let last = stable_id("visual:plain:session:7");
     let tonight = stable_id("visual:plain:session:8");
-    fs::write(
+    splat_campaign::file_batch::outside::write(
         sessions.join("Session 7.md"),
         format!(
             "---\nsession_id: {last}\nsession_number: 7\nsession_title: {PLAIN_LAST}\nsession_date: 2025-12-25\n---\n\n\
@@ -1141,7 +1143,7 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> 
         ),
     )
     .map_err(|e| e.to_string())?;
-    fs::write(
+    splat_campaign::file_batch::outside::write(
         sessions.join("Session 8.md"),
         format!(
             "---\nsession_id: {tonight}\nsession_number: 8\nsession_title: {PLAIN_TONIGHT}\nsession_date: {}\n---\n\n\
@@ -1223,7 +1225,7 @@ fn save_portrait(
     if let Some(bytes) = known {
         let parent = path.parent().ok_or("A portrait path has no folder.")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        return fs::write(&path, bytes).map_err(|e| e.to_string());
+        return splat_campaign::file_batch::outside::write(&path, bytes).map_err(|e| e.to_string());
     }
     let picture = cached_picture_bytes(320, 320, hero.portrait_color())?;
     cache.save_portrait(campaign, REMOTE_CAMPAIGN, hero.id, url, &picture)?;
@@ -1257,7 +1259,7 @@ fn cached_art_is_byte_identical_and_world_files_remain_independent() {
             picture_bytes(320, 320, color).unwrap()
         );
     }
-    fs::write(
+    splat_campaign::file_batch::outside::write(
         first.path().join("Art/cinder-wolf.png"),
         b"edited by one scenario",
     )
@@ -1281,7 +1283,7 @@ fn cached_art_is_byte_identical_and_world_files_remain_independent() {
 fn seed_list_layouts(active: &Campaign, quiet: &Campaign, seed: Seed) -> Result<(), String> {
     // Quiet campaigns also use version 2 timelines.
     let quiet_folder = crate::sessions::open_folder(quiet)?;
-    fs::write(
+    splat_campaign::file_batch::outside::write(
         quiet_folder.join(crate::timeline::FILE),
         crate::timeline::formats::render(&[], &Default::default()),
     )
@@ -1292,7 +1294,7 @@ fn seed_list_layouts(active: &Campaign, quiet: &Campaign, seed: Seed) -> Result<
             "- id: t-f3-day\n  kind: day\n  title: The crossing\n- id: t-f3-road\n  kind: travel\n  title: Old bridge\n  duration: 10 minutes\n  notes: The party argued about the toll.\n",
         )
         .map_err(|e| e.to_string())?;
-        fs::write(
+        splat_campaign::file_batch::outside::write(
             folder.join(crate::timeline::FILE),
             crate::timeline::formats::render(&events, &Default::default()),
         )

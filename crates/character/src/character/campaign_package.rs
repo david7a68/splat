@@ -3006,6 +3006,10 @@ mod former;
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     #[test]
     fn fmt_f1_import_routes_stay_in_the_end_fence_when_refreshed() {
         let root = tempfile::tempdir().unwrap();

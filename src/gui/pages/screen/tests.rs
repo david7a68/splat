@@ -2,6 +2,10 @@
 //! band's dots and preview, the keys of the tile contract, the stacked form, an unreadable file,
 //! a change from outside, a kind that needs a newer Splat and the lenient load; the Lookup tile
 //! as the window's one Lookup (`screen__*` captures at 960×1080, 1920×1080 and 1920×2160).
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Batched, Shell};

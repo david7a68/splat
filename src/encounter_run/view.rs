@@ -2526,6 +2526,10 @@ pub const PICTURE_GAP: f32 = 6.0;
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
 
     use super::*;
     use serde_yaml_ng::Mapping;

@@ -1,5 +1,9 @@
 //! Campaign: screenshots of its tabs (scenarios `campaign-content`, `signed-in` step 15), and the
 //! Link and folder tab's flows (Edit details from the folder block; the session folder's draft).
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::{CampaignTab, Page};

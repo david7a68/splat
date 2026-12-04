@@ -866,7 +866,7 @@ fn run_edge_states() {
     })
     .expect("a saved run");
     let text = std::fs::read_to_string(&path).expect("read the run") + "\n";
-    std::fs::write(&path, text).expect("change the run on disk");
+    splat_campaign::file_batch::outside::write(&path, text).expect("change the run on disk");
     shell.click(EDGE_TARGET);
     shell.type_text("3");
     shell.press("enter");
@@ -897,7 +897,7 @@ fn run_edge_states() {
     assert!(!with_run(&mut shell, Run::has_disk_conflict));
     let change_on_disk = |shell: &mut Shell, path: &std::path::Path, damage: &str| {
         let text = std::fs::read_to_string(path).expect("read the run") + "\n";
-        std::fs::write(path, text).expect("change the run on disk");
+        splat_campaign::file_batch::outside::write(path, text).expect("change the run on disk");
         shell.click(EDGE_TARGET);
         shell.type_text(damage);
         shell.press("enter");
@@ -2059,7 +2059,8 @@ fn roll_table_author() {
             .expect("a campaign")
             .path
     });
-    std::fs::write(folder.join("Table Workshop.md"), body).expect("write the note");
+    splat_campaign::file_batch::outside::write(folder.join("Table Workshop.md"), body)
+        .expect("write the note");
     shell.update(|root, _, _| root.app.lookup.refresh());
     let mut note = None;
     for _ in 0..600 {

@@ -22,28 +22,28 @@ pub(super) fn write(
     splat_campaign::file_batch::write(path, expected, after)
 }
 
-/// Puts a staged file at `path`, over what is there: only for a file Splat owns and no person
-/// edits (a path record), never a note.
-pub(super) fn persist(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+/// Puts `bytes` in a file Splat owns and no person edits (a path record, `file_batch::owned`),
+/// over what is there; never a note.
+pub(super) fn owned(
+    file: splat_campaign::file_batch::owned::Owned<'_>,
+    bytes: &[u8],
+) -> io::Result<()> {
     point()?;
-    temp.persist(path).map(drop).map_err(|e| e.error)
+    splat_campaign::file_batch::owned::write(file, bytes)
 }
 
-/// Puts a staged file at `path` only if nothing is there. On failure the staged file comes back.
-pub(super) fn persist_new(
-    temp: tempfile::NamedTempFile,
-    path: &Path,
-) -> Result<(), tempfile::PersistError> {
-    if let Err(error) = point() {
-        return Err(tempfile::PersistError { error, file: temp });
-    }
-    temp.persist_noclobber(path).map(drop)
+/// A new file at `path` holding `bytes`, only if nothing is there (`AlreadyExists`): it never
+/// replaces a file (`file_batch::create`).
+pub(super) fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    point()?;
+    splat_campaign::file_batch::create(path, bytes)
 }
 
-/// A second name for `from`. Fails when `to` exists, so it never overwrites.
+/// A second name for `from`. Fails when `to` exists, so it never overwrites
+/// (`file_batch::link_new`).
 pub(super) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
     point()?;
-    std::fs::hard_link(from, to)
+    splat_campaign::file_batch::link_new(from, to)
 }
 
 #[cfg(not(test))]

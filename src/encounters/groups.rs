@@ -1320,16 +1320,7 @@ impl RemovedNote {
     }
     /// Write the note back, only where no file has its path now.
     pub(super) fn restore(&self) -> Result<(), String> {
-        use std::io::Write;
-        let mut copy =
-            tempfile::NamedTempFile::new_in(self.path.parent().ok_or("Invalid note folder")?)
-                .map_err(|error| error.to_string())?;
-        copy.write_all(&self.bytes)
-            .and_then(|_| copy.as_file().sync_all())
-            .map_err(|error| error.to_string())?;
-        copy.persist_noclobber(&self.path)
-            .map_err(|error| error.to_string())?;
-        Ok(())
+        crate::file_batch::create(&self.path, &self.bytes).map_err(|error| error.to_string())
     }
 }
 
@@ -2071,6 +2062,10 @@ impl Encounters {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::super::Draft;
     use super::*;
 

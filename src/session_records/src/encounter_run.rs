@@ -3,7 +3,6 @@ pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -241,17 +240,8 @@ impl DeletedRun {
     }
     /// Put the file back as it was. A file that has since appeared there stays.
     pub fn restore(&self) -> Result<(), String> {
-        let parent = self.path.parent().ok_or("Invalid run location")?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temp.write_all(&self.bytes)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        if let Some(at) = self.saved_at {
-            temp.as_file().set_modified(at).map_err(|e| e.to_string())?;
-        }
-        temp.persist_noclobber(&self.path)
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        splat_campaign::file_batch::create_dated(&self.path, &self.bytes, self.saved_at)
+            .map_err(|e| e.to_string())
     }
 }
 

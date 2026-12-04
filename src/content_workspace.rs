@@ -2690,6 +2690,10 @@ pub use workflow_tests::package_copy_keeps_original_entries_encounters_and_byte_
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     use splat::content::formats::patch_model as patch_fields;
 

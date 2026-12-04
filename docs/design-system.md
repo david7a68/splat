@@ -4407,6 +4407,12 @@ count of effects and the notice line's reminders.
   its owner fails. A function that still calls one carries its own
   `#[allow(clippy::disallowed_methods, reason = "...")]` on the innermost function, and the design lint
   counts each file's (`ban-allow`): a new one fails until its count is raised on purpose.
+- `clippy.toml` also bans the raw file writes (`std::fs::write`, `remove_file`, `rename`, `File::create`,
+  `OpenOptions::open`, `tempfile`'s `persist`, …). A write or remove of a file in a campaign folder goes
+  through `splat_campaign::file_batch` (with the bytes Splat read), or through its short list of files
+  that hold no person's words (`file_batch::owned`). A function that writes outside a campaign folder
+  (the config and cache folders, Cargo's `OUT_DIR`) allows the ban with its reason. A test module that
+  writes fixtures and outside changes allows it once, as the first line inside `mod tests`.
 - The GUI tests (`devenv shell -- gui-test`, [Development](development.md#gui-tests)) drive each page
   through the harness and write captures. The kit gallery shows every kit part, its menu and its dialog. No
   test compares the captures: look at each capture that a change can affect, at each size it is taken.

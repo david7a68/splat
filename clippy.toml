@@ -24,4 +24,28 @@ disallowed-methods = [
     { path = "splat_content_ui::library::write_note_bytes", reason = "the file of a world note is written through `world::texts::Texts::write`, which makes its Undo from these bytes" },
     { path = "splat_content_ui::library::write_note", reason = "the file of a world note is written through `world::texts::Texts::write`, bound to its note and with its text's unsaved words; a writer of another kind of note (Library, Encounters, campaign content, a fixture) allows it in its own function" },
     { path = "splat_design::design::outcome::Messages::outcome_at", reason = "record the result in a `design::Results` store, make a `KeptLine` with `Shown::outcome` and use `Messages::kept`" },
+    # Campaign files (`AGENTS.md`, Data integrity): Splat replaces or removes a file only while it
+    # holds the bytes Splat read. Every write or remove of a file in a campaign folder goes through
+    # `splat_campaign::file_batch` (`write`, `remove_seen`, `remove_identified`, `patch_measured`,
+    # `move_new`) or its list of Splat-owned files (`file_batch::owned`). A function outside a
+    # campaign folder (the config and cache folders, a test's fixtures) allows it with its reason.
+    { path = "std::fs::write", reason = "write a campaign file through `splat_campaign::file_batch::write` with the bytes Splat read, or a Splat-owned file through `file_batch::owned`" },
+    { path = "std::fs::rename", reason = "move a campaign file through `splat_campaign::file_batch::move_new` (it never replaces a file); replace one through `file_batch::write`" },
+    { path = "std::fs::remove_file", reason = "remove a campaign file through `splat_campaign::file_batch` (`write` with `None`, `remove_seen`, `remove_identified`), or a Splat-owned file through `file_batch::owned`" },
+    { path = "std::fs::remove_dir_all", reason = "remove campaign files one by one through `splat_campaign::file_batch`, each against what Splat read" },
+    { path = "std::fs::copy", reason = "write the copy through `splat_campaign::file_batch::write` with `None` as expected (a new file)" },
+    { path = "std::fs::hard_link", reason = "make a campaign file's second name through `splat_campaign::file_batch`" },
+    { path = "std::fs::File::create", reason = "write a campaign file through `splat_campaign::file_batch::write`: it replaces only the bytes Splat read" },
+    { path = "std::fs::File::create_new", reason = "write a new campaign file through `splat_campaign::file_batch::write` with `None` as expected" },
+    { path = "std::fs::OpenOptions::open", reason = "a file opened for writing changes it in place: write a campaign file through `splat_campaign::file_batch`; read with `std::fs::File::open`" },
+    { path = "tempfile::NamedTempFile::persist", reason = "replace a campaign file through `splat_campaign::file_batch::write` with the bytes Splat read" },
+    { path = "tempfile::NamedTempFile::persist_noclobber", reason = "write a new campaign file through `splat_campaign::file_batch::write` with `None` as expected" },
+    { path = "tempfile::TempPath::persist", reason = "replace a campaign file through `splat_campaign::file_batch::write` with the bytes Splat read" },
+    { path = "tempfile::TempPath::persist_noclobber", reason = "write a new campaign file through `splat_campaign::file_batch::write` with `None` as expected" },
+    { path = "libc::rename", reason = "move a campaign file through `splat_campaign::file_batch::move_new`" },
+    { path = "libc::renameat", reason = "move a campaign file through `splat_campaign::file_batch::move_new`" },
+    { path = "libc::renameat2", reason = "move a campaign file through `splat_campaign::file_batch::move_new`" },
+    { path = "libc::unlink", reason = "remove a campaign file through `splat_campaign::file_batch`" },
+    { path = "libc::unlinkat", reason = "remove a campaign file through `splat_campaign::file_batch`" },
+    { path = "rustix::fs::renameat_with", reason = "only `splat_campaign::file_batch` swaps and moves campaign files" },
 ]

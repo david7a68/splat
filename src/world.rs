@@ -1217,15 +1217,7 @@ fn create_at(
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(campaign.path.join(&folder)).map_err(&failed)?;
     if kind.is_empty() {
-        use std::io::Write;
-        let mut temp =
-            tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing parent folder")?)
-                .map_err(&failed)?;
-        temp.write_all(text.as_bytes())
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(&failed)?;
-        temp.persist_noclobber(&path)
-            .map_err(|error| failed(error.error))?;
+        batch::create(&path, text.as_bytes()).map_err(&failed)?;
     } else {
         write_note(&campaign.path, &relative, None, &text)?;
     }
@@ -1688,11 +1680,8 @@ struct Moves {
 }
 
 const SYSTEM_MOVES: Moves = Moves {
-    #[cfg(target_os = "linux")]
-    rename: |source, target| crate::session_notes::rename_no_replace(source, target),
-    #[cfg(not(target_os = "linux"))]
-    rename: |source, target| std::fs::rename(source, target),
-    link: |source, target| std::fs::hard_link(source, target),
+    rename: |source, target| batch::move_new(source, target),
+    link: |source, target| batch::link_new(source, target),
     remove: |path, seen| batch::remove_seen(path, seen),
 };
 
@@ -3276,6 +3265,10 @@ pub const UNSAVED_NPC: &str = "Unsaved NPC";
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     #[test]
     fn iter9_lead_duplicate_with_one_path_names_no_other_file() {
         // Rook.md (world), Rook item.md (same id, an item) and Rook copy.md (world) leave

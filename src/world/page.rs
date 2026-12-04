@@ -1375,6 +1375,10 @@ fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     fn note(path: &str, name: &str, kind: &str, body: &str) -> String {
