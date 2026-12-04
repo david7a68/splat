@@ -168,6 +168,48 @@ fn packages_choose_and_discard() {
     shell.click(&row("Needed by your entries"));
     assert!(shell.read(|root| root.app.campaign_content.needed_shown()));
     shell.capture("campaign-content__02-required-dependencies__1200x800");
+    // #979: the needed list is one Tab stop with one active row. Down in the search makes the
+    // first row active; Tab moves to the list, End brings the last row into view, and Enter
+    // opens it in Lookup.
+    let (last, count) = shell.update(|root, _, _| {
+        let content = &mut root.app.campaign_content;
+        let found = content.needed_found();
+        let row = content.needed_row(&found, found.len() - 1).expect("a row");
+        (row, found.len())
+    });
+    assert!(
+        count > 14,
+        "more needed entries than the list shows: {count}"
+    );
+    let last_row = format!("{} · {}", last.name, last.detail);
+    assert!(
+        shell.bounds(&last_row).is_none(),
+        "the last row is out of view"
+    );
+    shell.click("Find a needed entry");
+    shell.press("down");
+    shell.press("tab");
+    shell.press("end");
+    let (list, shown) = (
+        shell.bounds("Needed entries").expect("the list"),
+        shell
+            .bounds(&last_row)
+            .expect("End brings the last row into view"),
+    );
+    assert!(
+        shown.top() >= list.top() && shown.bottom() <= list.bottom(),
+        "the last row is whole in view: {shown:?} {list:?}"
+    );
+    shell.capture("campaign-content__02b-needed-last-row__1200x800");
+    shell.wait_for_index();
+    shell.press("enter");
+    shell.wait_for_index();
+    assert_eq!(
+        shell.read(|root| root.app.lookup.current_id()),
+        Some(last.id),
+        "Enter in the list opens its active row"
+    );
+    shell.press("escape");
     shell.click(&row("Ashen Marches · "));
     assert!(
         shell.bounds("Use Ash Wraith").is_some(),

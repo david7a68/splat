@@ -533,6 +533,8 @@ pub(super) struct AddMenu {
     group: bool,
     id: &'static str,
     word: &'static str,
+    /// The list of names' accessible name.
+    list: &'static str,
     icon: &'static str,
     name: &'static str,
     new: &'static str,
@@ -545,6 +547,7 @@ impl AddMenu {
         group: false,
         id: "plan-add-fight",
         word: "Fight",
+        list: "Fights",
         icon: icons::ENCOUNTERS,
         name: "Add a fight",
         new: "New encounter",
@@ -555,6 +558,7 @@ impl AddMenu {
         group: true,
         id: "plan-add-group",
         word: "Group",
+        list: "Groups",
         icon: icons::GROUP,
         name: "Add a group",
         new: "New group",
@@ -601,7 +605,7 @@ fn add_menu(
     let (search, shown) = root.app.sessions.gv_menu_search(group, &names);
     let at = usize::from(group);
     if !was_open {
-        root.pages.sessions.add_menu_row[at] = None;
+        root.pages.sessions.add_menu[at].reset();
     }
     let new_act = if group {
         PlanAct::NewGroup
@@ -623,104 +627,89 @@ fn add_menu(
         content =
             content.child(kit::text(Type::Small, c.muted, note.clone()).pl(S + theme::ICON_SLOT));
     }
-    if let Some(words) = search {
-        let (enter_names, enter_shown) = (std::sync::Arc::clone(&names), shown.clone());
-        content = content.child(
-            div().py(XS).child(
-                kit::TextField::new(id(format!("{}-search", menu.id)), words)
-                    .search()
-                    .placeholder(menu.hint)
-                    .name(menu.find)
-                    .width(MENU_WIDTH)
-                    .focus(open && !was_open)
-                    .on_change(cx.listener(move |root, words: &str, _, cx| {
-                        root.app.sessions.gv_set_menu_search(group, words);
-                        root.pages.sessions.add_menu_row[at] = None;
-                        cx.notify();
-                    }))
-                    .on_enter(super::super::settings::act(cx, move |root, window, cx| {
-                        // Enter chooses the row Up and Down highlighted.
-                        let chosen = root.pages.sessions.add_menu_row[at]
-                            .and_then(|row| enter_shown.at(row))
-                            .and_then(|place| enter_names.names(group).get(place).cloned());
-                        if let Some(name) = chosen {
-                            root.app.sessions.gv_menu_choose(group, &name);
-                            kit::menu::close_open_popup(window, cx);
-                            cx.notify();
-                        }
-                    })),
-            ),
-        );
-    }
-    // The names that hold the search's words, as a window of rows: a frame makes only the rows
-    // in view, whatever the campaign's count.
+    // The names that hold the search's words, as a key list: a frame makes only the rows in
+    // view, whatever the campaign's count; a press on a row and Enter on the active row choose
+    // it alike.
     let count = shown.len();
-    let handle = root.pages.sessions.add_menu_scroll[at].clone();
-    let highlighted = root.pages.sessions.add_menu_row[at];
     let row_height = Density::Read.control();
-    let row_names = std::sync::Arc::clone(&names);
-    let list = kit::uniform_column(
-        id(format!("{}-list", menu.id)),
-        &handle,
+    let page = (f32::from(MENU_LIST_HEIGHT) / f32::from(row_height)).floor() as usize;
+    let (act_names, act_shown) = (std::sync::Arc::clone(&names), shown.clone());
+    let keys = kit::Keys::new(
         count,
+        page,
+        move |root: &mut SplatRoot| &mut root.pages.sessions.add_menu[at],
+        move |root: &mut SplatRoot, row, window, cx| {
+            let chosen = act_shown
+                .at(row)
+                .and_then(|place| act_names.names(group).get(place).cloned());
+            if let Some(name) = chosen {
+                root.app.sessions.gv_menu_choose(group, &name);
+                kit::menu::close_open_popup(window, cx);
+                cx.notify();
+            }
+        },
+    );
+    if let Some(words) = search {
+        let field = kit::TextField::new(id(format!("{}-search", menu.id)), words)
+            .search()
+            .placeholder(menu.hint)
+            .name(menu.find)
+            .width(MENU_WIDTH)
+            .focus(open && !was_open)
+            .on_change(cx.listener(move |root, words: &str, _, cx| {
+                root.app.sessions.gv_set_menu_search(group, words);
+                root.pages.sessions.add_menu[at].reset();
+                cx.notify();
+            }));
+        content = content.child(div().py(XS).child(keys.field(field, cx)));
+    }
+    let row_names = std::sync::Arc::clone(&names);
+    let row_keys = keys.clone();
+    let list = keys.list(
+        id(format!("{}-list", menu.id)),
+        menu.list,
+        root,
+        row_height,
         cx.processor(
             move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
-                let names = &row_names;
-                let _ = root;
+                let active = row_keys.active(root);
                 range
                     .filter_map(|row| {
                         let place = shown.at(row)?;
-                        let name = names.names(group).get(place)?.clone();
-                        let chosen = name.clone();
+                        let name = row_names.names(group).get(place)?.clone();
+                        let press = row_keys.clone();
                         Some(
-                            kit::Button::quiet(
+                            kit::Row::new(
                                 id(format!("{}-name:{name}", menu.id)),
-                                name.clone(),
+                                format!("Plan {name}"),
                             )
-                            .plain()
-                            .icon("")
-                            .name(format!("Plan {name}"))
-                            .density(Density::Read)
-                            .selected(highlighted == Some(row))
-                            .on_click(cx.listener(
-                                move |root, _, window, cx| {
-                                    root.app.sessions.gv_menu_choose(group, &chosen);
-                                    kit::menu::close_open_popup(window, cx);
-                                    cx.notify();
-                                },
+                            .listed()
+                            .height(row_height)
+                            .selected(active == Some(row))
+                            .on_click(cx.listener(move |root, _, window, cx| {
+                                press.act(root, row, window, cx);
+                            }))
+                            // The names start under the New line's words, after its icon slot:
+                            // the row's padding is the button's, and the list's ring and the
+                            // row's gap come out of the slot.
+                            .child(
+                                div()
+                                    .w(theme::ICON_SLOT - S - theme::FOCUS_WIDTH)
+                                    .flex_none(),
+                            )
+                            .child(kit::text::one_line(
+                                Type::Body,
+                                colors().text,
+                                name,
                             )),
                         )
                     })
                     .collect()
             },
         ),
+        cx,
     );
-    content = content
-        .capture_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-            // Up and Down move the highlight from the search, and the row comes into view.
-            let key = event.keystroke.key.as_str();
-            if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") || count == 0 {
-                return;
-            }
-            let state = &mut root.pages.sessions;
-            let row = match (state.add_menu_row[at], key) {
-                (None, "down") => 0,
-                (None, _) => count - 1,
-                (Some(row), "down") => (row + 1).min(count - 1),
-                (Some(row), _) => row.saturating_sub(1),
-            };
-            state.add_menu_row[at] = Some(row);
-            state.add_menu_scroll[at].scroll_to_item(row, gpui::ScrollStrategy::Nearest);
-            cx.stop_propagation();
-            cx.notify();
-        }))
-        .child(kit::rule().my(XS))
-        .child(
-            div()
-                .h(row_height * count as f32)
-                .max_h(MENU_LIST_HEIGHT)
-                .child(list),
-        );
+    content = content.child(kit::rule().my(XS)).child(list);
     kit::Popover::new(menu_id, trigger, content).into_any_element()
 }
 

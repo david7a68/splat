@@ -25,6 +25,8 @@ pub struct State {
     )>,
     /// The repairs whose editor is open, by their files.
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
+    /// Packages' needed list: its scroll and its active row. A new search clears the row.
+    pub(crate) needed: crate::gui::kit::KeyList,
 }
 
 /// Ctrl+S on the Campaign page (`pages::save_key`): the shown tab's save, exactly when its button

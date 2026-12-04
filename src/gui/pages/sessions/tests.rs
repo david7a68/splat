@@ -4073,6 +4073,34 @@ fn plan_fight_picker_search() {
         shell.bounds("Find a fight").is_some(),
         "eleven fights get a search"
     );
+    // #979: the list is one Tab stop with one active row. Down in the search makes the first
+    // row active; Tab moves to the list (not to a row), End brings the last row into view, and
+    // Enter chooses the active row.
+    let last = "Plan Shrine of Cinders";
+    assert!(
+        shell.bounds(last).is_none(),
+        "the last row is out of view at first: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.press("down");
+    shell.press("tab");
+    shell.press("end");
+    let (list, shown) = (
+        shell.bounds("Fights").expect("the list"),
+        shell
+            .bounds(last)
+            .expect("End brings the last row into view"),
+    );
+    assert!(
+        shown.top() >= list.top() && shown.bottom() <= list.bottom(),
+        "the last row is whole in view: {shown:?} {list:?}"
+    );
+    shell.press("enter");
+    assert!(
+        note_words(&mut shell).contains("Shrine of Cinders"),
+        "Enter in the list chooses its active row"
+    );
+    shell.click("id:plan-add-fight-button");
     shell.type_text("fight 7");
     assert!(shell.bounds("Plan Fight 7").is_some());
     assert!(shell.bounds("Plan Fight 1").is_none());
