@@ -223,13 +223,20 @@ pub(super) struct Drawn {
     pub to_page: Vec<PageLine>,
 }
 
-/// A line a tile gives the page's footer: its element, and the order of the kept result it shows
-/// (`PlainLine::ticket_order`; the app issues each order once). Two tiles that offer one owner's
-/// acts give the same result (two quick-action tiles, the trackers' one result): the page shows
-/// it once (`super::footer`).
+/// A line a tile gives the page's footer: its element, and what it says (`PageKey`). Two tiles
+/// that offer one owner's acts give the same lines (two quick-action tiles: the trackers' one
+/// result, their one reason): the page shows each once (`super::footer`).
 pub(super) struct PageLine {
-    pub result: Option<crate::design::ResultOrder>,
+    pub key: PageKey,
     pub element: AnyElement,
+}
+
+/// What a page line says: the kept result it shows, by its order (`PlainLine::ticket_order`;
+/// the app issues each order once), or, for a line with no ticket (an owner's answer), its words.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum PageKey {
+    Kept(crate::design::ResultOrder),
+    Said(String),
 }
 
 /// A tile whose footer has less room than this many `Read` rows is short (`Room::short`).
@@ -787,15 +794,21 @@ pub(super) fn render(
                 .into_any_element(),
         );
     }
-    let results: Vec<_> = to_page.iter().map(|line| line.ticket_order()).collect();
-    let to_page = results
+    let keys: Vec<_> = to_page
+        .iter()
+        .map(|line| match line.ticket_order() {
+            Some(order) => PageKey::Kept(order),
+            None => PageKey::Said(line.words.clone()),
+        })
+        .collect();
+    let to_page = keys
         .into_iter()
         .zip(kit::messages::lines(
             format!("{id}-page"),
             to_page,
             move |pressed, window, cx| on_press(pressed, window, cx),
         ))
-        .map(|(result, element)| PageLine { result, element })
+        .map(|(key, element)| PageLine { key, element })
         .collect();
     let layer = if arranging {
         super::arrange::tile_layer(root, key, tile, (room.width, room.height), cx)

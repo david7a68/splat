@@ -5013,6 +5013,14 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             (clock, true, Some("4".to_owned())),
             "a changed action records nothing, says why, and keeps the number"
         );
+        // Two tiles with no room for it give the page the trackers' one reason: it shows once.
+        assert_eq!(
+            painted(&mut shell)
+                .matches("That action changed in its note.")
+                .count(),
+            3,
+            "the reason in the quick tile, in the Due tile, and once on the page"
+        );
         shell.capture(&format!("screen-quick__08-action-changed__{suffix}"));
         shell.press("escape");
         // An outside edit of the house rule note takes the second action out of play, read as
