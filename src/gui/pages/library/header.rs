@@ -81,19 +81,19 @@ pub(super) fn render(
         {
             content = content.child(kit::text(Type::Small, c.muted, lock.clone()));
         }
-        for (at, words) in issues.links.iter() {
-            let at = *at;
+        for (row, (note, words)) in issues.links.iter().enumerate() {
+            let note = *note;
             content = if issues.open_lock.is_some() {
                 content.child(kit::text(Type::Small, c.muted, words.clone()))
             } else {
                 content.child(
                     kit::link(
-                        ElementId::Name(format!("library-issue-{at}").into()),
+                        ElementId::Name(format!("library-issue-{row}").into()),
                         words.clone(),
                     )
                     .small()
                     .on_click(cx.listener(move |root, _, window, cx| {
-                        root.app.library.open_broken(at);
+                        root.app.library.open_broken(note);
                         kit::menu::close_open_popup(window, cx);
                         cx.notify();
                     })),

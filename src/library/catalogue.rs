@@ -1019,8 +1019,9 @@ pub struct IssueRows {
     pub notes: Vec<(usize, usize)>,
     /// The problems' words.
     pub lines: std::sync::Arc<[String]>,
-    /// Each note with broken links, and its row's words.
-    pub links: std::sync::Arc<[(usize, String)]>,
+    /// Each note with broken links (kept by a press across frames, so typed by its layout),
+    /// and its row's words.
+    pub links: std::sync::Arc<[(NoteAt, String)]>,
     /// The files that need fixing: the problems', the broken links' and the duplicates'.
     files: std::collections::HashSet<FileId>,
 }
@@ -1263,7 +1264,7 @@ impl Loaded {
             .iter()
             .map(|&(at, count)| {
                 (
-                    at,
+                    self.note_at(at),
                     format!(
                         "{}: {}",
                         self.file_label(&self.notes[at]),

@@ -133,7 +133,7 @@ pub struct Issues {
     /// A stopped read's words, after the faults'.
     pub stopped: Option<String>,
     /// Each file with broken links: its note and its words, shared with the kept rows.
-    pub links: Arc<[(usize, String)]>,
+    pub links: Arc<[(NoteAt, String)]>,
     /// While a draft holds the open entry, no other entry opens: why.
     pub open_lock: Option<String>,
 }
@@ -590,7 +590,11 @@ impl Library {
     }
 
     /// A file of the issues menu.
-    pub fn open_broken(&mut self, at: usize) {
+    pub fn open_broken(&mut self, note: NoteAt) {
+        // A row drawn before a load or a Remove names no note now: the press does nothing.
+        let Some(at) = self.loaded.as_ref().and_then(|loaded| loaded.at(note)) else {
+            return;
+        };
         self.open_entry(at);
         self.reveal_row = true;
     }
