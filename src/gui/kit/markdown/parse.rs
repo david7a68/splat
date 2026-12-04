@@ -2206,10 +2206,11 @@ mod tests {
         for (source, table) in [(example, false), (escaped.as_str(), true)] {
             let blocks = indexed(source);
             assert_eq!(shape(&blocks), shape(&plain(source)), "{source}");
-            let model = splat_content_ui::note_editor::block_shape(source);
+            let model = splat_content_ui::note_editor::parse(source)
+                .any(|(event, _)| matches!(event, Event::Start(Tag::Table(_))));
             for drawn in [
                 blocks.iter().any(|block| matches!(block, Block::Table(_))),
-                model.iter().any(|(kind, _)| kind.starts_with("Table")),
+                model,
             ] {
                 assert_eq!(drawn, table, "{source}");
             }
@@ -2219,6 +2220,37 @@ mod tests {
                 assert_eq!(table.cell(0, 0), "Blast");
             }
         }
+        // The read views (World, Lookup, a session's Read) draw the words with the links the
+        // index wrote (`world::with_links`): the same blocks and cells as the note editor's
+        // Reader. A row with a link's `|` unescaped has a cell more than the table's head, and
+        // that cell is not drawn; with the `|` escaped the link shows its words in its cell.
+        let cells = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Table(table) => Some(table.rows.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = "| Place | Cost |\n|---|---|\n| [[Fireball|Bridge]] | 2 gp |\n";
+        let row_escaped = row.replacen("Fireball|", "Fireball\\|", 1);
+        for source in [row, row_escaped.as_str(), example, escaped.as_str()] {
+            let written = crate::world::with_links(source, &std::collections::HashMap::new());
+            let (view, editor) = (indexed(&written), indexed(source));
+            assert_eq!(
+                shape(&view),
+                shape(&editor),
+                "the views agree on {source:?}"
+            );
+            assert_eq!(
+                cells(&view),
+                cells(&editor),
+                "the views agree on {source:?}"
+            );
+        }
+        assert_eq!(cells(&indexed(row))[0][1], ["[[Fireball", "Bridge]]"]);
+        assert_eq!(cells(&indexed(&row_escaped))[0][1], ["Bridge", "2 gp"]);
         // A link over a line break is no link: its source shows, as with no index.
         let split = "Cast [[Fireball|the\nblast]] now.";
         assert_eq!(

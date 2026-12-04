@@ -57,29 +57,6 @@ pub fn parse(
     Parser::new_ext(words, OPTIONS).into_offset_iter()
 }
 
-/// The blocks of `words` as the one parse reads them (`parse`): each block's kind (with its
-/// level, its list's start, its table's columns) and the line it starts on. A rewrite of the
-/// words before a parse (`world::with_named_links`) keeps the blocks only where the two are
-/// equal.
-pub fn block_shape(words: &str) -> Vec<(String, usize)> {
-    let mut shape = Vec::new();
-    let (mut line, mut counted) = (0, 0);
-    for (event, range) in parse(words) {
-        let kind = match event {
-            Event::Start(tag) if structure::block(&tag) => format!("{tag:?}"),
-            Event::Rule => "rule".to_owned(),
-            _ => continue,
-        };
-        // Starts come in the words' order: the lines are counted once.
-        if range.start >= counted {
-            line += words[counted..range.start].matches('\n').count();
-            counted = range.start;
-        }
-        shape.push((kind, line));
-    }
-    shape
-}
-
 /// `text` with `\r\n` and every lone `\r` turned into `\n`: line endings are not words. The
 /// one function that does it, for the model and for a session draft.
 pub fn normalise_line_endings(text: &str) -> std::borrow::Cow<'_, str> {

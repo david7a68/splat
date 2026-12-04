@@ -1007,7 +1007,8 @@ fn the_reader_refuses_what_its_rule_does_not_declare() {
         let at = |words: &str, part: &str| words.find(part).expect("in the words");
         let declared = Declared::Style {
             before: styled.clone(),
-            after: at(&after, &words[styled.clone()])..at(&after, &words[styled.clone()]) + styled.len(),
+            after: at(&after, &words[styled.clone()])
+                ..at(&after, &words[styled.clone()]) + styled.len(),
             strong: true,
             on: true,
         };
