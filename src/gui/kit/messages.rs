@@ -64,9 +64,24 @@ pub fn lines<A: Clone + 'static>(
         .collect()
 }
 
+/// The short label of an Undo in a one-line message (`one_line`): its whole words are its hover
+/// and its accessible name.
+pub const UNDO_SHORT: &str = "Undo";
+
+/// The least width of a one-line message with an Undo (`one_line`): its words keep a least
+/// width, and the Undo, with its short label, is whole. A place narrower than this shows no
+/// one-line message (a DM screen tile then gives its lines to the page's footer).
+pub fn one_line_least(window: &Window) -> gpui::Pixels {
+    let undo = crate::gui::theme::S * 2.0
+        + crate::gui::theme::ICON_SLOT
+        + super::measure::width(window, Type::Strong, UNDO_SHORT);
+    Message::one_line_least(window, undo)
+}
+
 /// The first of `lines` as one line (`Message::one_line`), for a place with room for no more (a
-/// short DM screen tile's footer): its words cut with `…` and whole in their hover and name, its
-/// Undo and choices after them. The other lines show when there is room.
+/// short DM screen tile's footer): its words cut with `…` and whole in their hover and name, then
+/// its Undo with its short label (`UNDO_SHORT`, its whole words in its hover and name), whole,
+/// and its choices. The other lines show when there is room.
 pub fn one_line<A: Clone + 'static>(
     id: impl Into<ElementId>,
     lines: Vec<PlainLine<A>>,
@@ -81,7 +96,7 @@ pub fn one_line<A: Clone + 'static>(
         SharedString::new_static("words"),
     );
     Some(
-        message(line_id, line, Rc::new(on_press), false)
+        message_in(line_id, line, Rc::new(on_press), false, true)
             .one_line()
             .whole(words_id, whole)
             .into_any_element(),
@@ -108,6 +123,18 @@ pub fn message<A: Clone + 'static>(
     line: PlainLine<A>,
     on_press: OnPress<A>,
     small: bool,
+) -> Message {
+    message_in(id, line, on_press, small, false)
+}
+
+/// `message`; `short_undo`: its Undo shows `UNDO_SHORT`, with its whole words in its hover and
+/// accessible name (a one-line message, `one_line`).
+fn message_in<A: Clone + 'static>(
+    id: ElementId,
+    line: PlainLine<A>,
+    on_press: OnPress<A>,
+    small: bool,
+    short_undo: bool,
 ) -> Message {
     let c = colors();
     let child = |name: &str| {
@@ -185,10 +212,16 @@ pub fn message<A: Clone + 'static>(
         let (line, on_press) = (line.clone(), on_press.clone());
         // It may start a line (under the words, or wrapped there): its words start at the text
         // edge, and beside the words the band's gap takes its hang back.
-        let button = Button::quiet(child("undo"), undo.label.clone())
-            .icon(icons::UNDO)
-            .density(Density::Read)
-            .line_start();
+        let button = if short_undo {
+            Button::quiet(child("undo"), UNDO_SHORT)
+                .name(undo.label.clone())
+                .hint(undo.label.clone())
+        } else {
+            Button::quiet(child("undo"), undo.label.clone())
+        }
+        .icon(icons::UNDO)
+        .density(Density::Read)
+        .line_start();
         if !under {
             message = message.hang(button.hang());
         }

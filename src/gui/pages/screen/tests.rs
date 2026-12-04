@@ -3795,6 +3795,13 @@ fn rows_follow_their_items_in_a_tile() {
         short.contains(&first.center()),
         "the first line stays in the tile"
     );
+    assert!(
+        first.left() >= short.left()
+            && first.right() <= short.right()
+            && first.top() >= short.top()
+            && first.bottom() <= short.bottom(),
+        "the one-line footer's Undo is whole in the tile: {first:?} in {short:?}"
+    );
     let second = one_target(&mut shell, "Undo change to “Wolf”");
     assert!(
         !short.contains(&second.center()),
