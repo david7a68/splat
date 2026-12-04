@@ -1661,7 +1661,11 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 shell.bounds("Undo add scene").is_some(),
             )
         };
-        assert_eq!(chosen(&mut shell), (Some(older), true), "the older session's scene");
+        assert_eq!(
+            chosen(&mut shell),
+            (Some(older), true),
+            "the older session's scene"
+        );
         shell.click("DM screen");
         assert_eq!(
             encounter_rows(&mut shell),

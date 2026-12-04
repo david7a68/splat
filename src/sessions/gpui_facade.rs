@@ -2414,14 +2414,19 @@ impl Sessions {
                 .zip(path.as_ref())
                 .is_some_and(|(note, path)| note.is(played, path))
             {
-                self.played_note = path.and_then(|path| super::plan::PlayedNote::read(played, &path));
+                self.played_note =
+                    path.and_then(|path| super::plan::PlayedNote::read(played, &path));
             }
             let Some(note) = &self.played_note else {
                 return std::sync::Arc::new(Coming { rows: Vec::new() });
             };
-            let projection =
-                self.played_projection
-                    .project(&mut self.played_model, &note.words(), book, plan, index);
+            let projection = self.played_projection.project(
+                &mut self.played_model,
+                &note.words(),
+                book,
+                plan,
+                index,
+            );
             (projection, self.played_projection.revision())
         };
         let key = ComingKey {
