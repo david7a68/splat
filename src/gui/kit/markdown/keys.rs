@@ -24,10 +24,10 @@ use super::parse::{self, Block, Inputs, Look, Mode, Paragraph, Source};
 use super::source::{ShownByte, SourceByte};
 use crate::markdown_view::LinkTarget;
 use gpui::{App, Pixels};
+use pulldown_cmark::{Event, Tag};
 use splat_content_ui::note_editor::Managed;
 use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::{Declared, Proposal};
-use pulldown_cmark::{Event, Tag};
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -129,7 +129,10 @@ pub(crate) fn accepts_by(
     }
     // A figure is in the words (`[image](url)`): while its art loads, the Reader still reads
     // it as one, so the answer does not hang on when the art is there.
-    let pictures: HashSet<&str> = old.pictures(&whole_base).chain(new.pictures(&whole_after)).collect();
+    let pictures: HashSet<&str> = old
+        .pictures(&whole_base)
+        .chain(new.pictures(&whole_after))
+        .collect();
     let art = |url: &str| art(url).or_else(|| pictures.contains(url).then(|| PathBuf::from(url)));
     let units = (tier == Tier::Units && !old.references && !new.references)
         .then(|| held(&whole_base, &old, &new, &cut, moved))
@@ -271,9 +274,10 @@ pub(crate) fn accepts_by(
             // takes its own marks off.
             let happens = !was.is_empty()
                 && was.iter().map(|(c, _)| c).eq(is.iter().map(|(c, _)| c))
-                && was.iter().zip(&is).all(|((_, x), (_, y))| {
-                    mark(y) == *on || (!*on && mark(x) == mark(y))
-                })
+                && was
+                    .iter()
+                    .zip(&is)
+                    .all(|((_, x), (_, y))| mark(y) == *on || (!*on && mark(x) == mark(y)))
                 && was
                     .iter()
                     .zip(&is)
@@ -466,7 +470,9 @@ impl<'a> Read<'a> {
 
     /// The events of the top-level blocks `units`, with their bytes.
     fn of_units(&self, units: Range<usize>) -> impl Iterator<Item = (&Event<'a>, &Range<usize>)> {
-        let from = self.events.partition_point(|(.., unit)| *unit < units.start);
+        let from = self
+            .events
+            .partition_point(|(.., unit)| *unit < units.start);
         self.events[from..]
             .iter()
             .take_while(move |(.., unit)| *unit < units.end)
@@ -530,12 +536,7 @@ fn held(
     }
     loop {
         let mut grown = false;
-        for unit in old
-            .units
-            .iter()
-            .cloned()
-            .chain(new.units.iter().map(back))
-        {
+        for unit in old.units.iter().cloned().chain(new.units.iter().map(back)) {
             if unit.start < end && unit.end > start {
                 grown |= grow(unit, &mut start, &mut end);
             }
@@ -564,7 +565,12 @@ fn held(
         .eq(new.of_units(0..held_new.start));
     let same_after = old
         .of_units(held_old.end..old.units.len())
-        .map(|(event, range)| (event, range.start as isize + moved..range.end as isize + moved))
+        .map(|(event, range)| {
+            (
+                event,
+                range.start as isize + moved..range.end as isize + moved,
+            )
+        })
         .eq(new
             .of_units(held_new.end..new.units.len())
             .map(|(event, range)| (event, range.start as isize..range.end as isize)));

@@ -633,7 +633,11 @@ fn escaped_tables(words: &str, potholes: &[usize]) -> Vec<Range<usize>> {
     escaped.push_str(&words[last..]);
     // A byte of the escaped words in the words: the `\` before pothole `k` is at its byte
     // plus `k`, so the escaped bytes of the `\`s rise, and a search finds those before `at`.
-    let slashes: Vec<usize> = potholes.iter().enumerate().map(|(k, bar)| bar + k).collect();
+    let slashes: Vec<usize> = potholes
+        .iter()
+        .enumerate()
+        .map(|(k, bar)| bar + k)
+        .collect();
     let back = |at: usize| at - slashes.partition_point(|&slash| slash < at);
     parse(&escaped)
         .filter(|(event, _)| matches!(event, Event::Start(Tag::Table(_))))
