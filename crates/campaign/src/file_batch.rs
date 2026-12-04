@@ -209,7 +209,7 @@ fn write_seen(
         Err(refusal) => return Outcome::Refused(refusal),
     };
     match commit(pending) {
-        Committed::Done(bytes) => match parent(path).and_then(|parent| synced(parent)) {
+        Committed::Done(bytes) => match parent(path).and_then(synced) {
             Ok(()) => Outcome::Done(bytes),
             Err(error) => Outcome::Unsynced(bytes, error),
         },
