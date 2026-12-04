@@ -167,18 +167,8 @@ pub(crate) fn render(
         (!context.is_empty()).then(|| context.into()),
         Vec::new(),
     );
-    let focus = root
-        .page_focus
-        .of(Page::Timeline)
-        .expect("the Timeline takes the keyboard")
-        .clone();
-    // With the keyboard at the root, the page takes it, so its keys reach it.
-    if root.focus.is_focused(window) {
-        window.focus(&focus, cx);
-    }
     let mut page = div()
         .key_context("Timeline")
-        .track_focus(&focus)
         .flex()
         .flex_col()
         .size_full()

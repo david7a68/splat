@@ -29,7 +29,6 @@ pub mod icons;
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod kit;
-pub mod page_focus;
 pub mod pages;
 mod rail;
 #[cfg(test)]
@@ -148,11 +147,12 @@ pub struct SplatRoot {
         reason = "each page keeps its GPUI state here; some fields wait for their page"
     )]
     pub pages: pages::States,
-    /// The root's keyboard focus, so the global keys reach it with nothing else focused.
+    /// The page area's handle (`page_area`), this window's one place for the keyboard while no
+    /// control has it: the keyboard is with the page, not with a field. The shell tracks it on
+    /// the one wrapper around the page shown, and no page has a focusable element of its own
+    /// around its content (the design lint's `page-focus` rule), so the Notes panel's typed
+    /// words and the DM screen's keys ask only this handle whether a control has the keyboard.
     pub focus: FocusHandle,
-    /// Where the keyboard is when no control has it: the root's handle and each page's own
-    /// (`page_focus`), in one value.
-    pub page_focus: page_focus::PageFocus,
     /// What `remember` last wrote, so an unchanged frame writes nothing.
     remembered: Option<crate::ui_state::UiState>,
     _poll: Option<Task<()>>,
@@ -162,6 +162,9 @@ pub struct SplatRoot {
     /// Tests only: the kit gallery in place of the page.
     #[cfg(test)]
     pub(crate) gallery: Option<gallery::Gallery>,
+    /// Tests only: this window's number for the harness's records (`kit::probe::window`).
+    #[cfg(test)]
+    pub(crate) probe_window: u64,
 }
 
 impl SplatRoot {
@@ -174,13 +177,14 @@ impl SplatRoot {
             app,
             ctx: StateContext::new(),
             pages: pages::States::default(),
-            page_focus: page_focus::PageFocus::new(focus.clone(), cx),
             focus,
             remembered: None,
             _poll: None,
             _keys: Vec::new(),
             #[cfg(test)]
             gallery: None,
+            #[cfg(test)]
+            probe_window: kit::probe::window(),
         };
         kit::edge::restore_column_widths(saved.column_widths, cx);
         window.focus(&root.focus, cx);
@@ -362,7 +366,9 @@ impl SplatRoot {
         // A pressed dice number: the run rolls it, or it is a preview.
         app.route_rolls(ctx);
         app.route(ctx);
-        app.follow_page_change();
+        if app.follow_page_change() == Some(Page::Screen) {
+            pages::screen::tiles_hidden(self, &pages::screen::Left::All);
+        }
         // After the routing above, which can change what a reader shows.
         pages::end_heading_asks(self);
         let Self { app, ctx, .. } = self;
@@ -626,16 +632,54 @@ impl SplatRoot {
         false
     }
 
+    /// The page area: the shell's one focusable wrapper around the page shown. It holds the
+    /// keyboard while no control has it (`focus`: a press on blank page room, the keyboard back
+    /// from a field or a closed panel), and the page's keys hang on it (`pages::keys`), so they
+    /// hear a key there and from every control inside the page. The page draws only its content
+    /// into it.
+    fn page_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (content, keyed) = self.page(window, cx);
+        let area = div()
+            .id("page-area")
+            .track_focus(&self.focus)
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(M)
+            .py(S);
+        let area = if keyed {
+            pages::keys(self.app.page, area, cx)
+        } else {
+            area
+        };
+        // The page area's text input: beside the Notes panel, an input method's composition and
+        // its commit go to the note, as typed and pasted words do (`note::NoteText`).
+        let text = pages::sessions::note::page_text(self).map(|text| {
+            let focus = self.focus.clone();
+            let root = cx.entity().downgrade();
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| {
+                    pages::sessions::note::text_input(&root, text, &focus, window, cx);
+                },
+            )
+            .absolute()
+            .size_0()
+        });
+        area.children(text).child(content).into_any_element()
+    }
+
     /// The page's own place: the no-campaign state where a page needs a campaign, else the page
-    /// area's render hook (`pages::render_page`).
-    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// area's render hook (`pages::render_page`); with it, whether it is the page itself, whose
+    /// keys the page area takes.
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
         #[cfg(test)]
         if self.gallery.is_some() {
-            return gallery::render(self, window, cx);
+            return (gallery::render(self, window, cx), false);
         }
         #[cfg(test)]
         if let Some(preview) = pages::reader::render_preview(self, window, cx) {
-            return preview;
+            return (preview, false);
         }
         let needs_campaign = matches!(
             self.app.page,
@@ -648,13 +692,14 @@ impl SplatRoot {
                 | Page::Campaign
         );
         if needs_campaign && self.app.campaigns.active_campaign().is_none() {
-            return self.no_campaign(cx);
+            return (self.no_campaign(cx), false);
         }
-        match self.app.page {
+        let page = match self.app.page {
             Page::Settings => self.settings_page(window, cx),
             Page::Campaign => self.campaign_page(window, cx),
             _ => pages::render_page(self, window, cx),
-        }
+        };
+        (page, true)
     }
 
     /// A page that needs a campaign, with none open (`Splat::no_campaign`).
@@ -828,7 +873,7 @@ impl SplatRoot {
 impl Render for SplatRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
-        kit::probe::clear();
+        kit::probe::clear(self.probe_window);
         kit::dialog::begin_frame(cx);
         kit::menu::begin_frame(window, cx);
         self.frame_logic(window, cx);
@@ -848,15 +893,24 @@ impl Render for SplatRoot {
         let banner = pages::sessions::render_banner(self, window, cx);
         // One panel beside the page at a time: Lookup, or the session's notes.
         let side_column = self.side_column(window);
-        let side = if self.app.lookup.place() == crate::lookup::Place::Panel {
-            Some(pages::lookup::render_panel(self, window, cx))
+        let (side, note_text) = if self.app.lookup.place() == crate::lookup::Place::Panel {
+            (Some(pages::lookup::render_panel(self, window, cx)), None)
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
-            Some(pages::sessions::render_notes_panel(self, window, cx))
+            let (panel, text) = pages::sessions::render_notes_panel(self, window, cx);
+            (Some(panel), text)
         } else {
-            None
+            (None, None)
         };
+        // Once a frame, before the page area reads it: words typed while the keyboard is with
+        // the page go to the note the Notes panel drew now, or nowhere.
+        pages::sessions::note::set_page_text(self, note_text);
         let side_room = window.viewport_size().width - self.rail_width(window, cx);
-        let page = self.page(window, cx);
+        // The keyboard on no element (a part that let it go): it comes back to the page area, so
+        // the page's keys and the Notes panel's typed words work again.
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        let page = self.page_area(window, cx);
         let main = div()
             .flex()
             .flex_col()
@@ -872,7 +926,7 @@ impl Render for SplatRoot {
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(div().flex_1().min_w_0().h_full().px(M).py(S).child(page))
+                    .child(page)
                     .children(side.zip(side_column).map(|(side, column)| {
                         column.render(
                             side_room,
@@ -901,7 +955,15 @@ impl Render for SplatRoot {
         div()
             .id("splat-root")
             .key_context("SplatRoot")
-            .track_focus(&self.focus)
+            // A press that no control took (the rail's or a side panel's blank room) gives the
+            // keyboard to the page area, as a press on the page's blank room does: the page area
+            // is the one place of the keyboard with no control (`focus`).
+            .on_any_mouse_down(cx.listener(|root, _, window, cx| {
+                if !window.default_prevented() {
+                    window.focus(&root.focus, cx);
+                    window.prevent_default();
+                }
+            }))
             // The first key listener on every focus path, and an empty one: when an interceptor
             // stops a key (the root's Escape, `watch_keys`), GPUI still calls the first key
             // listener of the path once before it looks at the stop (`dispatch_key_down_up_event`).

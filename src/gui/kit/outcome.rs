@@ -99,7 +99,12 @@ impl Message {
     /// mark, its icon, the least words (`ONE_LINE_WORDS`), the gap and the actions. A place
     /// narrower than this draws no such message (a DM screen tile gives its lines to the page).
     pub fn one_line_least(window: &Window, actions: gpui::Pixels) -> gpui::Pixels {
-        Self::lead(window) + ONE_LINE_WORDS + L + actions
+        Self::one_line_least_after(Self::lead(window), actions)
+    }
+
+    /// `one_line_least`, with the lead (`Message::lead`) measured before.
+    pub fn one_line_least_after(lead: gpui::Pixels, actions: gpui::Pixels) -> gpui::Pixels {
+        lead + ONE_LINE_WORDS + L + actions
     }
 
     /// The width before a message's text edge: its mark, the room after it and its widest icon.

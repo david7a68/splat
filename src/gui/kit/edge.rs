@@ -252,6 +252,16 @@ fn splitter(
         .justify_center()
         .cursor(CursorStyle::ResizeLeftRight)
         .track_focus(focus)
+        // A press on the band gives it the keyboard before an element drawn over its outer half
+        // takes the press (the shell's page area beside the rail's splitter holds a focus handle
+        // and is drawn after the rail). The drag still starts: it does not wait on this.
+        .capture_any_mouse_down({
+            let focus = focus.clone();
+            move |_, window, cx| {
+                window.focus(&focus, cx);
+                window.prevent_default();
+            }
+        })
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)

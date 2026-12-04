@@ -209,7 +209,7 @@ impl Button {
         self.kind == Kind::Primary
     }
 
-    fn font(&self) -> Type {
+    pub(super) fn font(&self) -> Type {
         if self.kind == Kind::Primary {
             Type::Heading
         } else if self.plain {
@@ -226,12 +226,17 @@ impl Button {
     /// Its frame's width: its padding, its icon's slot and its words, at least its height. Only
     /// for a button with no key (a message's Undo, `kit::messages::undo_label`).
     pub fn width(&self, window: &gpui::Window) -> Pixels {
+        self.width_of(super::measure::width(window, self.font(), &self.label))
+    }
+
+    /// Its frame's width with words `words` wide in its font (measured before, and kept:
+    /// `kit::messages::UndoWidths`).
+    pub(super) fn width_of(&self, words: Pixels) -> Pixels {
         let icon = if self.icon.is_some() {
             ICON_SLOT
         } else {
             px(0.0)
         };
-        let words = super::measure::width(window, self.font(), &self.label);
         debug_assert!(self.key.is_none() && self.key_before.is_none());
         (self.padding() * 2.0 + icon + words).max(self.height)
     }

@@ -65,11 +65,12 @@ pub fn lines<A: Clone + 'static>(
 }
 
 /// Every line, as `lines`, in a place `width` wide (a DM screen tile's footer): each Undo's label
-/// by `undo_label`.
+/// by `undo_label`, from the place's kept widths.
 pub fn lines_in<A: Clone + 'static>(
     id: impl Into<ElementId>,
     lines: Vec<PlainLine<A>>,
     width: gpui::Pixels,
+    widths: &mut UndoWidths,
     window: &Window,
     on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
@@ -79,7 +80,7 @@ pub fn lines_in<A: Clone + 'static>(
         .into_iter()
         .enumerate()
         .map(|(at, line)| {
-            let label = label_of(&line, window, width, false);
+            let label = label_of(&line, window, widths, width, false);
             message_in(
                 line_id(&id, at, &line),
                 line,
@@ -121,13 +122,21 @@ fn undo_button(id: ElementId, words: &str, label: UndoLabel) -> Button {
 /// The one rule for an Undo's label in a place `width` wide (a DM screen tile's footer), for a
 /// one-line message (`one_line`) and for a whole one (`lines_in`): its whole words when its button
 /// fits there whole (on one line, beside the words' least width; in a whole message, on a line of
-/// its own under the words, hung to the text edge), else `UndoLabel::Short`.
-pub fn undo_label(window: &Window, width: gpui::Pixels, one_line: bool, words: &str) -> UndoLabel {
-    let button = undo_button(ElementId::Name("undo".into()), words, UndoLabel::Whole);
+/// its own under the words, hung to the text edge), else `UndoLabel::Short`. The widths come
+/// from the place's kept widths (`UndoWidths`).
+pub fn undo_label(
+    window: &Window,
+    widths: &mut UndoWidths,
+    width: gpui::Pixels,
+    one_line: bool,
+    words: &str,
+) -> UndoLabel {
+    let (button, hang) = widths.whole(window, words);
+    let lead = widths.lead(window);
     let needs = if one_line {
-        Message::one_line_least(window, button.width(window))
+        Message::one_line_least_after(lead, button)
     } else {
-        Message::lead(window) + button.width(window) - button.hang()
+        lead + button - hang
     };
     if needs <= width {
         UndoLabel::Whole
@@ -140,20 +149,104 @@ pub fn undo_label(window: &Window, width: gpui::Pixels, one_line: bool, words: &
 fn label_of<A>(
     line: &PlainLine<A>,
     window: &Window,
+    widths: &mut UndoWidths,
     width: gpui::Pixels,
     one_line: bool,
 ) -> UndoLabel {
     line.undo.as_ref().map_or(UndoLabel::Whole, |undo| {
-        undo_label(window, width, one_line, &undo.label)
+        undo_label(window, widths, width, one_line, &undo.label)
     })
 }
 
-/// The least width of a one-line message with an Undo (`one_line`): its words keep a least
-/// width, and the Undo, with its short label, is whole. A place narrower than this shows no
-/// one-line message (a DM screen tile then gives its lines to the page's footer).
-pub fn one_line_least(window: &Window) -> gpui::Pixels {
-    let undo = undo_button(ElementId::Name("undo".into()), "", UndoLabel::Short);
-    Message::one_line_least(window, undo.width(window))
+#[cfg(test)]
+thread_local! {
+    /// How many widths an `UndoWidths` measured.
+    pub(crate) static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The widths the Undo label rule reads (`undo_label`), kept by the place that shows the Undos
+/// (a DM screen tile's window state): each Undo's whole button by its words and its font, the
+/// message's lead, and the least width of a one-line message (`least`). A frame that shows the
+/// same Undos measures nothing. An Undo's width ends at the first frame that showed no Undo of
+/// its words (`frame`), so only the widths of the results on screen are kept.
+#[derive(Default)]
+pub struct UndoWidths {
+    /// The message's lead (`Message::lead`), whose icons' font is fixed: measured once.
+    lead: Option<gpui::Pixels>,
+    /// The least width of a one-line message with an Undo, whose short label is fixed.
+    least: Option<gpui::Pixels>,
+    undos: Vec<UndoWidth>,
+}
+
+/// One Undo's whole button, by its words and its font.
+struct UndoWidth {
+    words: String,
+    font: Type,
+    width: gpui::Pixels,
+    /// Read since the last `UndoWidths::frame`.
+    shown: bool,
+}
+
+impl UndoWidths {
+    /// A new frame of the place: the widths of the Undos the last frame did not show go.
+    pub fn frame(&mut self) {
+        self.undos.retain(|undo| undo.shown);
+        for undo in &mut self.undos {
+            undo.shown = false;
+        }
+    }
+
+    /// The least width of a one-line message with an Undo (`one_line`): its words keep a least
+    /// width, and the Undo, with its short label, is whole. A place narrower than this shows no
+    /// one-line message (a DM screen tile then gives its lines to the page's footer).
+    pub fn least(&mut self, window: &Window) -> gpui::Pixels {
+        if let Some(least) = self.least {
+            return least;
+        }
+        let undo = undo_button(ElementId::Name("undo".into()), "", UndoLabel::Short);
+        let undo = undo.width_of(Self::measure(window, undo.font(), UNDO_SHORT));
+        let least = Message::one_line_least_after(self.lead(window), undo);
+        self.least = Some(least);
+        least
+    }
+
+    /// The message's lead.
+    fn lead(&mut self, window: &Window) -> gpui::Pixels {
+        *self.lead.get_or_insert_with(|| {
+            #[cfg(test)]
+            MEASURED.with(|measured| measured.set(measured.get() + 1));
+            Message::lead(window)
+        })
+    }
+
+    /// The whole button of the Undo of `words`, and how far it hangs left of its place.
+    fn whole(&mut self, window: &Window, words: &str) -> (gpui::Pixels, gpui::Pixels) {
+        let button = undo_button(ElementId::Name("undo".into()), "", UndoLabel::Whole);
+        let (font, hang) = (button.font(), button.hang());
+        if let Some(kept) = self
+            .undos
+            .iter_mut()
+            .find(|kept| kept.font == font && kept.words == words)
+        {
+            kept.shown = true;
+            return (kept.width, hang);
+        }
+        let width = button.width_of(Self::measure(window, font, words));
+        self.undos.push(UndoWidth {
+            words: words.to_owned(),
+            font,
+            width,
+            shown: true,
+        });
+        (width, hang)
+    }
+
+    /// The width of `words` in `font`, measured now.
+    fn measure(window: &Window, font: Type, words: &str) -> gpui::Pixels {
+        #[cfg(test)]
+        MEASURED.with(|measured| measured.set(measured.get() + 1));
+        super::measure::width(window, font, words)
+    }
 }
 
 /// The first of `lines` as one line (`Message::one_line`), for a place `width` wide with room for
@@ -164,6 +257,7 @@ pub fn one_line<A: Clone + 'static>(
     id: impl Into<ElementId>,
     lines: Vec<PlainLine<A>>,
     width: gpui::Pixels,
+    widths: &mut UndoWidths,
     window: &Window,
     on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
@@ -175,7 +269,7 @@ pub fn one_line<A: Clone + 'static>(
         std::sync::Arc::new(line_id.clone()),
         SharedString::new_static("words"),
     );
-    let label = label_of(&line, window, width, true);
+    let label = label_of(&line, window, widths, width, true);
     Some(
         message_in(line_id, line, Rc::new(on_press), false, label)
             .one_line()
