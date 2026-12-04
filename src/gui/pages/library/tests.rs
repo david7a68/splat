@@ -1941,7 +1941,9 @@ fn package_delete_entry() {
     // A second match of the search, in the campaign (which the scope `Can use` holds), so the
     // list opens it by itself after the Remove.
     let saved = std::fs::read_to_string(&rules).unwrap();
-    let id = crate::content_workspace::note_id(&saved).unwrap().to_string();
+    let id = crate::content_workspace::note_id(&saved)
+        .unwrap()
+        .to_string();
     let second: String = saved
         .replace("Ash Exposure", "Ash Exposure Aftermath")
         .replace(&id, "4b1f7c2e-8d3a-4e6b-9f05-2c7d1a8e3b94")

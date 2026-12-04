@@ -2127,11 +2127,15 @@ impl Loaded {
     /// Note `at` is now at `path` of `owner`, as a search by its id found it. The notes follow a
     /// move inside one owner to a free path; any other move asks for a load again.
     pub fn move_note(&mut self, at: usize, owner: Owner, path: String) -> Moved {
-        let taken = self.duplicate_index().paths.get(&path).is_some_and(|notes| {
-            notes
-                .iter()
-                .any(|&other| other != at && self.notes[other].owner == owner)
-        });
+        let taken = self
+            .duplicate_index()
+            .paths
+            .get(&path)
+            .is_some_and(|notes| {
+                notes
+                    .iter()
+                    .any(|&other| other != at && self.notes[other].owner == owner)
+            });
         let moved = if taken || owner != self.notes[at].owner {
             Moved::LoadAgain
         } else {

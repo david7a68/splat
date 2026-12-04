@@ -2628,7 +2628,11 @@ mod tests {
         let edited = library.loaded.as_ref().unwrap().notes.len() - 1;
         library.loaded.as_mut().unwrap().edit(edited, |_| {});
         library.open_broken(link, Some(&other));
-        assert_eq!(library.selected(), None, "a press on old rows opens nothing");
+        assert_eq!(
+            library.selected(),
+            None,
+            "a press on old rows opens nothing"
+        );
         let (link, _) = library
             .header(&Campaigns::default(), Some(&other), true)
             .issues
@@ -2636,7 +2640,10 @@ mod tests {
             .links[0]
             .clone();
         library.open_broken(link, Some(&other));
-        assert!(library.selected().is_some(), "a press on the rows now opens its note");
+        assert!(
+            library.selected().is_some(),
+            "a press on the rows now opens its note"
+        );
     }
 
     /// The header's issues count (`Library::header`), as the page's title line shows it.
@@ -3086,7 +3093,11 @@ mod tests {
         library.loaded = Some(Loaded::fixture(notes));
         library.open_about(about);
         library.press_entry(row);
-        assert_eq!(library.selected(), None, "a press drawn before a load opens nothing");
+        assert_eq!(
+            library.selected(),
+            None,
+            "a press drawn before a load opens nothing"
+        );
     }
 
     #[test]

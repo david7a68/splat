@@ -1288,7 +1288,10 @@ mod tests {
             !loaded.duplicate_ids().is_empty(),
             "the run leaves two files with one id"
         );
-        assert!(twins > 2, "a note that shares the last note's id or key leaves: {twins}");
+        assert!(
+            twins > 2,
+            "a note that shares the last note's id or key leaves: {twins}"
+        );
     }
 
     #[test]
