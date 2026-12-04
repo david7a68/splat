@@ -36,7 +36,7 @@ pub use pins::{Found, Fresh, Pin, PinRef, Pins, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};
 pub use state::{DmScreen, FILE, Screen, Unreadable};
 pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
-pub use write::{Footer, FooterAct, Shows, Undone, Why};
+pub use write::{Footer, FooterAct, FreeWords, Shows, Undone, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;

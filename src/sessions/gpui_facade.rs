@@ -2356,7 +2356,7 @@ impl Sessions {
         book: &mut Book,
         plan: &Plan<'_>,
         index: Option<&crate::lookup::ContentIndex>,
-    ) -> std::sync::Arc<Coming> {
+    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
         let session = self.selected;
         let projection = self.plan_projection(book, session, plan, index);
         let key = ComingKey {
@@ -2441,7 +2441,7 @@ impl Sessions {
                 row,
             });
         }
-        let coming = std::sync::Arc::new(Coming { rows });
+        let coming = crate::design::memo::Revised::new(std::sync::Arc::new(Coming { rows }));
         self.coming = Some((key, coming.clone()));
         coming
     }

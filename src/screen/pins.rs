@@ -101,7 +101,7 @@ impl PinRef {
 
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "tests read the reference's words")
+        expect(dead_code, reason = "tests read the words of the reference")
     )]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -145,18 +145,11 @@ impl Fresh {
 }
 
 /// The pins of one entry tile, in the tabs' order. No entry is pinned twice. A copy shares its
-/// list until one of them changes, and two copies of one list are equal at once: a frame that
-/// reads the pins and compares them with the ones it kept costs nothing for each pin.
-#[derive(Clone, Debug, Default)]
+/// list until one of them changes. Two lists are equal when their pins are: a tile's pins are
+/// few (`docs/design-system.md`, Entry tile), so a frame that compares them with the ones it
+/// kept walks a handful, and no address stands in for a change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pins(Arc<Vec<Pin>>);
-
-impl PartialEq for Pins {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
-    }
-}
-
-impl Eq for Pins {}
 
 impl Pins {
     /// The tile's `pins` field: none when it is missing; why it cannot be read when it is not a

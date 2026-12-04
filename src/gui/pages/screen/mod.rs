@@ -70,6 +70,9 @@ pub struct State {
     pub(crate) arrange: arrange::State,
     /// The note a section settings form's path names, with its headings (view state).
     pub(crate) offered: tiles::Offered,
+    /// The kept results of the rows contract's test kind (`tiles::test_rows`).
+    #[cfg(test)]
+    pub(crate) test_rows: tiles::test_rows::Kept,
 }
 
 /// The one small form Arrange mode can hold open (`screen::Mode::open`): it goes, with its
