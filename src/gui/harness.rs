@@ -247,7 +247,7 @@ impl Shell {
             })
             .expect("the window");
         assert!(
-            asked && waker.come_due(),
+            asked && waker.come_due_of(crate::screen::ASKS_FOR_ITS_WAKE),
             "the DM screen asked for the frame that reads its file"
         );
         self.cx.advance_clock(super::POLL_EVERY);

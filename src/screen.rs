@@ -34,6 +34,8 @@ pub use kind::{CannotShow, Kind, QuickActions, Section, Target, Title};
 pub use mode::{Ground, Mode, Move, PageMode};
 pub use pins::{Found, Fresh, Pin, PinRef, Pins, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};
+#[cfg(test)]
+pub(crate) use state::ASKS_FOR_ITS_WAKE;
 pub use state::{DmScreen, FILE, Screen, Unreadable};
 pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
 pub use write::{Footer, FooterAct, Shows, Undone, Why};
