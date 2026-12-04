@@ -26,6 +26,7 @@ use super::{Change, Grid, GridId, Kind, Place, Screen, Tile, TileId, Unreadable}
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 
 /// The version of the file this Splat reads and writes.
 pub const VERSION: u32 = 1;
@@ -106,20 +107,23 @@ pub fn built_in() -> Screen {
 /// tile that shares a cell with an earlier one moves down to the first free rows; a second tile
 /// of a grid, or a second grid, with one id gets a new one; a file with no grid has one empty
 /// grid; a second Lookup tile on one grid is kept whole, as a tile this Splat cannot show, and
-/// says so in its place. Two grids may each have a tile of one id (the window keeps their state apart by
-/// `TileKey`).
-pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
+/// says so in its place. Two grids may each have a tile of one id (the window keeps their state
+/// apart by `TileKey`). With the DM screen comes each tile's object as the file holds it, by its
+/// grid's and its own id (after the load made them unique): what [`FileSaid::read`] compares.
+pub(super) fn read_said(bytes: &[u8]) -> Result<(Screen, Objects), Unreadable> {
     let file: File = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
     if file.version != VERSION {
         return Err(Unreadable::version(file.version));
     }
     let raw: RawFile = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
     let mut grids: Vec<Grid> = Vec::with_capacity(file.grids.len());
+    let mut objects = Objects::new();
     for (at, (grid, raw)) in file.grids.into_iter().zip(raw.grids).enumerate() {
         let id = unique(grid.id, at, |id| grids.iter().any(|grid| grid.id.0 == id));
         let mut laid = Grid::new(GridId(id), grid.name);
         laid.extra = grid.extra;
         for (number, (tile, whole)) in grid.tiles.into_iter().zip(raw.tiles).enumerate() {
+            let said = whole.clone();
             let (mut kind, mut extra) = Kind::read(whole.clone());
             if kind.is_lookup() && laid.has_lookup() {
                 (kind, extra) = (
@@ -132,6 +136,7 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
             let id = unique(tile.id, number, |id| {
                 laid.tile(&TileId(id.to_owned())).is_some()
             });
+            objects.insert((laid.id.clone(), TileId(id.clone())), said);
             laid.apply(Change::Add(Tile {
                 id: TileId(id),
                 place,
@@ -147,7 +152,90 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     }
     let mut screen = Screen::new(grids);
     screen.extra = file.extra;
-    Ok(screen)
+    Ok((screen, objects))
+}
+
+/// Tests only: [`read_said`]'s DM screen.
+#[cfg(test)]
+pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
+    read_said(bytes).map(|(screen, _)| screen)
+}
+
+/// Each tile's object in the file, by its grid's id and its own.
+pub(super) type Objects = HashMap<(GridId, TileId), Map<String, Value>>;
+
+/// Each tile's object as this Splat writes it.
+pub(super) fn objects_of(screen: &Screen) -> Objects {
+    let mut objects = Objects::new();
+    for grid in screen.grids() {
+        for tile in grid.tiles() {
+            objects.insert((grid.id.clone(), tile.id.clone()), tile_fields(tile));
+        }
+    }
+    objects
+}
+
+/// A revision of what the file said for one tile. It is never written: it moves when a read
+/// finds the tile's object other than the last one the file held for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SaidRevision(u64);
+
+/// What the file said for each tile, kept in one place: the last object the file held for it,
+/// and its revision. A hold of a tile keeps the revision and a commit compares it, so a hand
+/// edit that the lenient load repairs to the same tile (a row of `-1` loads at row 0) is still a
+/// change. Splat's own write of the whole file records what it wrote ([`Self::wrote`]), so it
+/// moves no revision: it changes no hold of a tile it did not act on.
+#[derive(Default)]
+pub struct FileSaid {
+    last: HashMap<(GridId, TileId), (Map<String, Value>, SaidRevision)>,
+    next: u64,
+}
+
+impl FileSaid {
+    /// The revision of what the file said for tile `tile` of grid `grid`.
+    pub(super) fn of(&self, grid: &GridId, tile: &TileId) -> Option<SaidRevision> {
+        self.last
+            .get(&(grid.clone(), tile.clone()))
+            .map(|(_, revision)| *revision)
+    }
+
+    /// A read of the file: a tile whose object is the last one keeps its revision, any other
+    /// gets a new one. One pass, by id.
+    pub(super) fn read(&mut self, objects: Objects) {
+        let mut last = std::mem::take(&mut self.last);
+        self.last = objects
+            .into_iter()
+            .map(|(key, object)| {
+                let revision = match last.remove(&key) {
+                    Some((was, revision)) if was == object => revision,
+                    _ => self.revise(),
+                };
+                (key, (object, revision))
+            })
+            .collect();
+    }
+
+    /// Splat wrote `screen` whole: each tile's object is now what Splat wrote for it, with the
+    /// revision it had (a new tile gets one), so the read of these bytes moves none.
+    pub(super) fn wrote(&mut self, screen: &Screen) {
+        let objects = objects_of(screen);
+        let mut last = std::mem::take(&mut self.last);
+        self.last = objects
+            .into_iter()
+            .map(|(key, object)| {
+                let revision = match last.remove(&key) {
+                    Some((_, revision)) => revision,
+                    None => self.revise(),
+                };
+                (key, (object, revision))
+            })
+            .collect();
+    }
+
+    fn revise(&mut self) -> SaidRevision {
+        self.next += 1;
+        SaidRevision(self.next)
+    }
 }
 
 #[derive(Serialize)]
@@ -194,6 +282,11 @@ pub fn write(screen: &Screen) -> Vec<u8> {
 /// its id and place written anew; a known tile is its id and place, its kind and settings, then
 /// the fields this Splat does not know.
 fn tile_text(tile: &Tile) -> Box<RawValue> {
+    serde_json::value::to_raw_value(&tile_fields(tile)).expect("plain data serializes")
+}
+
+/// One tile's fields, as [`tile_text`] writes them.
+fn tile_fields(tile: &Tile) -> Map<String, Value> {
     let place = tile.place;
     let mut fields = match &tile.kind {
         Kind::Unknown(unknown) => unknown.raw().clone(),
@@ -210,7 +303,7 @@ fn tile_text(tile: &Tile) -> Box<RawValue> {
             fields.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
-    serde_json::value::to_raw_value(&fields).expect("plain data serializes")
+    fields
 }
 
 /// `id`, or, when it is blank or `taken`, a new one from it and its place in the file.

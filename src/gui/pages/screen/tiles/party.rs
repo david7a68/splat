@@ -127,8 +127,11 @@ pub(super) fn view(
     let projection = project(root, room, window, cx);
     let actions = source_status(&projection.source, room.actions, window);
     if projection.glances.is_empty() {
-        let open = kit::Link::new(id(room, "open-party"), "Open Party")
-            .on_click(cx.listener(|root, _, _, cx| root.show_page(crate::Page::Party, cx)));
+        let open = kit::Link::new(id(room, "open-party"), "Open Party").on_click(
+            super::super::tile::on(&room.key, cx, |root, _, _, cx| {
+                root.show_page(crate::Page::Party, cx)
+            }),
+        );
         return View {
             actions,
             body: Body::Empty {

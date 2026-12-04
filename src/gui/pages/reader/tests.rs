@@ -1279,7 +1279,12 @@ fn a_typed_jump_scrolls_to_its_heading() {
     );
     let prepares = crate::gui::kit::markdown::PREPARES.with(std::cell::Cell::get);
     shell.update(|root, _, cx| {
-        crate::markdown_view::want_heading(&root.ctx, Some((NOTE_ID, "Later that night".into())));
+        // A request names the heading by the one rule that names a section
+        // (`headings::HeadingKey`): a no-break space is a space, and case does not count.
+        crate::markdown_view::want_heading(
+            &root.ctx,
+            Some((NOTE_ID, "Later\u{a0}that NIGHT".into())),
+        );
         cx.notify();
     });
     shell.settle();

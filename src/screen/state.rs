@@ -16,6 +16,11 @@ pub const FILE: &str = "DM screen.json";
 /// How often a shown DM screen looks at its file for a change from outside.
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 
+/// Tests only: the source file whose request for a frame is the DM screen's own wake
+/// (`Waker::come_due_of`).
+#[cfg(test)]
+pub(crate) const ASKS_FOR_ITS_WAKE: &str = file!();
+
 /// The follow of one file: its timer, the read's due time and the request for the frame that
 /// reads, in one object, so no caller can ask for a read and forget the frame that makes it.
 /// (Trackers and the Timeline keep their own one-second reads; moving them onto this is a
@@ -233,6 +238,8 @@ pub struct DmScreen {
     pub(super) answer: Option<super::write::Answer>,
     /// A tile act's refusal, its tile's own (`DmScreen::refused`).
     pub(super) refusal: Option<super::write::TileRefusal>,
+    /// What the file said for each tile, with its revision: the one record a hold compares.
+    pub(super) said: file::FileSaid,
 }
 
 impl Default for DmScreen {
@@ -246,6 +253,7 @@ impl Default for DmScreen {
             undos: crate::design::Results::new(),
             answer: None,
             refusal: None,
+            said: file::FileSaid::default(),
         }
     }
 }
@@ -299,10 +307,20 @@ impl DmScreen {
 
     /// Take `bytes` as what the file holds: the DM screen they give, or why they cannot be read.
     pub(super) fn take(&mut self, bytes: Option<Vec<u8>>) {
-        self.read = match &bytes {
-            None => Ok(file::built_in()),
-            Some(bytes) => file::read(bytes),
+        // What the file said for each tile follows the read; a file that cannot be read keeps
+        // the last one, so a hold made before it stands when the same words read again.
+        let read = match &bytes {
+            None => {
+                let screen = file::built_in();
+                self.said.read(file::objects_of(&screen));
+                Ok(screen)
+            }
+            Some(bytes) => file::read_said(bytes).map(|(screen, objects)| {
+                self.said.read(objects);
+                screen
+            }),
         };
+        self.read = read;
         self.bytes = Some(bytes);
         // What Splat took is what the file holds now: the next look is a second away.
         self.follow.read_now();

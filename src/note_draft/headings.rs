@@ -38,6 +38,57 @@ pub struct Heading {
     pub lines: Range<usize>,
     /// Its text, without the marks and the blanks around it (`heading_of`).
     pub text: Range<usize>,
+    /// Its words as the Reader shows them: the text of the parse's own inline events inside it
+    /// (inline marks are no words; references and character references are resolved), read
+    /// once here and never from its text again.
+    pub words: String,
+    /// The name a section is found by: its words' key (`HeadingKey`).
+    pub key: HeadingKey,
+}
+
+/// The name a section is found by: words with each run of blanks (a no-break space too) one
+/// space, in lower case, as Obsidian resolves a heading link. Made only from words that are
+/// already words (`HeadingKey::of`): a heading's shown words (`Heading::words`), a fixed
+/// section name, or a name the DM typed or chose. Nothing reads a name as Markdown, so `*Traps*`
+/// is never `Traps`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HeadingKey(String);
+
+impl HeadingKey {
+    /// The key of `words`.
+    pub fn of(words: &str) -> Self {
+        Self(
+            words
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase(),
+        )
+    }
+}
+
+/// One block of a note's words, as the Reader's parse reads them (`Headings::blocks`): the one
+/// answer to which lines are words, which are a heading's, and which show as code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block<'a> {
+    /// Its whole lines, with the line ending of its last.
+    pub lines: Range<usize>,
+    /// The number of its first line in the words, from 0.
+    pub number: usize,
+    pub kind: Kind<'a>,
+}
+
+/// What a block is (`Block`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind<'a> {
+    /// A line outside every code block and heading: its text, without the line ending.
+    Words(&'a str),
+    /// A heading's lines.
+    Heading,
+    /// A code block's lines, its fences and any list or quote mark on its first line too: one
+    /// unit, never read line by line. `closed`: an indented block, or a fenced one that ends
+    /// with its closing fence; an open fence runs on to the end of what holds it.
+    Code { closed: bool },
 }
 
 /// A note's headings, in order: read once from the words they were made from (`headings`), and
@@ -48,6 +99,8 @@ pub struct Headings {
     list: Vec<Heading>,
     /// Each code block, with its fences, at any depth: words in one show as code.
     pub code: Vec<Range<usize>>,
+    /// For each of `code`, whether it is closed (`Kind::Code`).
+    closed: Vec<bool>,
     /// The length of the words they were read from: a check that they are asked with them.
     len: usize,
 }
@@ -55,6 +108,14 @@ pub struct Headings {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a note's blocks were walked on this thread (`Headings::blocks`): a test reads
+/// it, and a frame where nothing changed walks none.
+#[cfg(any(test, feature = "test-support"))]
+pub fn blocks_walked() -> usize {
+    WALKS.with(std::cell::Cell::get)
 }
 
 /// How many times a note's headings were read on this thread (`headings`): a test reads it,
@@ -69,39 +130,88 @@ pub fn headings_read() -> usize {
 pub fn headings(body: &str) -> Headings {
     #[cfg(any(test, feature = "test-support"))]
     READS.with(|reads| reads.set(reads.get() + 1));
-    use pulldown_cmark::{Event, Parser, Tag};
+    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
     let mut list = Vec::new();
     let mut code = Vec::new();
+    let mut closed = Vec::new();
     let mut depth = 0usize;
+    // The heading being read at the top level: its level, its range and its words so far.
+    let mut open: Option<(u8, Range<usize>, String)> = None;
     for (event, range) in
         Parser::new_ext(body, crate::note_editor::READER_OPTIONS).into_offset_iter()
     {
         match event {
             Event::Start(tag) => {
-                if let Tag::CodeBlock(_) = tag {
+                if let Tag::CodeBlock(kind) = &tag {
+                    closed.push(match kind {
+                        CodeBlockKind::Indented => true,
+                        CodeBlockKind::Fenced(_) => fence_closed(&body[range.clone()]),
+                    });
                     code.push(range.clone());
                 }
-                if let (0, Tag::Heading { level, .. }) = (depth, &tag)
-                    && let Some(heading) = heading_at(body, *level as u8, range)
-                {
-                    list.push(heading);
+                if let (0, Tag::Heading { level, .. }) = (depth, &tag) {
+                    open = Some((*level as u8, range, String::new()));
                 }
                 depth += 1;
             }
-            Event::End(_) => depth = depth.saturating_sub(1),
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0
+                    && let Some((level, range, words)) = open.take()
+                    && let Some(heading) = heading_at(body, level, range, &words)
+                {
+                    list.push(heading);
+                }
+            }
+            // The words the Reader shows of a heading: its text and its code spans.
+            Event::Text(part) | Event::Code(part) => {
+                if let Some((.., words)) = &mut open {
+                    words.push_str(&part);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some((.., words)) = &mut open {
+                    words.push(' ');
+                }
+            }
             _ => {}
         }
     }
     Headings {
         list,
         code,
+        closed,
         len: body.len(),
     }
 }
 
-/// The heading the parse found at `range` of `body`, by whole lines. `None` only if the range
-/// is not one of `body`'s.
-pub fn heading_at(body: &str, level: u8, range: Range<usize>) -> Option<Heading> {
+/// Whether a fenced code block's words (`range` of the parse: from its opening fence through
+/// its end) end with a closing fence: a last line of the fence's mark, at least as long, and
+/// nothing else. An open fence runs on to the end of the note or of what holds it.
+fn fence_closed(block: &str) -> bool {
+    // A list's indent or a quote's marks come before a fence on its line.
+    let bare = |line: &str| {
+        line.trim_start_matches([' ', '\t', '>'])
+            .trim_end()
+            .to_owned()
+    };
+    let mut lines = block.lines();
+    let Some(first) = lines.next().map(bare) else {
+        return false;
+    };
+    let Some(mark) = first.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+        return false;
+    };
+    let long = first.chars().take_while(|c| *c == mark).count();
+    lines
+        .next_back()
+        .map(bare)
+        .is_some_and(|last| last.chars().count() >= long && last.chars().all(|c| c == mark))
+}
+
+/// The heading the parse found at `range` of `body`, by whole lines, with the words the parse
+/// read in it. `None` only if the range is not one of `body`'s.
+fn heading_at(body: &str, level: u8, range: Range<usize>, words: &str) -> Option<Heading> {
     let found = body.get(range.clone())?;
     let start = body[..range.start].rfind('\n').map_or(0, |at| at + 1);
     let end = if found.ends_with('\n') {
@@ -132,6 +242,8 @@ pub fn heading_at(body: &str, level: u8, range: Range<usize>) -> Option<Heading>
         level,
         lines: start..end,
         text: at..at + text.len(),
+        words: words.split_whitespace().collect::<Vec<_>>().join(" "),
+        key: HeadingKey::of(words),
     })
 }
 
@@ -143,31 +255,108 @@ impl Headings {
 
     /// Whether byte `at` of the words is in a heading's lines.
     pub fn holds(&self, at: usize) -> bool {
+        self.heading_holding(at).is_some()
+    }
+
+    /// The heading whose lines hold byte `at`.
+    fn heading_holding(&self, at: usize) -> Option<&Heading> {
         let after = self
             .list
             .partition_point(|heading| heading.lines.start <= at);
-        after > 0 && self.list[after - 1].lines.contains(&at)
+        (after > 0 && self.list[after - 1].lines.contains(&at)).then(|| &self.list[after - 1])
     }
 
     /// The section under the heading `name` (`Section`), if `body` (the words these headings
-    /// were read from) has one.
+    /// were read from) has one: the first of `sections`.
     pub fn section(&self, body: &str, name: &str) -> Option<Section> {
+        self.sections(body, name).next()
+    }
+
+    /// Every section under a heading `name`, in the note's order: a heading whose key
+    /// (`Heading::key`) is the name's (`HeadingKey::of`).
+    pub fn sections<'a>(&'a self, body: &'a str, name: &str) -> impl Iterator<Item = Section> + 'a {
         debug_assert_eq!(body.len(), self.len, "headings asked with other words");
-        // Without regard to case, as Obsidian resolves a heading link.
-        let name = name.to_lowercase();
-        let at = self.list.iter().position(|heading| {
-            body.get(heading.text.clone())
-                .is_some_and(|text| text.to_lowercase() == name)
-        })?;
-        let heading = &self.list[at];
-        let end = self.list[at + 1..]
+        let name = HeadingKey::of(name);
+        self.list
             .iter()
-            .find(|next| next.level <= heading.level)
-            .map_or(body.len(), |next| next.lines.start);
-        Some(Section {
-            heading: heading.lines.clone(),
-            words: heading.lines.end..end.max(heading.lines.end),
+            .enumerate()
+            .filter(move |(_, heading)| heading.key == name)
+            .map(move |(at, heading)| {
+                let end = self.list[at + 1..]
+                    .iter()
+                    .find(|next| next.level <= heading.level)
+                    .map_or(body.len(), |next| next.lines.start);
+                Section {
+                    heading: heading.lines.clone(),
+                    words: heading.lines.end..end.max(heading.lines.end),
+                }
+            })
+    }
+
+    /// The blocks (`Block`) of the lines of `body` (the words these headings were read from)
+    /// that start in `range`, in order: each line of words, each heading, and each code block
+    /// as one unit. Every reader of a session note's lines takes them from here, so that no
+    /// reader takes a line in a code block for a heading, a task or a link.
+    pub fn blocks<'a>(
+        &'a self,
+        body: &'a str,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = Block<'a>> + 'a {
+        debug_assert_eq!(body.len(), self.len, "headings asked with other words");
+        #[cfg(any(test, feature = "test-support"))]
+        WALKS.with(|walks| walks.set(walks.get() + 1));
+        let end = range.end.min(body.len());
+        let mut at = range.start.min(end);
+        let mut number = body[..at].matches('\n').count();
+        let line_end = |at: usize| body[at..].find('\n').map_or(body.len(), |to| at + to + 1);
+        std::iter::from_fn(move || {
+            if at >= end {
+                return None;
+            }
+            let start = at;
+            let next = line_end(start);
+            let (kind, to) = if let Some(heading) = self.heading_holding(start) {
+                (Kind::Heading, heading.lines.end)
+            } else if let Some((code, closed)) = self.code_holding(body, start, next) {
+                (Kind::Code { closed }, code)
+            } else {
+                (
+                    Kind::Words(body[start..next].trim_end_matches(['\n', '\r'])),
+                    next,
+                )
+            };
+            // A block that starts in `range` is whole, even past its end.
+            let to = to.max(next);
+            let block = Block {
+                lines: start..to,
+                number,
+                kind,
+            };
+            number += body[start..to].matches('\n').count();
+            at = to;
+            Some(block)
         })
+    }
+
+    /// The end of the whole lines of the code block that the line `start..next` is in (its
+    /// fence, any line of it, or a line whose mark comes before its fence).
+    fn code_holding(&self, body: &str, start: usize, next: usize) -> Option<(usize, bool)> {
+        // Code blocks do not overlap, and are listed by their start.
+        let after = self.code.partition_point(|code| code.start < next);
+        let at = after.checked_sub(1)?;
+        let code = self.code.get(at)?;
+        if code.end <= start || code.is_empty() {
+            return None;
+        }
+        // Through the line ending of its last line.
+        let end = if code.end == body.len() || body[..code.end].ends_with('\n') {
+            code.end
+        } else {
+            body[code.end..]
+                .find('\n')
+                .map_or(body.len(), |to| code.end + to + 1)
+        };
+        Some((end, self.closed[at]))
     }
 }
 

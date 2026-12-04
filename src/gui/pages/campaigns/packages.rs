@@ -771,7 +771,7 @@ fn lists(
         })),
     );
     // The list's room: the page, at most the list measure the column above keeps.
-    let room = root.page_width(window).min(LIST_MEASURE);
+    let room = root.page_width(window, cx).min(LIST_MEASURE);
     let right = if root.app.campaign_content.needed_shown() {
         needed_column(root, active, cx)
     } else {
