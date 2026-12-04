@@ -88,8 +88,8 @@ fn pr284_review_the_day_count_never_goes_back_for_a_fight_inside_a_journey() {
         Today::Day(3),
         "the fight is on Day 2; the count stays"
     );
-    let fight = book.events.iter().position(|e| e.run.is_some()).unwrap();
-    book.events[fight].duration = "2 days".into();
+    let fight = book.events().iter().position(|e| e.run.is_some()).unwrap();
+    book.events_mut()[fight].duration = "2 days".into();
     assert_eq!(today(&book), Today::Day(4), "the fight ends on Day 4");
 }
 
@@ -761,7 +761,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     // the click records nothing, no day row shows, the Due list says why, and the draft is
     // kept. When the file reads as it was, the rows come back.
     let saved = fs::read(&timeline).unwrap();
-    let edited = app.timeline.events[0].id.clone();
+    let edited = app.timeline.events()[0].id.clone();
     app.timeline.event_mut(&edited).unwrap().title = "Dawn".into();
     app.timeline.touch();
     let mut outside = String::from_utf8(saved.clone()).unwrap();
@@ -799,7 +799,7 @@ fn day_marks_follow_the_campaigns_day_count() {
         );
         assert_eq!((day_rows(t), t.due()), (0, value_rows), "{why}");
         assert_eq!(file(&race), before);
-        assert!(app.timeline.unsaved() && app.timeline.events[0].title == "Dawn");
+        assert!(app.timeline.unsaved() && app.timeline.events()[0].title == "Dawn");
         // The file reads as it was: the rows come back, with the draft still waiting.
         fs::write(&timeline, &saved).unwrap();
         app.timeline.read_if_changed();
@@ -813,7 +813,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     let mut back = Book::default();
     back.open(Some(&race.campaign.path));
     let ids: Vec<String> = back
-        .events
+        .events()
         .iter()
         .filter(|event| event.kind == Kind::Travel)
         .skip(1)

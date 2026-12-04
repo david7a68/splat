@@ -26,19 +26,73 @@ pub(super) struct PastRun<'a> {
 /// Ended runs under one heading.
 pub(super) struct PastSession<'a> {
     pub label: &'a str,
-    pub runs: Vec<PastRun<'a>>,
+    pub runs: Rows<PastRun<'a>>,
+}
+
+/// Rows of the ledger as `arrange` made them (issue #1048). Only `arrange` adds to them, and
+/// their one walk counts each row (`walks::rows_walked`): a search of them for each row of
+/// another list shows in the count.
+pub(super) struct Rows<T>(Vec<T>);
+
+impl<T> Default for Rows<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> Rows<T> {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each row, in order: a walk, and each row it passes is counted.
+    pub fn iter(&self) -> impl Iterator<Item = &T> + '_ {
+        self.0
+            .iter()
+            .inspect(|_| splat_session_records::walks::walked(1))
+    }
+
+    fn push(&mut self, row: T) {
+        self.0.push(row);
+    }
+}
+
+impl<T> FromIterator<T> for Rows<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
+        Self(rows.into_iter().collect())
+    }
+}
+
+impl<'r, T> IntoIterator for &'r Rows<T> {
+    type Item = &'r T;
+    type IntoIter = Box<dyn Iterator<Item = &'r T> + 'r>;
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
+
+/// One row by its place: no walk.
+impl<T> std::ops::Index<usize> for Rows<T> {
+    type Output = T;
+    fn index(&self, at: usize) -> &T {
+        &self.0[at]
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Arranged<'a> {
     /// Unfinished runs, with the open one first. Ended runs always stay in History.
-    pub in_progress: Vec<&'a SavedRunInfo>,
+    pub in_progress: Rows<&'a SavedRunInfo>,
     /// The open run leads `in_progress`; the rows after it are in `Run::list`'s order, the
     /// run closed last first.
     pub open_first: bool,
-    pub ready: Vec<ReadyRow<'a>>,
-    pub history: Vec<PastSession<'a>>,
-    pub unreadable: Vec<&'a SavedRunInfo>,
+    pub ready: Rows<ReadyRow<'a>>,
+    pub history: Rows<PastSession<'a>>,
+    pub unreadable: Rows<&'a SavedRunInfo>,
     /// The run list could not be read, and why: the lists say so, never that they are empty
     /// (AB1, R41).
     pub runs_unread: Option<&'a crate::encounter_run::RunFolderFault>,
@@ -57,7 +111,11 @@ impl Arranged<'_> {
         }
     }
     pub fn ended_count(&self) -> usize {
-        self.history.iter().map(|session| session.runs.len()).sum()
+        self.history
+            .0
+            .iter()
+            .map(|session| session.runs.len())
+            .sum()
     }
 }
 
@@ -108,8 +166,9 @@ pub(super) fn arrange<'a>(
         .into_iter()
         .filter(|run| open.is_none_or(|open| !super::runs::covers(open, run)));
     let mut page = Arranged::default();
-    page.in_progress
-        .extend(open.filter(|run| run.standing == Standing::Unfinished));
+    if let Some(open) = open.filter(|run| run.standing == Standing::Unfinished) {
+        page.in_progress.push(open);
+    }
     page.open_first = !page.in_progress.is_empty();
     let mut unfinished = BTreeSet::new();
     if let Some(open) = open
@@ -153,16 +212,18 @@ pub(super) fn arrange<'a>(
 
 /// Sessions newest first, and in each one the latest event first. The rest go last, newest
 /// first: a run with no event, an event with no session, or a session whose note is gone.
-fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Vec<PastSession<'a>> {
-    // Each run's place: its last event that names a session that exists.
-    let place = |run: &SavedRunInfo| {
-        told.events
-            .of_run(run.id?)
-            .rev()
-            .find_map(|(index, event)| {
+fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Rows<PastSession<'a>> {
+    // Each run's place: its last event that names a session that exists. Two files can hold
+    // one run id (a sync conflict's copy): the Timeline is asked once for each id.
+    let mut places: HashMap<Uuid, Option<(Uuid, usize)>> = HashMap::new();
+    let mut place = |run: &SavedRunInfo| {
+        let id = run.id?;
+        *places.entry(id).or_insert_with(|| {
+            told.events.of_run(id).rev().find_map(|(index, event)| {
                 let session = event.session.filter(|id| told.session(*id).is_some())?;
                 Some((session, index))
             })
+        })
     };
     let mut placed: BTreeMap<Uuid, Vec<(usize, PastRun<'a>)>> = BTreeMap::new();
     let mut rest = Vec::new();
@@ -172,7 +233,7 @@ fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Vec<PastSession<'a
             None => rest.push(run),
         }
     }
-    let mut history = Vec::new();
+    let mut history = Rows::default();
     for link in told.sessions {
         if let Some(mut runs) = placed.remove(&link.id) {
             runs.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
@@ -185,7 +246,7 @@ fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Vec<PastSession<'a
     if !rest.is_empty() {
         history.push(PastSession {
             label: NO_SESSION,
-            runs: rest,
+            runs: rest.into_iter().collect(),
         });
     }
     history
@@ -194,13 +255,11 @@ fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Vec<PastSession<'a
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timeline::{Event, EventsByRun, Kind};
+    use crate::timeline::{Book, Event, Kind};
 
     /// No story: no events, no sessions.
     fn no_story() -> Told<'static> {
-        static NO_EVENTS: std::sync::LazyLock<EventsByRun> =
-            std::sync::LazyLock::new(EventsByRun::default);
-        Told::new(RunEvents::new(&[], &NO_EVENTS), &[])
+        Told::new(Box::leak(Box::<Book>::default()).run_events(), &[])
     }
     use std::path::PathBuf;
 
@@ -469,8 +528,9 @@ mod tests {
         let runs = [first, later, second, no_event, no_session, lost_note];
         let sessions = [newer, older];
         let templates = Templates::new(vec![t]);
-        let by_run = EventsByRun::new(&events);
-        let told = Told::new(RunEvents::new(&events, &by_run), &sessions);
+        let mut book = Book::default();
+        book.events_mut().extend(events);
+        let told = Told::new(book.run_events(), &sessions);
         let page = arrange(&templates, &runs, None, &told);
         let words: Vec<_> = page
             .history

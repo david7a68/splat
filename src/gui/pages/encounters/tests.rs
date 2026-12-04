@@ -75,7 +75,7 @@ fn encounter_list() {
                 .add(crate::timeline::Kind::Encounter, None);
             root.app
                 .timeline
-                .events
+                .events_mut()
                 .last_mut()
                 .expect("the new event")
                 .run = Some(run);

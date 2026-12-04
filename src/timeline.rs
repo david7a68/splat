@@ -352,7 +352,9 @@ pub struct Book {
     /// While a run's update applies, a removal keeps its place (`apply_run_keeping_removal`).
     keep_removal: bool,
     path: Option<PathBuf>,
-    pub events: Vec<Event>,
+    /// Read through `events`; changed outside this file only through `events_mut`, which moves
+    /// `revision`, so what is kept by it (`events_by_run`) never outlives a change.
+    events: Vec<Event>,
     pub flags: Vec<splat::content::layout::Flag>,
     run_write: bool,
     pub run_open: bool,
@@ -392,16 +394,17 @@ pub struct Book {
     revision: BookRevision,
     /// The events by the run they record, made again only when `revision` moves
     /// (`events_by_run`).
-    by_run: crate::design::memo::Memo<crate::design::memo::Revision, std::sync::Arc<EventsByRun>>,
+    by_run: crate::design::memo::Memo<crate::design::memo::Revision, EventsByRun>,
 }
 
-/// The positions of the events that record each run, in the events' order (issue #1048).
+/// The positions of the events that record each run, in the events' order (issue #1048). Made
+/// only by `Book::run_events`, from the book's own events.
 #[derive(Default)]
-pub struct EventsByRun(std::collections::HashMap<Uuid, Vec<usize>>);
+struct EventsByRun(std::collections::HashMap<Uuid, Vec<usize>>);
 
 impl EventsByRun {
     /// Made with one walk of `events`.
-    pub fn new(events: &[Event]) -> Self {
+    fn new(events: &[Event]) -> Self {
         crate::walks::walked(events.len());
         let mut by_run: std::collections::HashMap<Uuid, Vec<usize>> =
             std::collections::HashMap::new();
@@ -414,8 +417,9 @@ impl EventsByRun {
     }
 }
 
-/// The events and where each run's are: what a reader of them looks a run's events up in. A
-/// walk of them is counted (`walks::rows_walked`).
+/// The events and where each run's are: what a reader of them looks a run's events up in. Only
+/// `Book::run_events` makes one, so the index is always the one made from these events. A walk
+/// of them is counted (`walks::rows_walked`).
 #[derive(Clone, Copy)]
 pub struct RunEvents<'a> {
     events: &'a [Event],
@@ -423,11 +427,6 @@ pub struct RunEvents<'a> {
 }
 
 impl<'a> RunEvents<'a> {
-    /// `by_run` must be made from `events` (`Book::events_by_run`, or `EventsByRun::new`).
-    pub fn new(events: &'a [Event], by_run: &'a EventsByRun) -> Self {
-        Self { events, by_run }
-    }
-
     /// The events that record the run `run`, in the events' order, with their positions.
     pub fn of_run(&self, run: Uuid) -> impl DoubleEndedIterator<Item = (usize, &'a Event)> + 'a {
         let events = self.events;
@@ -905,14 +904,29 @@ impl Book {
         self.revision.0.revision()
     }
 
-    /// The events by the run they record, made again only when the events can have changed
-    /// (`revision`).
-    pub fn events_by_run(&mut self) -> std::sync::Arc<EventsByRun> {
+    /// The events, in their order.
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
+    /// The events, to change: the book's revision moves first, so nothing kept by it (each
+    /// run's events, a page's read of them) stays with the old events.
+    pub fn events_mut(&mut self) -> &mut Vec<Event> {
+        self.changes += 1;
+        self.revision.advance();
+        &mut self.events
+    }
+
+    /// The events with each run's looked up (issue #1048). The index is made from these
+    /// events, again only when they can have changed (`revision`), so the two always match.
+    pub fn run_events(&mut self) -> RunEvents<'_> {
         let revision = self.revision();
         let events = &self.events;
-        self.by_run
-            .get_or(revision, || std::sync::Arc::new(EventsByRun::new(events)))
-            .clone()
+        let _ = self.by_run.get_or(revision, || EventsByRun::new(events));
+        RunEvents {
+            events: &self.events,
+            by_run: self.by_run.get(revision).expect("the index was just made"),
+        }
     }
 
     pub fn changes(&self) -> u64 {

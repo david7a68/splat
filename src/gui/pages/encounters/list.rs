@@ -20,14 +20,14 @@ pub(super) fn render(
 ) -> AnyElement {
     let header = root.app.encounters.list_header();
     let sessions = root.app.sessions.links();
-    let by_run = root.app.timeline.events_by_run();
+    let revision = Some((
+        root.app.timeline.revision(),
+        root.app.sessions.notes_revision(),
+    ));
     let story = Story {
-        events: crate::timeline::RunEvents::new(&root.app.timeline.events, &by_run),
+        events: root.app.timeline.run_events(),
         sessions: &sessions,
-        revision: Some((
-            root.app.timeline.revision(),
-            root.app.sessions.notes_revision(),
-        )),
+        revision,
     };
     let body = root.app.encounters.ledger_data(&story);
     let lines = root.app.encounters.list_footer();

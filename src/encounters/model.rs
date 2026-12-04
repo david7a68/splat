@@ -338,7 +338,6 @@ impl Encounters {
     /// where none changed gets the kept data and walks no row.
     pub fn ledger_data(&mut self, story: &Story<'_>) -> Arc<Body> {
         let now = crate::hermetic::now();
-        let (clock, until) = self.ledger_clock;
         let inputs = LedgerInputs {
             snapshot: self.snapshot.as_ref().map(|snapshot| snapshot.revision),
             runs: self
@@ -352,27 +351,29 @@ impl Encounters {
             history_blocked: self.history_blocked,
             history_read: self.history_read.revision(),
             story: story.revision,
-            clock: if now < until { clock } else { now },
+            clock: self.ledger_clock.at(now),
         };
+        let clock = inputs.clock;
         if story.revision.is_none() {
             // A story with no sources (a test's fixed lists): nothing can say it is unchanged.
-            return Arc::new(self.build_ledger(story, now).0);
+            return Arc::new(self.build_ledger(story, clock).0);
         }
-        let clock = inputs.clock;
         self.ledger_inputs.set(Some(inputs));
         let key = self.ledger_inputs.revision();
         if let Some(body) = self.ledger.get(key) {
             return body.clone();
         }
-        let (body, until) = self.build_ledger(story, now);
-        self.ledger_clock = (clock, until);
+        // Every age word is made at the input's clock, so the words are the ones it keys.
+        let (body, until) = self.build_ledger(story, clock);
+        self.ledger_clock = crate::encounter_run::WordsClock::new(clock, until);
         self.ledger.get_or(key, || Arc::new(body)).clone()
     }
 
-    /// The ledger's data, and the time its first age words change.
-    fn build_ledger(&self, story: &Story<'_>, now: u64) -> (Body, u64) {
+    /// The ledger's data, with its age words made at `now`, and the time the first of them
+    /// changes (`None`: none does).
+    fn build_ledger(&self, story: &Story<'_>, now: u64) -> (Body, Option<u64>) {
         if self.reading.busy() && self.snapshot.is_none() {
-            return (Body::Reading, u64::MAX);
+            return (Body::Reading, None);
         }
         let loading = self.reading.busy();
         let start_blocked = self.start_blocked();
@@ -381,36 +382,24 @@ impl Encounters {
         let runs = self.runs_now();
         let live = runs.open().cloned();
         let Some(snapshot) = &self.snapshot else {
-            return (Body::Nothing, u64::MAX);
+            return (Body::Nothing, None);
         };
         let issues = snapshot.issues.clone();
         if snapshot.templates.is_empty()
             && runs.all().next().is_none()
             && snapshot.groups.is_empty()
         {
-            return (Body::Empty { issues }, u64::MAX);
+            return (Body::Empty { issues }, None);
         }
         let told = history::Told::new(story.events, story.sessions);
         let mut page = history::arrange(&snapshot.templates, runs.rows(), runs.open(), &told);
         page.runs_unread = snapshot.runs_unread.as_ref();
-        let until = page
-            .in_progress
-            .iter()
-            .copied()
-            .chain(
-                page.history
-                    .iter()
-                    .flat_map(|session| session.runs.iter().map(|past| past.run)),
-            )
-            .filter_map(|run| run.saved_at)
-            .map(|at| crate::encounter_run::saved_time_until(at, now))
-            .min()
-            .unwrap_or(u64::MAX);
+        let mut until = Soonest::default();
         let in_progress = in_progress_rows(
             &page,
             &snapshot.templates,
             live.as_ref(),
-            &told,
+            (&told, now, &mut until),
             (start_blocked, loading),
         );
         let in_progress_reason = match page.runs_unread {
@@ -436,7 +425,13 @@ impl Encounters {
                 summary,
                 not_last: history_blocked,
             });
-        let history = history_view(&page, start_blocked, live.as_ref(), read.as_ref());
+        let history = history_view(
+            &page,
+            start_blocked,
+            live.as_ref(),
+            read.as_ref(),
+            (now, &mut until),
+        );
         let body = Body::Ledger(Box::new(Ledger {
             issues,
             in_progress_order: page.in_progress_order(),
@@ -448,7 +443,7 @@ impl Encounters {
             groups,
             history,
         }));
-        (body, until)
+        (body, until.0)
     }
 
     /// The list's footer lines (`list_lines`), in the footer's order.
@@ -476,11 +471,26 @@ impl Encounters {
     }
 }
 
+/// The soonest time an age word of the ledger changes (`None`: none does).
+#[derive(Default)]
+struct Soonest(Option<u64>);
+
+impl Soonest {
+    /// The words of `(words, until)` (`saved_time`'s pair), with their time noted.
+    fn note(&mut self, (words, until): (String, Option<u64>)) -> String {
+        self.0 = match (self.0, until) {
+            (Some(one), Some(other)) => Some(one.min(other)),
+            (one, other) => one.or(other),
+        };
+        words
+    }
+}
+
 fn in_progress_rows(
     page: &history::Arranged<'_>,
     templates: &Templates,
     live: Option<&SavedRunInfo>,
-    told: &history::Told<'_>,
+    (told, now, until): (&history::Told<'_>, u64, &mut Soonest),
     (blocked, loading): (Option<&'static str>, bool),
 ) -> Vec<RunRow> {
     let twins = list::Twins::new(&page.in_progress, told);
@@ -493,7 +503,7 @@ fn in_progress_rows(
             RunRow {
                 path: run.path.clone(),
                 name: run.encounter.clone(),
-                detail: list::paused_run_detail(run, &twins, open, told),
+                detail: until.note(list::paused_run_detail(run, &twins, open, told, now)),
                 open: open.then(|| list::run_state_word(run, false)),
                 edit: template.map(|template| template.path.clone()),
                 resume_primary: index == 0 && live.is_none(),
@@ -624,6 +634,7 @@ fn history_view(
     blocked: Option<&'static str>,
     live: Option<&SavedRunInfo>,
     read: Option<&list::Reading<'_>>,
+    (now, until): (u64, &mut Soonest),
 ) -> History {
     if let Some(fault) = page.runs_unread {
         return History {
@@ -662,7 +673,7 @@ fn history_view(
                         path: run.path.clone(),
                         name: run.encounter.clone(),
                         label: run.label.clone(),
-                        detail: list::history_detail(past),
+                        detail: until.note(list::history_detail(past, now)),
                         delete_blocked: here.then_some("Close this run before deleting its save."),
                         template: past.template.map(|template| {
                             let start = blocked.or(template

@@ -2124,7 +2124,7 @@ impl Sessions {
         let mut reveal_open = None;
         let days = &projection.days;
         let mut rows = Vec::new();
-        for (at, event) in book.events.iter().enumerate() {
+        for (at, event) in book.events().iter().enumerate() {
             if !event.is_in(session) {
                 continue;
             }
@@ -2463,7 +2463,7 @@ impl Sessions {
         // The fight played last: its saved run, by the run's id, resolved as a whole (a sync
         // conflict's copy is a second file with that id). One run may continue only while it
         // has ended.
-        if let Some(event) = projection.continues.and_then(|at| book.events.get(at))
+        if let Some(event) = projection.continues.and_then(|at| book.events().get(at))
             && let Some(run) = event.run
             && event.run != plan.open_run
         {
@@ -2573,7 +2573,7 @@ impl Sessions {
         plan: &Plan<'_>,
     ) -> Option<(String, FightBlockView)> {
         let open = self.open_event.clone()?;
-        let event = book.events.iter().find(|event| event.id == open)?;
+        let event = book.events().iter().find(|event| event.id == open)?;
         let run = event.run?;
         if plan.open_run == Some(run) {
             return None;
@@ -2655,7 +2655,7 @@ impl Sessions {
         let (at, start) = self.journey_start(book, Some(&open));
         self.travel.done.follow(book);
         let at = at?;
-        let event = &book.events[at];
+        let event = &book.events()[at];
         if event.run.is_some()
             || !crate::timeline::checks::shown(event)
             || !event.is_in(self.selected)
@@ -2853,19 +2853,19 @@ impl Sessions {
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
             PlanAct::EventTitle(id, words) => {
-                if let Some(event) = book.events.iter_mut().find(|event| event.id == id) {
+                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
                     event.title = words;
                     book.touch();
                 }
             }
             PlanAct::EventNotes(id, words) => {
-                if let Some(event) = book.events.iter_mut().find(|event| event.id == id) {
+                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
                     event.notes = words;
                     book.touch();
                 }
             }
             PlanAct::EventPlace(id, words) => {
-                if let Some(event) = book.events.iter_mut().find(|event| event.id == id) {
+                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
                     event.place = words;
                     book.touch();
                 }
@@ -3064,7 +3064,7 @@ impl Sessions {
         });
         let primary_at = recovery.or(destination_at);
         let record_again_at = self.record_again_row();
-        let days = crate::timeline::day_numbers(&book.events);
+        let days = crate::timeline::day_numbers(&book.events());
         recordings
             .iter()
             .enumerate()
@@ -3348,12 +3348,12 @@ impl Sessions {
                             }
                         }
                         let placement = added.as_ref().map_or_else(String::new, |id| {
-                            let at = book.events.iter().position(|event| event.id == *id);
+                            let at = book.events().iter().position(|event| event.id == *id);
                             let before = at.and_then(|at| at.checked_sub(1));
                             before.map_or_else(
                                 || "First on the timeline".to_owned(),
                                 |before| {
-                                    format!("After {}", book.events[before].label(days[before]))
+                                    format!("After {}", book.events()[before].label(days[before]))
                                 },
                             )
                         });

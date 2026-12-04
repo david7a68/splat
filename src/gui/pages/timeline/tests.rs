@@ -14,7 +14,7 @@ use std::fs;
 pub(crate) const ROAD: &str = "# Road\n\n## On the road\n\n<!-- splat:rolls key=road dice=1d20 per=day -->\n\n| d20 | On the road |\n| --- | --- |\n| 1-14 | Nothing stirs. |\n| 15-17 | [[Bridge Ambush]] waits by the old quarry gate, where the road narrows between walls of loose stone. |\n| 18-20 | A toll gang blocks the way: [[Shrine of Cinders]]. |\n";
 
 fn events(shell: &mut Shell) -> Vec<crate::timeline::Event> {
-    shell.read(|root| root.app.timeline.events.clone())
+    shell.read(|root| root.app.timeline.events().to_vec())
 }
 
 fn selected(shell: &mut Shell) -> Option<String> {
@@ -263,7 +263,7 @@ fn add_name_rule_remove_and_save() {
         shell.read(|root| {
             root.app
                 .timeline
-                .events
+                .events()
                 .iter()
                 .find(|e| e.id == rest.id)
                 .map(|e| e.title.clone())
@@ -276,7 +276,7 @@ fn add_name_rule_remove_and_save() {
         shell.read(|root| {
             root.app
                 .timeline
-                .events
+                .events()
                 .iter()
                 .find(|e| e.id == rest.id)
                 .is_some_and(|e| e.restores)
@@ -450,7 +450,7 @@ fn a_journeys_checks() {
         shell.read(|root| {
             root.app
                 .timeline
-                .events
+                .events()
                 .iter()
                 .find(|e| e.id == journey)
                 .cloned()
@@ -550,7 +550,7 @@ fn a_rolled_checks_result_comes_into_view() {
     let table = shell.read(|root| {
         root.app
             .timeline
-            .events
+            .events()
             .iter()
             .find(|e| e.id == journey)
             .and_then(|e| e.checks_table.clone())
@@ -567,7 +567,7 @@ fn a_rolled_checks_result_comes_into_view() {
         let label = shell.read(|root| {
             root.app
                 .timeline
-                .events
+                .events()
                 .iter()
                 .find(|e| e.id == journey)
                 .and_then(|e| e.checks.first().map(|check| check.label.clone()))

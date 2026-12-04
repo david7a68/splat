@@ -46,19 +46,20 @@ pub(super) fn ready_reason(
     (open, reason)
 }
 
-/// A History row's second line: the outcome, the state, the date, and a deleted encounter.
-pub(super) fn history_detail(past: &history::PastRun<'_>) -> String {
+/// A History row's second line: the outcome, the state, the date, and a deleted encounter, seen
+/// at `now`; with the time its words next change (`None`: never).
+pub(super) fn history_detail(past: &history::PastRun<'_>, now: u64) -> (String, Option<u64>) {
     let run = past.run;
-    let date = run
-        .saved_at
-        .map(|at| crate::encounter_run::saved_time(at, crate::hermetic::now()))
-        .unwrap_or_else(|| "Date unknown".to_owned());
+    let (date, until) = run.saved_at.map_or_else(
+        || ("Date unknown".to_owned(), None),
+        |at| crate::encounter_run::saved_time(at, now),
+    );
     let outcome = run
         .label
         .split(" · Ended")
         .next()
         .filter(|_| !run.label.starts_with("Ended"));
-    format!(
+    let words = format!(
         "{}{} · {date}{}",
         outcome.map_or_else(String::new, |outcome| format!("{outcome} · ")),
         run_state_word(run, false),
@@ -67,7 +68,8 @@ pub(super) fn history_detail(past: &history::PastRun<'_>) -> String {
         } else {
             ""
         }
-    )
+    );
+    (words, until)
 }
 
 pub use splat_session_records::encounters::run_state_word;
@@ -116,13 +118,13 @@ impl<'a, K: std::hash::Hash + Eq + Copy> Tally<'a, K> {
 }
 
 impl<'a> Twins<'a> {
-    pub fn new(runs: &[&'a SavedRunInfo], told: &history::Told<'_>) -> Self {
+    pub fn new(runs: &history::Rows<&'a SavedRunInfo>, told: &history::Told<'_>) -> Self {
         let mut twins = Self {
             named: HashMap::new(),
             sessions: Tally::new(),
             days: Tally::new(),
         };
-        for &run in runs {
+        for &run in runs.iter() {
             *twins.named.entry(&run.encounter).or_default() += 1;
             if let Some(session) = told.session_of(run) {
                 twins.sessions.add(run, session.id);
@@ -135,13 +137,15 @@ impl<'a> Twins<'a> {
     }
 }
 
-/// A duplicate name uses its session first, and has only one save time.
+/// A duplicate name uses its session first, and has only one save time. Seen at `now`; with
+/// the time its words next change (`None`: never, as a date or a time of day never does).
 pub(super) fn paused_run_detail(
     run: &SavedRunInfo,
     twins: &Twins<'_>,
     open: bool,
     told: &history::Told<'_>,
-) -> String {
+    now: u64,
+) -> (String, Option<u64>) {
     let duplicates = twins
         .named
         .get(run.encounter.as_str())
@@ -165,6 +169,7 @@ pub(super) fn paused_run_detail(
     {
         parts.push(session.label.clone());
     }
+    let mut until = None;
     if needs_date {
         let time = run
             .saved_at
@@ -178,14 +183,13 @@ pub(super) fn paused_run_detail(
             .unwrap_or_else(|| "Save time unknown".into());
         parts.push(time);
     } else if let Some(at) = run.saved_at {
-        parts.push(format!(
-            "Saved {}",
-            crate::encounter_run::saved_time(at, crate::hermetic::now())
-        ));
+        let (words, changes) = crate::encounter_run::saved_time(at, now);
+        parts.push(format!("Saved {words}"));
+        until = changes;
     } else if open {
         parts.push("Save time unknown".into());
     }
-    parts.join(" · ")
+    (parts.join(" · "), until)
 }
 
 /// Whether a run of this encounter is saved: unfinished, ended, or in a file that cannot be read
@@ -262,8 +266,8 @@ mod iter_2_c_tests {
         let rows = super::super::runs::Rows::new(runs.to_vec());
         let now = super::super::runs::RunsNow::new(None, &rows);
         let templates = Templates::new(templates.into());
-        let by_run = crate::timeline::EventsByRun::default();
-        let told = history::Told::new(crate::timeline::RunEvents::new(&[], &by_run), &[]);
+        let mut book = Book::default();
+        let told = history::Told::new(book.run_events(), &[]);
         let page = history::arrange(&templates, now.rows(), None, &told);
         let offered: Vec<_> = page
             .ready
@@ -297,29 +301,38 @@ mod iter_2_c_tests {
         let mut book = Book::default();
         for (run, session) in runs.iter().zip(&sessions) {
             book.add(Kind::Encounter, Some(session.id));
-            book.events.last_mut().unwrap().run = run.id;
+            book.events_mut().last_mut().unwrap().run = run.id;
         }
-        let detail = |events: &[crate::timeline::Event], runs: &[&SavedRunInfo]| {
-            let by_run = crate::timeline::EventsByRun::new(events);
-            let sessions: &[SessionLink] = if events.is_empty() { &[] } else { &sessions };
-            let told =
-                history::Told::new(crate::timeline::RunEvents::new(events, &by_run), sessions);
-            paused_run_detail(runs[0], &Twins::new(runs, &told), false, &told)
+        // Issue #1048: only words that change with time give the time they change.
+        let detail = |book: &mut Book, runs: &[&SavedRunInfo]| {
+            let sessions: &[SessionLink] = if book.events().is_empty() {
+                &[]
+            } else {
+                &sessions
+            };
+            let told = history::Told::new(book.run_events(), sessions);
+            let rows: history::Rows<&SavedRunInfo> = runs.iter().copied().collect();
+            let now = crate::hermetic::now();
+            paused_run_detail(runs[0], &Twins::new(&rows, &told), false, &told, now)
         };
-        let words = detail(&book.events, &refs);
+        let (words, until) = detail(&mut book, &refs);
         assert!(words.contains("Session 1"));
         assert_eq!(words.matches("Saved ").count(), 1);
         assert!(!words.contains("2026-01-01"));
         assert!(words.contains("Last: Added a wolf"));
-        book.events[1].session = Some(sessions[0].id);
-        let words = detail(&book.events, &refs);
+        assert!(until.is_some(), "an age changes");
+        book.events_mut()[1].session = Some(sessions[0].id);
+        let (words, until) = detail(&mut book, &refs);
         assert!(words.contains("Session 1 · 2026-01-01"));
         assert!(!words.contains("Saved "));
-        let words = detail(&[], &refs);
+        assert_eq!(until, None, "a session and a date never change");
+        let (words, until) = detail(&mut Book::default(), &refs);
         assert_eq!(words.matches("2026-01-01").count(), 1);
         assert!(!words.contains("Saved "));
-        let words = detail(&[], &[&runs[0]]);
+        assert_eq!(until, None, "a time of day never changes");
+        let (words, until) = detail(&mut Book::default(), &[&runs[0]]);
         assert_eq!(words.matches("Saved ").count(), 1);
         assert!(!words.contains("2026-01-01"));
+        assert!(until.is_some(), "an age changes");
     }
 }

@@ -1659,15 +1659,15 @@ fn plan_add_and_undo() {
     let mut shell = Shell::new("session-plan-add", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
-    let before = shell.read(|root| root.app.timeline.events.len());
+    let before = shell.read(|root| root.app.timeline.events().len());
     shell.click("Long rest");
     assert_eq!(
-        shell.read(|root| root.app.timeline.events.len()),
+        shell.read(|root| root.app.timeline.events().len()),
         before + 1
     );
     shell.click("Undo add");
     assert_eq!(
-        shell.read(|root| root.app.timeline.events.len()),
+        shell.read(|root| root.app.timeline.events().len()),
         before,
         "the footer's Undo takes the added event back"
     );
@@ -1852,10 +1852,10 @@ fn plan_scene_add_and_tick() {
     );
     // B: unrelated acts. A long rest is added, and a fight of tonight begins; the DM leaves
     // the page and comes back. A's `Undo remove` stays in reach (W6-D1).
-    let events = shell.read(|root| root.app.timeline.events.len());
+    let events = shell.read(|root| root.app.timeline.events().len());
     shell.click("Long rest");
     assert_eq!(
-        shell.read(|root| root.app.timeline.events.len()),
+        shell.read(|root| root.app.timeline.events().len()),
         events + 1
     );
     let fight = shell.update(|root, _, cx| {
@@ -1863,7 +1863,7 @@ fn plan_scene_add_and_tick() {
         let book = &mut root.app.timeline;
         let fight = book.add(crate::timeline::Kind::Encounter, session);
         let event = book
-            .events
+            .events_mut()
             .iter_mut()
             .find(|e| e.id == fight)
             .expect("the fight");
@@ -1880,11 +1880,11 @@ fn plan_scene_add_and_tick() {
     shell.click("Undo remove Meet the ferryman");
     assert_eq!(read(), outside, "Undo remove puts back only the scene");
     assert!(
-        shell.read(|root| root.app.timeline.events.iter().any(|e| e.id == fight)),
+        shell.read(|root| root.app.timeline.events().iter().any(|e| e.id == fight)),
         "the fight stays"
     );
     assert_eq!(
-        shell.read(|root| root.app.timeline.events.len()),
+        shell.read(|root| root.app.timeline.events().len()),
         events + 2,
         "B's events stayed"
     );
@@ -3641,7 +3641,7 @@ fn slash_menu_in_the_note() {
 fn event_of(root: &crate::gui::SplatRoot, id: &str) -> crate::timeline::Event {
     root.app
         .timeline
-        .events
+        .events()
         .iter()
         .find(|event| event.id == id)
         .cloned()
@@ -3650,7 +3650,7 @@ fn event_of(root: &crate::gui::SplatRoot, id: &str) -> crate::timeline::Event {
 
 /// The events of the selected session's plan, as the Timeline holds them.
 fn timeline_events(shell: &mut Shell) -> Vec<crate::timeline::Event> {
-    shell.read(|root| root.app.timeline.events.clone())
+    shell.read(|root| root.app.timeline.events().to_vec())
 }
 
 /// Gap 1 of the port: an open Travel row of the plan shows its encounter
@@ -5298,7 +5298,7 @@ fn the_note_editor_on_the_page() {
     shell.update(|root, _, cx| {
         let app = &mut root.app;
         let book = &mut app.timeline;
-        book.events
+        book.events_mut()
             .iter_mut()
             .find(|e| e.id == event)
             .unwrap()

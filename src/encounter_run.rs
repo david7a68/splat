@@ -1734,7 +1734,7 @@ impl Run {
         }
         let current = timeline.read_if_changed();
         self.continue_blocked = if current {
-            continue_blocked(&timeline.events, timeline.unreadable.is_none(), self.id)
+            continue_blocked(&timeline.events(), timeline.unreadable.is_none(), self.id)
         } else {
             Some(CONTINUE_DISK_CHANGED)
         };
@@ -4832,21 +4832,12 @@ impl PrepRefusal {
 /// The start of a paused run's last change in its list label.
 pub(crate) const LAST_CHANGE: &str = "Last: ";
 
-/// Recent saves use the same age words as sheets. Older saves use a short UTC date.
-pub(crate) fn saved_time(at: u64, now: u64) -> String {
-    if now / 86_400 <= at / 86_400 + 1 {
-        crate::party::fetch_age(now.saturating_sub(at))
-    } else {
-        calendar_date(at)
-    }
-}
-
-/// When the words `saved_time(at, now)` gives next change: until then a later clock gives the
-/// same words, so a page can keep them (issue #1048). `u64::MAX`: never (a date).
-pub(crate) fn saved_time_until(at: u64, now: u64) -> u64 {
+/// Recent saves use the same age words as sheets. Older saves use a short UTC date. With the
+/// words, the time they next change (issue #1048): `None` for a date, which never changes.
+pub(crate) fn saved_time(at: u64, now: u64) -> (String, Option<u64>) {
     let date = (at / 86_400 + 2) * 86_400;
     if now >= date {
-        return u64::MAX;
+        return (calendar_date(at), None);
     }
     let age = now.saturating_sub(at);
     let next_age = match age {
@@ -4856,7 +4847,39 @@ pub(crate) fn saved_time_until(at: u64, now: u64) -> u64 {
         86400..172800 => 172_800,
         _ => (age / 86_400 + 1) * 86_400,
     };
-    at.saturating_add(next_age).min(date)
+    (
+        crate::party::fetch_age(age),
+        Some(at.saturating_add(next_age).min(date)),
+    )
+}
+
+/// The clock that kept age words were made at, and the time the first of them changes (issue
+/// #1048). The words hold only while the clock is in `made..until`: a clock set back before
+/// `made` makes them again, as the next change of a word does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WordsClock {
+    made: u64,
+    until: u64,
+}
+
+impl WordsClock {
+    /// Words made at `made`, the first of which changes at `until` (`None`: none changes).
+    pub fn new(made: u64, until: Option<u64>) -> Self {
+        Self {
+            made,
+            until: until.unwrap_or(u64::MAX),
+        }
+    }
+
+    /// The clock to make the words at, seen at `now`: the one they were made at while they
+    /// still hold, else `now`.
+    pub fn at(&self, now: u64) -> u64 {
+        if (self.made..self.until).contains(&now) {
+            self.made
+        } else {
+            now
+        }
+    }
 }
 
 pub use splat_content_ui::roster::calendar_date;
@@ -6785,8 +6808,8 @@ mod tests {
             "iter-28-R-P2: Undo of a later step gives it back"
         );
         story.record_change(Some(&before), &run.timeline_fact(), None, None);
-        assert_eq!(story.events.len(), 1);
-        assert_eq!(story.events[0].run, Some(run.id));
+        assert_eq!(story.events().len(), 1);
+        assert_eq!(story.events()[0].run, Some(run.id));
         assert!(!run.has_disk_conflict());
         assert_eq!(fs::read(&path).unwrap(), external);
         let new_path = run.path().unwrap().to_path_buf();
@@ -9244,7 +9267,7 @@ mod tests {
         let mut book = Book::default();
         book.open(Some(temp.path()));
         let event = |book: &Book, run: Uuid| {
-            book.events
+            book.events()
                 .iter()
                 .find(|event| event.run == Some(run))
                 .cloned()
@@ -9253,7 +9276,7 @@ mod tests {
         // The fight the next one starts from, and the hero's HP there, read as the app reads it.
         let carried = |book: &Book| {
             let mut found = None;
-            for (id, _) in party_state(&book.events, session).fights {
+            for (id, _) in party_state(&book.events(), session).fights {
                 let path = find_run(&dir, campaign, id).unwrap();
                 if let Some(&(hp, _)) = party_at_end(&path, campaign).unwrap().get(&HERO) {
                     found = Some((id, hp));
@@ -9293,21 +9316,21 @@ mod tests {
                 (b.id, b.state.participants[0].hp.unwrap()),
                 "after {result}"
             );
-            assert_eq!(continue_blocked(&book.events, true, b.id), None);
+            assert_eq!(continue_blocked(&book.events(), true, b.id), None);
         };
         b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", false);
 
         // Continue fight is for the fight that was played last. A was not, so A says why.
         assert_eq!(
-            continue_blocked(&book.events, true, a.id),
+            continue_blocked(&book.events(), true, a.id),
             Some(CONTINUE_LATER)
         );
         assert_eq!(
-            continue_blocked(&book.events, false, b.id),
+            continue_blocked(&book.events(), false, b.id),
             Some(CONTINUE_NEEDS_TIMELINE)
         );
         assert_eq!(
-            continue_blocked(&book.events, true, Uuid::new_v4()),
+            continue_blocked(&book.events(), true, Uuid::new_v4()),
             Some(CONTINUE_NO_EVENT)
         );
         // FI1: a deleted encounter cannot start a new run, so its reason keeps only the cause.
@@ -9396,12 +9419,12 @@ mod tests {
         // A long rest is later than B, whatever it restored: the DM can change that ruling.
         let rest = book.add_long_rest(session);
         assert_eq!(
-            continue_blocked(&book.events, true, b.id),
+            continue_blocked(&book.events(), true, b.id),
             Some(CONTINUE_LATER)
         );
         book.set_restores(&rest, false);
         assert_eq!(
-            continue_blocked(&book.events, true, b.id),
+            continue_blocked(&book.events(), true, b.id),
             Some(CONTINUE_LATER)
         );
         // B's ending from its file is not taken back either, while the rest is later.
@@ -9411,10 +9434,10 @@ mod tests {
         assert!(refused.ended());
         assert_eq!(answer(&refused), later("The ending of B was not undone."));
         book.reload();
-        assert_eq!(continue_blocked(&book.events, true, b.id), None);
+        assert_eq!(continue_blocked(&book.events(), true, b.id), None);
         // The answer belongs to its attempt: once the rule gives another reason (none here),
         // the app's next working-out ends it.
-        refused.continue_blocked = continue_blocked(&book.events, true, b.id);
+        refused.continue_blocked = continue_blocked(&book.events(), true, b.id);
         refused.answer_still_stands();
         assert_eq!(answer(&refused), None, "the reason it answered is gone");
 
@@ -9490,7 +9513,7 @@ mod tests {
         };
         b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", false);
         assert_eq!(
-            continue_blocked(&book.events, true, a.id),
+            continue_blocked(&book.events(), true, a.id),
             Some(CONTINUE_LATER)
         );
         // Another copy of Splat rules a long rest after B, and this one has not looked at the
@@ -9500,7 +9523,7 @@ mod tests {
         // A third copy has a note that waits for its save, so it does not read the file over it.
         let mut noted = Book::default();
         noted.open(Some(temp.path()));
-        noted.events[0].notes = "A note waiting to save".into();
+        noted.events_mut()[0].notes = "A note waiting to save".into();
         noted.touch();
         other.add_long_rest(session);
         other.save();
@@ -9526,7 +9549,7 @@ mod tests {
                 crate::design::Tone::Warning,
             ))
         );
-        assert_eq!(noted.events[0].notes, "A note waiting to save");
+        assert_eq!(noted.events()[0].notes, "A note waiting to save");
         noted.save();
         again.unend(Unend::Continue, &mut noted);
         assert!(again.ended());
@@ -11275,27 +11298,36 @@ mod tests {
     #[test]
     fn iter_1_b_saved_times_use_age_for_recent_calendar_days() {
         let now = 10 * 86_400 + 3_600;
-        assert_eq!(saved_time(now, now), "just now");
-        assert_eq!(saved_time(now - 120, now), "2 min ago");
-        assert_eq!(saved_time(now - 7_200, now), "2 h ago");
-        assert_eq!(saved_time(now - 86_400, now), "1 day ago");
-        assert_eq!(saved_time(now - 90_001, now), calendar_date(now - 90_001));
-        assert_eq!(
-            saved_time(now - 3 * 86_400, now),
-            calendar_date(now - 3 * 86_400)
-        );
-        // Issue #1048: the ledger keeps the age words until `saved_time_until`, so they are the
-        // same until then and change there.
+        let words = |at| saved_time(at, now).0;
+        assert_eq!(words(now), "just now");
+        assert_eq!(words(now - 120), "2 min ago");
+        assert_eq!(words(now - 7_200), "2 h ago");
+        assert_eq!(words(now - 86_400), "1 day ago");
+        assert_eq!(words(now - 90_001), calendar_date(now - 90_001));
+        assert_eq!(words(now - 3 * 86_400), calendar_date(now - 3 * 86_400));
+        // Issue #1048: the ledger keeps the words until the time `saved_time` gives with them,
+        // so they are the same until then and change there; a date gives none. The kept words
+        // hold only from the clock they were made at: a clock set back makes them again.
         for at in [now, now - 86_400 + 17] {
             for now in (at.saturating_sub(30)..at + 4 * 86_400).step_by(13) {
-                let words = saved_time(at, now);
-                let until = saved_time_until(at, now);
-                assert!(until > now, "{at} {now}");
-                if until == u64::MAX {
-                    assert_eq!(saved_time(at, now + 30 * 86_400), words, "{at} {now}");
-                } else {
-                    assert_eq!(saved_time(at, until - 1), words, "{at} {now}");
-                    assert_ne!(saved_time(at, until), words, "{at} {now}");
+                let (words, until) = saved_time(at, now);
+                let clock = WordsClock::new(now, until);
+                assert_eq!(clock.at(now), now);
+                assert_eq!(clock.at(now - 1), now - 1, "a clock set back: {at} {now}");
+                match until {
+                    None => {
+                        assert_eq!(words, calendar_date(at), "only a date never changes");
+                        assert_eq!(saved_time(at, now + 30 * 86_400).0, words, "{at} {now}");
+                        assert_eq!(clock.at(now + 30 * 86_400), now);
+                    }
+                    Some(until) => {
+                        assert_ne!(words, calendar_date(at), "a date gives no time: {at} {now}");
+                        assert!(until > now, "{at} {now}");
+                        assert_eq!(saved_time(at, until - 1).0, words, "{at} {now}");
+                        assert_eq!(clock.at(until - 1), now);
+                        assert_ne!(saved_time(at, until).0, words, "{at} {now}");
+                        assert_eq!(clock.at(until), until);
+                    }
                 }
             }
         }

@@ -172,7 +172,7 @@ impl Source {
         let mut played: BTreeMap<String, usize> = BTreeMap::new();
         // A fight whose run is still unfinished (paused) is still to come; it keeps `Resume`.
         let paused = |run: Uuid| plan.saved_runs.unfinished_with_id(run).is_some();
-        for event in &book.events {
+        for event in book.events() {
             if event.is_in(Some(note.id)) && event.run.is_some_and(|run| !paused(run)) {
                 *played.entry(event.title.to_lowercase()).or_default() += 1;
             }
@@ -837,7 +837,7 @@ impl Sessions {
             self.current(),
             self.open_run.as_ref().map(|(_, run)| *run),
             self.live.as_ref().map(|live| live.session),
-            book.events.len(),
+            book.events().len(),
         );
         if let Some((seen, answer)) = self.carries.preparing
             && seen == key
@@ -847,7 +847,7 @@ impl Sessions {
         let answer = key.1 == Some(session)
             && key.2 != Some(session)
             && key.3 != Some(session)
-            && !book.events.iter().any(|event| event.is_in(Some(session)));
+            && !book.events().iter().any(|event| event.is_in(Some(session)));
         self.carries.preparing = Some((key, answer));
         answer
     }
@@ -1581,7 +1581,7 @@ mod tests {
         let mut book = Book::default();
         for (title, run) in [("Bridge Ambush", Uuid::nil()), ("Ford Ambush", FORD_RUN)] {
             book.add(Kind::Encounter, Some(session));
-            let event = book.events.last_mut().unwrap();
+            let event = book.events_mut().last_mut().unwrap();
             event.title = title.into();
             event.run = Some(run);
         }

@@ -33,6 +33,9 @@ struct Index {
     /// The unfinished rows whose save names no encounter, by their saved name: the name
     /// fallback for saves made before a save named its encounter.
     unsourced_by_name: HashMap<String, Vec<usize>>,
+    /// The same rows by their encounter's words exactly (issue #1048): an encounter's look-up of
+    /// its run by name visits only runs of that exact name.
+    unsourced_by_encounter: HashMap<String, Vec<usize>>,
     /// Every row by the encounter its save names, of any standing.
     by_source: HashMap<Uuid, Vec<usize>>,
     /// Every row whose save names no encounter, by its encounter's words in ASCII lower case.
@@ -119,11 +122,18 @@ impl SavedRuns {
                     .entry(source)
                     .or_default()
                     .push(at),
-                None => index
-                    .unsourced_by_name
-                    .entry(name.to_owned())
-                    .or_default()
-                    .push(at),
+                None => {
+                    index
+                        .unsourced_by_name
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(at);
+                    index
+                        .unsourced_by_encounter
+                        .entry(row.encounter.clone())
+                        .or_default()
+                        .push(at);
+                }
             }
         }
         Self { rows, index }
@@ -299,7 +309,7 @@ impl<'a> RunsNow<'a> {
 
     /// The first unfinished run as they stand of the encounter `id` named `name`: one whose save
     /// names it, or, for a save that names none, one saved under its name exactly. The second
-    /// look-up visits only saves that name no encounter.
+    /// look-up visits only saves that name no encounter, under that exact name.
     pub fn unfinished_for(&self, id: Uuid, name: &str) -> Option<&SavedRunInfo> {
         let named = |run: &SavedRunInfo| run.source.is_none() && run.encounter == name;
         if let Some(open) = self.open.as_ref().filter(|open| {
@@ -309,7 +319,7 @@ impl<'a> RunsNow<'a> {
         }
         let index = &self.rows.index;
         let by_source = self.first_beside(index.unfinished_by_source.get(&id), |_| true);
-        let by_name = self.first_beside(index.unsourced_by_name.get(saved_name(name)), named);
+        let by_name = self.first_beside(index.unsourced_by_encounter.get(name), |_| true);
         let at = |run: &SavedRunInfo| self.rows.index.by_path.get(&run.path).copied();
         match (by_source, by_name) {
             (Some(one), Some(other)) => Some(if at(other) < at(one) { other } else { one }),

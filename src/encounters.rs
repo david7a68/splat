@@ -3207,9 +3207,9 @@ pub struct Encounters {
     /// The ledger's data (`ledger_data`), made once for each change of its inputs. This page
     /// owns it; a new revision of `ledger_inputs` ends it.
     ledger: crate::design::memo::Memo<crate::design::memo::Revision, Arc<model::Body>>,
-    /// The clock the kept ledger was made at, and the time its first age words (`Saved 5 min
-    /// ago`) change: until then the clock stays an unchanged input.
-    ledger_clock: (u64, u64),
+    /// The clock the kept ledger's age words (`Saved 5 min ago`) were made at, and the time the
+    /// first of them changes: while the clock is between the two, it stays an unchanged input.
+    ledger_clock: crate::encounter_run::WordsClock,
     /// G118: the Ready rows' difficulty lines, by template id, each under its `Roster::key`,
     /// room, font and scale. The page owns them; a new key replaces an entry, and a template
     /// that leaves the snapshot loses its entry at the next snapshot revision.
@@ -4032,7 +4032,7 @@ impl Encounters {
                 return Some(crate::encounter_run::Run::UNSETTLED);
             }
             crate::encounter_run::continue_blocked(
-                &timeline.events,
+                &timeline.events(),
                 timeline.unreadable.is_none(),
                 id,
             )
