@@ -1,5 +1,9 @@
 //! Screenshots and interaction tests of the Session page. Captures pair with the references
 //! by name (`<scenario>__<step>__<w>x<h>`).
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::recording::Health;
@@ -1967,6 +1971,40 @@ fn template_delete_and_undo() {
         "Ctrl+S right after the last letters saved them: {:?}",
         file()
     );
+
+    // The delete is bound to the template's last read bytes. A sync lands just before the DM's
+    // Delete, with no check of the files between (one update, no frame): Delete keeps the
+    // synced words and says so.
+    let synced = "# Downtime\r\n\nSynced words.\n";
+    let target = path.clone();
+    shell.update(move |root, _, _| {
+        std::fs::write(&target, synced).expect("the synced template");
+        root.app.sessions.gv_delete_template();
+    });
+    shell.settle();
+    assert_eq!(file(), synced, "the synced words stay");
+    assert!(names(&mut shell).contains(&"Downtime".to_owned()));
+    let refused = "Not deleted. “Downtime” changed on disk. Look at it again, then delete it.";
+    assert!(
+        shell.texts().iter().any(|(text, _)| text == refused),
+        "the refusal names the template: {:?}",
+        shell.texts()
+    );
+    // Once the page has read the file again, Delete removes it, and Undo puts back exactly the
+    // bytes it removed.
+    shell.update(|root, _, _| root.app.check_files());
+    shell.settle();
+    shell.click("id:template-more-button");
+    shell.click("Delete");
+    assert!(!path.exists());
+    shell.click("Undo delete Downtime");
+    assert_eq!(file(), synced, "Undo puts back the exact bytes");
+    // Undo refuses when a file is at the template's path, and that file keeps its words.
+    shell.click("id:template-more-button");
+    shell.click("Delete");
+    std::fs::write(&path, "Another computer’s template.").expect("a new file");
+    shell.click("Undo delete Downtime");
+    assert_eq!(file(), "Another computer’s template.");
 }
 
 fn review_saved_body(shell: &mut Shell) -> String {

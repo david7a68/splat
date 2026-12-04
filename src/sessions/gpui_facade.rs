@@ -3305,7 +3305,10 @@ impl Sessions {
         let session = self.selected;
         match act {
             RecordingAct::ProcessAgain => self.confirm_again = Some(recording.path.clone()),
-            RecordingAct::Delete => self.confirm_delete = Some(recording.path.clone()),
+            // The files as they are at the ask are what the DM confirms deleting.
+            RecordingAct::Delete => {
+                self.confirm_delete = Some(crate::sessions::RecordingShown::of(&recording.path));
+            }
             RecordingAct::Stop => self.finish_recording(ctx),
             RecordingAct::RecordAgain => {
                 if let Some(session) = session {
@@ -3487,8 +3490,8 @@ impl Sessions {
     /// The delete dialog's recording, while it is open.
     pub fn gv_confirm_delete(&self) -> Option<String> {
         self.confirm_delete
-            .as_deref()
-            .map(crate::sessions::recording_title)
+            .as_ref()
+            .map(|shown| crate::sessions::recording_title(&shown.path))
     }
 
     /// `Keep the recording`.
@@ -3498,9 +3501,10 @@ impl Sessions {
 
     /// `Delete recording` (`delete_dialog`).
     pub fn gv_delete_recording(&mut self) {
-        let Some(path) = self.confirm_delete.take() else {
+        let Some(shown) = self.confirm_delete.take() else {
             return;
         };
+        let path = shown.path.clone();
         self.reading = None;
         if self.processed_recording.as_deref() == Some(path.as_path()) {
             self.processed_session = None;
@@ -3508,10 +3512,19 @@ impl Sessions {
             self.job_done = false;
             self.job_warned = false;
         }
-        let (tone, words) = match crate::sessions::delete_recording(&path) {
-            Ok(()) => (
+        let (tone, words) = match crate::sessions::delete_recording(&shown) {
+            Ok(kept) if kept.is_empty() => (
                 crate::design::Tone::Success,
                 "Recording deleted.".to_owned(),
+            ),
+            // A file that changed since the ask keeps its words, and the DM reads its name.
+            Ok(kept) => (
+                crate::design::Tone::Warning,
+                format!(
+                    "Recording deleted. {} changed on disk after you chose Delete, so Splat kept {}.",
+                    kept.join(", "),
+                    if kept.len() == 1 { "it" } else { "them" }
+                ),
             ),
             Err(error) => (crate::design::Tone::Error, error),
         };
@@ -3707,6 +3720,10 @@ pub use crate::sessions::slash_plain as slash;
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     /// Round 30 review F4 of PR 400: every warning of the session note that the banner shows on

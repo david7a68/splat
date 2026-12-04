@@ -243,8 +243,11 @@ impl Recorder {
         }
         #[cfg(any(test, feature = "test-support"))]
         if tool == Tool::Simulated {
-            fs::write(&path, wav_bytes(&vec![1000_i16; SAMPLE_RATE as usize]))
-                .map_err(|e| e.to_string())?;
+            splat_campaign::file_batch::outside::write(
+                &path,
+                wav_bytes(&vec![1000_i16; SAMPLE_RATE as usize]),
+            )
+            .map_err(|e| e.to_string())?;
             return Ok(Self::with(Capture::Simulated, path));
         }
         let command = tool.command(input, &path);
@@ -489,8 +492,13 @@ pub struct Layout {
 
 impl Layout {
     pub fn read(path: &Path) -> Result<Self, String> {
-        let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
-        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        Self::of(&mut fs::File::open(path).map_err(|e| e.to_string())?)
+    }
+
+    /// The layout of the WAV bytes `file` reads, from its start to its end.
+    fn of(file: &mut (impl Read + Seek)) -> Result<Self, String> {
+        let size = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         let mut start = [0; 12];
         file.read_exact(&mut start)
             .map_err(|_| "The recording is too short to read.".to_owned())?;
@@ -638,30 +646,70 @@ pub struct Part {
     pub length: u64,
 }
 
-/// Write the true lengths into a header that a recorder left wrong.
+/// Write the true lengths into a header that a recorder left wrong. The lengths are measured
+/// and written through one handle (`file_batch::patch_measured`), so they reach only the file
+/// they were measured from: a recording that a sync puts at the path meanwhile keeps its bytes.
 fn repair_header(path: &Path) -> Result<(), String> {
-    use std::io::Write;
-    let layout = Layout::read(path)?;
-    if !layout.header_wrong {
-        return Ok(());
+    splat_campaign::file_batch::patch_measured(path, |file| {
+        let layout = Layout::of(file)?;
+        if !layout.header_wrong {
+            return Ok(((), Vec::new()));
+        }
+        let data = u32::try_from(layout.data_length).unwrap_or(u32::MAX);
+        let riff = u32::try_from(layout.data_start - 8 + layout.data_length).unwrap_or(u32::MAX);
+        Ok((
+            (),
+            vec![
+                (4, riff.to_le_bytes().to_vec()),
+                (layout.data_length_offset, data.to_le_bytes().to_vec()),
+            ],
+        ))
+    })
+}
+
+/// The most bytes a recording with no audio has: a header, with room for extra chunks. A larger
+/// file is not read as empty, and stays.
+const EMPTY_AT_MOST: u64 = 64 * 1024;
+
+/// A recording file with no audio in it, as one check read it: its exact bytes (a few dozen).
+/// Its removal goes only while the file still holds them (`file_batch::write`), so audio that a
+/// sync puts at the path after the check stays.
+pub struct Empty {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl Empty {
+    /// The file at `path`, when it is small and holds no audio. A missing file is not one.
+    pub fn check(path: &Path) -> Option<Self> {
+        if fs::metadata(path).ok()?.len() > EMPTY_AT_MOST {
+            return None;
+        }
+        let bytes = fs::read(path).ok()?;
+        let audio = bytes.len() as u64 > EMPTY_AT_MOST
+            || Layout::of(&mut io::Cursor::new(&bytes)).is_ok_and(|layout| layout.data_length > 0);
+        (!audio).then(|| Self {
+            path: path.to_owned(),
+            bytes,
+        })
     }
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    let data = u32::try_from(layout.data_length).unwrap_or(u32::MAX);
-    let riff = u32::try_from(layout.data_start - 8 + layout.data_length).unwrap_or(u32::MAX);
-    file.seek(SeekFrom::Start(4)).map_err(|e| e.to_string())?;
-    file.write_all(&riff.to_le_bytes())
-        .map_err(|e| e.to_string())?;
-    file.seek(SeekFrom::Start(layout.data_length_offset))
-        .map_err(|e| e.to_string())?;
-    file.write_all(&data.to_le_bytes())
-        .map_err(|e| e.to_string())
+
+    /// Removes the file while it holds the bytes the check read. Whether it went.
+    pub fn remove(self) -> bool {
+        use splat_campaign::file_batch::{Written, write};
+        matches!(
+            write(&self.path, Some(&self.bytes), None),
+            Written::Done(()) | Written::Unsynced((), _)
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
@@ -742,6 +790,28 @@ mod tests {
         let fixed = fs::read(&path).unwrap();
         assert_eq!(fixed, wav_bytes(&[5; 100]));
         assert!(!Layout::read(&path).unwrap().header_wrong);
+    }
+
+    /// A4: the clean-up of an empty recording reads the file once; audio that a sync puts at the
+    /// path after that check stays.
+    #[test]
+    fn an_empty_recording_goes_only_while_it_is_what_the_check_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "night.wav", &wav_bytes(&[]));
+        assert!(Empty::check(&write(dir.path(), "full.wav", &wav_bytes(&[5; 100]))).is_none());
+        let empty = Empty::check(&path).expect("a header with no audio");
+        let synced = dir.path().join("synced.wav");
+        fs::write(&synced, wav_bytes(&[7; 100])).unwrap();
+        fs::rename(&synced, &path).unwrap();
+        assert!(
+            !empty.remove(),
+            "the synced recording is not what the check read"
+        );
+        assert_eq!(fs::read(&path).unwrap(), wav_bytes(&[7; 100]));
+        // With no change since the check, the empty file goes.
+        let path = write(dir.path(), "again.wav", &wav_bytes(&[]));
+        assert!(Empty::check(&path).expect("empty").remove());
+        assert!(!path.exists());
     }
 
     #[test]

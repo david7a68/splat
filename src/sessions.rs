@@ -11,7 +11,7 @@ pub use splat_content_ui::note_draft::WriteUndo;
 /// A note's words and their three writes, shared with a world entry's text.
 pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
-    FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_file_io,
+    FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
 };
 #[path = "sessions/page.rs"]
 pub mod page;
@@ -46,7 +46,6 @@ pub use splat_content_ui::note_draft::headings::{
 };
 use std::{
     fs,
-    io::Write,
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -95,6 +94,7 @@ fn write_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+use splat_campaign::file_batch;
 use splat_campaign::note::first_number;
 pub use splat_content_ui::session_notes::*;
 
@@ -146,7 +146,8 @@ impl IdentityUndo {
 }
 
 pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String> {
-    let path = folder.join(NOTE_PATHS);
+    let index = file_batch::owned::Owned::NotePaths { sessions: folder };
+    let path = index.path();
     let mut known = known_notes(folder);
     for note in notes {
         known.insert(
@@ -162,7 +163,7 @@ pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String
     if fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes()) {
         return Ok(());
     }
-    replace_file_io(&path, &text).map_err(|error| not_saved(&error))
+    replace_owned_io(index, &text).map_err(|error| not_saved(&error))
 }
 
 /// Notes that claim a session but cannot be read, by file name. Their files are safe.
@@ -637,7 +638,7 @@ fn transfer_file(
     #[cfg(target_os = "linux")]
     if !force_copy {
         // RENAME_NOREPLACE protects an arriving sync file.
-        match rename_no_replace(source, target) {
+        match file_batch::move_new(source, target) {
             Ok(()) => {
                 sync(source_folder).map_err(moved())?;
                 sync(target_folder).map_err(moved())?;
@@ -650,14 +651,8 @@ fn transfer_file(
         }
     }
     let bytes = fs::read(source).map_err(refused_source(true))?;
-    let mut output = tempfile::NamedTempFile::new_in(target_folder).map_err(refused(false))?;
-    output
-        .write_all(&bytes)
-        .and_then(|()| output.as_file().sync_all())
-        .map_err(refused(false))?;
-    output
-        .persist_noclobber(target)
-        .map_err(|error| refused(false)(error.error))?;
+    // A new file: it never replaces one at `target`.
+    file_batch::create(target, &bytes).map_err(refused(false))?;
     let both = |error| TransferFault::BothKept {
         source: source.to_owned(),
         target: target.to_owned(),
@@ -747,10 +742,7 @@ fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| std::io::Error::other("Invalid location."))?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(text.as_bytes())?;
-    temp.as_file().sync_all()?;
-    temp.persist_noclobber(path).map_err(|e| e.error)?;
+    file_batch::create(path, text.as_bytes())?;
     sync_folder_io(parent)
 }
 
@@ -828,10 +820,6 @@ fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option
 
 /// What a write says when the note changed on disk since Splat read it.
 const NOTE_CHANGED: &str = "The note changed on disk. Nothing was written.";
-
-pub(crate) fn replace_file(path: &Path, text: &str) -> Result<(), String> {
-    replace_file_io(path, text).map_err(|e| e.to_string())
-}
 
 use splat_campaign::file_batch::sync_folder as sync_folder_io;
 
@@ -1062,35 +1050,118 @@ thread_local! {
     pub(crate) static FAILING_REMOVES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
 
-/// Remove a file, with the system's error kept for `not_deleted`.
-pub fn remove_file(path: &Path) -> std::io::Result<()> {
+/// A test's refused removal of the file at `path`, when one is set and the file is there.
+fn failing_remove(path: &Path) -> Option<std::io::Error> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_REMOVES.with(std::cell::Cell::get)
         && path.exists()
     {
-        return Err(std::io::Error::from_raw_os_error(code));
+        return Some(std::io::Error::from_raw_os_error(code));
     }
-    fs::remove_file(path)
+    let _ = path;
+    None
 }
 
-pub fn delete_recording(path: &Path) -> Result<(), String> {
-    for made in [
-        crate::processing::transcript_path(path),
-        crate::processing::summary_path(path),
-        crate::processing::marked_path(path),
-        crate::processing::cleaned_path(path),
-        crate::processing::review_path(path),
-        crate::processing::warning_path(path),
-        path.with_extension("state.txt"),
-        path.to_path_buf(),
-    ] {
-        match remove_file(&made) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(not_deleted(&made, &e)),
+/// The files that processing makes from a recording, beside it.
+fn made_from(recording: &Path) -> [PathBuf; 6] {
+    [
+        crate::processing::transcript_path(recording),
+        crate::processing::summary_path(recording),
+        crate::processing::marked_path(recording),
+        crate::processing::cleaned_path(recording),
+        crate::processing::review_path(recording),
+        crate::processing::warning_path(recording),
+    ]
+}
+
+/// A recording and the files made from it, as they were when the DM was asked to delete them.
+/// The delete removes only these: the audio by its identity (one `stat`, as a recording can be
+/// gigabytes), each made file by the print of its words (small text files, read once at the
+/// ask). The dialog holds it until the DM's choice.
+#[derive(Clone, Debug)]
+pub struct RecordingShown {
+    pub path: PathBuf,
+    audio: Option<file_batch::Identity>,
+    made: Vec<(PathBuf, Option<file_batch::Print>)>,
+}
+
+impl RecordingShown {
+    /// The recording at `path` and its made files, now.
+    pub fn of(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            audio: file_batch::Identity::of(path).ok(),
+            made: made_from(path)
+                .into_iter()
+                .map(|made| {
+                    let print = fs::read(&made)
+                        .ok()
+                        .map(|bytes| file_batch::Print::of(&bytes));
+                    (made, print)
+                })
+                .collect(),
         }
     }
-    Ok(())
+}
+
+/// Removes what the DM confirmed deleting (`RecordingShown`), and the recording's state file.
+/// A file that changed on disk since the ask, or that came since, stays: `Ok` names each such
+/// file. `Err`: the system refused a removal, in plain words; the rest stays.
+pub fn delete_recording(shown: &RecordingShown) -> Result<Vec<String>, String> {
+    use file_batch::{Refusal, Written};
+    let mut kept = Vec::new();
+    let mut keep = |path: &Path| {
+        if path.exists() {
+            kept.push(
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    };
+    let recording = (shown.path.clone(), None);
+    for (path, print) in shown.made.iter().chain(std::iter::once(&recording)) {
+        if let Some(error) = failing_remove(path) {
+            return Err(not_deleted(path, &error));
+        }
+        let removed = match (print, &shown.audio) {
+            (Some(print), _) => match file_batch::remove_seen(path, print) {
+                Written::Done(_) => Written::Done(()),
+                Written::Unsynced(_, error) => Written::Unsynced((), error),
+                Written::Refused(refusal) => Written::Refused(refusal),
+                Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
+            },
+            (None, Some(audio)) if path == &shown.path => {
+                file_batch::remove_identified(path, audio)
+            }
+            // Nothing was there at the ask: a file there now is not what the DM chose.
+            (None, _) => {
+                keep(path);
+                continue;
+            }
+        };
+        match removed {
+            Written::Done(()) | Written::Unsynced((), _) => {}
+            // Changed since the ask, or gone: a file still there keeps its words.
+            Written::Refused(Refusal::Changed | Refusal::Exists) => keep(path),
+            Written::Refused(Refusal::Io(error) | Refusal::Unreadable(error)) => {
+                return Err(not_deleted(path, &error));
+            }
+            Written::NotRestored { kept, error } => {
+                return Err(file_batch::not_restored_words(path, &kept, &error));
+            }
+        }
+    }
+    // Splat's own words of why a run stopped (`Owned::RecordingState`).
+    let state = file_batch::owned::Owned::RecordingState {
+        recording: &shown.path,
+    };
+    if let Some(error) = failing_remove(&state.path()) {
+        return Err(not_deleted(&state.path(), &error));
+    }
+    file_batch::owned::remove(state).map_err(|error| not_deleted(&state.path(), &error))?;
+    Ok(kept)
 }
 
 /// The heading a note's events and summaries belong under, if the note has it.
@@ -2688,6 +2759,10 @@ pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
 
     /// Round 30 B7d: a note's failed save says plain words from the error's kind, one sentence
     /// each, ending with a full stop, never the system's words; the draft's own write uses it.
@@ -3402,7 +3477,7 @@ mod tests {
         // Round 30 B7e (review F3 of PR 431): a removal the system refuses says plain words,
         // never the system's, and the file it could not remove stays.
         FAILING_REMOVES.with(|code| code.set(Some(13)));
-        let refused = delete_recording(&rows[0].path).unwrap_err();
+        let refused = delete_recording(&RecordingShown::of(&rows[0].path)).unwrap_err();
         FAILING_REMOVES.with(|code| code.set(None));
         assert_eq!(
             refused,
@@ -3413,7 +3488,22 @@ mod tests {
             fs::read_to_string(folder.join("evening.transcript.md")).unwrap(),
             "Words"
         );
-        delete_recording(&rows[0].path).unwrap();
+        // The delete removes what the DM was asked about. A summary that a sync changed after
+        // the ask keeps its words and is named; a review that came after the ask stays too.
+        let shown = RecordingShown::of(&rows[0].path);
+        fs::write(folder.join("evening.summary.md"), "Synced summary").unwrap();
+        fs::write(folder.join("evening.review.md"), "A review").unwrap();
+        assert_eq!(
+            delete_recording(&shown).unwrap(),
+            ["evening.summary.md", "evening.review.md"]
+        );
+        assert!(!folder.join("evening.transcript.md").exists());
+        assert_eq!(
+            fs::read_to_string(folder.join("evening.summary.md")).unwrap(),
+            "Synced summary"
+        );
+        fs::remove_file(folder.join("evening.summary.md")).unwrap();
+        fs::remove_file(folder.join("evening.review.md")).unwrap();
         assert!(list_recordings(dir.path(), id).is_empty());
     }
 
@@ -4998,8 +5088,19 @@ mod tests {
         );
         assert!(!list[1].transcript);
 
-        delete_recording(&list[0].path).unwrap();
+        // A recording that a sync replaced after the ask stays, and is named.
+        let shown = RecordingShown::of(&list[0].path);
+        let other = folder.join("from another computer.wav");
+        fs::write(&other, &wav).unwrap();
+        fs::rename(&other, &list[0].path).unwrap();
+        assert_eq!(delete_recording(&shown).unwrap(), ["2026-11-01 21-00.wav"]);
+        assert!(list[0].path.exists());
         assert!(!folder.join("2026-11-01 21-00.transcript.md").exists());
+        assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
+        assert_eq!(
+            delete_recording(&RecordingShown::of(&list[0].path)).unwrap(),
+            Vec::<String>::new()
+        );
         assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
         assert_eq!(list_recordings(dir.path(), session).len(), 1);
         assert!(list_recordings(dir.path(), Uuid::from_u128(4)).is_empty());
