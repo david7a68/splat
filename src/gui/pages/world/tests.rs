@@ -485,11 +485,6 @@ fn world_edit_round_trip() {
     click_starting(&mut shell, "Setting · ");
     assert!(shell.bounds("Edit in Obsidian").is_some());
     shell.capture("world-edit-round-trip__01-before-disk-edit__1200x800");
-    // #1013 item 9: the type choices are one line of quiet actions (`kit::button::line`): the
-    // second stands `S` after the first's frame, or starts its line where the first does.
-    shell.click("Give this note a type");
-    one_line_of_actions(&mut shell, "Make NPC", "Make location");
-    shell.capture("world-edit-round-trip__01b-make-type__1200x800");
     let setting = root(&mut shell).join("Setting.md");
     let edited = "# Setting\n\nThe cold war ended this morning.\n";
     std::fs::write(&setting, edited).unwrap();

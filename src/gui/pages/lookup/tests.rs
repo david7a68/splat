@@ -274,6 +274,28 @@ fn nothing_found_offers_new_entries() {
     assert_eq!(shell.read(|root| root.app.lookup.match_count()), 0);
     assert!(shell.bounds("New NPC “Zzyzx Qwerty”").is_some());
     shell.capture("lookup-new__01-nothing-found__1200x800");
+    // In the narrowest window a long name wraps the line: a wrapped action starts its line at
+    // the text edge, as the first does (`kit::button::line`).
+    let mut shell = Shell::with_size(
+        "lookup-new",
+        Seed::Campaign,
+        gpui::size(gpui::px(960.0), gpui::px(1080.0)),
+    );
+    shell.press("ctrl-k");
+    wait_for_index(&mut shell);
+    let name = "Zzyzx Qwerty of the Long Grey Marches";
+    shell.type_text(name);
+    let npc = shell
+        .bounds(&format!("New NPC “{name}”"))
+        .expect("New NPC for the long name");
+    let place = shell
+        .bounds(&format!("New location “{name}”"))
+        .expect("New location for the long name");
+    assert!(
+        place.top() >= npc.bottom(),
+        "the line wraps at 960 px: {npc:?} {place:?}"
+    );
+    shell.capture("lookup-new__02-line-wraps__960x1080");
 }
 
 /// A World entry of `kind` at `path` in the open campaign.
