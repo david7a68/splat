@@ -69,12 +69,39 @@ pub(crate) fn capture_dir() -> PathBuf {
 pub(crate) fn character_cache() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let root = std::env::temp_dir().join(format!("splat-gpui-cache-{}", std::process::id()));
+        let temp = std::env::temp_dir();
+        remove_ended_caches(&temp);
+        let root = temp.join(format!("{CACHE_PREFIX}{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("the character cache");
         crate::hermetic::closed::use_cache_root(root.clone());
         root
     })
     .clone()
+}
+
+/// The start of a test process's cache folder name; its process id follows.
+const CACHE_PREFIX: &str = "splat-gpui-cache-";
+
+/// Removes the cache folders in `temp` of test processes that have ended. A process cannot remove
+/// its own folder (a static is never dropped), so the first shell of the next process does, also
+/// after a kill (issue 1043). Only where `/proc` tells which processes run.
+fn remove_ended_caches(temp: &std::path::Path) {
+    let proc = std::path::Path::new("/proc");
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return;
+    };
+    if !proc.join("self").exists() {
+        return;
+    }
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(CACHE_PREFIX));
+        if pid.is_some_and(|pid| pid.parse::<u32>().is_ok() && !proc.join(pid).exists()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// A scenario's first id, from its name, so ids and dice repeat from run to run.
@@ -1128,4 +1155,26 @@ impl Shell {
             })
             .expect("window");
     }
+}
+
+/// Issue 1043: the cache folder of a test process that ended goes, and the running process's
+/// folder and other folders stay.
+#[test]
+fn an_ended_test_process_leaves_no_cache() {
+    let temp = tempfile::tempdir().expect("a test folder");
+    // No process has this id: Linux gives ids up to 2^22.
+    let ended = temp.path().join(format!("{CACHE_PREFIX}{}", u32::MAX));
+    let running = temp
+        .path()
+        .join(format!("{CACHE_PREFIX}{}", std::process::id()));
+    let other = temp.path().join(format!("{CACHE_PREFIX}notes"));
+    for folder in [&ended, &running, &other] {
+        std::fs::create_dir(folder).expect("a folder");
+    }
+    remove_ended_caches(temp.path());
+    assert_eq!(
+        [ended.exists(), running.exists(), other.exists()],
+        [false, true, true],
+        "an ended process's cache goes; the running one's and other folders stay"
+    );
 }
