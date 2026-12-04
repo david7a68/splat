@@ -99,6 +99,7 @@ fn without_campaign(
     };
     let item = &index.items[position];
     let id = item.entry.id;
+    crate::gui::pages::world::reader::ask_link_heading(root, Host::Lookup, id);
     // The entry by its id, in the index at the press.
     let open = cx.listener(
         |root: &mut SplatRoot, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {

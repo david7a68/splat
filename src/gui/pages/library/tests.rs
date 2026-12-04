@@ -3815,6 +3815,35 @@ fn builtin_reader_text() {
     loud.extend(
         crate::gui::pages::reader::entry::quiet_frame(&mut shell, "Lookup, no campaign").err(),
     );
+    // A link with a heading, followed in Lookup with no campaign open: the entry it opens
+    // scrolls to the heading.
+    {
+        let mut shell = Shell::new("library-reader-text", Seed::Empty);
+        library(&mut shell);
+        shell.press("ctrl-k");
+        shell.wait_for_index();
+        let wizard = shell.update(|root, _, cx| {
+            let index = root.app.lookup.index().unwrap();
+            let wizard = index
+                .items
+                .iter()
+                .find(|item| item.entry.name == "Wizard")
+                .unwrap()
+                .entry
+                .id;
+            let crate::gui::SplatRoot { app, ctx, .. } = root;
+            app.lookup
+                .open_note_link(&format!("{wizard}#Class features"), None, ctx);
+            cx.notify();
+            wizard
+        });
+        shell.settle();
+        let at = shell.update(|root, _, _| root.pages.lookup.jump.scroll(wizard).offset().y);
+        assert!(
+            shell.read(|root| root.app.campaigns.active_campaign().is_none()) && at < px(-200.),
+            "Lookup with no campaign scrolls to a followed link's heading: {at:?}"
+        );
+    }
     assert!(!text.contains("Class table"), "{text}");
     // The creature at two reader widths.
     for width in [1200.0, 960.0] {

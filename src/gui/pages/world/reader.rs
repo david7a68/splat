@@ -304,6 +304,18 @@ pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::Ap
     false
 }
 
+/// A followed link's heading in the note `id`, as `host`'s reader keeps it: its jump asks for
+/// it once, and the text scrolls to it once its place is known. Every reader of a host's note
+/// calls this, with a campaign open or not.
+pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
+    let heading = host.reader(root).take_heading_for(id);
+    if heading.is_some() {
+        let jump = host.jump(root);
+        let scroll = jump.scroll(id);
+        jump.asked.ask(id, id, heading, &scroll);
+    }
+}
+
 /// The reader's body for the note `item`, in `host`'s reader.
 pub(crate) fn render_reader(
     root: &mut SplatRoot,
@@ -317,13 +329,9 @@ pub(crate) fn render_reader(
     let c = theme::colors();
     let id = item.entry.id;
     super::super::trackers::history::reader_shows(root, host, id);
-    // A followed link's heading: the text scrolls to it once its place is known.
-    let heading = host.reader(root).take_heading_for(id);
+    ask_link_heading(root, host, id);
     let jump = host.jump(root);
     let scroll = jump.scroll(id);
-    if heading.is_some() {
-        jump.asked.ask(id, id, heading, &scroll);
-    }
     let landing = jump.asked.landing().clone();
     let log_focused = jump.focused(&[Field::Log], window, cx);
     let form_focused = jump.focused(&[Field::Status], window, cx);
