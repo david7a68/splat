@@ -2524,7 +2524,7 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
         );
         assert!(
             matches!(pane_state(), Some(kit::markdown::JumpState::Waiting { .. })),
-            "the jump waits for the image above its heading: {:?}",
+            "the jump waits for the image above its heading (near the end: {near_end}): {:?}",
             pane_state()
         );
         if dm_scrolls {
