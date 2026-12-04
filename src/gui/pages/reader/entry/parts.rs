@@ -48,17 +48,9 @@ pub fn identity(text: impl Into<SharedString>) -> Div {
     item(kit::text(Type::ProseItalic, colors().muted, text)).pb(LINE_GAP + S)
 }
 
-/// A reader's section heading: `XL` above it unless it is `first`, its
-/// words, a hairline 2 px under them, then `XS`.
+/// A reader's section heading (`kit::ruled_heading`).
 pub fn section_heading(title: impl Into<SharedString>, first: bool) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .when_not_first(first, XL)
-        .child(kit::text(Type::Section, colors().text, title))
-        .child(kit::gap(px(2.0)))
-        .child(kit::rule())
-        .child(kit::gap(XS))
+    kit::ruled_heading(title, first)
 }
 
 trait Above: Styled + Sized {

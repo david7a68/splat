@@ -231,12 +231,10 @@ impl Reader {
         campaign: Option<&Campaign>,
     ) -> TitleFacts {
         let id = item.entry.id;
-        let title = item
-            .entry
-            .reading()
-            .ok()
-            .flatten()
-            .map_or_else(|| index.name_of(item).to_owned(), |reading| reading.title);
+        let title = item.reading().map_or_else(
+            || index.name_of(item).to_owned(),
+            |reading| reading.title.clone(),
+        );
         let editing = campaign.is_some_and(|campaign| self.editing(id, campaign));
         let edit = campaign.is_some() && edit::editable(item, index) && !editing;
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
@@ -406,14 +404,17 @@ impl Reader {
         }
     }
 
-    /// The entry the reader reads for `item`: the file's own parse when a value of it could
-    /// not be read (its other values still show), else the index's.
-    pub fn read_entry<'a>(&'a self, item: &'a Item) -> &'a Entry {
+    /// The entry the reader reads for `item` when it is not the index's: the file's own parse
+    /// when a value of it could not be read (its other values still show), shared, with its
+    /// version. None: the reader reads the index's.
+    pub fn fault_entry(
+        &self,
+        item: &Item,
+    ) -> Option<std::sync::Arc<crate::design::memo::Revised<Entry>>> {
         self.group_fault
             .as_ref()
             .filter(|fault| fault.id == item.entry.id)
-            .and_then(|fault| fault.entry.as_ref())
-            .unwrap_or(&item.entry)
+            .and_then(|fault| fault.entry.clone())
     }
 
     /// Whether the entry has prose, parsed once per entry and load of the index.

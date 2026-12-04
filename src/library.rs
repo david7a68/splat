@@ -84,7 +84,32 @@ struct IdentityUndo {
 
 /// The draft as parsed, with the revision of that parse: a new parse (new draft text) is a new
 /// revision, and caches of what the parse holds are keyed by it.
-type ParsedDraft = design::memo::Revised<std::sync::Arc<Result<Entry, String>>>;
+pub type ParsedDraft = design::memo::Revised<std::sync::Arc<Parsed>>;
+
+/// One parse of the draft: the entry, or why it does not parse, and the entry's reading (its
+/// `splat_reading`) read with it, so the reader's title and the reader read one value and a
+/// frame reads neither again. It reads as the parse's result.
+pub struct Parsed {
+    entry: Result<Entry, String>,
+    pub reading: Option<splat::content::Reading>,
+}
+
+impl Parsed {
+    pub fn new(entry: Result<Entry, String>) -> Self {
+        let reading = entry
+            .as_ref()
+            .ok()
+            .and_then(|entry| entry.reading().ok().flatten());
+        Self { entry, reading }
+    }
+}
+
+impl std::ops::Deref for Parsed {
+    type Target = Result<Entry, String>;
+    fn deref(&self) -> &Self::Target {
+        &self.entry
+    }
+}
 
 /// A missing link Campaign's repair sent to a file: the file, the typed reference and the
 /// fault's words. `found` is the row that links it in one parse of the draft, keyed by that
@@ -184,6 +209,9 @@ pub struct Library {
     /// The draft as last parsed, with its path. The editor needs the parse on every frame,
     /// and parsing a long note each time took most of the frame.
     draft_parse: Option<(String, crate::design::text_draft::DraftKey, ParsedDraft)>,
+    /// The draft's words as one shared string, for the revision of the draft they are
+    /// (`shared_draft`).
+    draft_words: Option<(crate::design::memo::Revision, std::sync::Arc<str>)>,
     /// The list should scroll to the selected entry, which arrived by a link.
     reveal_row: bool,
     /// The selected entry's row in the matches when last found (issue #539): checked in one
@@ -1533,10 +1561,26 @@ impl Library {
         {
             return parsed.clone();
         }
-        let parsed =
-            design::memo::Revised::new(std::sync::Arc::new(Entry::parse(path, &self.draft)));
+        let parsed = design::memo::Revised::new(std::sync::Arc::new(Parsed::new(Entry::parse(
+            path,
+            &self.draft,
+        ))));
         self.draft_parse = Some((path.clone(), self.draft.key(), parsed.clone()));
         parsed
+    }
+
+    /// The draft's words as one shared string: made once for each revision of the draft, so a
+    /// frame that draws them copies none.
+    fn shared_draft(&mut self) -> std::sync::Arc<str> {
+        let revision = self.draft.revision();
+        match &self.draft_words {
+            Some((kept, words)) if *kept == revision => words.clone(),
+            _ => {
+                let words: std::sync::Arc<str> = self.draft.as_str().into();
+                self.draft_words = Some((revision, words.clone()));
+                words
+            }
+        }
     }
 
     /// Why Manage packages' forms wait, as the form's own reasons (`draft_reason` and loading).

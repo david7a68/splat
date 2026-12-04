@@ -1922,6 +1922,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
         );
         let goblin = lookup_entry(&mut shell).expect("the best match opens in the tile");
         assert_eq!(lookup_place(&mut shell), Place::Tile);
+        crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the Lookup tile");
         // #1013: each creation action that starts a line stands at the text edge, also one that
         // wrapped there (`kit::button::line`); on one line they stand `S` apart.
         let npc = shell.bounds("New NPC “Goblin”").expect("New NPC");
@@ -2338,6 +2339,8 @@ fn tab_shown(shell: &mut Shell) -> Option<String> {
 /// opens the shown entry in Lookup (here the Lookup tile).
 #[test]
 fn entry_tile_shows_its_pins_as_tabs() {
+    // Each host's quiet frame, asserted together at the end.
+    let mut loud = Vec::new();
     for window in SIZES {
         let suffix = dims(window);
         let mut shell = world_at(&sized("screen-entries", window), window);
@@ -2378,6 +2381,10 @@ fn entry_tile_shows_its_pins_as_tabs() {
             shell.bounds("Roll 1d20").is_some(),
             "with its roll table live"
         );
+        loud.extend(
+            crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the entry tile, a note")
+                .err(),
+        );
         shell.click("tab Lost Lantern");
         assert_eq!(
             tab_shown(&mut shell).as_deref(),
@@ -2409,6 +2416,10 @@ fn entry_tile_shows_its_pins_as_tabs() {
                 && shell.bounds("Close Goblin Boss").is_some()
         );
         shell.capture(&format!("screen-entries__03-focused__{suffix}"));
+        loud.extend(
+            crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the entry tile, an entry")
+                .err(),
+        );
         // One state at each size: the spans come before the steps of one size only.
         spans(&mut shell, &pins, &suffix);
         if window != SIZES[1] {
@@ -2492,6 +2503,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
         );
         shell.capture(&format!("screen-entries__08-closed-narrow__{suffix}"));
     }
+    assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
     /// The tile at its least span, at its tallest, and with no pin.
     fn spans(shell: &mut Shell, pins: &[serde_json::Value], suffix: &str) {
         for (name, cols, rows, pins) in [

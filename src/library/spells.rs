@@ -570,9 +570,22 @@ impl Resolved {
 /// caches: the Library's notes clear theirs whenever a note changes (`Loaded::invalidate`),
 /// and a content index, which never changes, keeps its own until it is replaced. An entry
 /// is found again by all that resolving it reads: its id, its text and its fields (the
-/// save DC and the spells its data gives), so a changed draft resolves again.
-#[derive(Default)]
-pub struct SpellCache(std::sync::Mutex<Vec<(Kept, Arc<Resolved>)>>);
+/// save DC and the spells its data gives), so a changed draft resolves again. Its revision is
+/// the content's version: new with the cache and at each `clear`, so a reader keeps what it
+/// resolved by it and looks in here only when the content or the entry changed.
+pub struct SpellCache {
+    kept: std::sync::Mutex<Vec<(Kept, Arc<Resolved>)>>,
+    revision: crate::design::memo::Revision,
+}
+
+impl Default for SpellCache {
+    fn default() -> Self {
+        Self {
+            kept: std::sync::Mutex::default(),
+            revision: crate::design::memo::Revised::new(()).revision(),
+        }
+    }
+}
 
 /// What a resolved entry is known by.
 struct Kept {
@@ -591,6 +604,8 @@ impl Kept {
     }
 
     fn is(&self, entry: &Entry) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        super::view::entry_work(super::view::EntryWork::Compare);
         self.id == entry.id && self.body == entry.body && *self.fields == *entry.fields
     }
 }
@@ -601,15 +616,21 @@ impl SpellCache {
 
     /// Forget everything resolved: the content it was resolved from changed.
     pub(crate) fn clear(&mut self) {
-        self.0
+        self.kept
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+        self.revision = crate::design::memo::Revised::new(()).revision();
+    }
+
+    /// The version of the content this cache resolves through (see the type).
+    pub fn revision(&self) -> crate::design::memo::Revision {
+        self.revision
     }
 
     fn get(&self, entry: &Entry) -> Option<Arc<Resolved>> {
         let kept = self
-            .0
+            .kept
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         kept.iter()
@@ -619,7 +640,7 @@ impl SpellCache {
 
     fn keep(&self, entry: &Entry, resolved: &Arc<Resolved>) {
         let mut kept = self
-            .0
+            .kept
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if kept.len() >= Self::KEEP {
@@ -644,6 +665,8 @@ pub fn resolve(entry: &Entry, links: &dyn Links) -> Arc<Resolved> {
 }
 
 fn build(entry: &Entry, links: &dyn Links) -> Resolved {
+    #[cfg(any(test, feature = "test-support"))]
+    super::view::entry_work(super::view::EntryWork::Resolve);
     let mut resolved = Resolved {
         references: references(entry, links),
         rolls: crate::rolls::chips(&entry.body),
@@ -872,6 +895,9 @@ mod tests {
                 return Links::spell_cache(self.index);
             }
             self.cache.as_ref()
+        }
+        fn revision(&self) -> crate::design::memo::Revision {
+            Links::revision(self.index)
         }
     }
 

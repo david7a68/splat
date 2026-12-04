@@ -22,7 +22,7 @@
 //! - **Keys** while the tile has the keyboard: Ctrl+Tab and Ctrl+Shift+Tab show the next and
 //!   the previous tab, round; Alt+N opens the search; Ctrl+W closes the shown tab.
 use super::super::tile::{self, Body, Room, Stamped, View};
-use crate::gui::pages::reader::entry::{EntryLink, EntryView, Source, index_links};
+use crate::gui::pages::reader::entry::{EntryLink, EntryView, index_links};
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
@@ -1108,35 +1108,27 @@ fn reader(
     // entry with a kind reads as the Reader shows every entry.
     let view = if item.is_note() {
         let name = format!("screen-{}-{}-text", tile.grid().0, tile.tile().0);
-        div()
-            .flex()
-            .flex_col()
-            .gap(S)
-            .children(crate::gui::pages::world::reader::note_sections(
-                |at| ElementId::NamedInteger(name.clone().into(), at as u64),
-                item,
-                scroll,
-                crate::gui::pages::world::reader::Links {
-                    on_note: follow,
-                    on_named: Some(bold),
-                    at_top: true,
-                },
-                cx,
-            ))
-            .into_any_element()
+        crate::gui::pages::world::reader::NoteSections::new(
+            ElementId::Name(name.into()),
+            index.clone(),
+            at,
+            scroll,
+            crate::gui::pages::world::reader::Links {
+                on_note: follow,
+                on_named: Some(bold),
+                // A tile does not navigate by heading: no jump lands in it.
+                landing: None,
+                at_top: true,
+            },
+        )
+        .into_any_element()
     } else {
-        EntryView::new(
+        EntryView::of_item(
             ElementId::Name(
                 format!("screen-{}-{}-entry-{}", tile.grid().0, tile.tile().0, id).into(),
             ),
-            item.entry.name.clone(),
-            Some(&item.entry),
-            item.entry.body.clone(),
-            Source {
-                path: item.entry.path.clone(),
-                owner: item.owner.clone(),
-                builtin: item.is_builtin(),
-            },
+            index.clone(),
+            at,
             index_links(index.clone()),
         )
         .on_open(move |link, window, cx| open(link, window, cx))

@@ -113,6 +113,20 @@ pub fn heading(heading: Heading<'_>, first: bool) -> Div {
         .child(body)
 }
 
+/// An entry's section heading: `XL` above it unless it is `first`, its words, a hairline 2 px
+/// under them, then `XS`. An entry reader draws it outside its documents and a document of the
+/// entry's sections draws it in place of each H2 (`Markdown::sections`), so both are this one.
+pub fn ruled_heading(title: impl Into<gpui::SharedString>, first: bool) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .when_some_pt(if first { None } else { Some(XL) })
+        .child(text(Type::Section, colors().text, title))
+        .child(gap(gpui::px(2.0)))
+        .child(rule())
+        .child(gap(XS))
+}
+
 /// A hairline rule across its parent.
 pub fn rule() -> Div {
     div()

@@ -702,6 +702,7 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
                 art: &art,
                 managed: None,
                 source: Source::Written,
+                sections: None,
             },
         )
     });
@@ -766,6 +767,7 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
             | Block::QuoteEnd => {}
             Block::Rule => shown.blocks.push("rule".into()),
             Block::Heading(words) => shown.blocks.push(format!("heading {words}")),
+            Block::Section { title, .. } => shown.blocks.push(format!("section {title}")),
             Block::Managed(name) => shown.blocks.push(format!("managed {name}")),
             Block::Figures(figures, caption) => shown.blocks.push(format!(
                 "figures {:?} {caption}",

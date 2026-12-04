@@ -56,6 +56,9 @@ fn show_entries(
 ) -> ScrollHandle {
     let scroll = ScrollHandle::new();
     let column = scroll.clone();
+    // One version of each entry's words for the whole test, as a host keeps one.
+    let words = crate::design::memo::Revised::new(()).revision();
+    let also_words = crate::design::memo::Revised::new(()).revision();
     let preview: Preview = Rc::new(move |root, _, cx| {
         let source = Source {
             path: entry.path.clone(),
@@ -83,11 +86,10 @@ fn show_entries(
                     .flex_col()
                     .child(title_with_art(&entry.name, subtitle, Some(&entry), cx))
                     .child(
-                        EntryView::new(
+                        EntryView::of_words(
                             ("entry", entry.id.as_u128() as u64),
-                            entry.name.clone(),
-                            Some(&entry),
-                            entry.body.clone(),
+                            words,
+                            (&entry.name, Some(&entry), &entry.body),
                             source,
                             links,
                         )
@@ -95,11 +97,10 @@ fn show_entries(
                         .jump_in(&column),
                     )
                     .children(also.as_ref().map(|also| {
-                        EntryView::new(
+                        EntryView::of_words(
                             ("also", also.id.as_u128() as u64),
-                            also.name.clone(),
-                            Some(also),
-                            also.body.clone(),
+                            also_words,
+                            (&also.name, Some(also), &also.body),
                             Source {
                                 path: also.path.clone(),
                                 owner: "Built-in".into(),
@@ -434,17 +435,17 @@ fn the_reader_hides_storage_and_machine_lines() {
     let body = "## Splat data\n\nStorage only.\n\n## Empty\n\n<!-- hidden -->\n\n## Words\n\nKeep these words.\n\n## Code\n\n`Keep this code`\n";
     for window in [(960.0, 640.0), (1920.0, 1080.0)] {
         let mut shell = shell("reader-hidden", Seed::Empty, at(window));
+        let words = crate::design::memo::Revised::new(()).revision();
         // A body with no entry (an unreadable file's words).
         let preview: Preview = Rc::new(move |_, _, _| {
             div()
                 .size_full()
                 .bg(colors().page)
                 .p(L)
-                .child(div().w(px(READER)).child(EntryView::new(
+                .child(div().w(px(READER)).child(EntryView::of_words(
                     "plain",
-                    "Plain",
-                    None,
-                    body.to_owned(),
+                    words,
+                    ("Plain", None, body),
                     Source {
                         path: "Plain.md".into(),
                         owner: "Campaign".into(),
