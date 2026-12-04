@@ -22,6 +22,12 @@ pub(crate) type NoteView = crate::sessions::NoteView<crate::screen::TileKey>;
 // its edits and steps go through the note's own, and it draws the note's `/` menu.
 pub(crate) use note::{edited as note_edited, stepped as note_stepped};
 pub(crate) use slash::render as slash_menu;
+
+/// The DM screen's tiles left the screen: the `/` menu opened in a section tile ends
+/// (`screen::tiles_hidden`).
+pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &dyn Fn(&crate::screen::TileKey) -> bool) {
+    root.pages.sessions.note.slash.tiles_hidden(left);
+}
 #[cfg(test)]
 pub(crate) mod tests;
 
