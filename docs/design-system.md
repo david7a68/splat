@@ -3009,7 +3009,8 @@ moves the blocks below it.
   block's hidden marks, such as a list item's `- [ ] ` or a heading's `# `, is no stop once that block
   is drawn again). A plain Up or Down with a selection
   starts from its head too, and leaves a caret. A run keeps the x of its first key
-  until another input, an edit or a press. No move waits for a paint: when the frame on screen is not of
+  until another input, an edit or a press; a scroll (the wheel, the scroll bar) is no input of the
+  note, so the run goes on across it. No move waits for a paint: when the frame on screen is not of
   the current words, seat, selection and window (another key or a write since the paint), the move takes
   the model's hard lines at once: the line above or below in the source, at the same column in characters,
   clipped to that line's end; on the first or last line the caret stays (Shift: the start or end). That

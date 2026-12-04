@@ -5920,9 +5920,13 @@ fn random_walk(
             // before it, and the letter ends it.
             let twice_vertical =
                 matches!(step, Walk::Twice(key, _) if *key == "down" || *key == "up");
-            // A width, a display scale or a link index that lands is no key of the DM's: a run
-            // of Up and Down goes on across it, as the note keeps its run's x.
-            let no_key = matches!(step, Walk::Width(_) | Walk::Scale(_) | Walk::LinkIndex);
+            // A width, a display scale, a link index that lands or a scroll is no input of the
+            // note: a run of Up and Down goes on across it, as the note keeps its run's x
+            // (issue 1001: Shift+Down, two scrolls, then Shift+Up comes back to the same byte).
+            let no_key = matches!(
+                step,
+                Walk::Width(_) | Walk::Scale(_) | Walk::LinkIndex | Walk::Scroll(_)
+            );
             if !vertical_key && !twice_vertical && !no_key {
                 run = None;
             }
@@ -6515,9 +6519,7 @@ fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
         &pair,
         &mut shell,
         &[long.clone(), long.clone()],
-        // Seed 103 fails on stage 1 as well (a Shift+Up after two scrolls takes its row's end,
-        // not the stop at the run's x): a fault of rule V that is not this change's, reported.
-        [100, 101, 102, 104, 105, 106].into_iter(),
+        [100, 101, 102, 103, 104, 105, 106].into_iter(),
         WalkOf::Long,
         |seed| long_walk_steps(seed, 120),
     );
