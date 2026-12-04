@@ -6544,7 +6544,7 @@ mod tests {
             );
             let again = page.gv_plan(&mut book, &plan, None);
             assert_eq!(tested(), 0, "a quiet frame reads no name");
-            assert!(std::sync::Arc::ptr_eq(&view.menus, &again.menus));
+            assert_eq!(view.menus.revision(), again.menus.revision());
             let mut asked = Vec::new();
             for (group, search) in [
                 (false, ""),
