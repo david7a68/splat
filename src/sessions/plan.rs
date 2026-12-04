@@ -4661,7 +4661,11 @@ mod tests {
         let pack = ["Ash Pack".to_owned()];
         let fenced = "## Plan for tonight\n\n```\n[[Ash Pack]]\n```\n";
         let offer = JourneyPlan::read(fenced, &[], Some(session), &names, &pack);
-        assert_eq!(offer.get("Ash Pack"), Some(false));
+        assert_eq!(
+            offer.get("Ash Pack"),
+            Some(false),
+            "a group link in a code block is not to come"
+        );
         let linked = JourneyPlan::read(
             &fenced.replace("```\n", ""),
             &[],
