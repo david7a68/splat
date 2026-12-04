@@ -5,17 +5,24 @@
 //! - the words of each note's name, path and creature facts ([`WordIndex`]), for the search;
 //! - each scope's notes, with its section counts and its unreadable counts, worked out in the one
 //!   pass that makes the index;
-//! - each section's notes, and the notes that cannot be read by the kind they seem to be;
+//! - each scope's notes of each section, and its notes that cannot be read by the kind they seem
+//!   to be: a list with no search and no filter is one of these postings as it is;
+//! - each section's notes, for a search that names a section;
 //! - the creatures by their facts ([`FactIndex`]), for the filter and a search's fact terms;
 //! - each package's About note, and the packages that have an entry.
 //!
-//! [`LibraryIndex::find`] is the one search: it takes the narrowest posting that can hold every
-//! match and tests only its notes, with the list's one rule (`Note::search_rank` and the
-//! filters), so its matches and their order are the rule's. Its answer, [`Found`], is the only
-//! way the page gets the list's notes: a count, a row's note and a note's row.
+//! [`LibraryIndex::find`] is the one search: it compares the sizes of the postings that can hold
+//! every match (the scope, the section, the filter's narrowest fact, the search's narrowest fact
+//! term, the documents its words can be in) before it reads any, reads only the smallest
+//! ([`Postings::read`]), and tests only its notes ([`note`]), with the list's one rule
+//! (`Note::search_rank` and the filters), so its matches and their order are the rule's. Its
+//! answer, [`Found`], is the only way the page gets the list's notes: a count, a row's note and a
+//! note's row. A note's position is its place in the notes, which are sorted by name, so a
+//! posting is in the list's order.
 use super::{Loaded, Note, Scope, Section};
+use crate::matching::Postings;
 use crate::matching::{Typed, WordIndex, words};
-use splat::content::creature_filter::{Choices, FactIndex, Filter, Postings, Query, choices};
+use splat::content::creature_filter::{Choices, FactIndex, Filter, Query, choices};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -23,7 +30,7 @@ use uuid::Uuid;
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many notes a search tested, and how many an index build read: a test counts the
-    /// work, not the time.
+    /// work, not the time. [`note`] is the search's one way to read a note.
     pub static NOTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -32,6 +39,22 @@ fn read(count: usize) {
     #[cfg(any(test, feature = "test-support"))]
     NOTES_READ.with(|read| read.set(read.get() + count));
     let _ = count;
+}
+
+/// Note `at` of `loaded`, read by a search: the one way `find` reads a note, so it counts.
+fn note(loaded: &Loaded, at: u32) -> &Note {
+    read(1);
+    &loaded.notes[at as usize]
+}
+
+/// A note's path as the search reads it: without its file extension, which every note has, so
+/// a search for `d` or `md` does not match every note.
+pub(super) fn searched_path(path: &str) -> String {
+    let lower = path.to_lowercase();
+    match lower.strip_suffix(".md") {
+        Some(stem) => stem.to_owned(),
+        None => lower,
+    }
 }
 
 /// Every section, in the sections column's order.
@@ -45,6 +68,10 @@ fn every_section() -> impl Iterator<Item = Section> {
 struct ScopeNotes {
     /// Shared with the list's [`Found`] when it shows the whole scope.
     notes: Arc<[u32]>,
+    /// The scope's notes of each section, shared the same way.
+    by_section: HashMap<Section, Arc<[u32]>>,
+    /// The scope's notes that cannot be read, by the kind they seem to be, shared the same way.
+    by_unread_kind: HashMap<Section, Arc<[u32]>>,
     /// Each section's count of the scope's notes, in `every_section`'s order (`All`: the scope).
     counts: Vec<(Section, usize)>,
     /// Under Cannot be read: each kind's count of the scope's notes that cannot be read.
@@ -58,6 +85,8 @@ impl ScopeNotes {
     fn new() -> Self {
         Self {
             notes: Arc::from([]),
+            by_section: HashMap::new(),
+            by_unread_kind: HashMap::new(),
             counts: every_section().map(|section| (section, 0)).collect(),
             unreadable: every_section().map(|section| (section, 0)).collect(),
             choices: std::sync::OnceLock::new(),
@@ -82,9 +111,8 @@ impl ScopeNotes {
 pub struct LibraryIndex {
     words: WordIndex,
     scopes: HashMap<Scope, ScopeNotes>,
+    /// Each section's notes in every scope: a search for a section's name finds them.
     sections: HashMap<Section, Vec<u32>>,
-    /// The notes with no entry (the Cannot be read section), by the kind they seem to be.
-    unread_by_kind: HashMap<Section, Vec<u32>>,
     facts: FactIndex,
     /// Each package's About: its first manifest note.
     abouts: HashMap<Uuid, usize>,
@@ -148,53 +176,6 @@ impl Found {
     }
 }
 
-/// What a search reads: one posting as it is, or notes gathered from several.
-enum Walk<'a> {
-    Kept(&'a [u32]),
-    Gathered(Vec<u32>),
-}
-
-impl Walk<'_> {
-    fn len(&self) -> usize {
-        match self {
-            Walk::Kept(notes) => notes.len(),
-            Walk::Gathered(notes) => notes.len(),
-        }
-    }
-
-    fn notes(&self) -> &[u32] {
-        match self {
-            Walk::Kept(notes) => notes,
-            Walk::Gathered(notes) => notes,
-        }
-    }
-}
-
-/// A posting that can hold every match, by how many notes it reads.
-enum Source<'a> {
-    Kept(&'a [u32]),
-    Facts(Postings<'a>),
-    Gathered(Vec<u32>),
-}
-
-impl<'a> Source<'a> {
-    fn bound(&self) -> usize {
-        match self {
-            Source::Kept(notes) => notes.len(),
-            Source::Facts(postings) => postings.bound(),
-            Source::Gathered(notes) => notes.len(),
-        }
-    }
-
-    fn walk(self) -> Walk<'a> {
-        match self {
-            Source::Kept(notes) => Walk::Kept(notes),
-            Source::Facts(postings) => Walk::Gathered(postings.sorted()),
-            Source::Gathered(notes) => Walk::Gathered(notes),
-        }
-    }
-}
-
 impl LibraryIndex {
     /// The index of `loaded`'s notes: one pass over them.
     pub fn new(loaded: &Loaded) -> Self {
@@ -205,7 +186,7 @@ impl LibraryIndex {
         let words = WordIndex::new(notes.len(), |at, add| {
             let note = &notes[at];
             add(&note.name().to_lowercase());
-            add(&note.path.to_lowercase());
+            add(&searched_path(&note.path));
             if let Some(facets) = &facets[at] {
                 for value in facets.texts() {
                     add(&value.to_lowercase());
@@ -213,21 +194,21 @@ impl LibraryIndex {
             }
         });
         let mut scopes: HashMap<Scope, ScopeNotes> = HashMap::new();
-        let mut scope_notes: HashMap<Scope, Vec<u32>> = HashMap::new();
+        // Each scope's notes, its notes of each section, and its unreadable notes by kind.
+        type Lists = (
+            Vec<u32>,
+            HashMap<Section, Vec<u32>>,
+            HashMap<Section, Vec<u32>>,
+        );
+        let mut scope_notes: HashMap<Scope, Lists> = HashMap::new();
         let mut sections: HashMap<Section, Vec<u32>> = HashMap::new();
-        let mut unread_by_kind: HashMap<Section, Vec<u32>> = HashMap::new();
         let mut abouts = HashMap::new();
         let mut filled = HashSet::new();
         for (at, note) in notes.iter().enumerate() {
             let position = number(at);
             let section = note.section();
             sections.entry(section).or_default().push(position);
-            if note.entry.is_none() {
-                unread_by_kind
-                    .entry(note.unreadable_kind())
-                    .or_default()
-                    .push(position);
-            }
+            let unread_kind = (section == Section::Unreadable).then(|| note.unreadable_kind());
             if let super::Owner::Package(module) = &note.owner {
                 if note
                     .entry
@@ -245,7 +226,12 @@ impl LibraryIndex {
             }
             let unreadable = note.error.is_some().then(|| note.unreadable_kind());
             let mut add = |scope: Scope| {
-                scope_notes.entry(scope).or_default().push(position);
+                let (all, by_section, by_unread_kind) = scope_notes.entry(scope).or_default();
+                all.push(position);
+                by_section.entry(section).or_default().push(position);
+                if let Some(kind) = unread_kind {
+                    by_unread_kind.entry(kind).or_default().push(position);
+                }
                 scopes
                     .entry(scope)
                     .or_insert_with(ScopeNotes::new)
@@ -261,9 +247,17 @@ impl LibraryIndex {
                 add(Scope::Uses);
             }
         }
-        for (scope, notes) in scope_notes {
+        for (scope, (all, by_section, by_unread_kind)) in scope_notes {
             if let Some(counted) = scopes.get_mut(&scope) {
-                counted.notes = notes.into();
+                counted.notes = all.into();
+                counted.by_section = by_section
+                    .into_iter()
+                    .map(|(section, notes)| (section, notes.into()))
+                    .collect();
+                counted.by_unread_kind = by_unread_kind
+                    .into_iter()
+                    .map(|(kind, notes)| (kind, notes.into()))
+                    .collect();
             }
         }
         let facts = FactIndex::new(
@@ -276,7 +270,6 @@ impl LibraryIndex {
             words,
             scopes,
             sections,
-            unread_by_kind,
             facts,
             abouts,
             filled,
@@ -350,45 +343,54 @@ impl LibraryIndex {
         let filtering = (section == Section::Creatures || !query.is_empty()) && !filter.is_empty();
         let parsed = Query::parse(query);
         let typed = Typed::new(&parsed.words);
-        if section == Section::All && parsed.words.is_empty() && !parsed.names_facts() && !filtering
-        {
-            // The whole scope, in the list's order: its posting is the answer, and no note is
-            // read.
-            let notes = self
-                .scope(scope)
-                .map_or_else(|| Arc::from([]), |notes| notes.notes.clone());
+        // With no words and no facts, the rule keeps the section's notes (an unreadable kind's,
+        // when nothing is typed): one of the scope's postings.
+        let by_place = parsed.words.is_empty() && !parsed.names_facts();
+        let kind = unreadable_kind.filter(|_| query.is_empty() && section == Section::Unreadable);
+        let place = self.place(scope, section, kind);
+        if by_place && !filtering {
+            // The list is that posting as it is: in the list's order, read by no one.
             return Found {
-                typo_from: notes.len(),
-                notes,
+                typo_from: place.len(),
+                notes: place,
                 rows: None,
                 revision: self.revision,
             };
         }
+        let mut sources = vec![Postings::one(
+            self.scope(scope).map_or(&[][..], |notes| &notes.notes[..]),
+        )];
+        if by_place {
+            sources.push(Postings::one(&place));
+        }
+        if filtering && let Some(facts) = self.facts.filter_candidates(filter) {
+            sources.push(facts);
+        }
+        if let Some(facts) = self.facts.term_candidates(&parsed) {
+            sources.push(facts);
+        }
+        if let Some(words) = self.word_candidates(&parsed.words, &typed) {
+            sources.push(words);
+        }
+        let smallest = sources
+            .into_iter()
+            .min_by_key(Postings::bound)
+            .expect("the scope is a source");
         let facets = loaded.facets();
-        let walk = self.narrowest(
-            scope,
-            (section, unreadable_kind),
-            (query, &parsed, &typed),
-            filtering.then_some(filter),
-        );
-        read(walk.len());
-        let mut found: Vec<(crate::matching::Rank, u32)> = walk
-            .notes()
+        let mut found: Vec<(crate::matching::Rank, crate::lookup::Origin, u32)> = smallest
+            .read()
             .iter()
-            .copied()
-            .filter(|&at| {
-                let (i, n) = (at as usize, &loaded.notes[at as usize]);
-                loaded.in_scope(n, scope)
+            .filter_map(|&at| {
+                let (i, n) = (at as usize, note(loaded, at));
+                let kept = loaded.in_scope(n, scope)
                     && (!filtering || facets[i].as_ref().is_some_and(|f| filter.matches(f)))
-                    && (!query.is_empty()
-                        || section != Section::Unreadable
-                        || unreadable_kind.is_none_or(|kind| n.unreadable_kind() == kind))
-            })
-            .filter_map(|at| {
-                let i = at as usize;
-                loaded.notes[i]
-                    .search_rank(section, &parsed, &typed, facets[i].as_ref())
-                    .map(|rank| (rank, at))
+                    && kind.is_none_or(|kind| n.unreadable_kind() == kind);
+                let rank = n.search_rank(section, &parsed, &typed, facets[i].as_ref());
+                let origin = crate::lookup::entry_origin(
+                    n.entry.as_ref(),
+                    matches!(n.owner, super::Owner::Campaign(_)),
+                );
+                Some((rank.filter(|_| kept)?, origin, at))
             })
             .collect();
         if !parsed.words.is_empty() {
@@ -396,22 +398,13 @@ impl LibraryIndex {
             // order (a creature's whole word and a word that only holds the search are one tier,
             // M3). A path, section or fact match comes next, and a typo comes last. The sort is
             // stable, so the list's order (by name) stays inside each rank and origin.
-            found.sort_by_key(|&(rank, at)| {
-                let note: &Note = &loaded.notes[at as usize];
-                (
-                    rank,
-                    crate::lookup::entry_origin(
-                        note.entry.as_ref(),
-                        matches!(note.owner, super::Owner::Campaign(_)),
-                    ),
-                )
-            });
+            found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
         }
         let typo_from = found
             .iter()
-            .position(|(rank, _)| rank.typo)
+            .position(|(rank, ..)| rank.typo)
             .unwrap_or(found.len());
-        let notes: Vec<u32> = found.into_iter().map(|(_, at)| at).collect();
+        let notes: Vec<u32> = found.into_iter().map(|(.., at)| at).collect();
         let mut rows: Vec<(u32, u32)> = notes
             .iter()
             .enumerate()
@@ -426,73 +419,41 @@ impl LibraryIndex {
         }
     }
 
-    /// The narrowest posting that holds every note `find` keeps: the scope's notes, or the
-    /// section's, the unreadable kind's, the filter's narrowest fact, the search's narrowest
-    /// fact term, or the notes its words can match. Only the chosen one is gathered.
-    fn narrowest(
-        &self,
-        scope: Scope,
-        (section, unreadable_kind): (Section, Option<Section>),
-        (query, parsed, typed): (&str, &Query, &Typed),
-        filter: Option<&Filter>,
-    ) -> Walk<'_> {
-        let empty: &[u32] = &[];
-        let mut sources = vec![Source::Kept(
-            self.scope(scope).map_or(empty, |notes| &notes.notes[..]),
-        )];
-        if let Some(postings) = filter.and_then(|filter| self.facts.filter_candidates(filter)) {
-            sources.push(Source::Facts(postings));
-        }
-        if query.is_empty()
-            && section == Section::Unreadable
-            && let Some(kind) = unreadable_kind
-        {
-            sources.push(Source::Kept(
-                self.unread_by_kind.get(&kind).map_or(empty, Vec::as_slice),
-            ));
-        }
-        if parsed.words.is_empty() && !parsed.names_facts() && section != Section::All {
-            sources.push(Source::Kept(
-                self.sections.get(&section).map_or(empty, Vec::as_slice),
-            ));
-        }
-        if let Some(postings) = self.facts.term_candidates(parsed) {
-            sources.push(Source::Facts(postings));
-        }
-        if !parsed.words.is_empty() {
-            sources.push(Source::Gathered(self.word_candidates(&parsed.words, typed)));
-        }
-        sources
-            .into_iter()
-            .min_by_key(Source::bound)
-            .expect("the scope is a source")
-            .walk()
+    /// The scope's notes of `section` (an unreadable `kind`'s, when one is given): the list with
+    /// no search and no filter.
+    fn place(&self, scope: Scope, section: Section, kind: Option<Section>) -> Arc<[u32]> {
+        let Some(notes) = self.scope(scope) else {
+            return Arc::from([]);
+        };
+        let posting = match (section, kind) {
+            (Section::All, _) => Some(&notes.notes),
+            (_, Some(kind)) => notes.by_unread_kind.get(&kind),
+            (section, None) => notes.by_section.get(&section),
+        };
+        posting.cloned().unwrap_or_else(|| Arc::from([]))
     }
 
-    /// The notes whose name, path, section or facts plain `words` can match (`search_rank`):
-    /// those the words can match in the name, path and facts ([`WordIndex::candidates`]; for
-    /// words of marks only, the notes with those marks, as each word is looked for on its own),
-    /// and the sections whose label holds the words.
-    fn word_candidates(&self, phrase: &str, typed: &Typed) -> Vec<u32> {
-        let mut found: Vec<usize> = self.words.candidates(typed);
+    /// The postings of the notes whose name, path, section or facts plain `words` can match
+    /// (`search_rank`), not read yet: those the words can match in the name, path and facts
+    /// ([`WordIndex::candidate_postings`]; for words of marks only, the notes with those marks,
+    /// as each word is looked for on its own), and the sections whose label holds the words.
+    /// None with no words.
+    fn word_candidates<'a>(&'a self, phrase: &str, typed: &Typed) -> Option<Postings<'a>> {
+        let mut found = self.words.candidate_postings(typed)?;
         if words(phrase).next().is_none() {
             let marks: String = phrase.chars().filter(|c| !c.is_whitespace()).collect();
-            found.extend(self.words.holding_phrase(&marks));
+            if let Some(holding) = self.words.phrase_postings(&marks) {
+                found = found.and(holding);
+            }
         }
         for section in every_section() {
             if section.label().to_lowercase().contains(phrase)
                 && let Some(notes) = self.sections.get(&section)
             {
-                found.extend(notes.iter().map(|&at| at as usize));
+                found = found.and(Postings::one(notes));
             }
         }
-        let mut found: Vec<u32> = found
-            .into_iter()
-            .map(|at| u32::try_from(at).expect("fewer than 2^32 notes"))
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        found
+        Some(found)
     }
 }
 
@@ -946,15 +907,25 @@ mod tests {
                     gargantuan.clone(),
                 ),
                 ((Scope::All, Section::All, None), "salt", coastal.clone()),
+                // One letter is in most notes' words; the filter's posting is the smallest, so
+                // the search starts there and reads three notes.
+                ((Scope::All, Section::All, None), "d", gargantuan.clone()),
+                (
+                    (Scope::Builtin, Section::Creatures, None),
+                    "d",
+                    gargantuan.clone(),
+                ),
             ] {
+                crate::matching::POSTINGS_READ.with(|read| read.set(0));
                 let found = index.find(&loaded, place, query, &filter);
                 let read = NOTES_READ.with(|read| read.replace(0));
+                let posted = crate::matching::POSTINGS_READ.with(|read| read.replace(0));
                 assert!(
-                    read <= 4 && !found.is_empty(),
+                    read <= 4 && posted <= 12 && !found.is_empty(),
                     "{query:?}: notes its words and facts do not match cost nothing more \
-                     ({read} read at {count})"
+                     ({read} notes and {posted} postings read at {count})"
                 );
-                asked.push((read, found.len()));
+                asked.push((read, posted, found.len()));
             }
             // The list's first view, the whole scope with no search, is its posting: it reads
             // no note, and a row and a note's row are each one step.
@@ -970,6 +941,22 @@ mod tests {
                 0,
                 "the whole scope reads no note"
             );
+            // A section, and an unreadable kind with nothing typed, are their own postings too.
+            for place in [
+                (Scope::Builtin, Section::Creatures, None),
+                (Scope::All, Section::Unreadable, Some(Section::Spells)),
+            ] {
+                let found = index.find(&loaded, place, "", &Filter::default());
+                assert!(!found.is_empty(), "{place:?} has notes");
+            }
+            assert_eq!(
+                (
+                    NOTES_READ.with(|read| read.replace(0)),
+                    crate::matching::POSTINGS_READ.with(|read| read.replace(0)),
+                ),
+                (0, 0),
+                "a section reads no note and no posting"
+            );
             // A count, an About row and the filter menu's choices read no note.
             let _ = index.total(Scope::All);
             let _ = index.section_counts(Scope::Uses);
@@ -983,7 +970,7 @@ mod tests {
         }
         assert_eq!(
             reads[0], reads[1],
-            "the same reads at 1,000 and at 100,000 notes"
+            "the same notes and postings read at 1,000 and at 100,000 notes"
         );
     }
 }

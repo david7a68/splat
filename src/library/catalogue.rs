@@ -886,7 +886,7 @@ impl Note {
         if words.is_empty() {
             return Some(Rank::typed(0));
         }
-        let other = self.path.to_lowercase().contains(words)
+        let other = index::searched_path(&self.path).contains(words)
             || self.section().label().to_lowercase().contains(words)
             || facets.is_some_and(|facets| query.words_in(self.name(), facets));
         let name = self.name().to_lowercase();
