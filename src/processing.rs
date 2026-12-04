@@ -365,14 +365,120 @@ pub fn review_path(recording: &Path) -> PathBuf {
     recording.with_extension("review.md")
 }
 
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
-    let parent = path.parent().ok_or("Invalid location.")?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temp.write_all(text.as_bytes())
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+/// A file of processing's as it is on disk now: its exact bytes (the baseline of a write), and
+/// its text with `\r\n` read as `\n`, as a note's text is read (`normalise_line_endings`): line
+/// endings are not words. The one reader of processing's own files. `None`: no file.
+fn read_file(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            let text = splat_content_ui::note_editor::normalise_line_endings(
+                &String::from_utf8_lossy(&bytes),
+            )
+            .into_owned();
+            Ok(Some((bytes, text)))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+/// A result file that processing writes beside the recording, as processing read it when the
+/// job started. Each write puts new bytes there only while the file still holds the bytes
+/// processing read or last wrote (`file_batch::write`), so a correction made by hand, or
+/// synced, while processing ran stays.
+struct Output {
+    path: PathBuf,
+    /// The file's bytes as processing last read or wrote them; `None`: no file.
+    seen: Option<Vec<u8>>,
+}
+
+impl Output {
+    fn read(path: PathBuf) -> Result<(Self, Option<String>), String> {
+        let (seen, text) = read_file(&path)?.unzip();
+        Ok((Self { path, seen }, text))
+    }
+
+    /// `text` at the file's path (`None`: no file there) while the file holds what processing
+    /// saw. `Ok(false)`: the file changed since, keeps its bytes, and the caller names it.
+    fn put(&mut self, text: Option<&str>) -> Result<bool, String> {
+        use splat_campaign::file_batch::{Refusal, Written, write};
+        match write(&self.path, self.seen.as_deref(), text.map(str::as_bytes)) {
+            // A folder the system did not confirm is not shown: a result file has no notice
+            // for a done write, and the next write meets the same folder.
+            Written::Done(()) | Written::Unsynced((), _) => {
+                self.seen = text.map(|text| text.as_bytes().to_vec());
+                Ok(true)
+            }
+            Written::Refused(Refusal::Changed | Refusal::Exists) => Ok(false),
+            outcome => Err(outcome.words(&self.path).unwrap_or_default()),
+        }
+    }
+}
+
+/// Processing's result files of one recording, read when the job starts, before any service is
+/// asked: what processing replaces is what it read then, never an edit made since.
+struct Outputs {
+    cleaned: Output,
+    summary: Output,
+    review: Output,
+    marked: Output,
+    warning: Output,
+    /// The first pass's words, when it stands from a run that failed after it (no summary).
+    kept_clean: Option<String>,
+    /// The files that changed on disk while processing ran, which keep their bytes.
+    changed: Vec<PathBuf>,
+}
+
+impl Outputs {
+    fn read(recording: &Path) -> Result<Self, String> {
+        let (cleaned, cleaned_text) = Output::read(cleaned_path(recording))?;
+        let (summary, _) = Output::read(summary_path(recording))?;
+        Ok(Self {
+            // After a failure, the first pass stands. Processing again starts over.
+            kept_clean: cleaned_text
+                .filter(|_| summary.seen.is_none())
+                .map(|text| crate::sessions::body_of(&text).trim().to_owned()),
+            cleaned,
+            summary,
+            review: Output::read(review_path(recording))?.0,
+            marked: Output::read(marked_path(recording))?.0,
+            warning: Output::read(warning_path(recording))?.0,
+            changed: Vec::new(),
+        })
+    }
+
+    /// `text` into the output `which` picks (`None`: removes it). A file that changed on disk
+    /// keeps its bytes and is named at the end; it stops only itself.
+    fn put(
+        &mut self,
+        which: fn(&mut Self) -> &mut Output,
+        text: Option<&str>,
+    ) -> Result<(), String> {
+        let output = which(self);
+        if !output.put(text)? {
+            let path = output.path.clone();
+            self.changed.push(path);
+        }
+        Ok(())
+    }
+
+    /// The end of a run: `Err` names each file that changed on disk and kept its bytes.
+    fn finish(self, warning: Option<String>) -> Result<Option<String>, String> {
+        if self.changed.is_empty() {
+            return Ok(warning);
+        }
+        Err(self
+            .changed
+            .iter()
+            .map(|path| {
+                format!(
+                    "{} changed on disk while Splat processed the recording, so Splat kept your edit.",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" "))
+    }
 }
 
 /// A transcript in progress. Its frontmatter says how much of the recording it covers.
@@ -390,7 +496,11 @@ impl Transcript {
             .map(|_| ())
     }
     fn read(path: &Path) -> Option<Self> {
-        let text = fs::read_to_string(path).ok()?;
+        Self::parse(&read_file(path).ok()??.1)
+    }
+
+    /// A transcript's text, with `\n` line endings (`read_file`).
+    fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix("---\n")?;
         let (front, body) = rest.split_once("\n---\n")?;
         let value = |name: &str| {
@@ -644,12 +754,11 @@ fn transcribe(
     let plan = layout.parts(&request.recording, PART_SECONDS, PART_MAX_BYTES)?;
     let parts = plan.len() as u64;
     let path = transcript_path(&request.recording);
-    let mut baseline = match fs::read(&path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("{}: {error}", path.display())),
-    };
-    let mut transcript = Transcript::read(&path)
+    // One read: the bytes are the next write's baseline, and the parse is of those bytes.
+    let (mut baseline, text) = read_file(&path)?.unzip();
+    let mut transcript = text
+        .as_deref()
+        .and_then(Transcript::parse)
         .filter(|old| old.parts == parts)
         .unwrap_or(Transcript {
             parts_done: 0,
@@ -1071,6 +1180,7 @@ fn coverage_problem(raw: &str, result: &str) -> Option<String> {
 fn clean_and_review(
     request: &Request,
     raw: &str,
+    mut outputs: Outputs,
     cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<Option<String>, String> {
@@ -1079,28 +1189,19 @@ fn clean_and_review(
     let name = serde_json::to_string(model).map_err(|e| e.to_string())?;
     let note = "This is a draft from an LLM. Check it against your own memory.";
     // Only the summary reads as prose someone could rely on. The Reader marks the rest.
-    let write = |path: PathBuf, field: &str, body: &str| {
+    let text = |field: &str, body: &str| {
         let lead = if field == "summary" {
             format!("> {note}\n\n")
         } else {
             String::new()
         };
-        write_atomic(
-            &path,
-            &format!("---\n{field}_model: {name}\n---\n\n{lead}{}\n", body.trim()),
-        )
+        format!("---\n{field}_model: {name}\n---\n\n{lead}{}\n", body.trim())
     };
 
-    let cleaned_file = cleaned_path(&request.recording);
-    let summary_file = summary_path(&request.recording);
-    // After a failure, the first pass stands. Processing again starts over.
-    let kept = fs::read_to_string(&cleaned_file)
-        .ok()
-        .filter(|_| !summary_file.exists());
-    let (cleaned, mut warning) = match kept {
-        Some(text) => (crate::sessions::body_of(&text).trim().to_owned(), None),
+    let (cleaned, mut warning) = match outputs.kept_clean.take() {
+        Some(text) => (text, None),
         None => {
-            let (text, cut_off) = ask(
+            let (answer, cut_off) = ask(
                 request,
                 Pass::Clean,
                 &config.clean_prompt,
@@ -1108,8 +1209,8 @@ fn clean_and_review(
                 cancel,
                 report,
             )?;
-            write(cleaned_file, "cleaned", &text)?;
-            (text, cut_off)
+            outputs.put(|o| &mut o.cleaned, Some(&text("cleaned", &answer)))?;
+            (answer, cut_off)
         }
     };
     let (reply, cut_off) = ask(
@@ -1123,33 +1224,22 @@ fn clean_and_review(
     warning = warning.or(cut_off);
 
     let reviewed = split_reply(&reply);
-    write(summary_file, "summary", reviewed.summary)?;
-    let review_file = review_path(&request.recording);
-    match reviewed.review {
-        Some(review) => write(review_file, "review", review)?,
-        // An older result must not stand beside this one.
-        None => {
-            let _ = fs::remove_file(review_file);
-        }
-    }
+    outputs.put(|o| &mut o.summary, Some(&text("summary", reviewed.summary)))?;
+    // An older review must not stand beside this one.
+    let review = reviewed.review.map(|review| text("review", review));
+    outputs.put(|o| &mut o.review, review.as_deref())?;
     let marked = reviewed.marked.unwrap_or_else(|| {
         warning.get_or_insert_with(|| NO_CHECK_WARNING.to_owned());
         &cleaned
     });
-    write(marked_path(&request.recording), "marked", marked)?;
+    outputs.put(|o| &mut o.marked, Some(&text("marked", marked)))?;
     // A cut says that the result stops, and this says where.
     let warning = match (warning, coverage_problem(raw, marked)) {
         (Some(first), Some(second)) => Some(format!("{first} {second}")),
         (first, second) => first.or(second),
     };
-    let warning_file = warning_path(&request.recording);
-    match &warning {
-        Some(words) => write_atomic(&warning_file, words)?,
-        None => {
-            let _ = fs::remove_file(warning_file);
-        }
-    }
-    Ok(warning)
+    outputs.put(|o| &mut o.warning, warning.as_deref())?;
+    outputs.finish(warning)
 }
 
 fn run(
@@ -1157,8 +1247,10 @@ fn run(
     cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<Option<String>, String> {
+    // What processing may replace is what it reads now, before any service is asked.
+    let outputs = Outputs::read(&request.recording)?;
     let raw = transcribe(request, cancel, report)?;
-    clean_and_review(request, &raw, cancel, report)
+    clean_and_review(request, &raw, outputs, cancel, report)
 }
 
 /// One recording in processing. Dropping this asks it to stop.
@@ -1267,32 +1359,35 @@ thread_local! {
 fn start_simulated(request: Request) -> Job {
     LAST_CONTEXT.with(|last| *last.borrow_mut() = Some(request.context.clone()));
     let (tx, messages) = mpsc::channel();
-    let write = || -> Result<(), String> {
+    // The same writes as a real run, each while its file holds what the job read at its start.
+    let write = || -> Result<Option<String>, String> {
+        let mut outputs = Outputs::read(&request.recording)?;
         Transcript {
             parts_done: 1,
             parts: 1,
             body: "## 00:00:00\n\nThe wolves came out of the ash at dusk.\n\n".into(),
         }
         .write(&transcript_path(&request.recording), "test")?;
-        write_atomic(
-            &summary_path(&request.recording),
-            "---\nsummary_model: \"test\"\n---\n\n> This is a draft from an LLM. Check it against your own memory.\n\n## Recap\n\nThe party held the bridge against the cinder wolves.\n",
+        outputs.put(
+            |o| &mut o.summary,
+            Some("---\nsummary_model: \"test\"\n---\n\n> This is a draft from an LLM. Check it against your own memory.\n\n## Recap\n\nThe party held the bridge against the cinder wolves.\n"),
         )?;
-        let _ = fs::remove_file(warning_path(&request.recording));
-        write_atomic(
-            &cleaned_path(&request.recording),
-            "---\ncleaned_model: \"test\"\n---\n\nThe wolves came out of the ash at dusk.\n",
+        outputs.put(|o| &mut o.warning, None)?;
+        outputs.put(
+            |o| &mut o.cleaned,
+            Some("---\ncleaned_model: \"test\"\n---\n\nThe wolves came out of the ash at dusk.\n"),
         )?;
-        write_atomic(
-            &review_path(&request.recording),
-            "---\nreview_model: \"test\"\n---\n\n- Restored \"cinder wolves\", which the first pass shortened.\n",
+        outputs.put(
+            |o| &mut o.review,
+            Some("---\nreview_model: \"test\"\n---\n\n- Restored \"cinder wolves\", which the first pass shortened.\n"),
         )?;
-        write_atomic(
-            &marked_path(&request.recording),
-            "---\nmarked_model: \"test\"\n---\n\n## 00:00:00\n\n<!-- splat:event kind=\"encounter\" at=\"00:00:00\" title=\"Wolves at the bridge\" place=\"Emberfall bridge\" -->\nThe wolves came out of the ash at dusk.\n\n## 00:10:00\n\n<!-- splat:event kind=\"long_rest\" at=\"00:10:00\" title=\"Rest at the mill\" duration=\"8 hours\" -->\nWe rest at the mill.\n",
-        )
+        outputs.put(
+            |o| &mut o.marked,
+            Some("---\nmarked_model: \"test\"\n---\n\n## 00:00:00\n\n<!-- splat:event kind=\"encounter\" at=\"00:00:00\" title=\"Wolves at the bridge\" place=\"Emberfall bridge\" -->\nThe wolves came out of the ash at dusk.\n\n## 00:10:00\n\n<!-- splat:event kind=\"long_rest\" at=\"00:10:00\" title=\"Rest at the mill\" duration=\"8 hours\" -->\nWe rest at the mill.\n"),
+        )?;
+        outputs.finish(None)
     };
-    let _ = tx.send(Message::Done(write().map(|()| None)));
+    let _ = tx.send(Message::Done(write()));
     Job {
         recording: request.recording,
         progress: Progress::Reading,
@@ -1304,6 +1399,10 @@ fn start_simulated(request: Request) -> Job {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     #[test]
@@ -1524,6 +1623,46 @@ mod tests {
             marked.contains("The wolves came.") && !marked.contains("## Recap"),
             "{marked}"
         );
+        drop(seen);
+
+        // Processing again: the DM corrects the summary by hand (or a sync brings a correction)
+        // while the second pass runs. Processing writes the other results, keeps the edit, and
+        // names the file.
+        let (url, _) = serve(vec![
+            (200, anthropic_stream("Cleaned again.", "end_turn")),
+            (
+                200,
+                anthropic_stream(
+                    &REVIEWED.replace("Restored one line", "Restored two"),
+                    "end_turn",
+                ),
+            ),
+        ]);
+        let mut again = request;
+        again.config.llm_url = url;
+        let summary = summary_path(&again.recording);
+        let corrected = "---\nsummary_model: \"llm-model\"\n---\n\nThe DM's own recap.\r\n";
+        let result = run(&again, &AtomicBool::new(false), &|progress| {
+            if matches!(
+                progress,
+                Progress::Asking {
+                    pass: Pass::Review,
+                    ..
+                } | Progress::Writing {
+                    pass: Pass::Review,
+                    ..
+                }
+            ) {
+                fs::write(&summary, corrected).unwrap();
+            }
+        });
+        assert_eq!(
+            result,
+            Err("night.summary.md changed on disk while Splat processed the recording, so Splat kept your edit.".to_owned())
+        );
+        assert_eq!(read(summary_path(&again.recording)), corrected);
+        assert!(read(review_path(&again.recording)).contains("- Restored two."));
+        assert!(read(cleaned_path(&again.recording)).contains("Cleaned again."));
     }
 
     #[test]
@@ -1644,8 +1783,8 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 1);
 
         // Now the first pass has done its work, and the second fails.
-        write_atomic(
-            &cleaned_path(&request.recording),
+        fs::write(
+            cleaned_path(&request.recording),
             "---\ncleaned_model: \"m\"\n---\n\n> A note.\n\nThe first pass.\n",
         )
         .unwrap();
@@ -1858,6 +1997,11 @@ mod tests {
         }
         .write(&transcript_path(&recording), "speech-model")
         .unwrap();
+        // An editor or a sync saved it with `\r\n` line endings: it still resumes.
+        let crlf = fs::read_to_string(transcript_path(&recording))
+            .unwrap()
+            .replace('\n', "\r\n");
+        fs::write(transcript_path(&recording), crlf).unwrap();
 
         let (url, seen) = serve(vec![
             (200, json!({"text": "Second part."}).to_string()),
@@ -1881,6 +2025,8 @@ mod tests {
         assert!(text.contains("## 00:00:00\n\nFirst part."));
         assert!(text.contains("## 00:10:00\n\nSecond part."), "{text}");
         assert!(text.contains("## 00:20:00\n\nThird part."), "{text}");
+        // What Splat saves has `\n` line endings.
+        assert!(!text.contains('\r'), "{text:?}");
 
         // Run again: the transcript is done, so only the LLM is asked.
         let (url, seen) = serve(vec![
@@ -2114,6 +2260,10 @@ mod tests {
             body: "## 00:00:00\n\nWords.\n\n".into(),
         };
         transcript.write(&path, "a \"model\"").unwrap();
+        assert_eq!(Transcript::read(&path).unwrap(), transcript);
+        // Line endings are not words: a transcript saved with `\r\n` reads the same.
+        let crlf = fs::read_to_string(&path).unwrap().replace('\n', "\r\n");
+        fs::write(&path, crlf).unwrap();
         assert_eq!(Transcript::read(&path).unwrap(), transcript);
         // The catalogue scan treats any `splat_` frontmatter line as an entry.
         assert!(!fs::read_to_string(&path).unwrap().contains("splat_"));
