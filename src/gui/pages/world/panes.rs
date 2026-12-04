@@ -186,36 +186,44 @@ fn new_form(
         root.app.world_page.set_new_name(words)
     }))
     .on_enter(enter);
-    let field_line = |field: AnyElement, create: Option<kit::Button>| {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(theme::S)
-            .child(div().w(theme::FORM_WIDTH).flex_shrink(1.0).child(field))
-            .when_some(create, |line, create| line.child(create))
+    // A field and its form's Create are one row, one control high: the button stands beside the
+    // field itself, not beside its caption and help.
+    let field_line = |caption: &'static str,
+                      help: Option<gpui::SharedString>,
+                      field: kit::TextField,
+                      create: Option<kit::Button>| {
+        kit::field(
+            caption,
+            help,
+            None,
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme::S)
+                .child(div().w(theme::FORM_WIDTH).flex_shrink(1.0).child(field))
+                .when_some(create, |line, create| line.child(create)),
+        )
     };
     let mut form = div()
         .flex()
         .flex_col()
         .child(kit::heading(kit::Heading::Group { title, count: 0 }, true));
-    let named = kit::field("Name", None, None, name_field).into_any_element();
     if kind == "note" {
-        form = form.child(field_line(named, None));
-        let type_field = kit::field(
+        form = form.child(field_line("Name", None, name_field, None));
+        let type_field = kit::TextField::new("world-new-type", note_type)
+            .name("Type (optional)")
+            .on_change(on_words(cx, |root, words| {
+                root.app.world_page.set_note_type(words)
+            }));
+        form = form.child(field_line(
             "Type (optional)",
             Some("Leave empty for a plain note. For example: faction or quest.".into()),
-            None,
-            kit::TextField::new("world-new-type", note_type)
-                .name("Type (optional)")
-                .on_change(on_words(cx, |root, words| {
-                    root.app.world_page.set_note_type(words)
-                })),
-        )
-        .into_any_element();
-        form = form.child(field_line(type_field, Some(create)));
+            type_field,
+            Some(create),
+        ));
     } else {
-        form = form.child(field_line(named, Some(create)));
+        form = form.child(field_line("Name", None, name_field, Some(create)));
     }
     let detail = match (reason, kind) {
         (Some(reason), _) => Some(reason.to_owned()),
