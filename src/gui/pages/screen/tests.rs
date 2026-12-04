@@ -786,10 +786,10 @@ fn plan_many(shell: &mut Shell, name: &str) -> Option<Vec<String>> {
 /// (`fight-<name>-`, `group-<name>-`), by its harness name.
 fn link_of(shell: &mut Shell, key: &str) -> String {
     shell.settle();
-    let start = format!("id:screen-encounter-{key}");
+    let start = "id:screen-row-link-";
     crate::gui::kit::probe::names()
         .into_iter()
-        .find(|name| name.starts_with(&start))
+        .find(|name| name.starts_with(start) && name.contains(key))
         .unwrap_or_else(|| panic!("the link {start}: {:?}", crate::gui::kit::probe::names()))
 }
 
@@ -895,7 +895,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         assert_eq!(row_with_keyboard(&mut shell), Some(2), "Up moves back");
         shell.capture(&format!("screen-encounters__02-chosen-row__{suffix}"));
         // One click on a fight's name reads it in Lookup, here: it starts nothing.
-        let link = link_of(&mut shell, &format!("fight-{}-", SHRINE.to_lowercase()));
+        let link = link_of(&mut shell, &format!("fight-{}", SHRINE.to_lowercase()));
         shell.click(&link);
         assert_eq!(
             shell.read(|root| root.app.page),
@@ -1246,6 +1246,29 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                     .any(|path| path.ends_with(&format!("{RUN}.md"))),
             "the copy and the first file: {paths:?}"
         );
+        // Its removal edits only the session note: a fight's line, so the open run, which
+        // holds a fight's start, does not hold it.
+        let (fight_blocked, remove_blocked) = shell.update(|root, _, _| {
+            use crate::sessions::page::gpui_facade::PlanRow;
+            let index = root.app.lookup.index();
+            crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
+                let view = sessions.gv_plan(book, plan, index.as_deref());
+                let blocked = view.rows.iter().find_map(|row| match row {
+                    PlanRow::Many(row) if row.name == RUN => {
+                        Some(row.remove_blocked(&view.group_blocked))
+                    }
+                    _ => None,
+                });
+                (view.fight_blocked.clone(), blocked)
+            })
+            .expect("a plan")
+        });
+        assert!(fight_blocked.is_some(), "a fight is open");
+        assert_eq!(
+            remove_blocked,
+            Some(None),
+            "Remove from tonight is offered on the two-files fight line"
+        );
         shell.press("alt-1");
         shell.press("down down");
         assert_eq!(
@@ -1429,7 +1452,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             cx.notify();
         });
         shell.settle();
-        let group = format!("group-{}-", GROUP_RIVALS.to_lowercase());
+        let group = format!("group-{}", GROUP_RIVALS.to_lowercase());
         let link = link_of(&mut shell, &group);
         shell.click(&link);
         assert_eq!(
@@ -3145,8 +3168,6 @@ fn a_tile_kind_keeps_only_view_state() {
         "EditorHandle",
         "Option<NoteHandle>",
         "Option<EditorHandle>",
-        // A row's own control's keyboard, by its item's identity (the encounter tile's links).
-        "HashMap<ComingId, FocusHandle>",
     ];
     let folder =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/pages/screen/tiles");

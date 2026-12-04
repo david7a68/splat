@@ -1892,91 +1892,13 @@ pub struct Coming {
     pub rows: Vec<ComingItem>,
 }
 
-/// One row of [`Coming`], with its identity.
+/// One row of [`Coming`], with the plain key of its plan line.
 pub struct ComingItem {
-    /// The row's plan line (`ComingId`): the row, its link and its press all carry it.
-    pub id: ComingId,
+    /// The run that may continue (`continue-<id>`), or the name a plan line links, in lower
+    /// case, with its kind (`fight-<name>`, `group-<name>`). Two lines of one name have one key:
+    /// the rows contract tells them apart (`tile::RowList`).
+    pub key: String,
     pub row: ComingRow,
-}
-
-/// A row of [`Coming`] by its plan line, never by its place in the list: the run that may
-/// continue, or the name a plan line links (in any case) and which of the lines with that
-/// name it is, counted from the top. Only `ComingIds` makes one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ComingId {
-    Continue(Uuid),
-    Fight(String, usize),
-    Group(String, usize),
-}
-
-impl ComingId {
-    /// Its words, for a GPUI element id.
-    pub fn key(&self) -> String {
-        match self {
-            Self::Continue(run) => format!("continue-{run}"),
-            Self::Fight(name, at) => format!("fight-{name}-{at}"),
-            Self::Group(name, at) => format!("group-{name}-{at}"),
-        }
-    }
-
-    /// The line's name and kind, for a count of the lines that share it.
-    fn line(&self) -> Option<(bool, &str)> {
-        match self {
-            Self::Continue(_) => None,
-            Self::Fight(name, _) => Some((false, name)),
-            Self::Group(name, _) => Some((true, name)),
-        }
-    }
-}
-
-/// The one maker of [`ComingId`]s, in the plan's order.
-#[derive(Default)]
-struct ComingIds(std::collections::HashMap<(bool, String), usize>);
-
-impl ComingIds {
-    fn next(&mut self, group: bool, name: &str) -> ComingId {
-        let name = name.to_lowercase();
-        let count = self.0.entry((group, name.clone())).or_default();
-        *count += 1;
-        if group {
-            ComingId::Group(name, *count - 1)
-        } else {
-            ComingId::Fight(name, *count - 1)
-        }
-    }
-}
-
-/// Where a row of an older [`Coming`] is now (`Coming::follow`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Followed {
-    /// At this row.
-    At(usize),
-    /// Gone, or no longer told apart from a line of the same name (one of two equal lines
-    /// went, and which one cannot be known).
-    Lost,
-}
-
-impl Coming {
-    /// Where the row `id` of `older` is in this list: the same line by its identity, while the
-    /// lines of its name are as many as before; otherwise it cannot be told, and it is lost.
-    pub fn follow(&self, id: &ComingId, older: &Coming) -> Followed {
-        let count = |coming: &Coming, line: (bool, &str)| {
-            coming
-                .rows
-                .iter()
-                .filter(|item| item.id.line() == Some(line))
-                .count()
-        };
-        if let Some(line) = id.line()
-            && count(self, line) != count(older, line)
-        {
-            return Followed::Lost;
-        }
-        self.rows
-            .iter()
-            .position(|item| item.id == *id)
-            .map_or(Followed::Lost, Followed::At)
-    }
 }
 
 /// One row of [`Coming`]: the plan's own row for its line.
@@ -2011,6 +1933,16 @@ pub struct ManyRow {
     pub name: String,
     pub paths: Vec<String>,
     pub group: bool,
+}
+
+impl ManyRow {
+    /// Why `Remove from tonight` is held back, if it is, with the plan's `group_blocked`. The
+    /// removal edits only the session note, so it follows the rule of a one-file row of its
+    /// kind: a fight's line is never held (an open run does not hold it); a group's while
+    /// another group draft is open.
+    pub fn remove_blocked(&self, group_blocked: &Option<String>) -> Option<String> {
+        group_blocked.clone().filter(|_| self.group)
+    }
 }
 
 impl ManyRow {
@@ -2459,7 +2391,6 @@ impl Sessions {
         #[cfg(any(test, feature = "test-support"))]
         COMING_WORK.with(|work| work.set(work.get() + 1));
         let mut rows = Vec::new();
-        let mut ids = ComingIds::default();
         // The fight played last: its saved run, by the run's id, resolved as a whole (a sync
         // conflict's copy is a second file with that id). One run may continue only while it
         // has ended.
@@ -2493,7 +2424,7 @@ impl Sessions {
             };
             if let Some(row) = row {
                 rows.push(ComingItem {
-                    id: ComingId::Continue(run),
+                    key: format!("continue-{run}"),
                     row,
                 });
             }
@@ -2511,7 +2442,7 @@ impl Sessions {
                 continue;
             };
             rows.push(ComingItem {
-                id: ids.next(false, &planned.name),
+                key: format!("fight-{}", planned.name.to_lowercase()),
                 row: match row {
                     PlanRow::Fight(row) => ComingRow::Fight(row),
                     PlanRow::Many(row) => ComingRow::Many(row),
@@ -2529,7 +2460,7 @@ impl Sessions {
                 Resolved::One(Target::Fight(_)) | Resolved::None => continue,
             };
             rows.push(ComingItem {
-                id: ids.next(true, &planned.name),
+                key: format!("group-{}", planned.name.to_lowercase()),
                 row,
             });
         }

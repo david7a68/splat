@@ -15,27 +15,28 @@
 //!   refused come back as the DM screen's answer for this tile's key (`DmScreen::refused`), in
 //!   this tile's footer only. The add's result with its Undo is the run's, shown in each
 //!   encounter tile.
-//! - **Rows only through `tile::rows`, kept by their line.** The row, its name link and its press
-//!   carry the line's identity (`ComingId`). When the list changes, [`follow`] moves the
-//!   keyboard with its line (`Coming::follow`); when the line went or can no longer be told from
-//!   an equal one, the keyboard goes back to the tile, and Enter acts on nothing.
+//! - **Rows only through `tile::rows`.** The kind declares its rows once per change of the
+//!   plan's list (`RowList`, kept in [`Kept`]), each by its plan line's plain key and whether
+//!   its name is a link. The contract makes the rows' identities (two lines of one name are told
+//!   apart there), their focus, the name link (`RowControls::link`), and moves the keyboard with
+//!   its line at a change.
 //! - **Cost.** The rows are worked out once per change of what they read (`gv_coming`); a frame
-//!   with no change compares one pointer, and only the rows in view are built.
-use super::super::tile::{self, Body, Room, RowContent, TileAct, TileMessages, View};
-use crate::design::memo::Revised;
+//!   with no change compares one pointer, and only the rows in view are built. With no plan,
+//!   the empty state makes nothing.
+use super::super::tile::{
+    self, Body, Room, RowContent, RowControls, RowList, RowParts, Stamped, TileAct, TileMessages,
+    View,
+};
 use crate::design::outcome::{PaneFrame, Press, Said, UndoStep};
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::TileKey;
-use crate::sessions::page::gpui_facade::{
-    Coming, ComingId, ComingRow, Followed, PlanAct, SecondLine,
-};
+use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, SecondLine};
 use gpui::{
-    AnyElement, Context, ElementId, FocusHandle, IntoElement, ParentElement, SharedString, Styled,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -49,7 +50,7 @@ pub(crate) const NAME_LEAST: f32 = 96.0;
 /// the row's accessible name.
 const ACT_WORDS_FROM: f32 = 240.0;
 
-/// The list the tile last laid out, by its pointer: equal only to itself.
+/// The plan's list the tile declared its rows for, by its pointer: equal only to itself.
 #[derive(Clone)]
 pub(crate) struct Laid(Arc<Coming>);
 
@@ -59,14 +60,11 @@ impl PartialEq for Laid {
     }
 }
 
-impl Eq for Laid {}
-
-/// The tile's view state: the list its keyboard was last placed in (to follow it at a change),
-/// and each row's name link's keyboard, by its line.
+/// The tile's view state: the rows it declared, while the plan's list is the one it declared
+/// them for.
 #[derive(Default)]
 pub(crate) struct Kept {
-    laid: Option<Revised<Laid>>,
-    links: HashMap<ComingId, FocusHandle>,
+    list: Option<Stamped<Laid, RowList>>,
 }
 
 /// The tile.
@@ -76,117 +74,75 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let (coming, blocked) = match coming(root) {
-        Some((coming, blocked)) => (coming, blocked),
-        None => (Arc::new(Coming { rows: Vec::new() }), None),
+    let Some((coming, blocked)) = coming(root).filter(|(coming, _)| !coming.rows.is_empty()) else {
+        // No plan, or nothing left in it: the rows' list goes once (the contract lets the rows'
+        // state go when the body is not rows).
+        root.pages.screen.tile(&room.key, cx).kind.encounters.list = None;
+        return empty();
     };
-    let moved = follow(root, &room.key, &coming, window, cx);
-    let view = if coming.rows.is_empty() {
-        View::body(Body::Empty {
-            words: NOTHING_LEFT.into(),
-            action: None,
-        })
-    } else {
-        let count = coming.rows.len();
-        let key = room.key.clone();
-        let narrow = f32::from(room.content_width()) < ACT_WORDS_FROM;
-        View::body(tile::rows(
-            root,
-            &room.key,
-            count,
-            MIN_TARGET + Type::Small.line() + XS * 2.0,
-            move |root, at, window, cx| {
-                row(
-                    root,
-                    (&coming, blocked.as_deref()),
-                    &key,
-                    narrow,
-                    at,
-                    window,
-                    cx,
-                )
-            },
-            cx,
-        ))
-    };
-    // After `tile::rows`, which keeps a handle for each row.
-    let state = root.pages.screen.tile(&room.key, cx);
-    match moved {
-        Moved::Row(to) => {
-            if let Some(focus) = state.row_focus.get(to).cloned() {
-                state.rows.scroll_to_item(to, gpui::ScrollStrategy::Nearest);
-                window.focus(&focus, cx);
-            }
-        }
-        Moved::Tile => window.focus(&state.focus.clone(), cx),
-        Moved::Stay => {}
-    }
-    view
+    let list = rows_of(root, &room.key, &coming, cx);
+    let key = room.key.clone();
+    let narrow = f32::from(room.content_width()) < ACT_WORDS_FROM;
+    View::body(tile::rows(
+        root,
+        room,
+        list,
+        MIN_TARGET + Type::Small.line() + XS * 2.0,
+        move |root, at, controls, window, cx| {
+            row(
+                root,
+                (&coming, blocked.as_deref()),
+                (&key, narrow),
+                at,
+                controls,
+                window,
+                cx,
+            )
+        },
+        window,
+        cx,
+    ))
 }
 
-/// Where the keyboard goes when the list changed.
-enum Moved {
-    Row(usize),
-    Tile,
-    Stay,
+/// The empty state.
+fn empty() -> View {
+    View::body(Body::Empty {
+        words: NOTHING_LEFT.into(),
+        action: None,
+    })
 }
 
-/// At a change of the list (a frame with none compares one pointer): what had the keyboard in
-/// the tile, a row or a row's name link, and where its line is now (`Coming::follow`). A link
-/// keeps its own handle by its line, so it stays with it by itself; a row's handle is its
-/// place's (`tile::rows`), so the keyboard moves to its line's row. A line that went or cannot
-/// be told apart any more sends the keyboard to the tile.
-fn follow(
+/// The rows the tile declares for the plan's list `coming`: kept while the list is the same
+/// one (one pointer compared), so the contract does no work for an unchanged list.
+fn rows_of(
     root: &mut SplatRoot,
     key: &TileKey,
-    now: &Arc<Coming>,
-    window: &Window,
+    coming: &Arc<Coming>,
     cx: &mut Context<SplatRoot>,
-) -> Moved {
-    let state = root.pages.screen.tile(key, cx);
-    let laid = Laid(now.clone());
-    let older = match &mut state.kind.encounters.laid {
-        Some(kept) if **kept == laid => return Moved::Stay,
-        Some(kept) => {
-            let older = kept.0.clone();
-            kept.set(laid);
-            older
-        }
-        None => {
-            state.kind.encounters.laid = Some(Revised::new(laid));
-            return Moved::Stay;
-        }
-    };
-    let row = state
-        .row_focus
-        .iter()
-        .position(|focus| focus.is_focused(window))
-        .and_then(|at| older.rows.get(at))
-        .map(|item| item.id.clone());
-    let link = state
-        .kind
-        .encounters
-        .links
-        .iter()
-        .find(|(_, focus)| focus.is_focused(window))
-        .map(|(id, _)| id.clone());
-    let moved = match (row, link) {
-        (Some(id), _) => match now.follow(&id, &older) {
-            Followed::At(to) => Moved::Row(to),
-            Followed::Lost => Moved::Tile,
-        },
-        (None, Some(id)) => match now.follow(&id, &older) {
-            Followed::At(_) => Moved::Stay,
-            Followed::Lost => Moved::Tile,
-        },
-        (None, None) => Moved::Stay,
-    };
-    state
-        .kind
-        .encounters
-        .links
-        .retain(|id, _| now.rows.iter().any(|item| item.id == *id));
-    moved
+) -> RowList {
+    let laid = Laid(coming.clone());
+    let kept = &mut root.pages.screen.tile(key, cx).kind.encounters.list;
+    if let Some(list) = kept.as_ref().and_then(|kept| kept.get(&laid)) {
+        return list.clone();
+    }
+    let list = RowList::new(coming.rows.iter().map(|item| {
+        (
+            item.key.clone(),
+            RowParts {
+                act: false,
+                link: linked(&item.row),
+                aside: false,
+            },
+        )
+    }));
+    *kept = Some(Stamped::new(laid, list.clone()));
+    list
+}
+
+/// Whether a row's name is a link: a fight's (Lookup) and a group's (its editor). The run that
+/// may continue and a line that names several files have plain words.
+fn linked(row: &ComingRow) -> bool {
+    matches!(row, ComingRow::Fight(_) | ComingRow::Group(..))
 }
 
 /// The plan's fights and groups still to come, and why no fight can start now; `None` while no
@@ -410,9 +366,9 @@ fn line(row: &ComingRow) -> Line {
 fn row(
     root: &mut SplatRoot,
     (coming, blocked): (&Coming, Option<&str>),
-    key: &TileKey,
-    narrow: bool,
+    (key, narrow): (&TileKey, bool),
     at: usize,
+    controls: &RowControls,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> RowContent {
@@ -423,13 +379,11 @@ fn row(
             hover: None,
             content: div().into_any_element(),
             act: Rc::new(|_, _| {}),
+            act_words: None,
+            aside: None,
         };
     };
-    let state = root.pages.screen.tile(key, cx);
-    let chosen = state
-        .row_focus
-        .get(at)
-        .is_some_and(|focus| focus.is_focused(window));
+    let chosen = root.pages.screen.tile(key, cx).row_focus.held(window) == Some(at);
     let Line {
         second,
         act,
@@ -439,34 +393,19 @@ fn row(
     let name = item.row.name().to_owned();
     let held = act.held(blocked);
     let word = act.word();
-    // The name: cut with `…`, never under its least width; a link while it names one thing,
-    // with its own keyboard kept by its line.
-    let title: AnyElement = match link {
-        Some(target) => {
-            let focus = state
-                .kind
-                .encounters
-                .links
-                .entry(item.id.clone())
-                .or_insert_with(|| cx.focus_handle().tab_stop(true))
-                .clone();
-            kit::Link::new(
-                ElementId::Name(format!("screen-encounter-{}", item.id.key()).into()),
-                name.clone(),
-            )
-            .cut()
-            .keyboard(focus, None, None)
-            .on_click({
-                let key = key.clone();
-                cx.listener(move |root, _, _, cx| {
-                    // The link's press is its own, not the row's act.
-                    cx.stop_propagation();
-                    run_act(root, &key, &target, None);
-                    cx.notify();
-                })
-            })
-            .into_any_element()
-        }
+    // The name: cut with `…`, never under its least width; a link while it names one thing
+    // (the contract's: its focus, its id and its press, which is its own, not the row's act).
+    let title: AnyElement = match link.and_then(|target| {
+        let key = key.clone();
+        controls.link(
+            name.clone(),
+            Rc::new(move |root: &mut SplatRoot, _: &mut Context<SplatRoot>| {
+                run_act(root, &key, &target, None)
+            }),
+            cx,
+        )
+    }) {
+        Some(link) => link.cut().into_any_element(),
         None => kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element(),
     };
     // The act: muted; in the text colour on the row with the keyboard, which Enter presses;
@@ -537,6 +476,8 @@ fn row(
             run_act(root, &key, &act, held.as_deref());
             cx.notify();
         }),
+        act_words: None,
+        aside: None,
     }
 }
 

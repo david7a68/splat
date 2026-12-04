@@ -384,7 +384,10 @@ fn body(
                 cx,
             ),
             PlanRow::Group(row) => group_row(row, &view.group_blocked, cx),
-            PlanRow::Many(row) => many_row(row, &view.group_blocked, cx),
+            PlanRow::Many(row) => {
+                let blocked = row.remove_blocked(&view.group_blocked);
+                many_row(row, blocked, cx)
+            }
             PlanRow::Scene(row) => scene_row(row, &view.fight_blocked, measures.width, window, cx),
         };
         let element = probed(element, probes, move |probe, bounds| {
@@ -1457,13 +1460,8 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
 
 /// A line whose link names several files: its name with no link (no file is the one), and
 /// the files under a warning (`ManyRow::words`). It acts on neither; the line can still go.
-/// A line that names several files. Its removal edits only the session note: the rule of a
-/// one-file row of its kind (a fight's is never blocked; a group's by `group_blocked`).
-fn many_row(
-    row: ManyRow,
-    group_blocked: &Option<String>,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+/// Its removal is held back only by `blocked` (`ManyRow::remove_blocked`).
+fn many_row(row: ManyRow, blocked: Option<String>, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let lead = kit::icon(icons::WARN, Type::Body, c.result.warning).into_any_element();
     let title = kit::text(Type::Body, c.text, row.name.clone()).into_any_element();
@@ -1482,7 +1480,7 @@ fn many_row(
     };
     let items = vec![
         kit::MenuItem::new("Remove from tonight")
-            .blocked(group_blocked.clone().filter(|_| row.group))
+            .blocked(blocked)
             .on_click(on(cx, remove)),
     ];
     row_frame(
