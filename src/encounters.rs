@@ -2441,6 +2441,10 @@ struct Snapshot {
     /// page turns this into `runs_unread` when it has seen this campaign's folder hold runs.
     runs_missing: Option<crate::encounter_run::RunFolderFault>,
     groups: Arc<Vec<Arc<crate::encounter_run::RunGroup>>>,
+    /// Each file of a campaign group whose id two files claim (`groups::claimed`): only the
+    /// plan lists them, so a line names the files; nothing can add or edit one.
+    /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
+    plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
     run_creatures: Arc<Vec<Arc<crate::encounter_run::RunCreature>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
@@ -2506,7 +2510,7 @@ impl Snapshot {
         self.catalogue
             .entries
             .values()
-            .chain(&self.catalogue.duplicate_world)
+            .chain(self.catalogue.duplicate_world())
             .find_map(|candidate| {
                 let npc = &candidate.entry;
                 if npc.kind != "world" || npc.name != name {
@@ -2692,6 +2696,7 @@ impl Snapshot {
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
         let groups = Arc::new(groups::load(&catalogue, &creatures, campaign.id));
+        let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
         let run_creatures = Arc::new(
             creatures
                 .iter()
@@ -2713,6 +2718,7 @@ impl Snapshot {
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
             groups,
+            plan_groups,
             known_creature_names,
             run_creatures,
             scale: Arc::new(scale),
@@ -3753,9 +3759,8 @@ impl Encounters {
                         .map(|template| template.name.clone())
                         .collect(),
                     snapshot
-                        .groups
+                        .plan_groups
                         .iter()
-                        .filter(|group| group.encounter.is_none())
                         .map(|group| group.name.clone())
                         .collect(),
                 )
@@ -3815,9 +3820,7 @@ impl Encounters {
                 .chain(
                     snapshot
                         .catalogue
-                        .duplicate_encounters
-                        .iter()
-                        .filter(|duplicate| duplicate.entry.kind == "encounter")
+                        .claimed(&["encounter"])
                         .map(|duplicate| PlanFight {
                             saved: None,
                             id: duplicate.entry.id,
@@ -4084,12 +4087,9 @@ impl Encounters {
     /// belongs to one encounter comes with that encounter.
     pub fn plan_groups(&self) -> Vec<Arc<crate::encounter_run::RunGroup>> {
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-            snapshot
-                .groups
-                .iter()
-                .filter(|group| group.encounter.is_none())
-                .cloned()
-                .collect()
+            // Resolved by id before any filter (`groups::plan_offer`): a group whose id two
+            // files claim gives every file, so the plan names them and opens none.
+            snapshot.plan_groups.clone()
         })
     }
     /// B4c: whether the plan's refusal for `group` still stands: a draft is unsaved and the
@@ -7451,7 +7451,7 @@ mod tests {
                 .unwrap();
             assert_eq!(snapshot.npc_name_for(&other_stat.entry, &overrides), None);
             if copies > 0 {
-                assert!(!snapshot.catalogue.duplicate_world.is_empty());
+                assert!(snapshot.catalogue.duplicate_world().next().is_some());
             }
         }
     }

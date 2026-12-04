@@ -1,0 +1,488 @@
+//! The words of a list of documents, for a [`Typed`] search that ranks only the documents the
+//! search can match, never the whole list.
+//!
+//! A document is a name and a text, in lower case. [`Typed`] matches a document in three ways, and
+//! the index finds each one's documents without reading a document:
+//!
+//! - the search as typed, anywhere in the name or the text (`name_rank`, `with_text`): each run
+//!   of letters and digits in it lies inside one word of the document, so the documents of the
+//!   words that hold the run ([`WordIndex::suffixes`]); a search of marks only (`-`, `(`) reads
+//!   the documents that have each mark;
+//! - each typed word as a word, the start of a word, or a word a small typo away (`fit`,
+//!   `best_in_set`): the documents of the words in the typed word's prefix range, and of the
+//!   words within its typo limit, found by one walk of the sorted words that leaves out every
+//!   run of words whose shared start is already too far (`typo_words`).
+//!
+//! [`WordIndex::holding_phrase`] gives the documents for a plain `contains` filter the same way.
+//!
+//! What the index gives is a superset of the documents that match: the caller ranks each with
+//! its own rule, so the results and their order are the rule's.
+use super::{Typed, typos_allowed, words};
+use std::collections::HashMap;
+
+/// See the module's words. The one way to make one is [`WordIndex::new`]: an empty index is
+/// the index of no documents (`Default`), with the same parts as any other.
+pub struct WordIndex {
+    /// How many documents the index was made for.
+    len: usize,
+    /// Every different word of the documents, sorted.
+    words: Vec<Box<str>>,
+    /// Each word's documents, in order.
+    docs: Vec<Box<[u32]>>,
+    /// How many documents the words before each word have, summed (one more entry than
+    /// `words`): the size of a prefix range in O(1).
+    before: Vec<usize>,
+    /// Every suffix of every word, as the word and the byte where it starts, sorted by the
+    /// suffix: the words that hold some letters are one range.
+    suffixes: Vec<(u32, u32)>,
+    /// The documents that have each character that is not a letter or a digit.
+    marks: HashMap<char, Box<[u32]>>,
+    /// The letters of the longest word: a typed word longer than it by more than the typo limit
+    /// is within the limit of no word.
+    longest: usize,
+}
+
+impl Default for WordIndex {
+    fn default() -> Self {
+        Self::new(0, |_, _| {})
+    }
+}
+
+impl WordIndex {
+    /// The index of `len` documents. `texts(doc, add)` gives each of a document's texts to
+    /// `add`, in lower case (its name, its text, its other fields); a document it gives none is
+    /// found by no word.
+    pub fn new(len: usize, mut texts: impl FnMut(usize, &mut dyn FnMut(&str))) -> Self {
+        let mut by_word: HashMap<Box<str>, Vec<u32>> = HashMap::new();
+        let mut marks: HashMap<char, Vec<u32>> = HashMap::new();
+        let mut seen: Vec<char> = Vec::new();
+        for doc in 0..len {
+            let number = u32::try_from(doc).expect("fewer than 2^32 documents");
+            seen.clear();
+            texts(doc, &mut |text: &str| {
+                for word in words(text) {
+                    match by_word.get_mut(word) {
+                        Some(docs) => {
+                            if docs.last() != Some(&number) {
+                                docs.push(number);
+                            }
+                        }
+                        None => {
+                            by_word.insert(word.into(), vec![number]);
+                        }
+                    }
+                }
+                seen.extend(text.chars().filter(|c| !c.is_alphanumeric()));
+            });
+            seen.sort_unstable();
+            seen.dedup();
+            for &mark in &seen {
+                marks.entry(mark).or_default().push(number);
+            }
+        }
+        let mut sorted: Vec<(Box<str>, Vec<u32>)> = by_word.into_iter().collect();
+        sorted.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let mut before = Vec::with_capacity(sorted.len() + 1);
+        let mut total = 0;
+        before.push(0);
+        for (_, docs) in &sorted {
+            total += docs.len();
+            before.push(total);
+        }
+        let mut suffixes = Vec::new();
+        for (at, (word, _)) in sorted.iter().enumerate() {
+            let at = u32::try_from(at).expect("fewer than 2^32 words");
+            for (start, _) in word.char_indices() {
+                suffixes.push((at, u32::try_from(start).expect("a short word")));
+            }
+        }
+        let (words, docs): (Vec<Box<str>>, Vec<Box<[u32]>>) = sorted
+            .into_iter()
+            .map(|(word, docs)| (word, docs.into_boxed_slice()))
+            .unzip();
+        suffixes.sort_unstable_by(|a, b| suffix(&words, *a).cmp(suffix(&words, *b)));
+        let longest = words
+            .iter()
+            .map(|word| word.chars().count())
+            .max()
+            .unwrap_or(0);
+        Self {
+            longest,
+            len,
+            words,
+            docs,
+            before,
+            suffixes,
+            marks: marks
+                .into_iter()
+                .map(|(mark, docs)| (mark, docs.into_boxed_slice()))
+                .collect(),
+        }
+    }
+
+    /// The documents `typed` can match by its words, sorted, each once: a superset of the
+    /// documents whose name or text `Typed::name_with_words`, `Typed::creature` or
+    /// `Typed::with_text` ranks. An empty search can match every document.
+    pub fn candidates(&self, typed: &Typed) -> Vec<usize> {
+        if typed.phrase.is_empty() {
+            return (0..self.len).collect();
+        }
+        let mut found: Vec<u32> = Vec::new();
+        self.phrase_documents(&typed.phrase, &mut found);
+        self.word_documents(typed, &mut found);
+        found.sort_unstable();
+        found.dedup();
+        found.into_iter().map(|doc| doc as usize).collect()
+    }
+
+    /// The documents with a text that can hold `phrase` (`text.contains(phrase)`), sorted, each
+    /// once: a superset of those that do. An empty phrase is in every document.
+    pub fn holding_phrase(&self, phrase: &str) -> Vec<usize> {
+        if phrase.is_empty() {
+            return (0..self.len).collect();
+        }
+        let mut found = Vec::new();
+        self.phrase_documents(phrase, &mut found);
+        found.sort_unstable();
+        found.dedup();
+        found.into_iter().map(|doc| doc as usize).collect()
+    }
+
+    /// The documents whose name or text can hold `phrase` as typed: those of the words that hold
+    /// its rarest run of letters and digits, or, with none, those that have its rarest mark.
+    fn phrase_documents(&self, phrase: &str, found: &mut Vec<u32>) {
+        let runs: Vec<Vec<u32>> = words(phrase).map(|run| self.holding(run)).collect();
+        if let Some(words) = runs
+            .iter()
+            .min_by_key(|words| self.documents_of(words.iter().copied()))
+        {
+            for &word in words {
+                found.extend_from_slice(&self.docs[word as usize]);
+            }
+            return;
+        }
+        let rarest = phrase
+            .chars()
+            .map(|mark| self.marks.get(&mark).map_or(0, |docs| docs.len()))
+            .enumerate()
+            .min_by_key(|&(_, count)| count);
+        if let Some((at, count)) = rarest
+            && count > 0
+        {
+            let mark = phrase.chars().nth(at).expect("a mark of the phrase");
+            found.extend_from_slice(&self.marks[&mark]);
+        }
+    }
+
+    /// The documents that have, for the typed word that finds the fewest, a word it fits: a
+    /// word it starts, or one within its typo limit (`fit`).
+    fn word_documents(&self, typed: &Typed, found: &mut Vec<u32>) {
+        let fitting = typed.words.iter().map(|word| {
+            let prefix = self.prefix_range(word);
+            let mut typos = Vec::new();
+            let limit = typos_allowed(word);
+            if limit > 0 {
+                self.typo_words(word, limit, &mut typos);
+            }
+            let count = self.before[prefix.end] - self.before[prefix.start]
+                + self.documents_of(typos.iter().copied());
+            (count, prefix, typos)
+        });
+        if let Some((_, prefix, typos)) = fitting.min_by_key(|(count, ..)| *count) {
+            for word in prefix.chain(typos.into_iter().map(|word| word as usize)) {
+                found.extend_from_slice(&self.docs[word]);
+            }
+        }
+    }
+
+    /// How many documents `words` have, counting a document once for each of its words.
+    fn documents_of(&self, words: impl Iterator<Item = u32>) -> usize {
+        words.map(|word| self.docs[word as usize].len()).sum()
+    }
+
+    /// The words that start with `start`.
+    fn prefix_range(&self, start: &str) -> std::ops::Range<usize> {
+        let from = self.words.partition_point(|word| &**word < start);
+        let to = from + self.words[from..].partition_point(|word| word.starts_with(start));
+        from..to
+    }
+
+    /// The words that hold `run`, each once.
+    fn holding(&self, run: &str) -> Vec<u32> {
+        let from = self
+            .suffixes
+            .partition_point(|&at| suffix(&self.words, at) < run);
+        let to = from
+            + self.suffixes[from..].partition_point(|&at| suffix(&self.words, at).starts_with(run));
+        let mut words: Vec<u32> = self.suffixes[from..to]
+            .iter()
+            .map(|&(word, _)| word)
+            .collect();
+        words.sort_unstable();
+        words.dedup();
+        words
+    }
+
+    /// Every word within `limit` changes of `typed` (`within(word, typed, limit)`), by one walk
+    /// of the sorted words: words that share a start share the rows of the edit table for it,
+    /// and once a start is more than `limit` changes from every start of `typed`, every word
+    /// with that start is passed over. A row holds only the cells within `limit` of its
+    /// diagonal ([`Band`]): any other cell is more than `limit` changes, so the walk's memory is
+    /// O(word length × limit) whatever the words' length.
+    fn typo_words(&self, typed: &str, limit: usize, found: &mut Vec<u32>) {
+        assert!(limit <= MOST_TYPOS, "a typo limit is at most {MOST_TYPOS}");
+        let typed: Vec<char> = typed.chars().collect();
+        if typed.len() > self.longest + limit {
+            return;
+        }
+        // `rows[d]`: the band of the edit row for the first `d` letters of the word, and
+        // `letters`: those letters.
+        let mut rows: Vec<Band> = vec![Band::first(typed.len(), limit)];
+        let mut letters: Vec<char> = Vec::new();
+        let mut at = 0;
+        while at < self.words.len() {
+            let word = &self.words[at];
+            let shared = letters
+                .iter()
+                .zip(word.chars())
+                .take_while(|(a, b)| **a == *b)
+                .count();
+            letters.truncate(shared);
+            rows.truncate(shared + 1);
+            let mut too_far = None;
+            for (byte, letter) in word.char_indices().skip(shared) {
+                letters.push(letter);
+                let row = Band::next(&rows, &letters, &typed, limit);
+                let least = row.least();
+                rows.push(row);
+                #[cfg(test)]
+                ROWS_HELD.with(|most| most.set(most.get().max(rows.len())));
+                if least > limit {
+                    too_far = Some(byte + letter.len_utf8());
+                    break;
+                }
+            }
+            match too_far {
+                Some(end) => {
+                    let start = &word[..end];
+                    at += self.words[at..].partition_point(|word| word.starts_with(start));
+                }
+                None => {
+                    let last = rows.last().expect("row 0 at least");
+                    if last.at(letters.len(), typed.len(), limit) <= limit {
+                        found.push(u32::try_from(at).expect("fewer than 2^32 words"));
+                    }
+                    at += 1;
+                }
+            }
+        }
+    }
+}
+
+/// The suffix `at` names.
+fn suffix(words: &[Box<str>], (word, start): (u32, u32)) -> &str {
+    &words[word as usize][start as usize..]
+}
+
+/// The most typos a typed word is allowed (`typos_allowed`).
+const MOST_TYPOS: usize = 2;
+
+/// The cells of one edit row within `limit` of its diagonal: cell `k` of row `i` is column
+/// `i + k - limit`. A cell outside the band, or outside the table, counts as `limit + 1`, more
+/// than any cell that matters; a value is kept no larger than that.
+#[derive(Clone, Copy)]
+struct Band([u8; 2 * MOST_TYPOS + 1]);
+
+// The longest edit rows a walk held on this thread, for a test of the walk's memory.
+#[cfg(test)]
+thread_local! {
+    static ROWS_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Band {
+    const FAR: u8 = u8::MAX;
+
+    /// Row 0: column `j` costs `j`.
+    fn first(columns: usize, limit: usize) -> Self {
+        let mut cells = [Self::FAR; 2 * MOST_TYPOS + 1];
+        for (k, cell) in cells.iter_mut().enumerate().take(2 * limit + 1) {
+            if let Some(j) = k.checked_sub(limit).filter(|j| *j <= columns) {
+                *cell = Self::capped(j, limit);
+            }
+        }
+        Self(cells)
+    }
+
+    /// The row after the last of `letters`, from the rows before it, as `within` works it out:
+    /// a change adds, removes or replaces one letter, or swaps two letters beside each other.
+    fn next(rows: &[Band], letters: &[char], typed: &[char], limit: usize) -> Self {
+        let i = letters.len();
+        let last = &rows[i - 1];
+        let mut cells = [Self::FAR; 2 * MOST_TYPOS + 1];
+        let far = limit + 1;
+        for k in 0..=2 * limit {
+            let Some(j) = (i + k).checked_sub(limit).filter(|j| *j <= typed.len()) else {
+                continue;
+            };
+            if j == 0 {
+                cells[k] = Self::capped(i, limit);
+                continue;
+            }
+            // Row i - 1 holds column j at k + 1 and column j - 1 at k; this row holds j - 1 at
+            // k - 1. Row i - 2 holds column j - 2 at k.
+            let removed = if k < 2 * limit {
+                usize::from(last.0[k + 1])
+            } else {
+                far
+            };
+            let added = if k > 0 {
+                usize::from(cells[k - 1])
+            } else {
+                far
+            };
+            let cost = usize::from(letters[i - 1] != typed[j - 1]);
+            let mut value = (removed.min(far) + 1)
+                .min(added.min(far) + 1)
+                .min(usize::from(last.0[k]).min(far) + cost);
+            if i > 1 && j > 1 && letters[i - 1] == typed[j - 2] && letters[i - 2] == typed[j - 1] {
+                value = value.min(usize::from(rows[i - 2].0[k]).min(far) + 1);
+            }
+            cells[k] = Self::capped(value, limit);
+        }
+        Self(cells)
+    }
+
+    /// The least cell of the row.
+    fn least(&self) -> usize {
+        usize::from(self.0.iter().copied().min().unwrap_or(Self::FAR))
+    }
+
+    /// Row `i`'s cell of column `j`.
+    fn at(&self, i: usize, j: usize, limit: usize) -> usize {
+        (j + limit)
+            .checked_sub(i)
+            .filter(|k| *k <= 2 * limit)
+            .map_or(limit + 1, |k| usize::from(self.0[k]))
+    }
+
+    fn capped(value: usize, limit: usize) -> u8 {
+        u8::try_from(value.min(limit + 1)).expect("a limit of at most 2")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::within;
+    use super::*;
+
+    /// A small generator, so the words are the same on each run.
+    struct Seed(u64);
+
+    impl Seed {
+        fn next(&mut self, below: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 33) as usize) % below
+        }
+
+        fn word(&mut self) -> String {
+            let letters = ['a', 'b', 'e', 'o', 'r', 's', 't', 'é'];
+            (0..1 + self.next(9))
+                .map(|_| letters[self.next(letters.len())])
+                .collect()
+        }
+    }
+
+    #[test]
+    fn the_walk_finds_exactly_the_words_within_the_limit() {
+        let mut seed = Seed(7);
+        let mut texts: Vec<String> = (0..400)
+            .map(|_| (0..3).map(|_| seed.word()).collect::<Vec<_>>().join(" "))
+            .collect();
+        // Long runs, as an encoded handout pasted in a note: a few long words, and some of
+        // them a change or two away from each other.
+        let long = |seed: &mut Seed, length: usize| -> String {
+            (0..length).map(|_| ['a', 'b', 'é'][seed.next(3)]).collect()
+        };
+        let mut longs: Vec<String> = [40, 300, 2_000]
+            .into_iter()
+            .map(|length| long(&mut seed, length))
+            .collect();
+        let changed = |seed: &mut Seed, word: &str| -> String {
+            let mut letters: Vec<char> = word.chars().collect();
+            match seed.next(3) {
+                0 => {
+                    letters.remove(seed.next(letters.len()));
+                }
+                1 => letters.insert(seed.next(letters.len()), 'o'),
+                _ => {
+                    let at = seed.next(letters.len() - 1);
+                    letters.swap(at, at + 1);
+                }
+            }
+            letters.into_iter().collect()
+        };
+        for at in 0..longs.len() {
+            let near = changed(&mut seed, &longs[at]);
+            longs.push(near);
+        }
+        texts.extend(longs.iter().cloned());
+        let index = WordIndex::new(texts.len(), |doc, add| add(&texts[doc]));
+        let mut typed_words: Vec<String> = (0..300).map(|_| seed.word()).collect();
+        for word in &longs {
+            let once = changed(&mut seed, word);
+            let twice = changed(&mut seed, &once);
+            typed_words.extend([word.clone(), once, twice]);
+        }
+        typed_words.push(long(&mut seed, 16_384));
+        for typed in typed_words {
+            for limit in 1..=2 {
+                ROWS_HELD.with(|most| most.set(0));
+                let mut walked = Vec::new();
+                index.typo_words(&typed, limit, &mut walked);
+                let every: Vec<u32> = (0..index.words.len() as u32)
+                    .filter(|&at| within(&index.words[at as usize], &typed, limit))
+                    .collect();
+                let short: String = typed.chars().take(12).collect();
+                assert_eq!(walked, every, "{short}… within {limit}");
+                // A row is a band of 2 × limit + 1 cells, and a walk holds a row for each
+                // letter of a word start that is still within the limit: never more rows than
+                // the typed word's letters and the limit, whatever the words' length.
+                let rows = ROWS_HELD.with(std::cell::Cell::get);
+                assert!(
+                    rows <= typed.chars().count() + limit + 2,
+                    "{short}…: the walk held {rows} rows"
+                );
+            }
+        }
+        assert_eq!(std::mem::size_of::<Band>(), 2 * MOST_TYPOS + 1);
+    }
+
+    #[test]
+    fn a_run_finds_the_words_that_hold_it() {
+        let texts = [
+            "the werewolf howls",
+            "a winter wolf",
+            "wolves (pack)",
+            "x-ray",
+        ];
+        let index = WordIndex::new(texts.len(), |doc, add| add(texts[doc]));
+        let held = |run: &str| -> Vec<&str> {
+            index
+                .holding(run)
+                .into_iter()
+                .map(|at| &*index.words[at as usize])
+                .collect()
+        };
+        assert_eq!(held("wol"), ["werewolf", "wolf", "wolves"]);
+        assert_eq!(held("olf"), ["werewolf", "wolf"]);
+        assert!(held("wolfs").is_empty());
+        let docs = |query: &str| index.candidates(&Typed::new(query));
+        assert_eq!(docs("(pa"), [2]);
+        assert_eq!(docs("-"), [3]);
+        assert_eq!(docs("!"), Vec::<usize>::new());
+        assert_eq!(docs(""), [0, 1, 2, 3]);
+    }
+}

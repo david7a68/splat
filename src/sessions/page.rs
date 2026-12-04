@@ -651,6 +651,12 @@ pub struct Sessions {
     plan_model: plan::PlanModelCache,
     /// What the plan's closed rows read from their data, kept by its inputs' revisions.
     plan_projection: plan::ProjectionCache,
+    /// The played session's plan from its note's file while another session is selected
+    /// (`gv_coming`), with no change to the selection: the checked read and its caches in one
+    /// owner (`plan::PlayedPlan`).
+    played_plan: Option<plan::PlayedPlan>,
+    /// The count of reads of the played note: each read's revision, which never repeats.
+    played_reads: u64,
     /// The plan's fights and groups still to come, for what they were worked out from
     /// (`gv_coming`), with a new revision each time they are worked out.
     coming: Option<(
@@ -1680,6 +1686,9 @@ impl Sessions {
             {
                 draft.follow_disk();
             }
+            if let Some(read) = &mut self.played_plan {
+                read.follow_disk(&mut self.played_reads);
+            }
         }
         // Round 30 re-check N1 of PR 400: a kept `Recording saved: …` must end when its file goes
         // also with no input, so while one is kept the app wakes for the next disk check. Only
@@ -2234,6 +2243,8 @@ impl Sessions {
         }
         // The plan's Add result is the session's open plan's: a select ends it.
         self.end_plan_add();
+        // The draft that was open may have saved the played note: it is read again.
+        self.played_plan = None;
         self.selected = session;
         self.caret_to_show = None;
         self.note_scroll_to_top = true;
@@ -4061,7 +4072,8 @@ impl Sessions {
                     title: note.label(),
                     detail: format!("Session note · {}", note.date),
                     // Search shows found lines as they read: a travel check's mark is no word.
-                    text: words_to_read(&crate::timeline::checks::without_marks(&body), book),
+                    text: words_to_read(&crate::timeline::checks::without_marks(&body), book)
+                        .into(),
                     place: WrittenIn::Session(note.id),
                 })
             })
@@ -4084,7 +4096,8 @@ impl Sessions {
                 .into_iter()
                 .filter(|part| !part.trim().is_empty())
                 .collect::<Vec<_>>()
-                .join("\n\n"),
+                .join("\n\n")
+                .into(),
                 place: WrittenIn::Event(event.id.clone()),
             }
         }));
