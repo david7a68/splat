@@ -665,39 +665,29 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     } else {
         Button::primary("lookup-save-npc", "Save NPC")
     };
+    // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
+    // (`kit::button::line`).
     column
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(S)
-                .child(
-                    save.density(Density::Read)
-                        .on_click(cx.listener(|root, _, _, cx| {
-                            root.app.lookup.save_generated();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::secondary("lookup-reroll", "Reroll")
-                        .icon(icons::DICE)
-                        .density(Density::Read)
-                        .on_click(cx.listener(|root, _, _, cx| {
-                            root.app.lookup.generate();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::quiet("lookup-discard-npc", "Discard")
-                        .density(Density::Read)
-                        .on_click(cx.listener(|root, _, _, cx| {
-                            root.app.lookup.discard_generated();
-                            cx.notify();
-                        })),
-                ),
-        )
+        .child(kit::button::line([
+            save.density(Density::Read)
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.app.lookup.save_generated();
+                    cx.notify();
+                })),
+            Button::secondary("lookup-reroll", "Reroll")
+                .icon(icons::DICE)
+                .density(Density::Read)
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.app.lookup.generate();
+                    cx.notify();
+                })),
+            Button::quiet("lookup-discard-npc", "Discard")
+                .density(Density::Read)
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.app.lookup.discard_generated();
+                    cx.notify();
+                })),
+        ]))
         .into_any_element()
 }
 

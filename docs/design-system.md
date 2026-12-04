@@ -363,7 +363,8 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   icon in the gutter. In less room it gives up its keyboard hint, then its words (its icon alone,
   centred), then its icon. Nothing it holds paints outside its rect.
 - Actions on one line that may wrap (Lookup's `New NPC “…”` and `New location “…”`, World's `Make NPC`
-  and `Make location`) are one `button::line`. Every action that starts a line, the first line or one it
+  and `Make location`, a generated NPC's `Save NPC`, `Reroll` and `Discard`, the run's armed action's
+  choices) are one `button::line`. Every action that starts a line, the first line or one it
   wrapped to, stands at the text edge (a quiet one with its words there, its padding in the gutter), and
   actions on one line stand at least `S` apart. Where a line wraps is the layout's: no caller marks an
   action `line_start` by its place in the list.

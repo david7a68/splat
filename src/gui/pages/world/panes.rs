@@ -363,29 +363,19 @@ fn card_view(
             c.muted,
             format!("Will save {}", card.save_path),
         ))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(theme::S)
-                .child(
-                    save.density(theme::Density::Read)
-                        .on_click(act_on(cx, CardAct::Save)),
-                )
-                .child(
-                    kit::Button::secondary("world-card-again", "Reroll")
-                        .icon(icons::DICE)
-                        .density(theme::Density::Read)
-                        .on_click(act_on(cx, CardAct::Again)),
-                )
-                .child(
-                    kit::Button::quiet("world-card-discard", "Discard")
-                        .density(theme::Density::Read)
-                        .on_click(act_on(cx, CardAct::Discard)),
-                ),
-        )
+        // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
+        // (`kit::button::line`).
+        .child(kit::button::line([
+            save.density(theme::Density::Read)
+                .on_click(act_on(cx, CardAct::Save)),
+            kit::Button::secondary("world-card-again", "Reroll")
+                .icon(icons::DICE)
+                .density(theme::Density::Read)
+                .on_click(act_on(cx, CardAct::Again)),
+            kit::Button::quiet("world-card-discard", "Discard")
+                .density(theme::Density::Read)
+                .on_click(act_on(cx, CardAct::Discard)),
+        ]))
         .into_any_element()
 }
 
