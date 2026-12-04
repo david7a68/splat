@@ -390,6 +390,57 @@ pub struct Book {
     /// The same changes, and each change of the file's bytes as read or written, as a
     /// `Revision` that a `Memo` can key by.
     revision: BookRevision,
+    /// The events by the run they record, made again only when `revision` moves
+    /// (`events_by_run`).
+    by_run: crate::design::memo::Memo<crate::design::memo::Revision, std::sync::Arc<EventsByRun>>,
+}
+
+/// The positions of the events that record each run, in the events' order (issue #1048).
+#[derive(Default)]
+pub struct EventsByRun(std::collections::HashMap<Uuid, Vec<usize>>);
+
+impl EventsByRun {
+    /// Made with one walk of `events`.
+    pub fn new(events: &[Event]) -> Self {
+        crate::walks::walked(events.len());
+        let mut by_run: std::collections::HashMap<Uuid, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (at, event) in events.iter().enumerate() {
+            if let Some(run) = event.run {
+                by_run.entry(run).or_default().push(at);
+            }
+        }
+        Self(by_run)
+    }
+}
+
+/// The events and where each run's are: what a reader of them looks a run's events up in. A
+/// walk of them is counted (`walks::rows_walked`).
+#[derive(Clone, Copy)]
+pub struct RunEvents<'a> {
+    events: &'a [Event],
+    by_run: &'a EventsByRun,
+}
+
+impl<'a> RunEvents<'a> {
+    /// `by_run` must be made from `events` (`Book::events_by_run`, or `EventsByRun::new`).
+    pub fn new(events: &'a [Event], by_run: &'a EventsByRun) -> Self {
+        Self { events, by_run }
+    }
+
+    /// The events that record the run `run`, in the events' order, with their positions.
+    pub fn of_run(&self, run: Uuid) -> impl DoubleEndedIterator<Item = (usize, &'a Event)> + 'a {
+        let events = self.events;
+        self.by_run
+            .0
+            .get(&run)
+            .into_iter()
+            .flatten()
+            .map(move |&at| {
+                crate::walks::walked(1);
+                (at, &events[at])
+            })
+    }
 }
 
 /// [`Book`]'s revision: it advances with `changes` and when `baseline` changes.
@@ -852,6 +903,16 @@ impl Book {
     /// What a `Memo` keys the events and the file's bytes by.
     pub fn revision(&self) -> crate::design::memo::Revision {
         self.revision.0.revision()
+    }
+
+    /// The events by the run they record, made again only when the events can have changed
+    /// (`revision`).
+    pub fn events_by_run(&mut self) -> std::sync::Arc<EventsByRun> {
+        let revision = self.revision();
+        let events = &self.events;
+        self.by_run
+            .get_or(revision, || std::sync::Arc::new(EventsByRun::new(events)))
+            .clone()
     }
 
     pub fn changes(&self) -> u64 {

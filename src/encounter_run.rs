@@ -4841,6 +4841,24 @@ pub(crate) fn saved_time(at: u64, now: u64) -> String {
     }
 }
 
+/// When the words `saved_time(at, now)` gives next change: until then a later clock gives the
+/// same words, so a page can keep them (issue #1048). `u64::MAX`: never (a date).
+pub(crate) fn saved_time_until(at: u64, now: u64) -> u64 {
+    let date = (at / 86_400 + 2) * 86_400;
+    if now >= date {
+        return u64::MAX;
+    }
+    let age = now.saturating_sub(at);
+    let next_age = match age {
+        0..60 => 60,
+        60..3600 => (age / 60 + 1) * 60,
+        3600..86400 => (age / 3600 + 1) * 3600,
+        86400..172800 => 172_800,
+        _ => (age / 86_400 + 1) * 86_400,
+    };
+    at.saturating_add(next_age).min(date)
+}
+
 pub use splat_content_ui::roster::calendar_date;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -11266,6 +11284,21 @@ mod tests {
             saved_time(now - 3 * 86_400, now),
             calendar_date(now - 3 * 86_400)
         );
+        // Issue #1048: the ledger keeps the age words until `saved_time_until`, so they are the
+        // same until then and change there.
+        for at in [now, now - 86_400 + 17] {
+            for now in (at.saturating_sub(30)..at + 4 * 86_400).step_by(13) {
+                let words = saved_time(at, now);
+                let until = saved_time_until(at, now);
+                assert!(until > now, "{at} {now}");
+                if until == u64::MAX {
+                    assert_eq!(saved_time(at, now + 30 * 86_400), words, "{at} {now}");
+                } else {
+                    assert_eq!(saved_time(at, until - 1), words, "{at} {now}");
+                    assert_ne!(saved_time(at, until), words, "{at} {now}");
+                }
+            }
+        }
     }
 
     #[test]

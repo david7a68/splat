@@ -97,19 +97,106 @@ impl Roster {
     }
 }
 
-/// The template a run came from. A save with no record of it matches by name, but only when
-/// one template has that name: entries can share a name, and a wrong match would hide one.
-pub fn template_of<'a>(run: &SavedRunInfo, templates: &'a [Template]) -> Option<&'a Template> {
-    if let Some(source) = run.source {
-        return templates.iter().find(|template| template.id == source);
+/// The encounter notes the page lists, in its order (by name, in any case), with where they are
+/// by id and by name, made with the rows (issue #1048). The rows are private: a walk of them goes
+/// through [`Templates::iter`], which counts each row (`walks::rows_walked`), and a run's
+/// encounter is a look-up.
+#[derive(Default)]
+pub struct Templates {
+    rows: Vec<Template>,
+    /// The first row with each id: two files can hold one id (a sync conflict's copy).
+    by_id: std::collections::HashMap<Uuid, usize>,
+    /// The row with each name; `None` when two rows have it.
+    by_name: std::collections::HashMap<String, Option<usize>>,
+}
+
+impl Templates {
+    pub fn new(mut rows: Vec<Template>) -> Self {
+        rows.sort_by_key(|template| template.name.to_lowercase());
+        crate::walks::walked(rows.len());
+        let mut by_id = std::collections::HashMap::new();
+        let mut by_name = std::collections::HashMap::new();
+        for (at, template) in rows.iter().enumerate() {
+            by_id.entry(template.id).or_insert(at);
+            by_name
+                .entry(template.name.clone())
+                .and_modify(|only: &mut Option<usize>| *only = None)
+                .or_insert(Some(at));
+        }
+        Self {
+            rows,
+            by_id,
+            by_name,
+        }
     }
-    let name = run
-        .encounter
-        .split_once(" · saved ")
-        .map_or(run.encounter.as_str(), |(name, _)| name);
-    let mut named = templates.iter().filter(|template| template.name == name);
-    let first = named.next()?;
-    named.next().is_none().then_some(first)
+
+    /// Every row, in the page's order: a walk, and each row it passes is counted.
+    pub fn iter(&self) -> impl Iterator<Item = &Template> + '_ {
+        self.rows.iter().inspect(|_| crate::walks::walked(1))
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The rows, in the page's order, without their index.
+    pub fn into_rows(self) -> Vec<Template> {
+        self.rows
+    }
+
+    /// `template` in place of the row of its file, or added, in the page's order.
+    pub fn put(&mut self, template: Template) {
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.retain(|row| row.path != template.path);
+        rows.push(template);
+        *self = Self::new(rows);
+    }
+
+    /// The template a run came from. A save with no record of it matches by name, but only
+    /// when one template has that name: entries can share a name, and a wrong match would hide
+    /// one.
+    pub fn of(&self, run: &SavedRunInfo) -> Option<&Template> {
+        match run.source {
+            Some(source) => self.first_with_id(source),
+            None => self.named_once(crate::saved_runs::saved_name(&run.encounter)),
+        }
+    }
+
+    /// The first row with the id `id`.
+    pub fn first_with_id(&self, id: Uuid) -> Option<&Template> {
+        self.at(self.by_id.get(&id).copied())
+    }
+
+    /// The row named `name`, while no other row has that name.
+    pub fn named_once(&self, name: &str) -> Option<&Template> {
+        self.at(self.by_name.get(name).copied().flatten())
+    }
+
+    fn at(&self, at: Option<usize>) -> Option<&Template> {
+        let template = &self.rows[at?];
+        crate::walks::walked(1);
+        Some(template)
+    }
+}
+
+/// One row by its place in the page's order: no walk.
+impl std::ops::Index<usize> for Templates {
+    type Output = Template;
+    fn index(&self, at: usize) -> &Template {
+        &self.rows[at]
+    }
+}
+
+impl<'a> IntoIterator for &'a Templates {
+    type Item = &'a Template;
+    type IntoIter = Box<dyn Iterator<Item = &'a Template> + 'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
 }
 
 /// Read the state from old and current run labels without exposing round zero.

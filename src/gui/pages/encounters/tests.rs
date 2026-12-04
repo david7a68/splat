@@ -45,7 +45,58 @@ fn encounter_list() {
         "a Ready row's Start fight"
     );
     assert!(shell.bounds("Resume").is_some(), "the paused run's Resume");
+    // Issue #1048: the ledger's data is kept by the revisions of what it is made from, so a
+    // frame where none changed makes none: it walks no saved run, and no encounter, group or
+    // Timeline event.
+    shell.settle();
+    let walked = || {
+        (
+            crate::encounters::rows_walked(),
+            crate::encounters::ledger_rows_walked(),
+        )
+    };
+    let before = walked();
+    shell.frame_cost(5);
+    assert_eq!(
+        walked(),
+        before,
+        "a quiet frame of the ledger walks no run, encounter, group or event"
+    );
     shell.capture("encounter-build__01-encounter-list__1200x800");
+    // One build at 200 encounters, each with a group, and 200 runs of them, each with a Timeline
+    // event, walks each row a bounded number of times: each question of a row is a look-up,
+    // not a search of the others. The count holds the setup's walks too.
+    let (encounters, runs) = (200, 200);
+    let before = walked();
+    shell.update(|root, _, _| {
+        for run in root.app.encounters.simulate_scale(encounters, runs) {
+            root.app
+                .timeline
+                .add(crate::timeline::Kind::Encounter, None);
+            root.app
+                .timeline
+                .events
+                .last_mut()
+                .expect("the new event")
+                .run = Some(run);
+        }
+    });
+    assert!(
+        shell.bounds("More actions for Scale fight 198").is_some(),
+        "the ledger lists the new encounters"
+    );
+    let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
+    let rows = encounters + runs;
+    assert!(
+        run_walks <= 6 * rows,
+        "a ledger build walks each run a bounded number of times: {run_walks} for {rows} rows"
+    );
+    let rows = 2 * encounters + runs;
+    assert!(
+        other_walks <= 6 * rows,
+        "a ledger build walks each encounter, group and event a bounded number of times: \
+         {other_walks} for {rows} rows"
+    );
     let mut shell = small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
