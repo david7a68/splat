@@ -141,39 +141,26 @@ pub fn unread(path: &Path) -> bool {
     fs::read_to_string(path).map_or(true, |text| unreadable_note(path, &text))
 }
 
-/// Every note in the folder, newest first. Other Markdown files there are not sessions.
+/// Every note in the folder, newest first. Other Markdown files there are not sessions. It
+/// reads every file: the Sessions page's list comes from its `SessionFolder`, which reads only
+/// the files that changed.
 pub fn list_notes(folder: &Path) -> Vec<Note> {
-    list_notes_after(folder, &[])
+    let notes = note_paths(folder)
+        .into_iter()
+        .filter_map(|path| parse_note(&path, &fs::read_to_string(&path).ok()?))
+        .collect();
+    order_notes(folder, notes, &known_notes(folder))
 }
 
-/// The folder's notes as [`list_notes`] gives them, when `before` was the last list. A note of
-/// `before` whose file is still in the folder but cannot be read as a session now ([`unread`]:
-/// a sync left bytes that are not text, or properties that do not parse) keeps its last read,
-/// until its file reads again or goes. One broken file stops only itself: its session stays
-/// listed (and played), and opening it names the file.
-pub fn list_notes_after(folder: &Path, before: &[Note]) -> Vec<Note> {
-    let paths = note_paths(folder);
-    let mut notes: Vec<Note> = paths
-        .iter()
-        .filter_map(|path| parse_note(path, &fs::read_to_string(path).ok()?))
-        .collect();
-    if !before.is_empty() {
-        let ids: std::collections::HashSet<Uuid> = notes.iter().map(|note| note.id).collect();
-        let paths: std::collections::HashSet<&PathBuf> = paths.iter().collect();
-        let kept: Vec<Note> = before
-            .iter()
-            .filter(|note| {
-                !ids.contains(&note.id) && paths.contains(&note.path) && unread(&note.path)
-            })
-            .map(|note| Note {
-                also: Vec::new(),
-                ..note.clone()
-            })
-            .collect();
-        notes.extend(kept);
-    }
-    // The plainest name first, so that a copy such as `Session 12 (conflict).md` never wins.
-    let known = known_notes(folder);
+/// The list's order of `notes` (one per file): the files that claim one session become one
+/// note, at its plainest name (the name `known` gives it, then the shortest path), so a copy
+/// such as `Session 12 (conflict).md` never wins, and the others are its `also`. Then the
+/// newest first: by number, then date, then path.
+pub fn order_notes(
+    folder: &Path,
+    mut notes: Vec<Note>,
+    known: &std::collections::BTreeMap<Uuid, PathBuf>,
+) -> Vec<Note> {
     notes.sort_by_key(|note| {
         (
             known
@@ -184,10 +171,14 @@ pub fn list_notes_after(folder: &Path, before: &[Note]) -> Vec<Note> {
         )
     });
     let mut unique: Vec<Note> = Vec::new();
+    let mut at: std::collections::HashMap<Uuid, usize> = std::collections::HashMap::new();
     for note in notes {
-        match unique.iter_mut().find(|kept| kept.id == note.id) {
-            Some(kept) => kept.also.push(note.path),
-            None => unique.push(note),
+        match at.get(&note.id) {
+            Some(&kept) => unique[kept].also.push(note.path),
+            None => {
+                at.insert(note.id, unique.len());
+                unique.push(note);
+            }
         }
     }
     unique.sort_by(|a, b| {

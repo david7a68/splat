@@ -3,9 +3,9 @@
 use super::{
     Apply, DEFAULT_FOLDER, Draft, DraftState, Dropped, NewNote, Note, NoteUndo, Recording,
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
-    insert_in_plan, linked_names, list_notes_after, list_recordings, list_templates,
-    new_recording_path, parts_of, plain_links, recording_title, rename_links, rename_links_in_file,
-    save_folder, unreadable_notes, update_details, without_empty_sections, without_own_heading,
+    insert_in_plan, linked_names, list_recordings, list_templates, new_recording_path, parts_of,
+    plain_links, recording_title, rename_links, rename_links_in_file, save_folder, update_details,
+    without_empty_sections, without_own_heading,
 };
 use crate::design::Color;
 use crate::state_context::StateContext;
@@ -697,6 +697,8 @@ pub struct Sessions {
     played: Option<(PlayedInputs, Played, Option<String>)>,
     /// The notes' revision the Timeline's session links were made from.
     links_of: Option<crate::design::memo::Revision>,
+    /// The folder as last read: the one source of `notes`, `unreadable` and `mentions`.
+    folder_read: super::folder_read::SessionFolder,
     unreadable: Vec<String>,
     mentions: BTreeMap<Uuid, Vec<String>>,
     selected: Option<Uuid>,
@@ -2155,6 +2157,7 @@ impl Sessions {
             }
             self.mentions.clear();
             self.templates.clear();
+            self.folder_read = super::folder_read::SessionFolder::default();
             return;
         };
         if !folder.is_dir() {
@@ -2162,47 +2165,45 @@ impl Sessions {
             return;
         }
         self.folder_error = None;
-        // A listed note whose file a sync broke keeps its last read (`list_notes_after`).
-        let notes = list_notes_after(folder, &self.notes);
-        // A new, renamed or removed note: the campaign's content holds session notes too, so
-        // Lookup and Read's links find it. A new number or title too: Lookup and World name a
-        // session by its label (round 28 FC8).
-        let place = |notes: &[Note]| -> Vec<(Uuid, PathBuf, String)> {
-            notes
-                .iter()
-                .map(|note| (note.id, note.path.clone(), note.label()))
-                .collect()
-        };
-        let changed = place(&notes) != place(&self.notes);
-        self.wants_index_refresh |= changed;
-        if changed {
-            // Row 123: a plan line's owners are checked again only now.
-            self.notes_revision += 1;
-        }
-        // The same notes again (the five-second look) keep their revision.
-        self.notes.revise(|kept| {
-            if *kept == notes {
-                return crate::design::memo::Changed::No;
+        // The folder as last read (`SessionFolder`): a scan reads only the files whose stamp
+        // changed, so a quiet scan reads none and leaves the list, its revision, the names and
+        // Read's prepared words as they are.
+        if self.folder_read.scan(folder, std::time::SystemTime::now()) {
+            let notes = self.folder_read.notes().to_vec();
+            // A new, renamed or removed note: the campaign's content holds session notes too,
+            // so Lookup and Read's links find it. A new number or title too: Lookup and World
+            // name a session by its label (round 28 FC8).
+            let place = |notes: &[Note]| -> Vec<(Uuid, PathBuf, String)> {
+                notes
+                    .iter()
+                    .map(|note| (note.id, note.path.clone(), note.label()))
+                    .collect()
+            };
+            let changed = place(&notes) != place(&self.notes);
+            self.wants_index_refresh |= changed;
+            if changed {
+                // Row 123: a plan line's owners are checked again only now.
+                self.notes_revision += 1;
             }
-            *kept = notes;
-            crate::design::memo::Changed::Yes
-        });
-        // A new, renamed or removed note can change which titles are shared.
-        self.last_time = None;
-        self.carries.scanned();
-        if let Err(error) = super::remember_notes(folder, &self.notes) {
+            // The same notes again keep their revision.
+            self.notes.revise(|kept| {
+                if *kept == notes {
+                    return crate::design::memo::Changed::No;
+                }
+                *kept = notes;
+                crate::design::memo::Changed::Yes
+            });
+            // A new, renamed or removed note can change which titles are shared.
+            self.last_time = None;
+            // Read's embeds show session notes: a changed note prepares them again.
+            self.carries.scanned();
+            self.unreadable = self.folder_read.unreadable().to_vec();
+            self.mentions = self.folder_read.mentions();
+        }
+        if let Err(error) = self.folder_read.remember() {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
-        self.unreadable = unreadable_notes(folder);
         self.templates = list_templates(folder);
-        self.mentions = self
-            .notes
-            .iter()
-            .filter_map(|note| {
-                let text = fs::read_to_string(&note.path).ok()?;
-                Some((note.id, timeline::referenced_ids(&text)))
-            })
-            .collect();
     }
 
     fn refresh_recordings(&mut self) {

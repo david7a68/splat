@@ -13,6 +13,8 @@ pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
     FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
 };
+#[path = "sessions/folder_read.rs"]
+pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
 #[path = "sessions/slash.rs"]
@@ -164,21 +166,6 @@ pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String
         return Ok(());
     }
     replace_owned_io(index, &text).map_err(|error| not_saved(&error))
-}
-
-/// Notes that claim a session but cannot be read, by file name. Their files are safe.
-pub fn unreadable_notes(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|file| file.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "md"))
-        .filter(|path| fs::read_to_string(path).is_ok_and(|text| unreadable_note(path, &text)))
-        .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
-        .collect();
-    names.sort();
-    names
 }
 
 fn free_path(folder: &Path, stem: &str, extension: &str) -> PathBuf {
@@ -3703,7 +3690,98 @@ mod tests {
             "Mentions session_id in passing",
         )
         .unwrap();
-        assert_eq!(unreadable_notes(dir.path()), ["Broken.md"]);
+        let mut folder = folder_read::SessionFolder::default();
+        folder.scan(dir.path(), std::time::SystemTime::now());
+        assert_eq!(folder.unreadable(), ["Broken.md"]);
+    }
+
+    /// Issue 1057: a scan reads only the files whose stamp changed. The same counts at 150 and
+    /// at 1,500 notes: a quiet scan reads none, one changed note one, one new note one, a removed
+    /// note none, and Splat's own save of a note one, with its words in the list.
+    #[test]
+    fn a_scan_reads_only_the_files_that_changed() {
+        fn note_text(id: Uuid, number: usize, title: &str) -> String {
+            format!(
+                "---\nsession_id: {id}\nsession_number: {number}\nsession_title: {title}\n\
+                 session_date: 2026-11-01\n---\n\n## What happened\n\nWords.\n"
+            )
+        }
+        let counts = |size: usize| -> Vec<usize> {
+            let dir = tempfile::tempdir().unwrap();
+            let ids: Vec<Uuid> = (0..size).map(|_| Uuid::new_v4()).collect();
+            for (at, id) in ids.iter().enumerate() {
+                fs::write(
+                    dir.path().join(format!("Session {at}.md")),
+                    note_text(*id, at, "Ford"),
+                )
+                .unwrap();
+            }
+            // A scan a minute on: every file's stamp is past a tick, as in a campaign at rest.
+            let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+            let mut folder = folder_read::SessionFolder::default();
+            let mut reads = Vec::new();
+            let mut scan = |folder: &mut folder_read::SessionFolder| {
+                let before = folder_read::file_reads();
+                folder.scan(dir.path(), later());
+                reads.push(folder_read::file_reads() - before);
+            };
+            scan(&mut folder);
+            assert_eq!(
+                folder.notes().len(),
+                size,
+                "the first scan lists every note"
+            );
+            folder.remember().unwrap();
+            scan(&mut folder);
+            let changed = dir.path().join("Session 7.md");
+            fs::write(&changed, note_text(ids[7], 7, "Ford at night")).unwrap();
+            scan(&mut folder);
+            let title = |folder: &folder_read::SessionFolder, id: Uuid| {
+                folder
+                    .notes()
+                    .iter()
+                    .find(|note| note.id == id)
+                    .unwrap()
+                    .title
+                    .clone()
+            };
+            assert_eq!(title(&folder, ids[7]), "Ford at night", "the changed note");
+            fs::write(
+                dir.path().join("Session new.md"),
+                note_text(Uuid::new_v4(), size, "Ford"),
+            )
+            .unwrap();
+            scan(&mut folder);
+            assert_eq!(folder.notes().len(), size + 1, "the new note");
+            fs::remove_file(dir.path().join("Session 3.md")).unwrap();
+            scan(&mut folder);
+            assert_eq!(folder.notes().len(), size, "the removed note left");
+            let saved = folder
+                .notes()
+                .iter()
+                .find(|note| note.id == ids[9])
+                .unwrap()
+                .clone();
+            update_details(&saved, "Ford by the mill", "2026-11-02", 9).unwrap();
+            scan(&mut folder);
+            assert_eq!(
+                title(&folder, ids[9]),
+                "Ford by the mill",
+                "Splat's own save is in the list"
+            );
+            reads
+        };
+        let small = counts(150);
+        assert_eq!(
+            small,
+            [150, 0, 1, 1, 0, 1],
+            "first, quiet, changed, new, removed, saved"
+        );
+        assert_eq!(
+            counts(1_500)[1..],
+            small[1..],
+            "the same reads at 1,500 notes"
+        );
     }
 
     #[test]
