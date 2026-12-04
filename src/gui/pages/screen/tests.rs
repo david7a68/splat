@@ -3948,7 +3948,8 @@ fn words_at(shell: &mut Shell, id: &str, words: &str) -> Bounds<Pixels> {
 /// digits; the settings' Save writes the tile's actions in the order they were ticked, with the
 /// page's Undo, and a Save after an outside change of the tile says so. Two actions with one
 /// label: the tile's reference names both and presses neither, and the settings tell them apart
-/// (`nth`), so a tile presses the one it names and shows that act's result only. Captures:
+/// by what they do (`does`), so a tile presses the one it names, also after an edit swaps the
+/// two, and shows that act's result only. Captures:
 /// content and least span, focused with a footer line, the amount field and its refusal, a
 /// missing action, the settings dialog, and the result of an act that recorded nothing.
 #[test]
@@ -4206,7 +4207,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.click("Arrange");
         shell.click("id:screen-settings-table-none");
         shell.capture(&format!("screen-quick__07-two-of-one-label__{suffix}"));
-        shell.click("Enter room (2) · Elapsed race time");
+        shell.click("Enter room (+20) · Elapsed race time");
         shell.click("Save");
         let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let none = written["grids"][0]["tiles"]
@@ -4218,23 +4219,31 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             .clone();
         assert_eq!(
             none["actions"],
-            serde_json::json!([{ "tracker": "race_clock", "label": "Enter room", "nth": 2 }]),
-            "the reference names the second"
+            serde_json::json!([{ "tracker": "race_clock", "label": "Enter room", "does": { "add": 20 } }]),
+            "the reference names the second by what it does"
         );
         shell.click("Done");
+        // An edit swaps the two: the reference still names the one that adds 20.
+        let swapped = twice.replacen(
+            ">     - label: Enter room\n>       add: 10\n>     - label: Enter room\n>       add: 20",
+            ">     - label: Enter room\n>       add: 20\n>     - label: Enter room\n>       add: 10",
+            1,
+        );
+        assert_ne!(swapped, twice, "the edit swaps them");
+        tournament_changed(&mut shell, swapped.as_bytes());
         shell.click("id:screen-quick-table-none-0");
         assert_eq!(race_clock(&mut shell), clock + 20, "the second: +20");
         assert!(
             in_tile(&mut shell, "none", "Undo: Enter room"),
             "its result is in the tile that pressed it"
         );
-        // The first, pressed on Trackers, is not this tile's act.
+        // The other, pressed on Trackers (second now), is not this tile's act.
         shell.press("ctrl-t");
         crate::gui::pages::trackers::tests::press_in_view(
             &mut shell,
-            "id:trackers-action-race_clock--0-0",
+            "id:trackers-action-race_clock--0-1",
         );
-        assert_eq!(race_clock(&mut shell), clock + 30, "the first: +10");
+        assert_eq!(race_clock(&mut shell), clock + 30, "the other: +10");
         assert!(
             !in_tile(&mut shell, "none", "Undo: Enter room"),
             "the tile shows no result of the first"

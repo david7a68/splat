@@ -12,9 +12,10 @@ pub struct QuickRef<'a> {
 
 /// A quick action as a view outside the trackers keeps it (a DM screen tile's choice): the
 /// tracker, the line of a tracker with `per`, the action's label, with the ledger's own field
-/// names, and, when the tracker has two actions of that label, which one it is (`nth`, from 1).
-/// It names the action, not its place in `quick`, so an edit of the house rule note that moves
-/// the action keeps it chosen, and one that removes it leaves it missing.
+/// names, and, when the tracker has two actions of that label, what it does (`Does`). It names
+/// the action, not its place in `quick` or among its label's actions, so an edit of the house
+/// rule note that moves the action keeps it chosen, and one that removes or changes it leaves it
+/// missing: it never names another action.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionRef {
@@ -22,18 +23,18 @@ pub struct ActionRef {
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
     pub label: String,
-    /// Of the tracker's actions with this label, which one, from 1: only when there are two or
-    /// more. Without it, a label that a later edit gives a second action names both.
+    /// What the action does: only when the tracker has two or more actions with this label.
+    /// Without it, a label that a later edit gives a second action names both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nth: Option<u32>,
+    pub does: Option<Does>,
 }
 
 impl ActionRef {
-    /// Its name as the Trackers view names the action's button: `Take seal: Party` on a line of
-    /// a tracker with `per`, else the label alone; `Tip (2)` for the second of two `Tip`s.
+    /// Its name: `Take seal: Party` on a line of a tracker with `per`, else the label alone;
+    /// `Tip (+2)` for the one of two `Tip`s that adds 2.
     pub fn words(&self) -> String {
-        let label = match self.nth {
-            Some(nth) => format!("{} ({nth})", self.label),
+        let label = match &self.does {
+            Some(does) => format!("{} ({})", self.label, does.words()),
             None => self.label.clone(),
         };
         match &self.line {

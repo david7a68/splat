@@ -4058,7 +4058,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
   ticked, as secondary buttons that wrap. Each chosen action resolves by one function
   (`QuickActions::resolve`) to one action, several, or none, and the settings, a press, a digit and the
   result's owner all take that one action. Two actions of one tracker with one label are told apart by
-  which they are (`Tip (2)`). A press makes the action's changes through the trackers' own path (an action
+  what they do (`Tip (+2)`), never by their place, so an edit that moves one never makes the tile press
+  the other; one removed or changed shows as missing. A press makes the action's changes through the trackers' own path (an action
   that asks opens its amount field in the button's place, with the action's name as its placeholder and the
   buttons' height; only the view that opened it draws it and gives it the keyboard), and its result line
   with `Undo` is in the tile's footer. The digits 1 to 9 press action N while the tile has the keyboard, and

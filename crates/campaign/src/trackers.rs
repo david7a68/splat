@@ -96,22 +96,73 @@ pub struct Quick {
 }
 
 /// One change of a quick action or a mark: this tracker, or another one.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tracker: Option<String>,
     /// The line of a tracker with `per` that the change is for. With none, the line the act
     /// was made on. A day mark names it, because a day has no line of its own.
-    #[serde(default, rename = "for")]
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add: Option<Amount>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set: Option<i64>,
 }
 
+/// What a quick action does, as its note writes it: its `add`, `set`, `changes` and `table`.
+/// It tells two actions of one label apart in a reference that a view keeps (`ActionRef`), by
+/// what they do and not by their place, so an edit that moves one never makes the reference
+/// name the other.
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Does {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add: Option<Amount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+}
+
+impl Does {
+    /// Short words for it: `+20`, `set to 0`, `2 more changes`, `roll rival_track`.
+    pub fn words(&self) -> String {
+        let mut parts = Vec::new();
+        match &self.add {
+            Some(Amount::Number(number)) => parts.push(format!("{number:+}")),
+            Some(Amount::Words(words)) => parts.push(words.clone()),
+            None => {}
+        }
+        if let Some(set) = self.set {
+            parts.push(format!("set to {set}"));
+        }
+        match self.changes.len() {
+            0 => {}
+            1 => parts.push("1 more change".into()),
+            more => parts.push(format!("{more} more changes")),
+        }
+        if let Some(table) = &self.table {
+            parts.push(format!("roll {table}"));
+        }
+        parts.join(", ")
+    }
+}
+
 impl Quick {
+    /// What it does (`Does`): what tells it from another action of its label.
+    pub fn does(&self) -> Does {
+        Does {
+            add: self.add.clone(),
+            set: self.set,
+            changes: self.changes.clone(),
+            table: self.table.clone(),
+        }
+    }
+
     /// Does a press ask for a number first? `ask` or `-ask` on the action, or on one of its
     /// changes: the one rule for the amount field.
     pub fn asks(&self) -> bool {
@@ -123,7 +174,7 @@ impl Quick {
 }
 
 /// A number, a dice expression, `ask` or `-ask`.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Amount {
     Number(i64),

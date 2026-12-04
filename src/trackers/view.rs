@@ -494,12 +494,14 @@ pub struct ActionKey {
 }
 
 /// One quick action in play, as a view outside a tracker's line offers it: its key, its reference
-/// (what a DM screen tile keeps; `nth` tells two of one label apart), whether it asks for an
+/// (what a DM screen tile keeps; `does` tells two of one label apart), whether it asks for an
 /// amount, and the tracker's name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickAction {
     pub key: ActionKey,
     pub reference: super::ActionRef,
+    /// What it does, also when its label is its own (`ActionRef::does` keeps it only then).
+    pub does: crate::trackers::Does,
     pub asks: bool,
     pub tracker: String,
 }
@@ -522,16 +524,13 @@ pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
             }
             for (at, _) in &line.actions {
                 let quick = &def.quick[*at];
-                let same: Vec<usize> = line
+                let twice = line
                     .actions
                     .iter()
-                    .map(|(other, _)| *other)
-                    .filter(|other| def.quick[*other].label == quick.label)
-                    .collect();
-                let nth = (same.len() > 1).then(|| {
-                    let place = same.iter().position(|other| other == at).unwrap_or(0);
-                    u32::try_from(place + 1).unwrap_or(u32::MAX)
-                });
+                    .filter(|(other, _)| def.quick[*other].label == quick.label)
+                    .nth(1)
+                    .is_some();
+                let does = quick.does();
                 actions.push(QuickAction {
                     key: ActionKey {
                         tracker: tracker.key.clone(),
@@ -542,8 +541,9 @@ pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
                         tracker: tracker.key.clone(),
                         line: line.instance.clone(),
                         label: quick.label.clone(),
-                        nth,
+                        does: twice.then(|| does.clone()),
                     },
+                    does,
                     asks: quick.asks(),
                     tracker: def.name.clone(),
                 });
@@ -583,7 +583,7 @@ impl Trackers {
             tracker: first.tracker.clone()?,
             line: first.instance.clone(),
             label: first.why.clone()?,
-            nth: None,
+            does: None,
         }))
     }
 

@@ -82,8 +82,9 @@ file at your first arrange act.
   `quick-actions` tile has `actions`: the quick actions it shows, in order, each by its `tracker`, the
   line `for` a tracker with `per`, and its `label`
   (`{ "tracker": "seals", "for": "Party", "label": "Take seal" }`). When the tracker has two actions with
-  that label, `nth` says which, from 1 (`{ "tracker": "purses", "label": "Tip", "nth": 2 }`); a label
-  that names two actions without `nth` presses neither. An action that is no longer in play stays in the
+  that label, `does` says which, by what it does, in the note's own fields (`add`, `set`, `changes`,
+  `table`): `{ "tracker": "purses", "label": "Tip", "does": { "add": 1 } }`. A reference that names
+  two actions presses neither, and one whose action was removed or changed shows it as missing. An action that is no longer in play stays in the
   list. A list that does not read keeps the whole tile, which shows
   `This tile needs a newer Splat.` A kind this Splat does not know keeps
   all its fields and shows `This tile needs a newer Splat.`
