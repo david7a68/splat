@@ -42,6 +42,8 @@ pub(crate) fn key_down(
         m.control == control && m.alt == alt && m.shift == shift && !m.platform && !m.function
     };
     let number = key.parse::<usize>().ok().filter(|n| (1..=9).contains(n));
+    // A character typed in a field is the field's (`kit::field::typing`), wherever it is.
+    let field_types = || typed(key) && !m.control && !m.alt && kit::field::typing(window);
     let took = match (key, number) {
         ("f6", _) if only(false, false, m.shift) => {
             step_tile(root, &shown, if m.shift { -1 } else { 1 }, window, cx)
@@ -56,9 +58,11 @@ pub(crate) fn key_down(
         _ if arranging && (only(false, false, false) || only(false, false, true)) => {
             arrange_key(root, &shown, key, m.shift, window, cx)
         }
-        // A character typed in a field is the field's (`kit::field::typing`), wherever it is.
-        _ if only(false, false, false) && !(typed(key) && kit::field::typing(window)) => {
-            tile_key(root, &shown, key, window, cx)
+        // In Play, any other key goes to the tile, as GPUI writes it: a plain `down`, or the
+        // entry tile's `ctrl-tab` and `alt-n`. In Arrange a tile's content takes no key.
+        _ if !arranging && !m.platform && !m.function && !field_types() => {
+            let words = keystroke.unparse(gpui::OperatingSystem::Linux);
+            tile_key(root, &shown, &words, window, cx)
         }
         _ => false,
     };

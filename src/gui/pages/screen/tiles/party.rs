@@ -249,7 +249,7 @@ fn item(
             name: String::new(),
             hover: None,
             content: div().into_any_element(),
-            act: std::rc::Rc::new(|_, _| {}),
+            act: std::rc::Rc::new(|_, _, _| {}),
             act_words: None,
             aside: None,
         };
@@ -271,7 +271,7 @@ fn item(
         name,
         hover: Some(hover),
         content,
-        act: std::rc::Rc::new(move |root, cx| {
+        act: std::rc::Rc::new(move |root, _, cx| {
             root.app.party.choose(member.clone());
             root.show_page(crate::Page::Party, cx);
         }),

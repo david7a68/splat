@@ -34,7 +34,7 @@ pub(crate) fn pressed() -> Vec<String> {
 }
 
 fn press(words: String) -> RowAct {
-    Rc::new(move |_, _| PRESSED.with(|pressed| pressed.borrow_mut().push(words.clone())))
+    Rc::new(move |_, _, _| PRESSED.with(|pressed| pressed.borrow_mut().push(words.clone())))
 }
 
 pub(super) fn view(

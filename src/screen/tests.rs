@@ -2,8 +2,9 @@
 //! lenient load and the built-in DM screen.
 use super::file::{built_in, read};
 use super::grid::Refused;
+use super::resolved::Resolved;
 use super::state::FILE;
-use super::write::Undone;
+use super::write::{Shows, Undone};
 use super::*;
 use std::fs;
 
@@ -42,11 +43,12 @@ fn free_in(cells: &std::collections::HashMap<(u16, u32), usize>, place: Place) -
 
 /// The grid's one function over long random sequences of adds, moves, resizes and removes,
 /// checked against a model of cells: a change is made exactly when its cells are free (of the
-/// other tiles) and its span is at least the kind's least; a refused change changes nothing;
-/// no two tiles ever share a cell, and no place leaves the 12 columns.
+/// other tiles) and its span is at least the kind's least, and an add of a Lookup tile only while
+/// the grid has none; a refused change changes nothing; no two tiles ever share a cell, no place
+/// leaves the 12 columns, and no grid holds two Lookup tiles.
 #[test]
 fn a_grid_never_holds_two_tiles_on_one_cell() {
-    let kinds = [Kind::Party, Kind::Run];
+    let kinds = [Kind::Party, Kind::Run, Kind::Lookup];
     for seed in 1..=40_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut grid = Grid::new(GridId("g".into()), "Grid");
@@ -55,7 +57,7 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
             let before = grid.clone();
             let span = Span {
                 cols: 1 + dice.roll(u64::from(COLUMNS)) as u16,
-                rows: 1 + dice.roll(4) as u32,
+                rows: 1 + dice.roll(5) as u32,
             };
             let col = dice.roll(u64::from(COLUMNS - span.cols) + 1) as u16;
             let row = dice.roll(8) as u32;
@@ -84,7 +86,7 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
                 }
                 _ => {
                     next += 1;
-                    let kind = kinds[dice.roll(2) as usize].clone();
+                    let kind = kinds[dice.roll(kinds.len() as u64) as usize].clone();
                     let tile = Tile::new(TileId(format!("t{next}")), place, kind.clone());
                     (Change::Add(tile), kind, None)
                 }
@@ -99,7 +101,10 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
                 }
             }
             let least = kind.spec().least;
-            let expected = if span.cols < least.cols || span.rows < least.rows {
+            let adds = moving.is_none();
+            let expected = if adds && kind.is_lookup() && before.has_lookup() {
+                Err(Refused::SecondLookup)
+            } else if span.cols < least.cols || span.rows < least.rows {
                 Err(Refused::UnderLeast)
             } else if !free_in(&others, place) {
                 Err(Refused::Taken)
@@ -114,6 +119,14 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
             assert!(
                 cells(&grid).values().all(|count| *count == 1),
                 "seed {seed}: no two tiles share a cell"
+            );
+            assert!(
+                grid.tiles()
+                    .iter()
+                    .filter(|tile| tile.kind.is_lookup())
+                    .count()
+                    <= 1,
+                "seed {seed}: at most one Lookup tile"
             );
             assert!(
                 grid.tiles()
@@ -192,10 +205,13 @@ fn a_place_stays_inside_the_columns() {
     // A resize stops at the tile in its way: the party (4 by 3 at 0, 0) drawn out to the right
     // and down past the fight (3 by 2 at 4, 0) takes the free span short of it with the most
     // cells; it never goes under the least, past the columns, or onto another tile.
-    // The built-in grid less its section tile, which stands to the right of the fight.
+    // The built-in grid less its section and Lookup tiles, so the fight has the columns to its
+    // right and the party the rows under it.
     let mut grid = built_in().grids()[0].clone();
-    grid.apply(Change::Remove(TileId("what-happened".into())))
-        .unwrap();
+    for id in ["what-happened", "lookup"] {
+        grid.apply(Change::Remove(TileId(id.into())))
+            .expect("a built-in tile");
+    }
     let party = TileId("party".into());
     assert_eq!(
         grid.reach(&party, 8, 5),
@@ -587,7 +603,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
 
 /// The lenient load: a place outside the 12 columns comes inside them; a tile on another's cell
 /// moves down to the first free rows; a second id gets a new one; a kind this Splat does not know
-/// keeps its fields.
+/// keeps its fields, and so does a second Lookup tile on one grid.
 #[test]
 fn the_file_loads_leniently() {
     let file = br#"{
@@ -597,14 +613,17 @@ fn the_file_loads_leniently() {
           { "id": "a", "col": 10, "row": 0, "cols": 4, "rows": 2, "kind": "party" },
           { "id": "b", "col": 9, "row": 1, "cols": 3, "rows": 1, "kind": "run" },
           { "id": "a", "col": 0, "row": 0, "cols": 2, "rows": 1, "kind": "run" },
-          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "entries",
-            "pins": ["Goblin"], "shown": null },
+          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "dice_tray",
+            "faces": [6, 20], "shown": null },
           { "id": "d", "col": 3, "row": 5, "cols": 4, "rows": 5, "kind": "section",
             "heading": "Forced trips", "note": "World/Gate Mechanics.md" },
           { "id": "e", "col": 7, "row": 5, "cols": 4, "rows": 5, "kind": "section",
             "heading": "NPCs" },
           { "id": "f", "col": 0, "row": 10, "cols": 4, "rows": 5, "kind": "section",
-            "heading": 3 }
+            "heading": 3 },
+          { "id": "look", "col": 4, "row": 10, "cols": 4, "rows": 6, "kind": "lookup" },
+          { "id": "look-2", "col": 8, "row": 10, "cols": 4, "rows": 6, "kind": "lookup",
+            "note": 1 }
         ] },
         { "id": "table", "name": "Second", "tiles": [] }
       ]
@@ -627,15 +646,15 @@ fn the_file_loads_leniently() {
     let Kind::Unknown(unknown) = &grid.tile(&TileId("c".into())).unwrap().kind else {
         panic!("a kind this Splat does not know");
     };
-    assert_eq!(unknown.word(), Some("entries"));
+    assert_eq!(unknown.word(), Some("dice_tray"));
     assert_eq!(
         serde_json::to_string(unknown.raw()).unwrap(),
-        r#"{"id":"c","col":0,"row":5,"cols":3,"rows":2,"kind":"entries","pins":["Goblin"],"shown":null}"#,
+        r#"{"id":"c","col":0,"row":5,"cols":3,"rows":2,"kind":"dice_tray","faces":[6,20],"shown":null}"#,
         "its fields are kept as the file holds them"
     );
     assert_eq!(
         grid.tile(&TileId("c".into())).unwrap().kind.title(),
-        crate::screen::Title::Kind("Entries".into())
+        crate::screen::Title::Kind("Dice tray".into())
     );
     // A section tile: a note's heading by its path, or this session's heading; its title is
     // the heading's words, and its settings go back to the file as they came.
@@ -669,8 +688,24 @@ fn the_file_loads_leniently() {
         r#"{"kind":"section","heading":"NPCs"}"#,
         "this session's heading has no note"
     );
-    // A heading that is not words: kept whole, as a kind this Splat cannot show.
-    assert!(matches!(kind("f"), Kind::Unknown(_)));
+    // A heading that is not words: kept whole, as a tile whose settings do not read.
+    assert!(matches!(
+        kind("f"),
+        Kind::Unknown(unknown) if matches!(unknown.why(), CannotShow::Unreadable(_))
+    ));
+    assert_eq!(
+        grid.tile(&TileId("look".into())).unwrap().kind,
+        Kind::Lookup
+    );
+    let Kind::Unknown(second) = &grid.tile(&TileId("look-2".into())).unwrap().kind else {
+        panic!("a second Lookup tile is not a Lookup");
+    };
+    assert_eq!(
+        (second.raw().get("kind"), second.raw().get("note")),
+        (Some(&"lookup".into()), Some(&1.into())),
+        "a second Lookup tile keeps its fields"
+    );
+    assert_eq!(second.why(), &CannotShow::SecondLookup);
     assert_eq!(screen.grids()[1].id, GridId("table-2".into()));
     assert!(
         cells(grid).values().all(|count| *count == 1),
@@ -715,7 +750,12 @@ fn the_built_in_screen() {
         .collect();
     assert_eq!(
         tiles,
-        [("party", 0, 0), ("fight", 4, 0), ("what-happened", 7, 0)],
+        [
+            ("party", 0, 0),
+            ("fight", 4, 0),
+            ("what-happened", 7, 0),
+            ("lookup", 0, 3)
+        ],
         "the built-in kinds at their first free places"
     );
     for tile in grid.tiles() {
@@ -779,8 +819,8 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
     );
     let fight = laid.iter().find(|(id, _)| id.0 == "fight").unwrap().1;
     assert_eq!(fight.x, 4.0 * 66.0);
-    // The grid is as tall as its tallest tile: the section tile, 5 rows.
-    assert_eq!(height, 5.0 * 72.0 + 4.0 * 16.0);
+    // The grid is as tall as its lowest tile: the Lookup tile, 8 rows from row 3.
+    assert_eq!(height, 11.0 * 72.0 + 10.0 * 16.0);
     let (stacked, height) = lay(tiles(), 400.0, 72.0, 16.0, true);
     assert_eq!(
         stacked[0].1.width, 400.0,
@@ -792,9 +832,10 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
         .find(|(id, _)| id.0 == "what-happened")
         .unwrap()
         .1;
+    let lookup = laid.iter().find(|(id, _)| id.0 == "lookup").unwrap().1;
     assert_eq!(
         height,
-        party.height + 16.0 + fight.height + 16.0 + section.height
+        party.height + 16.0 + fight.height + 16.0 + section.height + 16.0 + lookup.height
     );
     // The cells the page draws are not places: a cell under the last row a place may start on
     // is still a cell, and the index of taken cells answers for it.
@@ -825,6 +866,211 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
             col: 1,
             row: 10_000
         }
+    );
+}
+
+/// The entry tile's pins: read from the tile's JSON (a missing field is no pin, a field that is
+/// not a list of pins keeps the tile whole and says why), an entry pinned once, the tab shown
+/// found by its reference (a reference no longer pinned shows the first tab), the tabs round for
+/// Ctrl+Tab, the tab after a close, and the shown tab kept for each campaign, grid and tile.
+#[test]
+fn pins_keep_their_order_and_the_tab_shown() {
+    let screen = read(
+        br#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "e", "col": 0, "row": 0, "cols": 4, "rows": 6, "kind": "entries",
+            "pins": [ { "entry": "srd:creature/goblin", "name": "Goblin" },
+                      { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" },
+                      { "entry": "srd:creature/goblin", "name": "Goblin again" } ] },
+          { "id": "none", "col": 4, "row": 0, "cols": 4, "rows": 6, "kind": "entries" },
+          { "id": "bad", "col": 8, "row": 0, "cols": 4, "rows": 6, "kind": "entries",
+            "pins": 3 } ] } ] }"#,
+    )
+    .unwrap();
+    let grid = &screen.grids()[0];
+    let kind = |id: &str| grid.tile(&TileId(id.into())).unwrap().kind.clone();
+    let Kind::Entries(mut pins) = kind("e") else {
+        panic!("an entry tile");
+    };
+    let names: Vec<&str> = pins.iter().map(|pin| pin.name.as_str()).collect();
+    assert_eq!(names, ["Goblin", "Old Mill"], "an entry is pinned once");
+    assert_eq!(kind("none"), Kind::Entries(Pins::default()));
+    let Kind::Unknown(bad) = kind("bad") else {
+        panic!("pins that do not read keep the tile whole");
+    };
+    assert!(
+        matches!(bad.why(), CannotShow::Unreadable(_)),
+        "{:?}",
+        bad.why()
+    );
+    assert!(
+        bad.words()
+            .starts_with("Splat cannot read this tile in DM screen.json: "),
+        "{}",
+        bad.words()
+    );
+    assert_eq!(
+        (bad.raw().get("kind"), bad.raw().get("pins")),
+        (Some(&"entries".into()), Some(&3.into())),
+        "pins that do not read: the tile is kept whole"
+    );
+    assert_eq!(kind("e").title(), Title::Kind("Entries".into()));
+    let goblin = pins.get(0).unwrap().clone();
+    let mill = pins.get(1).unwrap().clone();
+    assert_eq!(pins.shown(None), Some(0), "the first tab with none kept");
+    assert_eq!(pins.shown(Some(&mill.entry)), Some(1), "the kept tab");
+    assert_eq!(pins.len(), 2);
+    assert_eq!(
+        pins.to_value(),
+        serde_json::json!([ { "entry": "srd:creature/goblin", "name": "Goblin" },
+                            { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" } ])
+    );
+    assert_eq!(
+        pins.step(1, 1).unwrap().name,
+        "Goblin",
+        "Ctrl+Tab goes round"
+    );
+    assert_eq!(pins.step(0, -1).unwrap().name, "Old Mill", "and back round");
+    assert_eq!(pins.close(&mill.entry), Some((1, mill.clone())));
+    assert_eq!(
+        pins.shown(Some(&mill.entry)),
+        Some(0),
+        "a closed tab's reference shows the first tab"
+    );
+    assert_eq!(
+        pins.after_close(1).unwrap().name,
+        "Goblin",
+        "the one before it"
+    );
+    assert_eq!(pins.close(&mill.entry), None);
+    assert_eq!(pins.close(&goblin.entry).map(|(at, _)| at), Some(0));
+    assert_eq!(pins.shown(Some(&goblin.entry)), None, "no tab");
+    assert_eq!(pins.step(0, 1), None);
+    // The tab shown is kept by campaign, grid and tile: a tile id is its own only in its grid.
+    let campaign = uuid::Uuid::from_u128(1);
+    let mut kept = Kept::default();
+    let (a, b) = (GridId("a".into()), GridId("b".into()));
+    let tile = TileId("e".into());
+    kept.show_tab(campaign, &a, &tile, goblin.entry.clone());
+    kept.show_tab(campaign, &b, &tile, mill.entry.clone());
+    assert_eq!(kept.tab(campaign, &a, &tile), Some(&goblin.entry));
+    assert_eq!(kept.tab(campaign, &b, &tile), Some(&mill.entry));
+    kept.show_tab(campaign, &a, &tile, mill.entry.clone());
+    assert_eq!(kept.tab(campaign, &a, &tile), Some(&mill.entry));
+    assert_eq!(kept.tab(uuid::Uuid::from_u128(2), &a, &tile), None);
+    let saved: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+    assert_eq!(saved, kept, "it is saved with the UI state");
+    // One function resolves a reference: it counts the FILES that have the key or the id. A
+    // key that two files have, or an id that two files have (a sync conflict's copy with other
+    // numbers), names none of them; a pin of the entry is then by its own id while that is one
+    // file's, and an entry whose id two files have cannot be pinned.
+    let folder = tempfile::tempdir().unwrap();
+    let campaign_folder = tempfile::tempdir().unwrap();
+    let note = crate::library::note_text;
+    fs::write(
+        folder.path().join("Package.md"),
+        note("Test", "package", Some("test")),
+    )
+    .unwrap();
+    for (name, key) in [
+        ("First", "test:wolf"),
+        ("Second", "test:wolf"),
+        ("Bear", "test:bear"),
+    ] {
+        let text = splat::content::formats::patch_model(
+            &note(name, "creature", None),
+            &[("splat_key", Some(key.into()))],
+        )
+        .unwrap();
+        fs::write(folder.path().join(format!("{name}.md")), text).unwrap();
+    }
+    // A campaign note's copy with the same id whose key one side changed: the key is one
+    // file's, the id two.
+    let lynx = note("Lynx", "creature", None);
+    for (file, key) in [("Lynx", "test:lynx"), ("Lynx (conflict)", "test:lynx-copy")] {
+        let text = splat::content::formats::patch_model(&lynx, &[("splat_key", Some(key.into()))])
+            .unwrap();
+        fs::write(campaign_folder.path().join(format!("{file}.md")), text).unwrap();
+    }
+    let owl = note("Owl", "creature", None);
+    fs::write(campaign_folder.path().join("Owl.md"), &owl).unwrap();
+    fs::write(
+        campaign_folder.path().join("Owl (conflict).md"),
+        format!("{owl}\nOther numbers.\n"),
+    )
+    .unwrap();
+    let campaign = crate::persistence::Campaign {
+        id: uuid::Uuid::new_v4(),
+        name: "Test".into(),
+        path: campaign_folder.path().into(),
+        dndbeyond_campaign_id: None,
+        dndbeyond_campaign_name: None,
+    };
+    let module = crate::library::local_module(folder.path()).unwrap();
+    let index = crate::lookup::ContentIndex::load(&[module], Some(&campaign)).unwrap();
+    // By the file: the built-in content has an Owl too.
+    let at = |name: &str| {
+        index
+            .items
+            .iter()
+            .position(|item| item.entry.path == format!("{name}.md"))
+            .unwrap()
+    };
+    let one = |name: &str| match crate::screen::resolve_at(&index, at(name)) {
+        Resolved::One(one) => one,
+        other => panic!("{name}: {other:?}"),
+    };
+    let reference =
+        |words: &str| -> PinRef { serde_json::from_value(serde_json::json!(words)).unwrap() };
+    let mut pins = Pins::default();
+    let first = pins.fresh(&index, one("First")).expect("not pinned yet");
+    pins.pin(first);
+    let first = pins.get(0).unwrap().entry.clone();
+    assert_eq!(
+        first.as_str(),
+        index.items[at("First")].entry.id.to_string(),
+        "a key that two files have: the entry's own id"
+    );
+    assert!(matches!(first.resolve(&index), Resolved::One(found) if found.at() == at("First")));
+    assert!(
+        matches!(reference("test:wolf").resolve(&index), Resolved::Many(files) if files.len() == 2),
+        "a kept key that two files have names neither: never a guess"
+    );
+    let bear = one("Bear");
+    pins.pin(pins.fresh(&index, bear).expect("not pinned yet"));
+    assert_eq!(
+        pins.get(1).unwrap().entry.as_str(),
+        "test:bear",
+        "one file: its key"
+    );
+    // Membership is by the resolved entry: a pin saved by id and the entry found by its key are
+    // one tab.
+    let by_id = Pins::read(Some(&serde_json::json!([
+        { "entry": index.items[at("Bear")].entry.id.to_string(), "name": "Bear" }
+    ])))
+    .unwrap();
+    assert_eq!(by_id.fresh(&index, bear), Err(0), "shown, not pinned twice");
+    assert_eq!(by_id.tab_of(&index, bear), Some(0));
+    // Two files with one id and one key: none is shown, none can be pinned.
+    let owl_id = index.items[at("Owl")].entry.id;
+    assert!(
+        matches!(
+            reference(&owl_id.to_string()).resolve(&index),
+            Resolved::Many(files) if files.len() == 2
+        ),
+        "a copy with the same id: {:?}",
+        reference(&owl_id.to_string()).resolve(&index)
+    );
+    assert!(matches!(
+        crate::screen::resolve_at(&index, at("Owl")),
+        Resolved::Many(_)
+    ));
+    assert!(
+        matches!(
+            reference("test:lynx").resolve(&index),
+            Resolved::Many(files) if files.len() == 2
+        ),
+        "a key one file has, on an id two files have: {:?}",
+        reference("test:lynx").resolve(&index)
     );
 }
 
@@ -931,7 +1177,8 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
             1 => act(
                 &mut screen,
                 |s| tile_key(s, "party"),
-                OnTile::Move { col: 2, row: 1 },
+                // Two columns right, where the fight was (the Lookup tile is under the party).
+                OnTile::Move { col: 2, row: 0 },
             ),
             _ => act(
                 &mut screen,
@@ -951,13 +1198,13 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     }
     let (words, _) = footer_of(&screen, &Footer::Page);
     assert_eq!(words, ["Added “Grid 2”."]);
-    // D: a new span for the party.
+    // D: a new span for the party: a column wider, up to the section tile.
     let held = disk();
     assert_eq!(
         act(
             &mut screen,
             |s| tile_key(s, "party"),
-            OnTile::Resize(Span { cols: 4, rows: 4 }),
+            OnTile::Resize(Span { cols: 5, rows: 3 }),
         ),
         Ok(Committed::Written)
     );
@@ -994,7 +1241,10 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
         assert_eq!(disk(), held, "an older act's Undo puts nothing back");
     }
     // The newest act's Undo puts back the exact bytes from before it.
-    assert_eq!(screen.undo(tickets.pop().unwrap()), Undone::PutBack);
+    assert_eq!(
+        screen.undo(tickets.pop().unwrap()),
+        Undone::PutBack(Shows::Nothing)
+    );
     assert_eq!(disk(), befores[3], "the exact bytes from before the act");
     assert!(
         footer_of(&screen, &Footer::Page).0.is_empty(),
@@ -1006,7 +1256,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     let file = dir2.path().join(FILE);
     assert!(file.exists());
     let ticket = footer_of(&fresh, &Footer::Page).1.unwrap();
-    assert_eq!(fresh.undo(ticket), Undone::PutBack);
+    assert_eq!(fresh.undo(ticket), Undone::PutBack(Shows::Nothing));
     assert!(!file.exists(), "no file, as before the first act");
     assert_eq!(fresh.screen().unwrap().clone(), built_in());
 }
@@ -1096,7 +1346,7 @@ fn a_write_keeps_a_change_from_outside() {
         let undone = screen.undo(ticket);
         fs::set_permissions(dir.path(), open).unwrap();
         // A user who may write anywhere (root) writes it: then it is put back.
-        if undone != Undone::PutBack {
+        if undone != Undone::PutBack(Shows::Nothing) {
             assert_eq!(undone, Undone::NotSaved);
             assert_eq!(fs::read(&path).unwrap(), written, "nothing changed");
             let (words, again) = footer_of(&screen, &Footer::Page);
@@ -1112,7 +1362,10 @@ fn a_write_keeps_a_change_from_outside() {
                     .any(|words| words.starts_with("Nothing was put back")),
                 "never a refusal beside a live Undo: {words:?}"
             );
-            assert_eq!(screen.undo(again.expect("its Undo stays")), Undone::PutBack);
+            assert_eq!(
+                screen.undo(again.expect("its Undo stays")),
+                Undone::PutBack(Shows::Nothing)
+            );
         }
         // The file cannot be read for a moment (a sync tool between its two steps): an Undo
         // puts nothing back and keeps its ticket, and a commit keeps its hold; neither takes
@@ -1151,7 +1404,7 @@ fn a_write_keeps_a_change_from_outside() {
             );
             assert_eq!(
                 screen.undo(again.expect("an Undo over a file it cannot read stays")),
-                Undone::PutBack
+                Undone::PutBack(Shows::Nothing)
             );
         }
     }
@@ -1183,8 +1436,9 @@ fn a_write_keeps_a_change_from_outside() {
 }
 
 /// Every field this Splat does not know, at every level of generated files (the file's, a
-/// grid's, a known tile's, and every field of a tile of an unknown kind, also one whose id the
-/// load repaired), is still in the file with its value after any one act and its write.
+/// grid's, a known tile's, an entry tile's pin's, and every field of a tile of an unknown kind,
+/// also one whose id the load repaired), is still in the file with its value after any one act
+/// and its write.
 #[test]
 fn a_write_keeps_every_field_this_splat_does_not_know() {
     use serde_json::{Value, json};
@@ -1195,7 +1449,7 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
         for g in 0..grids {
             let mut tiles = Vec::new();
             for t in 0..1 + dice.roll(4) {
-                let kind = ["party", "run", "section"][dice.roll(3) as usize];
+                let kind = ["party", "run", "section", "entries"][dice.roll(4) as usize];
                 // Now and then two tiles of a grid share an id: the load repairs the second.
                 let id = if t == 0 || dice.roll(4) == 0 {
                     "same".to_owned()
@@ -1209,6 +1463,12 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
                 if kind == "section" {
                     tile["heading"] = json!(format!("H{g}{t}"));
                     tile["later_list"] = json!([seed, t]);
+                }
+                if kind == "entries" {
+                    tile["pins"] = json!([{
+                        "entry": format!("srd:creature/c{g}{t}"), "name": "Goblin",
+                        "later_pin": { "seed": seed },
+                    }]);
                 }
                 tiles.push(tile);
             }
@@ -1287,7 +1547,7 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
                     .unwrap_or_else(|| {
                         panic!("seed {seed}: the tile's field {}", tile["later_tile"])
                     });
-                for field in ["kind", "heading", "later_list"] {
+                for field in ["kind", "heading", "later_list", "pins"] {
                     assert_eq!(
                         kept.get(field),
                         tile.get(field),

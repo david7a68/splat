@@ -127,6 +127,7 @@ pub struct EntryView {
     related: Option<AnyElement>,
     on_open: Option<OnOpen>,
     on_note: Option<OnNote>,
+    on_named: Option<OnNote>,
     jump: Option<ScrollHandle>,
     wide: bool,
     /// The caller's element in place of the drawn sections (`text`).
@@ -157,6 +158,7 @@ impl EntryView {
             related: None,
             on_open: None,
             on_note: None,
+            on_named: None,
             jump: None,
             wide: false,
             text: None,
@@ -217,6 +219,13 @@ impl EntryView {
         self
     }
 
+    /// A pressed bold name in the entry's words goes to `handler` with its words, not to
+    /// Lookup. Web links, note links (see `on_note`) and dice keep the reader's routing.
+    pub fn on_named(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.on_named = Some(Rc::new(handler));
+        self
+    }
+
     /// The scroll column the entry is in: a typed jump to a section heading scrolls it there.
     pub fn jump_in(mut self, handle: &ScrollHandle) -> Self {
         self.jump = Some(handle.clone());
@@ -250,6 +259,7 @@ pub(super) struct Out<'w> {
     pub name: SharedString,
     pub on_open: Option<OnOpen>,
     pub on_note: Option<OnNote>,
+    pub on_named: Option<OnNote>,
     pub jump: Option<ScrollHandle>,
     /// Tables may pass the measure: every other part keeps it itself.
     pub wide: bool,
@@ -395,8 +405,14 @@ impl Out<'_> {
 
     /// The caller's note links, when it takes them.
     fn notes_to_caller(&self, markdown: kit::Markdown) -> kit::Markdown {
-        match self.on_note.clone() {
+        let markdown = match self.on_note.clone() {
             Some(on_note) => markdown.on_note(move |note, window, cx| on_note(note, window, cx)),
+            None => markdown,
+        };
+        match self.on_named.clone() {
+            Some(on_named) => {
+                markdown.on_named(move |words, window, cx| on_named(words, window, cx))
+            }
             None => markdown,
         }
     }
@@ -471,6 +487,7 @@ impl EntryView {
             name: self.name.clone(),
             on_open: self.on_open.clone(),
             on_note: self.on_note.clone(),
+            on_named: self.on_named.clone(),
             jump: self.jump.clone(),
             wide: self.wide,
             items: Vec::new(),
