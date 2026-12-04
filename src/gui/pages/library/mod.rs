@@ -112,8 +112,6 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     }
     if let Some(folder) = app.library.content_changed.take() {
         app.campaign_content.refresh_destination(&folder);
-        app.encounters
-            .refresh_content(&root.ctx, &app.campaigns, &folder);
         app.lookup.refresh();
     }
 }

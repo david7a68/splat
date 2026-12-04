@@ -1135,6 +1135,14 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
             root.app.lookup.wait_for_load();
         },
     },
+    // The Encounters page's read of its campaign: its lists, the editor's Start fight (which
+    // waits while the campaign is read) and the run's Add creature. A read a test holds on
+    // purpose (`hold_reads`) stays in flight. A read asked for starts at the next frame, which
+    // `settle` draws before it looks again.
+    BackgroundRead {
+        busy: |root| root.app.encounters.busy() && !root.app.encounters.hold_reads,
+        wait: |root| root.app.encounters.wait_for_load(),
+    },
 ];
 
 impl Shell {
