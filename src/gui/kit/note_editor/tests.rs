@@ -747,23 +747,26 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     shell.update(move |_, window, cx| {
         note.follow(&now, window, cx);
         let at = tasks.center();
-        for input in [
-            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                button: gpui::MouseButton::Left,
-                position: at,
-                modifiers: gpui::Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }),
-            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                button: gpui::MouseButton::Left,
-                position: at,
-                modifiers: gpui::Modifiers::default(),
-                click_count: 1,
-            }),
-        ] {
-            window.dispatch_event(input, cx);
-        }
+        // After this update (the page's own listeners update it), before the next draw.
+        window.defer(cx, move |window, cx| {
+            for input in [
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position: at,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Left,
+                    position: at,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                }),
+            ] {
+                window.dispatch_event(input, cx);
+            }
+        });
     });
     shell.settle();
     assert_eq!(
