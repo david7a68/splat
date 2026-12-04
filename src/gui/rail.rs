@@ -191,7 +191,8 @@ fn run_slot(
             copy.map_or(String::new(), |copy| format!(" · {copy}"))
         );
         // The rail's room less its sides: a long state shortens to the word that matters.
-        let shown = kit::nav::fit_run_detail(window, &detail, root.rail_width() - S * 2.0);
+        let shown =
+            kit::nav::fit_run_detail(window, &detail, root.rail_width(window, cx) - S * 2.0);
         kit::NavItem::new("nav-run", icons::RUN, "Run")
             .detail(Some(shown))
             .name(format!("Run · {detail}"))

@@ -51,8 +51,6 @@ impl State {
 /// This area's GPUI-only state, kept in `root.pages.run`.
 #[derive(Default)]
 pub struct State {
-    /// The page's width in the last frame, so the next frame's facts use the room it had.
-    width: Option<Pixels>,
     /// The live roster's scroll, kept so the selected row can be brought into view and the
     /// overflow line can say what is out of it.
     roster_scroll: gpui::ScrollHandle,
@@ -118,12 +116,8 @@ pub(crate) fn render(
         return div().into_any_element();
     }
     let window_width = window.viewport_size().width;
-    let room = root
-        .pages
-        .run
-        .width
-        .unwrap_or_else(|| page_width(root, window));
-    root.pages.run.width = Some(page_width(root, window));
+    // The room as it is now, from the window and the panels' state (`SplatRoot::page_width`).
+    let room = page_width(root, window, cx);
     if !root
         .app
         .run_page_begin(f32::from(room), f32::from(window_width))
@@ -168,8 +162,8 @@ pub(crate) fn render(
 }
 
 /// The page's width: the window less the rail, the page's padding and a side panel.
-fn page_width(root: &SplatRoot, window: &Window) -> Pixels {
-    root.page_width(window)
+fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
+    root.page_width(window, cx)
 }
 
 /// The run panel's natural width beside the roster: the stat block's share

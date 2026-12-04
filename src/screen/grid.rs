@@ -95,7 +95,8 @@ pub struct GridId(pub String);
 pub struct TileId(pub String);
 
 /// One tile: its id, its place, what it shows, and the fields of it that this Splat does not
-/// know (a newer Splat wrote them), kept through every write.
+/// know (a newer Splat wrote them), kept through every write. What the file said for it, word
+/// for word, is the DM screen's (`file::FileSaid`), not the tile's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tile {
     pub id: TileId,

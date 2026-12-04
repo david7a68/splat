@@ -322,7 +322,7 @@ pub(crate) fn render_view(
     // the tile's).
     let (sides, room) = match tile {
         Some(width) => (px(0.0), width - SCROLL_BAR_WIDTH),
-        None => (M, panel_room(root.side_width())),
+        None => (M, panel_room(root.side_width(window, cx))),
     };
     div()
         .flex()
