@@ -61,7 +61,9 @@ pub enum WrittenIn {
 pub struct Written {
     pub title: String,
     pub detail: String,
-    pub text: String,
+    /// Shared: made once when the found notes are read, so a reader keeps the same words until
+    /// they are read again.
+    pub text: std::sync::Arc<str>,
     pub place: WrittenIn,
 }
 
@@ -93,20 +95,70 @@ impl WrittenSearch {
             text,
         }
     }
+
+    /// How the note fits `typed`: the title, then the text, as `matching::Typed::with_text`
+    /// ranks them.
+    fn rank(&self, typed: &Typed) -> Option<Rank> {
+        #[cfg(any(test, feature = "test-support"))]
+        RANKED.with(|ranked| ranked.set(ranked.get() + 1));
+        let title = typed.name(&self.title);
+        typed.with_text(title, &self.text, &self.text_words, 6)
+    }
+}
+
+/// What the DM wrote, for search: the notes and their words' index, made together when the
+/// found notes are read (`Lookup::set_written`), so a search ranks only the notes its words can
+/// match.
+#[derive(Default)]
+struct WrittenSearches {
+    notes: Vec<WrittenSearch>,
+    words: matching::WordIndex,
+}
+
+impl WrittenSearches {
+    fn new(written: &[Written]) -> Self {
+        let notes: Vec<WrittenSearch> = written.iter().map(WrittenSearch::new).collect();
+        let words = matching::WordIndex::new(notes.len(), |at, add| {
+            add(&notes[at].title);
+            add(&notes[at].text);
+        });
+        Self { notes, words }
+    }
+}
+
+// Results ranked by a search (`ContentIndex::search`, the found notes' search) on this thread,
+// for a test that a search ranks the results its words can match and no other.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub(crate) static RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// What the DM wrote that has these words: the title, then the text, as
 /// `matching::Typed::with_text` ranks them. True marks a result found only with a typo.
-fn search_written(written: &[WrittenSearch], query: &str) -> Vec<(usize, bool)> {
+fn search_written(written: &WrittenSearches, query: &str) -> Vec<(usize, bool)> {
     let typed = Typed::new(query);
     let mut found: Vec<(Rank, usize)> = written
+        .words
+        .candidates(&typed)
+        .into_iter()
+        .filter_map(|at| Some((written.notes[at].rank(&typed)?, at)))
+        .collect();
+    found.sort_unstable();
+    found
+        .into_iter()
+        .map(|(rank, at)| (at, rank.typo))
+        .collect()
+}
+
+/// `search_written` as it ranked every note: the oracle the indexed search is held to.
+#[cfg(test)]
+fn search_written_every(written: &WrittenSearches, query: &str) -> Vec<(usize, bool)> {
+    let typed = Typed::new(query);
+    let mut found: Vec<(Rank, usize)> = written
+        .notes
         .iter()
         .enumerate()
-        .filter_map(|(at, written)| {
-            let title = typed.name(&written.title);
-            let rank = typed.with_text(title, &written.text, &written.text_words, 6)?;
-            Some((rank, at))
-        })
+        .filter_map(|(at, note)| Some((note.rank(&typed)?, at)))
         .collect();
     found.sort_unstable();
     found
@@ -266,6 +318,12 @@ pub struct ContentIndex {
     /// when the index loads; a file change, or a session's new number or title
     /// (`Sessions::refresh`), makes a new index (round 28 FC8).
     session_names: HashMap<String, String>,
+    /// The items' words, for a search (`search`): made with the items, as the index is made
+    /// again on each change of the content.
+    words: matching::WordIndex,
+    /// The items of each section, by its label in lower case: a search for a section's name
+    /// finds its items (`search`).
+    sections: HashMap<String, Vec<usize>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -325,6 +383,17 @@ impl Item {
 
     fn origin(&self) -> Origin {
         origin(self.private, self.from_sheet)
+    }
+
+    /// The World page lists it: a plain world note or a world entry.
+    fn in_world(&self) -> bool {
+        self.is_world_note() || self.entry.kind == "world"
+    }
+
+    /// Lookup's search finds it. What the DM wrote in a session has its own results, from the
+    /// session page (`search_written`).
+    fn searched(&self) -> bool {
+        !matches!(self.source, Source::Note(Role::Session | Role::Transcript))
     }
 
     pub fn is_note(&self) -> bool {
@@ -758,7 +827,7 @@ impl ContentIndex {
                     }
                 }
             }
-            if item.is_world_note() || item.entry.kind == "world" {
+            if item.in_world() {
                 index.world.push(position);
             }
         }
@@ -770,6 +839,7 @@ impl ContentIndex {
                 .collect();
         }
         index.items = items;
+        index.index_words();
         index.shared_world_names = index.find_shared_world_names();
         index.session_names = session_names;
         index.mentions = index.find_mentions();
@@ -797,6 +867,25 @@ impl ContentIndex {
         index.place_loop = in_loop;
         index.errors.extend(loops);
         Ok(index)
+    }
+
+    /// The search's index of the items' words and sections (`search`), made once with the items.
+    fn index_words(&mut self) {
+        let items = &self.items;
+        self.words = matching::WordIndex::new(items.len(), |at, add| {
+            let item = &items[at];
+            if item.searched() {
+                add(&item.lower);
+                add(&item.lower_body);
+            }
+        });
+        self.sections.clear();
+        for (at, item) in items.iter().enumerate() {
+            if item.searched() {
+                let label = item.section.label().to_lowercase();
+                self.sections.entry(label).or_default().push(at);
+            }
+        }
     }
 
     /// The rule of an official condition (`Poisoned`, `Exhaustion (2)`), to open beside a run.
@@ -1648,12 +1737,32 @@ impl ContentIndex {
         found.into_iter().take(limit).map(|(.., at)| at).collect()
     }
 
-    /// NPCs, locations as a tree, other types, then notes by folder.
+    /// NPCs, locations as a tree, other types, then notes by folder: those whose name or words
+    /// hold the lower-case `search`. It reads only the world notes the search's words can match
+    /// (`matching::WordIndex::holding_phrase`), not every one.
     pub fn world_groups(&self, search: &str) -> WorldGroups {
+        let world = self
+            .words
+            .holding_phrase(search)
+            .into_iter()
+            .filter(|&at| self.items[at].in_world());
+        self.world_groups_of(search, world)
+    }
+
+    /// `world_groups` as it read every world note: the oracle the indexed one is held to.
+    #[cfg(test)]
+    fn world_groups_every(&self, search: &str) -> WorldGroups {
+        self.world_groups_of(search, self.world.iter().copied())
+    }
+
+    /// `world_groups` of the world notes `world`, in order.
+    fn world_groups_of(&self, search: &str, world: impl Iterator<Item = usize>) -> WorldGroups {
         let mut groups = WorldGroups::new();
         let mut locations = Vec::new();
-        for &at in &self.world {
+        for at in world {
             let item = &self.items[at];
+            #[cfg(any(test, feature = "test-support"))]
+            RANKED.with(|ranked| ranked.set(ranked.get() + 1));
             if !item.lower.contains(search) && !item.lower_body.contains(search) {
                 continue;
             }
@@ -1787,19 +1896,42 @@ impl ContentIndex {
             .collect()
     }
 
-    /// `search`, with true for a result found only with a typo.
+    /// `search`, with true for a result found only with a typo. It ranks only the items the
+    /// search's words can match (`matching::WordIndex`) and those of a section it names.
     fn search_typos(&self, query: &str) -> Vec<(usize, bool)> {
         let typed = Typed::new(query);
-        let mut found: Vec<(Rank, Origin, usize)> = self
-            .items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
-                // What the DM wrote in a session has its own results, from the session page.
-                if matches!(item.source, Source::Note(Role::Session | Role::Transcript)) {
+        let mut candidates = self.words.candidates(&typed);
+        if let Some(section) = self.sections.get(query) {
+            candidates.extend_from_slice(section);
+            candidates.sort_unstable();
+            candidates.dedup();
+        }
+        self.ranked(&typed, query, candidates)
+    }
+
+    /// `search_typos` as it ranked every item: the oracle the indexed search is held to.
+    #[cfg(test)]
+    fn search_typos_every(&self, query: &str) -> Vec<(usize, bool)> {
+        self.ranked(&Typed::new(query), query, 0..self.items.len())
+    }
+
+    /// The items of `candidates` that `typed` finds, best first.
+    fn ranked(
+        &self,
+        typed: &Typed,
+        query: &str,
+        candidates: impl IntoIterator<Item = usize>,
+    ) -> Vec<(usize, bool)> {
+        let mut found: Vec<(Rank, Origin, usize)> = candidates
+            .into_iter()
+            .filter_map(|index| {
+                let item = &self.items[index];
+                if !item.searched() {
                     return None;
                 }
-                let name = item.name_rank(&typed);
+                #[cfg(any(test, feature = "test-support"))]
+                RANKED.with(|ranked| ranked.set(ranked.get() + 1));
+                let name = item.name_rank(typed);
                 let section = || item.section.label().to_lowercase() == query;
                 let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
                 let rank = typed.with_text(name, &item.lower_body, &item.body_words, 7)?;
@@ -1958,7 +2090,7 @@ pub struct Lookup {
     written: Vec<Written>,
     written_stale: bool,
     /// `written` prepared for search once, not on each key.
-    written_search: Vec<WrittenSearch>,
+    written_search: WrittenSearches,
     /// The note or event being read, in place of an entry.
     reading_written: Option<usize>,
     /// What was on screen, by identity, because a rebuilt index can change positions and the
@@ -2162,7 +2294,7 @@ impl Lookup {
             .reading_written
             .and_then(|at| self.written.get(at))
             .map(|note| note.place.clone());
-        self.written_search = written.iter().map(WrittenSearch::new).collect();
+        self.written_search = WrittenSearches::new(&written);
         self.written = written;
         self.written_stale = false;
         self.matches = None;
@@ -3948,20 +4080,18 @@ mod tests {
 
     #[test]
     fn what_the_dm_wrote_ranks_as_typed_before_a_typo() {
-        let written = |title: &str, text: &str| {
-            WrittenSearch::new(&Written {
-                title: title.into(),
-                detail: String::new(),
-                text: text.into(),
-                place: WrittenIn::Event(String::new()),
-            })
+        let written = |title: &str, text: &str| Written {
+            title: title.into(),
+            detail: String::new(),
+            text: text.into(),
+            place: WrittenIn::Event(String::new()),
         };
-        let notes = [
+        let notes = WrittenSearches::new(&[
             written("Session 3", "The smuglers paid."),
             written("Session 2", "Smugglers hid at the mill."),
             written("Smugglers at the mill", ""),
             written("Mill smugglers", ""),
-        ];
+        ]);
         assert_eq!(
             search_written(&notes, "smugglers"),
             [(2, false), (3, false), (1, false), (0, true)]
@@ -3970,6 +4100,309 @@ mod tests {
             search_written(&notes, "mill smugglers"),
             [(3, false), (2, false), (1, false)]
         );
+    }
+
+    /// A small generator, so a generated library is the same on each run.
+    struct Seed(u64);
+
+    impl Seed {
+        fn next(&mut self, below: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 33) as usize) % below
+        }
+
+        fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+            from[self.next(from.len())]
+        }
+    }
+
+    /// A World note in memory, as the index keeps one: for a library of any size without files.
+    fn note_item(name: &str, body: &str) -> Item {
+        let lower = name.to_lowercase();
+        let lower_body = body.to_lowercase();
+        Item {
+            entry: world::note_entry(&format!("{name}.md"), name, body.to_owned()),
+            name_words: matching::words(&lower).map(str::to_owned).collect(),
+            body_words: matching::word_set(&lower_body),
+            lower,
+            subtitle: String::new(),
+            owner: String::new(),
+            private: true,
+            section: presentation::Section::World,
+            builtin: false,
+            from_sheet: false,
+            source: Source::Note(Role::World),
+            duplicate_identity: false,
+            lower_body,
+            lines: Vec::new(),
+            source_text: None,
+        }
+    }
+
+    /// An index of `items` alone, with the search's index made as a load makes it.
+    fn index_of(items: Vec<Item>) -> ContentIndex {
+        let mut index = ContentIndex {
+            items,
+            ..Default::default()
+        };
+        index.world = (0..index.items.len())
+            .filter(|&at| index.items[at].in_world())
+            .collect();
+        index.index_words();
+        index
+    }
+
+    /// #1016: the indexed search gives every query the list that ranking every item gives, in
+    /// the same order: the built-in content and a generated campaign, for queries of each kind
+    /// the ranking knows (a whole name, its start, a word, letters inside a word, words in any
+    /// order, a typo in a name or in a note's words, a phrase of a note, marks, a section's
+    /// name, one or two letters). The found notes' search is held to its own the same way.
+    #[test]
+    fn the_indexed_search_finds_what_ranking_every_item_finds() {
+        const WORDS: [&str; 24] = [
+            "harbor",
+            "smugglers",
+            "mill",
+            "the",
+            "of",
+            "wolf",
+            "werewolf",
+            "winter",
+            "Ashen",
+            "keep",
+            "river-gate",
+            "(old)",
+            "tower",
+            "crossing",
+            "fire",
+            "fireball",
+            "Æther",
+            "café",
+            "x-ray",
+            "bridge",
+            "salt",
+            "storm",
+            "wolves",
+            "a",
+        ];
+        let mut seed = Seed(1016);
+        let phrase = |seed: &mut Seed, words: usize| -> String {
+            (0..words)
+                .map(|_| seed.pick(&WORDS))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut notes = Vec::new();
+        for at in 0..160 {
+            let words = 1 + seed.next(3);
+            let name = format!("{} {at}", phrase(&mut seed, words));
+            let body = (0..4)
+                .map(|_| phrase(&mut seed, 6))
+                .collect::<Vec<_>>()
+                .join(". ");
+            notes.push((
+                format!("{}.md", name.replace(['(', ')'], "")),
+                format!("# {name}\n\n{body}\n"),
+            ));
+        }
+        let paths: Vec<(&str, &str)> = notes
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        let (_dir, campaign) = campaign_with(&paths);
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let mut queries: Vec<String> = [
+            "",
+            "a",
+            "w",
+            "wo",
+            "wolf",
+            "Wolf",
+            "werewolf",
+            "olf",
+            "wolf winter",
+            "wintr wolf",
+            "fireball",
+            "fire ball",
+            "firebal",
+            "potion of healing",
+            "healing potion",
+            "potoin of healng",
+            "the",
+            "of the",
+            "dragon a",
+            "smugglers hide",
+            "smuglers",
+            "harbor smugglers",
+            "-",
+            "(",
+            "(old",
+            "river-",
+            "-gate",
+            "x-ray",
+            "æther",
+            "cafe",
+            "café",
+            "spells",
+            "creatures",
+            "rules",
+            "world",
+            "zzzz",
+            "  ",
+            "harbor 12",
+            "12",
+        ]
+        .iter()
+        .map(|query| (*query).to_owned())
+        .collect();
+        for _ in 0..60 {
+            let item = &index.items[seed.next(index.items.len())];
+            let name = item.lower.clone();
+            let chars: Vec<char> = name.chars().collect();
+            let from = seed.next(chars.len().max(1));
+            let to = (from + 1 + seed.next(6)).min(chars.len());
+            queries.push(name.clone());
+            queries.push(chars[from..to].iter().collect());
+            queries.push(chars[..to].iter().collect());
+            // One letter swapped with the next: a typo.
+            let mut typo = chars.clone();
+            if typo.len() > 2 {
+                let at = from.min(typo.len() - 2);
+                typo.swap(at, at + 1);
+            }
+            queries.push(typo.iter().collect());
+            if let Some(word) = item.body_words.get(seed.next(item.body_words.len().max(1))) {
+                queries.push(format!("{word} {}", name.split(' ').next().unwrap_or("")));
+            }
+        }
+        let mut found = 0;
+        for query in &queries {
+            let every = index.search_typos_every(query);
+            assert_eq!(index.search_typos(query), every, "the query {query:?}");
+            found += every.len();
+        }
+        assert!(found > 1_000, "the queries find something: {found}");
+        // The World page's list reads the same index for its words.
+        for query in &queries {
+            let query = query.trim().to_lowercase();
+            assert_eq!(
+                index.world_groups(&query),
+                index.world_groups_every(&query),
+                "the World list for {query:?}"
+            );
+        }
+        let written: Vec<Written> = (0..200)
+            .map(|at| Written {
+                title: format!("Session {at}: {}", phrase(&mut seed, 2)),
+                detail: String::new(),
+                text: phrase(&mut seed, 30).into(),
+                place: WrittenIn::Event(at.to_string()),
+            })
+            .collect();
+        let written = WrittenSearches::new(&written);
+        for query in &queries {
+            assert_eq!(
+                search_written(&written, query),
+                search_written_every(&written, query),
+                "the found notes for {query:?}"
+            );
+        }
+    }
+
+    /// #1016, #979: a search ranks only what its words can match. Libraries of one size and of
+    /// the design size (100,000 notes; 1,500 sessions and 30,000 timeline events for the found
+    /// notes) that differ only in notes the words do not match rank the same results, and no
+    /// more: Lookup's search, the found notes' search, and the World page's list.
+    #[test]
+    fn a_search_ranks_only_what_its_words_can_match() {
+        const OTHER: [&str; 8] = ["qzv", "kjx", "vvq", "zkk", "jqqz", "xvk", "qqjj", "zxv"];
+        let ranked = |query: &str, search: &dyn Fn(&str) -> usize| {
+            let before = RANKED.with(std::cell::Cell::get);
+            let found = search(query);
+            (RANKED.with(std::cell::Cell::get) - before, found)
+        };
+        let mut counts = Vec::new();
+        for (notes, written) in [(1_000, 300), (100_000, 31_500)] {
+            let mut seed = Seed(979);
+            let other = |seed: &mut Seed| {
+                format!(
+                    "{}{} {}",
+                    seed.pick(&OTHER),
+                    seed.next(100),
+                    seed.pick(&OTHER)
+                )
+            };
+            let mut items: Vec<Item> = (0..notes)
+                .map(|_| note_item(&other(&mut seed), &other(&mut seed)))
+                .collect();
+            items.push(note_item("Harbor of Smugglers", "Salt and rope."));
+            items.push(note_item("Old Mill", "The smugglers hide here."));
+            items.push(note_item("Market", "Smuglers sell here."));
+            let index = index_of(items);
+            let mut list: Vec<Written> = (0..written)
+                .map(|at| Written {
+                    title: other(&mut seed),
+                    detail: String::new(),
+                    text: other(&mut seed).into(),
+                    place: WrittenIn::Event(at.to_string()),
+                })
+                .collect();
+            list.push(Written {
+                title: "Session 4".into(),
+                detail: String::new(),
+                text: "The smugglers paid at the mill.".into(),
+                place: WrittenIn::Event(String::new()),
+            });
+            let written = WrittenSearches::new(&list);
+            let mut row = Vec::new();
+            for query in [
+                "smugglers",
+                "smuglers",
+                "mill",
+                "harb",
+                "smugglers hide",
+                "ill",
+            ] {
+                let (count, results) = ranked(query, &|query| index.search(query).len());
+                assert!(results > 0, "{query:?} finds the notes that have it");
+                let (listed, groups) = ranked(query, &|query| {
+                    index.world_groups(query).values().map(Vec::len).sum()
+                });
+                assert!(
+                    listed <= 3,
+                    "{query:?}: the World list reads its matches only: {listed}"
+                );
+                let (written_count, written_results) =
+                    ranked(query, &|query| search_written(&written, query).len());
+                row.push((
+                    query,
+                    count,
+                    results,
+                    written_count,
+                    written_results,
+                    groups,
+                ));
+            }
+            counts.push(row);
+        }
+        for (
+            (query, small, results, w_small, w_results, groups),
+            (_, big, big_results, w_big, w_big_results, big_groups),
+        ) in counts[0].iter().zip(&counts[1])
+        {
+            assert_eq!(
+                (big, big_results, w_big, w_big_results, big_groups),
+                (small, results, w_small, w_results, groups),
+                "{query:?}: notes its words do not match cost nothing more"
+            );
+            assert!(
+                *small <= 3 && *w_small <= 1,
+                "{query:?} ranks its matches only: {small}, {w_small}"
+            );
+        }
     }
 
     #[test]
