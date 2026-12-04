@@ -1000,7 +1000,7 @@ fn travel_block(
     .focus(view.focus_length)
     .on_change(cx.listener(move |root, words: &str, _, cx| {
         let book = &mut root.app.timeline;
-        if let Some(event) = book.events.iter().find(|e| e.id == typed).cloned() {
+        if let Some(event) = book.events().iter().find(|e| e.id == typed).cloned() {
             book.length.type_words(&event, words);
         }
         cx.notify();

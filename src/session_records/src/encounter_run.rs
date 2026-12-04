@@ -53,7 +53,7 @@ pub fn find_run_typed(directory: &Path, campaign: Uuid, id: Uuid) -> Result<Path
 }
 
 /// Where a saved run stands, as the Encounters page sorts it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     Unfinished,
     Ended,
@@ -163,7 +163,7 @@ impl RunFolderFault {
 }
 
 /// One saved run, as the Encounters page lists it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SavedRunInfo {
     pub path: PathBuf,
     pub id: Option<Uuid>,

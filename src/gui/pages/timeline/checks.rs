@@ -150,7 +150,7 @@ pub(crate) fn render_in(
         }
         Host::Plan => None,
     };
-    let event: Event = root.app.timeline.events[index].clone();
+    let event: Event = root.app.timeline.events()[index].clone();
     let tables = tables.to_vec();
     let view = View {
         event: &event,

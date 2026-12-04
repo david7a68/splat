@@ -197,7 +197,7 @@ pub(crate) fn render(
     }
     page = page.child(kit::gap(XS));
     let book = &root.app.timeline;
-    if book.events.is_empty() && book.unreadable.is_none() {
+    if book.events().is_empty() && book.unreadable.is_none() {
         let open_run = root.app.timeline_page.open_run.is_some();
         let label = "Start with day 1";
         let start = if open_run {
@@ -226,15 +226,19 @@ pub(crate) fn render(
     {
         let page_state = &mut root.app.timeline_page;
         if !std::mem::replace(&mut page_state.opened, true) && page_state.scroll_to.is_none() {
-            page_state.scroll_to = root.app.timeline.events.len().checked_sub(1);
+            page_state.scroll_to = root.app.timeline.events().len().checked_sub(1);
         }
     }
     let narrow = page_width < TWO_COLUMNS_FROM;
     root.app.timeline_page.narrow = narrow;
     let selected = root.app.timeline_page.selected.clone();
-    let open = selected
-        .clone()
-        .filter(|id| root.app.timeline.events.iter().any(|event| event.id == *id));
+    let open = selected.clone().filter(|id| {
+        root.app
+            .timeline
+            .events()
+            .iter()
+            .any(|event| event.id == *id)
+    });
     if !(narrow && open.is_some()) {
         page = page.child(filters(root, page_width, cx));
     }

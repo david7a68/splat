@@ -215,7 +215,7 @@ fn escape_in_the_field_closes() {
         let timeline = &mut root.app.timeline;
         for title in ["Watchfire road", "Watchfire crossing"] {
             timeline.add(crate::timeline::Kind::Travel, None);
-            let event = timeline.events.last_mut().expect("the new event");
+            let event = timeline.events_mut().last_mut().expect("the new event");
             event.title = title.to_owned();
             event.place = "Mill".to_owned();
         }
@@ -239,7 +239,7 @@ fn escape_in_the_field_closes() {
         let event = root
             .app
             .timeline
-            .events
+            .events_mut()
             .iter_mut()
             .find(|event| event.title == "Watchfire crossing")
             .expect("the second event");
