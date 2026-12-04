@@ -686,14 +686,17 @@ impl TimelinePage {
         self.scroll_to = book.events.iter().position(|event| event.id == id);
     }
 
-    /// The saved runs and the revision of their facts, from the campaign's encounters.
+    /// The saved runs and the revision of their facts, from the campaign's encounters. The runs
+    /// are listed (`runs`) only when the revision moved: a quiet frame copies none (issue #1041).
     pub fn set_saved_runs(
         &mut self,
-        runs: Vec<crate::encounter_run::SavedRunInfo>,
         revision: design::memo::Revision,
+        runs: impl FnOnce() -> Vec<crate::encounter_run::SavedRunInfo>,
     ) {
-        self.saved_runs = runs;
-        self.saved_runs_revision = Some(revision);
+        if self.saved_runs_revision != Some(revision) {
+            self.saved_runs = runs();
+            self.saved_runs_revision = Some(revision);
+        }
     }
 
     /// Open `selected`: another event than the Add result's ends that result at once, so it
