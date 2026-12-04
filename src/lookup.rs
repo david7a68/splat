@@ -2086,8 +2086,9 @@ pub struct Lookup {
     scope: Option<(Option<Uuid>, Vec<Uuid>)>,
     matches: Option<(String, Vec<Hit>)>,
     current: Option<usize>,
-    /// What the DM wrote, read once each time the panel opens.
-    written: Vec<Written>,
+    /// What the DM wrote, read once each time the panel opens. Each reading is a new revision,
+    /// which a view of a found note keys what it makes from the words by.
+    written: design::memo::Revised<Vec<Written>>,
     written_stale: bool,
     /// `written` prepared for search once, not on each key.
     written_search: WrittenSearches,
@@ -2295,7 +2296,7 @@ impl Lookup {
             .and_then(|at| self.written.get(at))
             .map(|note| note.place.clone());
         self.written_search = WrittenSearches::new(&written);
-        self.written = written;
+        self.written = design::memo::Revised::new(written);
         self.written_stale = false;
         self.matches = None;
         self.reading_written =

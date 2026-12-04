@@ -50,16 +50,15 @@ pub struct State {
 pub(crate) struct WrittenView {
     place: crate::lookup::WrittenIn,
     pub(crate) scroll: gpui::ScrollHandle,
-    /// The lines that have the words, made once for the note's words (`Written::text`, shared:
-    /// a new reading of the found notes makes it again) and the search; and whether the note is
-    /// long enough to list them.
-    found: Option<Found>,
+    /// The lines that have the words, made once for each reading of the found notes (their
+    /// revision, `Lookup::written_revision`) and the search; and whether the note is long enough
+    /// to list them.
+    found: crate::design::memo::Memo<crate::design::memo::Revision, Found>,
 }
 
 pub(crate) struct Found {
-    text: std::sync::Arc<str>,
     query: String,
-    pub(crate) lines: std::rc::Rc<[gpui::SharedString]>,
+    pub(crate) lines: std::sync::Arc<[gpui::SharedString]>,
     pub(crate) long: bool,
 }
 
@@ -70,12 +69,14 @@ thread_local! {
 }
 
 impl State {
-    /// The view of `note`, searched for `query`: kept while it is the note on show.
+    /// The view of `note` (of the found notes' reading `notes`), searched for `query`: kept
+    /// while it is the note on show.
     pub(crate) fn written_view(
         &mut self,
         note: &crate::lookup::Written,
+        notes: crate::design::memo::Revision,
         query: &str,
-    ) -> &WrittenView {
+    ) -> (&WrittenView, &Found) {
         if self
             .written
             .as_ref()
@@ -84,14 +85,18 @@ impl State {
             self.written = Some(WrittenView {
                 place: note.place.clone(),
                 scroll: gpui::ScrollHandle::new(),
-                found: None,
+                found: Default::default(),
             });
         }
         let view = self.written.as_mut().expect("made above");
-        let stale = view.found.as_ref().is_none_or(|found| {
-            !std::sync::Arc::ptr_eq(&found.text, &note.text) || found.query != query
-        });
-        if stale {
+        if view
+            .found
+            .get(notes)
+            .is_some_and(|found| found.query != query)
+        {
+            view.found.forget();
+        }
+        view.found.get_or(notes, || {
             #[cfg(test)]
             FOUND_LINES.with(|builds| builds.set(builds.get() + 1));
             let lines: Vec<gpui::SharedString> = note
@@ -105,20 +110,15 @@ impl State {
                         .into()
                 })
                 .collect();
-            view.found = Some(Found {
-                text: note.text.clone(),
+            Found {
                 query: query.to_owned(),
                 lines: lines.into(),
                 long: note.text.lines().count() > 12,
-            });
-        }
-        view
-    }
-}
-
-impl WrittenView {
-    pub(crate) fn found(&self) -> &Found {
-        self.found.as_ref().expect("made with the view")
+            }
+        });
+        let view = self.written.as_ref().expect("made above");
+        let found = view.found.get(notes).expect("made above");
+        (view, found)
     }
 }
 

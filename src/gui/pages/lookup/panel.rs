@@ -717,7 +717,9 @@ fn written(
     let Some(note) = app.lookup.written_at(at) else {
         return div().into_any_element();
     };
-    let view = pages.lookup.written_view(note, query);
+    let (view, found) = pages
+        .lookup
+        .written_view(note, app.lookup.written_revision(), query);
     let place = match note.place {
         crate::lookup::WrittenIn::Session(_) => "Open this session",
         crate::lookup::WrittenIn::Event(_) => "Open on the timeline",
@@ -738,7 +740,6 @@ fn written(
                 })),
         )
         .child(kit::gap(L));
-    let found = view.found();
     if !found.lines.is_empty() && found.long {
         column = column.child(kit::label("Found here", 0));
         for line in found.lines.iter() {
