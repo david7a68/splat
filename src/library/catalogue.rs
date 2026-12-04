@@ -1801,6 +1801,10 @@ impl view::Links for Loaded {
     fn spell_cache(&self) -> Option<&spells::SpellCache> {
         Some(&self.spells)
     }
+    fn revision(&self) -> crate::design::memo::Revision {
+        // New with the notes and at each `invalidate`, with the spells they resolve.
+        self.spells.revision()
+    }
     fn spells_named_in(&self, text: &str) -> Vec<(usize, String)> {
         #[cfg(any(test, feature = "test-support"))]
         SPELL_LOOKUPS.with(|count| count.set(count.get() + 1));

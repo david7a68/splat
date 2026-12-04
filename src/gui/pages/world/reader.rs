@@ -5,7 +5,6 @@
 use super::{SplatRoot, act, footer, on_key, on_words};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, Item};
-use crate::markdown_view::HeadingAsk;
 use crate::persistence::Campaign;
 use crate::world::Nav;
 use crate::world::model::{
@@ -90,7 +89,7 @@ pub(super) fn render(
             );
         });
     let footer = footer::render(lines, cx);
-    let body = render_reader(root, Host::World, item, index, campaign, window, cx);
+    let body = render_reader(root, Host::World, (item, at), index, campaign, window, cx);
     let scroll = root.pages.world.jump.scroll(item.entry.id);
     let mut pane = kit::Pane::new(("world-reader", item.entry.id.as_u128() as u64))
         .flush()
@@ -163,15 +162,16 @@ impl Host {
     }
 }
 
-/// A reader's scroll columns and the heading a link asked it to show (`want_heading`).
+/// A reader's scroll columns and the heading a link asked it to show (`asked`).
 #[derive(Default)]
 pub(crate) struct Jump {
     /// One scroll column for each note read lately, the last read at the end: a note opens at
     /// its top the first time and where the DM left it after that, whatever other notes did.
     scrolls: Vec<(Uuid, gpui::ScrollHandle)>,
-    /// This reader's heading request, kept until its note's first complete frame ends it, or the
-    /// reader no longer shows that note (`pages::end_heading_asks`).
-    pub(crate) asked: Option<HeadingAsk>,
+    /// This reader's typed jump to a heading: its own, so another reader of the same note never
+    /// takes it. It ends as `kit::markdown::jump` says, or when the reader no longer shows that
+    /// note (`pages::end_heading_asks`).
+    pub(crate) asked: kit::markdown::PaneJump<Uuid>,
     /// The fields of the reader that own Escape while they have the keyboard (the Log field,
     /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
     /// the reader asks whether one of them holds the keyboard.
@@ -304,11 +304,23 @@ pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::Ap
     false
 }
 
+/// A followed link's heading in the note `id`, as `host`'s reader keeps it: its jump asks for
+/// it once, and the text scrolls to it once its place is known. Every reader of a host's note
+/// calls this, with a campaign open or not.
+pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
+    let heading = host.reader(root).take_heading_for(id);
+    if heading.is_some() {
+        let jump = host.jump(root);
+        let scroll = jump.scroll(id);
+        jump.asked.ask(id, id, heading, &scroll);
+    }
+}
+
 /// The reader's body for the note `item`, in `host`'s reader.
 pub(crate) fn render_reader(
     root: &mut SplatRoot,
     host: Host,
-    item: &Item,
+    (item, at): (&Item, usize),
     index: &ContentIndex,
     campaign: &Campaign,
     window: &mut Window,
@@ -317,14 +329,10 @@ pub(crate) fn render_reader(
     let c = theme::colors();
     let id = item.entry.id;
     super::super::trackers::history::reader_shows(root, host, id);
-    // A followed link's heading: the text scrolls to it once its place is known.
-    let heading = host.reader(root).take_heading_for(id);
-    let ctx = root.ctx.clone();
+    ask_link_heading(root, host, id);
     let jump = host.jump(root);
-    if heading.is_some() {
-        jump.asked = HeadingAsk::ask(&ctx, id, heading);
-    }
     let scroll = jump.scroll(id);
+    let landing = jump.asked.landing().clone();
     let log_focused = jump.focused(&[Field::Log], window, cx);
     let form_focused = jump.focused(&[Field::Status], window, cx);
     let text_focused = jump.focused(&[Field::Text], window, cx);
@@ -396,8 +404,18 @@ pub(crate) fn render_reader(
         )));
         empty_value_block = false;
     }
+    // The note by its place in the shared index this frame reads (one load: one generation).
+    let shared = root
+        .app
+        .lookup
+        .index()
+        .filter(|shared| shared.generation() == index.generation())
+        .map(|shared| (shared, at));
     if facts.plain_note {
-        column = column.child(note_text(host, item, &facts, compact, &scroll, cx));
+        column =
+            column.children(shared.map(|shown| {
+                note_text(host, item, shown, &facts, compact, (&scroll, &landing), cx)
+            }));
         column = column.child(related(host, item, index, cx));
         if facts.make_type {
             column = column.child(make_type(root, host, item, cx));
@@ -409,22 +427,25 @@ pub(crate) fn render_reader(
             .flex_col()
             .children(history)
             .child(related(host, item, index, cx));
-        let entry = host.reader(root).read_entry(item).clone();
+        let fault = host.reader(root).fault_entry(item);
         let links = match root.app.lookup.index() {
             Some(index) => crate::gui::pages::reader::entry::index_links(index),
             None => std::rc::Rc::new(crate::library::view::NoLinks),
         };
-        let text = writable.then(|| text_editor(root, host, item, campaign, &scroll, window, cx));
-        column = column.child(entry_text(
-            host,
-            item,
-            &entry,
-            links,
-            (empty_value_block, text),
-            related,
-            &scroll,
-            cx,
-        ));
+        let text = writable
+            .then(|| text_editor(root, host, item, campaign, (&scroll, &landing), window, cx));
+        column = column.children(shared.map(|shown| {
+            entry_text(
+                host,
+                shown,
+                fault,
+                links,
+                (empty_value_block, text),
+                related,
+                (&scroll, &landing),
+                cx,
+            )
+        }));
     }
     column.into_any_element()
 }
@@ -436,15 +457,24 @@ pub(crate) fn render_reader(
 /// open their notes here; a note link in its words follows from this note; a dice number rolls.
 fn entry_text(
     host: Host,
-    item: &Item,
-    entry: &splat::content::Entry,
+    (index, at): (std::sync::Arc<ContentIndex>, usize),
+    fault: Option<std::sync::Arc<crate::design::memo::Revised<splat::content::Entry>>>,
     links: std::rc::Rc<dyn crate::library::view::Links>,
     (empty_value_block, text): (bool, Option<AnyElement>),
     related: impl IntoElement,
-    scroll: &gpui::ScrollHandle,
+    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let item = &index.items[at];
     let id = item.entry.id;
+    // The words come from the index's item, and from the file's own parse when the reader
+    // reads that (`fault_entry`): the text is made again when either is new.
+    let words = (
+        fault
+            .as_ref()
+            .map_or(item.revision(), |fault| fault.revision()),
+        item.revision(),
+    );
     // The entry by its id, at its place in the notes at the press.
     let go = cx.listener(
         move |root: &mut SplatRoot, to: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
@@ -470,15 +500,24 @@ fn entry_text(
         }
         cx.notify();
     });
+    let view_id = host.id(("world-entry", id.as_u128() as u64));
     crate::gui::pages::reader::entry::EntryView::new(
-        host.id(("world-entry", id.as_u128() as u64)),
-        item.entry.name.clone(),
-        Some(entry),
-        item.entry.body.clone(),
-        crate::gui::pages::reader::entry::Source {
-            path: item.entry.path.clone(),
-            owner: item.owner.clone(),
-            builtin: item.is_builtin(),
+        view_id,
+        words,
+        move || {
+            let item = &index.items[at];
+            // The item's reading is the one its title line reads.
+            let (entry, reading) = match fault.as_deref() {
+                None => (&item.entry, item.reading().cloned()),
+                Some(fault) => (&**fault, fault.reading().ok().flatten()),
+            };
+            crate::gui::pages::reader::entry::EntryText::read(
+                &item.entry.name,
+                Some(entry),
+                reading,
+                &item.entry.body,
+                crate::gui::pages::reader::entry::Source::of_item(item),
+            )
         },
         links,
     )
@@ -488,6 +527,7 @@ fn entry_text(
     .on_open(move |link, window, cx| go(link, window, cx))
     .on_note(follow)
     .jump_in(scroll)
+    .lands(landing)
     .into_any_element()
 }
 
@@ -515,7 +555,7 @@ fn text_editor(
     host: Host,
     item: &Item,
     campaign: &Campaign,
-    scroll: &gpui::ScrollHandle,
+    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -570,6 +610,7 @@ fn text_editor(
     .entry(item.entry.name.clone())
     .managed(crate::world::texts::managed_block)
     .scroll_in(scroll)
+    .lands(landing)
     .on_note_link(follow)
     .on_edit(move |edit, base, _, cx| {
         on_edit
@@ -1671,9 +1712,10 @@ fn duplicate_values(
 fn note_text(
     host: Host,
     item: &Item,
+    shown: (std::sync::Arc<ContentIndex>, usize),
     facts: &BodyFacts,
     compact: bool,
-    scroll: &gpui::ScrollHandle,
+    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
@@ -1705,17 +1747,19 @@ fn note_text(
         Host::World => "world-text",
         Host::Lookup => "lookup-text",
     };
+    let (index, at) = shown;
     column
-        .children(note_sections(
-            |at| (name, at).into(),
-            item,
+        .child(NoteSections::new(
+            name,
+            index,
+            at,
             scroll,
             Links {
                 on_note: std::rc::Rc::new(follow),
                 on_named: None,
                 at_top: false,
+                landing: Some(landing.clone()),
             },
-            cx,
         ))
         .into_any_element()
 }
@@ -1726,68 +1770,107 @@ pub(crate) struct Links {
     pub on_note: crate::gui::pages::reader::entry::OnNote,
     /// Takes a bold name, when given (else it goes to Lookup).
     pub on_named: Option<crate::gui::pages::reader::entry::OnNote>,
+    /// The pane's side of its typed jump to a heading, when the reader is a pane's that
+    /// navigates (World's, Lookup's): only its own jump lands here.
+    pub landing: Option<kit::markdown::Landing>,
     /// The words start the reader's body (no title above them): the first heading takes no
     /// room above it, so the body's first line stands at the body's top gap.
     pub at_top: bool,
 }
 
-/// A plain note's words as every reader shows them, read only: each section's heading (where a
-/// followed link's jump lands) and its Markdown, with its dice, roll tables and note links. `id`
-/// names the Markdown of section `at`: each reader its own, so a table's roll is the reader's
-/// that asked. `links` says what a link does and where the words start.
-pub(crate) fn note_sections(
-    id: impl Fn(usize) -> gpui::ElementId,
-    item: &Item,
-    scroll: &gpui::ScrollHandle,
+/// A plain note's words as every reader shows them, read only: one document of all its sections,
+/// each under its heading (where a followed link's jump lands), with its dice, roll tables and
+/// note links. One document has one placement and one Tab order, so a note of many sections
+/// builds only the rows near the view. Its words are made once for each version of the note
+/// (`Item::revision`) and given to the document as one shared string, so a quiet frame makes no
+/// text and compares none. `id` names the document: each reader its own, so a table's roll is
+/// the reader's that asked. `links` says what a link does and where the words start.
+#[derive(IntoElement)]
+pub(crate) struct NoteSections {
+    id: gpui::ElementId,
+    index: std::sync::Arc<ContentIndex>,
+    at: usize,
+    scroll: gpui::ScrollHandle,
     links: Links,
-    cx: &gpui::App,
-) -> Vec<AnyElement> {
-    let Links {
-        on_note,
-        on_named,
-        at_top,
-    } = links;
-    let document = item.entry.id;
-    let ctx = cx
-        .try_global::<kit::markdown::Host>()
-        .map(|host| host.0.clone());
-    // The index wrote the note's links when it loaded (`world::with_named_links`); the Reader
-    // draws any other `[[link]]` where the parse finds it. Nothing is rewritten on a frame.
-    let sections =
-        crate::library::presentation::reading_sections(&item.entry.body, &item.entry.name);
-    let mut parts = Vec::new();
-    for (at, section) in sections.iter().enumerate() {
-        if section.title != "Overview" {
-            // A followed link's heading: the column scrolls it to its top.
-            if let Some(ctx) = &ctx
-                && crate::markdown_view::is_wanted(ctx, Some(document), &section.title)
-            {
-                parts.push(
-                    kit::markdown::jump_here(
-                        scroll.clone(),
-                        ctx.clone(),
-                        Some(document),
-                        section.title.clone().into(),
-                    )
-                    .into_any_element(),
-                );
-            }
-            parts.push(
-                kit::heading(kit::Heading::Section(&section.title), at_top && at == 0)
-                    .into_any_element(),
-            );
+}
+
+impl NoteSections {
+    /// The note at place `at` of `index`.
+    pub(crate) fn new(
+        id: impl Into<gpui::ElementId>,
+        index: std::sync::Arc<ContentIndex>,
+        at: usize,
+        scroll: &gpui::ScrollHandle,
+        links: Links,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            index,
+            at,
+            scroll: scroll.clone(),
+            links,
         }
-        let on_note = on_note.clone();
-        let mut markdown = kit::markdown::Markdown::new(id(at), section.body.to_owned())
-            .document(document)
-            .jump_in(scroll)
+    }
+}
+
+/// A note's sections as one document's words (`kit::markdown::push_section`). The index wrote
+/// the note's links when it loaded (`world::with_named_links`); the Reader draws any other
+/// `[[link]]` where the parse finds it.
+fn note_words(item: &Item) -> SharedString {
+    #[cfg(test)]
+    crate::library::view::entry_work(crate::library::view::EntryWork::Text);
+    let mut words = String::new();
+    for section in
+        crate::library::presentation::reading_sections(&item.entry.body, &item.entry.name)
+    {
+        kit::markdown::push_section(&mut words, &section.title, section.body);
+    }
+    words.into()
+}
+
+impl RenderOnce for NoteSections {
+    fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        let Self {
+            id,
+            index,
+            at,
+            scroll,
+            links:
+                Links {
+                    on_note,
+                    on_named,
+                    landing,
+                    at_top,
+                },
+        } = self;
+        let Some(item) = index.items.get(at) else {
+            return div().into_any_element();
+        };
+        let kept = window.use_keyed_state(
+            crate::gui::pages::reader::entry::parts::child(&id, "words"),
+            cx,
+            |_, _| crate::design::memo::Memo::<crate::design::memo::Revision, SharedString>::new(),
+        );
+        let words = kept.update(cx, |kept, _| {
+            kept.get_or(item.revision(), || note_words(item)).clone()
+        });
+        // A note with no sections (only its title) draws no document: no reader of it is painted.
+        if words.is_empty() {
+            return div().into_any_element();
+        }
+        let mut markdown = kit::markdown::Markdown::new(id, words)
+            .sections(kit::markdown::SectionLook::Note, at_top)
+            .document(item.entry.id)
+            .jump_in(&scroll)
+            .when_some(landing.as_ref(), |markdown, landing| {
+                markdown.lands(landing)
+            })
             .on_note(move |note, window, cx| on_note(note, window, cx));
-        if let Some(on_named) = on_named.clone() {
+        if let Some(on_named) = on_named {
             markdown = markdown.on_named(move |words, window, cx| on_named(words, window, cx));
         }
-        parts.push(markdown.into_any_element());
+        markdown.into_any_element()
     }
-    parts
 }
 
 /// What is here, its members, its history, and the lines other notes hold about it.

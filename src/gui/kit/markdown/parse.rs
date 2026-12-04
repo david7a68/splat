@@ -315,6 +315,14 @@ pub(crate) enum Block {
     Rule,
     /// A heading's words: a typed jump to it lands at the next block.
     Heading(String),
+    /// A section's heading in a document that holds a note's or an entry's sections
+    /// (`Inputs::sections`): its title, drawn in the look of its readers' section headings.
+    /// `first`: the document starts with it at its reader's top, so it takes no room above.
+    Section {
+        title: String,
+        look: SectionLook,
+        first: bool,
+    },
     /// Images before the words of their block, which are their caption.
     Figures(Vec<Figure>, String),
     Paragraph(Box<Paragraph>),
@@ -376,6 +384,14 @@ impl Block {
             (Block::Managed(a), Block::Managed(b)) | (Block::Heading(a), Block::Heading(b)) => {
                 a == b
             }
+            (
+                Block::Section { title, look, first },
+                Block::Section {
+                    title: other,
+                    look: other_look,
+                    first: other_first,
+                },
+            ) => title == other && look == other_look && first == other_first,
             (Block::Figures(a, caption), Block::Figures(b, other)) => {
                 caption == other
                     && a.len() == b.len()
@@ -403,6 +419,7 @@ impl Block {
                 | Block::Managed(_)
                 | Block::Rule
                 | Block::Heading(_)
+                | Block::Section { .. }
                 | Block::Figures(..)
                 | Block::Paragraph(_)
                 | Block::QuoteStart
@@ -464,6 +481,27 @@ pub(crate) struct Inputs<'a> {
     pub art: &'a dyn Fn(&str) -> Option<PathBuf>,
     /// The blocks the caller manages: in written spacing, each is one muted line.
     pub managed: Option<splat_content_ui::note_editor::Managed>,
+    /// The document holds a note's or an entry's sections, each under its H2 heading: each
+    /// such heading is a [`Block::Section`] in the reader's look (`Markdown::sections`).
+    pub sections: Option<Sections>,
+}
+
+/// How a document of sections draws their headings (`Markdown::sections`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sections {
+    pub look: SectionLook,
+    /// The document starts at its reader's top: a first heading takes no room above it.
+    pub at_top: bool,
+}
+
+/// The look of a section's heading, as its readers draw one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionLook {
+    /// A plain note's (World, Lookup, a DM screen tile): the title (`kit::heading`), with the
+    /// note's gap `S` above and below it.
+    Note,
+    /// An entry's: the title over a rule (`kit::ruled_heading`).
+    Entry,
 }
 
 /// What the words waiting to become a paragraph link to.
@@ -932,6 +970,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut quote_depth = 0_usize;
     let mut words = Words::default();
     let mut heading: Option<HeadingLevel> = None;
+    // The words of a section's heading being read (`Inputs::sections`): its inline marks are
+    // left out, as the reader's own section headings draw plain words.
+    let mut section: Option<String> = None;
     let mut inventory_table = false;
     let mut target = Targets {
         row: row.is_some(),
@@ -999,6 +1040,16 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             blocks.push_at(Block::Managed(name), Some(range.clone()));
             skip_to = range.end;
             continue;
+        }
+        if let Some(title) = section.as_mut() {
+            match &event {
+                Event::Text(text) | Event::Code(text) => {
+                    title.push_str(text);
+                    continue;
+                }
+                Event::End(TagEnd::Heading(_)) => {}
+                _ => continue,
+            }
         }
         // A roll marker belongs to the table right after it, not to a later one.
         if matches!(
@@ -1229,6 +1280,29 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     .and_then(|row| row.last_mut())
                 {
                     cell.push_str(&text);
+                }
+            }
+            Event::Start(Tag::Heading {
+                level: HeadingLevel::H2,
+                ..
+            }) if inputs.sections.is_some() && !inputs.source.written() => {
+                paragraph(&mut blocks, &mut words, &mut target, size);
+                section = Some(String::new());
+            }
+            Event::End(TagEnd::Heading(_)) if section.is_some() => {
+                let title = section.take().unwrap_or_default();
+                let Sections { look, at_top } = inputs.sections.expect("a section look");
+                let alone = blocks.prepared.blocks.is_empty();
+                let first = at_top && alone;
+                let note = look == SectionLook::Note;
+                // A typed jump lands at the row's top: the gap above the heading is in its view.
+                blocks.push_at(Block::Heading(title.clone()), Some(range.clone()));
+                if note && !alone {
+                    blocks.push_at(Block::Gap(S), Some(range.clone()));
+                }
+                blocks.push_at(Block::Section { title, look, first }, Some(range.clone()));
+                if note {
+                    blocks.push_at(Block::Gap(S), Some(range));
                 }
             }
             Event::Start(Tag::Heading { level, .. }) => {
@@ -1707,6 +1781,7 @@ mod tests {
                 from: None,
                 art,
                 managed: None,
+                sections: None,
                 source: Source::Untracked,
             },
         )
@@ -1723,6 +1798,7 @@ mod tests {
                 from: None,
                 art: &|_| None,
                 managed: None,
+                sections: None,
                 source: if written {
                     Source::Written
                 } else {
@@ -1778,6 +1854,7 @@ mod tests {
                 Block::Managed(name) => format!("managed {name}"),
                 Block::Rule => "rule".to_owned(),
                 Block::Heading(words) => format!("heading {words}"),
+                Block::Section { title, .. } => format!("section {title}"),
                 Block::Figures(..) => "figures".to_owned(),
                 Block::Paragraph(paragraph) => format!(
                     "{}{}",
@@ -1891,6 +1968,7 @@ mod tests {
                 from: None,
                 art: &|url| (url == "map.png").then(|| PathBuf::from("map.png")),
                 managed: None,
+                sections: None,
                 source: Source::Tracked,
             },
         );

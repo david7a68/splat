@@ -20,6 +20,7 @@
 //! art or its width change: a quiet frame parses and measures nothing. The document places its
 //! rows itself (`rows::Row`: the blocks of one segment of the note): it knows each row's height,
 //! and builds only the rows near the visible part (`placed`).
+mod jump;
 mod keys;
 pub(crate) use keys::KeyReader;
 mod parse;
@@ -29,7 +30,9 @@ mod rows;
 pub(crate) use parse::PREPARES;
 pub(crate) use parse::heading_type;
 #[cfg(test)]
-pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, TINTED};
+pub(crate) use placed::{
+    CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED,
+};
 mod controls;
 mod words;
 #[cfg(test)]
@@ -54,6 +57,10 @@ use gpui::{
     SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText,
     TextRun, UnderlineStyle, Window, canvas, div, img, point, prelude::*, px,
 };
+#[cfg(test)]
+pub(crate) use jump::{Ended, State as JumpState};
+pub use jump::{Landing, PaneJump};
+pub use parse::SectionLook;
 use parse::{Block, Control, Look, Mode, Paragraph, Words};
 use rows::Row;
 use std::collections::HashMap;
@@ -115,6 +122,8 @@ pub struct Markdown {
     chosen: bool,
     /// A Skills row: each link ends an entry and its target covers that entry.
     entries: bool,
+    /// The document holds a note's or an entry's sections (`sections`).
+    sections: Option<parse::Sections>,
     measure: Option<Pixels>,
     wide_tables: bool,
     document: Option<uuid::Uuid>,
@@ -136,6 +145,8 @@ pub struct Markdown {
     written: bool,
     probe: Option<SourceProbe>,
     jump: Option<ScrollHandle>,
+    /// The pane's side of its typed jump to a heading (`lands`).
+    landing: Option<Landing>,
     entry: Option<SharedString>,
     /// The blocks the caller manages (`managed`).
     managed: Option<splat_content_ui::note_editor::Managed>,
@@ -289,6 +300,7 @@ enum BlockRows {
 fn block_rows(block: &Block) -> BlockRows {
     match block {
         Block::Gap(_) | Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) => BlockRows::None,
+        Block::Section { .. } => BlockRows::OneRow,
         Block::Blank | Block::Hidden { .. } => BlockRows::SourceLines(source::Look::Blank),
         Block::Rule => BlockRows::SourceLines(source::Look::Whole),
         // A managed block is drawn as one line, however many lines its source has.
@@ -318,6 +330,7 @@ impl Markdown {
             mode: Mode::Reader,
             chosen: false,
             entries: false,
+            sections: None,
             measure: Some(READER_MEASURE),
             wide_tables: false,
             document: None,
@@ -336,6 +349,7 @@ impl Markdown {
             managed: None,
             probe: None,
             jump: None,
+            landing: None,
             entry: None,
         }
     }
@@ -507,6 +521,17 @@ impl Markdown {
         self
     }
 
+    /// The words are a note's or an entry's sections, each under its H2 heading
+    /// ([`push_section`]): each such heading draws as its readers' section headings do
+    /// (`look`), and a typed jump to it lands at it. One document for all of them has one
+    /// placement and one Tab order, so a note of many sections builds only the rows near the
+    /// view. `at_top`: the document starts at its reader's top, so a first heading takes no room
+    /// above it.
+    pub fn sections(mut self, look: SectionLook, at_top: bool) -> Self {
+        self.sections = Some(parse::Sections { look, at_top });
+        self
+    }
+
     /// A press and release on a list item's task box (or Enter or Space on it) reports what it
     /// does (`TaskAct`), and does nothing else. It is reported at the next draw, against the
     /// words the document shows then: a box that is gone or changed reports nothing.
@@ -534,10 +559,17 @@ impl Markdown {
         self
     }
 
-    /// The scroll column this document is in: a typed jump to one of its headings
-    /// (`markdown_view::want_heading`) scrolls the column so the heading is at its top.
+    /// The scroll column this document is in: a control that takes the keyboard by Tab comes
+    /// into its view, and its links and figures are Tab stops.
     pub fn jump_in(mut self, handle: &ScrollHandle) -> Self {
         self.jump = Some(handle.clone());
+        self
+    }
+
+    /// The pane this document is drawn in, by its side of the pane's typed jump to a heading
+    /// (`jump::PaneJump`): only that pane's jump lands on this document's headings.
+    pub fn lands(mut self, landing: &Landing) -> Self {
+        self.landing = Some(landing.clone());
         self
     }
 }
@@ -554,6 +586,7 @@ struct WordsKey {
     source: parse::Source,
     managed: Option<usize>,
     entries: bool,
+    sections: Option<parse::Sections>,
     document: Option<uuid::Uuid>,
 }
 
@@ -621,14 +654,20 @@ use generation::{KeptWords, WordsGeneration};
 
 /// The words a document was prepared from, kept with its blocks. While they are kept no other
 /// string can take their address, and a `SharedString` never changes: words at the same address
-/// and of the same length are the same words. Words elsewhere are compared byte for byte, so a
-/// change is never missed.
+/// and of the same length are the same words. A `SharedString` holds short words in itself
+/// (`SHORT_WORDS` bytes or fewer), so each clone of them has its own address: those are the same
+/// words when their bytes are, at a cost that does not grow with any note. Other words elsewhere
+/// are compared byte for byte, so a change is never missed.
 struct PreparedWords(SharedString);
 
+/// The longest words a `SharedString` holds in itself (its `SmolStr`'s inline size).
+const SHORT_WORDS: usize = 23;
+
 impl PreparedWords {
-    /// They are the very string `other` is.
+    /// They are the very string `other` is, or the same short words.
     fn identical(&self, other: &Self) -> bool {
         std::ptr::eq(self.0.as_ref(), other.0.as_ref())
+            || (self.0.len() <= SHORT_WORDS && self.0.as_ref() == other.0.as_ref())
     }
 }
 
@@ -856,6 +895,7 @@ impl RenderOnce for Markdown {
             source: parsed_source,
             managed: self.managed.map(|managed| managed as *const () as usize),
             entries: self.entries,
+            sections: self.sections,
             document: self.document,
         };
         let context = ContextKey {
@@ -883,6 +923,7 @@ impl RenderOnce for Markdown {
                     from: self.document,
                     art: &art,
                     managed: self.managed,
+                    sections: self.sections,
                     source: parsed_source,
                 },
             );
@@ -1070,39 +1111,27 @@ impl RenderOnce for Markdown {
         };
         // A typed jump to one of the drawn headings: its row's top comes from the heights, and
         // it is taken once they are complete (`placed::Jump`).
-        let jump = self
-            .jump
-            .clone()
-            .zip(ctx.clone())
-            .and_then(|(column, ctx)| {
-                let wanted = crate::markdown_view::wanted_in(&ctx, self.document)?;
-                // The first of the headings with its name that this document draws: from the
-                // start on, and not under the hole.
-                let (row, below) = *kept
-                    .read(cx)
-                    .headings
-                    .get(&splat_content_ui::note_draft::headings::HeadingKey::of(
-                        &wanted,
-                    ))?
-                    .iter()
-                    .find(|(row, _)| {
-                        #[cfg(test)]
-                        HEADING_VISITS.with(|n| n.set(n.get() + 1));
-                        *row >= first
-                            && *row < end
-                            && !hole_row
-                                .as_ref()
-                                .is_some_and(|hole| hole.covered.contains(row))
-                    })?;
-                Some(placed::Jump {
-                    column,
-                    row,
-                    below,
-                    wanted,
-                    document: self.document,
-                    ctx,
-                })
-            });
+        let jump = self.landing.as_ref().and_then(|landing| {
+            let key = landing.wanted(self.document)?;
+            // The first of the headings with its name that this document draws: from the
+            // start on, and not under the hole.
+            let (row, below) = *kept.read(cx).headings.get(&key)?.iter().find(|(row, _)| {
+                #[cfg(test)]
+                HEADING_VISITS.with(|n| n.set(n.get() + 1));
+                *row >= first
+                    && *row < end
+                    && !hole_row
+                        .as_ref()
+                        .is_some_and(|hole| hole.covered.contains(row))
+            })?;
+            Some(placed::Jump {
+                row,
+                below,
+                key,
+                document: self.document,
+                landing: landing.clone(),
+            })
+        });
         // The drawn rows that hold a Tab stop, made once for the rows and the stops this
         // document has; and the row whose stop had the keyboard in the last frame.
         let linked = self.jump.is_some();
@@ -1146,7 +1175,7 @@ impl RenderOnce for Markdown {
                 Some(rows::row_of(&rows, kept.read(cx).controls.block(viewing.control)?).0)
             }),
             // The document's width, for the next frame's prose type, table columns and heights.
-            request: ctx.clone().map(|ctx| (ctx, self.document)),
+            landing: self.landing.clone().map(|landing| (landing, self.document)),
             width: Rc::new(move |width: Pixels, window: &mut Window, cx: &mut App| {
                 let changed = measured
                     .read(cx)
@@ -1259,6 +1288,7 @@ pub(crate) fn written_starts(
             source: parse::Source::Written,
             art: &art,
             managed,
+            sections: None,
         },
     );
     let rows = prepared
@@ -1303,23 +1333,21 @@ fn section_rule() -> impl IntoElement {
         .mt(SECTION_RULE_GAP)
 }
 
-/// An empty mark where a typed jump to `heading` lands: as it is laid out, it lands the request
-/// (`markdown_view::wanted_heading`) and its column scrolls it to its top. A reader that draws a
-/// heading outside a document (an entry's section, a note's section) puts one before it when
-/// `markdown_view::is_wanted` says the request is for that heading. The marks and the
+/// An empty mark where the pane's typed jump to `heading` lands (`jump::Landing::found`): a
+/// reader that draws a heading outside a document (an entry's part with a heading of its own)
+/// puts one before it when `Landing::wants` says the jump is for that heading. The marks and the
 /// documents' own headings (`placed::Jump`) land in their prepaint, in the page's order, so the
-/// first drawn heading with the name takes the request.
+/// first drawn heading with the name takes the jump.
 pub fn jump_here(
-    handle: ScrollHandle,
-    ctx: StateContext,
+    landing: Landing,
     document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
+    let key = splat_content_ui::note_draft::headings::HeadingKey::of(&heading);
     canvas(
-        move |bounds: Bounds<Pixels>, window, _| {
-            if crate::markdown_view::wanted_heading(&ctx, document, &heading) {
-                scroll_to(&handle, bounds.top(), window);
-            }
+        move |bounds: Bounds<Pixels>, window, cx| {
+            let settled = landing.settled_so_far();
+            landing.found(document, &key, bounds.top(), settled, window, cx);
         },
         |_, _, _, _| {},
     )
@@ -1327,16 +1355,24 @@ pub fn jump_here(
     .h(px(0.0))
 }
 
-/// A typed jump: the column scrolls so that window y `top` is at its top. The one way a jump
-/// lands.
-fn scroll_to(handle: &ScrollHandle, top: Pixels, window: &mut Window) {
-    let column = handle.bounds();
-    let offset = handle.offset();
-    let below = top - column.top();
-    if below.abs() > px(0.5) {
-        handle.set_offset(point(offset.x, offset.y - below));
-        window.on_next_frame(|window, _| window.refresh());
+/// Add one section to the words of a document of sections (`Markdown::sections`): its `body`
+/// under an H2 heading of its `title`, escaped so the heading reads as the title. An intro
+/// (`Overview`) has no printed heading, so it gets none.
+pub fn push_section(words: &mut String, title: &str, body: &str) {
+    if !words.is_empty() {
+        words.push_str("\n\n");
     }
+    if title != "Overview" {
+        words.push_str("## ");
+        for c in title.chars() {
+            if c.is_ascii_punctuation() {
+                words.push('\\');
+            }
+            words.push(c);
+        }
+        words.push_str("\n\n");
+    }
+    words.push_str(body);
 }
 
 /// Each heading's row and how far below the row's top its jump lands (the gaps drawn before it
@@ -1813,6 +1849,28 @@ impl Draw {
                     } else {
                         body.into_any_element()
                     })
+                }
+                Block::Section { title, look, first } if !hidden => {
+                    let heading = match look {
+                        SectionLook::Note => crate::gui::kit::heading(
+                            crate::gui::kit::Heading::Section(title),
+                            *first,
+                        ),
+                        SectionLook::Entry => crate::gui::kit::ruled_heading(title.clone(), *first),
+                    };
+                    Some(
+                        self.source_block(
+                            at,
+                            block,
+                            div()
+                                .w_full()
+                                .when_some(self.prose_measure, |block, measure| {
+                                    block.max_w(measure)
+                                })
+                                .child(heading)
+                                .into_any_element(),
+                        ),
+                    )
                 }
                 Block::Figures(figures, caption) if !hidden => Some(self.source_block(
                     at,

@@ -207,6 +207,28 @@ enum Source {
     Heading(Uuid, String),
 }
 
+/// A link's target as its note name and its heading part (after `#`), each trimmed.
+fn link_parts(target: &str) -> (&str, Option<&str>) {
+    target
+        .split_once('#')
+        .map_or((target.trim(), None), |(name, heading)| {
+            (name.trim(), Some(heading.trim()))
+        })
+}
+
+/// A link to a heading of the note it is in (`[[#Ford]]`): the heading, as `resolve_link`
+/// reads it. The note on screen is the file it is in, also when a sync copy of it (another
+/// file with its id) is in the index.
+pub fn own_heading(target: &str) -> Option<String> {
+    let target = target.split('|').next().unwrap_or(target);
+    match link_parts(target) {
+        ("", Some(heading)) if !heading.starts_with('^') => {
+            Some(heading.rsplit('#').next().unwrap_or(heading).to_owned())
+        }
+        _ => None,
+    }
+}
+
 /// The World page's group for every dated entry.
 pub const HISTORY: &str = "History";
 
@@ -236,6 +258,13 @@ pub struct Item {
     /// A world entry's whole file text as the index read it: a hash, so a check can tell
     /// whether the file still holds the note on screen.
     source_text: Option<u64>,
+    /// This item's version: new with each item made, so each load of the index. An item does
+    /// not change once its index is shared (`Arc<ContentIndex>`), so what a reader makes of its
+    /// words once is kept by this revision (`design::memo`).
+    revision: design::memo::Revision,
+    /// The entry's `splat_reading`, read from its fields on the first ask (`Item::reading`),
+    /// so the title and the reader read one value and a frame reads none.
+    reading: std::sync::OnceLock<Option<splat::content::Reading>>,
 }
 
 /// A line on one page that links to another page or names it. With no line, only the page
@@ -392,6 +421,18 @@ fn origin(private: bool, from_sheet: bool) -> Origin {
 }
 
 impl Item {
+    /// This item's version (see the field): a reader keys what it makes of the item by it.
+    pub fn revision(&self) -> design::memo::Revision {
+        self.revision
+    }
+
+    /// The entry's reading (its `splat_reading`, when it has a valid one), read once.
+    pub fn reading(&self) -> Option<&splat::content::Reading> {
+        self.reading
+            .get_or_init(|| self.entry.reading().ok().flatten())
+            .as_ref()
+    }
+
     /// How the name fits a search, with the words split at load. A creature ranks in the one
     /// creature order (M3, `Typed::creature`), as every creature search ranks it; every other
     /// kind keeps its word tiers.
@@ -554,6 +595,8 @@ fn note_items(
         name_words: Vec::new(),
         body_words: Vec::new(),
         source_text: None,
+        revision: design::memo::Revised::new(()).revision(),
+        reading: std::sync::OnceLock::new(),
         entry,
     };
     // The reader already shows the name as the title.
@@ -689,6 +732,8 @@ impl ContentIndex {
             .map(|e| {
                 let duplicate_identity = claimed.contains_key(&e.entry.id);
                 Item {
+                    revision: design::memo::Revised::new(()).revision(),
+                    reading: std::sync::OnceLock::new(),
                     duplicate_identity,
                     lower: e.entry.name.to_lowercase(),
                     subtitle: if duplicate_identity {
@@ -1371,11 +1416,7 @@ impl ContentIndex {
     /// this campaign can use are name targets. Explicit reference keys still work.
     pub fn resolve_link(&self, target: &str, from: Option<Uuid>) -> Go {
         let target = target.split('|').next().unwrap_or(target);
-        let (name, heading) = target
-            .split_once('#')
-            .map_or((target.trim(), None), |(name, heading)| {
-                (name.trim(), Some(heading.trim()))
-            });
+        let (name, heading) = link_parts(target);
         if name.eq_ignore_ascii_case("timeline")
             && let Some(id) = heading.and_then(|h| h.strip_prefix('^'))
         {
@@ -2013,6 +2054,10 @@ impl view::Links for ContentIndex {
     }
     fn spell_cache(&self) -> Option<&crate::library::spells::SpellCache> {
         Some(&self.spell_cache)
+    }
+    fn revision(&self) -> design::memo::Revision {
+        // The index never changes; its cache is new with it.
+        self.spell_cache.revision()
     }
 }
 
@@ -4236,6 +4281,8 @@ mod tests {
             lower_body,
             lines: Vec::new(),
             source_text: None,
+            revision: design::memo::Revised::new(()).revision(),
+            reading: std::sync::OnceLock::new(),
         }
     }
 

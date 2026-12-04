@@ -60,15 +60,24 @@ pub(super) fn render(
         initiative: p.initiative_bonus,
         speed,
     };
+    // A row's definition changes only with a step of the run (a new row, an Undo), and every
+    // step gives the run a new revision: the text is kept by it.
+    let revision = run.revision.revision();
+    let shared = std::sync::Arc::clone(definition);
     let view = EntryView::new(
         ElementId::Name(format!("run-stat-block-{}", p.key).into()),
-        definition.name.clone(),
-        Some(definition),
-        definition.body.clone(),
-        Source {
-            path: definition.path.clone(),
-            owner: OWNER.to_owned(),
-            builtin: false,
+        (revision, revision),
+        move || {
+            entry::EntryText::new(
+                &shared.name,
+                Some(&shared),
+                &shared.body,
+                Source {
+                    path: shared.path.clone(),
+                    owner: OWNER.to_owned(),
+                    builtin: false,
+                },
+            )
         },
         links,
     )
