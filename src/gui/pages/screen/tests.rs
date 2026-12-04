@@ -2498,7 +2498,59 @@ fn entry_tile_shows_its_pins_as_tabs() {
             write_screen(shell, &entries_screen(pins, cols, rows));
             shell.wait_for_index();
             shell.capture(&format!("screen-entries__{name}__{suffix}"));
+            if name == "04-least" {
+                least_missing_and_closed(shell, suffix);
+            }
         }
+    }
+    /// At the least span: the missing tab's mark stands beside `+` in the title line (#1013
+    /// item 5); closed, its result's Undo shows `Undo` on the line of its words (item 7).
+    fn least_missing_and_closed(shell: &mut Shell, suffix: &str) {
+        shell.press("alt-1");
+        for _ in 0..4 {
+            if tab_shown(shell).as_deref() == Some("Lost Lantern") {
+                break;
+            }
+            shell.press("ctrl-tab");
+        }
+        assert_eq!(tab_shown(shell).as_deref(), Some("Lost Lantern"));
+        let least = tile(shell, "Entries");
+        wrong_reference(
+            shell,
+            least,
+            "No package gives “Lost Lantern”.",
+            &["Pin an entry"],
+        );
+        shell.capture(&format!("screen-entries__04-least-missing__{suffix}"));
+        shell.press("ctrl-w");
+        let whole = undo_named(shell, "Undo close");
+        let undo = one_target(shell, &whole);
+        // At 960 × 1080 the least tile has no room for the whole words: `Undo`.
+        assert!(
+            !suffix.starts_with("960x") || crate::gui::kit::probe::find_all("Undo").contains(&undo),
+            "at the least width the Undo shows `Undo`, its whole words in its name"
+        );
+        let words = shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == "Closed “Lost Lantern”.")
+            .map(|(_, bounds)| bounds)
+            .expect("the result's words");
+        // Whole in the tile; beside its words when both fit, else on the line under them with
+        // its words at the words' edge (its icon and padding hang left of it).
+        let hang = crate::gui::kit::Button::quiet("undo", "Undo")
+            .icon(crate::gui::icons::UNDO)
+            .line_start()
+            .hang();
+        let beside = undo.top() <= words.center().y && words.center().y <= undo.bottom();
+        assert!(
+            least.contains(&undo.center())
+                && undo.right() <= least.right()
+                && (beside || undo.left() + hang == words.left()),
+            "the Undo {undo:?} is whole in the tile, beside its words {words:?} or under them at \
+             their edge"
+        );
+        shell.capture(&format!("screen-entries__04-least-closed__{suffix}"));
     }
 }
 

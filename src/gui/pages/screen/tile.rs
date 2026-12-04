@@ -741,12 +741,20 @@ pub(super) fn render(
     }
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
     let part = |part: &str| ElementId::Name(format!("{name}-{part}").into());
-    // A wrong reference's warning mark is the title line's first status (`missing_status`).
-    let mut view = view;
-    if let Body::Missing { words, .. } = &view.body {
-        view.actions
-            .insert(0, missing_status(part("missing"), words.clone()));
-    }
+    // A wrong reference's warning mark is the title line's status before the kind's actions
+    // (`missing_status`); with no action after it, it ends where the body's words may end (the
+    // scroll lane is not its room).
+    let mark = match &view.body {
+        Body::Missing { words, .. } => Some(
+            div()
+                .flex_none()
+                .when(view.actions.is_empty(), |mark| {
+                    mark.mr(theme::SCROLL_BAR_WIDTH)
+                })
+                .child(missing_status(part("missing"), words.clone())),
+        ),
+        _ => None,
+    };
     let title_line = div()
         .flex()
         .flex_row()
@@ -762,6 +770,7 @@ pub(super) fn render(
                 .child(title_words(&title, if focused { c.text } else { c.muted }))
                 .with_tooltip(title.to_string()),
         )
+        .children(mark)
         .child(
             div()
                 .flex()
