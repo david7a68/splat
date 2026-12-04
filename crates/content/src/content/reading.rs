@@ -3,7 +3,7 @@ use super::{Entry, reference};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reading {
     pub title: String,
@@ -21,6 +21,8 @@ fn related_heading() -> String {
 
 impl Entry {
     pub fn reading(&self) -> Result<Option<Reading>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        super::work::entry_work(super::work::EntryWork::Reading);
         let Some(value) = self.fields.get("splat_reading") else {
             return Ok(None);
         };

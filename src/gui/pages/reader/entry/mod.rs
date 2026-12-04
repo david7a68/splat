@@ -29,13 +29,12 @@ pub mod parts;
 mod stat_block;
 mod text;
 pub mod tiles;
-#[cfg(test)]
-pub(crate) use text::ENTRY_TEXTS;
 pub use text::EntryText;
 
 use crate::design::memo::{Memo, Revision};
 use crate::gui::kit;
 use crate::gui::theme::{L, M, READER_MEASURE, Type, XXL, colors};
+use crate::library::spells::Resolved;
 use crate::library::view::{Links, Origin, RunValues};
 use crate::library::{class, presentation, reader};
 use gpui::{
@@ -127,6 +126,9 @@ impl Links for IndexLinks {
     fn spell_cache(&self) -> Option<&crate::library::spells::SpellCache> {
         self.0.spell_cache()
     }
+    fn revision(&self) -> Revision {
+        self.0.revision()
+    }
 }
 
 /// An entry as the reader shows it.
@@ -195,9 +197,10 @@ impl EntryView {
             (revision, revision),
             move || {
                 let item = &index.items[at];
-                EntryText::new(
+                EntryText::read(
                     &item.entry.name,
                     Some(&item.entry),
+                    item.reading().cloned(),
                     &item.entry.body,
                     Source::of_item(item),
                 )
@@ -534,7 +537,7 @@ impl Out<'_> {
 /// after the lists has the spells the entry gives or its words name that no list showed.
 pub(super) struct SpellLinks<'a> {
     entry: &'a Entry,
-    resolved: Arc<crate::library::spells::Resolved>,
+    resolved: Arc<Resolved>,
     links: &'a dyn Links,
     next_list: usize,
     next_cast: usize,
@@ -568,6 +571,22 @@ impl EntryView {
             .update(cx, |kept, _| {
                 kept.get_or(self.words, || Arc::new(make())).clone()
             });
+        // A styled stat block's Spellcasting through the links, resolved once per version of
+        // the entry's words and of the links, kept with the text: a quiet frame resolves and
+        // compares nothing.
+        let spells = match (&text.content, text.entry.as_ref()) {
+            (text::Content::Styled(_), Some(entry)) => {
+                let key = (self.words.0, self.words.1, links.revision());
+                let kept = window.use_keyed_state(parts::child(&self.id, "spells"), cx, |_, _| {
+                    Memo::<(Revision, Revision, Revision), Arc<Resolved>>::new()
+                });
+                Some(kept.update(cx, |kept, _| {
+                    kept.get_or(key, || crate::library::spells::resolve(entry, links))
+                        .clone()
+                }))
+            }
+            _ => None,
+        };
         let ctx = host(cx);
         if let Some(ctx) = &ctx {
             crate::rolls::set_entry(ctx, &text.name);
@@ -622,7 +641,14 @@ impl EntryView {
                 }
                 out.push(caller);
             }
-            None => content(&mut out, &text, links, self.values.as_ref(), lead_gap),
+            None => content(
+                &mut out,
+                &text,
+                spells,
+                links,
+                self.values.as_ref(),
+                lead_gap,
+            ),
         }
         if let Some(related) = self.related {
             out.push(related);
@@ -647,6 +673,7 @@ impl EntryView {
 fn content(
     out: &mut Out<'_>,
     text: &EntryText,
+    spells: Option<Arc<Resolved>>,
     links: &dyn Links,
     values: Option<&RunValues>,
     lead_gap: bool,
@@ -661,11 +688,11 @@ fn content(
         let summary = out.markdown(id, summary);
         out.push_prose(summary);
     }
-    match (&text.content, entry) {
-        (text::Content::Styled(sections), Some(entry)) => {
+    match (&text.content, entry, spells) {
+        (text::Content::Styled(sections), Some(entry), Some(resolved)) => {
             let mut spells = SpellLinks {
                 entry,
-                resolved: crate::library::spells::resolve(entry, links),
+                resolved,
                 links,
                 next_list: 0,
                 next_cast: 0,
@@ -673,7 +700,7 @@ fn content(
             };
             stat_block::show(out, entry, sections, values, &mut spells);
         }
-        (text::Content::Common { stat_head, parts }, _) => {
+        (text::Content::Common { stat_head, parts }, _, _) => {
             // A creature the DM wrote has no source text to style. Its numbers still lead; the
             // reader adds no lead gap after the stat head.
             let mut lead_gap = lead_gap;
@@ -683,7 +710,8 @@ fn content(
             }
             details::draw(out, parts, reading.is_some(), lead_gap);
         }
-        (text::Content::Styled(_), None) => {}
+        // `build` resolves the spells of every styled entry.
+        (text::Content::Styled(_), _, _) => {}
     }
     if let Some(entry) = entry.filter(|entry| class::lists_features(entry)) {
         details::class_features(out, entry, links);
@@ -877,23 +905,46 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
 #[cfg(test)]
 mod tests;
 
-/// Tests: a frame where nothing changed makes no entry text (`EntryText::new`, a plain note's
-/// words) and compares no document's words byte for byte (issue 1017). `host` names the reader
-/// on screen, for the message.
+/// Tests: a frame where nothing changed does no work over an entry's words (issue 1017): it
+/// makes no text, reads no `splat_reading`, resolves no Spellcasting and compares no entry's
+/// or document's words with a kept copy (`library::view::EntryWork`, and the Markdown view's
+/// `WORDS_COMPARED`). `host` names the reader on screen, for the message.
 #[cfg(test)]
 pub(crate) fn assert_quiet_frame(shell: &mut crate::gui::harness::Shell, host: &str) {
+    if let Err(loud) = quiet_frame(shell, host) {
+        panic!("{loud}");
+    }
+}
+
+/// As `assert_quiet_frame`, with the fault as the result, so a test of several hosts collects
+/// each host's before it asserts.
+#[cfg(test)]
+pub(crate) fn quiet_frame(
+    shell: &mut crate::gui::harness::Shell,
+    host: &str,
+) -> Result<(), String> {
     let counts = || {
         (
-            ENTRY_TEXTS.with(std::cell::Cell::get),
+            crate::library::view::entry_work_done(),
             kit::markdown::WORDS_COMPARED.with(std::cell::Cell::get),
         )
     };
     let before = counts();
     shell.update(|_, _, cx| cx.notify());
     shell.settle();
-    assert_eq!(
-        counts(),
-        before,
-        "{host}: a frame where nothing changed makes no entry text and compares no words"
-    );
+    let after = counts();
+    let work: Vec<_> = before
+        .0
+        .iter()
+        .zip(after.0)
+        .map(|(before, after)| after - before)
+        .collect();
+    let compared = after.1 - before.1;
+    if work.iter().all(|n| *n == 0) && compared == 0 {
+        return Ok(());
+    }
+    Err(format!(
+        "{host}: a frame where nothing changed did work over an entry's words: \
+         [parse, reading, text, resolve, compare] = {work:?}, documents compared = {compared}"
+    ))
 }

@@ -498,10 +498,15 @@ fn entry_text(
         words,
         move || {
             let item = &index.items[at];
-            let entry = fault.as_deref().map_or(&item.entry, |fault| &**fault);
-            crate::gui::pages::reader::entry::EntryText::new(
+            // The item's reading is the one its title line reads.
+            let (entry, reading) = match fault.as_deref() {
+                None => (&item.entry, item.reading().cloned()),
+                Some(fault) => (&**fault, fault.reading().ok().flatten()),
+            };
+            crate::gui::pages::reader::entry::EntryText::read(
                 &item.entry.name,
                 Some(entry),
+                reading,
                 &item.entry.body,
                 crate::gui::pages::reader::entry::Source::of_item(item),
             )
@@ -1805,7 +1810,7 @@ impl NoteSections {
 /// `[[link]]` where the parse finds it.
 fn note_words(item: &Item) -> SharedString {
     #[cfg(test)]
-    crate::gui::pages::reader::entry::ENTRY_TEXTS.with(|n| n.set(n.get() + 1));
+    crate::library::view::entry_work(crate::library::view::EntryWork::Text);
     let mut words = String::new();
     for section in
         crate::library::presentation::reading_sections(&item.entry.body, &item.entry.name)

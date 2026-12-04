@@ -47,19 +47,25 @@ pub(super) struct Reference {
     pub styled: bool,
 }
 
-// Entry texts made on this thread, for a test that a quiet frame makes none.
-#[cfg(test)]
-thread_local! {
-    pub(crate) static ENTRY_TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 impl EntryText {
     /// The entry `name`, its parsed `entry` (none for an unreadable file), the `body` to read
     /// (usually `entry.body`), and where it comes from.
     pub fn new(name: &str, entry: Option<&Entry>, body: &str, source: Source) -> Self {
-        #[cfg(test)]
-        ENTRY_TEXTS.with(|n| n.set(n.get() + 1));
         let reading = entry.and_then(|entry| entry.reading().ok().flatten());
+        Self::read(name, entry, reading, body, source)
+    }
+
+    /// As `new`, with the entry's `reading` already read from it (an index item's, the
+    /// Library's parse), so the title above the reader and the reader read one value.
+    pub fn read(
+        name: &str,
+        entry: Option<&Entry>,
+        reading: Option<Reading>,
+        body: &str,
+        source: Source,
+    ) -> Self {
+        #[cfg(test)]
+        crate::library::view::entry_work(crate::library::view::EntryWork::Text);
         let body: String = if let Some(entry) = entry.filter(|entry| creature::has_stats(entry)) {
             creature::without_vitals(entry, body)
         } else if let Some(entry) =
@@ -114,7 +120,7 @@ impl EntryText {
             .map(SharedString::from);
         let reference = Reference {
             source_text: entry
-                .filter(|entry| entry.reading().ok().flatten().is_some())
+                .filter(|_| reading.is_some())
                 .and_then(|_| {
                     sections
                         .iter()

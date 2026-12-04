@@ -2447,10 +2447,8 @@ impl Library {
         let parsed_draft = self.parsed_draft(i);
         let parsed: &Result<Entry, String> = &parsed_draft;
         let note = &self.loaded.as_ref().unwrap().notes[i];
-        let reading = parsed
-            .as_ref()
-            .ok()
-            .and_then(|entry| entry.reading().ok().flatten());
+        // The reading as the draft's parse read it: the reader below reads the same one.
+        let reading = parsed_draft.reading.as_ref();
         // A file with no entry to read is titled by its file name; the file line names its path.
         let file_name = Path::new(&note.path)
             .file_name()

@@ -223,6 +223,9 @@ pub struct Item {
     /// not change once its index is shared (`Arc<ContentIndex>`), so what a reader makes of its
     /// words once is kept by this revision (`design::memo`).
     revision: design::memo::Revision,
+    /// The entry's `splat_reading`, read from its fields on the first ask (`Item::reading`),
+    /// so the title and the reader read one value and a frame reads none.
+    reading: std::sync::OnceLock<Option<splat::content::Reading>>,
 }
 
 /// A line on one page that links to another page or names it. With no line, only the page
@@ -379,6 +382,13 @@ impl Item {
     /// This item's version (see the field): a reader keys what it makes of the item by it.
     pub fn revision(&self) -> design::memo::Revision {
         self.revision
+    }
+
+    /// The entry's reading (its `splat_reading`, when it has a valid one), read once.
+    pub fn reading(&self) -> Option<&splat::content::Reading> {
+        self.reading
+            .get_or_init(|| self.entry.reading().ok().flatten())
+            .as_ref()
     }
 
     /// How the name fits a search, with the words split at load. A creature ranks in the one
@@ -544,6 +554,7 @@ fn note_items(
         body_words: Vec::new(),
         source_text: None,
         revision: design::memo::Revised::new(()).revision(),
+        reading: std::sync::OnceLock::new(),
         entry,
     };
     // The reader already shows the name as the title.
@@ -680,6 +691,7 @@ impl ContentIndex {
                 let duplicate_identity = claimed.contains_key(&e.entry.id);
                 Item {
                     revision: design::memo::Revised::new(()).revision(),
+                    reading: std::sync::OnceLock::new(),
                     duplicate_identity,
                     lower: e.entry.name.to_lowercase(),
                     subtitle: if duplicate_identity {
@@ -1994,6 +2006,10 @@ impl view::Links for ContentIndex {
     }
     fn spell_cache(&self) -> Option<&crate::library::spells::SpellCache> {
         Some(&self.spell_cache)
+    }
+    fn revision(&self) -> design::memo::Revision {
+        // The index never changes; its cache is new with it.
+        self.spell_cache.revision()
     }
 }
 
@@ -4182,6 +4198,7 @@ mod tests {
             lines: Vec::new(),
             source_text: None,
             revision: design::memo::Revised::new(()).revision(),
+            reading: std::sync::OnceLock::new(),
         }
     }
 

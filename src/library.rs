@@ -84,7 +84,32 @@ struct IdentityUndo {
 
 /// The draft as parsed, with the revision of that parse: a new parse (new draft text) is a new
 /// revision, and caches of what the parse holds are keyed by it.
-pub type ParsedDraft = design::memo::Revised<std::sync::Arc<Result<Entry, String>>>;
+pub type ParsedDraft = design::memo::Revised<std::sync::Arc<Parsed>>;
+
+/// One parse of the draft: the entry, or why it does not parse, and the entry's reading (its
+/// `splat_reading`) read with it, so the reader's title and the reader read one value and a
+/// frame reads neither again. It reads as the parse's result.
+pub struct Parsed {
+    entry: Result<Entry, String>,
+    pub reading: Option<splat::content::Reading>,
+}
+
+impl Parsed {
+    pub fn new(entry: Result<Entry, String>) -> Self {
+        let reading = entry
+            .as_ref()
+            .ok()
+            .and_then(|entry| entry.reading().ok().flatten());
+        Self { entry, reading }
+    }
+}
+
+impl std::ops::Deref for Parsed {
+    type Target = Result<Entry, String>;
+    fn deref(&self) -> &Self::Target {
+        &self.entry
+    }
+}
 
 /// A missing link Campaign's repair sent to a file: the file, the typed reference and the
 /// fault's words. `found` is the row that links it in one parse of the draft, keyed by that
@@ -1536,8 +1561,10 @@ impl Library {
         {
             return parsed.clone();
         }
-        let parsed =
-            design::memo::Revised::new(std::sync::Arc::new(Entry::parse(path, &self.draft)));
+        let parsed = design::memo::Revised::new(std::sync::Arc::new(Parsed::new(Entry::parse(
+            path,
+            &self.draft,
+        ))));
         self.draft_parse = Some((path.clone(), self.draft.key(), parsed.clone()));
         parsed
     }

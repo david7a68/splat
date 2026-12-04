@@ -1325,6 +1325,8 @@ fn world_entry_rolls_and_links_to_a_heading() {
 /// The steps of `world_entry_rolls_and_links_to_a_heading`, with the heading at `level`.
 fn links_to_a_heading(level: &str) {
     let mut shell = world("world-entry-links", default_size());
+    // Each host's quiet frame, asserted together at the end.
+    let mut loud = Vec::new();
     let check = splat::content::dice_text::RollLink::d20(
         splat::content::dice_text::D20::Check,
         6,
@@ -1361,7 +1363,9 @@ fn links_to_a_heading(level: &str) {
     shell.update(|root, _, _| root.app.world_page.press_note(warden));
     shell.settle();
     if level == "##" {
-        crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "World, an entry");
+        loud.extend(
+            crate::gui::pages::reader::entry::quiet_frame(&mut shell, "World, an entry").err(),
+        );
     }
     // The dice number rolls for this NPC.
     let paragraph = |start: &str| {
@@ -1448,8 +1452,11 @@ fn links_to_a_heading(level: &str) {
         "Lookup scrolled to Later that night ({level}): {lookup_at:?}"
     );
     if level == "##" {
-        crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "Lookup, a plain note");
+        loud.extend(
+            crate::gui::pages::reader::entry::quiet_frame(&mut shell, "Lookup, a plain note").err(),
+        );
     }
+    assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 }
 
 /// One placement for all of a plain note's sections (issue 1003): World and Lookup draw the
@@ -1460,6 +1467,8 @@ fn links_to_a_heading(level: &str) {
 #[test]
 fn plain_sections_build_their_tab_rows() {
     use crate::gui::kit::markdown::rows_built;
+    // Each host's quiet frame, asserted together at the end.
+    let mut loud = Vec::new();
     for host in ["World", "Lookup"] {
         let mut counts = Vec::new();
         for sections in [60, 180] {
@@ -1482,7 +1491,7 @@ fn plain_sections_build_their_tab_rows() {
             shell.update(|_, _, cx| cx.notify());
             let built = rows_built(shell);
             counts.push((built.documents, built.built, built.rows));
-            crate::gui::pages::reader::entry::assert_quiet_frame(shell, host);
+            loud.extend(crate::gui::pages::reader::entry::quiet_frame(shell, host).err());
             // Tab reaches the first section's link. At 60 sections it walks every link in order to
             // the last, one more Tab leaves the note, and Shift+Tab comes back to the last link.
             // At 180, Tab crosses one section's edge and Shift+Tab goes back across it.
@@ -1554,6 +1563,7 @@ fn plain_sections_build_their_tab_rows() {
              at 60 (issue 1003): (documents, rows built, rows) {counts:?}"
         );
     }
+    assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 }
 
 /// A World note with two `Camp` headings and a link to each name it has and one it lacks: with

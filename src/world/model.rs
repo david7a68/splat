@@ -231,12 +231,10 @@ impl Reader {
         campaign: Option<&Campaign>,
     ) -> TitleFacts {
         let id = item.entry.id;
-        let title = item
-            .entry
-            .reading()
-            .ok()
-            .flatten()
-            .map_or_else(|| index.name_of(item).to_owned(), |reading| reading.title);
+        let title = item.reading().map_or_else(
+            || index.name_of(item).to_owned(),
+            |reading| reading.title.clone(),
+        );
         let editing = campaign.is_some_and(|campaign| self.editing(id, campaign));
         let edit = campaign.is_some() && edit::editable(item, index) && !editing;
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);

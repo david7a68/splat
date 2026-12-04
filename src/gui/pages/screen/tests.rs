@@ -2325,6 +2325,8 @@ fn tab_shown(shell: &mut Shell) -> Option<String> {
 /// opens the shown entry in Lookup (here the Lookup tile).
 #[test]
 fn entry_tile_shows_its_pins_as_tabs() {
+    // Each host's quiet frame, asserted together at the end.
+    let mut loud = Vec::new();
     for window in SIZES {
         let suffix = dims(window);
         let mut shell = world_at(&sized("screen-entries", window), window);
@@ -2365,7 +2367,10 @@ fn entry_tile_shows_its_pins_as_tabs() {
             shell.bounds("Roll 1d20").is_some(),
             "with its roll table live"
         );
-        crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the entry tile, a note");
+        loud.extend(
+            crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the entry tile, a note")
+                .err(),
+        );
         shell.click("tab Lost Lantern");
         assert_eq!(
             tab_shown(&mut shell).as_deref(),
@@ -2390,9 +2395,9 @@ fn entry_tile_shows_its_pins_as_tabs() {
                 && shell.bounds("Close Goblin Boss").is_some()
         );
         shell.capture(&format!("screen-entries__03-focused__{suffix}"));
-        crate::gui::pages::reader::entry::assert_quiet_frame(
-            &mut shell,
-            "the entry tile, an entry",
+        loud.extend(
+            crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the entry tile, an entry")
+                .err(),
         );
         // One state at each size: the spans come before the steps of one size only.
         spans(&mut shell, &pins, &suffix);
@@ -2468,6 +2473,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
         );
         shell.capture(&format!("screen-entries__07-closed-narrow__{suffix}"));
     }
+    assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
     /// The tile at its least span, at its tallest, and with no pin.
     fn spans(shell: &mut Shell, pins: &[serde_json::Value], suffix: &str) {
         for (name, cols, rows, pins) in [

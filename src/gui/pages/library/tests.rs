@@ -3751,6 +3751,8 @@ fn reader_words(shell: &mut Shell, name: &str) -> Vec<(String, gpui::Bounds<gpui
 /// and a subclass's features, a creature's one styled stat block, and no rule anchors.
 #[test]
 fn builtin_reader_text() {
+    // Each host's quiet frame, asserted together at the end.
+    let mut loud = Vec::new();
     let mut shell = Shell::with_size(
         "library-reader-text",
         Seed::Empty,
@@ -3758,7 +3760,9 @@ fn builtin_reader_text() {
     );
     library(&mut shell);
     let text = reader_text(&mut shell, "Dragon Orb");
-    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the Library reader");
+    loud.extend(
+        crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the Library reader").err(),
+    );
     assert!(!text.contains("Source classification"), "{text}");
     assert!(!text.contains("wondrous item · artifact"), "{text}");
     let identity = text.find("(Requires Attunement)").expect("the book's line");
@@ -3808,7 +3812,9 @@ fn builtin_reader_text() {
             )),
         "Lookup shows an entry with no campaign open"
     );
-    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "Lookup, no campaign");
+    loud.extend(
+        crate::gui::pages::reader::entry::quiet_frame(&mut shell, "Lookup, no campaign").err(),
+    );
     assert!(!text.contains("Class table"), "{text}");
     // The creature at two reader widths.
     for width in [1200.0, 960.0] {
@@ -3863,6 +3869,15 @@ fn builtin_reader_text() {
     assert!(text.contains("Spellcasting."), "{text}");
     assert!(!text.contains("^splat-"), "{text}");
     assert!(!text.split('\n').any(|line| line == "Rule"), "{text}");
+    // A styled stat block whose Spellcasting resolves through the Library's notes.
+    loud.extend(
+        crate::gui::pages::reader::entry::quiet_frame(
+            &mut shell,
+            "the Library reader, a creature that casts",
+        )
+        .err(),
+    );
+    assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 }
 
 /// A spell that a stat block's Spellcasting names outside its lists (the built-in Mage's) is a

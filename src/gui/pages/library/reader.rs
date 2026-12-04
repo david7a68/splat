@@ -541,7 +541,8 @@ fn read_body(
         move || {
             let entry = parsed.as_ref().as_ref().ok();
             let body = entry.map_or("", |entry| entry.body.as_str());
-            EntryText::new(&name, entry, body, source)
+            // The draft's parse read the reading once; the title above reads the same.
+            EntryText::read(&name, entry, parsed.reading.clone(), body, source)
         },
         Rc::new(NoLinks),
     )
